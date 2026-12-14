@@ -1,0 +1,475 @@
+# The physics plan: the fixes and the remaining work (2026-12-14)
+
+**The owner's request (2026-12-14):** *"Commit and proceed. Then please give me the plan on all the fixes and on
+remaining physics work (this is what we started initially here)"*
+
+**What this file is.** The physics track's plan. It is NOT A RULING. It follows PH6's order: the planet realm first.
+Each choice below is the track's decision under PH30. Section 6 lists every place that needs the owner's word.
+
+The binding texts stay as they are:
+- the rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (PH0–PH34, PH-Q1–PH-Q18);
+- the design: `docs/investigation/2026-12-11/physics_design.md` (§13 the gates, §14 the order);
+- step 1's plan: `docs/investigation/2026-12-12/physics_step1_plan.md` (§2 the slices, §3 the gates and the runs);
+- the registry: `docs/design/DEFERRED.md`, D-PHYS-1 (each registered item by its letter).
+
+---
+
+## 1. Where the physics stands
+
+| PH6 step | State |
+|---|---|
+| 0. The design and the spike | Closed: the eighteen answers (PH-Q1 to PH-Q18). |
+| 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.9 parts 1 and 2, PH33. Left: section 2. |
+| 2. The air | Not started. |
+| 3. The true ground contact and the engine | Not started. |
+| 4. Water | Not started. |
+| 5. Air forces by attitude, and entry heat | Not started. |
+| 6. The inside of a hull | Not started. |
+
+The commits:
+- On the remote branch (based on `perf`): up to `ae1cb2d8` (PH25–PH30).
+- Local, not pushed: `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33).
+- Local, not pushed, committed on PH36's word: step 1's plan §3.35–§3.36 (the source keeps a thing whose kind has no
+  row) and F1 (§3.37–§3.39).
+
+What the law gives a player today:
+- a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
+- the suit's switch (`X`) engages the suit, and the engaged suit holds the walker's level;
+- a hull falls by law and rests by law;
+- a walker crosses between two realms with no jump past the gap's step (G-SEAM), and a fall through a crossing is
+  bit for bit (G-SEAM-FALL).
+
+Example: a player steps off a cliff at the home stand with the switch off and falls. The player presses `X` in the air.
+The suit stops the fall within its rating and holds the player at the level where the fall stops (PH28).
+
+---
+
+## 2. What closes step 1
+
+The order below is the track's recommendation. Each slice gets its gates and tolerances in step 1's plan before its
+build and its run (PH-Q14).
+
+1. **S1.8, loose things.** Today a held loose thing (debris, a dropped block, a projectile) moves straight with zero
+   acceleration and never rests (`readvance_transients`; D-PHYS-1 (n), the S1.9 row's old citation
+   `transient.rs:239–240`). The slice puts it under the one law:
+   - the realm's pull, the floor contact, rest by law, and the wake;
+   - its crossing steps the gap by the realm's own law, as a walker's and a hull's crossing do (S1.9 part 1);
+   - the law's step lives in its own module, as the walker's and the hull's steps do: `transient.rs` is inside the
+     law's fence, the kinds' fence and the SL1 fence (`tests/tests/crate_isolation.rs`), so it keeps only the crossing
+     code.
+
+   Contact between two loose things waits for the engine (step 3). Gates: G-FALL, G-REST, G-SEAM-GAP and G-IDENTICAL
+   for a loose thing. PH21 item 5 asked to discuss S1.8 before its build; PH30 later asked the track to build by its
+   own recommendations. This section is that explanation, and the track builds S1.8 under PH30 unless the owner stops
+   it.
+   - Example: a piece of debris that a hull sheds over the home planet falls to the ground. It rests there after 1 s
+     under 0.977 mm/s, and no pass visits it after that.
+2. **S1.9 part 3, the band follows the thing's own motion** (D-PHYS-1 (m)). Today the shard's ghost band reads one
+   speed for the whole server (`ghost.rs:193`, from `VD_SPEED`), and the gateway reads the same key for its interest
+   bands (`gateway.rs:83`). The suit is the player's own item (PH32), so the band must follow each thing's own figure.
+   - The band reads that figure through a row of the table of kinds, so the band's code names no kind and no thing's
+     own state (`aoi.rs` is inside the kinds' fence; `ghost.rs` is not, but the same rule serves both).
+   - The slice's design chooses the figure: the suit's rating, or the thing's own speed. A faller can pass its suit's
+     rating, so the rating alone is not enough.
+   - No data crosses for the shard's band: the shard holds the thing's records. If the gateway's band must follow
+     too, that is new data to the gateway: an SL6 ask with its measured size, brought to the owner before any build.
+   - Example: two players stand at a realm's edge. One flies in at its suit's boost, and the other stands still with
+     no suit. The first gets the wide band, and the second gets the narrow band of its legs.
+3. **The crossing's process gates** (D-PHYS-1 (p) and (u)): an e2e G-SEAM across two fields, and a hull's hand-over
+   G-IDENTICAL through the real flow on two shard kinds. They need a process cluster, so they need the owner's word
+   (B74). The track recommends one cluster session for these two gates and for the re-home's gap (section 4, F2).
+4. **The owed runs** (each on the owner's word, B74):
+   - B142's owed gates (D-SPIN-1: the suites, the pins and HR5 of the star system's physics). The design's §14 runs them
+     before step 1's own gates are judged.
+   - HR5's coverage of step 1's lines (S1.1 to S1.9 and §3.35).
+   - The cluster gates.
+5. **One window session at step 1's end** (PH31 skipped the last one). It shows the jump, the switch, the slide, a
+   fall through a crossing and, after item 1, the loose things. It also reads the camera's height over a walker
+   (section 4, F3) before its cure.
+6. **Step 1 closes** with the merge into `perf` on the owner's word (PH7).
+
+**The grip by the ground's kind moves beside step 3** (PH20, agreed at PH21; D-PHYS-1 PH20's (a)). PH20 asks only
+that it comes after the first window session. The shard does not hold the ground's kind yet: the wet ground
+(`vd_client::wet`) and the gully snow (`vd_client::snow_deposit`) are the client's own code, and the shard's grip is
+Byerlee's 0.85 everywhere (`crates/bins/src/ground.rs`, `grip`). So the slice first moves those laws into a crate that
+both hosts link, as PH-Q17 part 1 moves the wind's profile. It then fits beside step 3's friction work (PH-Q9). Section
+3 holds it as step 3's item 11.
+
+**What stays parked with S1.7** (PH21: "Autopilot should be part of the ship, so we don't touch it for now at all"):
+the autopilot, G-HOVER's closed loop, G-STAND, the kinematic tools' eye (`walk_to`, `VD_SPAWN_POSES`) and the render
+stands' poses. Step 1 closes without them; they come back with the ship's own systems (P8). This is the track's
+reading of PH21; the owner can say otherwise. Until then the terrain track's tools' eye keeps its kinematic form.
+
+---
+
+## 3. Steps 2 to 6 (PH6's order)
+
+For each step: what it builds, what is already ruled, what is still owed before it starts, its gates (the design's
+§13) and what the owner sees. Each step gets its own slice plan with its tolerances before its build, as PH11 did for
+step 1.
+
+### Step 2 — the air
+
+- **What it builds:** one medium function for the air and the water (PH-Q18), the air column on the sea's datum
+  (B25), drag on the speed through the air, and buoyancy in the air (the parent computes the volume from the shape that
+  it holds; R-21).
+- **Ruled:**
+  - PH-Q7: under the sea level the physics' air follows the pressure law (the picture keeps B26).
+  - PH-Q8: the physics reads the tropopause from the weather's own function (today `tropopause_skin_m`).
+  - PH-Q18: one medium function. C4 (confirmed by PH-Q15): nothing about the medium crosses a realm boundary.
+- **Still owed before it starts:**
+  1. The wind's profile moves out of the client's render crate into a crate that both hosts link (PH-Q17 part 1):
+     its own change, no change of behaviour, a byte gate on the client's pictures and pins, and a merge into `perf`
+     on the owner's word.
+  2. The body record gains its mass and drag area from a published human source (the design's §7). A hull states its
+     mass, cross-section and drag coefficient on change (the movement contract's second lane).
+  3. Step 2's slice plan with the gates' tolerances (PH-Q14).
+  4. C5's figures, the owner's word: G-TERMINAL 50.0 m/s at the sea; G-ENTRY on the home planet's scale height.
+- **Gates:** G-TERMINAL (90 kg, `C_d·A` 0.60 m², 1.186 kg/m³: 50.0 m/s at the sea), G-ENTRY part 1 (the drag law
+  alone against Allen and Eggers' closed form: 7 000 m/s, 45°, `H` 6 023 m gives 1 058 m/s² at 4 246 m/s),
+  G-IDENTICAL, G-STEP.
+- **What the owner sees:** a walker who falls with the switch off reaches about 50 m/s at the sea and no more; in a dry
+  basin 7 km under the sea level the walker falls slower, because the air there is 1.8 times as dense; the air brakes
+  a hull that enters from orbit; the wind carries a light hull.
+
+### Step 3 — the true ground contact and the engine
+
+- **What it builds:** rapier3d-f64 0.36.1 (its determinism feature OFF) in the shard only, behind a wrapper crate that
+  only `vd-bins` links; the ground's collider as tiles cut from the one mesh that the client draws; the near rule and
+  an index of the bodies that move; the hand-over between our step and the engine; rest with the engine; the stand's
+  change with no drop; tree trunks and rocks; friction; players collide; hulls land, slide and tip (PH4); the upright
+  actuator.
+- **Ruled:** PH-Q1 (the GO), PH-Q10 (tiles), PH-Q12 (the realm's own frame, f64), PH-Q13 (the upright actuator),
+  PH-Q16 (no ghost collider: a body collides only with the things of the realm that contains it), PH4 in principle.
+- **Still owed before it starts, in this order:**
+  1. THE FIRST ACTION: the measurement inside the workspace (the features that each shared crate gains, the client's
+     frame, the pins). A feature that changes a shared crate's arithmetic stops the step.
+  2. The ground's field pick and the hollow seal move out of the client crate (PH-Q17 part 1): their own change, a
+     byte gate, a merge into `perf` on the owner's word.
+  3. The trunks and the rocks. The terrain track built the plants' laws under the generator's fence with every
+     decision in integers, and the planet's shard computes each standing tree's facts (its height, stem and crown)
+     and the rocks by the same code (B386–B390; `vd_terrain::plants`, on this branch from `perf`). B388 (2026-12-12)
+     is later than PH-Q17 (2026-12-11), so for the plants it rules the form. So step 3's trunk and rock colliders read
+     the shard's plants records, and G-COLLIDER compares them with the client's drawn trees and rocks. PH-Q17 part 2's
+     rewrite then needs no separate work of this track. This is the track's reading; the owner can say otherwise.
+  4. D-PHYS-1 (f): the client stands its trees and rocks on a straight four-cell blend (`drawn_between_m`), and the
+     shard stands its bodies on the curve between the cells (`between_cells`). SL10's "collision on the same shape"
+     needs one function on both hosts or a measured bound. The track measures the difference first, then cures it with
+     one function.
+  5. PH-Q9: the three contact options measured on the solved ground with a hull's shape, and the cause of the low
+     friction read in the engine's source. Then the choice and the tolerance of 0.85 on a mesh go to the owner with
+     pictures and numbers.
+  6. The tile's size, by measurement on the solved ground.
+  7. The upright actuator's rated torque from a published source on human balance (PH-Q13).
+  8. A1: a hull's centre of mass and inertia for the built structure only, about 36–72 bytes on a rebuild. Its measured
+     size goes to the owner for the final word (PH4, PH-Q15; SL6).
+  9. The bounce's sources (no bounce until they are read).
+  10. Step 3's slice plan with the gates' tolerances (PH-Q14).
+  11. The grip by the ground's kind (PH20, PH21; section 2's last note): the wet ground and the gully snow move out
+      of the client into a crate that both hosts link (their own change, a byte gate, a merge into `perf` on the
+      owner's word); then a published friction for each kind (rock, soil, mud, snow), each with its named source,
+      and the sole's grip as a fact of the body record; the rest rule's wet-season case with it.
+      - Example: at the walker's stand in its wet season, the hollow 300 m under its divide is mud (B221's
+        example). A walker who runs into it slides farther than on the dry spur beside it.
+- **Gates:** G-COULOMB (0.85 holds a body up to 40.36°; 1.05 m/s² along the fall line at 45°), G-BOUNCE, G-HANDOVER,
+  G-REBUILD, G-FRONTIER (dives at 250, 3 000 and 7 000 m/s into relief), G-COLLIDER (byte for byte on each target),
+  G-SCALE, G-IDENTICAL.
+- **What the owner sees:** a walker cannot stand on a 45° rock slope; uphill costs effort (today's registered interim,
+  "uphill costs nothing", ends); a hull lands, slides and tips by law; a player runs into a trunk in the conifer forest
+  at the home stand and stops, on the server and on every client alike.
+
+### Step 4 — water
+
+- **What it builds:** buoyancy, drag in the water and the river's current, by the one medium function. The parent
+  splits a floating body's volume between the air and the water from the shape that it holds.
+- **Still owed before it starts:** the sea's density by law; the terrain track's water
+  volume on the shard (where the water's surface stands, B99 step 4); the river's current from the river list's facts
+  (B338–B346); step 4's slice plan with its tolerances.
+- **Gates:** G-ARCHIMEDES (the 200 t hull of the design's §4.6 sits at 0.325 m), G-IDENTICAL.
+- **What the owner sees:** a hull floats on the home planet's sea at its draught; a river carries a floating hull
+  downstream.
+
+### Step 5 — air forces by attitude, and entry heat
+
+- **What it builds:** the parent sums the air's force and torque over the hull's outer shape; stability; the law of
+  entry heat.
+- **Still owed before it starts:** step 5's own design (the published lift and stability cases, with their sources);
+  the hull's shape: the interim box of its drawn size, or A3 (the true outer shape with a substance for each face, with
+  the block system; SL6).
+- **Gates:** the published cases; G-ENTRY part 2 (the whole law against the same step at 1/64 tick; with the pull the
+  peak is 3.4 % to 6.8 % over the closed form at 45°); G-IDENTICAL.
+- **What the owner sees:** a winged hull glides; a hull that enters steeply heats and brakes.
+
+### Step 6 — the inside of a hull (PH3)
+
+- **What it builds:** the crew feels what the hull feels. The parent states one acceleration down to the hull, on
+  change past a quantum (`ChildFelt`), the acceleration without the pull. The hull's own turn and its cells act as
+  ground.
+- **Still owed before it starts:** C3 (the owner's word: on change, never each tick); the quantum; R-20's gate numbers
+  (the crossing's bytes a tick and the tick's cost with 1, 100 and 600 hulls); A6's measured size (SL6).
+- **Gates:** G-IDENTICAL on a planet and in a hull; R-20's cost gate.
+- **What the owner sees:** the crew stands in a parked hull and floats in a hull in orbit.
+
+### Later
+
+Contact in the star system (docking, impacts; a local anchor), the galaxy's field, Areas, the asteroid's realm.
+
+---
+
+## 4. The fixes
+
+Two columns decide the order: whether the defect can happen in today's game, and whether its fix needs the owner's
+word. Each fix is built under PH30 with its gates written before its run.
+
+### 4.1 Fixes the track recommends now
+
+**F1. The hull's re-home (D-PHYS-1 (v), D-37). FIRST.**
+- ★ BUILT AND RUN (2026-12-14, in PH35's order; the step 1 plan's §3.37–§3.39; NOT A RULING; COMMITTED LOCALLY on PH36's
+  word, not pushed). CORRECTED by the reading before the build: the source releases the hull at the demote, so after the
+  death no shard holds it (not "a frozen ghost"), and the re-home must adopt the hull from its bytes. The cure has four
+  parts, not three: (1) the orchestrator builds the hull's re-home from its `Ship` key; (2) the saga machine ends an
+  exterior walk's re-home at the target's ack; (3) the target lands a `Ship` key as its child by the table of kinds; (4)
+  the orchestrator starts no crossing toward a dead destination (else the old parent sends the hull out again, without
+  end). G-HULL-REHOME PASS: the hull is back at System 7 in 34–36 steps, with 32–34 steps with no live holder; each part
+  off fails the gate. It cures the UPWARD case while the destination stays dead past the confirmation and the abort
+  budget (RUN). Read in the code, NOT RUN (the labels CORRECTED after the run): a downward crossing whose destination
+  dies stays STUCK (not lost) until the dead realm has a live owner again (registered); a destination that comes back
+  from its file after the re-home keeps a STALE COPY of the hull (F1b below).
+- **Can it happen today?** YES by a reading of the code, NOT RUN (★ RUN RED in the stub rig: the step 1 plan's
+  §3.38): one shard death is enough. Production code mints
+  only player ids and hull ids, and a hull crosses whenever it leaves its parent's bound. If the destination shard
+  dies after the directory's commit, the orchestrator re-homes the hull. Then:
+  - the re-home's commit moves the hull's key to the target;
+  - no adopt goes out (the orchestrator logs "ReHomeAdopt skipped");
+  - only the source holds the hull, as a frozen ghost; no shard owns it, and the saga re-drives the adopt without
+    end.
+- **The first action:** a red test. In the stub rig the destination dies after a hull's commit; the test records
+  the strand as FAILED, with its numbers, before any cure (PH-Q14).
+- **The three parts of the cure (read in the code):**
+  1. The orchestrator (`crates/node/src/saga_runtime/rehome.rs:41`): `build_rehome` stops on a hull's realm key at an
+     unused gate (`let _entity = ctx.subject.transfer_subject_entity()?`). The wire needs no change: the re-home
+     command already carries any directory key (`ReHomeCmd.subject`) and the thing's own bytes (`PoseAndState`,
+     minor 50). So no SL6 ask and no ledger entry.
+  2. The target (`crates/sim/src/stub/saga_arms.rs:511`): `re_home_apply` refuses a key that is not an entity
+     (`re_home_no_entity`). It must find the thing by its key through the table of kinds: an occupant by its entity, a
+     hull by its realm.
+  3. The table (`crates/sim/src/stub/kinds.rs:109`): `restore` refuses a child. A child row restores a hull from its
+     exterior bytes. The target is usually the source (the live owner of the pose's realm), and the source holds the
+     hull's frozen exterior: it takes the bytes' state, as a holder does for an occupant (PH33 item 3).
+- **Gates (written before the run):** the red test above turns green (the hull resumes at the source with its
+  exterior bit for bit); G-IDENTICAL on two shard kinds; the crash matrix with a hull's
+  row.
+- **The smaller road (not recommended):** the orchestrator does not commit a re-home that it cannot adopt. The
+  directory then stays true, but the hull stays frozen until the dead realm's shard comes back (no checkpoints before
+  P7). So it is no cure.
+- Example: a hull flies from the home planet's realm into the star system. The star system's shard dies after the
+  directory's commit. The orchestrator re-homes the hull to the planet's shard, which still holds its frozen exterior,
+  and the hull flies on from where the flush placed it.
+
+**F1b. A realm that comes back from its file re-plants a hull that the directory names elsewhere (D-PHYS-1 (ii); found
+after F1's run, the step 1 plan's §3.39 item 8).**
+- **Can it happen today?** YES by a reading of the code, NOT RUN. Two ways in, both older than F1 (CORRECTED before the
+  report: the first text called the second way F1's): a source shard confirmed dead between the directory's commit and
+  its demote (D-37 cell 1's self-promote sends it nothing more; while it is not confirmed dead, the re-driven demote
+  deletes its berth row), and a destination that adopted a hull, died and comes back from its file after the re-home's
+  commit (that commit moved the key before F1 too, the step 1 plan's §3.38). When either shard comes back from its file,
+  its boot re-plants the hull. The realm then keeps a STALE COPY for ever: a placement that it does not own and one
+  lease request a tick. Nothing is lost. With F1 the copy duplicates a live hull; before F1 it was the hull's only
+  trace.
+- **The cure (the track's proposal):** at a `Ship` head that names another shard at a fence past the berth row's own
+  fence, the realm releases the child whole (`release_exterior`), as at a demote. At the berth's own fence the head can
+  name the realm's own old node after its own restart, so the realm keeps the child there (a release there would lose
+  the hull). An absent head keeps today's rule.
+- **Not covered by that cure (inferred from the code, NOT RUN):** a realm that is cut off past the confirmation but
+  stays alive keeps the hull and its lease in RAM. Its renewals get no reply and it asks for no head, so it never reads
+  the head that names System 7. With F1 System 7 holds the hull too. F1b's design reads whether D-3's self-fence
+  releases it, and answers this case before the records call F1b the whole cure.
+- **The first action:** a red test in the stub rig: a realm that holds a re-planted hull and its berth row, and a `Ship`
+  head that names another shard at a later fence. The test records the stale copy as FAILED with its numbers before the
+  cure. A real restart from a file is read in the cluster session (section 5, item 5).
+- **Gates (written before the run):** the stale copy is released (no roster row, no berth row, no lease request after
+  the head); a realm whose head names its own old node at the berth's fence keeps its hull; G-IDENTICAL on two shard
+  kinds.
+- Example: the galaxy's shard adopts a hull and dies. The re-home brings the hull back to System 7. Then the galaxy's
+  shard comes back from its file and puts the hull on its roster again. With the cure it reads the hull's head, sees
+  System 7 at a later fence, and deletes its row.
+
+**F2. The re-home's gap past the ledger's window (D-PHYS-1 (y)).**
+- **Can it happen today?** YES by a reading of the code, NOT MEASURED. A real forward re-home fires only after the
+  death's confirmation (60 ticks) and the
+  saga's abort budget (24 ticks), so a death after the flush gives a gap of at least 84 ticks. The ledger's window is
+  52 ticks (77 under a demand orchestrator). Past the window the thing resumes from the flush's place and speed: a
+  walk lands 1.5 m behind and a cruise 16.2 m behind at 55 ticks. That is a seam.
+- **The cure:** the window follows the re-home's own budget (the confirmation, the abort budget and one margin), so the
+  law steps every re-home's gap. The ledger's memory for that length is measured first.
+- **Needs:** a measurement in a process cluster (NOT MEASURED today), on the owner's word (B74), in the same session
+  as section 2's item 3.
+
+**F3. The camera's height over a walker (found in the first window session, PH21; no cure is recorded).**
+- **Can it happen today?** YES by a reading of the code, to confirm in the window. The shard stands a walker's
+  position as its eye, 1.80 m over the floor (the walker rule; PH23 read 1.8000 m). The window's camera adds
+  `EYE_HEIGHT_M` (1.6 m, `vd_terrain::artifact`) over that position as if it were the feet
+  (`crates/client-harness/src/camera.rs`, `eye_offset`). So the eye stands about 3.4 m over the ground; the first
+  session saw the walker "about 3 m over the drawn ground".
+- **The cure:** one meaning of the walker's position on both hosts. The camera reads the eye from it and adds
+  nothing on foot; `EYE_HEIGHT_M` stays the floor of the ladder's altitude, its other use. The window session of
+  section 2's item 5 reads the height first.
+- Example: a player stands on the plain at the home stand. Today the view stands about 3.4 m over the grass; after
+  the cure it stands at the walker's 1.8 m eye.
+
+### 4.2 Fixes beside the steps (each built when its code is open)
+
+| Item | Can it happen today? | When the track builds it |
+|---|---|---|
+| (s) `carry` gives no number for two opposite ups (the height where the pull and the centrifugal balance, 88 000 km from the home planet's centre) | Not on the home planet: that height lies outside its realm's bound (30 127 km). On a body whose realm reaches that height, yes | with S1.8 (the same step code) |
+| (e) an arrival over a realm that holds no ground yet loses its gap (carried straight, no pull) | At a realm's boot only | with S1.8 |
+| PH22's (a): a body in flight over ground whose fine tiles are not held meets the rows; while the ground comes, it meets no floor | Yes, on a fast low flight | with step 3's frontier rule (G-FRONTIER) |
+| (b) a hull's own push is nought over the gap: a hull that held itself drops by g × gap (0.78 m/s in 4 ticks) | Yes, on the ladder's hover | with the hull's own controls (P8); no hull software exists to hold it |
+| (t) at the promote's tick a look that comes with the promote turns about the crossed facing's own up | Yes, one frame | with S1.9 part 3 |
+| (x) an input before the bytes sets the stick and the look only | Yes, one input | with S1.9 part 3 |
+| PH30's (i): a press of `X` before the suit's first step is dropped | Yes, at login | with S1.9 part 3 |
+| PH30's (j): the one-step take-off (the apex 0.485 m at 0.02 s, 0.572 m at 0.05 s) | Yes | with step 3, or the characters' track |
+| PH30's (k): a lost datagram with a switch change turns the switch one step late | Yes | stays (the lossy lane taken under PH30; D-39.1 the SL6 road) |
+| (g) the source's ghost is frozen between the demote and the promote; (i) a stick between the adoption and the promote acts from the promote; (j) a walker is stepped once a local tick; (k) an arrival before the realm's first pass is not caught up | Yes, each for a few ticks | read in the cluster session (F2); cured where the session shows a seam |
+| (h) the gap's length in the cluster | NOT MEASURED | the cluster session (F2) |
+| PH20's (b) the floor's curve is not monotone (about 3 mm over a plain before a sharp fall); (c) at a cube face's edge the stencil reads the next face's cells at this face's places | Yes, small | with step 3's ground (the tiles read the same floor) |
+| PH20's (d) the cost of the floor's read is derived, not measured (0.1–0.9 ms a walker step) | — | measured in the window session; the memo of the cells first if it is too high |
+| The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates |
+| SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
+
+### 4.3 Fixes that wait for something outside the track
+
+| Item | Why it waits |
+|---|---|
+| (z) a re-home that its target refuses strands the thing (re-driven without end) | Only a defect or an older build's saga reaches it. It needs a lawful end for a refused adopt (another target, or the source again), designed with D-37. |
+| (r) and D-31's floor at PREPARE | Only a cluster of mixed builds reaches it. Each shard states its known kinds when it joins: new data, an SL6 ask. |
+| (w) the login still makes a player (B145) | P7's saved player record restores a player at each login. |
+| D-31's trait itself (`TransferableKind`) | The stub's table of kinds is its interim form; the trait lands with the transfer's own track. |
+| D-TAXON-1: the home system's one body past the ladder's edge reads 4 kg/m³ | A taxonomy defect; the owner's word is owed. |
+| PH22's (b): a solve that the run holds, one that ends with nothing, a charter that never comes, or a refused tile leaves a waiting body waiting for the whole run (a login walker there never moves) | A cost accepted by PH24 ("a held solve is ground that comes"). No fix is planned. |
+
+### 4.4 Items of other tracks that this track saw
+
+These are not the physics track's code. They are listed so that nothing is lost:
+- the loader closes at frame 1, and the planet's start holds one tick of 47–71 s (G-FINAL 5's loading-screen clause
+  FAILED; PH22's (d));
+- vd-bins: `the_moons_artifact_as_a_source` and `the_control_is_the_games_own_solve` FAIL in terrain code (PH22's (e));
+- vd-client: the water sheet's test fails on the calm river wind (B348–B349), and clippy stops in terrain files
+  (PH30's (l));
+- `frame_conversion_e2e`'s two reds, red before part 1 too (D-PHYS-1 (o));
+- clippy in two old vd-bins bench examples and in two old tests (`int_plus_one`, `assertions_on_constants`).
+
+---
+
+## 5. The recommended order
+
+1. Commit §3.35's fix (on the owner's word; PH35's "proceed" is not a commit word, so it waits). ★ DONE: committed
+   locally with F1 on PH36's word ("Commit please"), not pushed.
+2. F1, the hull's re-home: the red test first, then its three parts, with its gates. ★ BUILT AND RUN (four parts;
+   the step 1 plan's §3.37–§3.39; committed locally on PH36's word).
+2b. F1b, the stale copy (found after F1's run): the red test in the stub rig first, then the cure. The track's decision
+    under PH30, by section 4's two columns: it can happen today, and it needs no word of the owner and no session, so it
+    comes with the fixes that the track recommends now, before S1.8. Its code is the code that F1 opened (the exterior's
+    head, the berth rows).
+3. S1.8, loose things, with (s) and (e).
+4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i).
+5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
+   (g) to (k) read, and F1b's real restart of a shard from its file.
+6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
+7. One window session (F3's reading first, then its cure); step 1 closes; the merge into `perf` (on the owner's
+   word).
+8. Step 2: the wind's profile moves first (its byte gate and merge); then step 2's slice plan to the owner; then the
+   build.
+9. Step 3: the measurement inside the workspace first; the field pick's move; (f)'s one function; Q9's measurement;
+   the wet ground's and the gully snow's move with the grip by the ground's kind; A1's size to the owner; then the
+   build.
+10. Steps 4, 5 and 6, each with its own slice plan first.
+
+---
+
+## 6. The owner's word, in one list
+
+- **The one question now:** A0's size and minor 50 (section 7) — ★ ANSWERED BY PH35.
+- **Data rows (SL6):** A1 before step 3; A3 with the block system; A6 at step 6; the gateway's band if part 3 needs it;
+  D-31's floor when a cluster runs mixed builds.
+- **Corrections not yet confirmed:** C1 (no stored row of a body; `WHY_NO_POSITION` stands), C2 (the longer amend
+  list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
+- **D-TAXON-1.**
+- **Commits and pushes:** the commit of §3.35's fix and of each later build; the push of `70d877c3`, `20667c02` and
+  later commits.
+- **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
+  gully snow.
+- **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and
+  the window session.
+- **Tolerances:** each step's slice plan, before its gates run (PH-Q14).
+
+---
+
+## 7. The one question owed now
+
+★ ANSWERED BY PH35 (2026-12-14, "Yes, let's keep what we have today"): the records by value at their measured
+size, minor 50 for the shard links, the floor 49. The durability of a thing at rest is the owner's later topic
+(D-PHYS-1 (cc)). The text below is the question as it was asked.
+
+**A0's size and wire minor 50.** A player's records cross as the thing's own bytes: 104 bytes with a suit and 78
+without, once at each crossing and once at each re-home (`ReHomeState::PoseAndState`, minor 50 for the shards only; the
+floor stays 49). The track built it on its reading of PH32 item 1 and PH33 point 1 as the SL6 yes. PH-Q15 asks for the
+owner's final word on the measured size. The track recommends YES: the bytes are what the player IS (the body, the
+suit and its switch), and with no bytes a re-homed player who hovers with the switch on would fall.
+
+Example: a player hovers over the home planet's sea with the switch on and flies into a hull's realm. The hull's shard
+dies after the directory's commit. The planet's shard receives the player's 104 bytes and lands the player with the
+switch on, and the player hovers on.
+
+### 7.1 The owner's three questions on the records (2026-12-14)
+
+The owner asked three things: is the crossing durable, can its messages be lost, and should a pointer cross in place
+of the bytes. The answers below come from a reading of the code. No gate ran for them. They are not a ruling.
+
+1. **A crossing keeps the records safe.**
+   - The commit waits for the source's flush (`freezing_advance`, `crates/sim/src/saga.rs:1361`). Before the commit,
+     a timeout undoes the transfer, and the source keeps the thing whole (`abort_with_thaw`, line 909).
+   - The orchestrator always opens its disk store (redb, `crates/bins/src/bin/orchestrator.rs`). It writes the records
+     with the transfer's state, in the same barrier as the directory's commit (`SagaSnapshot.flushed_state`,
+     `crates/node/src/saga_runtime/store.rs`). After its own crash it reads them back and drives the step again.
+   - After the commit, a timeout drives the step again and never aborts (for example `saga.rs:950`, `:1134`,
+     `:1328`). A shard ignores a second copy of a step.
+   - If the destination dies after the commit, the re-home lands the same bytes on a new shard (PH33).
+   - A thing can hang (F1, item (z)), but the orchestrator keeps its bytes.
+   - One older gate passes near this, not on the records: a player settles at the destination after an orchestrator
+     kill after the commit (`tests/tests/p3_orch_kill.rs`). It did not run on this build, and it does not compare the
+     bytes.
+2. **Outside a crossing, the records are not safe.** They live only in the memory of the shard that holds the thing.
+   If that shard dies, the thing is lost: the standing re-home parks with no pose and no bytes
+   (`process_rehome_starts`, `crates/node/src/saga_runtime/rehome.rs`). The same is true when the source dies before
+   its flush. The cure is P7's save (`player_ckpt` in the realm's own store, written each second:
+   `docs/design/identity_persistence.md` §5.4). A smaller message or a pointer does not cure it.
+3. **No record rides a lossy lane.** The transfer's class `Saga` is reliable (`MsgClass::reliability`,
+   `crates/sim/src/io/mod.rs:134`): the transport sends a lost packet again and keeps the order. A transfer message
+   waits for its acknowledgement in memory (`Durability::Ephemeral`); the disk copy is the orchestrator's. The lossy
+   classes carry what the next tick replaces: the picture, the stick, a ghost's pose, the liveness beat
+   (`SignalDelta`). In the physics, only the suit's switch key rides a lossy lane, as the parity of the presses (PH30's
+   lane). A lost packet delays the switch by one packet, and it never turns the switch the wrong way.
+4. **The track does not recommend a pointer for a thing's own small records.**
+   - A pointer needs a store that both shards can read. HR1 seals each shard's store, and the design lets one shard
+     write a realm's store (`identity_persistence.md` §5.1). No shared store exists for a pointer.
+   - The destination needs the bytes before its first step. Through a pointer it reads them one round trip later: the
+     thing hangs at the seam, or the law steps a thing with no state (PH33 forbids it). Two things can fail in place of
+     one.
+   - The design already sends the frozen state by value and saves it after the commit (§4.3). P7's save holds the same
+     record (PH2), so the by-value form stays.
+   - Big state already crosses as a pointer: a hull is its own realm. Its realm id, its placement and its exterior
+     cross, and its blocks stay in its own store.
+   - The size is not a risk: 104 bytes against the frame's limit of 1 MiB (`MAX_STREAM_FRAME_BYTES`,
+     `crates/wire/src/framing.rs:17`). The design sizes a player with an inventory at 0.5–2 KB (§8). The cost of the
+     size is the orchestrator's disk record of each transfer.
+   - If a thing ever needs a split, a size bound or a row of the table of kinds decides it, never the kind in the
+     crossing code (PH33).
+5. **The risk inside minor 50.** A shard of an older build cannot read the records. Today every shard runs one build.
+   D-31's floor at PREPARE stays owed for a mixed build.
+6. **A gate the track offers.** An orchestrator kill in a player's crossing, and the records bit for bit at the
+   destination (the switch on, the hover kept).
+
+Example: a player hovers over the home planet's sea with the switch on and flies into a hull's realm. If the
+orchestrator dies at the commit, it reads the 104 bytes back, and the player hovers on. If the planet's shard dies while
+the player stands on a beach, the player is lost until P7's save.

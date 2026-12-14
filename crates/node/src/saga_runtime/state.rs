@@ -305,6 +305,10 @@ pub struct SagaRuntimeRes {
     /// abort-reply egress that clears the source latch is a LATER sub-slice (3f-D); until then a lost
     /// crossing here is re-driven by the source's ongoing boundary detection (the `ReDriven` class).
     pub(crate) crossing_unresolved: u64,
+    /// ★ F1 (the step 1 plan's §3.37 item 4): durable and exterior crossing requests whose destination realm's owner
+    /// is latched dead (`LivenessTracker::is_latched_dead`). No saga starts toward a dead shard; the source re-drives
+    /// the same request, as for a destination with no head.
+    pub(crate) crossing_dest_dead: u64,
     /// Slice 3f-B: durable `CrossingRequest`s whose SUBJECT had no directory `OwnerRecord` at all (the
     /// entity's authority already moved / was revoked between the source's latch and this resolve). No
     /// owner to reply to ⇒ a counted drop.
@@ -597,6 +601,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn crossing_unresolved(&self) -> u64 {
         self.crossing_unresolved
+    }
+
+    /// ★ F1 (the step 1 plan's §3.37 item 4): crossing requests refused because the destination realm's owner is
+    /// latched dead. A run of these is a dead destination's realm being asked for until it comes back.
+    #[must_use]
+    pub fn crossing_dest_dead(&self) -> u64 {
+        self.crossing_dest_dead
     }
 
     /// Slice 3f-B — durable `CrossingRequest`s whose subject had no directory owner (authority already

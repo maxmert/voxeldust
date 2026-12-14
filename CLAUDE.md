@@ -229,6 +229,53 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     gap past the window when the death comes after the flush (60 ticks of confirmation + a 24-tick abort budget, not
     measured in a process cluster), a refused re-home strands the thing (re-driven without end); minor 50 rests on the
     track's reading of PH33 point 1 as the SL6 YES (committed on "Commit and proceed", not a ruling on the minor).
+    ★ PH34 (2026-12-14, "Commit and proceed. Then please give me the plan on all the fixes and on remaining physics
+    work"): S1.9 part 2 and PH33 COMMITTED LOCALLY (`20667c02`, not pushed); ★ PH34's BUILD (the step 1 plan's
+    §3.35–§3.36; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed): A KIND WITH NO ROW NEVER STARTS A DURABLE
+    CROSSING — the source asks the table (`kinds::crosses`) before it requests, keeps the thing whole and counts it
+    (`crossing_kind_held`); the receiver's refusal stays; D-31's floor for mixed builds owed (SL6); G-KIND-HELD a/b,
+    G-KIND-BOTH-SIDES and G-IDENTICAL PASS, the control FAILED as it must; vd-sim 773 pass. ★ THE PLAN
+    (`docs/investigation/2026-12-14/physics_plan.md`, the track's, NOT A RULING): close step 1 (S1.8 loose things, its
+    law step outside the fenced `transient.rs`; S1.9 part 3 the band follows the thing's own motion through the table of
+    kinds; one cluster session; the owed runs; one window session; S1.7 stays parked; THE GRIP BY THE GROUND'S KIND
+    moves beside step 3, because the wet ground and the gully snow are the client's own code today), then steps 2–6 in
+    PH6's order, each with its owed items first; THE FIXES ordered by whether they can happen today — FIRST THE HULL'S
+    RE-HOME (by a reading of the code, NOT RUN: one shard death strands a crossing hull; the red test first; three
+    parts: the orchestrator's unused gate `rehome.rs:41`, the target's arm, the table's child row; no wire change), then
+    the re-home's gap past the ledger's window, then THE CAMERA'S HEIGHT OVER A WALKER (about 3.4 m: the camera adds
+    `EYE_HEIGHT_M` 1.6 m over an eye the shard stands at 1.8 m; found in PH21's session, read again before its cure);
+    ONE QUESTION OWED: A0's size (104 / 78 bytes) and wire minor 50 (★ ANSWERED BY PH35).
+    ★ PH35 (2026-12-14, "Yes, let's keep what we have today. Player durability in the shard is another topic that we
+    will tackle later. Please proceed with your plan … Remember that all should be durable and performant, as we will
+    need to support a lot of players"): A0 RULED — a player's records cross BY VALUE at their measured size (104 / 78
+    bytes) at each crossing and each re-home, wire minor 50 for the shard links (the floor 49; the ledger cites PH33 and
+    PH35); NO POINTER in place of the bytes (the plan's §7.1: the crossing keeps them — the reliable `Saga` lane, the
+    orchestrator's redb snapshot, the re-drive; a pointer needs a shared store that HR1 and the one-writer store refuse;
+    a hull is already the pointer model); A THING AT REST (its records only in its shard's memory, lost with the shard
+    until P7's `player_ckpt`) IS THE OWNER'S LATER TOPIC (D-PHYS-1 (cc)); THE PLAN PROCEEDS in its order (F1, the
+    hull's re-home, first); ★★ THE OWNER'S CONDITION ON EVERY BUILD: DURABLE AND PERFORMANT FOR MANY PLAYERS (each
+    build states what a crash of each machine loses and its cost per thing per tick at a realm's count, SL9; measured
+    where it adds a per-tick path); §3.35's commit waited for the owner's word (PH36).
+    ★ PH35's BUILD — F1, THE HULL'S RE-HOME (2026-12-14; the step 1 plan's §3.37–§3.39; NOT A RULING; COMMITTED LOCALLY
+    on PH36's word, not pushed): the red run first (the new parent's shard died after the commit: no live shard held the
+    hull for 1 500 steps; the source releases it at the demote, CORRECTING the plan's "frozen ghost"); FOUR PARTS — the
+    orchestrator builds the hull's re-home from its `Ship` key (`crossing::subject_entity`), the saga machine ends an
+    exterior walk's re-home at the target's ack, the target lands a `Ship` key as its child by the table of kinds
+    (`kinds::re_home_child`), and NO CROSSING STARTS TOWARD A LATCHED-DEAD DESTINATION (`crossing_dest_dead`; else the
+    old parent sends the hull out again without end); no wire change; G-HULL-REHOME (i)/(ii) PASS (back at System 7 in
+    34–36 steps, 32–34 with no live holder), gates 2–5 PASS, each part off fails (the control); no per-tick path;
+    UPWARD, while the destination stays dead past the budget (RUN) — a downward crossing whose destination dies stays
+    STUCK, not lost (read in the code, NOT RUN; D-PHYS-1 (dd)); registered (ee)–(hh) (a loss path older than F1: an
+    exterior refused after the commit is held nowhere); ★ FOUND AFTER THE RUN (read in the code, NOT RUN; (ii)): a realm
+    that comes back from its file re-plants a hull that the directory names elsewhere and keeps a STALE COPY for ever
+    (both ways in older than F1; with F1 the copy duplicates a live hull; a realm cut off but alive keeps one in RAM,
+    inferred) — its cure F1b, the track's proposal.
+    ★ PH36 (2026-12-14, "Commit please. But hull rehome successfully worked before. Why did you need to build something
+    new?"): §3.35's fix, PH35's records and F1 COMMITTED LOCALLY in one commit, not pushed; THE QUESTION ANSWERED (not a
+    ruling): the hull's ORDINARY CROSSING worked before and F1 leaves it unchanged; F1 makes the ONE re-home machinery
+    (D-37), which brought back a player only, bring back a hull when its new parent's shard dies during the crossing (no
+    test ran it for a hull; the red run, §3.38: no live shard held the hull for 1 500 steps); no second machinery, no
+    wire change.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

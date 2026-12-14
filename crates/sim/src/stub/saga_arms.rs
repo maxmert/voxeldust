@@ -426,11 +426,12 @@ fn register_and_spawn_source_ghost(
 pub(crate) fn on_re_home(
     cmd: ReHomeCmd,
     config: &StubConfig,
-    regions: &RealmRegions,
+    regions: &mut RealmRegions,
     placements: &PlacementLedger,
     self_node: NodeId,
     clock: &ClockSample,
     dots: &mut Dots,
+    adopt: super::exterior::AdoptSide<'_>,
     applied: &mut AppliedSteps,
     registration: &mut GhostColliderRegistration,
     stats: &mut StubStats,
@@ -459,7 +460,9 @@ pub(crate) fn on_re_home(
         regions,
         placements,
         self_node,
+        clock.universe_tick,
         dots,
+        adopt,
         registration,
         stats,
         outbox,
@@ -483,8 +486,9 @@ pub(crate) fn on_re_home(
 /// back to the SOURCE shard (an upward hand-off ships the pose verbatim in the source's own frame),
 /// the target still holds the subject's RETAINED GHOST — and that dot is FLIPPED in place, never
 /// doubled (the batch-review MAJOR: a second dot for one EntityId left an orphan ghost whose expiring
-/// hold broadcast `EntityRemoved` for a live entity). A non-Entity subject is a counted no-op
-/// (`re_home_no_entity`). ★ THE THING COMES FROM ITS BYTES (PH33; the step 1 plan's §3.33 item 3): the
+/// hold broadcast `EntityRemoved` for a live entity). A subject that names no thing (a session or a realm key) is a
+/// counted no-op (`re_home_no_entity`); ★ a child realm's exterior key lands the child from its bytes by the table of
+/// kinds (F1, `kinds::re_home_child`). ★ THE THING COMES FROM ITS BYTES (PH33; the step 1 plan's §3.33 item 3): the
 /// flip takes the bytes' state where they came (the saga's record, as the pose is) and keeps its own
 /// where only the pose came; a pose alone for a thing this target does not hold whole is refused
 /// (`re_home_without_state`), and bytes that do not restore it are refused (`re_home_state_refused`).
@@ -500,6 +504,77 @@ pub(crate) fn on_re_home(
 fn re_home_apply(
     cmd: ReHomeCmd,
     config: &StubConfig,
+    regions: &mut RealmRegions,
+    placements: &PlacementLedger,
+    self_node: NodeId,
+    tick: UniverseTick,
+    dots: &mut Dots,
+    adopt: super::exterior::AdoptSide<'_>,
+    registration: &mut GhostColliderRegistration,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) -> bool {
+    // ★ THE KEY'S FORM SAYS HOW THE THING LANDS (F1; the step 1 plan's §3.37 item 3), the directory's own key space as the
+    // crossing's envelope reads it: an entity key commits the thing's own authority (an occupant lands), an exterior
+    // (`Ship`) key commits a child realm's exterior (the child lands as this realm's child). Each landing reads the
+    // thing's row on the table of kinds and refuses a thing whose row is not its own.
+    match cmd.subject {
+        DirectoryKey::Entity(entity) => re_home_occupant(
+            entity,
+            cmd,
+            config,
+            regions,
+            placements,
+            self_node,
+            dots,
+            registration,
+            stats,
+            outbox,
+        ),
+        DirectoryKey::Ship(entity) => {
+            let (pose, bytes) = re_home_payload(cmd.state);
+            let landed = super::kinds::re_home_child(
+                super::kinds::ChildReHome {
+                    entity,
+                    fence: cmd.new_fence,
+                    pose,
+                    bytes,
+                },
+                super::kinds::ChildLanding {
+                    config,
+                    regions,
+                    placements,
+                    adopt,
+                    tick,
+                    stats: &mut *stats,
+                    outbox,
+                },
+            );
+            stats.re_home_adopted += u64::from(landed);
+            landed
+        }
+        DirectoryKey::Session(_) | DirectoryKey::Realm(_) => {
+            stats.re_home_no_entity += 1;
+            false
+        }
+    }
+}
+
+/// The re-home's pose, with the thing's bytes where the saga held them (PH33; wire minor 50).
+fn re_home_payload(state: ReHomeState) -> (StampedPose, Option<Vec<u8>>) {
+    match state {
+        ReHomeState::PoseOnly(raw) => (raw, None),
+        ReHomeState::PoseAndState { pose, state } => (pose, Some(state)),
+    }
+}
+
+/// ★ AN OCCUPANT RE-HOMED UNDER ITS ENTITY KEY (D-37; PH33): restored from its bytes by its row, placed, then flipped onto
+/// the held thing or minted — the code of `re_home_apply` before F1, unchanged.
+#[allow(clippy::too_many_arguments)]
+fn re_home_occupant(
+    entity: EntityId,
+    cmd: ReHomeCmd,
+    config: &StubConfig,
     regions: &RealmRegions,
     placements: &PlacementLedger,
     self_node: NodeId,
@@ -508,17 +583,10 @@ fn re_home_apply(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) -> bool {
-    let Some(entity) = cmd.subject.transfer_subject_entity() else {
-        stats.re_home_no_entity += 1;
-        return false;
-    };
     // ★ THE THING'S OWN BYTES, WHERE THE SAGA HELD THEM (PH33; the step 1 plan's §3.33 item 3; wire minor 50), read whole
     // by the thing's row of the table of kinds before anything lands: bytes that do not restore it refuse the re-home
     // (HR2: never a default). A saga that held no bytes ships the pose alone.
-    let (raw, bytes) = match cmd.state {
-        ReHomeState::PoseOnly(raw) => (raw, None),
-        ReHomeState::PoseAndState { pose, state } => (pose, Some(state)),
-    };
+    let (raw, bytes) = re_home_payload(cmd.state);
     let restored = match bytes
         .map(|state| super::kinds::restore(entity, &state))
         .transpose()

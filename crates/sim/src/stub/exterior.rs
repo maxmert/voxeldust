@@ -206,7 +206,8 @@ pub(crate) fn shipped_spin(state: &[u8]) -> DVec3 {
 /// already placed in THIS realm's frame by `place_arriving_motion`. Idempotent on the applied-steps journal,
 /// so a re-emitted envelope adopts once and acks every time. Refused and counted when the blob does
 /// not decode or the destination named is not this realm: an exterior lands only in the realm that
-/// will author it.
+/// will author it. The effect is [`adopt_child`]; this wrapper keeps the envelope's journal and ack, in their
+/// order before F1 (the journal before the read: registered in the step 1 plan's §3.37).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adopt_exterior(
     transfer: TransferId,
@@ -225,64 +226,27 @@ pub(crate) fn adopt_exterior(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    let AdoptSide {
-        driven,
-        exterior,
-        owed,
-    } = side;
-    let child = RealmId::Ship(entity);
     let first = applied.journal_step(transfer, step_id) == super::StepOutcome::FirstApply;
     if first {
-        let blob = ExteriorState::decode(state);
-        let (Some(blob), true) = (blob, to_realm == config.realm) else {
-            stats.exterior_arrival_refused += 1;
-            tracing::error!(
-                %child,
-                into = ?to_realm,
-                own = %config.realm,
-                decodes = ExteriorState::decode(state).is_some(),
-                "refusing an exterior this realm cannot adopt — not its own realm, or an unreadable blob",
-            );
+        let adopted = adopt_child(
+            fence,
+            entity,
+            Arrived {
+                to_realm,
+                pose,
+                spin,
+                state,
+            },
+            config,
+            regions,
+            side,
+            tick,
+            stats,
+            outbox,
+        );
+        if !adopted {
             return;
-        };
-        // ★ THE ARRIVAL AT ITS RECORD (S1.4; S1.9 part 1, ruling PH-Q6, the step 1 plan's §3.29 item 4): the motion the
-        // source flushed, on the record's grids, which speaks at its tick. This realm steps it over the gap by its own law
-        // right after the inbound (the placement module's pass of the arrivals, outside this fence), and only then writes
-        // its centre, facing and berth row again, so the four agree bit for bit. Before S1.9 the record went on a straight
-        // line with no pull. A motion already on the grid keeps its velocity, facing and spin exactly (a crossing never
-        // changes a speed).
-        let arrived = AuthoredMotion::new(pose.pos, pose.vel, pose.orient, spin, pose.frame.tier());
-        let mut region = blob.region;
-        region.realm = child;
-        region.parent = Some(config.realm);
-        region.center = ParentCentre::authored(arrived.place());
-        regions.adopt_child(region);
-        // The hull restates what it IS to its new parent (slice 3): it is adopted with no push and no facts.
-        driven.adopt_arrival(child, arrived, pose.universe_tick, tick);
-        exterior.0.insert(child, fence);
-        // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
-        super::lineage::lineage_owed(child, owed);
-        // ★ THE ATTITUDE IT STANDS IN (2026-09-27), held with this realm's berthed facings — the same fact the berth row
-        // makes durable after the catch-up.
-        regions.set_facing(child, arrived.orient());
-        // WHO RUNS THE HULL: the directory says; the reply fills the up-lanes' admission map.
-        outbox.push_flow(
-            config.orchestrator,
-            MsgClass::Saga,
-            &InterShardFlow::Directory(DirectoryOp::HeadRead {
-                key: DirectoryKey::Realm(child),
-            }),
-        );
-        stats.exterior_adopted += 1;
-        tracing::info!(
-            %child,
-            own = %config.realm,
-            ?fence,
-            at_tick = tick.0,
-            record_tick = pose.universe_tick.0,
-            pos_m = %vd_core::pose::describe(pose.pos, pose.frame),
-            "EXTERIOR ADOPTED: this realm authors the hull's placement from now on",
-        );
+        }
     }
     outbox.push_flow(
         config.orchestrator,
@@ -292,6 +256,102 @@ pub(crate) fn adopt_exterior(
             step_id,
         }),
     );
+}
+
+/// An exterior's arrival at its new parent: the realm it names, its pose and spin already placed in that realm's frame,
+/// and its bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrived<'a> {
+    pub to_realm: RealmId,
+    pub pose: StampedPose,
+    pub spin: DVec3,
+    pub state: &'a [u8],
+}
+
+/// ★ A HULL LANDS AS THIS REALM'S CHILD (F1; the step 1 plan's §3.37 item 3): the effect of an exterior's adoption, shared
+/// by the crossing's envelope ([`adopt_exterior`], which journals and acks) and the re-home
+/// (`stub::kinds::re_home_child`, whose caller journals and acks). The hull goes onto the roster and into the moving
+/// children's book at its arrival's place, its lease at `fence`, its lineage owed; the law steps it over the gap. Returns
+/// whether the hull is adopted: an unreadable blob, or a destination that is not this realm, refuses it, counted
+/// (`exterior_arrival_refused`).
+///
+/// **Example.** The galaxy's shard dies after a hull's commit. The orchestrator re-homes the hull to System 7 with its
+/// exterior bytes, and System 7 adopts it here at the flushed place, at the re-home's fence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adopt_child(
+    fence: Fence,
+    entity: EntityId,
+    arrived: Arrived<'_>,
+    config: &StubConfig,
+    regions: &mut RealmRegions,
+    side: AdoptSide<'_>,
+    tick: UniverseTick,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) -> bool {
+    let AdoptSide {
+        driven,
+        exterior,
+        owed,
+    } = side;
+    let Arrived {
+        to_realm,
+        pose,
+        spin,
+        state,
+    } = arrived;
+    let child = RealmId::Ship(entity);
+    let blob = ExteriorState::decode(state);
+    let (Some(blob), true) = (blob, to_realm == config.realm) else {
+        stats.exterior_arrival_refused += 1;
+        tracing::error!(
+            %child,
+            into = ?to_realm,
+            own = %config.realm,
+            decodes = ExteriorState::decode(state).is_some(),
+            "refusing an exterior this realm cannot adopt — not its own realm, or an unreadable blob",
+        );
+        return false;
+    };
+    // ★ THE ARRIVAL AT ITS RECORD (S1.4; S1.9 part 1, ruling PH-Q6, the step 1 plan's §3.29 item 4): the motion the
+    // source flushed, on the record's grids, which speaks at its tick. This realm steps it over the gap by its own law
+    // right after the inbound (the placement module's pass of the arrivals, outside this fence), and only then writes
+    // its centre, facing and berth row again, so the four agree bit for bit. Before S1.9 the record went on a straight
+    // line with no pull. A motion already on the grid keeps its velocity, facing and spin exactly (a crossing never
+    // changes a speed).
+    let arrived = AuthoredMotion::new(pose.pos, pose.vel, pose.orient, spin, pose.frame.tier());
+    let mut region = blob.region;
+    region.realm = child;
+    region.parent = Some(config.realm);
+    region.center = ParentCentre::authored(arrived.place());
+    regions.adopt_child(region);
+    // The hull restates what it IS to its new parent (slice 3): it is adopted with no push and no facts.
+    driven.adopt_arrival(child, arrived, pose.universe_tick, tick);
+    exterior.0.insert(child, fence);
+    // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
+    super::lineage::lineage_owed(child, owed);
+    // ★ THE ATTITUDE IT STANDS IN (2026-09-27), held with this realm's berthed facings — the same fact the berth row
+    // makes durable after the catch-up.
+    regions.set_facing(child, arrived.orient());
+    // WHO RUNS THE HULL: the directory says; the reply fills the up-lanes' admission map.
+    outbox.push_flow(
+        config.orchestrator,
+        MsgClass::Saga,
+        &InterShardFlow::Directory(DirectoryOp::HeadRead {
+            key: DirectoryKey::Realm(child),
+        }),
+    );
+    stats.exterior_adopted += 1;
+    tracing::info!(
+        %child,
+        own = %config.realm,
+        ?fence,
+        at_tick = tick.0,
+        record_tick = pose.universe_tick.0,
+        pos_m = %vd_core::pose::describe(pose.pos, pose.frame),
+        "EXTERIOR ADOPTED: this realm authors the hull's placement from now on",
+    );
+    true
 }
 
 /// THE SOURCE RELEASES an exterior at the demote: off the roster, out of the driven set, the lease

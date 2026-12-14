@@ -543,6 +543,9 @@ Each answer below is a ruling. Each states the question as the owner saw it, the
   movement contract's sentence on the medium stand).
 - Example: before step 1 ends, the owner sees the measured size of a hull's record at a crossing (its place,
   velocity, attitude, spin and facts), and only then does a hull cross with its spin.
+- ★ A0 ANSWERED BY PH35 (2026-12-14): a player's records cross by value at their measured size (104 bytes with a
+  suit, 78 without), once at each crossing and once at each re-home, on wire minor 50 for the shard links (the floor
+  49). A1, A3 and A6 stay owed at their steps.
 
 **PH-Q16 (2026-12-11). THE BINDING TEXTS CHANGE WITH THEIR CODE; NO GHOST COLLIDER — YES.**
 - The question as the owner saw it: 22 older design texts say things that the physics rulings change; each
@@ -1642,3 +1645,128 @@ one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); n
   shard dies after the directory's commit. The re-home goes to the shard that owns the realm of the pose: the planet's
   shard. The planet's shard receives the pose and the player's own 104 bytes and lands the player with the switch on.
   The player hovers on. No shard built anything for the player.
+
+## PH34. COMMIT; PROCEED; THE PLAN OF ALL THE FIXES AND OF THE REMAINING PHYSICS (2026-12-14)
+
+- The owner: *"Commit and proceed. Then please give me the plan on all the fixes and on remaining physics work (this is
+  what we started initially here)"*
+  1. ★ COMMIT: S1.9 part 2 and PH33 are COMMITTED LOCALLY in one commit (`20667c02`), not pushed.
+  2. ★ PROCEED: the track built the next fix that it named (the step 1 plan's §3.35–§3.36). NOT COMMITTED: the commit
+     word covered the work that existed then.
+  3. ★ THE PLAN: `docs/investigation/2026-12-14/physics_plan.md` (the track's plan, NOT A RULING): what closes step 1,
+     steps 2–6 in PH6's order (each with what is ruled and what is still owed before it starts), the fixes ordered by
+     whether they can happen in today's game, the owner's word in one list, and one question.
+- What stands: PH30, PH23's condition, SL6, no commit and no push without the owner's word, B74, PH-Q14.
+
+### PH34's build: the source keeps a thing whose kind has no row (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+
+The plan's §3.35 holds the design and the gates (written before the build and the run); §3.36 holds the run. Each item
+is the track's decision under PH30. No tolerance changed.
+1. ★ ONE PREDICATE ON THE TABLE (`kinds::crosses`): a thing can cross on a durable lane when its kind has a row. The
+   receiver's refusal (`kinds::land`) reads the same row, so the two answers cannot differ.
+2. ★ THE SOURCE ASKS BEFORE IT REQUESTS (`containment::fan_out_crossing`), on the occupant's lane and the exterior's
+   lane. A thing whose kind has no row gets no request, no latch and no re-drive. It stays whole at its source, the law
+   steps it there, and the source counts it once a dwell (`crossing_kind_held`).
+3. The transient lane does not ask: the batch holds any transient kind.
+4. The receiver's refusal stays as the second guard (`crossing_kind_refused`).
+5. WHY THE SOURCE: in one build every shard reads the same table, and the source is the earliest shard that can know
+   with no new data. A refusal at the destination or the orchestrator before the commit needs new data (an SL6 ask).
+   D-31's floor for a cluster of mixed builds stays owed.
+6. CORRECTED (PH33's record): the durable kind with no row today is `NamedConstruction`; a dropped block is transient
+   and crosses by the batch. After the commit the saga never aborts: it re-drives the promote.
+- The run: G-KIND-HELD (a) and (b) with G-IDENTICAL and G-KIND-BOTH-SIDES PASS at the first run. The control (the two
+  checks off in a copy) FAILED both gates at the named construction, as it must; the source was restored and checked.
+  vd-sim 773 pass (7 ignored); the fence (`crate_isolation` 8) and seven crossing and transient scenario files pass;
+  fmt and clippy are clean on vd-sim. Not run: HR5's coverage and the cluster gates (B74).
+- Reachability: today no production code makes a durable thing whose kind has no row (the login makes players; the
+  hull tools make hulls). The fix makes the next durable kind safe before its row exists.
+- Example: a named construction drifts out of a hull's realm. The hull's shard keeps it and counts it once a dwell (5
+  ticks). No saga starts. A player at the same place crosses as before.
+
+## PH35. KEEP THE RECORDS AS THEY ARE; DURABILITY AT REST LATER; PROCEED WITH THE PLAN (2026-12-14)
+
+- The owner, after the track's answer on durability, lost messages and pointers (the plan's §7.1): *"Yes, let's keep
+  what we have today. Player durability in the shard is another topic that we will tackle later. Please proceed with
+  your plan you've presented me. Remember that all should be durable and performant, as we will need to support a lot
+  of players."*
+  1. ★ A0 RULED (PH-Q15 answered YES): a player's records cross BY VALUE at their measured size, 104 bytes with a suit
+     and 78 without, once at each crossing and once at each re-home (`ReHomeState::PoseAndState`). Wire minor 50 is
+     for the shard links only, and the floor stays 49. The ledger's entry for minor 50 now cites PH33 and PH35. No
+     pointer crosses in place of the bytes (the plan's §7.1 item 4).
+  2. ★ A THING AT REST IS ANOTHER TOPIC, LATER: between crossings a thing's records live only in the memory of its
+     shard, and a shard's death loses it until P7's save (`player_ckpt`, `docs/design/identity_persistence.md` §5.4).
+     The owner takes this up later. It is registered (D-PHYS-1 (cc)), not built now.
+  3. ★ THE PLAN PROCEEDS in its order (`docs/investigation/2026-12-14/physics_plan.md` §5): F1, the hull's re-home,
+     first (the red test first), then S1.8, then S1.9 part 3. The track's reading: "proceed" is not a commit word, so
+     §3.35's fix stays uncommitted until the owner says "commit" (the standing rule on commits).
+  4. ★★ THE OWNER'S CONDITION ON EVERY BUILD (beside PH23's): DURABLE AND PERFORMANT FOR MANY PLAYERS. The track's
+     reading of how to apply it: each build states what a crash of each machine loses, and its cost for one thing,
+     each tick, at the count of things a realm can hold (SL9: no per-tick walk of all children, a lookup and never a
+     scan), and it measures that cost where the build adds a per-tick path.
+- What stands: PH30, PH23's condition, SL6, no commit and no push without the owner's word, B74, PH-Q14.
+- Example: a player hovers with the switch on and flies into a hull. The crossing carries the 104 bytes; if the
+  orchestrator crashes at the commit, it reads them back and the player hovers on. If the planet's shard dies while the
+  player stands on a beach, the player is lost; that case is the later topic of item 2.
+
+### PH35's build: F1, the hull's re-home (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+
+The plan's §3.37 holds the design and the gates (written before the red test, the build and any run); §3.38 holds the
+red run and §3.39 the run. Each item is the track's decision under PH30. No tolerance changed. No wire change and no SL6
+ask: the re-home command already carries any directory key and the thing's bytes (minor 50, ruled by PH35).
+1. ★ THE RED RUN FIRST (§3.38): when the new parent's shard died after the commit, no live shard held the hull for 1 500
+   steps. CORRECTED (the plan of 2026-12-14): the source releases the hull at the demote, so after the death no shard
+   holds it; there is no "frozen ghost".
+2. ★ THE ORCHESTRATOR BUILDS THE HULL'S RE-HOME from its `Ship` key by the crossing's own rule
+   (`crossing::subject_entity`): the key names the hull's entity only in an exterior walk.
+3. ★ THE SAGA MACHINE ENDS AN EXTERIOR WALK'S RE-HOME AT THE TARGET'S ACK (`dest_delivered` from the walk's exterior
+   flag, as at the first commit). An occupant's re-home does not change.
+4. ★ THE TARGET LANDS A `Ship` KEY AS ITS CHILD BY THE TABLE OF KINDS (`kinds::re_home_child`): only a thing whose row
+   is a child, only from its bytes; the pose and the spin placed by the crossing's own call; the adopt is the exterior's
+   own effect (`exterior::adopt_child`). An `Entity` key lands an occupant as before.
+5. ★ NO CROSSING STARTS TOWARD A DEAD DESTINATION: the orchestrator reads the liveness latch of the destination realm's
+   owner and counts the request (`crossing_dest_dead`); the thing stays whole at its source, which re-drives as before.
+   Without it the old parent sends the hull out again toward the dead shard, without end.
+- The run (§3.39): G-HULL-REHOME (i) and (ii) PASS at the first run with the cure: the hull is back at System 7 34–36
+  steps after the death (32–34 steps with no live holder, the tolerance 100), the hull is told again, and for 1 000 more
+  steps System 7 holds it while the orchestrator refuses each request toward the dead galaxy (18). The saga machine's,
+  the orchestrator's and the target's gates (G-IDENTICAL on two shard kinds) PASS; vd-sim 776, vd-node 215 and six
+  scenario files pass; fmt and clippy are clean. The control: each of the four parts off fails G-HULL-REHOME.
+- ADDED after the run (§3.39 item 7, each tolerance written before its own run): the target's berth row (one row for
+  the hull at the re-home's fence, its offset the roster's centre bit for bit, on two shard kinds) and a pose that the
+  target cannot place (counted, not acked, nothing landed) PASS at the first run.
+- PH35's condition: no per-tick path (one lookup a request, one adopt a re-home). CORRECTED after the run (the claims
+  scoped): a crash loses nothing on an UPWARD crossing while the destination stays dead past the confirmation and the
+  abort budget (RUN). Read in the code, NOT RUN: a destination that comes back on its node before the re-home finishes
+  the walk itself; on a DOWNWARD crossing nothing is lost, but the thing is STUCK until the dead realm has a live owner
+  again (D-PHYS-1 (dd)); the orchestrator's death during the re-home loses nothing.
+- ★ FOUND AFTER THE RUN (§3.39 item 8; read in the code, NOT RUN): a realm that comes back from its file re-plants a
+  hull that the directory names elsewhere, and keeps it as a STALE COPY for ever (one lease request a tick; nothing
+  lost). Both ways in are older than F1 (CORRECTED before the report): a source confirmed dead between the commit and
+  its demote, and a destination that comes back from its file after the re-home's commit. With F1 the copy duplicates a
+  live hull; before F1 it was the hull's only trace. The cure, F1b, is the track's proposal (D-PHYS-1 (ii)). Not covered
+  by it (inferred, NOT RUN): a realm cut off past the confirmation but alive keeps the hull in RAM; with F1 that is a
+  duplicate.
+- REGISTERED (D-PHYS-1 (dd)–(ii)): the downward case; the steps with no live holder; a loss path older than F1 (an
+  exterior that its destination refuses after the commit is held nowhere); the transient lane toward a dead destination;
+  the latch in RAM only; the stale copy. Not run: HR5's coverage and the cluster gates (B74).
+- Example: a hull climbs out of System 7, and the galaxy's shard dies at the commit. 36 steps later System 7 holds the
+  hull again, and the hull's push reaches System 7 with the same six numbers. System 7 asks again to move the hull, the
+  orchestrator sees the dead galaxy and starts nothing, and the hull flies on in System 7.
+
+## PH36. COMMIT; WHY F1 WAS NEEDED (2026-12-14)
+
+- The owner: *"Commit please. But hull rehome successfully worked before. Why did you need to build something new?"*
+  1. ★ COMMIT: §3.35's fix (PH34's build), PH35's records and F1 (PH35's build) are COMMITTED LOCALLY in one commit, not
+     pushed.
+  2. ★ THE QUESTION ANSWERED (the track's answer, not a ruling). Two things carry the name "re-home":
+     - The hull's ORDINARY CROSSING (its parent changes, for example from System 7 to the galaxy) worked before F1. F1
+       does not change it: its old test keeps its numbers ("berth 7 steps, out 56, told 2, down 528, told again 2").
+     - THE RE-HOME AFTER A DEATH (D-37) brings a thing back when its new parent's shard dies during the crossing. Before
+       F1 it worked for a player only, and no test ran it for a hull. The red run (§3.38) showed it: after the galaxy's
+       death no live shard held the hull for 1 500 steps.
+     - F1 adds no second machinery. It lets the one re-home machinery carry a hull: one rule that the crossing and the
+       re-home share, one line in the saga machine, the target's route through the table of kinds, and one check of the
+       existing liveness latch. No wire change.
+- What stands: PH30, PH23's and PH35's conditions, SL6, no push without the owner's word, B74, PH-Q14.
+- Example: a hull climbs out of System 7, and the galaxy's shard dies just after the directory's commit. Before F1 the
+  hull flew on with no parent for the rest of the run. With F1 System 7 holds it again 34–36 steps later.

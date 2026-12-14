@@ -1046,6 +1046,11 @@ fn fan_out_crossing(
             subject_fence = ?subject_fence,
             "EXTERIOR CROSSING DECIDED: a driven child left this realm or entered a sibling",
         );
+        // ★ A KIND WITH NO ROW NEVER STARTS A CROSSING (the step 1 plan's §3.35): asked before the latch.
+        if !super::kinds::crosses(entity) {
+            keep_kind_with_no_row(ctx, entity, to_realm, state, stats);
+            return;
+        }
         // Latched exactly like a durable subject: one request per crossing, re-driven on the ttl,
         // suppressed while in flight. The subject is the child's EXTERIOR key, and the fence is the
         // exterior lease this realm holds — the saga's CAS expectation.
@@ -1104,6 +1109,11 @@ fn fan_out_crossing(
                 stats.crossing_durable_no_session += 1;
                 return;
             };
+            // ★ A KIND WITH NO ROW NEVER STARTS A CROSSING (the step 1 plan's §3.35): asked before the latch.
+            if !super::kinds::crosses(entity) {
+                keep_kind_with_no_row(ctx, entity, to_realm, state, stats);
+                return;
+            }
             // The durable transfer request — latched so exactly ONE fires per crossing. The `Vacant`
             // arm inserts the deterministic latch id + emits + arms the cooldown; the `Occupied` arm
             // (already in-flight) is the SUPPRESS no-op. `Entry` (not `contains_key`+`insert`) so there
@@ -1191,6 +1201,31 @@ fn fan_out_crossing(
             stats.transient_crossings_requested += 1;
         }
     }
+}
+
+/// ★ THE SOURCE KEEPS A THING WHOSE KIND HAS NO ROW (the step 1 plan's §3.35): no request, no latch and no re-drive. The
+/// dwell is armed, so the source decides again once per dwell, and each decision counts (`crossing_kind_held`). The thing
+/// stays whole here, and the law steps it here. A durable crossing of a kind with no row would be refused by the
+/// destination after the directory's commit, and then no shard would hold the thing whole.
+///
+/// **Example.** A named construction (a durable kind with no row yet) drifts out of a hull's realm. The hull's shard keeps
+/// it and asks for nothing; a player at the same place crosses as before.
+fn keep_kind_with_no_row(
+    ctx: &CrossingCtx<'_>,
+    entity: EntityId,
+    to_realm: RealmId,
+    state: &mut CrossingState,
+    stats: &mut StubStats,
+) {
+    state.last_commit_tick = Some(ctx.clock.local_tick);
+    stats.crossing_kind_held += 1;
+    tracing::debug!(
+        entity = entity.0,
+        from_realm = ?ctx.config.realm,
+        to_realm = ?to_realm,
+        kind_tag = entity.kind_tag(),
+        "CROSSING KEPT: the thing's kind has no row on the table of kinds — no request",
+    );
 }
 
 /// Slice 3f-D4 (DEFERRED D-43 #2) + the D-WORLD-2 exhaustion cure — the per-tick RE-DRIVE of a

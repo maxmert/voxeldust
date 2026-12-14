@@ -788,6 +788,12 @@ pub(crate) fn on_directory_reply(
                 identity.node_id,
                 clock,
                 dots,
+                // ★ The stores a re-homed child lands in (F1; the step 1 plan's §3.37 item 3), as at the envelope.
+                crate::stub::exterior::AdoptSide {
+                    driven,
+                    exterior,
+                    owed: lineage.owed,
+                },
                 applied,
                 registration,
                 stats,

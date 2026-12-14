@@ -2173,7 +2173,7 @@ fn a_zero_dwell_boundary_tuning_fails_loud_at_boot() {
 
 /// The escape forest with a HULL berthed inside the own-shell: root ⊃ parent ⊃ own (r = 1000) ⊃ hull
 /// (a 20 m shell at x = 500). The hull is a DRIVEN child the shard authors.
-fn plant_escape_regions_with_hull(rig: &mut Rig, hull: RealmId) {
+pub(super) fn plant_escape_regions_with_hull(rig: &mut Rig, hull: RealmId) {
     let parent = region(PARENT_REALM, Some(ROOT_REALM), DVec3::ZERO, 100_000.0);
     let own_small = region(OWN_REALM, Some(PARENT_REALM), DVec3::ZERO, 1000.0);
     let berth = region(hull, Some(OWN_REALM), DVec3::new(500.0, 0.0, 0.0), 20.0);
@@ -2187,7 +2187,7 @@ fn hull_child() -> (RealmId, EntityId) {
 }
 
 /// The hull driven at `pos_m` from its berth (its stood place in this realm's frame), moving at `vel_mps`.
-fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DVec3) {
+pub(super) fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DVec3) {
     let (berth, tier) = rig.world.resource::<RealmRegions>().stood_place(hull);
     rig.world
         .resource_mut::<crate::stub::authored::MovingChildren>()
@@ -2312,7 +2312,7 @@ fn a_driven_child_whose_exterior_this_realm_does_not_hold_is_skipped_and_counted
 }
 
 /// The `ExteriorCrossingRequest`s that rode the wire to the orchestrator.
-fn exterior_requests(
+pub(super) fn exterior_requests(
     sent: &[(NodeId, MsgClass, Vec<u8>)],
 ) -> Vec<vd_wire::intershard::ExteriorCrossingRequest> {
     sent.iter()

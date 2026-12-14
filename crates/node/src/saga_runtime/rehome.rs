@@ -26,7 +26,9 @@ use vd_wire::intershard::{
 use vd_wire::seams::directory::DirectoryKey;
 
 /// Build the `ReHome` adopt envelope the saga ships to a re-home `target` (D-37). Returns `None` (a
-/// no-op) for a non-Entity subject or a missing flushed pose. A DEDICATED arm (NOT `Promote`): the target
+/// no-op) for a subject that names no entity or a missing flushed pose. ★ An exterior walk's `Ship` key names its hull
+/// (F1; the step 1 plan's §3.37 item 1), by the crossing's own rule (`crossing::subject_entity`). A DEDICATED arm (NOT
+/// `Promote`): the target
 /// RECONSTRUCTS the subject from the carried [`ReHomeState`], having no pre-existing ghost. `new_fence` is the
 /// post-CAS authority fence (fence rule 1). Monomorphic helper so the executor arm stays branchless (HR5).
 /// ★ THE THING'S OWN BYTES RIDE WITH ITS POSE (ruling PH33; the step 1 plan's §3.33 item 3): the bytes the source
@@ -38,7 +40,7 @@ pub(crate) fn build_rehome(
     flush_state: &[u8],
     epoch: EpochId,
 ) -> Option<InterShardFlow> {
-    let _entity = ctx.subject.transfer_subject_entity()?;
+    let _entity = super::crossing::subject_entity(ctx)?;
     // VERBATIM, in the source's own frame — see `build_crossing` for the whole reason. The re-home adopt is
     // the second place a pose enters a shard, and it is the receiver there that converts.
     let pose = flush_pose?;
@@ -71,7 +73,7 @@ pub(crate) fn rehome_state(pose: StampedPose, flush_state: &[u8]) -> ReHomeState
     }
 }
 
-/// Push the re-home adopt to `target` if one can be built (Entity subject + a stashed pose), else a LOUD
+/// Push the re-home adopt to `target` if one can be built (a subject that names an entity + a stashed pose), else a LOUD
 /// no-op (mirrors `emit_crossing`). Holds the Some/None branch (covered both ways by unit tests) so the
 /// executor arm stays a branchless dispatch (HR5).
 pub(crate) fn emit_rehome(
@@ -87,7 +89,7 @@ pub(crate) fn emit_rehome(
         Some(rehome) => outbox.push_flow(target, MsgClass::Saga, &rehome),
         None => tracing::warn!(
             transfer = ctx.transfer.0,
-            "ReHomeAdopt skipped: non-Entity subject or no flushed pose"
+            "ReHomeAdopt skipped: a subject that names no entity, or no flushed pose"
         ),
     }
 }

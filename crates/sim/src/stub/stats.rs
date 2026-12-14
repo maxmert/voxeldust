@@ -71,6 +71,10 @@ pub struct StubStats {
     /// ★ Durable crossings REFUSED because the thing's kind has no row on the table of kinds (PH33; the step 1 plan's §3.33
     /// item 1; `stub::kinds`): not adopted, not buffered, not acked, its bytes never read. 0 in a healthy run.
     pub crossing_kind_refused: u64,
+    /// ★ Durable crossings the SOURCE kept back because the thing's kind has no row on the table of kinds (the step 1 plan's
+    /// §3.35; `stub::kinds::crosses`): no request, no latch, no re-drive; the dwell armed, so the source decides again once
+    /// per dwell, and each decision counts. 0 in a healthy run: today only players and hulls are durable things.
+    pub crossing_kind_held: u64,
     /// ★ Ticks in which the law found an occupant whose own state had not landed and did not step it (PH33; §3.33 item 2):
     /// one count for each such occupant at each tick of the walkers' pass. 0 in a healthy run (a destination's slot is a
     /// ghost until its bytes land, and a ghost is not stepped).

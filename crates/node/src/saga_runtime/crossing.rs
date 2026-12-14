@@ -11,7 +11,7 @@
 
 use super::SagaRuntimeRes;
 use vd_core::pose::StampedPose;
-use vd_core::{EpochId, Fence, NodeId, SessionId, TransferId};
+use vd_core::{EntityId, EpochId, Fence, NodeId, SessionId, TransferId};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
@@ -35,12 +35,7 @@ fn build_crossing(
     flush_state: &[u8],
     epoch: EpochId,
 ) -> Option<InterShardFlow> {
-    // An exterior's envelope names the child by the entity its `Ship` key is named by; every other
-    // subject keeps the per-entity extraction (a hull can never be mis-adopted by an occupant path).
-    let entity = match ctx.subject {
-        DirectoryKey::Ship(entity) if ctx.exterior => entity,
-        other => other.transfer_subject_entity()?,
-    };
+    let entity = subject_entity(ctx)?;
     // THE POSE TRAVELS VERBATIM, carrying the SOURCE's own frame tag. The saga is a courier: it holds no
     // ephemeris and knows where no realm sits, so there is nothing here it could correctly convert.
     //
@@ -67,6 +62,20 @@ fn build_crossing(
             state: flush_state.to_vec(),
         },
     }))
+}
+
+/// ★ THE ENTITY THAT A CROSSING'S OR A RE-HOME'S ENVELOPE NAMES (F1; the step 1 plan's §3.37 item 1): an exterior walk's
+/// `Ship` key names its hull; every other subject keeps the per-entity extraction, so an occupant's path can never adopt a
+/// hull. `None` for a subject that names no entity. One rule for both envelopes ([`build_crossing`] and
+/// `rehome::build_rehome`).
+///
+/// **Example.** A hull leaves System 7 on its `Ship` key: the crossing and, when the galaxy's shard dies after the commit,
+/// the re-home back to System 7 both name the hull's entity. A `Ship` key outside an exterior walk names nothing.
+pub(crate) fn subject_entity(ctx: &SagaCtx) -> Option<EntityId> {
+    match ctx.subject {
+        DirectoryKey::Ship(entity) if ctx.exterior => Some(entity),
+        other => other.transfer_subject_entity(),
+    }
 }
 
 /// Stash the source's flushed pose onto its live saga, BEFORE the `SourceFlushed` event is
@@ -113,8 +122,9 @@ pub(crate) fn emit_crossing(
 /// if the head fence advanced between latch and resolve. `ctx.expected_fence` is the CURRENT head fence (the
 /// CAS expectation), which is distinct from the id fence by design.
 ///
-/// MONOMORPHIC (no generic body): ALL branching is the single 3-arm `match` on the three head reads (NOT a
-/// let-else), so each outcome — start / unresolved / subject-gone — is a covered region (HR5). An
+/// MONOMORPHIC (no generic body): ALL branching is the single `match` on the three head reads (NOT a
+/// let-else), so each outcome — redelivered / dead destination (F1) / start / unresolved / subject-gone — is a
+/// covered region (HR5). An
 /// unresolved crossing is COUNTED + warned, never replied to (no saga ⇒ no abort machinery to reply
 /// from); the SOURCE heals it (D-WORLD-2): its armed ttl re-drive re-presents the SAME id (absorbed
 /// by the `contains_key` guard if a dup DID start), and on budget exhaustion it aborts locally,
@@ -140,6 +150,15 @@ pub(crate) fn handle_crossing_request(
         // entity stays over the boundary (`ReDriven`), so this arm is the common steady-state case.
         (Some(_subj), Some(_dest_rec), Some(_sess_rec))
             if runtime.sagas.contains_key(&transfer) => {}
+        // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4): the destination realm's owner is
+        // latched dead (a failed delivery set the latch; its next message clears it). Counted only, no reply and no log
+        // line a request (many things can stand at a dead realm's edge, PH35): the source re-drives the same request as
+        // for a destination with no head, and the thing stays whole at its source.
+        (Some(_subj), Some(dest_rec), Some(_sess_rec))
+            if runtime.liveness.is_latched_dead(dest_rec.authority.node()) =>
+        {
+            runtime.crossing_dest_dead += 1;
+        }
         (Some(subj), Some(dest_rec), Some(sess_rec)) => {
             let ctx = SagaCtx {
                 transfer,
@@ -297,7 +316,8 @@ pub(crate) fn handle_transient_crossing_request(
 /// Two heads, not three: the subject's (it must be held by the SENDER, or the request is unattested
 /// and counted) and the destination realm's. No session: an exterior has no client input to cut.
 /// A destination that is not running yet answers no head, and the source's ttl re-drive owns the
-/// retry — the hull keeps flying in its old parent until the destination boots.
+/// retry — the hull keeps flying in its old parent until the destination boots. A destination whose
+/// owner is latched dead starts nothing either (F1), counted `crossing_dest_dead`.
 pub(crate) fn handle_exterior_crossing_request(
     runtime: &mut SagaRuntimeRes,
     dir: &DirectoryCore,
@@ -319,6 +339,13 @@ pub(crate) fn handle_exterior_crossing_request(
                 sender = ?from,
                 "EXTERIOR CROSSING UNATTESTED: the sender does not hold the exterior — dropped",
             );
+        }
+        // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4), as for an occupant: the hull
+        // keeps flying in its old parent, which re-drives the request until the destination's realm has a live owner.
+        (Some(_), Some(dest_rec))
+            if runtime.liveness.is_latched_dead(dest_rec.authority.node()) =>
+        {
+            runtime.crossing_dest_dead += 1;
         }
         (Some(subj), Some(dest_rec)) => {
             let ctx = SagaCtx {

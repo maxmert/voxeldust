@@ -5,23 +5,27 @@
 //!
 //! Each row states, for its kind:
 //! - the spin that rides with the pose ([`spin_of`]; nought for a kind that states none);
-//! - where the thing lands, and how it lands from its own bytes ([`land`], [`restore`]);
+//! - where the thing lands, and how it lands from its own bytes ([`land`], [`restore`]; a child's re-home under its
+//!   exterior key, [`re_home_child`], F1);
 //! - its bytes out at the source's flush, with the start of its own hold over the hand-over ([`hand_over`]);
 //! - the login's first spawn ([`born_at_login`]: B145's interim, the one place that makes a player until P7's saved
 //!   record).
 //!
 //! Today the table has two rows: a player lands as an occupant of the realm, and a hull lands as a child realm of its new
-//! parent. A kind with no row is refused at the receiver and counted (`crossing_kind_refused`); its bytes are never read
-//! as a default (HR2). A new kind is one new row, and the crossing code does not change.
+//! parent. A thing whose kind has no row never starts a durable crossing: its source asks the table first ([`crosses`])
+//! and keeps it (the step 1 plan's §3.35). A kind with no row that arrives anyway is refused at the receiver and counted
+//! (`crossing_kind_refused`); its bytes are never read as a default (HR2). A new kind is one new row, and the crossing
+//! code does not change. A transient kind needs no row: it crosses by the batch, which holds any transient kind.
 //!
 //! The mismatch with the binding trait (registered against D-31): the trait takes a `World` and an `Entity`; the rows here
 //! take the stub's own stores (the occupants' table, the moving children's book).
 //!
 //! **Example.** A player hovers over the home planet's sea with the suit's switch on and flies into a hull's realm. The
 //! hull's shard reads the player's 104 bytes by the player's row and lands the player as an occupant, with the suit and
-//! its switch on. A dropped block that crosses the same boundary finds no row: the hull's shard refuses it and counts it.
+//! its switch on. A named construction (a durable kind with no row yet) at the same boundary finds no row: the hull's
+//! shard keeps it, counts it and requests no crossing.
 
-use super::exterior::AdoptSide;
+use super::exterior::{AdoptSide, Arrived};
 use super::walker::Walker;
 use super::{AppliedSteps, Dot, Dots, PendingCrossings, RealmRegions, StubConfig, StubStats};
 use crate::runtime::OutboundBox;
@@ -29,6 +33,7 @@ use vd_core::entity_kind::EntityKind;
 use vd_core::glam::DVec3;
 use vd_core::ids::UniverseTick;
 use vd_core::occupant::{Records, RecordsRefused};
+use vd_core::placement::PlacementLedger;
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{EntityId, Fence, TransferId};
 
@@ -43,13 +48,25 @@ enum Lands {
     Nowhere,
 }
 
-/// ★ THE ROW OF A THING'S KIND: the one place in the crossing's path that names a kind.
+/// ★ THE ROW OF A THING'S KIND: the one place in the crossing's path that names a kind. [`crosses`] and [`land`] both read
+/// it, so the source's answer and the receiver's answer cannot differ.
 fn lands(entity: EntityId) -> Lands {
     match EntityKind::from_tag(entity.kind_tag()) {
         Ok(EntityKind::Ship) => Lands::Child,
         Ok(EntityKind::Player) => Lands::Occupant,
         _ => Lands::Nowhere,
     }
+}
+
+/// ★ WHETHER A THING CAN CROSS ON A DURABLE LANE (the step 1 plan's §3.35): yes when its kind has a row on the table (a
+/// child or an occupant). The source asks it before it requests a durable crossing, the occupant's or the exterior's, and
+/// keeps a thing whose kind has no row; the receiver's refusal ([`land`]) reads the same row. A transient kind does not
+/// ask: it crosses by the batch, which holds any transient kind.
+///
+/// **Example.** A player and a hull cross. A named construction has no row yet: its shard keeps it and never asks for its
+/// crossing, so no saga starts and the directory never moves it.
+pub(crate) fn crosses(entity: EntityId) -> bool {
+    lands(entity) != Lands::Nowhere
 }
 
 /// ★ THE SPIN THAT RIDES WITH THE POSE, by the thing's row: a hull's exterior states its spin (the star system's physics,
@@ -90,7 +107,7 @@ impl Restored {
 /// refused: a kind with no occupant row, or records that do not read.
 ///
 /// **Example.** The orchestrator re-homes a player to the home planet's shard with the player's 104 bytes. This read
-/// gives the human body and the EVA suit with its switch on. A dropped block's bytes find no occupant row and are refused.
+/// gives the human body and the EVA suit with its switch on. A hull's bytes find no occupant row and are refused.
 pub(crate) fn restore(entity: EntityId, state: &[u8]) -> Result<Restored, RestoreRefused> {
     match lands(entity) {
         Lands::Occupant => Ok(Restored(Records::from_blob(entity, state)?)),
@@ -143,10 +160,13 @@ pub(crate) struct Landing<'a> {
 /// ★ AN ARRIVAL LANDS BY ITS ROW (PH33; the step 1 plan's §3.33 item 1): a hull as its new parent's child
 /// (`exterior::adopt_exterior`); a player as an occupant from its own records, read whole
 /// (`crossing_receive::land_occupant`), or refused and counted where they do not read (`crossing_records_refused`, HR2);
-/// a kind with no row refused and counted (`crossing_kind_refused`): not buffered, not acked, its bytes never read.
+/// a kind with no row refused and counted (`crossing_kind_refused`): not buffered, not acked, its bytes never read. The
+/// source keeps such a thing before it asks ([`crosses`]), so a refusal here needs a source that did not ask.
 ///
-/// **Example.** A dropped block crosses from a hull's realm into the home planet's realm. Its kind has no row, so the
-/// planet's shard refuses it here, and the saga times out and aborts: the hull's shard keeps the block.
+/// **Example.** A named construction crosses from a hull's realm into the home planet's realm, sent by a source that did
+/// not ask the table. Its kind has no row, so the planet's shard refuses it here. The directory has committed it to the
+/// planet's shard, so the saga re-drives the promote without end, and no shard holds the construction whole: that strand
+/// is why the source asks first.
 pub(crate) fn land(arrival: Arrival<'_>, side: Landing<'_>) {
     match lands(arrival.entity) {
         Lands::Child => super::exterior::adopt_exterior(
@@ -198,4 +218,103 @@ pub(crate) fn land(arrival: Arrival<'_>, side: Landing<'_>) {
             );
         }
     }
+}
+
+/// One re-home of a child at its target (F1): the thing that its exterior key names, the re-home's fence, its pose as its
+/// source flushed it, and its bytes where the saga held them.
+pub(crate) struct ChildReHome {
+    pub entity: EntityId,
+    pub fence: Fence,
+    pub pose: StampedPose,
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// The target's stores that a re-homed child lands in.
+pub(crate) struct ChildLanding<'a> {
+    pub config: &'a StubConfig,
+    pub regions: &'a mut RealmRegions,
+    pub placements: &'a PlacementLedger,
+    pub adopt: AdoptSide<'a>,
+    pub tick: UniverseTick,
+    pub stats: &'a mut StubStats,
+    pub outbox: &'a mut OutboundBox,
+}
+
+/// ★ A CHILD RE-HOMED FROM ITS EXTERIOR BYTES (F1; the step 1 plan's §3.37 item 3): a re-home under an exterior (`Ship`)
+/// key lands its thing as the target realm's child, only where its row is a child and only from its bytes. In order:
+/// - a pose with no bytes builds nothing (`re_home_without_state`), as for an occupant (PH33);
+/// - a thing whose row is not a child is refused (`re_home_state_refused`): its bytes cannot restore it as a child;
+/// - the pose and the spin that its bytes state are placed in this realm's frame by the crossing's own call
+///   (`place_arriving_motion`; else `arrivals_unplaceable`);
+/// - the exterior lands from its bytes (`exterior::adopt_child`; unreadable bytes are refused, `exterior_arrival_refused`).
+///
+/// Returns whether the child landed; the caller journals the step and acks only then.
+///
+/// **Example.** The galaxy's shard dies after a hull's commit. The orchestrator re-homes the hull's `Ship` key to System 7
+/// with the hull's exterior bytes. System 7 reads the hull's spin from the bytes, places the flushed pose in its own frame
+/// and adopts the hull as its child again. A player's id under a `Ship` key finds no child row and lands nowhere.
+pub(crate) fn re_home_child(home: ChildReHome, side: ChildLanding<'_>) -> bool {
+    let ChildReHome {
+        entity,
+        fence,
+        pose,
+        bytes,
+    } = home;
+    let Some(state) = bytes else {
+        side.stats.re_home_without_state += 1;
+        tracing::error!(
+            %entity,
+            "refusing a child's re-home with a pose and no bytes — nothing is built"
+        );
+        return false;
+    };
+    if lands(entity) != Lands::Child {
+        side.stats.re_home_state_refused += 1;
+        tracing::error!(
+            %entity,
+            kind_tag = entity.kind_tag(),
+            "refusing a re-home of an exterior key whose thing has no child row — nothing lands"
+        );
+        return false;
+    }
+    let raw = pose.sanitized();
+    let placed = super::place_arriving_motion(
+        raw,
+        spin_of(entity, &state),
+        side.config.realm,
+        side.config,
+        side.regions,
+        side.placements,
+        side.stats,
+    );
+    let (pose, spin) = match placed {
+        Ok(placed) => placed,
+        Err(err) => {
+            side.stats.arrivals_unplaceable += 1;
+            tracing::error!(
+                %err,
+                %entity,
+                arriving = ?raw.frame,
+                own = ?side.config.realm,
+                "refusing a child's re-home this shard cannot place — nothing lands"
+            );
+            return false;
+        }
+    };
+    super::exterior::adopt_child(
+        fence,
+        entity,
+        Arrived {
+            to_realm: side.config.realm,
+            pose,
+            spin,
+            state: &state,
+        },
+        side.config,
+        side.regions,
+        side.adopt,
+        side.tick,
+        side.stats,
+        side.outbox,
+    )
 }

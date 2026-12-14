@@ -52,7 +52,7 @@ of the terrain track uses that eye.
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
 | S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
 | S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
-| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed). Part 2 (the records cross) waits for the SL6 word. | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, not pushed); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, not pushed). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
 Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
 the owner. No slice merges into `perf` without the owner's word (PH7).
@@ -3338,7 +3338,9 @@ item (o)): the chain's set holds `Planet(8)` too, and "0.99 of ticks lossy vs 0.
   directory's commit. The route swaps, the source demotes the thing to a ghost, the destination defers the promote (no
   `STUB_CROSSING_STEP` journal), and the saga re-drives the promote without end. No shard owns the thing whole. So a third
   kind is not supported today: its row must exist, or the refusal must move to PREPARE (D-31's floor), before the commit.
-  G-KIND-ROUTE measured the destination's refusal only, not the saga's end.
+  G-KIND-ROUTE measured the destination's refusal only, not the saga's end. ★ CURED BY §3.35 in one build: the source
+  asks the table before it requests and keeps the thing (`crossing_kind_held`); §3.36 holds the run. D-31's floor for a
+  cluster of mixed builds stays owed (an SL6 ask).
 - Wire minor 50 rests on the track's reading of PH33's point 1 as the SL6 YES to PH32's one question. The owner's word
   "Commit and proceed" (2026-12-14) committed it with the rest; that word is not a ruling on the minor. A later word can
   reverse the reading; the re-home then carries the pose alone, as in part 2.
@@ -3354,6 +3356,440 @@ realm of the pose: the planet's shard. The planet's shard lands the player with 
 hovers on. At rest, the player stands where the flush
 placed it, within the ledger's window or past it. A player who fell with the switch off would resume its fall from the
 flush's place if the gap passed the window.
+
+### 3.35 The source keeps a thing whose kind has no row (2026-12-14; the owner's word "Commit and proceed"; written before the build and before any run)
+
+**The defect (registered in §3.34).** A durable crossing of a kind with no row strands the thing. The crossing rides the
+commit's batch, so the destination refuses it after the directory's commit. The source demotes the thing to a ghost, the
+destination never promotes it, and the saga re-drives the promote without end.
+
+**Why the source, and not PREPARE (read in the code).**
+- The destination's input slot (`OpenInputSlot`) goes out at the gateway's `apply_commit`, after the commit. A refusal
+  there is the same strand.
+- PREPARE (`PrepareSubscribe`) goes to the gateway and names no subject. The subject reaches the gateway first on
+  `CommitAuthority`.
+- A hull's exterior walk has no PREPARE: it starts at the flush.
+
+So a refusal at the destination or at the orchestrator before the commit needs new data on the wire (an SL6 ask). In one
+build, the table of kinds gives the same answer on every shard. So the source is the earliest shard that can know, and it
+needs no new data.
+
+**The design (each item the track's decision under PH30).**
+1. **One predicate on the table** (`kinds::crosses`): a thing can cross on a durable lane when its kind has a row (a
+   child or an occupant). The receiver's refusal (`land`) reads the same row, so the two answers cannot differ.
+2. **The source asks before it requests** (`containment::fan_out_crossing`), on the two durable lanes only: the
+   occupant's (`CrossingRequest`) and the exterior's (`ExteriorCrossingRequest`). A thing whose kind has no row gets no
+   request, no latch and no re-drive. The source counts it (`crossing_kind_held`) and arms the dwell (`last_commit_tick`),
+   so it decides again once per dwell (`k_dwell`, 5 ticks by default). The thing stays whole at the source, and the law
+   steps it there.
+3. **The transient lane does not ask.** Every transient kind crosses by the batch (`adopt_transient_batch`), which holds
+   any transient kind. The table has no row for a transient kind and needs none.
+4. **The receiver's refusal stays** as the second guard (`crossing_kind_refused`).
+
+**What it is not.** It is not D-31's floor. The floor lets the orchestrator refuse, at PREPARE, a destination that cannot
+hold the kind in a cluster of mixed builds: each shard states its known kinds when it joins. That is new data (an SL6
+ask), and it stays owed until a cluster runs mixed builds.
+
+**Reachability (read in the code).** Today no production code makes a durable thing whose kind has no row: the login makes
+players (`dot.rs`), and the hull tools make hulls. So the strand cannot happen in today's game. The fix makes the next
+durable kind safe before its row exists.
+
+**CORRECTED (the wording of PH33's record).** The table's examples, item (aa) and G-KIND-ROUTE's doc named a dropped block
+as the kind with no row on the durable lane. In the real flow a dropped block is transient: it crosses by the batch and
+never rides the durable envelope. The durable kind with no row today is `NamedConstruction`. The example of `land` also
+said "the saga times out and aborts". After the commit the saga never aborts: it re-drives the promote.
+
+**Example.** A named construction (a future durable kind with no row yet) drifts out of a hull's realm. The hull's shard
+asks the table, finds no row, keeps the construction and requests nothing. No saga starts, and the directory never moves
+it. A player at the same place crosses as before.
+
+**The gates (written before the run; PH-Q14).**
+1. **G-KIND-HELD (a), the occupant's lane.** A `NamedConstruction` dot walks into a child realm. Over the run (the dwell
+   passes at least once):
+   - no `CrossingRequest` goes out;
+   - `crossing_kind_held` is 1 at the first decision, and 2 after one more dwell (exact counts);
+   - no latch (`RequestInFlight` holds nothing for it);
+   - the dot stays in the shard's table, owned.
+
+   The control: a player dot at the same place in the same rig gets exactly one `CrossingRequest`.
+2. **G-KIND-HELD (b), the exterior's lane.** A driven child of kind `NamedConstruction`, whose exterior this realm holds,
+   leaves its parent's bound: no `ExteriorCrossingRequest`, `crossing_kind_held` 1, no latch. The control: the hull of
+   today's test gets exactly one request.
+3. **G-KIND-BOTH-SIDES.** For each kind in `EntityKind::ALL` and for an unknown tag:
+   - the receiver refuses a durable crossing by its kind (`crossing_kind_refused` moves) if and only if `crosses` says no;
+   - on the occupant's lane, a thing of a durable class gets a request if and only if `crosses` says yes. A thing of a
+     transient class takes the transient lane, as before.
+4. **G-IDENTICAL.** Gates 1 and 2 run on two shard kinds (a star system's shard and a planet's shard) with equal results.
+5. **The older gates that can see a change** pass unchanged: the containment, crossing and kinds tests of `vd-sim`, the
+   fence (`crate_isolation`), and the scenario files `p3_transient`, `crossing_e2e`, `hull_crossing_e2e` and
+   `ship_flight_e2e`.
+
+No tolerance changes. A failure is recorded as FAILED, with its numbers.
+
+### 3.36 §3.35's run (2026-12-14; the tolerances of §3.35, unchanged)
+
+1. **G-KIND-HELD (a) and (b), with G-IDENTICAL: PASS at the first run.** The star system's shard and the planet's shard
+   give equal results.
+   - The occupant's lane: the named construction gets no `CrossingRequest`. `crossing_kind_held` is 1 at the first
+     decision and 2 after one more dwell. No latch holds it. The dot stays in the shard's table, owned at its fence
+     (`Fence(1)`).
+   - The control on that lane: a player at the same place gets exactly one request and one latch, and the counter stays
+     0.
+   - The exterior's lane: the construction gets no `ExteriorCrossingRequest`, the counter is 1, and no latch holds it.
+   - The control on that lane: the hull of today's test gets exactly one request and one latch.
+2. **G-KIND-BOTH-SIDES: PASS at the first run.** The test reads the seven kinds of `EntityKind::ALL` and one unknown tag
+   (99).
+   - The receiver refuses a durable crossing by its kind exactly where `crosses` says no.
+   - On the occupant's lane, a durable kind gets one request exactly where `crosses` says yes. Where it says no, the
+     source keeps the thing (the counter 2 at the end).
+   - A transient kind and the unknown tag get no durable request and no count. The gate reads only these two numbers;
+     the transient lane itself is held by `p3_transient` (13 pass, item 4).
+3. **The control (the discrimination check).** The track turned the two checks off in a copy of the source. Both new
+   gates FAILED, as they must, at the named construction (tag 2):
+   - G-KIND-BOTH-SIDES read (1, 1, 0) against the expected (1, 0, 2);
+   - G-KIND-HELD saw a request and a latch for the construction.
+
+   The track then restored the source from the copy and checked the restore (the two real checks, no disabled one).
+4. **The older gates (§3.35's gate 5): PASS.**
+   - The containment, crossing, kinds and transients tests of `vd-sim`: 150 pass.
+   - The whole `vd-sim` library set: 773 pass, 0 fail, 7 ignored (218 s).
+   - The kinds tests again, after the doc comment below changed: 10 pass.
+   - The scenario files: `crate_isolation` 8 (the crossing fence holds), `crossing_e2e` 7, `crossing_nesting_e2e` 2,
+     `crossing_same_node_e2e` 3, `hull_crossing_e2e` 1, `p3_crash_matrix` 6, `p3_transient` 13, `ship_flight_e2e` 1.
+   - `cargo fmt` and `cargo clippy` (all targets, `-D warnings`) are clean on `vd-sim`, run again on the final source
+     after the doc comment of item 5.
+5. **CORRECTED after the run (a comment only).** G-KIND-ROUTE's doc now says that a dropped block is transient in the
+   real flow. The test's dropped block stands for any durable crossing of a kind with no row that a source did not keep.
+   No assert changed.
+6. **Not run:** HR5's coverage of the new lines and the cluster gates (B74). No file of `vd-bins`,
+   `vd-connection-plane` or the client changed.
+7. **Not committed.** The owner's word "Commit and proceed" committed part 2 and PH33 (`20667c02`). This fix waits for its
+   own commit word.
+
+Example: a named construction drifts out of a hull's realm. The hull's shard keeps it and counts it once a dwell (5
+ticks). No saga starts. A player at the same place crosses as before.
+
+### 3.37 F1, the hull's re-home (2026-12-14; ruling PH35, "Please proceed with your plan"; written before the red test, the build and any run)
+
+**What the code does today (read in the code, not run).** A hull's exterior crosses on its `Ship` key. At the
+directory's commit the walk sends the crossing envelope to the destination and the demote to the source together. At the
+demote the source RELEASES the hull (`exterior::release_exterior`): it takes the hull off its roster and out of its
+moving children's book, and drops its lease. When the destination's shard dies after the commit, four things break:
+1. The orchestrator confirms the death and waits the abort budget (24 ticks). Then it re-homes the hull to the live
+   owner of the flushed pose's realm (`select_rehome_target`). For an upward crossing, that owner is the source. The
+   re-home's commit moves the `Ship` key to the source, but `build_rehome` stops on the `Ship` key (`rehome.rs:41`). So
+   no adopt goes out (the log says "ReHomeAdopt skipped"), and the saga re-drives the adopt every 8 ticks without end.
+2. The target refuses every key that is not an `Entity` key (`re_home_apply`, counted `re_home_no_entity`).
+3. The saga machine enters `Promoting` from the re-home's commit with `dest_delivered: false`. An exterior walk has no
+   observer to deliver to, so its saga can never end, even after the target's ack. The exterior's first commit takes
+   `dest_delivered: true` for this reason; the re-home's commit does not.
+4. A loop. When the hull is back at its old parent, the old parent's containment asks again to move it, because the hull
+   is outside its shell. The orchestrator starts that crossing toward the dead destination. The commit, the release, the
+   time with no holder and the re-home come again, without end.
+
+**CORRECTED (the F1 text of `docs/investigation/2026-12-14/physics_plan.md` §4.1, read in the code before any build).**
+- The text said "only the source holds the hull, as a frozen ghost". The source releases the hull at the demote, so
+  after the death NO shard holds it. The re-home must adopt the hull from its bytes; there is no held copy to flip.
+- The text named three parts. The code shows four: items 3 and 4 above are new.
+
+**The cure (each item the track's decision under PH30).**
+1. **The orchestrator** builds the re-home of an exterior walk's `Ship` key by the rule that `build_crossing` already
+   uses (one helper for both): the key names the hull's entity. A `Ship` key outside an exterior walk, a `Realm` key and
+   a `Session` key still build nothing. The wire does not change: the re-home command already carries any key and the
+   thing's bytes (`PoseAndState`, minor 50, ruled by PH35). So there is no SL6 ask and no ledger entry.
+2. **The saga machine** enters `Promoting` from a re-home's commit with `dest_delivered` equal to the walk's exterior
+   flag, as the exterior's first commit does. The target's ack then ends an exterior walk (`Done`). An occupant's
+   re-home does not change.
+3. **The target** routes the re-home by the form of its key, the directory's own key space (as `build_crossing` does):
+   - An `Entity` key lands an occupant. This is today's code, unchanged (moved into its own function).
+   - A `Ship` key lands a child realm. The thing's row on the table of kinds must be a child, else the target refuses
+     it (`re_home_state_refused`). A pose with no bytes builds nothing (`re_home_without_state`). The target places the
+     pose and the spin from the bytes by the call of the crossing's receiver (`place_arriving_motion`; else
+     `arrivals_unplaceable`). Then it adopts the exterior from its bytes (`exterior::adopt_child`, the effect of
+     `adopt_exterior` with no journal and no ack; unreadable bytes are refused, `exterior_arrival_refused`).
+     `adopt_exterior` keeps its journal and its ack as before.
+   - A landed re-home counts `re_home_adopted`, is journaled on `RE_HOME_STEP` and is acked (`PromoteAck`), as today.
+     A refusal is not journaled and not acked, as today.
+   - The realm head's `ReHome` arm passes the stores that a child lands in: the roster, the moving children's book, the
+     exterior leases, the lineage owed and the tick.
+   - The adopt makes the target the hull's parent again. It holds the lease at the re-home's fence. It owes the hull
+     its lineage, so the hull is told. It steps the hull over the gap by its own law (S1.9's arrival,
+     `placement::live_arrivals`).
+4. **The orchestrator starts no crossing toward a dead destination.** `handle_crossing_request` and
+   `handle_exterior_crossing_request` read the liveness latch of the destination realm's owner (`is_latched_dead`: a
+   failed delivery sets it, and any message from that node clears it). When the latch is set, no saga starts. The
+   orchestrator counts the request (`crossing_dest_dead`) and replies nothing, as it does for a destination with no
+   head. The source re-drives the same request, aborts locally after its budget and asks again after its dwell (all
+   unchanged). The thing stays whole at its source, and the law steps it there. When the dead realm comes back on the
+   same node (its first message clears the latch) or on another node (a new head), the next request starts the crossing.
+   - The transient lane does not change: a transient batch toward a dead destination is an accounted loss by design
+     (D-7d). Registered for S1.8.
+   - A destination that dies when the orchestrator sends it nothing is not latched yet. Its first crossing commits, the
+     re-home brings the thing back after the budget, and that crossing's failed sends set the latch. So there is at most
+     one round.
+
+**Example.** A hull flies out of System 7 toward the galaxy. The galaxy's shard dies just after the directory's commit,
+and System 7 has let the hull go. About 40 ticks later (the confirmation and the abort budget), the orchestrator
+re-homes the hull to System 7 with its exterior bytes. System 7 adopts the hull at the flushed place, steps it over the
+gap and tells the hull that System 7 is its parent. The hull's next push reaches System 7 with the same six numbers.
+System 7 asks again to move the hull into the galaxy. The orchestrator sees that the galaxy's shard is dead and starts
+nothing, so the hull flies on in System 7.
+
+**Durability and performance (PH35's condition).**
+- What a crash of each machine loses:
+  - The destination's shard after the commit, on an UPWARD crossing (a hull leaves its parent for the grandparent):
+    nothing. The orchestrator's saga holds the pose and the exterior bytes (the redb snapshot), and the re-home lands
+    them on the old parent. CORRECTED after the run (§3.39): this holds while the destination stays dead past the
+    confirmation and the abort budget, the case that G-HULL-REHOME runs. The other cases (it comes back before the
+    re-home, or from its file after it) are read in the code, NOT RUN.
+  - The destination's shard after the commit, on a DOWNWARD crossing (a hull enters a child realm, for example a
+    planet's realm from its star system): nothing is lost, but the hull is STUCK (read in the code, NOT RUN; the label
+    ADDED after the run). The flushed pose is in the dead realm's frame, so the only target that can place it is a live
+    owner of that realm. The saga keeps the pose and the bytes and parks until that realm has an owner again (registered
+    below; F1 does not cure it).
+  - The orchestrator during the re-home: nothing (read in the code, NOT RUN; the label ADDED after the run). The saga
+    rehydrates from its snapshot (the state, the pose and the bytes) and re-drives (unchanged). Its liveness latch lives
+    in RAM only, so after a restart it can start one crossing toward a dead node before the latch is set again (the
+    round above).
+  - The re-home's target (read in the code, NOT RUN; the label ADDED after the run): the saga re-drives the adopt. If
+    the target is dead too, the saga stays parked until the pose's realm has a live owner (D-37 slice 4, registered).
+  - The source before its release: unchanged (D-37 cell 1, the dead source's self-promote).
+- The cost: no per-tick path. The target's adopt runs once a re-home (map inserts). The orchestrator's check is one map
+  lookup a request. The source's re-drive toward a dead destination is today's re-drive: one request for each thing at
+  the boundary each `request_ttl_ticks`, then a local abort and a dwell. So the cost grows with the things at the
+  boundary, never with the count of things in the realm (SL9).
+
+**The gates (written before the run; PH-Q14).**
+1. **G-HULL-REHOME (`tests/tests/hull_crossing_e2e.rs`; the red test first).** The rig of the ruler switch. The hull
+   leaves System 7, and the galaxy's shard dies (`FaultFabric::kill`) at the first step at which the hull's saga reads
+   (i) `Demoting` (the commit has happened; the galaxy has not adopted), and in a second run (ii) `Promoting` (the
+   galaxy has adopted). In each run:
+   - (a) within 1 500 steps of the death, exactly one live shard holds the hull as a driven child, and it is System 7;
+     the orchestrator holds no live saga;
+   - (b) the directory's head of the hull's `Ship` key names System 7;
+   - (c) within 600 more steps the hull's push reaches System 7 again with the identical six numbers
+     (`held_drive == sys7_drive`), and the hull's own coord is System 7's plus its level (its lineage told again);
+   - (d) for 1 000 more steps with the galaxy's shard dead: a live shard holds the hull on every step, and it is System
+     7; from (a) to the end of these steps the orchestrator starts no new exterior crossing
+     (`exterior_crossings_started` does not change), and it refuses at least one toward the galaxy (`crossing_dest_dead`
+     at least 1);
+   - (e) the steps with no live holder (from System 7's release to its adopt) are at most 100: the re-drive deadline
+     (8), the abort budget (24), the liveness window (64) and 4 more. Measured and recorded.
+
+   Recorded, not gated: the re-home's gap at System 7 (`arrival_gap_ticks_max`, `arrival_gap_refused`), F2's
+   measurement. If a gap is refused, the run states the hull's jump in metres, and F2 is its cure.
+
+   ADDED after the red run (§3.38), before the cure's first run (the red run stopped at (a), so (c) to (e) never ran):
+   - (c) also proves that the hull was TOLD. In run (i) the hull's own coord and up-lane name System 7 from its boot,
+     so the coord and the six numbers alone can pass with no statement applied. So after the return: the hull's
+     `lineage_applied` is larger than at the death; its `lineage_discarded` and `lineage_misrouted` keep their values
+     at the death; and System 7 owes the hull nothing (`LineageOwed` does not hold it), which proves that the hull
+     stated its facts again.
+   - The two kill moments differ: the galaxy's `exterior_adopted` is 0 at the death in run (i) and 1 in run (ii).
+2. **The saga machine (`vd-sim`, `saga.rs`).** An exterior walk's re-home commit enters `Promoting` with
+   `dest_delivered: true`, and the target's ack ends it (`Done`, `Tombstone`). An occupant's re-home commit is unchanged
+   (`dest_delivered: false`). Exact states and actions.
+3. **The orchestrator (`vd-node`).**
+   - `build_rehome` builds a `ReHome` for an exterior walk's `Ship` key, with the pose and the bytes verbatim. It builds
+     none for a `Ship` key outside an exterior walk, and none for a `Realm` key (the old test, unchanged).
+   - Each request handler starts no saga toward a latched-dead destination and counts `crossing_dest_dead` (1). After a
+     message from that node, the same request starts the saga (`crossings_started` or `exterior_crossings_started` 1).
+4. **The target (`vd-sim`, the kinds tests).**
+   - A re-home of a hull's `Ship` key with its exterior bytes adopts the hull: it is on the roster as this realm's child
+     and in the moving children's book, its lease is at the re-home's fence, its lineage is owed, one `PromoteAck` goes
+     out, and `re_home_adopted` and `exterior_adopted` are 1. A redelivery acks again and adopts nothing more
+     (`re_home_redelivered` 1).
+   - The same key with the pose alone is refused (`re_home_without_state`), with no ack. With unreadable bytes it is
+     refused (`exterior_arrival_refused`), with no ack, and a later redelivery with good bytes adopts (the refusal was
+     not journaled). A player's id under a `Ship` key is refused (`re_home_state_refused`), with no ack.
+   - G-IDENTICAL: the first case on a star system's shard and on a planet's shard, with equal results.
+5. **The older gates that can see a change pass unchanged:** the handoff, kinds, containment, crossing and saga tests of
+   `vd-sim` (G-REHOME-RESTORE a–g keep their counts, and a `Realm` key still counts `re_home_no_entity`); the
+   `saga_runtime` tests of `vd-node`; the scenario files `hull_crossing_e2e` (the old test), `p3_crash_matrix`,
+   `p3_orch_kill`, `crossing_e2e`, `crate_isolation` and `ship_flight_e2e`.
+6. **The control (the discrimination check).** The track turns each of the four parts off in turn, in a copy. With each
+   part off, G-HULL-REHOME must fail. The track restores the source after each.
+
+No tolerance changes. A failure is recorded as FAILED, with its numbers.
+
+**Registered, not built.**
+- A downward crossing whose destination dies after the commit parks until the destination's realm has a live owner
+  again. The flushed pose is in the destination's frame, so the owner of that realm is the only target that can place it
+  (the same for an occupant; D-37 slice 4).
+- The steps with no live holder (gate 1e): the hull flies with no parent to author it for that time. Their length is
+  D-37's confirmation and budget.
+- The re-home's gap past the ledger's window (F2).
+- A LOSS PATH found in the reading for F1, before F1 and not changed by it: an exterior that its destination refuses
+  after the commit is held nowhere. The destination journals the crossing's step before it reads the bytes, so it
+  refuses only the first delivery; and its promote acks a `Ship` key without a check that it holds the exterior. So the
+  walk ends `Done` while the source has released the hull. Two refusals reach it: unreadable bytes (a mixed build or a
+  defect) and a destination realm that is not the shard's own realm (a shard that co-hosts the destination realm). F1
+  keeps `adopt_exterior`'s order byte for byte. The cure (the promote acks a `Ship` key only where the exterior is held,
+  and D-31's floor refuses at PREPARE) is registered (D-PHYS-1).
+
+### 3.38 F1's red run (2026-12-14; the tolerances of §3.37, before any cure)
+
+The red test G-HULL-REHOME (§3.37 gate 1) ran on the code of §3.36 with one inert addition: the orchestrator's counter
+`crossing_dest_dead` and its getter, which nothing sets yet, so the test compiles.
+
+1. **(i) The galaxy's shard dies at the commit (the saga reads `Demoting`): FAILED at (a).** For 1 500 steps after the
+   death, no live shard held the hull (1 500 steps with no live holder).
+   - The orchestrator's one live saga read `Promoting { new_fence: Fence(3), promote_acked: false, dest_delivered:
+     false, rehome_target: Some(NodeId(3)) }`. So the re-home's commit had moved the hull's `Ship` key to System 7
+     (`NodeId(3)`) at `Fence(3)`, and the directory named System 7.
+   - System 7 had released the hull (`exterior_released` 1) and received no re-home: `re_home_adopted`,
+     `re_home_no_entity`, `re_home_without_state` and `re_home_state_refused` were all 0. So the orchestrator built no
+     adopt (break 1 of §3.37), and the saga re-drove nothing that could land.
+   - The hull kept its push going (`child_drive_sent` 1 555), and no shard took it.
+2. **(ii) The galaxy's shard dies after its adopt (the saga reads `Promoting`): FAILED at (a), with the same numbers**
+   (the hull's `child_drive_sent` 1 557).
+3. Breaks 3 and 4 of §3.37 cannot show in this run: the run stops at the first break.
+
+Example: the hull flies out of System 7, and the galaxy's shard dies at the commit. The directory says that System 7
+holds the hull again, but System 7 holds nothing, and the hull flies on with no parent for the whole run.
+
+### 3.39 F1's run (2026-12-14; the gates and tolerances of §3.37, written before the run; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+
+The cure of §3.37 (items 1–4) ran against the gates of §3.37. No tolerance changed. Each item is the track's decision
+under PH30.
+
+1. **G-HULL-REHOME (gate 1): PASS at the first run with the cure, in both runs.**
+   - (i) The galaxy's shard dies at the commit (the saga reads `Demoting`; the galaxy's `exterior_adopted` is 0 at the
+     death):
+     - (a) System 7 holds the hull again 36 steps after the death, and the orchestrator holds no live saga.
+     - (b) The head of the hull's `Ship` key names System 7.
+     - (c) The hull's push reaches System 7 again with the identical six numbers. The hull applied System 7's statement
+       (`lineage_applied` grew), discarded and misrouted none, and stated its facts again (System 7 owes it nothing).
+       Its own coord is System 7's plus its level.
+     - (d) For 1 000 more steps System 7 holds the hull at every step. The orchestrator starts no new exterior crossing
+       (`exterior_crossings_started` stays 1) and refuses 18 requests toward the dead galaxy (`crossing_dest_dead` 18).
+     - (e) 34 steps have no live holder (the tolerance: at most 100).
+   - (ii) The galaxy's shard dies after its adopt (the saga reads `Promoting`; the galaxy's `exterior_adopted` is 1 at
+     the death): the same, with the return 34 steps after the death and 32 steps with no live holder.
+   - Recorded, not gated: the re-home's gap at System 7 is 36 ticks at most, and no gap is refused
+     (`arrival_gap_refused` 0). The gap lies inside the rig's window, so F2 does not show in the rig. System 7 counts
+     `re_home_adopted` 1, `exterior_adopted` 1 and `lineage_stated` 1 in each run.
+   - The old test in the same file keeps its numbers ("berth 7 steps, out 56, told 2, down 528, told again 2").
+   - ADDED at the test's build, before its first run past (a) (the red run stopped at (a)): System 7 holds the hull at
+     every step of (c) too. ADDED after the first green run: one printed line with the started and the refused counts (a
+     print only).
+2. **The saga machine (gate 2): PASS** at the first run
+   (`saga::exterior_walk_tests::g_hull_rehome_saga_a_hulls_re_home_ends_at_the_targets_ack`). An exterior walk's re-home
+   commit enters `Promoting` with `dest_delivered: true`, and the target's ack ends the walk (`Done`, `Tombstone`). An
+   occupant's re-home commit keeps `dest_delivered: false`.
+3. **The orchestrator (gate 3): PASS** at the first run, three tests in `crates/node/src/saga_runtime/tests.rs`:
+   - b: `build_rehome` builds the hull's re-home with the hull's key, the new fence, the pose and the bytes verbatim. A
+     `Ship` key outside an exterior walk builds none.
+   - c and d: with the destination latched dead, the occupant's request and the exterior's request start no saga and
+     count `crossing_dest_dead` 1; nothing goes to the source or the gateway. After the destination's lease renewal (the
+     message from that node), the same request starts the saga (`crossings_started` 1, `exterior_crossings_started` 1).
+4. **The target (gate 4): PASS** at the first run, two tests in `crates/sim/src/stub/tests/kinds.rs`:
+   - e: the hull's re-home with its exterior bytes adopts the hull on a star system's shard and on a planet's shard,
+     equal bit for bit (G-IDENTICAL). The hull is on the roster at 310 m (its gap of two ticks stepped) and in the
+     moving children's book with the speed and the spin unchanged. Its lease is at the re-home's fence, its lineage is
+     owed, and the directory is asked who runs it. One `PromoteAck` goes out, and `re_home_adopted` and
+     `exterior_adopted` are 1. A redelivery acks again and adopts nothing more (`re_home_redelivered` 1).
+   - f: a player's id under a `Ship` key (`re_home_state_refused`), the pose alone (`re_home_without_state`) and
+     unreadable bytes (`exterior_arrival_refused`) each land nothing and ack nothing. The good bytes after them adopt
+     the hull as a first delivery (`re_home_redelivered` 0).
+   - ADDED at the build, before the run: in e, the checks of the place (310 m), the speed, the spin and the directory's
+     head read, all from the exterior's arrival test. In f the player's case has its own transfer, so the hull's later
+     delivery is not read as the player's step.
+5. **The older gates (gate 5): PASS.** vd-sim 776 pass (7 ignored, as before; 773 and 3 new); vd-node 215 pass (212 and
+   3 new); the scenario files `hull_crossing_e2e` 3, `p3_crash_matrix` 6 (its PH33 reading unchanged: flipped 1, adopted
+   1, redelivered 9, the gap 38 ticks), `p3_orch_kill` 5, `crossing_e2e` 7, `crate_isolation` 8 (the fence) and
+   `ship_flight_e2e` 1. fmt and clippy (`-D warnings`) are clean on vd-sim, vd-node, vd-wire and vd-tests.
+   - A reading, not a gate (a temporary print in the two new arms; the file restored and checked identical): the new arm
+     fires 0 times in `crossing_e2e`, `p3_crash_matrix` and `p3_orch_kill`. So no older scenario meets a dead
+     destination at a request, and their results do not depend on item 4.
+6. **The control (gate 6): each part off FAILS G-HULL-REHOME in both runs.** Each file was restored and checked
+   identical after its run, and the restored tree passes again (3, 3 and 3).
+   - Part 1 off (the re-home's build reads the occupant's rule): FAILED at (a), as in the red run. No adopt goes out;
+     1 500 steps have no live holder; System 7's re-home counts are all 0.
+   - Part 2 off (the re-home's commit takes `dest_delivered: false`): FAILED at (a). System 7 adopts the hull
+     (`re_home_adopted` 1; 34 and 32 steps with no live holder), but the saga stays live in `Promoting { promote_acked:
+     true, dest_delivered: false }` for 1 500 steps.
+   - Part 3 off (the target counts a `Ship` key as `re_home_no_entity`): FAILED at (a). System 7 refuses the re-home 184
+     times, and no shard holds the hull for 1 500 steps.
+   - Part 4 off (no check of the destination's latch): FAILED at (d). The log shows the failed assertion only: no live
+     shard holds the hull, where (d) wants System 7. CORRECTED after the run, the rest is a reading of the code, not
+     shown by the log: after the return, System 7 asks again to move the hull, the orchestrator starts the walk toward
+     the dead galaxy, and System 7 releases the hull.
+
+7. **ADDED after the run (a review of F1's claims; each tolerance written here before its own run).**
+   - e: the target's own store holds the hull's berth row, the row that a restart re-plants. `hull_target` gains a
+     store in memory (`RealmStore`). After the first tick the store holds exactly one berth row: for the hull, at
+     `Fence(9)`, its offset equal bit for bit to the hull's centre on the roster (310 m). After the redelivery the rows
+     do not change. The star system's shard and the planet's shard write the same rows (inside G-IDENTICAL).
+   - f: the three refusals write no berth row. The good bytes after them write one row, for the hull, at `Fence(9)`.
+   - g (a new test): a re-home of the hull whose pose is in a frame that this realm cannot place (a planet's frame that
+     System 7 does not hold) lands nothing. `arrivals_unplaceable` is 1; no `PromoteAck` goes out; the hull is not on
+     the roster, not in the moving children's book and holds no lease; no berth row is written; `re_home_adopted` and
+     `exterior_adopted` stay 0.
+   - The run: e, f and g PASS at the first run (`cargo test -p vd-sim --lib g_hull_rehome`: 4 pass, with the saga's
+     test). In e the berth row's offset is the roster's 310 m bit for bit on both shard kinds. fmt and clippy (`-D
+     warnings`) are clean on vd-sim.
+8. **Found after the run (read in the code, NOT RUN): a realm that comes back from its file re-plants a hull that the
+   directory names elsewhere.** Registered (D-PHYS-1 (ii)); its cure is F1b in
+   `docs/investigation/2026-12-14/physics_plan.md`.
+   - At its boot a shard re-plants every berth row of its realm's file (`crates/bins/src/bin/shard.rs`,
+     `read_realm_store`): the hull goes back on the roster as a built child. The realm holds no lease for it, so it asks
+     for one at each run of its grants' system (`exterior_keys_wanted`, a `LeaseGrant` at the first fence; each tick, by
+     a reading). The directory refuses and answers with the head. When the head names another shard,
+     `resolve_exterior_head` drops the lease only (there is none). The roster row and the berth row stay.
+   - So the realm holds a STALE COPY of the hull for ever: it authors a placement that it does not own and sends one
+     lease request a tick. Nothing is lost: the directory and the hull's true parent are right. What the copy sends to
+     the hull, and whether a window draws it, is not read to the end.
+   - Two ways in, both older than F1 (CORRECTED before the report: the first text called the second way F1's, and it did
+     not read the saga for the first). (1) A source shard that dies after the directory's commit and before its demote,
+     and is confirmed dead: the saga self-promotes the destination (D-37 cell 1) and sends the source nothing more, so
+     the berth row stays in its file. While the source is not confirmed dead, the saga re-drives the demote, and the
+     demote deletes the row (read in `saga.rs`). (2) In run (ii) the galaxy adopts the hull and writes its berth row;
+     then it dies, the re-home's commit moves the hull's key to System 7 (§3.38 shows that commit before F1), and the
+     galaxy comes back from its file. What F1 changes: System 7 now holds the hull, so the copy duplicates a live hull.
+     Before F1 the copy was the hull's only trace.
+   - The rig cannot show it: its shards hold no file, and the boot's re-plant is in the shard program (`vd-bins`).
+   - The cure (the track's proposal, F1b): at a `Ship` head that names another shard at a fence past the berth row's own
+     fence, the realm releases the child whole, as at a demote (`release_exterior`: the roster, the moving children's
+     book, the tables and the berth row). At the berth's own fence the head can name the realm's own old node (its own
+     restart before the reaper clears the record), so the realm keeps the child there: a release there would lose the
+     hull. An absent head keeps today's rule. Its red test needs a rig in which a shard comes back from its file.
+   - Not covered by the proposed cure (inferred from the code, NOT RUN): a realm that is cut off from the orchestrator
+     past the confirmation, but stays alive, keeps the hull and its lease in RAM. The liveness tracker counts a long cut
+     as a death (its own text: "an ongoing partition"). The realm's lease renewals get no reply (`LeaseRenew`,
+     `orchestrator.rs`), and it asks for no head while it holds the lease, so it never reads the head that names System
+     7. With F1 System 7 holds the hull too: a duplicate. Before F1 the realm was the only holder. Whether D-3's
+     self-fence or another message releases it is not read. F1b's design answers this before the records call F1b the
+     whole cure.
+
+Example: the galaxy's shard adopts a hull, writes its berth row and dies. The re-home brings the hull back to System 7.
+An hour later the galaxy's shard restarts from its file and puts the hull on its roster again. The directory says that
+System 7 holds the hull, so the galaxy drops only the lease, keeps the row and asks for the lease again each tick.
+
+**Durability and performance (PH35's condition), as measured.** CORRECTED after the run: the first text said "On an
+UPWARD crossing, nothing" with no condition, and it did not say which claims a run shows. Only the first claim of the
+second list ran.
+- The build adds no per-tick path. The target's adopt runs once a re-home. The orchestrator's check is one map lookup a
+  request. In the rig the orchestrator refused 18 requests for one hull in the steps after its return (the told wait and
+  1 000 more steps): the source's re-drive and dwell, unchanged. So the cost grows with the things at the edge of a dead
+  realm, never with the count of things in a realm (SL9).
+- What a crash of each machine loses:
+  - The destination's shard after the commit, on an UPWARD crossing, while it stays dead past the confirmation and the
+    abort budget: nothing (RUN: G-HULL-REHOME (i) and (ii)).
+  - The same destination when it comes back on the same node before the re-home starts: nothing (read in the code, NOT
+    RUN). Its first message clears the latch, and the saga's re-drive in `Promoting` sends the crossing's envelope again
+    with the promote, so it adopts the hull before it acks. The rig cannot show it: its `crash` holds the traffic and
+    sets no latch, and its `kill` has no return.
+  - The same destination when it comes back from its file after the re-home: nothing is lost, but it holds a stale copy
+    of the hull (read in the code, NOT RUN; item 8).
+  - The destination's shard after the commit, on a DOWNWARD crossing: nothing is lost, but the hull is STUCK until the
+    dead realm has a live owner again (read in the code, NOT RUN; registered in §3.37).
+  - The orchestrator during the hull's re-home: nothing (read in the code, NOT RUN). The saga rehydrates from its
+    snapshot and re-drives.
+
+Example: the hull flies out of System 7, and the galaxy's shard dies at the commit. 36 steps later System 7 holds the
+hull again, and the hull's push reaches System 7 with the same six numbers. For the next 1 000 steps the hull flies on
+in System 7, and the orchestrator refuses each request toward the dead galaxy.
 
 ## 4. What a player and the owner see change
 

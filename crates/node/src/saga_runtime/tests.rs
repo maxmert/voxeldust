@@ -5389,3 +5389,205 @@ fn a_committed_exterior_saga_over_an_occupant_key_leaves_the_reconciler_no_note(
     let rlm = rlm.resource::<crate::rlm_runtime::RlmReconcilerRes>();
     assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (0, 0));
 }
+
+// ── F1, the hull's re-home (the step 1 plan's §3.37 gate 3, written before the run) ─────────────────────────────────────
+
+/// A hull's exterior walk, as the orchestrator holds it: the hull's `Ship` key, no session.
+fn exterior_ctx() -> SagaCtx {
+    SagaCtx {
+        exterior: true,
+        subject: hull_key(),
+        session: SessionId::NONE,
+        ..ctx(DurabilityClass::Durable, Fence(1))
+    }
+}
+
+/// Set the orchestrator's latch on `node`, as one failed delivery toward it does (the default tuning: one notice latches).
+fn latch_dead(rig: &mut Rig, node: NodeId) {
+    rig.orch
+        .world_mut()
+        .resource_mut::<SagaRuntimeRes>()
+        .liveness
+        .record_unreachable(node, UniverseTick(0));
+}
+
+/// The destination speaks again: its realm's lease renewal reaches the orchestrator, which clears the latch.
+fn dest_speaks(rig: &mut Rig) {
+    rig.dest
+        .send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::Directory(DirectoryOp::LeaseRenew {
+                    key: DirectoryKey::Realm(TO_REALM),
+                    fence: Fence(5),
+                }))
+                .expect("encode"),
+            ),
+        )
+        .expect("sent");
+    rig.settle();
+}
+
+/// ★ G-HULL-REHOME b (F1; the step 1 plan's §3.37 gate 3, written before the run): the re-home of a hull's exterior walk
+/// names the hull and carries its flushed pose and bytes verbatim; the same `Ship` key outside an exterior walk names
+/// nothing, so the occupant's path can never adopt a hull.
+///
+/// Example: the galaxy's shard dies after the hull's commit. The orchestrator re-homes the hull to System 7 with the pose
+/// and the exterior bytes System 7 flushed.
+#[test]
+fn g_hull_rehome_b_a_hulls_re_home_names_the_hull_with_its_pose_and_bytes_verbatim() {
+    let hull = EntityId::pack(EntityKind::Ship, 1, 1, 0);
+    assert_eq!(
+        crate::saga_runtime::crossing::subject_entity(&exterior_ctx()),
+        Some(hull),
+        "an exterior walk's Ship key names its hull"
+    );
+    let occupant_walk = SagaCtx {
+        exterior: false,
+        ..exterior_ctx()
+    };
+    assert_eq!(
+        crate::saga_runtime::crossing::subject_entity(&occupant_walk),
+        None,
+        "a Ship key outside an exterior walk names nothing"
+    );
+    assert_eq!(
+        crate::saga_runtime::crossing::subject_entity(&ctx(DurabilityClass::Durable, Fence(1))),
+        Some(subject_eid()),
+        "an occupant's Entity key names the occupant"
+    );
+    let bytes = vec![0x02, 0x00, 0x11, 0x7f];
+    let Some(InterShardFlow::ReHome(cmd)) = build_rehome(
+        &exterior_ctx(),
+        Fence(2),
+        Some(flushed_pose()),
+        &bytes,
+        EpochId(1),
+    ) else {
+        panic!("a hull's re-home is built");
+    };
+    assert_eq!(
+        (cmd.subject, cmd.new_fence, cmd.state),
+        (
+            hull_key(),
+            Fence(2),
+            ReHomeState::PoseAndState {
+                pose: flushed_pose(),
+                state: bytes.clone(),
+            }
+        ),
+        "the hull's key, the new fence, the pose and the bytes verbatim"
+    );
+    assert_eq!(
+        build_rehome(
+            &occupant_walk,
+            Fence(2),
+            Some(flushed_pose()),
+            &bytes,
+            EpochId(1)
+        ),
+        None,
+        "no re-home for a Ship key outside an exterior walk"
+    );
+}
+
+/// ★ G-HULL-REHOME c (F1; the step 1 plan's §3.37 gate 3, written before the run): no occupant's crossing starts toward a
+/// latched-dead destination. The request is counted and dropped; the source re-drives it, and after the destination speaks
+/// again the same request starts the saga.
+///
+/// Example: a player walks to the edge of System 8 while System 8's shard is dead. The player stays whole in System 7.
+/// When System 8's shard renews its lease, the player's next request starts the crossing.
+#[test]
+fn g_hull_rehome_c_no_occupant_crossing_starts_toward_a_dead_destination_until_it_speaks() {
+    let mut rig = Rig::new();
+    rig.grant_subject(Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    rig.grant_key(
+        DirectoryKey::Session(CROSSING_SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(3),
+    );
+    let _ = (rig.drain_source(), rig.drain_dest(), rig.drain_gateway());
+    latch_dead(&mut rig, DEST);
+    rig.crossing_request(crossing_req(Fence(1)));
+    rig.settle();
+    assert_eq!(rig.live(), 0, "no saga toward a dead destination");
+    assert_eq!(
+        (
+            rig.count(SagaRuntimeRes::crossing_dest_dead),
+            rig.count(SagaRuntimeRes::crossings_started),
+            rig.count(SagaRuntimeRes::crossing_unresolved),
+            rig.count(SagaRuntimeRes::crossing_subject_gone),
+        ),
+        (1, 0, 0, 0)
+    );
+    assert_eq!(rig.drain_source(), vec![], "nothing is asked of the source");
+    assert_eq!(
+        rig.drain_gateway(),
+        vec![],
+        "nothing is asked of the gateway"
+    );
+    dest_speaks(&mut rig);
+    rig.crossing_request(crossing_req(Fence(1)));
+    rig.settle();
+    assert_eq!(rig.live(), 1, "the re-driven request starts the saga");
+    assert_eq!(
+        (
+            rig.count(SagaRuntimeRes::crossing_dest_dead),
+            rig.count(SagaRuntimeRes::crossings_started),
+        ),
+        (1, 1)
+    );
+}
+
+/// ★ G-HULL-REHOME d (F1; the step 1 plan's §3.37 gate 3, written before the run): no hull's exterior crossing starts
+/// toward a latched-dead destination. The hull keeps flying in its old parent, which re-drives the request; after the
+/// destination speaks again the same request starts the walk.
+///
+/// Example: a hull climbs out of System 7 toward the galaxy while the galaxy's shard is dead. System 7 keeps the hull.
+/// When the galaxy's shard renews its lease, System 7's next request starts the walk.
+#[test]
+fn g_hull_rehome_d_no_exterior_crossing_starts_toward_a_dead_destination_until_it_speaks() {
+    let mut rig = Rig::new();
+    rig.grant_key(hull_key(), AuthorityRef::Shard(SOURCE), Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    let _ = (rig.drain_source(), rig.drain_dest(), rig.drain_gateway());
+    latch_dead(&mut rig, DEST);
+    rig.exterior_request(exterior_req(Fence(1)), false);
+    rig.settle();
+    assert_eq!(rig.live(), 0, "no walk toward a dead destination");
+    assert_eq!(
+        (
+            rig.count(SagaRuntimeRes::crossing_dest_dead),
+            rig.count(SagaRuntimeRes::exterior_crossings_started),
+            rig.count(SagaRuntimeRes::exterior_request_unattested),
+            rig.count(SagaRuntimeRes::crossing_unresolved),
+        ),
+        (1, 0, 0, 0)
+    );
+    assert_eq!(
+        rig.drain_source(),
+        vec![],
+        "no flush is asked of the hull's parent"
+    );
+    dest_speaks(&mut rig);
+    rig.exterior_request(exterior_req(Fence(1)), false);
+    rig.settle();
+    assert_eq!(rig.live(), 1, "the re-driven request starts the walk");
+    assert_eq!(
+        (
+            rig.count(SagaRuntimeRes::crossing_dest_dead),
+            rig.count(SagaRuntimeRes::exterior_crossings_started),
+        ),
+        (1, 1)
+    );
+}

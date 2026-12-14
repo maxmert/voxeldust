@@ -494,7 +494,9 @@ fn g_rehome_restore_d_a_held_thing_flips_with_the_bytes_or_its_own_state_never_w
 
 /// ★ G-KIND-ROUTE (§3.33 gate 4): a durable crossing of a kind with no row (a dropped block) is refused at the receiver —
 /// counted, not buffered, not acked, nothing adopted — and a player lands through the same call on the same shard. (A
-/// hull's landing through the same call is the exterior's older gates, unchanged.)
+/// hull's landing through the same call is the exterior's older gates, unchanged.) ★ CORRECTED (§3.35): in the real flow a
+/// dropped block is transient and crosses by the batch, never on this envelope; here it stands for any durable crossing
+/// of a kind with no row that a source did not keep (the source keeps one first: G-KIND-HELD).
 #[test]
 fn g_kind_route_a_kind_with_no_row_is_refused_and_a_player_lands_through_the_same_call() {
     let mut rig = slot_on(NodeKind::StubShard);
@@ -538,5 +540,538 @@ fn g_kind_route_a_kind_with_no_row_is_refused_and_a_player_lands_through_the_sam
         ),
         (true, 1, Some(arrival_of(switched_on()))),
         "a player lands through the same call"
+    );
+}
+
+// ===================== §3.35: the source keeps a thing whose kind has no row =====================
+
+/// A durable thing whose kind has no row on the table of kinds (the step 1 plan's §3.35): a named construction.
+fn construction() -> EntityId {
+    EntityId::pack(EntityKind::NamedConstruction, 10, 1, 9)
+}
+
+/// What a source of `kind` does with a dot of `entity` inside its child realm (the dock forest), over its first decision
+/// and one more dwell: the durable requests it sent, the kept count after the first decision and at the end, whether a
+/// latch stands for it, and the dot's entity and authority at the end.
+type OccupantLane = (usize, u64, u64, bool, Option<(EntityId, Authority)>);
+
+fn occupant_lane(kind: NodeKind, entity: EntityId) -> OccupantLane {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    plant_dock_regions(&mut rig);
+    insert_owned_dot(&mut rig, TRIG_SESSION, entity, DVec3::ZERO);
+    rig.set_local_tick(2);
+    let mut sent = rig.tick(vec![]);
+    let first = rig.world.resource::<StubStats>().crossing_kind_held;
+    for tick in 3..=2 + u64::from(config().boundary.k_dwell) {
+        rig.set_local_tick(tick);
+        sent.extend(rig.tick(vec![]));
+    }
+    let dot = rig
+        .world
+        .resource::<Dots>()
+        .0
+        .get(&TRIG_SESSION)
+        .map(|d| (d.entity, d.authority));
+    (
+        crossing_requests(&sent).len(),
+        first,
+        rig.world.resource::<StubStats>().crossing_kind_held,
+        rig.world
+            .resource::<RequestInFlight>()
+            .0
+            .contains_key(&entity),
+        dot,
+    )
+}
+
+/// What a source of `kind` does with a driven child of `entity`, whose exterior this realm holds, when it leaves its
+/// parent's bound: the exterior requests it sent, the kept count, and whether a latch stands for it.
+fn exterior_lane(kind: NodeKind, entity: EntityId) -> (usize, u64, bool) {
+    use super::containment::{drive_hull, exterior_requests, plant_escape_regions_with_hull};
+    let hull = RealmId::Ship(entity);
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    plant_escape_regions_with_hull(&mut rig, hull);
+    rig.world
+        .resource_mut::<ExteriorAuthority>()
+        .0
+        .insert(hull, Fence(5));
+    drive_hull(&mut rig, hull, DVec3::ZERO, DVec3::ZERO);
+    rig.set_local_tick(2);
+    let _ = rig.tick(vec![]);
+    drive_hull(&mut rig, hull, DVec3::new(4500.0, 0.0, 0.0), DVec3::ZERO);
+    rig.set_local_tick(3);
+    let sent = rig.tick(vec![]);
+    (
+        exterior_requests(&sent).len(),
+        rig.world.resource::<StubStats>().crossing_kind_held,
+        rig.world
+            .resource::<RequestInFlight>()
+            .0
+            .contains_key(&entity),
+    )
+}
+
+/// ★ G-KIND-HELD a and b, with G-IDENTICAL (§3.35 gates 1, 2 and 4). (a) On the occupant's lane, a named construction
+/// inside a child realm gets no request and no latch; its source keeps it, owned, and counts each decision: one at the
+/// first, two after one more dwell. A player at the same place gets one request. (b) On the exterior's lane, a driven
+/// named construction that leaves its parent's bound gets no request and no latch, and is counted; a hull gets one
+/// request. Both on a star system's shard and on a planet's shard, with equal results.
+#[test]
+fn g_kind_held_a_b_the_source_keeps_a_kind_with_no_row_on_both_durable_lanes() {
+    let player = EntityId::pack(EntityKind::Player, 10, 1, 9);
+    let hull = EntityId::pack(EntityKind::Ship, 1, 1, 0);
+    let construction = construction();
+    let run = |kind: NodeKind| {
+        (
+            occupant_lane(kind, construction),
+            occupant_lane(kind, player),
+            exterior_lane(kind, construction),
+            exterior_lane(kind, hull),
+        )
+    };
+    let system = run(system_kind());
+    let planet = run(planet_kind());
+    let owned = Authority::Owned { fence: Fence(1) };
+    assert_eq!(
+        system,
+        (
+            (0, 1, 2, false, Some((construction, owned))),
+            (1, 0, 0, true, Some((player, owned))),
+            (0, 1, false),
+            (1, 0, true),
+        ),
+        "a star system's shard keeps the construction on both lanes; the player and the hull are requested once"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard decides as a star system's shard does"
+    );
+}
+
+/// ★ G-KIND-BOTH-SIDES (§3.35 gate 3): for each kind, and for a tag no kind has, the receiver refuses a durable crossing by
+/// its kind if and only if the table says it does not cross; on the occupant's lane, a thing of a durable class gets a
+/// request if and only if the table says it crosses, and is kept (two decisions over the run) if and only if it does not.
+/// A thing of a transient class takes the transient lane, as before: no durable request, nothing kept.
+#[test]
+fn g_kind_both_sides_the_source_keeps_exactly_what_the_receiver_refuses() {
+    let unknown = EntityId(99u128 << 120);
+    let entities: Vec<EntityId> = EntityKind::ALL
+        .iter()
+        .map(|kind| EntityId::pack(*kind, 10, 1, 9))
+        .chain([unknown])
+        .collect();
+    for entity in entities {
+        let crosses = crate::stub::kinds::crosses(entity);
+        let durable = vd_core::entity_kind::durability_of(entity) == DurabilityClass::Durable;
+        let mut rig = slot_on(NodeKind::StubShard);
+        let _ = rig.tick(vec![crossing_msg_of(
+            entity,
+            TransferId(8),
+            Fence(2),
+            crossing_pose(),
+            switched_on().blob(SUBJECT),
+        )]);
+        let refused = rig.world.resource::<StubStats>().crossing_kind_refused;
+        let (requests, _, kept, _, _) = occupant_lane(NodeKind::StubShard, entity);
+        assert_eq!(
+            (refused, requests, kept),
+            (
+                u64::from(!crosses),
+                usize::from(durable & crosses),
+                2 * u64::from(durable & !crosses)
+            ),
+            "kind tag {}: the source keeps exactly what the receiver refuses",
+            entity.kind_tag()
+        );
+    }
+}
+
+// ===================== F1: a hull's re-home lands from its exterior bytes =====================
+
+/// The hull that F1's gates re-home, and its realm.
+fn re_homed_hull() -> (RealmId, EntityId) {
+    let entity = EntityId::pack(EntityKind::Ship, 1, 1, 0);
+    (RealmId::Ship(entity), entity)
+}
+
+/// A forward re-home of `entity`'s exterior (`Ship`) key at `fence`, carrying `state`, as the orchestrator sends it (F1).
+fn hull_re_home(transfer: u128, entity: EntityId, fence: Fence, state: ReHomeState) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::ReHome(ReHomeCmd {
+            transfer: TransferId(transfer),
+            universe_epoch: vd_core::EpochId(1),
+            subject: DirectoryKey::Ship(entity),
+            new_fence: fence,
+            step_id: RE_HOME_STEP,
+            state,
+            source: NodeId(99),
+        }),
+    )
+}
+
+/// The hull's flushed pose, in this realm's own frame (an upward hand-off ships it verbatim in the old parent's frame): 300
+/// m out along x at 100 m/s along x, turned 0.6 rad about y, stamped two ticks before the rigs' tick (100).
+fn hull_pose() -> StampedPose {
+    let own_frame = config().frame;
+    StampedPose {
+        frame: own_frame,
+        pos: LatticePos::from_metres(DVec3::new(300.0, 0.0, 0.0), own_frame.tier()),
+        vel: DVec3::new(100.0, 0.0, 0.0),
+        orient: DQuat::from_rotation_y(0.6),
+        universe_tick: UniverseTick(98),
+    }
+}
+
+/// The hull's exterior bytes, as its old parent flushed them: its region row (a shell of 20 m) and its spin.
+fn hull_bytes(hull: RealmId) -> Vec<u8> {
+    vd_wire::intershard::ExteriorState {
+        region: region(hull, None, DVec3::ZERO, 20.0),
+        spin: DVec3::new(0.0, 0.25, 0.0),
+    }
+    .encode()
+}
+
+/// A shard of `kind` that runs System 7 under the root: the old parent that a hull's re-home targets. It holds its own
+/// store in memory, so an adopted hull's berth row (the row that a restart re-plants) can be read back (ADDED after F1's
+/// run, the step 1 plan's §3.39 item 7).
+fn hull_target(kind: NodeKind) -> Rig {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+        root_region(),
+        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 1000.0),
+    ])
+    .with_own_realm(OWN_REALM);
+    *rig.world
+        .resource_mut::<crate::stub::exterior::RealmStore>() =
+        crate::stub::exterior::RealmStore(Some(Box::new(crate::io::mem::MemStore::new())));
+    rig
+}
+
+/// The berth rows in a target's own store, as (child, fence, offset in metres as bits): what a restart of the target
+/// re-plants.
+fn berth_rows(rig: &Rig) -> Vec<(RealmId, Fence, [u64; 3])> {
+    rig.world
+        .resource::<crate::stub::exterior::RealmStore>()
+        .0
+        .as_ref()
+        .expect("the target holds a store")
+        .scan(&crate::stub::built_store::berth_prefix())
+        .into_iter()
+        .map(|(_, row)| crate::stub::built_store::decode_berth(&row).expect("a berth row decodes"))
+        .map(|berth| {
+            (
+                berth.child,
+                berth.fence,
+                berth.offset_m.to_array().map(f64::to_bits),
+            )
+        })
+        .collect()
+}
+
+/// How many `PromoteAck`s for `transfer` went to the orchestrator.
+fn re_home_acks(sent: &[(NodeId, MsgClass, Vec<u8>)], transfer: u128) -> usize {
+    let ack = InterShardFlow::SagaAck(TransferControlAck::PromoteAck {
+        transfer: TransferId(transfer),
+    });
+    to_orch(sent).into_iter().filter(|f| *f == ack).count()
+}
+
+/// What a target holds of the hull after a tick, as bits: its centre on the roster (this realm's child), its motion in the
+/// moving children's book (velocity, spin, facing), its lease, whether its lineage is owed, the tick's acks, whether the
+/// directory was asked who runs the hull, and the counts (`re_home_adopted`, `exterior_adopted`, `re_home_redelivered`).
+type HullLanding = (
+    Option<[u64; 3]>,
+    Option<([u64; 3], [u64; 3], [u64; 4])>,
+    Option<Fence>,
+    bool,
+    usize,
+    bool,
+    (u64, u64, u64),
+);
+
+fn hull_landing(rig: &Rig, hull: RealmId, sent: &[(NodeId, MsgClass, Vec<u8>)]) -> HullLanding {
+    let tier = config().frame.tier();
+    let centre = rig
+        .world
+        .resource::<RealmRegions>()
+        .direct_child(OWN_REALM, hull)
+        .map(|row| {
+            row.center
+                .in_parents_frame()
+                .delta_m(LatticePos::ORIGIN, tier)
+                .to_array()
+                .map(f64::to_bits)
+        });
+    let driven = rig
+        .world
+        .resource::<crate::stub::authored::MovingChildren>()
+        .integrator_book()
+        .0
+        .get(&hull)
+        .map(|held| {
+            (
+                held.state.vel_mps().to_array().map(f64::to_bits),
+                held.state.spin_radps().to_array().map(f64::to_bits),
+                held.state.orient().to_array().map(f64::to_bits),
+            )
+        });
+    let stats = rig.world.resource::<StubStats>();
+    (
+        centre,
+        driven,
+        rig.world
+            .resource::<ExteriorAuthority>()
+            .0
+            .get(&hull)
+            .copied(),
+        rig.world
+            .resource::<crate::stub::lineage::LineageOwed>()
+            .0
+            .contains(&hull),
+        re_home_acks(sent, 7),
+        to_orch(sent).contains(&InterShardFlow::Directory(DirectoryOp::HeadRead {
+            key: DirectoryKey::Realm(hull),
+        })),
+        (
+            stats.re_home_adopted,
+            stats.exterior_adopted,
+            stats.re_home_redelivered,
+        ),
+    )
+}
+
+/// ★ G-HULL-REHOME e, with G-IDENTICAL (F1; the step 1 plan's §3.37 gate 4, written before the run): a re-home of a hull's
+/// `Ship` key with its exterior bytes adopts the hull. It is on the roster as this realm's child and in the moving
+/// children's book, stepped over its gap of two ticks (310 m); its lease is at the re-home's fence; its lineage is owed;
+/// the directory is asked who runs it; one `PromoteAck` goes out; `re_home_adopted` and `exterior_adopted` are 1. A
+/// redelivery acks again and adopts nothing more (`re_home_redelivered` 1). A star system's shard and a planet's shard
+/// land the same, bit for bit.
+///
+/// ADDED after the run (the step 1 plan's §3.39 item 7, written before its own run): the target's own store holds exactly
+/// one berth row, for the hull, at the re-home's fence, its offset the hull's centre on the roster bit for bit; the
+/// redelivery leaves the rows as they are; both shard kinds write the same rows.
+///
+/// Example: the galaxy's shard dies after a hull's commit. The orchestrator re-homes the hull to System 7, which adopts it
+/// as its child again from the bytes it flushed, and keeps its berth row so that a restart of System 7 re-plants it.
+#[test]
+fn g_hull_rehome_e_a_hulls_re_home_lands_it_from_its_exterior_bytes_on_two_shard_kinds() {
+    let (hull, entity) = re_homed_hull();
+    let land = |kind: NodeKind| {
+        let mut rig = hull_target(kind);
+        let state = || ReHomeState::PoseAndState {
+            pose: hull_pose(),
+            state: hull_bytes(hull),
+        };
+        let first = rig.tick(vec![hull_re_home(7, entity, Fence(9), state())]);
+        let landed = hull_landing(&rig, hull, &first);
+        let rows = berth_rows(&rig);
+        let again = rig.tick(vec![hull_re_home(7, entity, Fence(9), state())]);
+        (
+            landed,
+            hull_landing(&rig, hull, &again),
+            rows,
+            berth_rows(&rig),
+        )
+    };
+    let system = land(system_kind());
+    let planet = land(planet_kind());
+    let (landed, again, rows, rows_again) = system.clone();
+    assert_eq!(
+        (
+            landed.0.is_some(),
+            landed.1.is_some(),
+            landed.2,
+            landed.3,
+            landed.4,
+            landed.5,
+            landed.6
+        ),
+        (true, true, Some(Fence(9)), true, 1, true, (1, 1, 0)),
+        "the hull is adopted as this realm's child, leased at the re-home's fence, its lineage owed, acked once"
+    );
+    let centre = landed.0.map(|bits| bits.map(f64::from_bits));
+    let x = centre.map_or(f64::NAN, |c| c[0]);
+    assert!(
+        (x - 310.0).abs() < 1e-6,
+        "stepped over its gap of two ticks at 100 m/s (0.05 s each): {centre:?}"
+    );
+    assert_eq!(
+        landed
+            .1
+            .map(|(vel, spin, _)| (vel.map(f64::from_bits), spin.map(f64::from_bits))),
+        Some(([100.0, 0.0, 0.0], [0.0, 0.25, 0.0])),
+        "the speed and the spin the bytes and the pose stated, unchanged"
+    );
+    assert_eq!(
+        (again.0.is_some(), again.2, again.4, again.5, again.6),
+        (true, Some(Fence(9)), 1, false, (1, 1, 1)),
+        "a redelivery acks again and adopts nothing more"
+    );
+    let want = vec![(hull, Fence(9), landed.0.unwrap_or_default())];
+    assert_eq!(
+        (&rows, &rows_again),
+        (&want, &want),
+        "one berth row for the hull at the re-home's fence, its offset the roster's centre bit for bit; the \
+         redelivery writes no other row"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard lands the hull as a star system's shard does, bit for bit"
+    );
+}
+
+/// ★ G-HULL-REHOME f (F1; the step 1 plan's §3.37 gate 4, written before the run): the refusals of a hull's re-home. A
+/// player's id under a `Ship` key is refused (`re_home_state_refused`): no child, no occupant, no ack. The hull's key with
+/// the pose alone is refused (`re_home_without_state`), with no ack. With unreadable bytes it is refused
+/// (`exterior_arrival_refused`), with no ack, and is not journaled: a later redelivery with good bytes adopts the hull
+/// (`re_home_redelivered` stays 0).
+///
+/// ADDED after the run (the step 1 plan's §3.39 item 7, written before its own run): the refusals write no berth row; the
+/// good bytes write one, for the hull, at the re-home's fence.
+///
+/// Example: an old build's orchestrator re-homes a hull with its pose alone. System 7 builds nothing and does not ack, so
+/// the saga re-drives; the hull lands only when its bytes come.
+#[test]
+fn g_hull_rehome_f_a_re_home_with_no_bytes_bad_bytes_or_no_child_row_lands_nothing() {
+    let (hull, entity) = re_homed_hull();
+    let player = EntityId::pack(EntityKind::Player, 10, 1, 9);
+    let mut rig = hull_target(NodeKind::StubShard);
+    let with_bytes = |bytes: Vec<u8>| ReHomeState::PoseAndState {
+        pose: hull_pose(),
+        state: bytes,
+    };
+    let no_row = rig.tick(vec![hull_re_home(
+        8,
+        player,
+        Fence(9),
+        with_bytes(hull_bytes(hull)),
+    )]);
+    let pose_only = rig.tick(vec![hull_re_home(
+        7,
+        entity,
+        Fence(9),
+        ReHomeState::PoseOnly(hull_pose()),
+    )]);
+    let unreadable = rig.tick(vec![hull_re_home(
+        7,
+        entity,
+        Fence(9),
+        with_bytes(vec![1, 2, 3]),
+    )]);
+    let refused = (
+        re_home_acks(&no_row, 8),
+        re_home_acks(&pose_only, 7),
+        re_home_acks(&unreadable, 7),
+        rig.world.resource::<Dots>().0.len(),
+        rig.world
+            .resource::<ExteriorAuthority>()
+            .0
+            .get(&hull)
+            .copied(),
+        rig.world
+            .resource::<RealmRegions>()
+            .direct_child(OWN_REALM, hull)
+            .is_some(),
+        berth_rows(&rig).len(),
+    );
+    assert_eq!(
+        refused,
+        (0, 0, 0, 0, None, false, 0),
+        "nothing lands, nothing is acked and no berth row is written"
+    );
+    let good = rig.tick(vec![hull_re_home(
+        7,
+        entity,
+        Fence(9),
+        with_bytes(hull_bytes(hull)),
+    )]);
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (
+            re_home_acks(&good, 7),
+            rig.world
+                .resource::<ExteriorAuthority>()
+                .0
+                .get(&hull)
+                .copied(),
+            (
+                stats.re_home_state_refused,
+                stats.re_home_without_state,
+                stats.exterior_arrival_refused
+            ),
+            (
+                stats.re_home_adopted,
+                stats.exterior_adopted,
+                stats.re_home_redelivered
+            ),
+            berth_rows(&rig)
+                .into_iter()
+                .map(|(child, fence, _)| (child, fence))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            1,
+            Some(Fence(9)),
+            (1, 1, 1),
+            (1, 1, 0),
+            vec![(hull, Fence(9))]
+        ),
+        "each refusal counted once; the good bytes land the hull, as a first delivery, with its berth row"
+    );
+}
+
+/// ★ G-HULL-REHOME g (F1; ADDED after the run, the step 1 plan's §3.39 item 7, written before its own run): a re-home of a
+/// hull whose pose is in a frame that this realm cannot place lands nothing. `arrivals_unplaceable` is 1; no `PromoteAck`
+/// goes out; the hull is not on the roster, not in the moving children's book and holds no lease; no berth row is
+/// written; `re_home_adopted` and `exterior_adopted` stay 0.
+///
+/// Example: a re-home brings a hull back to System 7 with a pose in a planet's frame that System 7 does not hold. System 7
+/// cannot say where the hull is, so it lands nothing and does not ack, and the saga re-drives.
+#[test]
+fn g_hull_rehome_g_a_re_home_whose_pose_this_realm_cannot_place_lands_nothing() {
+    let (hull, entity) = re_homed_hull();
+    let mut rig = hull_target(NodeKind::StubShard);
+    let foreign = StampedPose {
+        frame: FrameRef::PlanetCentered { planet_seed: 999 },
+        ..hull_pose()
+    };
+    let sent = rig.tick(vec![hull_re_home(
+        7,
+        entity,
+        Fence(9),
+        ReHomeState::PoseAndState {
+            pose: foreign,
+            state: hull_bytes(hull),
+        },
+    )]);
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (
+            stats.arrivals_unplaceable,
+            re_home_acks(&sent, 7),
+            rig.world
+                .resource::<RealmRegions>()
+                .direct_child(OWN_REALM, hull)
+                .is_some(),
+            rig.world
+                .resource::<crate::stub::authored::MovingChildren>()
+                .integrator_book()
+                .0
+                .contains_key(&hull),
+            rig.world
+                .resource::<ExteriorAuthority>()
+                .0
+                .get(&hull)
+                .copied(),
+            berth_rows(&rig).len(),
+            (stats.re_home_adopted, stats.exterior_adopted),
+        ),
+        (1, 0, false, false, None, 0, (0, 0)),
+        "a pose this realm cannot place lands nothing and is not acked"
     );
 }

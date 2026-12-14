@@ -1306,7 +1306,10 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             S::Promoting {
                 new_fence,
                 promote_acked: false,
-                dest_delivered: false,
+                // ★ AN EXTERIOR WALK HAS NO OBSERVER TO DELIVER TO (F1; the step 1 plan's §3.37 item 2), as at its first
+                // commit: the target's ack alone ends a hull's re-home. An occupant's re-home still waits for its
+                // delivery to observers.
+                dest_delivered: ctx.exterior,
                 // D-37 Slice 2d: carry the LIVE target so a Promoting Timeout re-drives the ReHome
                 // adopt HERE, not Promote to the dead dest — the re-home's self-sufficient re-drive.
                 rehome_target: Some(target),
@@ -3438,6 +3441,95 @@ mod exterior_walk_tests {
             }
         );
         assert_eq!(actions.len(), 3);
+    }
+
+    /// ★ F1 (the step 1 plan's §3.37 gate 2, written before the run): A HULL'S RE-HOME ENDS AT THE TARGET'S ACK. The
+    /// re-home's commit enters `Promoting` with `dest_delivered: true`, because an exterior walk has no observer to deliver
+    /// to (as at its first commit), and the target's ack ends the walk. An occupant's re-home commit is unchanged: it still
+    /// waits for its delivery to observers.
+    ///
+    /// **Example.** The galaxy's shard dies after a hull's commit; the orchestrator re-homes the hull to System 7, and
+    /// System 7's ack ends the walk at once.
+    #[test]
+    fn g_hull_rehome_saga_a_hulls_re_home_ends_at_the_targets_ack() {
+        let ctx = exterior_ctx();
+        let promoting = SagaState::Promoting {
+            new_fence: Fence(2),
+            promote_acked: false,
+            dest_delivered: true,
+            rehome_target: None,
+        };
+        let rehome = step(&ctx, promoting, SagaEvent::ReHomeTo { target: NodeId(2) });
+        assert_eq!(
+            rehome,
+            (
+                SagaState::ReHoming {
+                    target: NodeId(2),
+                    prev_fence: Fence(2)
+                },
+                vec![SagaAction::ReHomeCommit {
+                    expected: Fence(2),
+                    target: NodeId(2)
+                }]
+            )
+        );
+        let committed = step(
+            &ctx,
+            rehome.0,
+            SagaEvent::CasWon {
+                new_fence: Fence(3),
+            },
+        );
+        assert_eq!(
+            committed,
+            (
+                SagaState::Promoting {
+                    new_fence: Fence(3),
+                    promote_acked: false,
+                    dest_delivered: true,
+                    rehome_target: Some(NodeId(2)),
+                },
+                vec![SagaAction::ReHomeAdopt {
+                    new_fence: Fence(3),
+                    target: NodeId(2)
+                }]
+            ),
+            "the hull's re-home has no observer to wait on"
+        );
+        assert_eq!(
+            step(&ctx, committed.0, SagaEvent::PromoteAcked),
+            (
+                SagaState::Done {
+                    new_fence: Fence(3)
+                },
+                vec![SagaAction::Tombstone]
+            ),
+            "the target's ack ends the walk"
+        );
+        let occupant = SagaCtx {
+            exterior: false,
+            ..exterior_ctx()
+        };
+        let (state, _) = step(
+            &occupant,
+            SagaState::ReHoming {
+                target: NodeId(2),
+                prev_fence: Fence(2),
+            },
+            SagaEvent::CasWon {
+                new_fence: Fence(3),
+            },
+        );
+        assert_eq!(
+            state,
+            SagaState::Promoting {
+                new_fence: Fence(3),
+                promote_acked: false,
+                dest_delivered: false,
+                rehome_target: Some(NodeId(2)),
+            },
+            "an occupant's re-home still waits for its delivery to observers"
+        );
     }
 
     #[test]

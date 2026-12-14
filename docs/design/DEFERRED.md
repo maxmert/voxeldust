@@ -46,7 +46,12 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
   (found by PH33's second review): the crossing rides the commit's batch, so the destination refuses the kind after the
   directory's commit; the source has demoted the thing and the saga re-drives the promote without end, so the thing
   strands. The table refuses loudly, but the thing does not stay whole at its source until the refusal moves to PREPARE.
-  The step 1 plan's §3.33–§3.34 hold the design and the run.
+  The step 1 plan's §3.33–§3.34 hold the design and the run. ★ CURED IN ONE BUILD (the step 1 plan's §3.35–§3.36,
+  2026-12-14, COMMITTED LOCALLY on PH36's word, not pushed): the source asks the table (`kinds::crosses`) before it
+  requests a durable crossing, on the occupant's lane and the exterior's lane; a thing whose kind has no row gets no
+  request and no latch, stays whole at its source and is counted once a dwell (`crossing_kind_held`). The receiver's
+  refusal stays as the second guard. STILL OWED: the floor at PREPARE for a cluster of MIXED builds (each shard states
+  its known kinds when it joins; new data, an SL6 ask).
 - **MISSING (the behavior half):** the `TransferableKind` TRAIT itself — the per-kind `serialize` / `spawn` /
   `precondition` / `rebind_refs` methods (+ the `register!` macro + the `kind_blob_evolution` writer-N+1/reader-N CI
   gate) — does NOT exist. `grep -rn TransferableKind crates/` returns only doc-comments. Consequently the transfer
@@ -14438,7 +14443,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (i) A stick that comes between the adoption and the promote acts from the promote.
   (j) A walker is stepped once a local tick (finding 4).
   (k) An arrival before the realm's first pass is not caught up.
-  (l) The orphan re-home's new dot is not an arrival.
+  (l) ★ CURED BY PH33 (every re-home lands as an arrival, as a crossing's promote does; G-REHOME-RESTORE f and g; marked
+  2026-12-14 with PH34). The orphan re-home's new dot is not an arrival.
   (m) The ghost band reads `VD_SPEED` (part 3).
   (n) `transient.rs:239–240` moves to S1.8.
   (o) `frame_conversion_e2e`'s two reds: red at HEAD and on the remote `perf` before part 1, and after it with the same
@@ -14498,7 +14504,21 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   38 ticks lay inside the rig's window and was stepped. vd-sim 771, vd-core 418, vd-node 212, vd-wire
   109 + 7 and 16 scenario files pass; `frame_conversion_e2e` 16 pass with item (o)'s two reds unchanged; fmt and clippy
   clean on the touched crates. ⬜ REGISTERED: (v) a hull's re-home
-  uses no bytes (its saga's realm key; D-37); (w) the login still makes a player (B145) until P7's saved record; (x) an
+  uses no bytes (its saga's realm key; D-37) — ★ READ IN THE CODE FOR THE PLAN OF 2026-12-14 (`docs/investigation/
+  2026-12-14/physics_plan.md`, F1, the track's first fix): ONE SHARD DEATH STRANDS A CROSSING HULL TODAY (the re-home's
+  commit moves the hull's key to the target, no adopt goes out, the hull stays a frozen ghost, the saga re-drives
+  without end); the cure's three parts: the orchestrator's unused gate (`saga_runtime/rehome.rs:41`, `let _entity`),
+  the target's arm (`saga_arms.rs:511`, `re_home_no_entity`), the table's child row (`kinds::restore` refuses a child);
+  NO WIRE CHANGE (`ReHomeCmd.subject` carries any directory key; `PoseAndState` carries the bytes) — ★ CURED FOR AN
+  UPWARD CROSSING BY F1 (PH35's order; the step 1 plan's §3.37–§3.39; COMMITTED LOCALLY on PH36's word, not pushed): the
+  orchestrator builds the hull's re-home from its `Ship` key (`crossing::subject_entity`, one rule with the crossing),
+  the saga machine ends an exterior walk's re-home at the target's ack, the target lands a `Ship` key as its child by
+  the table of kinds (`kinds::re_home_child`), and the orchestrator starts no crossing toward a latched-dead destination
+  (`crossing_dest_dead`); G-HULL-REHOME (i) and (ii) PASS (the hull back at System 7 in 34–36 steps), gates 2–5 PASS,
+  and each part off fails the gate (the control); the run shows the destination dead past the confirmation and the abort
+  budget, and the other cases are read in the code, NOT RUN (CORRECTED after the run); a downward crossing stays stuck,
+  item (dd); a destination that comes back from its file after the re-home holds a stale copy, item (ii);
+  (w) the login still makes a player (B145) until P7's saved record; (x) an
   input before the bytes sets the stick and the look only (the boost and the switch's parity wait for the state; the
   parity's change is applied once at the first input after the landing); (y) a re-home's gap past the ledger's window
   (52 ticks, 1.04 s) is not stepped (a walk 1.5 m and a cruise 16.2 m behind at 55 ticks); a real forward re-home fires
@@ -14508,10 +14528,57 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (z) a re-home that its target refuses strands the thing, re-driven without end (D-37);
   (aa) ★ a kind with no row strands after the commit: the crossing rides the commit's batch, so the destination refuses
   it after the directory's commit; the source has demoted the thing and the saga re-drives the promote without end. A
-  third kind needs its row, or the refusal at PREPARE (D-31's floor), before it can cross;
+  third kind needs its row, or the refusal at PREPARE (D-31's floor), before it can cross — ★ CURED BY §3.35 in one
+  build (PH34's build, COMMITTED LOCALLY on PH36's word, not pushed): the source keeps it before it asks
+  (`kinds::crosses`, `crossing_kind_held`); G-KIND-HELD a/b, G-KIND-BOTH-SIDES and G-IDENTICAL PASS (§3.36); D-31's
+  floor for mixed builds stays owed (SL6). CORRECTED: the durable kind with no row today is `NamedConstruction`; a
+  dropped block is transient and crosses by the batch;
   (bb) wire minor 50 rests on the track's reading of PH33's point 1 as the SL6 YES; the owner's "Commit and proceed"
-  committed it with the rest, which is not a ruling on the minor; a later word can reverse it.
-  ⬜ NOT RUN: HR5's coverage of PH33's lines, the cluster gates (B74).
+  committed it with the rest, which is not a ruling on the minor; a later word can reverse it — ★ RULED BY PH35
+  (2026-12-14, "Yes, let's keep what we have today"): the records by value at their measured size, minor 50 for the
+  shard links, the floor 49; the ledger cites PH33 and PH35;
+  (cc) ★ A THING AT REST IS NOT DURABLE (PH35 item 2, the owner: "Player durability in the shard is another topic
+  that we will tackle later"): between crossings a thing's records live only in the memory of its shard; a shard's
+  death parks the thing's re-home with no pose and no bytes (`process_rehome_starts`,
+  `crates/node/src/saga_runtime/rehome.rs`), so the thing is lost, and the same holds for a source's death before its
+  flush. The cure is P7's save (`player_ckpt` in the realm's own store, `docs/design/identity_persistence.md` §5.4),
+  which holds the same record (PH2). A crossing keeps the bytes (the plan's §7.1). WHEN: the owner's later topic;
+  not built now;
+  (dd) ★ A DOWNWARD CROSSING WHOSE DESTINATION DIES AFTER THE COMMIT IS STUCK, NOT LOST (F1's registration, the step 1
+  plan's §3.37; read in the code, NOT RUN — the label ADDED after the run): the flushed pose is in the dead realm's
+  frame, so only a live owner of that realm can place it; the saga keeps the pose and the bytes and parks until that
+  realm has a live owner again (D-37 slice 4). For a hull and for an occupant alike (a hull that enters a planet's realm
+  from its star system);
+  (ee) the steps with no live holder after a destination's death (32–34 steps in the rig, the tolerance 100): the
+  death's confirmation and the saga's abort budget (D-37); for that time the thing flies with no parent to author it;
+  (ff) ★ A LOSS PATH (read for F1, older than F1 and not changed by it): an exterior that its destination refuses after
+  the commit is held nowhere. The destination journals the crossing's step before it reads the bytes
+  (`exterior::adopt_exterior`), so it refuses only the first delivery, and its promote acks a `Ship` key without a check
+  that it holds the exterior; the walk ends `Done` while the source has released the hull. Two refusals reach it:
+  unreadable bytes (a mixed build or a defect) and a destination realm that is not the shard's own realm (a shard that
+  co-hosts the destination realm). The cure (the promote acks a `Ship` key only where the exterior is held, and D-31's
+  floor at PREPARE) is owed;
+  (gg) the transient lane toward a dead destination stays an accounted loss by design (D-7d): F1's check covers the two
+  durable lanes only; S1.8 (loose things) reads it first;
+  (hh) the orchestrator's liveness latch lives in RAM only: after the orchestrator's restart, one crossing can start
+  toward a dead node before a failed send sets the latch again (at most one round; the re-home brings the thing back);
+  (ii) ★ A REALM THAT COMES BACK FROM ITS FILE RE-PLANTS A HULL THAT THE DIRECTORY NAMES ELSEWHERE (found after F1's
+  run; read in the code, NOT RUN; the step 1 plan's §3.39 item 8): a shard's boot re-plants every berth row of its
+  realm's file (`crates/bins/src/bin/shard.rs`, `read_realm_store`); the realm holds no lease for the hull, so it asks
+  for one each tick (`exterior_keys_wanted`); when the head names another shard, `resolve_exterior_head` drops the lease
+  only, and the roster row and the berth row stay. So the realm keeps a STALE COPY of the hull for ever (a placement it
+  does not own, one lease request a tick); nothing is lost. Two ways in, both older than F1 (CORRECTED before the
+  report): a source confirmed dead between the directory's commit and its demote (D-37 cell 1's self-promote sends it
+  nothing more; while it is not confirmed dead, the re-driven demote deletes the row), and a destination that adopted,
+  died and comes back from its file after the re-home's commit (that commit moved the key before F1 too, §3.38); with F1
+  the copy duplicates a live hull, before F1 it was the hull's only trace. The cure (F1b, the track's proposal): at a
+  `Ship` head that names another shard at a fence past the berth row's own fence, the realm releases the child whole
+  (`release_exterior`); at the berth's own fence the head can name the realm's own old node after its own restart, so
+  the realm keeps the child (a release there would lose the hull). Its red test needs a rig in which a shard comes back
+  from its file. NOT COVERED by that cure (inferred, NOT RUN): a realm cut off past the confirmation but alive keeps the
+  hull and its lease in RAM and never reads the head (its renewals get no reply); with F1 System 7 holds the hull too, a
+  duplicate; whether D-3's self-fence releases it is not read.
+  ⬜ NOT RUN: HR5's coverage of PH33's and F1's lines, the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
@@ -14528,7 +14595,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
 
 **SL6 asks, each OWED the owner's word on its measured size** (the design §12): A0 the body's record at a crossing (ruled
 in principle by PH2 and B144; ★ BUILT BY S1.9 PART 2 under PH32 item 1: the carrier the existing `state` bytes, the size
-MEASURED 104 bytes with a suit and 78 without, once a crossing; the owner's word on the size owed); A1 a hull's centre of mass and inertia, for
+MEASURED 104 bytes with a suit and 78 without, once a crossing; ★ RULED BY PH35 at that size, by value, once a crossing and
+once a re-home, minor 50); A1 a hull's centre of mass and inertia, for
 the BUILT STRUCTURE only, never the crew (PH4, agreed in principle; the size before step 3); A3 its true outer shape with
 a substance for each face (with the block system); A6 the felt acceleration (R-20's gate, the quantum). WITHDRAWN after
 the laws review: a hull's volume up (R-21 stands; the parent computes it), an air force table up, a medium sample down
