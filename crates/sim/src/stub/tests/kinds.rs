@@ -1075,3 +1075,756 @@ fn g_hull_rehome_g_a_re_home_whose_pose_this_realm_cannot_place_lands_nothing() 
         "a pose this realm cannot place lands nothing and is not acked"
     );
 }
+
+// ===================== F1b: the stale copy of a hull =====================
+
+/// The node that F1b's heads name when they name another node: the galaxy's shard after the hull crossed to it, or a
+/// dead static node that held the hull.
+const OTHER_NODE: NodeId = NodeId(4);
+
+/// The berth row that a shard of System 7 holds for the re-planted hull at `fence`: parked 40 m out along x in this
+/// realm's own frame, upright, a shell of 20 m.
+fn stale_berth(hull: RealmId, fence: Fence) -> vd_core::built::Berth {
+    vd_core::built::Berth {
+        child: hull,
+        offset_m: DVec3::new(40.0, 0.0, 0.0),
+        facing: DQuat::IDENTITY,
+        bound: vd_core::geometry::Boundary::Shell { r: 20.0 },
+        look: vd_core::geometry::Boundary::Shell { r: 20.0 },
+        fence,
+    }
+}
+
+/// Write the hull's berth row at `fence` into `file`, committed, as the hull's last parent left it.
+fn put_stale_row(file: &crate::io::mem::MemStore, hull: RealmId, fence: Fence) {
+    let mut file = file.clone();
+    crate::io::Store::put(
+        &mut file,
+        &crate::stub::built_store::berth_key(hull),
+        &crate::io::bytes(crate::stub::built_store::encode_berth(&stale_berth(
+            hull, fence,
+        ))),
+    );
+    crate::io::Store::commit(&mut file);
+}
+
+/// A shard of `kind` that runs System 7 and came back from its file (F1b, the step 1 plan's §3.40): the hull's region
+/// is on its roster from the start, as the boot re-plants a berth row (a built child, 40 m out, a shell of 20 m). Its
+/// store is `file` (none: a shard with no file). It holds its own realm head when `realm_held`, and the hull's lease at
+/// `lease` (none: the boot's re-plant holds no lease).
+fn restarted(
+    kind: NodeKind,
+    hull: RealmId,
+    file: Option<&crate::io::mem::MemStore>,
+    realm_held: bool,
+    lease: Option<Fence>,
+) -> Rig {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+        root_region(),
+        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 1000.0),
+        region(hull, Some(OWN_REALM), DVec3::new(40.0, 0.0, 0.0), 20.0),
+    ])
+    .with_own_realm(OWN_REALM);
+    *rig.world
+        .resource_mut::<crate::stub::exterior::RealmStore>() = crate::stub::exterior::RealmStore(
+        file.map(|f| Box::new(f.clone()) as Box<dyn crate::io::Store + Send + Sync>),
+    );
+    if realm_held {
+        rig.grant_realm();
+    }
+    if let Some(fence) = lease {
+        rig.world
+            .resource_mut::<ExteriorAuthority>()
+            .0
+            .insert(hull, fence);
+    }
+    rig
+}
+
+/// What a shard holds of the hull after a tick (F1b): on its roster, in its moving children's book, the berth row's
+/// bytes in its file, its lease, the two counts, and whether it asked for the hull's key on that tick.
+#[derive(Clone, Debug, PartialEq)]
+struct StaleOutcome {
+    on_roster: bool,
+    in_book: bool,
+    row: Option<Vec<u8>>,
+    lease: Option<Fence>,
+    stale_released: u64,
+    restamped: u64,
+    asks: bool,
+}
+
+/// Read [`StaleOutcome`] from `rig` after a tick that sent `sent`.
+fn stale_outcome(
+    rig: &Rig,
+    hull: RealmId,
+    entity: EntityId,
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+) -> StaleOutcome {
+    let stats = rig.world.resource::<StubStats>();
+    let ask = InterShardFlow::Directory(DirectoryOp::LeaseGrant {
+        key: DirectoryKey::Ship(entity),
+        owner: AuthorityRef::Shard(SHARD),
+        fence: Fence::GENESIS.next(),
+    });
+    StaleOutcome {
+        on_roster: rig
+            .world
+            .resource::<RealmRegions>()
+            .direct_child(OWN_REALM, hull)
+            .is_some(),
+        in_book: rig
+            .world
+            .resource::<crate::stub::authored::MovingChildren>()
+            .integrator_book()
+            .0
+            .contains_key(&hull),
+        row: rig
+            .world
+            .resource::<crate::stub::exterior::RealmStore>()
+            .0
+            .as_ref()
+            .and_then(|store| store.get(&crate::stub::built_store::berth_key(hull)))
+            .map(|row| row.to_vec()),
+        lease: rig
+            .world
+            .resource::<ExteriorAuthority>()
+            .0
+            .get(&hull)
+            .copied(),
+        stale_released: stats.exterior_stale_released,
+        restamped: stats.berth_restamped,
+        asks: to_orch(sent).contains(&ask),
+    }
+}
+
+/// The directory's head of the hull's `Ship` key: held by `node` at `fence`, locked by a transfer when `locked`; `None`
+/// node: no record (the key was revoked).
+fn ship_head(entity: EntityId, node: Option<NodeId>, fence: u64, locked: bool) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key: DirectoryKey::Ship(entity),
+            record: node.map(|n| vd_wire::seams::directory::OwnerRecord {
+                authority: AuthorityRef::Shard(n),
+                fence: Fence(fence),
+                lease_expires: UniverseTick(1_000),
+                in_transfer: locked.then_some(TransferId(77)),
+            }),
+        }),
+    )
+}
+
+/// One reply to a restarted shard (F1b): a quiet tick, the state BEFORE; the reply's tick; a quiet tick, the state
+/// AFTER (whether the shard asks for the key again is read on the quiet tick after the reply).
+fn one_head(
+    rig: &mut Rig,
+    hull: RealmId,
+    entity: EntityId,
+    head: Inbound,
+) -> (StaleOutcome, StaleOutcome) {
+    let quiet = rig.tick(vec![]);
+    let before = stale_outcome(rig, hull, entity, &quiet);
+    let _ = rig.tick(vec![head]);
+    let quiet = rig.tick(vec![]);
+    (before, stale_outcome(rig, hull, entity, &quiet))
+}
+
+/// What a release leaves of the hull, from the state `before` the reply: nothing on the roster, in the book or in the
+/// file, no lease, the release counted, and no request for the key.
+fn released(before: &StaleOutcome) -> StaleOutcome {
+    StaleOutcome {
+        on_roster: false,
+        in_book: false,
+        row: None,
+        lease: None,
+        stale_released: 1,
+        asks: false,
+        ..before.clone()
+    }
+}
+
+/// ★ G-STALE-HULL rows 1–6 (F1b; the step 1 plan's §3.40, every tolerance written before the run): a re-planted hull
+/// with no lease is released only when its realm holds its own realm head, the head names another node with no lock,
+/// and the head's fence is past the larger of the row's fence and `GENESIS.next()`. Else the shard keeps today's rule:
+/// the hull and its row stay bit for bit, and the shard asks for the key again. G-IDENTICAL on two shard kinds.
+///
+/// Example: System 7 comes back from its file with the hull that flew on to the galaxy. The directory says that the
+/// galaxy holds it at fence 10, past the row's fence 9: System 7 releases its copy and deletes the row (row 2). When the
+/// directory names the dead static node at the row's own fence 9, System 7 keeps the row (row 4).
+#[test]
+fn g_stale_hull_1_to_6_a_re_planted_hull_is_released_only_past_its_rows_fence_with_its_realm_held_and_no_lock()
+ {
+    let (hull, entity) = re_homed_hull();
+    let row = |kind: NodeKind, row: u64, realm_held: bool, head: (u64, bool)| {
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(row));
+        let mut rig = restarted(kind, hull, Some(&file), realm_held, None);
+        one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), head.0, head.1),
+        )
+    };
+    let rows = |kind: NodeKind| {
+        [
+            row(kind, 0, false, (1, false)),
+            row(kind, 9, true, (10, false)),
+            row(kind, 9, true, (10, true)),
+            row(kind, 9, true, (9, false)),
+            row(kind, 0, true, (1, false)),
+            row(kind, 9, true, (2, false)),
+        ]
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    for (n, (before, _)) in system.iter().enumerate() {
+        assert_eq!(
+            (
+                before.on_roster,
+                before.row.is_some(),
+                before.lease,
+                before.asks
+            ),
+            (true, true, None, true),
+            "row {}: the boot's re-plant holds the hull and its row with no lease, and asks for the key",
+            n + 1
+        );
+    }
+    let [one, two, three, four, five, six] = &system;
+    assert_eq!(
+        one.1, one.0,
+        "row 1: the realm head not held, so the shard decides nothing"
+    );
+    assert_eq!(
+        two.1,
+        released(&two.0),
+        "row 2: the galaxy holds it past the row's fence: released"
+    );
+    assert_eq!(
+        three.1, three.0,
+        "row 3: a transfer locks the head, so the shard decides nothing"
+    );
+    assert_eq!(
+        four.1, four.0,
+        "row 4: the dead static node at the row's own fence: kept"
+    );
+    assert_eq!(
+        five.1, five.0,
+        "row 5: fence 1 is not past the floor GENESIS.next(): kept"
+    );
+    assert_eq!(
+        six.1, six.0,
+        "row 6: the RESIDUE R1, a fence that started again: kept"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard decides each row as a star system's shard does"
+    );
+}
+
+/// ★ G-STALE-HULL rows 7–8 (F1b; the step 1 plan's §3.40): the lease affirmed at another fence re-stamps the row's
+/// fence, every other field bit for bit (row 7). After a restart from that file, a head that names another node at the
+/// next fence releases the hull (row 8). G-IDENTICAL on two shard kinds.
+///
+/// Example: System 7 adopted the hull at fence 9 and restarted; the reaper revoked the key, and System 7 got it again at
+/// fence 1. It writes fence 1 into its row. The hull flies to the galaxy (fence 2), System 7 dies before its demote and
+/// comes back: the head says "the galaxy at 2", past the row's 1, so System 7 releases its copy.
+#[test]
+fn g_stale_hull_7_8_the_lease_re_stamps_the_rows_fence_and_a_later_crossing_releases_the_copy() {
+    let (hull, entity) = re_homed_hull();
+    let rows = |kind: NodeKind| {
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(9));
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let seven = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 1, false),
+        );
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let eight = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 2, false),
+        );
+        (seven, eight)
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let ((seven_before, seven), (eight_before, eight)) = system.clone();
+    let restamped_row = crate::stub::built_store::encode_berth(&stale_berth(hull, Fence(1)));
+    assert_eq!(
+        seven,
+        StaleOutcome {
+            row: Some(restamped_row.clone()),
+            lease: Some(Fence(1)),
+            restamped: 1,
+            asks: false,
+            ..seven_before
+        },
+        "row 7: the lease at fence 1; the row's fence 1 and every other field bit for bit; counted once"
+    );
+    assert_eq!(
+        eight_before.row,
+        Some(restamped_row),
+        "row 8: the restart re-plants the re-stamped row"
+    );
+    assert_eq!(
+        eight,
+        released(&eight_before),
+        "row 8: the galaxy at 2, past the row's 1: released"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard re-stamps and releases as a star system's shard does"
+    );
+}
+
+/// ★ G-STALE-HULL rows 9, 10 and 13 (F1b; the step 1 plan's §3.40): with no berth row, or with no file at all, the
+/// shard makes no row and deletes nothing. A head that names another node keeps the hull; a head that names this shard
+/// gives the lease and writes no row. G-IDENTICAL on two shard kinds.
+///
+/// Example: a shard with no file holds the hull on its roster. The directory says that the galaxy holds it: the shard
+/// keeps today's rule. The directory says that the shard holds it: the shard takes the lease and writes nothing.
+#[test]
+fn g_stale_hull_9_10_13_with_no_row_or_no_file_the_shard_makes_and_deletes_no_row() {
+    let (hull, entity) = re_homed_hull();
+    let rows = |kind: NodeKind| {
+        let file = crate::io::mem::MemStore::new();
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let nine = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 10, false),
+        );
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let ten = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 1, false),
+        );
+        let mut rig = restarted(kind, hull, None, true, None);
+        let thirteen_other = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 10, false),
+        );
+        let thirteen_self = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 1, false),
+        );
+        (nine, ten, thirteen_other, thirteen_self)
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let (nine, ten, thirteen_other, thirteen_self) = system.clone();
+    assert_eq!(
+        nine.1, nine.0,
+        "row 9: no row, so the shard decides nothing"
+    );
+    assert_eq!(
+        ten.1,
+        StaleOutcome {
+            lease: Some(Fence(1)),
+            asks: false,
+            ..ten.0.clone()
+        },
+        "row 10: the lease at fence 1 and no row made"
+    );
+    assert_eq!(
+        thirteen_other.1, thirteen_other.0,
+        "row 13: no file, so the shard decides nothing"
+    );
+    assert_eq!(
+        thirteen_self.1,
+        StaleOutcome {
+            lease: Some(Fence(1)),
+            asks: false,
+            ..thirteen_self.0.clone()
+        },
+        "row 13: no file, the lease at fence 1"
+    );
+    assert_eq!(
+        (ten.1.row, thirteen_self.1.row),
+        (None, None),
+        "rows 10 and 13: no row made"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard does nothing more than a star system's shard"
+    );
+}
+
+/// ★ G-STALE-HULL rows 11, 12 and 14 (F1b; the step 1 plan's §3.40): a held lease with a late head drops only the lease
+/// (row 11); a head that names this shard at the row's own fence gives the lease and leaves the row bit for bit (row 12:
+/// the realm's own restart under the same node id); an absent head keeps today's rule (row 14). G-IDENTICAL on two
+/// shard kinds.
+///
+/// Example: System 7 restarts under its own node id. The directory still names System 7 at fence 6, the row's fence:
+/// System 7 takes the lease and writes nothing (row 12).
+#[test]
+fn g_stale_hull_11_12_14_a_held_lease_the_own_restart_and_an_absent_head_keep_todays_rule() {
+    let (hull, entity) = re_homed_hull();
+    let rows = |kind: NodeKind| {
+        let row = |fence: u64| {
+            let file = crate::io::mem::MemStore::new();
+            put_stale_row(&file, hull, Fence(fence));
+            file
+        };
+        let file = row(6);
+        let mut rig = restarted(kind, hull, Some(&file), true, Some(Fence(6)));
+        let eleven = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 7, false),
+        );
+        let file = row(6);
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let twelve = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 6, false),
+        );
+        let file = row(9);
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let fourteen = one_head(&mut rig, hull, entity, ship_head(entity, None, 0, false));
+        (eleven, twelve, fourteen)
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let (eleven, twelve, fourteen) = system.clone();
+    assert_eq!(
+        (eleven.0.lease, eleven.0.asks),
+        (Some(Fence(6)), false),
+        "row 11: the lease held at fence 6 before the head, so the shard asks nothing"
+    );
+    assert_eq!(
+        eleven.1,
+        StaleOutcome {
+            lease: None,
+            asks: true,
+            ..eleven.0.clone()
+        },
+        "row 11: a late head drops only the lease; the hull and its row stay"
+    );
+    assert_eq!(
+        twelve.1,
+        StaleOutcome {
+            lease: Some(Fence(6)),
+            asks: false,
+            ..twelve.0.clone()
+        },
+        "row 12: the own restart: the lease at the row's fence, the row bit for bit, no re-stamp"
+    );
+    assert_eq!(
+        fourteen.1, fourteen.0,
+        "row 14: an absent head keeps today's rule"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard keeps today's rule as a star system's shard does"
+    );
+}
+
+/// ★ G-STALE-HULL row 15 (ADDED after the red run, before the cure's run; the step 1 plan's §3.40): a second head
+/// after the release finds no child on the roster and changes nothing: no second release, no row made, no request.
+/// G-IDENTICAL on two shard kinds.
+///
+/// Example: two replies to System 7's requests name the galaxy at fence 10. The first releases the stale hull; the
+/// second finds nothing to release.
+#[test]
+fn g_stale_hull_15_a_second_head_after_the_release_changes_nothing() {
+    let (hull, entity) = re_homed_hull();
+    let rows = |kind: NodeKind| {
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(9));
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let first = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 10, false),
+        );
+        let second = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(OTHER_NODE), 10, false),
+        );
+        (first, second)
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let (first, second) = system.clone();
+    assert_eq!(
+        first.1,
+        released(&first.0),
+        "the first head releases the stale hull"
+    );
+    assert_eq!(second.1, first.1, "the second head changes nothing");
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard does as a star system's shard does"
+    );
+}
+
+// ===================== F1b CORRECTED (the step 1 plan's §3.43): the re-stamp's writes =====================
+
+/// ★ G-STALE-HULL rows 16 and 17 (F1b CORRECTED; the step 1 plan's §3.43, each tolerance written before the run): the
+/// re-stamp writes nothing when the write would change no decision. Row 16: a hull built in place keeps its row at fence
+/// 0 at its first lease, fence 1 (the release's test reads both as 1). Row 17: a reply for a lease that the realm
+/// already holds re-stamps nothing, so a staged write that the store does not show yet is never written twice.
+/// G-IDENTICAL on two shard kinds.
+///
+/// Example: System 7 boots with a hull that its ship builder put in place at fence 0. The directory gives System 7 the
+/// lease at fence 1: System 7 takes the lease and leaves the row as it is.
+#[test]
+fn g_stale_hull_16_17_a_first_lease_over_fence_0_and_a_lease_already_held_write_no_row() {
+    let (hull, entity) = re_homed_hull();
+    let rows = |kind: NodeKind| {
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(0));
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        let sixteen = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 1, false),
+        );
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(9));
+        let mut rig = restarted(kind, hull, Some(&file), true, Some(Fence(1)));
+        let seventeen = one_head(
+            &mut rig,
+            hull,
+            entity,
+            ship_head(entity, Some(SHARD), 1, false),
+        );
+        (sixteen, seventeen)
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let ((sixteen_before, sixteen), (seventeen_before, seventeen)) = system.clone();
+    assert_eq!(
+        sixteen_before.row,
+        Some(crate::stub::built_store::encode_berth(&stale_berth(
+            hull,
+            Fence(0)
+        ))),
+        "row 16: the row at fence 0 before the reply"
+    );
+    assert_eq!(
+        sixteen,
+        StaleOutcome {
+            lease: Some(Fence(1)),
+            asks: false,
+            ..sixteen_before.clone()
+        },
+        "row 16: the lease at fence 1; the row bit for bit at fence 0; no re-stamp counted"
+    );
+    assert_eq!(
+        seventeen_before.lease,
+        Some(Fence(1)),
+        "row 17: the lease held at fence 1 before the reply"
+    );
+    assert_eq!(
+        seventeen_before.row,
+        Some(crate::stub::built_store::encode_berth(&stale_berth(
+            hull,
+            Fence(9)
+        ))),
+        "row 17: the row at fence 9 before the reply"
+    );
+    assert_eq!(
+        seventeen, seventeen_before,
+        "row 17: a reply for a lease already held changes nothing"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard writes as a star system's shard writes"
+    );
+}
+
+/// The rig's file with a count of its commits (F1b's row 18, the step 1 plan's §3.43): each call passes through to the
+/// `MemStore`, and `commit` adds one to the shared count. Test code only.
+#[derive(Clone)]
+struct CountingFile {
+    file: crate::io::mem::MemStore,
+    commits: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl CountingFile {
+    fn new() -> CountingFile {
+        CountingFile {
+            file: crate::io::mem::MemStore::new(),
+            commits: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        }
+    }
+
+    fn commits(&self) -> u64 {
+        self.commits.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl crate::io::Store for CountingFile {
+    fn put(&mut self, key: &[u8], value: &crate::io::Bytes) {
+        crate::io::Store::put(&mut self.file, key, value);
+    }
+
+    fn delete(&mut self, key: &[u8]) {
+        crate::io::Store::delete(&mut self.file, key);
+    }
+
+    fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, crate::io::Bytes)> {
+        crate::io::Store::scan(&self.file, prefix)
+    }
+
+    fn get(&self, key: &[u8]) -> Option<crate::io::Bytes> {
+        crate::io::Store::get(&self.file, key)
+    }
+
+    fn range(&self, from: &[u8], to: &[u8], limit: usize) -> Vec<(Vec<u8>, crate::io::Bytes)> {
+        crate::io::Store::range(&self.file, from, to, limit)
+    }
+
+    fn commit(&mut self) {
+        self.commits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::io::Store::commit(&mut self.file);
+    }
+
+    fn flush(&mut self) {
+        crate::io::Store::flush(&mut self.file);
+    }
+}
+
+/// A shard of `kind` that runs System 7 and came back from its file `file` with two re-planted hulls (F1b's row 18):
+/// both regions on its roster (40 m out on either side, shells of 20 m), its own realm head held, no lease.
+fn restarted_with_two(kind: NodeKind, hulls: [RealmId; 2], file: &CountingFile) -> Rig {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+        root_region(),
+        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 1000.0),
+        region(hulls[0], Some(OWN_REALM), DVec3::new(40.0, 0.0, 0.0), 20.0),
+        region(hulls[1], Some(OWN_REALM), DVec3::new(-40.0, 0.0, 0.0), 20.0),
+    ])
+    .with_own_realm(OWN_REALM);
+    *rig.world
+        .resource_mut::<crate::stub::exterior::RealmStore>() =
+        crate::stub::exterior::RealmStore(Some(Box::new(file.clone())));
+    rig.grant_realm();
+    rig
+}
+
+/// ★ G-STALE-HULL row 18 (F1b CORRECTED; the step 1 plan's §3.43, the tolerance written before the run): two leases
+/// that come in one drain re-stamp both rows with ONE commit of the store. Before the correction each re-stamp
+/// committed, and the production store's commit waits for the batch before it. G-IDENTICAL on two shard kinds.
+///
+/// Example: System 7 restarts on a new node with two hulls that crossed in at fence 9. Both leases come at fence 1 in
+/// one drain: System 7 writes both rows at fence 1 and commits its store once.
+#[test]
+fn g_stale_hull_18_two_leases_in_one_drain_re_stamp_both_rows_with_one_commit() {
+    let first = re_homed_hull();
+    let second = {
+        let entity = EntityId::pack(EntityKind::Ship, 1, 2, 0);
+        (RealmId::Ship(entity), entity)
+    };
+    let rows = |kind: NodeKind| {
+        let file = CountingFile::new();
+        put_stale_row(&file.file, first.0, Fence(9));
+        put_stale_row(&file.file, second.0, Fence(9));
+        let mut rig = restarted_with_two(kind, [first.0, second.0], &file);
+        let commits_at_start = file.commits();
+        let quiet = rig.tick(vec![]);
+        let commits_in_the_quiet_tick_before = file.commits() - commits_at_start;
+        let before = [
+            stale_outcome(&rig, first.0, first.1, &quiet),
+            stale_outcome(&rig, second.0, second.1, &quiet),
+        ];
+        let commits_before = file.commits();
+        let _ = rig.tick(vec![
+            ship_head(first.1, Some(SHARD), 1, false),
+            ship_head(second.1, Some(SHARD), 1, false),
+        ]);
+        let commits_in_the_drain = file.commits() - commits_before;
+        let commits_after_the_drain = file.commits();
+        let quiet = rig.tick(vec![]);
+        let commits_in_the_quiet_tick_after = file.commits() - commits_after_the_drain;
+        let after = [
+            stale_outcome(&rig, first.0, first.1, &quiet),
+            stale_outcome(&rig, second.0, second.1, &quiet),
+        ];
+        (
+            before,
+            after,
+            commits_in_the_drain,
+            [
+                commits_in_the_quiet_tick_before,
+                commits_in_the_quiet_tick_after,
+            ],
+        )
+    };
+    let system = rows(system_kind());
+    let planet = rows(planet_kind());
+    let (before, after, commits_in_the_drain, commits_in_the_quiet_ticks) = system.clone();
+    let row_at = |hull: RealmId, fence: u64| {
+        Some(crate::stub::built_store::encode_berth(&stale_berth(
+            hull,
+            Fence(fence),
+        )))
+    };
+    let state = |hull: RealmId, fence: u64, lease: Option<Fence>, restamped: u64, asks: bool| {
+        StaleOutcome {
+            on_roster: true,
+            in_book: false,
+            row: row_at(hull, fence),
+            lease,
+            stale_released: 0,
+            restamped,
+            asks,
+        }
+    };
+    assert_eq!(
+        before,
+        [
+            state(first.0, 9, None, 0, true),
+            state(second.0, 9, None, 0, true)
+        ],
+        "row 18: both hulls re-planted at fence 9 with no lease, each asking for its key"
+    );
+    assert_eq!(
+        after,
+        [
+            state(first.0, 1, Some(Fence(1)), 2, false),
+            state(second.0, 1, Some(Fence(1)), 2, false)
+        ],
+        "row 18: both leases at fence 1; both rows at fence 1, every other field bit for bit; two re-stamps"
+    );
+    assert_eq!(
+        commits_in_the_drain, 1,
+        "row 18: ONE commit of the store in the reply's tick"
+    );
+    // ADDED after the first runs, before its own run (§3.44): a drain with no re-stamp adds no commit.
+    assert_eq!(
+        commits_in_the_quiet_ticks,
+        [0, 0],
+        "row 18: no commit of the store in the quiet tick before the reply or in the quiet tick after it"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard commits as a star system's shard commits"
+    );
+}

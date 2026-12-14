@@ -1770,3 +1770,71 @@ ask: the re-home command already carries any directory key and the thing's bytes
 - What stands: PH30, PH23's and PH35's conditions, SL6, no push without the owner's word, B74, PH-Q14.
 - Example: a hull climbs out of System 7, and the galaxy's shard dies just after the directory's commit. Before F1 the
   hull flew on with no parent for the rest of the run. With F1 System 7 holds it again 34–36 steps later.
+
+## PH37. PROCEED: F1b, THE STALE COPY OF A HULL (2026-12-14)
+
+- The owner, after PH36's answer: *"Got it. Please proceed"*
+  1. ★ THE PLAN PROCEEDS in its order (`docs/investigation/2026-12-14/physics_plan.md`, section 5): F1b, the stale copy
+     of a hull (item 2b), then S1.8. The track reads "proceed" as NOT a commit word: F1b waits for the owner's word to
+     commit.
+- What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14.
+- Example: the track builds F1b with its red test first, records each run, and asks for the commit at the end.
+
+### PH37's build: F1b, the stale copy of a hull (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+
+The plan's §3.40 holds the design and the gates (written before the red test, the build and any run); §3.41 holds the
+red run and §3.42 the run; §3.43 holds the correction after a review of the run (written before its build and its runs)
+and §3.44 its run. Each item is the track's decision under PH30. No tolerance changed. No wire change, no new data
+across a realm boundary, no SL6 ask.
+1. ★ THE RED RUN FIRST (§3.41): on today's code row 2 FAILED (a re-planted hull that the galaxy holds at fence 10 over a
+   row at fence 9 stayed on the roster, with its row, asking for its key on each tick), and row 7 FAILED (the realm's
+   own lease at fence 1 left the row at fence 9).
+2. ★ THE RELEASE: at a `Ship` head for a direct child, the realm releases the child whole (`release_exterior`) when it
+   did not hold the child's lease before the reply, holds its own realm head, the head names another node with no lock,
+   and the head's fence is past the larger of the berth row's fence and `GENESIS.next()`
+   (`exterior::settle_berth_at_head`, counted `exterior_stale_released`). The three memory checks run first; the last
+   check reads one row.
+3. ★ THE RE-STAMP: at a head that names this shard, the realm writes the head's fence into its berth row when the row
+   exists and differs (counted `berth_restamped`). So a later crossing away passes the row's fence, and a restart of the
+   realm under its own node never releases its own hull. The re-stamp never makes a row.
+- The run (§3.42): G-STALE-HULL rows 1–15 PASS at the first run of the cure on two shard kinds (G-IDENTICAL; row 15
+  ADDED after the red run, before the cure's run). The control: the release off fails rows 2, 8 and 15; the re-stamp off
+  fails row 7, and a second run with row 7's two checks set aside fails row 8 (ADDED after the first control run).
+  G-BERTH-READ: one row read 5.5 µs at the median on a real file with 1 000 berth rows (the tolerance 20 µs; 8.1 µs with
+  the decode). The older gates pass: vd-sim 782 (the four `g_hull_rehome` tests and the exterior lease tests among them)
+  and four scenario files; fmt and clippy are clean.
+- PH35's condition: no per-tick path in a steady state (a held hull gets no head); a re-planted stale hull costs one row
+  read and one release, once; a stuck hull (R1, R2) costs one row read a tick (about 8 µs with the decode, debug build);
+  a crash of each machine on §3.40's list loses nothing, and R4's narrow window stays (a false release needs R2's path,
+  an older stale row and a lost catch-up write together).
+- ★ CORRECTED BY §3.43–§3.44 (a review of the run; each item the track's decision under PH30): the re-stamp committed
+  once a hull, and the production store's `commit` waits for the batch before it, so K re-stamps in one drain waited for
+  about K − 1 disk syncs. Now (a) the re-stamp runs only at a lease that the realm did not hold before the reply, (b) it
+  writes nothing when both fences read the same after each is raised to `GENESIS.next()`, and (c) it stages its write,
+  so one inbound drain commits once (`exterior::commit_staged_berths`). G-STALE-HULL rows 16–18 PASS at the first run on
+  two shard kinds; each control fails at its row ((a) off row 17, (b) off row 16, (c) off row 18 with three commits
+  against one); ADDED after a second review, row 18's quiet ticks commit nothing (its control fails with one commit in
+  each). G-RESTAMP-WRITE: 100 re-stamps in one drain take 1.33 ms (the tolerance 5 ms); 4.12 ms with one batch in flight
+  before; 405 ms in the old form (99 disk-sync waits). G-BERTH-READ and G-RESTAMP-WRITE are timing readings, marked
+  `#[ignore]` and run by hand. The older gates pass again on the final code (vd-sim 784, `crate_isolation` 8 and the
+  four scenario files; fmt and clippy are clean). A lease that the realm gets now costs one row read and at most one
+  staged write, and its drain commits once.
+- NOT COVERED (registered, D-PHYS-1 (jj)–(mm)): R1, the fence starts again after a revoke (row 6 shows it: the hull
+  stays a stale copy); R2, a dead static node's `Ship` keys stay for ever; R3, a realm cut off but alive keeps its copy
+  (READ: D-3's self-fence does not release it; F1c the track's proposal); R4, the crash windows. A real restart from a
+  file is owed in the cluster session. Not run: HR5's coverage (B74).
+- Example: System 7's shard comes back from its file with the hull that now flies in the galaxy. At the first reply
+  System 7 releases the hull and deletes its row. The sky shows one hull, at the galaxy.
+
+## PH38. COMMIT; WHAT IS NEXT IN THE PLAN (2026-12-14)
+
+- The owner: *"Commit please. What is next in the plan?"*
+  1. ★ COMMIT: F1b and its correction (PH37's build; the step 1 plan's §3.40–§3.44) are COMMITTED LOCALLY in one commit,
+     not pushed.
+  2. ★ THE QUESTION ANSWERED (the track's answer from the plan's section 5, not a ruling): the next item is S1.8, loose
+     things (item 3), and after it S1.9 part 3, the band follows the thing's own motion (item 4). The cluster session,
+     the owed runs and the window session (items 5–7) wait for the owner's word (B74). The track reads the question as
+     NOT a "proceed": S1.8 starts at the owner's next word.
+- What stands: PH30, PH23's and PH35's conditions, SL6, no push without the owner's word, B74, PH-Q14.
+- Example: a hull sheds a piece of debris over the home planet. Today the debris flies on in a straight line and never
+  rests. After S1.8 it falls by the realm's pull, touches the ground and rests there after 1 s.

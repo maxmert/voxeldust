@@ -621,6 +621,14 @@ pub struct StubStats {
     pub exterior_arrival_refused: u64,
     /// The ruler switch, slice 2 — exteriors this realm released at the demote.
     pub exterior_released: u64,
+    /// ★ F1b (the step 1 plan's §3.40) — a re-planted hull that this realm released at a `Ship` head: the directory
+    /// names another node, past the fence that this realm's own berth row holds, so the realm's copy is stale.
+    pub exterior_stale_released: u64,
+    /// ★ F1b (CORRECTED by the step 1 plan's §3.43) — a berth row whose fence this realm wrote again at a lease that it
+    /// did not hold before the reply, when the release's test would read the new fence differently (the write is
+    /// staged; the drain commits once). Example: a lease granted again at fence 1 after a revoke, over a row at fence
+    /// 9. The first lease of a hull built in place (a row at fence 0, a lease at fence 1) writes nothing.
+    pub berth_restamped: u64,
     /// The ruler switch, slice 2 — promotes acked for an exterior (adopted at its envelope).
     pub exterior_promotes: u64,
     /// The ruler switch, slice 3 — lineage statements this parent sent to adopted children.

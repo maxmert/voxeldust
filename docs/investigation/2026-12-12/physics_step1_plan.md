@@ -52,7 +52,7 @@ of the terrain track uses that eye.
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
 | S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
 | S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
-| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, not pushed); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, not pushed). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, not pushed); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.40–§3.44: F1b, a realm that comes back from its file releases its stale copy of a hull, with its correction (built and run, COMMITTED LOCALLY on PH38's word, not pushed). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
 Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
 the owner. No slice merges into `perf` without the owner's word (PH7).
@@ -3463,8 +3463,8 @@ No tolerance changes. A failure is recorded as FAILED, with its numbers.
    No assert changed.
 6. **Not run:** HR5's coverage of the new lines and the cluster gates (B74). No file of `vd-bins`,
    `vd-connection-plane` or the client changed.
-7. **Not committed.** The owner's word "Commit and proceed" committed part 2 and PH33 (`20667c02`). This fix waits for its
-   own commit word.
+7. **Not committed at the run.** The owner's word "Commit and proceed" committed part 2 and PH33 (`20667c02`). This fix
+   waited for its own commit word. ★ COMMITTED LOCALLY on PH36's word, with F1 (`75e3368f`), not pushed.
 
 Example: a named construction drifts out of a hull's realm. The hull's shard keeps it and counts it once a dwell (5
 ticks). No saga starts. A player at the same place crosses as before.
@@ -3790,6 +3790,426 @@ second list ran.
 Example: the hull flies out of System 7, and the galaxy's shard dies at the commit. 36 steps later System 7 holds the
 hull again, and the hull's push reaches System 7 with the same six numbers. For the next 1 000 steps the hull flies on
 in System 7, and the orchestrator refuses each request toward the dead galaxy.
+
+### 3.40 F1b, the stale copy of a hull (2026-12-14; ruling PH37, "Got it. Please proceed"; written before the red test, the build and any run)
+
+**What the code does today (read in the code, NOT RUN; §3.39 item 8).** A shard's boot re-plants every berth row of its
+realm's file on its roster (`read_realm_store`, `boot_world_built`). A re-planted hull has no lease, so the realm asks
+for its `Ship` key at `GENESIS.next()` on every tick (`request_pending_grants`). When the directory's reply names
+another shard, the realm drops only a lease that it does not hold (`resolve_exterior_head`). It keeps the hull on its
+roster and the row in its file, and it asks again on the next tick, without end.
+
+**Six facts that the design reads (read in the code, NOT RUN).**
+1. The ship builder writes a new berth row at `Fence::GENESIS` (`build-ship`). Every first lease is asked for and
+   granted at `GENESIS.next()` (`request_pending_grants`; `DirectoryCore::grant` takes the asked fence when the key has
+   no record). So a hull that was built in place and never crossed has its row at fence 0 and its lease at fence 1.
+2. The realm manager starts a realm's new shard under a fresh node id: the launcher's ids only grow and are never used
+   again. Each sweep first revokes the `Realm` and the `Ship` keys of every retired node (`reap_retired_heads`). A
+   minted node is retired as soon as it leaves the launcher's live set (a kill or a crash). A zombie's `ForceReap` and a
+   `Kill` revoke the realm key only, and the new shard starts in a later sweep, after that sweep's reap. So for a minted
+   node, the new shard holds its realm head only after the old node's unlocked `Ship` keys are revoked. A `Ship` key
+   that a transfer locks stays through the reap.
+3. After a revoke the key has no record, and every grant asks at `GENESIS.next()`. So the key's fence starts again at 1
+   (for example 9, then 1).
+4. A static node (a node that a configuration books, below the launcher's mint band) is never retired. The lease reaper
+   skips `Ship` keys (`reap_lapsed_leases`), and a `Kill` or a `ForceReap` revokes the realm key only. So the `Ship`
+   keys of a dead static node stay for ever. The realm manager's ledger takes every realm that a shard asks for
+   (`record_demand`), so it can start a static node's realm again on a minted node. That new shard then reads heads that
+   name the dead static node at the fences that the dead node held. Two links of this path are not read: whether a
+   static node's realm is asked for in a real cluster, and whether a minted shard opens the same realm file
+   (`VD_REALM_STORE_DIR` is not in `spawn_anchor_keys`, but the process's environment can carry it).
+5. D-3's self-fence (`self_fence_lapsed_realm`) clears the realm's authority and its transients only. It does not touch
+   the exterior leases, the roster or the berth rows. A realm asks for no head of a child whose lease it holds.
+6. No code reads `Berth.fence` except the row's encoder. So a change of that fence, also a change down (9 to 1), breaks
+   no reader.
+
+**Why one test of the fence is not sufficient.** The rule "release at a head that names another shard at a fence past
+the row's fence" fails in two directions:
+- Fact 1: after its own restart, a never-crossed hull's head can name the realm's old node at fence 1, past the row's
+  fence 0. The rule then deletes the hull's only row, and the hull is LOST.
+- Fact 3: after a revoke, the key's fence starts again below the row's fence. A later crossing commits at fence 2, and a
+  stale row at fence 9 stays.
+The rule "release at a head that names another node", with no fence, fails at fact 4: the new shard of a dead static
+node's realm deletes the rows of hulls that the dead node still names. No shard can hold those hulls, but their rows are
+their only durable trace.
+
+**The cure (each item the track's decision under PH30).**
+1. **The release.** At a `Ship` head for a direct child of this realm, the realm releases the child whole, as at a
+   demote (`release_exterior`: the roster, the moving children's book, the lease, the tables and the berth row), counted
+   `exterior_stale_released`, when all four conditions are true:
+   (a) the realm did not hold the child's lease before this reply. The realm reads this before `resolve_exterior_head`
+       drops a lease. A held child keeps today's rule: a late head drops only its lease.
+   (b) the realm holds its own realm head (`RealmAuthority`).
+   (c) the head names another node, and no transfer locks it.
+   (d) the realm's berth row for the child exists, and the head's fence is past the larger of the row's fence and
+       `GENESIS.next()`.
+   The checks (a) to (c) read memory only and run first. The check (d) reads one row of the realm's store.
+2. **The re-stamp.** At a `Ship` head that names this shard for a direct child (the lease affirmed), the realm writes
+   the head's fence into its berth row when the row exists and its fence is different, counted `berth_restamped`. The
+   other fields stay bit for bit. The re-stamp never makes a row: a row comes only from an adoption's catch-up
+   (`put_berth`), as today.
+3. In every other case the realm keeps today's rule.
+
+**Why this cure makes no false release.**
+- A minted node's restart: (b) is true only after the reap of fact 2, so then no unlocked head names the dead node. A
+  locked head fails (c).
+- A static node's restart under the same node id: the head names this shard, so the realm re-stamps and never releases.
+- A dead static node's realm on a minted node (fact 4): the head names the dead node at the fence that it held. The
+  re-stamp wrote that fence into the row while the node was alive. Else the row's fence is higher (a grant again after a
+  revoke) or 0 (the floor). So (d) is false.
+- A crossing away from this realm: the directory's commit moves the key to the fence after the one that the realm held,
+  and the re-stamp wrote the held fence into the row. So (d) is true.
+
+**What F1b does not cure (registered in DEFERRED, D-PHYS-1).**
+- R1, THE FENCE STARTS AGAIN AFTER A REVOKE (fact 3). The re-stamp repairs the holder's own row, not a stale row in
+  another realm. Example: the galaxy adopts the hull at fence 9 and dies. F1 brings the hull back to System 7 at fence
+  10. Later System 7 restarts on a minted node: the reaper revokes the key, System 7 gets it again at fence 1 and
+  re-stamps its row to 1. Then the galaxy comes back with its row at fence 9, reads "System 7 at fence 1" and keeps its
+  stale copy. Also, after a revoke, two realms that both hold a row ask for the key at `GENESIS.next()`, and the stale
+  realm can win. The root: every grant asks at `GENESIS.next()`. The cure belongs to the directory (a fence that a
+  revoke keeps), as its own item.
+- R2, THE `Ship` KEYS OF A DEAD STATIC NODE STAY FOR EVER (fact 4, older than F1b): no shard can hold those hulls again.
+  F1b keeps their rows; it does not cure the stuck hulls.
+- R3, A REALM THAT IS CUT OFF BUT ALIVE (fact 5): it keeps the hull and its lease in RAM. F1b does not cover it. Its
+  cure needs its own red test (for example: the realm drops its exterior leases when it loses its realm head, so that
+  the one head rule decides).
+- R4, THE CRASH WINDOWS: a re-stamp that does not land before a crash gives a false keep in R1's form. A false release
+  needs R2's path and also a stale row under an adoption's catch-up write that did not land.
+
+**Durability and cost (PH35's condition), as designed.**
+- No per-tick path in a steady state: a realm asks for no head of a child whose lease it holds.
+- A child with no lease asks once a tick (today's rule). With F1b the realm reads one row at each reply that passes (a)
+  to (c). The realm releases a stale child at its first such reply, and then nothing more happens. A child that F1b
+  keeps after (a) to (c) (the stuck hulls of R1 and R2) costs one row read a tick, beside today's request and reply.
+  G-BERTH-READ measures that read.
+- The re-stamp: one row read for each lease that the realm gets, and at most one row write.
+- What a crash of each machine loses:
+  - The stale realm's shard after the release's commit: nothing. The row is gone, so a restart re-plants nothing.
+  - The same shard before that commit: nothing. The restart re-plants the row again, and the next head releases it
+    again.
+  - The orchestrator: nothing. Its records are durable, and the realm asks again.
+  - The live holder: F1b does not touch its row or its key.
+
+**The rig.** The boot's re-plant is in the shard program (`vd-bins`), and the rig's shards hold no file. So the rig
+stands the restart as the boot leaves it: the hull's region on the roster from the start (a built child), the berth row
+in the realm's store, and no lease. A real restart is owed in the cluster session
+(`docs/investigation/2026-12-14/physics_plan.md`, item 5).
+
+**The gates (each tolerance written before any run, PH-Q14).**
+1. G-STALE-HULL, in the stub rig of vd-sim, on two shard kinds (a star system and a planet, as F1's gates). G-IDENTICAL:
+   each row gives the same result on both kinds. Each row is one reply from the orchestrator.
+   - "Keep" means: the hull on the roster, its berth row bit for bit, no lease, `exterior_stale_released` 0, and a
+     request for the key on the next tick.
+   - "Release" means: the hull off the roster and out of the moving children's book, no berth row, no lease,
+     `exterior_stale_released` 1, and no request for the key on the next tick.
+   - The tolerance is exact: counts equal, rows bit for bit.
+
+| # | Row | Realm head | Lease before | Head | Expect |
+|---|---|---|---|---|---|
+| 1 | fence 0 | not held | no | another node at 1 | keep |
+| 2 | fence 9 | held | no | another node at 10 | release |
+| 3 | fence 9 | held | no | another node at 10, locked | keep |
+| 4 | fence 9 | held | no | another node at 9 | keep (fact 4: a dead static node) |
+| 5 | fence 0 | held | no | another node at 1 | keep (the floor) |
+| 6 | fence 9 | held | no | another node at 2 | keep: a RESIDUE (R1) |
+| 7 | fence 9 | held | no | this shard at 1 | lease 1; the row's fence 1, the rest bit for bit; `berth_restamped` 1 |
+| 8 | row 7's store, a restart | held | no | another node at 2 | release |
+| 9 | no row | held | no | another node at 10 | keep (no row made) |
+| 10 | no row | held | no | this shard at 1 | lease 1, no row made, `berth_restamped` 0 |
+| 11 | fence 6 | held | yes, at 6 | another node at 7 | the lease dropped only: on the roster, the row bit for bit |
+| 12 | fence 6 | held | no | this shard at 6 | lease 6, the row bit for bit, `berth_restamped` 0 |
+| 13 | no store | held | no | another node at 10, then this shard at 1 | keep, then lease 1 |
+| 14 | fence 9 | held | no | absent | keep (today's rule) |
+| 15 | fence 9 | held | no | another node at 10, two times | release at the first head; the second head changes nothing (ADDED after the red run, before the cure's run) |
+
+2. THE CONTROL: with the release off for one run, rows 2 and 8 fail; with the re-stamp off for one run, rows 7 and 8
+   fail.
+3. THE OLDER GATES pass unchanged: vd-sim's `g_hull_rehome` tests (4) and the exterior lease tests of `aoi_demand` and
+   `containment`; the scenario files `hull_crossing_e2e`, `p3_crash_matrix`, `ship_flight_e2e` and `crossing_e2e`. Their
+   rigs hold no realm file, so F1b's store paths do nothing there; they show that the head's arm still works.
+4. G-BERTH-READ (a reading with a tolerance): one berth row read on the production store (`RedbStore`, a real file) that
+   holds 1 000 berth rows. The tolerance: the median of 10 000 reads is 20 µs or less on this Mac (a debug build, which
+   is slower than the release build). If it fails, the design keeps each row's fence in memory beside the facings, and
+   the reply's path reads no store.
+
+Example: System 7's shard comes back from its file with the hull that it parked before the hull flew to the galaxy. The
+directory says that the galaxy holds the hull at fence 10, and System 7's row says fence 9. System 7 holds its own realm
+head, so it releases the hull and deletes the row. The sky shows one hull, at the galaxy.
+
+### 3.41 F1b's red run (2026-12-14; the tolerances of §3.40, before any cure)
+
+The four tests of G-STALE-HULL ran on today's code, with only the two new counts added (no behaviour). Two tests FAILED,
+as §3.40 says that they must:
+- Row 2 FAILED (the star system's shard, the first kind that the test reads). After the head "another node at fence 10"
+  over a row at fence 9, the shard kept the hull on its roster, kept its row bit for bit, held no lease, counted no
+  release, and asked for the key again on the next tick. That is the stale copy of D-PHYS-1 (ii), now in a rig.
+- Row 7 FAILED. After the head "this shard at fence 1" over a row at fence 9, the shard held the lease at fence 1, but
+  its row kept fence 9 (one byte of the row differs: 9, not 1), and `berth_restamped` stayed 0.
+- Rows 1 and 9 to 14 PASSED (today's rule keeps the hull in each). Rows 3 to 6 and row 8 were not reached: each test
+  stops at its first failed check, and row 8 starts from row 7's file.
+- The rig stands the boot's re-plant as §3.40 says: before each reply of rows 1 to 6 the hull was on the roster with its
+  row, held no lease and asked for the key (those checks passed). A re-planted hull is not in the moving children's book
+  in this rig.
+
+Example: System 7 comes back with the hull that the galaxy now holds. Today System 7 keeps the hull, keeps the row at
+fence 9, and asks the directory for the key on every tick.
+
+### 3.42 F1b's run (2026-12-14; the tolerances of §3.40; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+
+No tolerance changed. Row 15 of G-STALE-HULL and the deeper file of G-BERTH-READ are ADDED (each before its own run),
+and the second control run on row 8 is ADDED after the first control run.
+
+**What was built (each item the track's decision under PH30, as §3.40 designed it).**
+- `exterior::settle_berth_at_head`, called in the `Ship` head's arm of `on_directory_reply` (`realm_head.rs`) right
+  after `resolve_exterior_head`. The arm reads whether the realm held the child's lease before that call drops a lease.
+- A head that names this shard for a direct child: `restamp_berth` writes the head's fence into the berth row when the
+  row exists and its fence is different, and commits at once, as `put_berth` does. The other fields stay bit for bit.
+  Counted `berth_restamped`.
+- A head that names another node: the three checks in memory first (the lease held before, the realm head, the lock),
+  then one row read (`berth_fence`), then the release by `release_exterior` when the head's fence is past the larger of
+  the row's fence and `GENESIS.next()`. Counted `exterior_stale_released`, with one warning line.
+- No wire change, no new data across a realm boundary, no new kind of store row (the re-stamp writes only a row that
+  exists).
+
+**G-STALE-HULL: PASS at the first run of the cure, on both shard kinds.** The five tests (rows 1 to 15) passed on a star
+system's shard and on a planet's shard, with the same result on both (G-IDENTICAL). Each tolerance was exact, as §3.40
+wrote it.
+- Row 2: the hull off the roster and out of the moving children's book, no berth row, no lease, one release counted, no
+  request on the next tick.
+- Row 7: the lease at fence 1; the row is the row at fence 1 with every other field bit for bit; one re-stamp counted.
+- Row 8: a new rig on row 7's file (a restart) re-planted the row at fence 1; the head "another node at 2" released the
+  hull.
+- Rows 1, 3 to 6 and 9 to 14 gave §3.40's results. Row 6 is the residue R1: the hull stays a stale copy.
+- Row 15 (ADDED after the red run, before the cure's run): the first head released the hull; a second head changed
+  nothing (no second release counted, no request).
+
+**THE CONTROL (§3.40, gate 2), with `exterior.rs` restored byte for byte after each run (compared).**
+- The release off for one run: three tests FAILED and two passed. Row 2 FAILED (the hull kept). Row 8 FAILED (row 7
+  passed in the same test). Row 15 FAILED at its first head. So rows 2 and 8 fail, as §3.40 says.
+- The re-stamp off for one run: one test FAILED and four passed. Row 7 FAILED (the row kept fence 9, `berth_restamped`
+  0). Row 8 was NOT REACHED: a test stops at its first failed check, and §3.40 said "rows 7 and 8 fail".
+- ADDED after the first control run: a second run with the re-stamp off set aside row 7's two checks (row 7's outcome,
+  and the check that row 8 re-plants the re-stamped row) for that run only. Then row 8 FAILED: the hull stayed on the
+  roster, its row kept fence 9 (the fence's byte 9), no release was counted, and the realm asked for the key on the next
+  tick. So without the re-stamp, fence 2 is not past the row's fence 9. Both files were restored byte for byte
+  (compared), and the five tests passed again.
+
+**G-BERTH-READ: PASS** (`crates/io-prod/tests/berth_read_cost.rs`; the production store, `RedbStore`, on a real file; a
+debug build on this Mac).
+- 1 000 berth rows (a file of 1.5 MiB): one read 5.5 µs at the median (the tolerance 20 µs), 8.0 µs at the 99th
+  percentile, 43 µs at the most. With the decode, as `berth_fence` does it: 8.1 µs at the median, 12.0 µs at the 99th
+  percentile.
+- ADDED before its run, a reading only: the same berth rows with 100 000 other rows of 1 KiB (a file of 257.5 MiB, a
+  deeper tree): one read 8.0 µs at the median, 12.0 µs at the 99th percentile; with the decode 10.5 µs at the median,
+  16.0 µs at the 99th percentile.
+- The reads come after the boot's scan of the berth rows, as in the shard, so the rows' pages are in memory. A planet's
+  real store is much larger (its tiles); the reading does not measure a read from a cold disk.
+
+**THE OLDER GATES (§3.40, gate 3).**
+- vd-sim's library: 782 passed, 0 failed, 7 ignored (the older timing readings). That is the 777 tests before F1b and
+  the five new tests. Among them are the four `g_hull_rehome` tests and the exterior lease tests of `aoi_demand` and
+  `containment`.
+- The scenario files: `crossing_e2e` 7 passed, `hull_crossing_e2e` 3, `p3_crash_matrix` 6 and `ship_flight_e2e` 1. Their
+  rigs hold no realm file, so F1b's store paths do nothing there; they show that the head's arm still works.
+
+**The lints.** `cargo clippy -p vd-sim --all-targets -- -D warnings`, `cargo clippy -p vd-io-prod --test berth_read_cost
+-- -D warnings` and the format checks of both crates pass.
+
+**A fact read in the code during the run (NOT RUN).** The production store's `commit` gives the batch to its writer
+thread, and `get` reads only the committed state. So a later read sees a re-stamp only after the writer applies it (one
+disk sync). A head for the same hull that names another node needs a new ask of this realm, and the realm asks only
+after it loses the lease (a lapse or a revoke, many ticks later). So that gap gives no wrong read (inferred, NOT RUN).
+
+**Durability and cost (PH35's condition), as built and measured.**
+- In a steady state F1b adds nothing. A held hull gets no head: the renewals get no reply, and every head read in the
+  code uses a `Realm` key, never a `Ship` key. CORRECTED by §3.43 (read in the code): the head reads use a `Realm` key,
+  or an `Entity` key in the adopt pump, so a realm gets a `Ship` head only as the reply to its own grant ask.
+- A re-planted hull that another node holds: one row read and one release, once. Then nothing.
+- A stuck hull (R1, R2): one row read a tick, about 8 µs with the decode in a debug build, beside today's request and
+  reply. Example: ten stuck hulls in one realm cost about 80 µs a tick.
+- A lease that the realm gets: one row read, and at most one row write with its commit. REPLACED by §3.44's measured
+  cost (§3.43).
+- What a crash of each machine loses: nothing on §3.40's list. R4 stays: a re-stamp that does not land before a crash
+  gives a false keep in R1's form, and a false release (a lost hull) needs R2's path, an older stale row and an
+  adoption's catch-up write that did not land, all three together.
+
+**What stays owed.** A real restart of a shard from its file (the rig stands the boot's re-plant; the cluster session,
+`docs/investigation/2026-12-14/physics_plan.md`, section 5, item 5). HR5's coverage of F1b's lines (B74). The residues
+R1 to R4 are registered in DEFERRED (D-PHYS-1 (jj) to (mm)). F1b is not the whole cure of the stale copy: §3.40's fact 5
+shows that D-3's self-fence does not release a hull, so a realm that is cut off but alive keeps its copy (R3).
+
+Example: System 7's shard comes back from its file with the hull that it parked before the hull flew to the galaxy. The
+directory says that the galaxy holds the hull at fence 10, and System 7's row says fence 9. At the first reply System 7
+releases the hull, deletes the row and counts one release. The sky shows one hull, at the galaxy.
+
+### 3.43 F1b CORRECTED after a review of its run (2026-12-14; written before the correction's build and its runs)
+
+A review of §3.42 found three gaps that the gates did not cover. Each is read in the code, NOT RUN:
+1. THE RE-STAMP'S WRITE. `restamp_berth` commits once a hull, and the production store's `commit` waits until the batch
+   before it is on the disk (`RedbStore::commit`, "block on prior"). So K re-stamps in one drain wait for about K − 1
+   disk syncs. Two cases write many rows: the first lease of each hull that was built in place (row 0, lease 1), and
+   each hull that crossed in, after the realm's restart on a minted node (row 9, lease 1: the reaper's revoke started
+   each key again at 1). G-BERTH-READ timed reads only.
+2. THE FIRST LEASE OF A HULL BUILT IN PLACE: the write from 0 to 1 changes no decision, because the release's test
+   already raises the row's fence to `GENESIS.next()`.
+3. A SECOND HEAD THAT NAMES THIS SHARD: the realm asks on each tick until the lease lands, so a second reply that names
+   this shard can come. The production store's `get` reads only the committed state, so the second reply can read the
+   old fence and write and commit again. The rig's `MemStore` commits at once and hides this.
+
+The correction (each item the track's decision under PH30):
+(a) The re-stamp runs only when the reply gives the realm a lease that it did not hold before the reply (the same "held
+    before" that the release reads).
+(b) The re-stamp writes nothing when the row's fence and the head's fence are equal after each is raised to
+    `GENESIS.next()`.
+(c) The re-stamps of one inbound drain are staged (`put` only), and `process_inbound` commits them once after its loop.
+    A drain with no re-stamp adds no commit.
+
+The release keeps its commit for each hull (`release_exterior`, which the demote shares). A stale release comes only
+from a crossing in flight at a shard's death, so a drain holds few of them; G-RESTAMP-WRITE's third reading shows that
+cost.
+
+The record's other corrections:
+- §3.42 says that "every head read in the code uses a `Realm` key". CORRECTED (read in the code): the head reads use a
+  `Realm` key, or an `Entity` key in the adopt pump; the only revoke that a shard sends is a player's logout, on an
+  `Entity` key; the orchestrator's reaper revokes inside the orchestrator and sends no reply. So a realm gets a `Ship`
+  head only as the reply to its own grant ask.
+- G-BERTH-READ is a timing reading. It is marked `#[ignore]` with its reason, as the track's other timing readings
+  (`rest`, `walker`), so the suite does not write its 257 MiB file or test a wall clock on each run. It runs by hand.
+- §3.42's line "a lease that the realm gets: one row read, and at most one row write with its commit" is replaced by
+  §3.44's measured cost.
+- Read in the code for the review (NOT RUN): a source that restarts during a live saga can release the hull by F1b
+  before the saga's re-driven demote comes. The demote arm (`on_saga_demote`) then calls `release_exterior` on a child
+  that is gone (each step a no-op; the store deletes an absent row) and acks without a condition, so the saga goes on.
+
+The new gates (each tolerance written before its run):
+1. G-STALE-HULL, three rows ADDED, in the same stub rig on two shard kinds (G-IDENTICAL). All earlier rows (1 to 15)
+   must pass unchanged. Row 18 counts the store's commits with a counting wrapper round the rig's `MemStore` (test code
+   only). Each tolerance is exact.
+
+| # | Row | Realm head | Lease before | Head | Expect |
+|---|---|---|---|---|---|
+| 16 | fence 0 | held | no | this shard at 1 | lease 1; the row bit for bit at fence 0; `berth_restamped` 0 |
+| 17 | fence 9 | held | yes, at 1 | this shard at 1 | lease 1; the row bit for bit at fence 9; `berth_restamped` 0 |
+| 18 | two hulls, each fence 9 | held | no | this shard at 1 for each hull, in one drain | both leases 1; both rows at fence 1, every other field bit for bit; `berth_restamped` 2; ONE commit of the store in the reply's tick |
+
+2. THE CONTROL: with (a) off for one run, row 17 fails; with (b) off for one run, row 16 fails; with (c) off for one run
+   (a commit at each re-stamp), row 18 fails.
+3. THE OLDER GATES again: vd-sim's library, `crate_isolation` and the four scenario files of §3.40.
+4. G-RESTAMP-WRITE (a reading with a tolerance, marked `#[ignore]` as G-BERTH-READ; the production store on a real file
+   with 1 000 berth rows; a debug build on this Mac): one drain's 100 re-stamps (for each row a read, a decode, an
+   encode and a staged write; then one commit; no batch in flight before), timed from the first read to the commit's
+   return: 5 ms or less (50 µs a hull). Two readings with no tolerance: the same with one batch in flight before (the
+   commit waits for it), and the old form (100 re-stamps, each with its own commit). A stale release also commits once a
+   hull, so the old form shows that cost too.
+
+Example: a star system with 300 hulls that crossed in restarts on a new node, and the 300 replies come in one drain.
+Before the correction the realm commits 300 times and waits for about 299 disk syncs. After it, the realm stages 300
+writes and commits once.
+
+### 3.44 The correction's run (2026-12-14; the tolerances of §3.43; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+
+No tolerance changed. ADDED before its run: G-RESTAMP-WRITE also counts how many of each drain's commits waited for the
+batch before them (the store's own counter), and it checks that each re-stamped row reads back at fence 1 and that each
+other row keeps fence 9. CHANGED after the first runs, with the same behaviour: the form of `commit_staged_berths` (see
+below); rows 1 to 18 and the three controls ran again after it, with the same results. A first run of the older gates
+was stopped before its end, with no result read, when that form changed. ADDED after the older gates' run, before its
+own run (a review asked for it): row 18 also counts the commits in its quiet tick before the reply and in its quiet tick
+after it, and each must be 0 (a drain with no re-stamp adds no commit). Its control: for one run the commit after the
+drain runs without the flag's test, and row 18 must fail. CORRECTED after the older gates' run, a comment only: the doc
+of `berth_restamped` still named the first lease of a hull built in place, which (b) no longer writes. The older gates
+then ran once more, on the final code.
+
+**What was built (each item the track's decision under PH30, as §3.43 designed it).**
+- (a) `settle_berth_at_head` calls `restamp_berth` only when the realm did not hold the child's lease before the reply.
+- (b) `restamp_berth` writes nothing when the row's fence and the head's fence are equal after each is raised to
+  `GENESIS.next()`.
+- (c) `restamp_berth` stages its write (`put` only) and sets the drain's flag. `process_inbound` holds the flag
+  (`berths_staged`) and passes it through `on_directory_reply`. After its loop it calls `commit_staged_berths`, which
+  commits the store once when the flag is set.
+- CHANGED after the first runs: `commit_staged_berths` first tested the flag and the store as two values. Now it filters
+  the store by the flag (`Option::filter`). A re-stamp is staged only into a store that exists, so "staged with no
+  store" never occurs, and the new form gives that case no branch of its own (HR5). The behaviour is the same.
+- The release keeps its commit for each hull (`release_exterior`). No wire change, no new data across a realm boundary,
+  no new kind of store row.
+
+**G-STALE-HULL: PASS at the first run, on both shard kinds.** The seven tests (rows 1 to 18) passed on a star system's
+shard and on a planet's shard, with the same result on both (G-IDENTICAL). Rows 1 to 15 passed unchanged. Each tolerance
+was exact, as §3.43 wrote it.
+- Row 16: the lease at fence 1; the row bit for bit at fence 0; `berth_restamped` 0; no request on the next tick.
+- Row 17: no change at all (the lease at fence 1, the row bit for bit at fence 9, `berth_restamped` 0).
+- Row 18: both leases at fence 1; both rows at fence 1, every other field bit for bit; `berth_restamped` 2; ONE commit
+  of the store in the reply's tick, counted by the wrapper round the rig's `MemStore`.
+- ADDED (row 18's quiet ticks): PASS, no commit in the quiet tick before the reply and none in the quiet tick after it.
+  Its control FAILED as it must: with the commit after the drain run without the flag's test, each quiet tick committed
+  once ([1, 1] against [0, 0]); `exterior.rs` was restored byte for byte (compared).
+
+**THE CONTROL (§3.43, gate 2), with `exterior.rs` restored byte for byte after each run (compared).** In each run one
+test FAILED and six passed, at the row that §3.43 names.
+- (a) off: row 17 FAILED. The reply for a lease already held wrote the row at fence 1 (the fence's byte changed) and
+  counted one re-stamp.
+- (b) off: row 16 FAILED. The first lease wrote the row from fence 0 to fence 1 and counted one re-stamp.
+- (c) off (a commit at each re-stamp, and the one commit after the drain): row 18 FAILED with three commits in the
+  reply's tick, against one.
+
+**G-RESTAMP-WRITE: PASS** (`crates/io-prod/tests/berth_read_cost.rs`, marked `#[ignore]`, run by hand with `--ignored
+--nocapture --test-threads=1`; the production store, `RedbStore`, on a real file with 1 000 berth rows; a debug build on
+this Mac).
+- One drain's 100 re-stamps and one commit, with no batch in flight before: 1.33 ms (the tolerance 5 ms), about 13 µs a
+  hull. No commit waited.
+- A reading: the same drain with one batch in flight before: 4.12 ms. The commit waited once, for the batch before it
+  (2.8 ms more than the drain with no batch in flight).
+- A reading: the old form, a commit at each re-stamp: 405 ms. 99 of the 100 commits waited, about 4.1 ms a disk sync. A
+  stale release also commits once a hull, so K stale releases in one drain cost about the same, about 4 ms each after
+  the first (inferred from this reading, NOT RUN as releases).
+- Every re-stamped row read back at fence 1, and every other berth row kept fence 9.
+- G-BERTH-READ ran in the same run (now also marked `#[ignore]`): one read 5.5 µs at the median (the tolerance 20 µs);
+  on the deeper file 8.0 µs.
+- Without `--ignored` the suite runs neither test: 0 passed and 2 ignored, each with its reason.
+
+**THE OLDER GATES (§3.43, gate 3), on the final code.** The run before row 18's ADDED check and the comment gave the
+same counts (vd-sim in 219 s).
+- vd-sim's library: 784 passed, 0 failed, 7 ignored (the older timing readings), in 221 s. That is §3.42's 782 tests and
+  the two new tests.
+- `crate_isolation`: 8 passed.
+- The scenario files: `crossing_e2e` 7 passed, `hull_crossing_e2e` 3, `p3_crash_matrix` 6 and `ship_flight_e2e` 1.
+
+**The lints.** `cargo clippy -p vd-sim --all-targets -- -D warnings` (after a touch of the crate's root, so the crate
+was checked again), `cargo clippy -p vd-io-prod --test berth_read_cost -- -D warnings` and the format checks of both
+crates pass.
+
+**A fact read in the code during the run (NOT RUN).** `release_exterior` and the adoption's catch-up write (`put_berth`)
+each commit the store at once, and the store's `commit` takes every staged write. The store's `commit` also waits for
+the batch before it, even with nothing staged. So a drain that holds a stale release and a re-stamp waits for one more
+disk sync at most, in either order: the commit after the drain waits for the release's batch. That is one sync a drain,
+never one a hull. Such a drain needs a restart from the file with stale copies and new leases in the same drain.
+
+**Read in the code at the review's ask (NOT RUN).** The loop of `process_inbound` has no `return`, no `break` and no
+`?`, and its one `continue` stays in the loop. So every re-stamp that the loop stages reaches the one commit after the
+loop, in the same call. Only `crate_isolation` reads `realm_head.rs` among the fences, and no fence reads `register.rs`.
+
+**Durability and cost (PH35's condition), as built and measured.** These lines replace §3.42's line on a lease that the
+realm gets.
+- In a steady state F1b adds nothing (§3.42, unchanged).
+- A lease that the realm gets: one row read with its decode (about 8 µs in a debug build, G-BERTH-READ), and a staged
+  write only when the release's test would read a different fence. The drain commits once, whatever the number of leases
+  in it. A drain with no re-stamp adds no commit (row 18's quiet ticks, ADDED).
+- Example: 100 leases in one drain cost 1.33 ms with no batch in flight and 4.12 ms with one. The old form cost 405 ms.
+- A reply for a lease already held: no read and no write.
+- The first lease of a hull built in place: one row read and no write.
+- A stale release: one row read and one release with its own commit, as before. K stale releases in one drain wait for
+  about K − 1 disk syncs (about 4 ms each on this Mac, inferred from the old form's reading). A stale release comes only
+  from a crossing in flight at a shard's death, so a drain holds few.
+- What a crash of each machine loses: nothing on §3.40's list. R4 stays, unchanged in kind. The re-stamps now reach the
+  store's writer at the end of their drain, not at each hull. For one re-stamp the window grows by the rest of its
+  drain. For many it shrinks, because the old form waited for one disk sync a hull before each hand-over.
+
+**What stays owed.** As §3.42: a real restart of a shard from its file (the cluster session), HR5's coverage of F1b's
+lines (B74), the residues R1 to R4 (D-PHYS-1 (jj) to (mm)), and F1c for R3.
+
+Example: System 7 restarts on a new node with 300 hulls that crossed in before. The reaper's revoke started each hull's
+key again at 1, so the 300 leases come at fence 1 in one drain. System 7 reads 300 rows, stages 300 writes and commits
+once: about 4 ms of work and at most one disk-sync wait by G-RESTAMP-WRITE's numbers, against about 1.2 s (299 disk
+syncs) in the old form (inferred, NOT RUN at 300).
 
 ## 4. What a player and the owner see change
 

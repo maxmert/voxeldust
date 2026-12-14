@@ -276,6 +276,23 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (D-37), which brought back a player only, bring back a hull when its new parent's shard dies during the crossing (no
     test ran it for a hull; the red run, §3.38: no live shard held the hull for 1 500 steps); no second machinery, no
     wire change.
+    ★ PH37 (2026-12-14, "Got it. Please proceed"): THE PLAN PROCEEDS (not a commit word) — ★ PH37's BUILD, F1b, THE
+    STALE COPY OF A HULL (the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed): a
+    realm that comes back from its file releases a re-planted hull when it did not hold its lease, holds its own realm
+    head, and the directory names another node with no lock at a fence past the larger of the berth row's fence and
+    `GENESIS.next()` (`exterior::settle_berth_at_head`); at its own lease it writes the head's fence into the berth row
+    (the re-stamp), so its own restart never releases its hull; G-STALE-HULL rows 1–15 PASS on two shard kinds, each
+    control fails, G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs); ★ CORRECTED BY §3.43–§3.44 after a
+    review (the re-stamp committed once a hull, and the store's commit waits for the batch before it): the re-stamp only
+    at a lease newly given, no write where both fences read the same, one commit a drain; rows 16–18 PASS, each control
+    fails, G-RESTAMP-WRITE 1.33 ms for 100 re-stamps (the tolerance 5 ms; the old form 405 ms); no wire change; no
+    per-tick path in a steady state; registered (D-PHYS-1 (jj)–(mm)): the fence starts again after a revoke, a dead
+    static node's keys stay, a realm cut off but alive keeps its copy (D-3's self-fence does not release it; F1c
+    proposed), the crash windows; a real restart owed in the cluster session.
+    ★ PH38 (2026-12-14, "Commit please. What is next in the plan?"): F1b AND ITS CORRECTION COMMITTED LOCALLY in one
+    commit, not pushed; THE ANSWER (the track's, from the plan's section 5; not a ruling): S1.8 loose things next, then
+    S1.9 part 3 (the band follows the thing's own motion); the cluster session, the owed runs and the window session on
+    the owner's word; S1.8 starts at the owner's next word (the question is not a "proceed").
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

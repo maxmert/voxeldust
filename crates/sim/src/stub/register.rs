@@ -524,6 +524,9 @@ fn process_inbound(
     // lease it is gated on may arrive in THIS tick's directory replies, and a one-shot suppressed on a
     // lease that was one message away would strand the phantom it exists to clear.
     let expired_holds = prune_holds(&mut holds, clock.local_tick, config.handoff_hold_ttl_ticks);
+    // ★ F1b (the step 1 plan's §3.43 (c)): the berth rows that this drain's `Ship` heads re-stamp are staged, and
+    // committed once after the loop, so many leases in one drain cost one commit of the realm's store.
+    let mut berths_staged = false;
     for msg in &inbox.0 {
         let Inbound::Wire { from, class, bytes } = msg else {
             // Unreachability notices are observed by the node shell (TickReport);
@@ -605,6 +608,7 @@ fn process_inbound(
                 &mut driven,
                 &mut child_liveness,
                 &mut store,
+                &mut berths_staged,
                 crate::stub::lineage::LineageSide {
                     stated: &mut stated,
                     was_occupied: &mut was_occupied,
@@ -715,6 +719,7 @@ fn process_inbound(
             },
         }
     }
+    crate::stub::exterior::commit_staged_berths(&mut store, berths_staged);
     // The expired-hold evictions, fanned with the lease as THIS TICK's inbound left it (see the
     // prune note above): an expired Source hold with a still-hosted retained ghost is a
     // leaver-vanish the take-over proof never delivered (a logout mid-crossing) — lease-gated,

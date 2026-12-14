@@ -403,3 +403,127 @@ pub(crate) fn release_exterior(
         "EXTERIOR RELEASED: this realm no longer authors the hull's placement",
     );
 }
+
+/// ★ F1b — THE STALE COPY OF A HULL (the step 1 plan's §3.40, CORRECTED by §3.43; D-PHYS-1 (ii)). What a `Ship` head
+/// does to this realm's own berth row of a DIRECT CHILD, after the lease's own rule (`realm_head::resolve_exterior_head`)
+/// ran:
+/// - the head names THIS shard and gives this realm a lease that it did not hold before the head (`held_before`): the
+///   row's fence is written again when it differs after both are raised to `GENESIS.next()` (the re-stamp), so the row
+///   holds the fence at which this realm last held the child. The write is STAGED; `process_inbound` commits the
+///   drain's re-stamps once after its loop ([`commit_staged_berths`]), so many leases in one drain cost one commit;
+/// - the head names ANOTHER node, this realm did not hold the child's lease before the head, it holds its own realm
+///   head (`realm_held`), no transfer locks the head, and the head's fence is past the larger of the row's fence and
+///   `GENESIS.next()` (the fence of every first lease): the child crossed away after this realm's row was written, so
+///   the copy that a restart re-planted is stale, and this realm releases it whole, as at a demote.
+///
+/// Anything else changes nothing (today's rule). The memory checks run before the one row read, so a realm reads its
+/// store only at a head that gives it a new lease, or that names another node for a child whose lease it does not
+/// hold. Monomorphic: every branch here (HR5).
+///
+/// Example: System 7 comes back from its file with the hull that flew on to the galaxy. The head says "the galaxy at
+/// fence 10", the row says fence 9, and System 7 holds its own realm head: System 7 releases its copy and deletes the
+/// row. A head that names a dead static node at the row's own fence 9 releases nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settle_berth_at_head(
+    entity: EntityId,
+    record: Option<&vd_wire::seams::directory::OwnerRecord>,
+    held_before: bool,
+    realm_held: bool,
+    self_node: vd_core::NodeId,
+    config: &StubConfig,
+    side: ReleaseSide<'_>,
+    staged: &mut bool,
+    stats: &mut StubStats,
+) {
+    let child = RealmId::Ship(entity);
+    let mine = side.regions.parent_of(child) == Some(config.realm);
+    let Some(record) = record.filter(|_| mine) else {
+        return;
+    };
+    if record.authority == vd_wire::seams::directory::AuthorityRef::Shard(self_node) {
+        // Only the reply that GIVES the lease re-stamps: a second reply for a lease already held reads nothing, so a
+        // staged write that the store does not show yet is never written twice.
+        if !held_before {
+            restamp_berth(side.store, child, record.fence, staged, stats);
+        }
+        return;
+    }
+    // The memory checks first: a held lease keeps today's rule (a late head drops only the lease), a realm that does
+    // not hold its own head decides nothing (the boot before the reaper), and a locked head is a crossing in flight.
+    if held_before | !realm_held | record.in_transfer.is_some() {
+        return;
+    }
+    let row = berth_fence(side.store, child);
+    let floor = row.map(|fence| fence.max(Fence::GENESIS.next()));
+    if floor.is_some_and(|floor| record.fence > floor) {
+        stats.exterior_stale_released += 1;
+        tracing::warn!(
+            %child,
+            own = %config.realm,
+            holder = ?record.authority,
+            head_fence = ?record.fence,
+            row_fence = ?row,
+            "STALE HULL RELEASED: the directory names another node past this realm's own berth row",
+        );
+        release_exterior(entity, config, side, stats);
+    }
+}
+
+/// The fence of this realm's berth row for `child`, or `None` with no store, no row or a row that does not decode.
+fn berth_fence(store: &RealmStore, child: RealmId) -> Option<Fence> {
+    let row = store
+        .0
+        .as_ref()?
+        .get(&super::built_store::berth_key(child))?;
+    super::built_store::decode_berth(&row)
+        .ok()
+        .map(|berth| berth.fence)
+}
+
+/// ★ F1b's RE-STAMP: stage `fence` into this realm's berth row for `child` when the row exists and its fence differs
+/// from `fence` after both are raised to `GENESIS.next()` (a hull built in place keeps its row at fence 0 at its first
+/// lease, fence 1: the release's test reads both as 1, so that write would change no decision). The other fields stay
+/// bit for bit, and no row is ever made here (a row comes only from an adoption's catch-up, [`put_berth`]). The write
+/// is staged and `staged` is set; [`commit_staged_berths`] commits it once after the drain (§3.43 (c)).
+fn restamp_berth(
+    store: &mut RealmStore,
+    child: RealmId,
+    fence: Fence,
+    staged: &mut bool,
+    stats: &mut StubStats,
+) {
+    let Some(store) = store.0.as_mut() else {
+        return;
+    };
+    let key = super::built_store::berth_key(child);
+    let Some(berth) = store
+        .get(&key)
+        .and_then(|row| super::built_store::decode_berth(&row).ok())
+    else {
+        return;
+    };
+    if berth.fence.max(Fence::GENESIS.next()) == fence.max(Fence::GENESIS.next()) {
+        return;
+    }
+    store.put(
+        &key,
+        &crate::io::bytes(super::built_store::encode_berth(&Berth { fence, ..berth })),
+    );
+    *staged = true;
+    stats.berth_restamped += 1;
+}
+
+/// ★ F1b's ONE COMMIT (the step 1 plan's §3.43 (c)): `process_inbound` calls this once after its loop, so the drain's
+/// re-stamps reach the store in one batch. The production store's `commit` waits for the batch before it, so a commit
+/// at each re-stamp made K leases in one drain wait for about K − 1 disk syncs. A drain with no re-stamp (`staged`
+/// false) adds no commit, so it never waits on the disk here.
+///
+/// Example: a star system restarts on a new node with 300 hulls that crossed in, and the 300 leases come in one drain:
+/// it stages 300 rows and commits once.
+pub(crate) fn commit_staged_berths(store: &mut RealmStore, staged: bool) {
+    // One test, two outcomes that both occur: a re-stamp is staged only into a store that exists, so "staged with no
+    // store" never occurs and gets no branch of its own (HR5).
+    if let Some(store) = store.0.as_mut().filter(|_| staged) {
+        store.commit();
+    }
+}

@@ -542,6 +542,9 @@ pub(crate) fn on_directory_reply(
     driven: &mut crate::stub::authored::MovingChildren,
     child_liveness: &mut crate::stub::aoi::ChildLiveness,
     store: &mut crate::stub::exterior::RealmStore,
+    // ★ F1b (the step 1 plan's §3.43 (c)): set when a `Ship` head staged a berth row's re-stamp; the drain's caller
+    // commits the staged rows once after its loop (`exterior::commit_staged_berths`).
+    berths_staged: &mut bool,
     // The ruler switch, slice 3 — the lineage stores on both sides of a statement.
     lineage: crate::stub::lineage::LineageSide<'_>,
     // The per-child tables a release must clear (the hull's rows in each).
@@ -898,6 +901,9 @@ pub(crate) fn on_directory_reply(
             record,
         } => {
             let parent_before = parent_node.0;
+            // ★ F1b: whether this realm held the child's lease BEFORE this head. The lease's own rule below drops a
+            // lease that the head does not name, so after it every child looks unheld.
+            let held_before = exterior.0.contains_key(&RealmId::Ship(entity));
             resolve_exterior_head(
                 entity,
                 record.as_ref(),
@@ -906,6 +912,29 @@ pub(crate) fn on_directory_reply(
                 regions,
                 parent_node,
                 exterior,
+            );
+            // ★ F1b (the step 1 plan's §3.40) — this realm's own berth row of the child: re-stamped at an affirm, or the
+            // stale copy that a restart re-planted released whole.
+            crate::stub::exterior::settle_berth_at_head(
+                entity,
+                record.as_ref(),
+                held_before,
+                authority.0.is_some(),
+                identity.node_id,
+                config,
+                crate::stub::exterior::ReleaseSide {
+                    regions: &mut *regions,
+                    driven: &mut *driven,
+                    exterior: &mut *exterior,
+                    child_nodes: &mut *child_nodes,
+                    child_liveness: &mut *child_liveness,
+                    relay_held: &mut *relay_held,
+                    store: &mut *store,
+                    tables,
+                    owed: &mut *lineage.owed,
+                },
+                berths_staged,
+                stats,
             );
             forget_old_parent(parent_before, parent_node.0, outbox);
             // The ruler switch, slice 3 — my exterior's holder is known: a held lineage statement from

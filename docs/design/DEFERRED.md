@@ -14577,8 +14577,43 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the realm keeps the child (a release there would lose the hull). Its red test needs a rig in which a shard comes back
   from its file. NOT COVERED by that cure (inferred, NOT RUN): a realm cut off past the confirmation but alive keeps the
   hull and its lease in RAM and never reads the head (its renewals get no reply); with F1 System 7 holds the hull too, a
-  duplicate; whether D-3's self-fence releases it is not read.
-  ⬜ NOT RUN: HR5's coverage of PH33's and F1's lines, the cluster gates (B74).
+  duplicate; whether D-3's self-fence releases it is not read — ★ CURED IN THE RIG BY F1b (PH37's order, "Got it. Please
+  proceed"; the step 1 plan's §3.40–§3.44; COMMITTED LOCALLY on PH38's word, not pushed): at a `Ship` head for a direct
+  child whose lease the realm did not hold, with the realm's own realm head held, the head naming another node with no
+  lock, and the head's fence past the larger of the berth row's fence and `GENESIS.next()`, the realm releases the child
+  whole (`exterior::settle_berth_at_head`, counted `exterior_stale_released`); at a head that names this shard it writes
+  the head's fence into the berth row (counted `berth_restamped`), so a later crossing away passes the row's fence and
+  the realm's own restart under its own node never releases its hull; G-STALE-HULL rows 1–15 PASS on two shard kinds
+  (G-IDENTICAL), each control fails, G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs; 8.1 µs with the
+  decode), the older gates pass; ★ CORRECTED BY §3.43–§3.44 (a review of the run: the re-stamp committed once a hull,
+  and the production store's `commit` waits for the batch before it): the re-stamp runs only at a lease that the realm
+  did not hold before the reply, writes nothing when both fences read the same after each is raised to `GENESIS.next()`,
+  and stages its write, so one inbound drain commits once (`exterior::commit_staged_berths`); G-STALE-HULL rows 16–18
+  PASS on two shard kinds, each control fails at its row, G-RESTAMP-WRITE 1.33 ms for 100 re-stamps in one drain (the
+  tolerance 5 ms; the old form 405 ms, 99 disk-sync waits); THE D-3 QUESTION READ (§3.40 fact 5): the self-fence clears
+  the realm's authority and its transients only, so the cut-off realm is NOT covered, item (ll); a real restart from a
+  file is owed in the cluster session; the residues are items (jj)–(mm);
+  (jj) ★ R1, THE FENCE STARTS AGAIN AFTER A REVOKE (F1b's residue, the step 1 plan's §3.40 fact 3; read in the code, and
+  row 6 of G-STALE-HULL RUN): a revoke leaves the key with no record, and every grant asks at `GENESIS.next()`, so the
+  key's fence starts again at 1, under an older realm's row. Example: the galaxy adopts the hull at fence 9 and dies; F1
+  brings the hull back to System 7 at fence 10; System 7 restarts on a minted node, gets the key again at 1 and
+  re-stamps its row to 1; the galaxy comes back with its row at 9, reads "System 7 at fence 1" and keeps a stale copy.
+  Also, after a revoke two realms that both hold a row ask at `GENESIS.next()`, and the stale realm can win. The cure
+  belongs to the directory (a fence that a revoke keeps); WHEN: its own item, not planned;
+  (kk) R2, THE `Ship` KEYS OF A DEAD STATIC NODE STAY FOR EVER (§3.40 fact 4, older than F1b; read in the code, NOT
+  RUN): the lease reaper skips `Ship` keys, and a kill or a force-reap revokes the realm key only, so no shard can hold
+  those hulls again; F1b keeps their rows (their only durable trace) and reads one row a tick for each such hull (about
+  8 µs with the decode, debug build). Two links are not read: whether a static node's realm is asked for in a real
+  cluster, and whether a minted shard opens the same realm file; WHEN: with the reaper's own item;
+  (ll) ★ R3, A REALM CUT OFF BUT ALIVE KEEPS ITS COPY (§3.40 fact 5; read in the code, NOT RUN): its renewals get no
+  reply, it asks for no head of a child whose lease it holds, and D-3's self-fence (`self_fence_lapsed_realm`) clears
+  the realm's authority and its transients only; so with F1 two realms hold the hull. A possible cure, F1c (the track's
+  proposal): a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test
+  in the rig first (`docs/investigation/2026-12-14/physics_plan.md`, section 4.2);
+  (mm) R4, F1b's CRASH WINDOWS (§3.40; read in the code, NOT RUN): a re-stamp that does not land before a crash gives a
+  false keep in R1's form; a false release needs R2's path and also a stale row under an adoption's catch-up write that
+  did not land.
+  ⬜ NOT RUN: HR5's coverage of PH33's, F1's and F1b's lines, the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

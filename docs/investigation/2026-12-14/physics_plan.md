@@ -7,7 +7,7 @@ remaining physics work (this is what we started initially here)"*
 Each choice below is the track's decision under PH30. Section 6 lists every place that needs the owner's word.
 
 The binding texts stay as they are:
-- the rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (PH0–PH34, PH-Q1–PH-Q18);
+- the rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (PH0–PH38, PH-Q1–PH-Q18);
 - the design: `docs/investigation/2026-12-11/physics_design.md` (§13 the gates, §14 the order);
 - step 1's plan: `docs/investigation/2026-12-12/physics_step1_plan.md` (§2 the slices, §3 the gates and the runs);
 - the registry: `docs/design/DEFERRED.md`, D-PHYS-1 (each registered item by its letter).
@@ -29,8 +29,9 @@ The binding texts stay as they are:
 The commits:
 - On the remote branch (based on `perf`): up to `ae1cb2d8` (PH25–PH30).
 - Local, not pushed: `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33).
-- Local, not pushed, committed on PH36's word: step 1's plan §3.35–§3.36 (the source keeps a thing whose kind has no
-  row) and F1 (§3.37–§3.39).
+- Local, not pushed, committed on PH36's word (`75e3368f`): step 1's plan §3.35–§3.36 (the source keeps a thing whose
+  kind has no row) and F1 (§3.37–§3.39).
+- Local, not pushed, committed on PH38's word: F1b and its correction (§3.40–§3.44).
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -293,6 +294,18 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 - Example: the galaxy's shard adopts a hull and dies. The re-home brings the hull back to System 7. Then the galaxy's
   shard comes back from its file and puts the hull on its roster again. With the cure it reads the hull's head, sees
   System 7 at a later fence, and deletes its row.
+- ★ BUILT AND RUN (PH37; the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed). The
+  design CORRECTED this item's cure before the build: one test of the fence is not sufficient (§3.40), so the release
+  also needs three checks in memory (the lease not held before the reply, the realm's own realm head held, no lock) and
+  the floor `GENESIS.next()`, and the realm re-stamps its berth row at its own lease. G-STALE-HULL rows 1–15 PASS on two
+  shard kinds; each control fails; G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs). ★ CORRECTED BY
+  §3.43–§3.44 after a review of the run: the re-stamp committed once a hull, and the production store's commit waits for
+  the batch before it. Now the re-stamp runs only at a lease that the realm did not hold before the reply, writes
+  nothing where both fences read the same, and stages its write, so one drain commits once. Rows 16–18 PASS, each
+  control fails at its row, and G-RESTAMP-WRITE takes 1.33 ms for 100 re-stamps in one drain (the tolerance 5 ms; the
+  old form 405 ms). The cut-off case is READ: D-3's self-fence does not release the hull, so F1b is not the whole cure
+  (R3; F1c in section 4.2). The residues R1–R4 are D-PHYS-1 (jj)–(mm). A real restart from a file stays in the cluster
+  session (section 5, item 5).
 
 **F2. The re-home's gap past the ledger's window (D-PHYS-1 (y)).**
 - **Can it happen today?** YES by a reading of the code, NOT MEASURED. A real forward re-home fires only after the
@@ -336,6 +349,7 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | PH20's (d) the cost of the floor's read is derived, not measured (0.1–0.9 ms a walker step) | — | measured in the window session; the memo of the cells first if it is too high |
 | The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates |
 | SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
+| F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
 
 ### 4.3 Fixes that wait for something outside the track
 
@@ -347,6 +361,8 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | D-31's trait itself (`TransferableKind`) | The stub's table of kinds is its interim form; the trait lands with the transfer's own track. |
 | D-TAXON-1: the home system's one body past the ladder's edge reads 4 kg/m³ | A taxonomy defect; the owner's word is owed. |
 | PH22's (b): a solve that the run holds, one that ends with nothing, a charter that never comes, or a refused tile leaves a waiting body waiting for the whole run (a login walker there never moves) | A cost accepted by PH24 ("a held solve is ground that comes"). No fix is planned. |
+| F1b's R1 (D-PHYS-1 (jj)): after a revoke the key's fence starts again at 1, so a stale row at a higher fence stays a copy (G-STALE-HULL row 6), and two realms with a row race for `GENESIS.next()` | The cure belongs to the directory: a fence that a revoke keeps. Its own item; not planned. |
+| F1b's R2 (D-PHYS-1 (kk)): the `Ship` keys of a dead static node stay for ever, so its hulls stay stuck (F1b keeps their rows) | The lease reaper's own item (it skips `Ship` keys). |
 
 ### 4.4 Items of other tracks that this track saw
 
@@ -371,6 +387,8 @@ These are not the physics track's code. They are listed so that nothing is lost:
     under PH30, by section 4's two columns: it can happen today, and it needs no word of the owner and no session, so it
     comes with the fixes that the track recommends now, before S1.8. Its code is the code that F1 opened (the exterior's
     head, the berth rows).
+    ★ BUILT AND RUN (PH37; the step 1 plan's §3.40–§3.42; CORRECTED by §3.43–§3.44; committed locally on PH38's word,
+    not pushed).
 3. S1.8, loose things, with (s) and (e).
 4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
@@ -395,8 +413,8 @@ These are not the physics track's code. They are listed so that nothing is lost:
 - **Corrections not yet confirmed:** C1 (no stored row of a body; `WHY_NO_POSITION` stands), C2 (the longer amend
   list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
 - **D-TAXON-1.**
-- **Commits and pushes:** the commit of §3.35's fix and of each later build; the push of `70d877c3`, `20667c02` and
-  later commits.
+- **Commits and pushes:** the commit of each build (§3.35's fix and F1 are in `75e3368f`; F1b and its correction in the
+  commit of PH38); the push of `70d877c3`, `20667c02`, `75e3368f` and later commits.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and
