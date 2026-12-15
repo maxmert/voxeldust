@@ -106,15 +106,25 @@ pub fn yaw_pitch_in_frame(up: DVec3, orient: DQuat) -> (f64, f64) {
 /// ★ THE SMALLEST TURN FROM ONE DIRECTION TO ANOTHER (the physics track's S1.9 part 2; the step 1 plan's §3.31 item 3):
 /// the quaternion `(from × to, 1 + from·to)`, normalized. Both directions are unit vectors. Unlike glam's
 /// `from_rotation_arc`, it has no floor: glam's turn is the identity under 3 × 10⁻⁸ rad, and in one tick a 15 m/s cruise
-/// turns the home planet's up by 4.7 × 10⁻⁸ rad. For two opposite directions it is not a number (no turn is the
-/// smallest); for one direction it is the identity.
+/// turns the home planet's up by 4.7 × 10⁻⁸ rad. For one direction it is the identity.
+///
+/// ★ OPPOSITE DIRECTIONS (S1.8's rider (s); the step 1 plan §3.45 gate 9; CORRECTED at its run, §3.47): there the cross
+/// product is nought and every axis square to `from` gives a smallest turn. It takes half a turn about one of them
+/// (glam's `any_orthonormal_vector` of `from`). The form before gave no number there, or no turn at all where
+/// `from`'s length differs from one by a rounding (73 and 33 of 106 ups at the red run). Every other input takes the
+/// form before, bit for bit.
 ///
 /// **Example.** A player cruises at 15 m/s over the home planet's plain. In one tick the planet's up under the player
 /// turns 4.7 × 10⁻⁸ rad, and this turn carries the suit's held velocity with the level.
 #[must_use]
 pub fn carry(from: DVec3, to: DVec3) -> DQuat {
     let c = from.cross(to);
-    DQuat::from_xyzw(c.x, c.y, c.z, 1.0 + from.dot(to)).normalize()
+    let d = from.dot(to);
+    if (c == DVec3::ZERO) & (d < 0.0) {
+        let a = from.any_orthonormal_vector();
+        return DQuat::from_xyzw(a.x, a.y, a.z, 0.0);
+    }
+    DQuat::from_xyzw(c.x, c.y, c.z, 1.0 + d).normalize()
 }
 
 /// ★ THE TWIST OF THE UP'S FRAME (the physics track's S1.9 part 2; the step 1 plan's §3.31 item 1): the turn about the
@@ -161,16 +171,17 @@ fn clamp_unit(v: f64) -> f32 {
     v.clamp(-1.0, 1.0) as f32
 }
 
-/// Re-advance a transient's pose from its frozen origin to `target_tick` per its CONTINUITY model
-/// (D-7b, Category-A — the ONLY way transient/frozen motion crosses hosts: a closed form, NEVER a
-/// physics re-step, which is not cross-binary deterministic). Dispatch on the KIND's continuity
-/// (`KindDef::continuity`), never on a shard kind (HR3) — so Debris and Projectile share the one
-/// `BallisticReadvance` arm verbatim. Ships only the two continuities that exist as transfer classes
-/// today: `BallisticReadvance` (constant-acceleration closed form via
-/// [`StampedPose::advanced_ballistic`]) advances; every other continuity is STAMP-ONLY (the pose does
-/// not self-advance — `Frozen` players/ships are re-advanced by the saga's pose flush, and `Guided`
-/// (P10/P11) + `RealmAnchored` (P6) get their REAL per-continuity advance with their own arm WHEN
-/// they land — no invented motion now). Pure + branchless-per-arm.
+/// Re-advance a pose from its frozen origin to `target_tick` per its kind's CONTINUITY model (D-7b,
+/// Category-A). Dispatch on the KIND's continuity (`KindDef::continuity`), never on a shard kind (HR3).
+/// `BallisticReadvance` (constant-acceleration closed form via [`StampedPose::advanced_ballistic`])
+/// advances; every other continuity is STAMP-ONLY (the pose does not self-advance — `Frozen`
+/// players/ships are re-advanced by the saga's pose flush). Pure + branchless-per-arm.
+///
+/// ★ CORRECTED BY S1.8 (ruling PH39; the step 1 plan's §3.45 items 1 and 10). The shard no longer
+/// moves a loose thing by this column: the realm's one law steps each held loose thing (its pull, the
+/// floor contact, rest by law), whatever its kind, and the crossing's gap is stepped by the ordinary
+/// step (PH-Q6, which amends D-7b's "a closed form, NEVER a physics re-step" on the condition of a
+/// seamless crossing). The shard reads this column for the players' re-stamp only.
 #[must_use]
 pub fn advance_continuity(
     continuity: crate::entity_kind::ContinuityModel,
@@ -497,6 +508,84 @@ mod the_level_carried {
         }
         assert_eq!(carry(from, from).xyz(), DVec3::ZERO);
         assert!((carry(from, from).w - 1.0).abs() <= f64::EPSILON);
+    }
+
+    /// The form of [`carry`] before S1.8's rider (s), kept as the reference for every input that is not opposite.
+    fn carry_before(from: DVec3, to: DVec3) -> DQuat {
+        let c = from.cross(to);
+        DQuat::from_xyzw(c.x, c.y, c.z, 1.0 + from.dot(to)).normalize()
+    }
+
+    /// A quaternion's four words as bits.
+    fn bits(q: DQuat) -> [u64; 4] {
+        q.to_array().map(f64::to_bits)
+    }
+
+    /// `n` ups spread over the sphere (a Fibonacci lattice), each a unit vector.
+    fn spread_ups(n: usize) -> Vec<DVec3> {
+        let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+        (0..n)
+            .map(|i| {
+                let z = 1.0 - (2.0 * i as f64 + 1.0) / n as f64;
+                let r = (1.0 - z * z).sqrt();
+                let a = i as f64 * golden;
+                DVec3::new(r * a.cos(), r * a.sin(), z).normalize()
+            })
+            .collect()
+    }
+
+    /// ★ G-CARRY-OPPOSITE (S1.8's rider (s); the step 1 plan §3.45 gate 9; its tolerance written there before the run).
+    /// An up carried onto its opposite takes a half turn: a unit quaternion that turns `u` onto `−u` within 10⁻¹², for the
+    /// six axis ups and for 100 spread ups. Every other input gives the same bits as the form before: spread pairs (the
+    /// equal pairs too), ups 10⁻⁹ rad apart, and ups 10⁻⁹ rad short of opposite (their cross product is not nought).
+    ///
+    /// **Example.** Two ups of the home planet on opposite sides of its centre: the hold's level carried from one onto
+    /// the other turns half a turn about a level axis, and never gives a number that is not a number.
+    #[test]
+    fn g_carry_opposite_an_up_carried_onto_its_opposite_takes_a_half_turn() {
+        let axes = [
+            DVec3::X,
+            DVec3::Y,
+            DVec3::Z,
+            DVec3::NEG_X,
+            DVec3::NEG_Y,
+            DVec3::NEG_Z,
+        ];
+        let spread = spread_ups(100);
+        let ups: Vec<DVec3> = axes.iter().copied().chain(spread.iter().copied()).collect();
+        // The form before, as the red reading: the ups it gives no number for, and the ups it does not turn at all.
+        let no_number = ups
+            .iter()
+            .filter(|u| !carry_before(**u, -**u).is_finite())
+            .count();
+        let no_turn = ups
+            .iter()
+            .filter(|u| (carry_before(**u, -**u) * **u - **u).length() == 0.0)
+            .count();
+        println!(
+            "G-CARRY-OPPOSITE: the form before gives no number for {no_number} of {} ups and no turn for {no_turn}",
+            ups.len()
+        );
+        for u in &ups {
+            let q = carry(*u, -*u);
+            assert!(q.is_finite(), "{u}: {q}");
+            assert!((q.length() - 1.0).abs() <= 1.0e-12, "{u}: {q}");
+            let off = (q * *u + *u).length();
+            assert!(off <= 1.0e-12, "{u}: carried {off} off its opposite");
+        }
+        // Every other input: the same bits as the form before.
+        let mut same = 0;
+        for a in &spread {
+            let side = a.any_orthonormal_vector();
+            let near = (*a * 1.0e-9_f64.cos() + side * 1.0e-9_f64.sin()).normalize();
+            let short = (-*a * 1.0e-9_f64.cos() + side * 1.0e-9_f64.sin()).normalize();
+            assert!(a.cross(short) != DVec3::ZERO, "{a}: short of opposite");
+            for b in spread.iter().copied().chain([near, short]) {
+                assert_eq!(bits(carry(*a, b)), bits(carry_before(*a, b)), "{a} to {b}");
+                same += 1;
+            }
+        }
+        assert_eq!(same, 100 * 102);
     }
 }
 

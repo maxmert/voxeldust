@@ -1,0 +1,1046 @@
+//! ★ LOOSE THINGS UNDER THE LAW (S1.8; ruling PH39; the step 1 plan's §3.45): the gates through the shard's own schedule
+//! (the unit tests' `Rig`) at the game's tick, with the home planet's field, told turn, level and test ground planted (the
+//! rest gates' fixtures, §3.23). Each fixture and each tolerance was written before the run.
+
+use super::rest::{
+    Ball, GAME_DT, HOME_DAY_S, HOME_LEVEL_M, Shared, home_ambient, home_field, home_gm, home_turn,
+    radial, spread,
+};
+use super::*;
+use crate::stub::authored::AuthoredMotion;
+use crate::stub::drive::{Place, RealmField, RealmLevel};
+use crate::stub::loose::LooseLaw;
+use crate::stub::stand::{Ground, GroundSource, PointFloor};
+use crate::stub::told::{HeldRow, ToldPlacement};
+use bevy_ecs::system::{Res, ResMut};
+use std::sync::Arc;
+use vd_core::law::CONTACT_SLOP_M;
+use vd_core::pose::Tier;
+
+/// The `n`-th piece of debris the gates let go.
+fn debris(n: u32) -> EntityId {
+    EntityId::pack(EntityKind::Debris, 1, 7, n)
+}
+
+/// The universe tick of the rig's grant: the first books.
+const GRANT_TICK: u64 = 100;
+
+/// The shard's own schedule on the home planet's realm: its field, its told turn (a fresh row each tick), its level and
+/// the test ground of five patches at the level.
+struct LooseRig {
+    rig: Rig,
+    ball: Arc<Ball>,
+}
+
+impl LooseRig {
+    fn home(kind: NodeKind) -> LooseRig {
+        let mut rig = Rig::with_config_and_kind(
+            StubConfig {
+                tick_dt_s: GAME_DT,
+                ..config()
+            },
+            kind,
+        );
+        *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+            root_region(),
+            region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 2.0 * HOME_LEVEL_M),
+        ]);
+        let ball = Arc::new(Ball::default());
+        rig.world.insert_resource(RealmField(Some(home_field())));
+        rig.world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
+        rig.world
+            .insert_resource(GroundSource(Some(Box::new(Shared(Arc::clone(&ball))))));
+        let mut loose = LooseRig { rig, ball };
+        loose.tell(GRANT_TICK);
+        loose.rig.grant_realm();
+        loose
+    }
+
+    /// The parent's told row at `at`: the realm's own turn.
+    fn tell(&mut self, at: u64) {
+        self.rig.world.resource_mut::<ToldPlacement>().0 = Some(HeldRow {
+            placement: FramePlacement {
+                angular_velocity: home_turn(),
+                ..FramePlacement::identity()
+            },
+            parent_fence: Fence(1),
+            at: UniverseTick(at),
+        });
+    }
+
+    /// One tick of the shard at universe tick `now`; everything it sent.
+    fn tick(&mut self, now: u64) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+        self.tick_with(now, vec![])
+    }
+
+    /// A loose thing let go at rest at `at` (metres in the realm's own frame), stamped at `stamp`: held and settled.
+    fn let_go(&mut self, entity: EntityId, at: DVec3, stamp: u64) {
+        let pose = StampedPose::at_rest(config().frame, at, UniverseTick(stamp));
+        self.rig.world.resource_mut::<OwnedTransients>().0.insert(
+            entity,
+            Transient {
+                pose,
+                anchor_fence: Fence(1),
+                status: TransientStatus::Held { outbound: None },
+                prev_offset: pose.pos,
+            },
+        );
+    }
+
+    /// The loose thing's pose in the book of moving things, if it is there.
+    fn moving_pose(&self, entity: EntityId) -> Option<StampedPose> {
+        self.rig
+            .world
+            .resource::<OwnedTransients>()
+            .0
+            .get(&entity)
+            .map(|t| t.pose)
+    }
+
+    /// The loose thing's pose in the book's second part (the things at rest), if it rests.
+    fn still_pose(&self, entity: EntityId) -> Option<StampedPose> {
+        self.rig
+            .world
+            .resource::<OwnedTransients>()
+            .still()
+            .get(&entity)
+            .map(|t| t.pose)
+    }
+
+    /// How many loose things move, and how many rest.
+    fn counts(&self) -> (usize, usize) {
+        let owned = self.rig.world.resource::<OwnedTransients>();
+        (owned.0.len(), owned.still().len())
+    }
+
+    /// The law's small book.
+    fn law(&self) -> &LooseLaw {
+        self.rig.world.resource::<LooseLaw>()
+    }
+
+    fn stats(&self) -> &StubStats {
+        self.rig.world.resource::<StubStats>()
+    }
+
+    /// The batch envelope that carries `pose` to this rig's realm, as a source shard's batch carries it (the envelope
+    /// of `transient_batch_and_drop_flow_through_the_inbound_dispatch`).
+    fn deliver_batch(&mut self, now: u64, batch: TransferId, entity: EntityId, pose: StampedPose) {
+        let env = TransferEnvelope {
+            transfer_id: batch,
+            universe_epoch: vd_core::EpochId(1),
+            schema_version: TRANSFER_SCHEMA_VERSION,
+            fence: Fence(1),
+            step_id: TRANSIENT_BATCH_STEP,
+            class: DurabilityClass::Transient,
+            payload: TransitionPayload::TransientBatch {
+                from_realm: RealmId::System(8),
+                to_realm: config().realm,
+                src_realm_fence: Fence(1),
+                dst_realm_fence: Fence(1),
+                source_tick: vd_core::TickId(now - 1),
+                items: vec![TransientItem {
+                    entity,
+                    pose,
+                    state: vec![],
+                }],
+            },
+        };
+        let _ = self.tick_with(
+            now,
+            vec![wire_msg(
+                NodeId(50),
+                MsgClass::Saga,
+                &InterShardFlow::Transfer(env),
+            )],
+        );
+    }
+
+    /// The orchestrator's drop at `now`: the batch's arrivals are promoted to held.
+    fn promote(&mut self, now: u64, batch: TransferId) {
+        let drop = TransientHandoff {
+            transfer: batch,
+            step_id: TRANSIENT_DROP_STEP,
+            fence: Fence(1),
+        };
+        let _ = self.tick_with(
+            now,
+            vec![wire_msg(
+                ORCH,
+                MsgClass::Saga,
+                &InterShardFlow::TransientDrop(drop),
+            )],
+        );
+    }
+
+    /// One tick of the shard at `now` with `inbound`; everything it sent.
+    fn tick_with(&mut self, now: u64, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+        {
+            let mut clock = self.rig.world.resource_mut::<ClockSample>();
+            clock.universe_tick = UniverseTick(now);
+            clock.local_tick = TickId(now);
+        }
+        self.tell(now);
+        self.rig.tick(inbound)
+    }
+}
+
+/// The motion of a pose, on the record's grids (a point body: no spin).
+fn motion_of(pose: &StampedPose) -> AuthoredMotion {
+    AuthoredMotion::new(pose.pos, pose.vel, pose.orient, DVec3::ZERO, Tier::Fine)
+}
+
+/// The known fall time from `h` metres over a floor of radius `r_f` at the latitude whose sine is `s`, from the pinned
+/// words alone (§3.23's reading: the field's gradient over the fall, the turn's two terms and the level part).
+fn known_fall_s(r_f: f64, h: f64, s: f64) -> f64 {
+    let (gm, om, r0) = (home_gm(), std::f64::consts::TAU / HOME_DAY_S, HOME_LEVEL_M);
+    let g0 = gm / (r_f * r_f) - om * om * r_f * (1.0 - s * s)
+        + om * om * r0.powi(5) * 0.5 * (3.0 * s * s - 1.0) / r_f.powi(4);
+    let gamma = 2.0 * gm / r_f.powi(3);
+    (1.0 / (1.0 - gamma * h / g0)).acosh() / gamma.sqrt()
+}
+
+/// ★ THE LANDING TIME AS §3.1 READS IT: from the last state over the floor, one free step of the law with no contact, and
+/// the crossing of `r_f` on the Hermite cubic, counted from the start of the thing's first step (the step that ends at
+/// `first`).
+fn landing_time_s(last_over: (u64, AuthoredMotion), r_f: f64, first: u64) -> f64 {
+    let (last, m0) = last_over;
+    let instants = (
+        vd_core::kinematics::secs_since_epoch(last, 1.0 / GAME_DT),
+        vd_core::kinematics::secs_since_epoch(last + 1, 1.0 / GAME_DT),
+    );
+    let m1 = crate::stub::drive::advance_driven_between(
+        &m0,
+        [0; 3],
+        [0; 3],
+        None,
+        &home_ambient(),
+        &Place::OPEN,
+        instants,
+        GAME_DT,
+    );
+    let ((ra, ua), (rb, ub)) = (radial(&m0), radial(&m1));
+    assert!((ra > r_f) & (rb < r_f), "the free step crosses the floor");
+    let hermite = |f: f64| {
+        let (f2, f3) = (f * f, f * f * f);
+        (2.0 * f3 - 3.0 * f2 + 1.0) * ra
+            + (f3 - 2.0 * f2 + f) * GAME_DT * ua
+            + (-2.0 * f3 + 3.0 * f2) * rb
+            + (f3 - f2) * GAME_DT * ub
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..200 {
+        let f = 0.5 * (lo + hi);
+        if hermite(f) > r_f {
+            lo = f;
+        } else {
+            hi = f;
+        }
+    }
+    (last - (first - 1)) as f64 * GAME_DT + 0.5 * (lo + hi) * GAME_DT
+}
+
+/// ★ ONE FALL, through the shard's own schedule: a debris let go at rest `h_m` metres over the ground along `up`, stepped
+/// until it touches its floor (or `limit` ticks). Returns the records of every tick (the tick, its record), the last state
+/// over the floor and the landing tick.
+struct Fall {
+    records: Vec<(u64, vd_core::law::MotionRecord)>,
+    last_over: Option<(u64, AuthoredMotion)>,
+    landed: Option<u64>,
+}
+
+fn fall(rig: &mut LooseRig, entity: EntityId, up: DVec3, h_m: f64, limit: u64) -> Fall {
+    let r_f = HOME_LEVEL_M;
+    rig.let_go(entity, up * (r_f + h_m), GRANT_TICK);
+    let mut out = Fall {
+        records: Vec::new(),
+        last_over: None,
+        landed: None,
+    };
+    for now in GRANT_TICK + 1..=GRANT_TICK + limit {
+        let _ = rig.tick(now);
+        let pose = rig.moving_pose(entity).expect("it moves while it falls");
+        let m = motion_of(&pose);
+        out.records.push((now, m.motion_record(now)));
+        if m.metres().length() <= r_f + CONTACT_SLOP_M {
+            out.landed = Some(now);
+            break;
+        }
+        out.last_over = Some((now, m));
+    }
+    out
+}
+
+/// ★ G-LOOSE-FALL (S1.8; the plan §3.45 gate 1, written before the run; the red run first) and its G-IDENTICAL (gate 6).
+/// A debris at rest in the realm's own frame, 100 m over the level's sphere (the test ground there), at the equator and at
+/// 45°; nothing pushes it. It falls by the law: the landing time read as §3.1 reads it lies within **1 µs** of the known
+/// answer from the pinned words (4.496516 s and 4.495461 s; CORRECTED by §3.46: the plan's 4.496715 s and 4.495660 s
+/// were the S1.1 spike's `G × mass`, before PH15). A star system's shard and a planet's shard give the same records, bit
+/// for bit. Red: on today's code the debris does not fall (FAILED as expected, §3.46).
+#[test]
+fn g_loose_fall_a_debris_falls_by_the_known_answer_on_both_shard_kinds() {
+    for lat_deg in [0.0_f64, 45.0] {
+        let lat = lat_deg.to_radians();
+        let up = DVec3::new(lat.cos(), 0.0, lat.sin());
+        let mut runs = Vec::new();
+        for kind in [system_kind(), planet_kind()] {
+            let mut rig = LooseRig::home(kind);
+            let entity = debris(1);
+            let r_f = HOME_LEVEL_M;
+            let start = motion_of(&StampedPose::at_rest(
+                config().frame,
+                up * (r_f + 100.0),
+                UniverseTick(GRANT_TICK),
+            ));
+            let h = start.metres().length() - r_f;
+            let known = known_fall_s(r_f, h, lat.sin());
+            let run = fall(&mut rig, entity, up, 100.0, 2_000);
+            let height = run
+                .records
+                .last()
+                .map(|(_, r)| r.place().delta_m(LatticePos::ORIGIN, Tier::Fine).length() - r_f);
+            println!(
+                "G-LOOSE-FALL at {lat_deg}°: h {h:.6} m, the known answer {known:.9} s, after {} ticks {height:?} m over \
+                 the floor",
+                run.records.len()
+            );
+            let landed = run.landed.expect("the debris landed");
+            let last_over = run.last_over.expect("a state over the floor");
+            assert_eq!(landed, last_over.0 + 1);
+            let fell = landing_time_s(last_over, r_f, GRANT_TICK + 1);
+            let error_us = (fell - known) * 1.0e6;
+            println!(
+                "G-LOOSE-FALL at {lat_deg}°: the law {fell:.9} s, the known answer {known:.9} s, {error_us:+.4} µs"
+            );
+            assert!(error_us.abs() <= 1.0, "{error_us} µs at {lat_deg}°");
+            runs.push(run.records);
+        }
+        assert_eq!(
+            runs[0], runs[1],
+            "the same records on both shard kinds at {lat_deg}°"
+        );
+    }
+}
+
+/// One tick of a run as the gates read it: the tick, whether the thing rests (the book's second part) and its record.
+type Seen = (u64, bool, vd_core::law::MotionRecord);
+
+/// ★ THE REST CLOCK READ TICK BY TICK (G-REST's own reading, §3.23): from the end of tick `from`, the thing's passing
+/// steps in a row at each tick's end, until it rests (or `limit` ticks). The run of passing steps that rests it is found
+/// off its count (a run that began at `from` is counted whole); each later count must be one more than the last, and it
+/// must rest at the end of the N-th passing step in a row (N = 50 at 0.02 s). Returns the rest tick.
+fn rest_by_clock(
+    rig: &mut LooseRig,
+    entity: EntityId,
+    from: u64,
+    limit: u64,
+    seen: &mut Vec<Seen>,
+) -> u64 {
+    let need = u64::from(vd_core::law::rest_steps(GAME_DT));
+    let mut first = rig
+        .law()
+        .slow_steps(&entity)
+        .map(|count| from + 1 - u64::from(count));
+    for now in from + 1..=from + limit {
+        let _ = rig.tick(now);
+        if let Some(pose) = rig.still_pose(entity) {
+            seen.push((now, true, motion_of(&pose).motion_record(now)));
+            let first = first.expect("it passed before it rested");
+            assert_eq!(
+                now - first + 1,
+                need,
+                "it rests at the end of its N-th passing step"
+            );
+            assert_eq!(rig.moving_pose(entity), None, "one thing, one place");
+            return now;
+        }
+        let pose = rig.moving_pose(entity).expect("it moves until it rests");
+        seen.push((now, false, motion_of(&pose).motion_record(now)));
+        let count = rig.law().slow_steps(&entity).map_or(0, u64::from);
+        first = match (first, count) {
+            (_, 0) => None,
+            (None, count) => {
+                assert_eq!(count, 1, "tick {now}: a run of passing steps starts at one");
+                Some(now)
+            }
+            (Some(first), count) => {
+                assert_eq!(
+                    count,
+                    now - first + 1,
+                    "tick {now}: the count rises by one a tick"
+                );
+                Some(first)
+            }
+        };
+    }
+    panic!("{entity} never rested")
+}
+
+/// The radius of a pose's place, m.
+fn radius_of(pose: &StampedPose) -> f64 {
+    pose.pos.delta_m(LatticePos::ORIGIN, Tier::Fine).length()
+}
+
+/// The `Empty` demands among everything a tick sent.
+fn empties(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> usize {
+    demands(sent)
+        .iter()
+        .filter(|d| d.verb == DemandVerb::Empty)
+        .count()
+}
+
+/// ★ ONE RUN OF G-LOOSE-REST (items 1, 2 and 5) on one shard kind: every tick's record, for G-IDENTICAL.
+fn rest_run(kind: NodeKind) -> Vec<Seen> {
+    let mut rig = LooseRig::home(kind);
+    let entity = debris(1);
+    let (up, r_f) = (DVec3::X, HOME_LEVEL_M);
+    // ITEM 1: the fall from 200 m by the known answer, then the rest at the end of its 50th passing step.
+    let start = motion_of(&StampedPose::at_rest(
+        config().frame,
+        up * (r_f + 200.0),
+        UniverseTick(GRANT_TICK),
+    ));
+    let h = start.metres().length() - r_f;
+    let known = known_fall_s(r_f, h, 0.0);
+    let run = fall(&mut rig, entity, up, 200.0, 2_000);
+    let landed = run.landed.expect("the debris landed");
+    let last_over = run.last_over.expect("a state over the floor");
+    assert_eq!(landed, last_over.0 + 1);
+    let fell = landing_time_s(last_over, r_f, GRANT_TICK + 1);
+    let error_us = (fell - known) * 1.0e6;
+    println!(
+        "G-LOOSE-REST item 1: from {h:.6} m the law {fell:.9} s, the known answer {known:.9} s, {error_us:+.4} µs"
+    );
+    assert!(error_us.abs() <= 1.0, "{error_us} µs");
+    let mut seen: Vec<Seen> = run
+        .records
+        .iter()
+        .map(|&(now, record)| (now, false, record))
+        .collect();
+    let rested = rest_by_clock(&mut rig, entity, landed, 500, &mut seen);
+    let at_rest = rig.still_pose(entity).expect("it rests");
+    println!(
+        "G-LOOSE-REST item 1: landed at tick {landed}, rested at tick {rested}, {:+.6} mm off its floor",
+        (radius_of(&at_rest) - r_f) * 1.0e3
+    );
+    assert_eq!(
+        at_rest.vel,
+        DVec3::ZERO,
+        "its velocity on the record is nought"
+    );
+    assert_eq!(at_rest.universe_tick, UniverseTick(rested));
+    assert!(
+        (radius_of(&at_rest) - r_f).abs() <= CONTACT_SLOP_M,
+        "on its floor"
+    );
+    // ITEM 2: 10 000 ticks more at rest.
+    for now in rested + 1..=rested + 10_000 {
+        let sent = rig.tick(now);
+        assert_eq!(
+            rig.still_pose(entity),
+            Some(at_rest),
+            "tick {now}: its record, bit for bit"
+        );
+        assert_eq!(
+            rig.moving_pose(entity),
+            None,
+            "tick {now}: in the still part only"
+        );
+        assert_eq!(
+            rig.law().stepped_last(),
+            0,
+            "tick {now}: the pass steps nothing"
+        );
+        assert_eq!(
+            rig.stats().placement_book_miss,
+            0,
+            "tick {now}: no book miss"
+        );
+        assert_eq!(
+            empties(&sent),
+            0,
+            "tick {now}: no Empty demand (it keeps its realm alive)"
+        );
+        seen.push((now, true, motion_of(&at_rest).motion_record(now)));
+    }
+    // ITEM 5: its patch drops 2 m at tick k: at the end of tick k it moves and the pass stepped it; it rests again.
+    let k = rested + 10_001;
+    assert_eq!(Ball::patch(up), 1);
+    rig.ball.drop_patch(1, 2.0);
+    let _ = rig.tick(k);
+    assert_eq!(
+        rig.still_pose(entity),
+        None,
+        "the wake took it out of the still part"
+    );
+    let woken = rig
+        .moving_pose(entity)
+        .expect("at the end of tick k it moves");
+    assert_eq!(rig.law().stepped_last(), 1, "the pass stepped it at tick k");
+    assert_eq!(woken.universe_tick, UniverseTick(k));
+    seen.push((k, false, motion_of(&woken).motion_record(k)));
+    let again = rest_by_clock(&mut rig, entity, k, 500, &mut seen);
+    let at_rest = rig.still_pose(entity).expect("it rests again");
+    let off_mm = (radius_of(&at_rest) - (r_f - 2.0)) * 1.0e3;
+    println!(
+        "G-LOOSE-REST item 5: woken at tick {k}, rested again at tick {again}, {off_mm:+.6} mm off its new floor"
+    );
+    assert_eq!(at_rest.vel, DVec3::ZERO);
+    assert!(off_mm.abs() <= CONTACT_SLOP_M * 1.0e3, "on its new floor");
+    // THE CONTROL (after the records): with the still part emptied by hand the realm reports itself empty within its
+    // interest cadence, so item 2's check can see an `Empty`.
+    rig.rig.world.resource_mut::<OwnedTransients>().1.clear();
+    let reported = (again + 1..=again + 200).find(|&now| empties(&rig.tick(now)) > 0);
+    println!("G-LOOSE-REST control: the emptied realm reports Empty at tick {reported:?}");
+    assert_ne!(
+        reported, None,
+        "the control: an empty realm reports itself empty"
+    );
+    seen
+}
+
+/// ★ G-LOOSE-REST (S1.8; the plan §3.45 gate 2, G-REST items 1, 2 and 5; written before the run) and its G-IDENTICAL
+/// (gate 6). A debris let go at rest 200 m over the equator's floor (patch 1), nothing pushing it.
+/// 1. It lands by the known answer (**1 µs**) and rests at the end of its 50th passing step (exact); at rest its velocity
+///    on the record is nought and it lies on its floor within the contact's slop (1 mm).
+/// 2. 10 000 ticks more: its record is the same bit for bit, the pass steps 0 things, it is in the still part only, no
+///    `placement_book_miss`, and no `Empty` demand (it keeps its realm alive). All exact. The control: the still part
+///    emptied by hand, the realm reports `Empty`.
+/// 3. Does not apply (nothing pushes a loose thing; recorded).
+/// 5. Its patch drops 2 m at tick k: at the end of tick k it is in the moving map and the pass stepped it (exact); it
+///    rests again after 50 passing steps (exact), within 1 mm of the new floor.
+///
+/// A star system's shard and a planet's shard give the same records, bit for bit (HR4).
+#[test]
+fn g_loose_rest_a_debris_lands_rests_is_not_stepped_at_rest_and_wakes_when_its_ground_drops() {
+    let runs: Vec<Vec<Seen>> = [system_kind(), planet_kind()]
+        .into_iter()
+        .map(rest_run)
+        .collect();
+    assert_eq!(runs[0], runs[1], "the same records on both shard kinds");
+}
+
+/// ★ G-LOOSE-REST ITEM 4 (S1.8; the plan §3.45 gate 2; written before the run): the one rest test (`rests_at_end`, the
+/// hull's and the loose thing's) on a loose thing on its floor, held: 976 562 nm/s along the ground passes and
+/// 976 563 nm/s does not (exact); a frozen body never passes.
+#[test]
+fn g_loose_rest_item_4_the_shared_rest_test_reads_the_record_speed_exactly() {
+    let ball = Arc::new(Ball::default());
+    let ground = Shared(Arc::clone(&ball));
+    let place = Place {
+        floor: Some(Box::new(PointFloor { ground: &ground })),
+        reach_m: 0.0,
+    };
+    let on_floor = |nm_s: f64| {
+        AuthoredMotion::new(
+            LatticePos::from_metres(DVec3::X * HOME_LEVEL_M, Tier::Fine),
+            DVec3::Y * nm_s * 1.0e-9,
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            Tier::Fine,
+        )
+    };
+    let t1 = vd_core::kinematics::secs_since_epoch(GRANT_TICK, 1.0 / GAME_DT);
+    let rests = |state: &AuthoredMotion, frozen: bool| {
+        crate::stub::drive::rests_at_end(state, None, frozen, &home_ambient(), &place, t1)
+    };
+    assert_eq!(
+        on_floor(976_562.0).motion_record(0).velocity,
+        [0, 976_562, 0]
+    );
+    assert_eq!(
+        on_floor(976_563.0).motion_record(0).velocity,
+        [0, 976_563, 0]
+    );
+    assert!(rests(&on_floor(976_562.0), false), "976 562 nm/s passes");
+    assert!(!rests(&on_floor(976_563.0), false), "976 563 nm/s does not");
+    assert!(!rests(&on_floor(0.0), true), "a frozen body never passes");
+    assert!(
+        rests(&on_floor(0.0), false),
+        "the control: still and free, it passes"
+    );
+}
+
+/// ★ G-LOOSE-SCALE, THE STRUCTURAL PART (S1.8; the plan §3.45 gate 3; written before the run). 600 and 2 400 debris let go
+/// on the floor at spread places: at each tick the pass steps each moving thing once (its stepped count equals the count
+/// of moving things); once they rest it steps 0 (exact).
+#[test]
+fn g_loose_scale_the_pass_steps_each_moving_thing_once_and_nothing_at_rest() {
+    for n in [600_usize, 2_400] {
+        let mut rig = LooseRig::home(system_kind());
+        for (i, up) in spread(n).into_iter().enumerate() {
+            rig.let_go(debris(i as u32), up * HOME_LEVEL_M, GRANT_TICK);
+        }
+        let mut now = GRANT_TICK;
+        while rig.counts().0 > 0 {
+            let moving = rig.counts().0;
+            now += 1;
+            let _ = rig.tick(now);
+            assert_eq!(
+                rig.law().stepped_last(),
+                moving as u64,
+                "{n} things, tick {now}"
+            );
+            assert!(now < GRANT_TICK + 200, "{n} things: every one rests");
+        }
+        println!("G-LOOSE-SCALE: {n} things rested at tick {now}");
+        assert_eq!(rig.counts(), (0, n));
+        for _ in 0..10 {
+            now += 1;
+            let _ = rig.tick(now);
+            assert_eq!(
+                rig.law().stepped_last(),
+                0,
+                "{n} things at rest, tick {now}"
+            );
+        }
+    }
+}
+
+/// ★ TODAY'S CLOSED FORM (the deleted `readvance_transients`, as the last commit holds it): the timing's control.
+fn closed_form_pass(
+    config: Res<StubConfig>,
+    clock: Res<ClockSample>,
+    mut owned: ResMut<OwnedTransients>,
+) {
+    let now = clock.universe_tick;
+    for (entity, t) in owned.0.iter_mut() {
+        if t.status.is_held() {
+            let dt_s = now.0.saturating_sub(t.pose.universe_tick.0) as f64
+                * config.tick_dt_s
+                * config.time_multiplier;
+            t.pose = vd_core::kinematics::advance_continuity(
+                vd_core::entity_kind::continuity_of(*entity),
+                t.pose,
+                DVec3::ZERO,
+                dt_s,
+                now,
+            );
+        }
+    }
+}
+
+/// The median of a run's times, µs.
+fn median_of(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+/// One timed run: 1 000 ticks from `from`, each tick's time over `run` alone (the outbox emptied outside the time).
+// A hand-run measurement of WALL time, which is the thing it measures; the sim's own clock is what this lint protects,
+// and no sim logic reads the wall here.
+#[allow(clippy::disallowed_methods)]
+fn timed(rig: &mut LooseRig, from: u64, mut run: impl FnMut(&mut Rig)) -> f64 {
+    let mut times = Vec::with_capacity(1_000);
+    for now in from..from + 1_000 {
+        {
+            let mut clock = rig.rig.world.resource_mut::<ClockSample>();
+            clock.universe_tick = UniverseTick(now);
+            clock.local_tick = TickId(now);
+        }
+        rig.tell(now);
+        let start = std::time::Instant::now();
+        run(&mut rig.rig);
+        times.push(start.elapsed().as_secs_f64() * 1.0e6);
+        rig.rig.world.resource_mut::<OutboundBox>().0.clear();
+    }
+    median_of(times)
+}
+
+/// `n` debris let go at spread places `over_m` metres over the floor.
+fn spread_rig(n: usize, over_m: f64) -> LooseRig {
+    let mut rig = LooseRig::home(system_kind());
+    for (i, up) in spread(n).into_iter().enumerate() {
+        rig.let_go(debris(i as u32), up * (HOME_LEVEL_M + over_m), GRANT_TICK);
+    }
+    rig
+}
+
+/// ★ G-LOOSE-SCALE, THE TIMING PART (S1.8; the plan §3.45 gate 3: a reading for the owner, PH35; a release build on this
+/// Mac). First five runs of 1 000 ticks of the shard's whole tick with no loose thing (the noise, stated first); then
+/// 600 and 2 400 things at rest (the whole tick); then 600 and 2 400 falling things, 10 km up: the law's pass alone
+/// against today's closed form on the same poses, per thing per tick.
+///
+/// CORRECTED after its first run (the step 1 plan §3.47): a thing at rest costs the LAW nothing, and the whole tick
+/// still pays the interest fold, where each thing at rest is an observer at its place (an older walk). The first run read
+/// 2 111 µs for 2 400 things at rest, an n² walk of the fold's memory; after that cure (ADDED) 252 µs. This rig holds no
+/// child realm, and the fold visits each candidate child for each observer, so a realm with children pays more (NOT
+/// MEASURED).
+/// `cargo test --release -p vd-sim --lib g_loose_scale_timing -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn g_loose_scale_timing_the_whole_tick_with_things_at_rest_and_the_law_with_falling_things() {
+    let whole = |rig: &mut Rig| rig.schedule.run(&mut rig.world);
+    let mut medians = Vec::new();
+    for _ in 0..5 {
+        let mut rig = LooseRig::home(system_kind());
+        medians.push(timed(&mut rig, GRANT_TICK + 1, whole));
+    }
+    let lo = medians.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = medians.iter().copied().fold(0.0_f64, f64::max);
+    let (noise, base) = (hi - lo, median_of(medians.clone()));
+    println!(
+        "G-LOOSE-SCALE timing: no loose thing, the five medians {medians:.3?} µs; the noise {noise:.3} µs"
+    );
+    for n in [600_usize, 2_400] {
+        let mut rig = spread_rig(n, 0.0);
+        let mut now = GRANT_TICK;
+        while rig.counts().0 > 0 {
+            now += 1;
+            let _ = rig.tick(now);
+        }
+        let at_rest = timed(&mut rig, now + 1, whole);
+        println!(
+            "G-LOOSE-SCALE timing: {n} things at rest, the whole tick {at_rest:.3} µs ({:+.3} µs over none; within the \
+             noise: {})",
+            at_rest - base,
+            (at_rest - base).abs() <= noise
+        );
+    }
+    for n in [600_usize, 2_400] {
+        let mut readings = Vec::new();
+        for pass in [true, false] {
+            let mut rig = spread_rig(n, 10_000.0);
+            let _ = rig.tick(GRANT_TICK + 1);
+            let mut schedule = Schedule::default();
+            if pass {
+                schedule.add_systems(crate::stub::loose::step_loose_things);
+            } else {
+                schedule.add_systems(closed_form_pass);
+            }
+            readings.push(timed(&mut rig, GRANT_TICK + 2, |rig: &mut Rig| {
+                schedule.run(&mut rig.world)
+            }));
+            assert_eq!(rig.counts(), (n, 0), "{n} things still fall");
+        }
+        println!(
+            "G-LOOSE-SCALE timing: {n} falling things, the law's pass {:.3} µs ({:.4} µs a thing), today's closed form \
+             {:.3} µs ({:.4} µs a thing)",
+            readings[0],
+            readings[0] / n as f64,
+            readings[1],
+            readings[1] / n as f64
+        );
+    }
+}
+
+/// ★ ONE RUN OF G-LOOSE-SEAM-GAP on one shard kind: run A (40 ticks in one realm) and run B (the record of tick 20 carried
+/// by the batch, adopted at tick 21, promoted at tick 24, the gap stepped by the law); both records at tick 40.
+fn seam_run(kind: NodeKind) -> (vd_core::law::MotionRecord, vd_core::law::MotionRecord) {
+    let entity = debris(1);
+    let up = DVec3::new(1.0, 1.0, 1.0).normalize();
+    let (shipped, adopt, drop, end) = (
+        GRANT_TICK + 20,
+        GRANT_TICK + 21,
+        GRANT_TICK + 24,
+        GRANT_TICK + 40,
+    );
+    // Run A.
+    let mut a = LooseRig::home(kind);
+    a.let_go(entity, up * (HOME_LEVEL_M + 200.0), GRANT_TICK);
+    for now in GRANT_TICK + 1..=end {
+        let _ = a.tick(now);
+    }
+    let pose_a = a.moving_pose(entity).expect("it falls");
+    assert_eq!(pose_a.universe_tick, UniverseTick(end));
+    // Run B: the source.
+    let mut source = LooseRig::home(kind);
+    source.let_go(entity, up * (HOME_LEVEL_M + 200.0), GRANT_TICK);
+    for now in GRANT_TICK + 1..=shipped {
+        let _ = source.tick(now);
+    }
+    let carried = source.moving_pose(entity).expect("it falls");
+    assert_eq!(carried.universe_tick, UniverseTick(shipped));
+    // Run B: the destination adopts at tick 21 (an arrival: not stepped), promotes at tick 24 (the gap: 4 steps).
+    let mut dest = LooseRig::home(kind);
+    for now in GRANT_TICK + 1..adopt {
+        let _ = dest.tick(now);
+    }
+    let batch = TransferId(0xB7);
+    dest.deliver_batch(adopt, batch, entity, carried);
+    assert_eq!(
+        dest.moving_pose(entity),
+        Some(carried),
+        "an arrival is not stepped"
+    );
+    assert_eq!(dest.law().stepped_last(), 0);
+    for now in adopt + 1..drop {
+        let _ = dest.tick(now);
+        assert_eq!(
+            dest.moving_pose(entity),
+            Some(carried),
+            "tick {now}: an arrival waits"
+        );
+    }
+    dest.promote(drop, batch);
+    assert_eq!(
+        dest.law().stepped_last(),
+        drop - shipped,
+        "the promote steps the whole gap"
+    );
+    assert_eq!(dest.stats().arrival_gap_ticks_max, drop - shipped);
+    assert_eq!(dest.stats().arrival_gap_refused, 0);
+    assert_eq!(dest.stats().arrival_ahead, 0);
+    for now in drop + 1..=end {
+        let _ = dest.tick(now);
+    }
+    let pose_b = dest.moving_pose(entity).expect("it falls");
+    (
+        motion_of(&pose_a).motion_record(end),
+        motion_of(&pose_b).motion_record(end),
+    )
+}
+
+/// ★ G-LOOSE-SEAM-GAP (S1.8; the plan §3.45 gate 4, PH-Q6 and PH16's G-SEAM; written before the run) and its G-IDENTICAL
+/// (gate 6). A debris falls under the home planet's field. Run A steps it 40 ticks in one realm. Run B ships its record
+/// of tick 20 as the batch carries it, adopts it at tick 21 (`Arriving`: not stepped), promotes it on the orchestrator's
+/// drop at tick 24 and lets the law step the gap. At tick 40 the two records are equal, bit for bit (exact), on both
+/// shard kinds, and equal across the kinds.
+#[test]
+fn g_loose_seam_gap_an_arrival_steps_its_whole_gap_by_the_law_with_no_seam() {
+    let runs: Vec<_> = [system_kind(), planet_kind()]
+        .into_iter()
+        .map(seam_run)
+        .collect();
+    for (a, b) in &runs {
+        assert_eq!(a, b, "the crossing adds no seam");
+    }
+    assert_eq!(runs[0], runs[1], "the same records on both shard kinds");
+}
+
+/// ★ G-LOOSE-SEAM-GAP, THE TWO EDGES (S1.8; the plan §3.45 gate 4; written before the run). A record older than the
+/// ledger's window (52 ticks at 0.02 s) is refused: the promote takes one step and counts `arrival_gap_refused` 1. A
+/// record stamped after the realm's tick takes no step and counts `arrival_ahead` 1 (exact).
+#[test]
+fn g_loose_seam_gap_a_gap_past_the_window_takes_one_step_and_a_record_ahead_none() {
+    let bound = u64::from(crate::stub::placement_window_ticks(&StubConfig {
+        tick_dt_s: GAME_DT,
+        ..config()
+    }));
+    assert_eq!(bound, 52);
+    let entity = debris(1);
+    let carried = StampedPose::at_rest(
+        config().frame,
+        DVec3::X * (HOME_LEVEL_M + 200.0),
+        UniverseTick(GRANT_TICK),
+    );
+    // Past the window: the promote at the record's tick + 53.
+    let mut rig = LooseRig::home(system_kind());
+    let batch = TransferId(0xB7);
+    rig.deliver_batch(GRANT_TICK + 1, batch, entity, carried);
+    let drop = GRANT_TICK + bound + 1;
+    rig.promote(drop, batch);
+    assert_eq!(rig.stats().arrival_gap_refused, 1);
+    assert_eq!(rig.law().stepped_last(), 1, "a refused gap takes one step");
+    let stepped = rig.moving_pose(entity).expect("it moves");
+    assert_eq!(stepped.universe_tick, UniverseTick(drop));
+    assert_ne!(stepped.vel, DVec3::ZERO, "the one step moved it");
+    // Ahead: the record stamped one tick after the promote.
+    let mut rig = LooseRig::home(system_kind());
+    let drop = GRANT_TICK + 4;
+    let ahead = StampedPose {
+        universe_tick: UniverseTick(drop + 1),
+        ..carried
+    };
+    rig.deliver_batch(GRANT_TICK + 1, batch, entity, ahead);
+    rig.promote(drop, batch);
+    assert_eq!(rig.stats().arrival_ahead, 1);
+    assert_eq!(rig.law().stepped_last(), 0, "a record ahead takes no step");
+    assert_eq!(rig.moving_pose(entity), Some(ahead));
+    assert_eq!(rig.stats().arrival_gap_refused, 0);
+}
+
+/// ★ THE RECORD'S GRIDS ON A COASTING BODY (ADDED at S1.8's run, after p3's FAILED reading; the step 1 plan §3.47).
+/// The law's one step (`advance_driven_between`: a hull's step since S1.4, a loose thing's since S1.8) takes the record of
+/// (4, 5, 6) m at (20, 0, −8) m/s in open space through 31 steps of 0.05 s. A hull's facts and a loose thing's (none)
+/// give the same record, bit for bit: the cell (35 840, 5 120, −6 554) and the offset (0, 0, 397) µm. That is the line
+/// written onto the record's grids at each step: 35 m and 5 m exactly (whole cells), and −6.399993625 m, 6.375 µm over
+/// the true line's −6.4 m. So the drift is the grid's (ruling PH-Q4), older than S1.8.
+#[test]
+fn a_coasting_hull_and_a_loose_thing_drift_alike_on_the_records_grids() {
+    use crate::stub::drive::{Ambient, BodyFacts, advance_driven_between};
+    let open = Ambient {
+        field: None,
+        turn: None,
+        level_m: None,
+        density_kgpm3: 0.0,
+        now_s: 0.0,
+    };
+    let place = Place {
+        floor: None,
+        reach_m: 0.0,
+    };
+    let hull = BodyFacts {
+        mass_kg: 1.2e5,
+        cross_section_m2: 300.0,
+        drag_coefficient: 0.8,
+    };
+    let start = AuthoredMotion::new(
+        vd_core::pose::LatticePos::at(vd_core::glam::I64Vec3::ZERO, DVec3::new(4.0, 5.0, 6.0)),
+        DVec3::new(20.0, 0.0, -8.0),
+        vd_core::glam::DQuat::IDENTITY,
+        DVec3::ZERO,
+        Tier::Fine,
+    );
+    let coast = |facts: Option<&BodyFacts>| {
+        (0..31_u32).fold(start, |m, i| {
+            let t0 = f64::from(i) * 0.05;
+            advance_driven_between(
+                &m,
+                [0; 3],
+                [0; 3],
+                facts,
+                &open,
+                &place,
+                (t0, t0 + 0.05),
+                0.05,
+            )
+        })
+    };
+    let (as_hull, as_debris) = (coast(Some(&hull)), coast(None));
+    assert_eq!(as_hull.motion_record(31), as_debris.motion_record(31));
+    let record = as_hull.motion_record(31);
+    assert_eq!(record.cell, [35_840, 5_120, -6_554]);
+    assert_eq!(record.offset, [0, 0, 397]);
+    let off_line = as_hull.metres() - DVec3::new(35.0, 5.0, -6.4);
+    println!(
+        "the record's grids: a coasting hull and a loose thing {:.3} µm off the true line after 31 steps",
+        off_line.length() * 1.0e6
+    );
+}
+
+/// ★ ADDED (S1.8; HR5's arms): a loose thing in another frame this shard hosts moves in open space — no pull, no turn
+/// and no floor (the walker's rule): a debris at (3, 0, 0) m with (10, 0, 0) m/s lies one tick later at the closed
+/// form's (3.2, 0, 0) m on the record's grid, with its speed, exactly. CORRECTED at the first run (the step 1 plan's
+/// §3.47): the test first asked for 3.2 m itself and FAILED with 3.19999975 m. A record's place is a cell of 2⁻¹⁰ m and
+/// whole micrometres in it, so 3.2 m reads 3 276 cells and 781 µm (the 0.25 µm left over is rounded off).
+#[test]
+fn a_loose_thing_in_another_frame_moves_in_open_space() {
+    let mut rig = LooseRig::home(system_kind());
+    let entity = debris(1);
+    let pose = StampedPose {
+        vel: DVec3::new(10.0, 0.0, 0.0),
+        ..StampedPose::at_rest(
+            foreign_frame(),
+            DVec3::new(3.0, 0.0, 0.0),
+            UniverseTick(GRANT_TICK),
+        )
+    };
+    rig.rig.world.resource_mut::<OwnedTransients>().0.insert(
+        entity,
+        Transient {
+            pose,
+            anchor_fence: Fence(1),
+            status: TransientStatus::Held { outbound: None },
+            prev_offset: pose.pos,
+        },
+    );
+    let _ = rig.tick(GRANT_TICK + 1);
+    let moved = rig.moving_pose(entity).expect("it moves");
+    let closed = motion_of(&StampedPose::at_rest(
+        foreign_frame(),
+        DVec3::new(3.2, 0.0, 0.0),
+        UniverseTick(0),
+    ));
+    assert_eq!(
+        moved.pos,
+        closed.place(),
+        "the closed form on the record's grid"
+    );
+    assert_eq!(total_m(&moved.pos), DVec3::new(3.199_999_75, 0.0, 0.0));
+    assert_eq!(moved.vel, DVec3::new(10.0, 0.0, 0.0));
+    assert_eq!(moved.universe_tick, UniverseTick(GRANT_TICK + 1));
+}
+
+/// A ground that holds no tile anywhere yet: it answers no radius.
+struct NoTile;
+
+impl Ground for NoTile {
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
+    fn radius_m(&self, _: DVec3) -> Option<f64> {
+        None
+    }
+    fn patches(&self, _: DVec3) -> Vec<u64> {
+        Vec::new()
+    }
+    fn final_at(&self, _: DVec3) -> bool {
+        false
+    }
+    fn changed(&self) -> Vec<u64> {
+        Vec::new()
+    }
+    fn keep(&self, _: &[u64]) {}
+}
+
+/// ★ ADDED (S1.8; HR5's arms): the point floor answers the ground's radius and grip under a thing's centre, nothing at
+/// the realm's very centre, and nothing where the ground holds no tile.
+#[test]
+fn the_point_floor_reads_the_ground_under_the_centre_once() {
+    use vd_core::law::{ContactFloor, FloorAt};
+    let ball = Shared(Arc::new(Ball::default()));
+    let floor = PointFloor { ground: &ball };
+    assert_eq!(
+        floor.floor_at(DVec3::X * (HOME_LEVEL_M + 5.0)),
+        Some(FloorAt {
+            floor_m: HOME_LEVEL_M,
+            ground_m: HOME_LEVEL_M,
+            mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+        })
+    );
+    assert_eq!(floor.floor_at(DVec3::ZERO), None, "the realm's very centre");
+    assert_eq!(
+        PointFloor { ground: &NoTile }.floor_at(DVec3::X * HOME_LEVEL_M),
+        None,
+        "no tile, no floor"
+    );
+}
+
+/// ★ ADDED (S1.8; HR5's arms): the still part — a rest, a rest that replaces, a removal from a shared patch and from
+/// the last, a wake over a patch with things and one without, and the self-fence's clear.
+#[test]
+fn the_still_part_keeps_its_patch_lookup_whole() {
+    let thing = |x: f64| Transient {
+        pose: StampedPose::at_rest(config().frame, DVec3::new(x, 0.0, 0.0), UniverseTick(1)),
+        anchor_fence: Fence(1),
+        status: TransientStatus::Held { outbound: None },
+        prev_offset: LatticePos::ORIGIN,
+    };
+    let mut still = StillThings::default();
+    assert_eq!((still.len(), still.is_empty()), (0, true));
+    still.rest(debris(1), thing(1.0), vec![1, 2]);
+    still.rest(debris(2), thing(2.0), vec![2]);
+    still.rest(debris(1), thing(3.0), vec![1]);
+    assert_eq!((still.len(), still.is_empty()), (2, false));
+    assert_eq!(
+        still.get(&debris(1)),
+        Some(&thing(3.0)),
+        "the second rest replaces the first"
+    );
+    assert_eq!(still.patches_of(&debris(1)), Some(&[1_u64][..]));
+    assert_eq!(still.patches_of(&debris(3)), None);
+    let order: Vec<EntityId> = still.iter().map(|(e, _)| *e).collect();
+    assert_eq!(order, vec![debris(1), debris(2)]);
+    assert_eq!(still.wake_over(&[9]).len(), 0, "nothing rests over patch 9");
+    assert_eq!(still.remove(&debris(3)), None, "it never rested here");
+    still.rest(debris(3), thing(4.0), vec![2, 2]);
+    assert_eq!(
+        still.remove(&debris(3)),
+        Some(thing(4.0)),
+        "out of a shared patch"
+    );
+    assert_eq!(still.patches_of(&debris(2)), Some(&[2_u64][..]));
+    assert_eq!(
+        still.wake_over(&[2, 1, 2]),
+        vec![(debris(1), thing(3.0)), (debris(2), thing(2.0))],
+        "each once, in order"
+    );
+    assert_eq!(
+        still.wake_over(&[1, 2]).len(),
+        0,
+        "the patches emptied with them"
+    );
+    still.rest(debris(4), thing(5.0), vec![]);
+    still.clear();
+    assert_eq!((still.len(), still.patches_of(&debris(4))), (0, None));
+}

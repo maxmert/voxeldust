@@ -180,60 +180,62 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (POSE-CONTINUITY, M-A, PH-Q6, PH16's G-SEAM); THE CHECK: the crossing's machinery works, but the law does not cross
     with the body (the source shipped a walker one tick old, the gap was not stepped by the law, an arrival with no stick
     hung). ★ PH31's BUILD — S1.9 PART 1, THE GAP BY THE LAW (2026-12-14; the step 1 plan's §3.29–§3.30; NOT A RULING; no
-    new data, no wire arm; COMMITTED LOCALLY on PH32's word, `70d877c3`, not pushed): the source ships after its step; THE HOLD RULE (amends the design's §11 for a
-    walker: over a hand-over the suit holds the speed and the pull, the legs the pace; a hull's push stays nought); the
-    destination steps the gap tick by tick by its own law (`step_walkers`, `placement::live_arrivals`), bounded by the
-    ledger's window; G-SEAM-GAP 1–4, G-SEAM-PICTURE (no jump at the promote, bit for bit) and the hand-over's
-    G-IDENTICAL (HR4) PASS; ★ G-SEAM FAILED IN THE CRUISE (the stick's target turns with the facing's twist about the
-    up, `orient_in_frame`; the tolerance counts only the level's turn; along the meridian it holds; NOT widened) — the
-    owner's word owed, the track recommends the twist's cure first (shard only: the window's camera keeps its frame from
-    the scene swap; the twist acts at every walker step: 16.3°/s at a walk 10 m from the realm's −Y point, on the home
-    planet the equator at 90° W); NOT seamless until part 2 (the records cross, an SL6 ask): a faller with the switch
-    off (the destination's suit holds it: it hovers), a hull that holds itself; owed: HR5's coverage, the cluster
-    gates, a hull's hand-over G-IDENTICAL.
+    new data, no wire arm; COMMITTED LOCALLY on PH32's word, `70d877c3`, pushed by PH41): the source ships after its
+    step; THE HOLD RULE (amends the design's §11 for a walker: over a hand-over the suit holds the speed and the pull,
+    the legs the pace; a hull's push stays nought); the destination steps the gap tick by tick by its own law
+    (`step_walkers`, `placement::live_arrivals`), bounded by the ledger's window; G-SEAM-GAP 1–4, G-SEAM-PICTURE (no
+    jump at the promote, bit for bit) and the hand-over's G-IDENTICAL (HR4) PASS; ★ G-SEAM FAILED IN THE CRUISE (the
+    stick's target turns with the facing's twist about the up, `orient_in_frame`; the tolerance counts only the level's
+    turn; along the meridian it holds; NOT widened) — the owner's word owed, the track recommends the twist's cure first
+    (shard only: the window's camera keeps its frame from the scene swap; the twist acts at every walker step: 16.3°/s
+    at a walk 10 m from the realm's −Y point, on the home planet the equator at 90° W); NOT seamless until part 2 (the
+    records cross, an SL6 ask): a faller with the switch off (the destination's suit holds it: it hovers), a hull that
+    holds itself; owed: HR5's coverage, the cluster gates, a hull's hand-over G-IDENTICAL.
     ★ PH32 (2026-12-14, "Commit before you proceed … shard should not give the suit to a player … if player jumps from
     the hull with suit on, but it was not switched on and player didn't press space, then player should just fall. 2. We
     definitely need to fix this. 3. … fixing the law to make proper calculations, do it"): THE SUIT IS THE PLAYER'S OWN
     ITEM, A SHARD NEVER GIVES ONE (the characters' ECS will hold the items; the login stays B145's interim); THE LAWFUL
     FALL through a crossing; THE TWIST AND THE HOLD'S TURN CURED BY THE LAW. ★ PH32's BUILD — S1.9 PART 2 (2026-12-14;
-    the step 1 plan's §3.31–§3.32; NOT A RULING; COMMITTED LOCALLY with PH33, not pushed): THE RECORDS CROSS (`vd_core::occupant::Records`: the
-    body, the suit with its switch, the switch key's parity; the existing `state` bytes, the kind's TLV schema, 104 bytes
-    with a suit and 78 without, once a crossing, no wire arm; the destination refuses unreadable records, never a
-    default; the input slot and a re-home's orphan hold `Walker::placeholder`, no suit — CHANGED BY PH33: no stand-in; the parity crosses, CORRECTING
-    §3.27); THE TWIST CURED (the yaw takes `kinematics::twist_between`); THE HOLD FOLLOWS THE LEVEL (`kinematics::carry`
-    between the up here and one step ahead); AN ARRIVAL TAKES THE REALM'S UP (V11); G-HEADING, G-LOOK-ARRIVAL,
-    G-SEAM-LEVEL, G-SEAM-FALL (bit for bit), G-RECORDS and G-SEAM PASS, G-IDENTICAL with a fourth case; the 15 named
-    older tests CORRECTED; ★ THE ONE QUESTION OWED (SL6 and the wire ledger): the records as measured (104 / 78 bytes)
-    at each crossing (built) and at each re-home through one new generic arm (the pose and the flushed bytes of any kind;
-    today a re-homed player on a fresh target wears no suit), recorded as wire minor 50 for the shards only — no shard
-    link negotiates a minor (the ledger's note at minor 3), so the floor stays and `PROTO_MINOR` stays 49 until the
-    owner's word (CHANGED BY PH33: minor 50); registered: D-31's floor at PREPARE (HR2's letter: any refusal after the commit strands), `carry` for
+    the step 1 plan's §3.31–§3.32; NOT A RULING; COMMITTED LOCALLY with PH33, pushed by PH41): THE RECORDS CROSS
+    (`vd_core::occupant::Records`: the body, the suit with its switch, the switch key's parity; the existing `state`
+    bytes, the kind's TLV schema, 104 bytes with a suit and 78 without, once a crossing, no wire arm; the destination
+    refuses unreadable records, never a default; the input slot and a re-home's orphan hold `Walker::placeholder`, no
+    suit — CHANGED BY PH33: no stand-in; the parity crosses, CORRECTING §3.27); THE TWIST CURED (the yaw takes
+    `kinematics::twist_between`); THE HOLD FOLLOWS THE LEVEL (`kinematics::carry` between the up here and one step
+    ahead); AN ARRIVAL TAKES THE REALM'S UP (V11); G-HEADING, G-LOOK-ARRIVAL, G-SEAM-LEVEL, G-SEAM-FALL (bit for bit),
+    G-RECORDS and G-SEAM PASS, G-IDENTICAL with a fourth case; the 15 named older tests CORRECTED; ★ THE ONE QUESTION
+    OWED (SL6 and the wire ledger): the records as measured (104 / 78 bytes) at each crossing (built) and at each
+    re-home through one new generic arm (the pose and the flushed bytes of any kind; today a re-homed player on a fresh
+    target wears no suit), recorded as wire minor 50 for the shards only — no shard link negotiates a minor (the
+    ledger's note at minor 3), so the floor stays and `PROTO_MINOR` stays 49 until the owner's word (CHANGED BY PH33:
+    minor 50); registered: D-31's floor at PREPARE (HR2's letter: any refusal after the commit strands), `carry` for
     opposite ups, an e2e G-SEAM across two fields, HR5's coverage, the cluster gates. ★ ANSWERED BY PH33.
     ★ PH33 (2026-12-14, "The player should be transferred or restored … We can't build the player and give something to
     it. So the player should be just an any other object that we're passing between realms, and those mechanisms should
     not really care what that it, as there are too many variations"): A PLAYER IS TRANSFERRED OR RESTORED, NEVER BUILT; THE
     TRANSFER DOES NOT CARE WHAT A THING IS (HR2's own text); read by the track as the YES to PH32's one question on that
     condition (the re-home's new field; wire minor 50 cited to PH33, the floor 49). ★ PH33's BUILD (2026-12-14; the step 1
-    plan's §3.33–§3.34; NOT A RULING; COMMITTED LOCALLY with part 2, not pushed): ONE TABLE OF KINDS (`vd_sim::stub::kinds`: the receiver's one call
-    `kinds::land`; a player lands from its records, a hull from its exterior bytes; a kind with no row refused and counted,
-    `crossing_kind_refused`; the interim form of HR2's `TransferableKind`, D-31); NO SHARD BUILDS A THING (`Dot.walker` an
-    `Option`, `None` at the input slot until the bytes land; `Walker::placeholder` deleted; the law never steps a thing with
-    no state); THE RE-HOME RESTORES FROM THE BYTES (`ReHomeState::PoseAndState`; a pose alone onto a thing with no state
-    refused; every re-home lands as a crossing's promote does, bit for bit: within the ledger's window it steps its gap,
-    past it the thing resumes from its flushed place); G-KIND-FENCE (the eleven crossing modules name no kind and no
-    thing's own state), G-NO-BUILT-THING, G-REHOME-RESTORE a–g (f and g on two shard kinds), G-KIND-ROUTE and
-    G-IDENTICAL PASS (three tests FAILED at the first run, CORRECTED, §3.34); vd-sim 771, vd-core 418, vd-node 212, vd-wire
-    109 + 7, 16 scenario files pass; the crash matrix's real re-home read (the source flipped its ghost with the bytes, a
-    38-tick gap stepped); the login still makes a player (B145) until P7; registered: a hull's re-home (its realm key,
-    D-37), A KIND WITH NO ROW STRANDS (refused after the commit; the refusal belongs at PREPARE, D-31), a real re-home's
-    gap past the window when the death comes after the flush (60 ticks of confirmation + a 24-tick abort budget, not
-    measured in a process cluster), a refused re-home strands the thing (re-driven without end); minor 50 rests on the
-    track's reading of PH33 point 1 as the SL6 YES (committed on "Commit and proceed", not a ruling on the minor).
+    plan's §3.33–§3.34; NOT A RULING; COMMITTED LOCALLY with part 2, pushed by PH41): ONE TABLE OF KINDS
+    (`vd_sim::stub::kinds`: the receiver's one call `kinds::land`; a player lands from its records, a hull from its
+    exterior bytes; a kind with no row refused and counted, `crossing_kind_refused`; the interim form of HR2's
+    `TransferableKind`, D-31); NO SHARD BUILDS A THING (`Dot.walker` an `Option`, `None` at the input slot until the
+    bytes land; `Walker::placeholder` deleted; the law never steps a thing with no state); THE RE-HOME RESTORES FROM THE
+    BYTES (`ReHomeState::PoseAndState`; a pose alone onto a thing with no state refused; every re-home lands as a
+    crossing's promote does, bit for bit: within the ledger's window it steps its gap, past it the thing resumes from
+    its flushed place); G-KIND-FENCE (the eleven crossing modules name no kind and no thing's own state),
+    G-NO-BUILT-THING, G-REHOME-RESTORE a–g (f and g on two shard kinds), G-KIND-ROUTE and G-IDENTICAL PASS (three tests
+    FAILED at the first run, CORRECTED, §3.34); vd-sim 771, vd-core 418, vd-node 212, vd-wire 109 + 7, 16 scenario files
+    pass; the crash matrix's real re-home read (the source flipped its ghost with the bytes, a 38-tick gap stepped); the
+    login still makes a player (B145) until P7; registered: a hull's re-home (its realm key, D-37), A KIND WITH NO ROW
+    STRANDS (refused after the commit; the refusal belongs at PREPARE, D-31), a real re-home's gap past the window when
+    the death comes after the flush (60 ticks of confirmation + a 24-tick abort budget, not measured in a process
+    cluster), a refused re-home strands the thing (re-driven without end); minor 50 rests on the track's reading of PH33
+    point 1 as the SL6 YES (committed on "Commit and proceed", not a ruling on the minor).
     ★ PH34 (2026-12-14, "Commit and proceed. Then please give me the plan on all the fixes and on remaining physics
-    work"): S1.9 part 2 and PH33 COMMITTED LOCALLY (`20667c02`, not pushed); ★ PH34's BUILD (the step 1 plan's
-    §3.35–§3.36; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed): A KIND WITH NO ROW NEVER STARTS A DURABLE
-    CROSSING — the source asks the table (`kinds::crosses`) before it requests, keeps the thing whole and counts it
-    (`crossing_kind_held`); the receiver's refusal stays; D-31's floor for mixed builds owed (SL6); G-KIND-HELD a/b,
+    work"): S1.9 part 2 and PH33 COMMITTED LOCALLY (`20667c02`, pushed by PH41); ★ PH34's BUILD (the step 1 plan's
+    §3.35–§3.36; NOT A RULING; COMMITTED LOCALLY on PH36's word, pushed by PH41): A KIND WITH NO ROW NEVER STARTS A
+    DURABLE CROSSING — the source asks the table (`kinds::crosses`) before it requests, keeps the thing whole and counts
+    it (`crossing_kind_held`); the receiver's refusal stays; D-31's floor for mixed builds owed (SL6); G-KIND-HELD a/b,
     G-KIND-BOTH-SIDES and G-IDENTICAL PASS, the control FAILED as it must; vd-sim 773 pass. ★ THE PLAN
     (`docs/investigation/2026-12-14/physics_plan.md`, the track's, NOT A RULING): close step 1 (S1.8 loose things, its
     law step outside the fenced `transient.rs`; S1.9 part 3 the band follows the thing's own motion through the table of
@@ -257,10 +259,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     build states what a crash of each machine loses and its cost per thing per tick at a realm's count, SL9; measured
     where it adds a per-tick path); §3.35's commit waited for the owner's word (PH36).
     ★ PH35's BUILD — F1, THE HULL'S RE-HOME (2026-12-14; the step 1 plan's §3.37–§3.39; NOT A RULING; COMMITTED LOCALLY
-    on PH36's word, not pushed): the red run first (the new parent's shard died after the commit: no live shard held the
-    hull for 1 500 steps; the source releases it at the demote, CORRECTING the plan's "frozen ghost"); FOUR PARTS — the
-    orchestrator builds the hull's re-home from its `Ship` key (`crossing::subject_entity`), the saga machine ends an
-    exterior walk's re-home at the target's ack, the target lands a `Ship` key as its child by the table of kinds
+    on PH36's word, pushed by PH41): the red run first (the new parent's shard died after the commit: no live shard held
+    the hull for 1 500 steps; the source releases it at the demote, CORRECTING the plan's "frozen ghost"); FOUR PARTS —
+    the orchestrator builds the hull's re-home from its `Ship` key (`crossing::subject_entity`), the saga machine ends
+    an exterior walk's re-home at the target's ack, the target lands a `Ship` key as its child by the table of kinds
     (`kinds::re_home_child`), and NO CROSSING STARTS TOWARD A LATCHED-DEAD DESTINATION (`crossing_dest_dead`; else the
     old parent sends the hull out again without end); no wire change; G-HULL-REHOME (i)/(ii) PASS (back at System 7 in
     34–36 steps, 32–34 with no live holder), gates 2–5 PASS, each part off fails (the control); no per-tick path;
@@ -271,28 +273,53 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (both ways in older than F1; with F1 the copy duplicates a live hull; a realm cut off but alive keeps one in RAM,
     inferred) — its cure F1b, the track's proposal.
     ★ PH36 (2026-12-14, "Commit please. But hull rehome successfully worked before. Why did you need to build something
-    new?"): §3.35's fix, PH35's records and F1 COMMITTED LOCALLY in one commit, not pushed; THE QUESTION ANSWERED (not a
-    ruling): the hull's ORDINARY CROSSING worked before and F1 leaves it unchanged; F1 makes the ONE re-home machinery
-    (D-37), which brought back a player only, bring back a hull when its new parent's shard dies during the crossing (no
-    test ran it for a hull; the red run, §3.38: no live shard held the hull for 1 500 steps); no second machinery, no
-    wire change.
+    new?"): §3.35's fix, PH35's records and F1 COMMITTED LOCALLY in one commit, pushed by PH41; THE QUESTION ANSWERED
+    (not a ruling): the hull's ORDINARY CROSSING worked before and F1 leaves it unchanged; F1 makes the ONE re-home
+    machinery (D-37), which brought back a player only, bring back a hull when its new parent's shard dies during the
+    crossing (no test ran it for a hull; the red run, §3.38: no live shard held the hull for 1 500 steps); no second
+    machinery, no wire change.
     ★ PH37 (2026-12-14, "Got it. Please proceed"): THE PLAN PROCEEDS (not a commit word) — ★ PH37's BUILD, F1b, THE
-    STALE COPY OF A HULL (the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed): a
-    realm that comes back from its file releases a re-planted hull when it did not hold its lease, holds its own realm
-    head, and the directory names another node with no lock at a fence past the larger of the berth row's fence and
-    `GENESIS.next()` (`exterior::settle_berth_at_head`); at its own lease it writes the head's fence into the berth row
-    (the re-stamp), so its own restart never releases its hull; G-STALE-HULL rows 1–15 PASS on two shard kinds, each
-    control fails, G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs); ★ CORRECTED BY §3.43–§3.44 after a
-    review (the re-stamp committed once a hull, and the store's commit waits for the batch before it): the re-stamp only
-    at a lease newly given, no write where both fences read the same, one commit a drain; rows 16–18 PASS, each control
-    fails, G-RESTAMP-WRITE 1.33 ms for 100 re-stamps (the tolerance 5 ms; the old form 405 ms); no wire change; no
-    per-tick path in a steady state; registered (D-PHYS-1 (jj)–(mm)): the fence starts again after a revoke, a dead
-    static node's keys stay, a realm cut off but alive keeps its copy (D-3's self-fence does not release it; F1c
-    proposed), the crash windows; a real restart owed in the cluster session.
+    STALE COPY OF A HULL (the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, pushed by
+    PH41): a realm that comes back from its file releases a re-planted hull when it did not hold its lease, holds its
+    own realm head, and the directory names another node with no lock at a fence past the larger of the berth row's
+    fence and `GENESIS.next()` (`exterior::settle_berth_at_head`); at its own lease it writes the head's fence into the
+    berth row (the re-stamp), so its own restart never releases its hull; G-STALE-HULL rows 1–15 PASS on two shard
+    kinds, each control fails, G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs); ★ CORRECTED BY
+    §3.43–§3.44 after a review (the re-stamp committed once a hull, and the store's commit waits for the batch before
+    it): the re-stamp only at a lease newly given, no write where both fences read the same, one commit a drain;
+    rows 16–18 PASS, each control fails, G-RESTAMP-WRITE 1.33 ms for 100 re-stamps (the tolerance 5 ms; the old
+    form 405 ms); no wire change; no per-tick path in a steady state; registered (D-PHYS-1 (jj)–(mm)): the fence starts
+    again after a revoke, a dead static node's keys stay, a realm cut off but alive keeps its copy (D-3's self-fence
+    does not release it; F1c proposed), the crash windows; a real restart owed in the cluster session.
     ★ PH38 (2026-12-14, "Commit please. What is next in the plan?"): F1b AND ITS CORRECTION COMMITTED LOCALLY in one
-    commit, not pushed; THE ANSWER (the track's, from the plan's section 5; not a ruling): S1.8 loose things next, then
-    S1.9 part 3 (the band follows the thing's own motion); the cluster session, the owed runs and the window session on
-    the owner's word; S1.8 starts at the owner's next word (the question is not a "proceed").
+    commit, pushed by PH41; THE ANSWER (the track's, from the plan's section 5; not a ruling): S1.8 loose things next,
+    then S1.9 part 3 (the band follows the thing's own motion); the cluster session, the owed runs and the window
+    session on the owner's word; S1.8 starts at the owner's next word (the question is not a "proceed").
+    ★ PH39 (2026-12-14, "Proceed"): S1.8 LOOSE THINGS STARTS (the plan's item 3, with the riders (s) and (e)); its
+    design and gates written first (the step 1 plan's §3.45; NOT A RULING): one law and no kind (a debris, a projectile,
+    a dropped block and a rocket all fall), a point body, the walker's gap rule, rest by law with the hull's one rest
+    test, a thing at rest in the book's second part (no walk over the moving map reads it), the wake by the stand's
+    changed patches, no ground kept for a loose thing; not a commit word. ★ PH39's BUILD (the step 1 plan's §3.47; NOT A
+    RULING; COMMITTED AND PUSHED on PH41's word): S1.8 BUILT AND RUN, every gate PASS except one clause: THE p3 SCENARIO
+    TEST FAILED AS WRITTEN (6.375 µm against 1 µm: the record's grids round a steady step one way, a hull alike since
+    S1.4), its known answer on those grids the track's PROPOSED CORRECTION (★ KEPT BY PH40); the interest fold's n² walk
+    cured (2 400 things at rest 2.11 → 0.25 ms a tick); the riders (s) and (e) built and run; the put-back after a gap
+    over no ground 5.35 m at the window's 52 ticks (registered).
+    ★ PH40 (2026-12-15, "If your math and checks produce close to reality, believable and seamless experience, keep
+    it"): THE p3 CORRECTION KEPT — the track's judgment that the owner's condition holds, not a ruling on PH-Q4's grid
+    (a cure of its drift still changes PH-Q4's form, the owner's word); the p3 known answer CORRECTED on PH40's word,
+    the true-line bound ADDED; THE CLAIM IS THE GRID'S BOUND: a coasting thing at most 0.5 µm a step off its true line
+    on each axis at any speed (its speed off by at most 25 µm/s at 50 Hz, its place by at most 90 mm in one hour); the
+    law's fall times within 0.21 µs (RUN); an exact replay of the record's arithmetic outside the repo, anchored on p3's
+    own 6.375 µm (RUN), gives examples only: 0.003–0.31 µm a step at the sampled speeds from 1.4 to 20 m/s (at most
+    55 mm in one hour) and 0.48 µm at its worst sample; a thing at rest exact; a crossing bit for bit (RUN); THE LIMITS
+    REGISTERED (D-PHYS-1 (vv)): a coast under 25 µm/s on an axis does not move (open space only: rest by law starts at
+    0.977 mm/s), a pull under 2.5 × 10⁻⁸ m/s² changes no speed (read in the code, NOT RUN); the 5.35 m put-back ((ss))
+    NOT covered; not a commit word.
+    ★ PH41 (2026-12-15, "Commit and push please"): S1.8 WITH PH40's p3 CORRECTION COMMITTED in one commit; THE TRACK'S
+    BRANCH PUSHED with the four local commits before it (`70d877c3`, `20667c02`, `75e3368f`, `ab4a81ae`), forward from
+    `ae1cb2d8` with no rebase, its base the remote `perf` (`0e30ec77`); each older "not pushed" now reads "pushed by
+    PH41"; not a "proceed": S1.9 part 3 (the band follows the thing's own motion) starts at the owner's next word.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

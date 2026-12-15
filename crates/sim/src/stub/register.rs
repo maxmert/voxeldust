@@ -18,9 +18,8 @@ use super::{
     author_placements, emit_frames, emit_realm_frames, emit_transient_batch, emit_window_rosters,
     evaluate_realm_aoi, evaluate_realm_boundaries, feed_source_ghosts, is_retained_ghost,
     on_directory_reply, on_gateway_msg, on_ghost_flow, placement_window_ticks, prune_holds,
-    push_entity_removed, readvance_dots, readvance_transients, redrive_pending_adoptions,
-    redrive_stranded_crossings, request_pending_grants, retain_child_live, retry_pending_flushes,
-    self_fence_lapsed_realm,
+    push_entity_removed, readvance_dots, redrive_pending_adoptions, redrive_stranded_crossings,
+    request_pending_grants, retain_child_live, retry_pending_flushes, self_fence_lapsed_realm,
 };
 use crate::io::{Inbound, MsgClass};
 use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
@@ -98,6 +97,8 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(PendingInputSlots::default());
     world.insert_resource(GhostColliderRegistration::default());
     world.insert_resource(OwnedTransients::default());
+    // ★ S1.8: the law's small book of loose things (their rest clocks, the last pass's steps).
+    world.insert_resource(crate::stub::loose::LooseLaw::default());
     // task #135 — the CONTAINMENT trigger state. `RealmRegions` defaults EMPTY, so
     // `evaluate_realm_boundaries` early-returns in prod (inert through C-3; seed boot-population is
     // C-5/C-6); tests populate it via `RealmRegions::new`.
@@ -166,9 +167,11 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     // `feed_source_ghosts` runs AFTER `process_inbound` (this tick's promote has registered the
     // neighbor + the dest dot is Owned) and BEFORE `emit_frames` (the source consumes the Delta it
     // received this tick before emitting) — the dest→source ghost collider feed (1d.5b.3b).
-    // `readvance_transients` (D-7b) runs AFTER `process_inbound` (this tick's promote/drop settled the
-    // held-set) and BEFORE `emit_transient_batch` (a crossing item is emitted with its CURRENT
-    // re-advanced pose, keeping the source/dest origins consistent). `emit_transient_batch` (D-7) runs
+    // ★ `step_loose_things` (S1.8, the step 1 plan's §3.45; in the slot of the old closed-form re-advance)
+    // runs AFTER `process_inbound` (this tick's promote/drop settled the held-set), AFTER the stand (it
+    // reads the patches whose ground changed this tick) and BEFORE `emit_transient_batch` (a crossing item
+    // is emitted with the pose the law stepped to this tick, keeping the source/dest origins consistent).
+    // It is `has_synced`-gated, as the placement writer is (a clock before its first sync writes no place). `emit_transient_batch` (D-7) runs
     // AFTER `process_inbound` and is independent of the ghost/frame egress — it ships the source's
     // pending transient crossings as ONE batch per dest realm.
     // `self_fence_lapsed_realm` (D-3 Slice 5) runs AFTER `process_inbound` (so THIS tick's realm-head
@@ -182,7 +185,7 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     // nothing). It is an orchestrator-bound egress like `emit_transient_batch`.
     // `evaluate_realm_boundaries` (Slice 3e) runs AFTER `self_fence_lapsed_realm` (a holder that lost its
     // realm this tick emits NO crossing request — the authority gate short-circuits) and BEFORE
-    // `readvance_transients` / `emit_transient_batch`: a TRANSIENT crossing it flags emits a
+    // `step_loose_things` / `emit_transient_batch`: a TRANSIENT crossing it flags emits a
     // `TransientCrossingRequest` this tick, and the source's own position (read from the settled
     // post-inbound pose) drives the swept segment. Its `CrossingRequest`/`TransientCrossingRequest`
     // egress is orchestrator-bound like `emit_transient_batch`. INERT unless `RealmBoundaries` is
@@ -267,7 +270,7 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
         (
             evaluate_realm_boundaries.run_if(has_synced),
             redrive_stranded_crossings,
-            readvance_transients,
+            crate::stub::loose::step_loose_things.run_if(has_synced),
             emit_transient_batch,
             redrive_pending_adoptions,
             feed_source_ghosts,

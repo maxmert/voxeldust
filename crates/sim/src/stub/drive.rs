@@ -517,7 +517,7 @@ pub struct DrivenChildren(
 
 /// ★ A STEP'S TWO INSTANTS (S1.4): the step that ends at the universe tick `end` starts one tick before; each read in
 /// seconds since the epoch at `tick_hz`, the clock's own instants.
-fn step_instants(end: u64, tick_hz: f64) -> (f64, f64) {
+pub(crate) fn step_instants(end: u64, tick_hz: f64) -> (f64, f64) {
     (
         vd_core::kinematics::secs_since_epoch(end.saturating_sub(1), tick_hz),
         vd_core::kinematics::secs_since_epoch(end, tick_hz),
@@ -1125,12 +1125,37 @@ impl DrivenChildren {
     }
 }
 
-/// ★ THE REST TEST AT A STEP'S END (S1.5; the design's §6.4; the plan §3.23): a support (its floor's contact, within the
-/// slop), Coulomb's hold of the field with its level part at `t1`, the turning terms and the drag, slow on the record
-/// (ruling PH-Q11), its spin under the rest speed at its reach, and no hand-over holding it. Its own push and turn are
-/// tested by the caller.
+/// ★ THE REST TEST AT A STEP'S END (S1.5; the design's §6.4; the plan §3.23) for a driven child: [`rests_at_end`] on its
+/// state, its facts and its frozen bit. Its own push and turn are tested by the caller.
 fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -> bool {
-    let at = child.state.metres();
+    rests_at_end(
+        &child.state,
+        child.facts.as_ref(),
+        child.frozen,
+        ambient,
+        place,
+        t1,
+    )
+}
+
+/// ★ THE ONE REST TEST AT A STEP'S END (S1.5; the design's §6.4; the plan §3.23; S1.8 moved it here so a hull and a loose
+/// thing pass by the same code, the step 1 plan's §3.45 item 4): a support (its floor's contact, within the slop),
+/// Coulomb's hold of the field with its level part at `t1`, the turning terms and the drag, slow on the record (ruling
+/// PH-Q11), its spin under the rest speed at its reach, and not `frozen` (no hand-over holding it). The caller tests the
+/// body's own push and turn.
+///
+/// **Example.** A piece of debris on the home planet's plain at the end of a step: its floor touches it, the pull presses
+/// it into the floor with no sideways part, and its speed on the record is 0.4 mm/s — the step passes. At 1 mm/s it does
+/// not.
+pub(crate) fn rests_at_end(
+    state: &AuthoredMotion,
+    facts: Option<&BodyFacts>,
+    frozen: bool,
+    ambient: &Ambient,
+    place: &Place,
+    t1: f64,
+) -> bool {
+    let at = state.metres();
     let Some(contact) = place
         .floor
         .as_deref()
@@ -1138,20 +1163,20 @@ fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -
     else {
         return false; // nothing supports it: it never rests in open space
     };
-    let vel = child.state.vel_mps();
-    let drag = child.facts.map_or(glam::DVec3::ZERO, |f| {
-        drag_accel(vel, &f, ambient.density_kgpm3)
+    let vel = state.vel_mps();
+    let drag = facts.map_or(glam::DVec3::ZERO, |f| {
+        drag_accel(vel, f, ambient.density_kgpm3)
     });
     let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
         vd_core::law::turning_terms(w, at, vel)
     });
     let accel = ambient.pull_at_time(at, t1) + frame + drag;
-    let record = child.state.motion_record(0);
-    !child.frozen
+    let record = state.motion_record(0);
+    !frozen
         & vd_core::law::touches_floor(at, contact.floor_m)
         & vd_core::law::held_by(&contact, accel)
         & vd_core::law::slow_on_record(record.velocity)
-        & vd_core::law::spin_slow(child.state.spin_radps(), place.reach_m)
+        & vd_core::law::spin_slow(state.spin_radps(), place.reach_m)
 }
 
 /// ★ SILENCE MEANS NO FORCE (owner ruling 2026-08-31): *"when I exited the pilot chair I stop sending

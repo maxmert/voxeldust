@@ -285,6 +285,7 @@ fn g_no_built_thing_d_the_law_steps_no_occupant_with_no_state() {
         coming: false,
         instants: (0.0, 0.05),
         dt_s: 0.05,
+        catching_up: false,
     };
     assert_eq!(
         (

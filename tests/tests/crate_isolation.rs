@@ -308,6 +308,12 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "catch_up_arrivals",
     "step_driven_child",
     "live_arrivals",
+    // added with S1.8 (loose things under the law; the step 1 plan's §3.45 gate 7), before its run: the law's pass over
+    // the loose things, its small book, a point's floor and the one rest test
+    "step_loose_things",
+    "LooseLaw",
+    "PointFloor",
+    "rests_at_end",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
@@ -349,6 +355,10 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "    let moved = walker_step(dot, stick, &realm);\n",
         "    let floor = BodyFloor { ground, shape, facing, clearance_m, friction };\n",
         "    let caught = book.catch_up_arrivals(5, &air, dt, 22, &place);\n",
+        "    step_loose_things.run_if(has_synced),\n",
+        "fn f(law: &LooseLaw) {}\n",
+        "    let floor = PointFloor { ground };\n",
+        "    let passes = rests_at_end(&next, None, false, &air, &place, t1);\n",
     ] {
         assert_eq!(
             law_offending_lines(planted),

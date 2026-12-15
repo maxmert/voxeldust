@@ -276,10 +276,12 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
         // D-7: the held-set-anchored transients. Only the `is_held()` subset is authoritative — the
         // uncounted mid-flight `Arriving` tier is EXCLUDED (the transient twin of the ghost exclusion
         // above) so a mid-flight adopt can never false-trip TRANSIENT-AUTHORITY-HELD (DoubleHeld).
+        // ★ S1.8: a thing AT REST (the book's second part) is held too, so both parts report.
         report.owned_transients = owned
             .0
             .iter()
             .filter(|(_, t)| t.status.is_held())
+            .chain(owned.still().iter())
             .map(|(entity, t)| (*entity, t.anchor_fence))
             .collect();
         // D-7b: the same is_held() subset's POSES — the moving-Debris render-continuity ground truth.
@@ -287,6 +289,7 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
             .0
             .iter()
             .filter(|(_, t)| t.status.is_held())
+            .chain(owned.still().iter())
             .map(|(entity, t)| (*entity, t.pose))
             .collect();
     }

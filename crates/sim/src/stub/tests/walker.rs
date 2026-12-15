@@ -205,6 +205,7 @@ fn step_at(
             kinematics::secs_since_epoch(100 + k, 1.0 / dt_s),
         ),
         dt_s,
+        catching_up: false,
     };
     walker_step(dot, Intent::Stick(stick), &realm)
 }

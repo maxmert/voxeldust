@@ -19,19 +19,20 @@ The binding texts stay as they are:
 | PH6 step | State |
 |---|---|
 | 0. The design and the spike | Closed: the eighteen answers (PH-Q1 to PH-Q18). |
-| 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.9 parts 1 and 2, PH33. Left: section 2. |
+| 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.8 (★ ADDED by PH41's record), S1.9 parts 1 and 2, PH33. Left: section 2. |
 | 2. The air | Not started. |
 | 3. The true ground contact and the engine | Not started. |
 | 4. Water | Not started. |
 | 5. Air forces by attitude, and entry heat | Not started. |
 | 6. The inside of a hull | Not started. |
 
-The commits:
-- On the remote branch (based on `perf`): up to `ae1cb2d8` (PH25–PH30).
-- Local, not pushed: `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33).
-- Local, not pushed, committed on PH36's word (`75e3368f`): step 1's plan §3.35–§3.36 (the source keeps a thing whose
-  kind has no row) and F1 (§3.37–§3.39).
-- Local, not pushed, committed on PH38's word: F1b and its correction (§3.40–§3.44).
+The commits (★ UPDATED by PH41: all of them are on the remote branch, based on the remote `perf`):
+- up to `ae1cb2d8` (PH25–PH30), pushed on 2026-12-13;
+- `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33), pushed by PH41;
+- `75e3368f`, committed on PH36's word: step 1's plan §3.35–§3.36 (the source keeps a thing whose kind has no row)
+  and F1 (§3.37–§3.39), pushed by PH41;
+- `ab4a81ae`, committed on PH38's word: F1b and its correction (§3.40–§3.44), pushed by PH41;
+- the commit of PH41: S1.8, loose things, with PH40's p3 correction (§3.45–§3.47), committed and pushed on PH41's word.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -65,6 +66,9 @@ build and its run (PH-Q14).
    it.
    - Example: a piece of debris that a hull sheds over the home planet falls to the ground. It rests there after 1 s
      under 0.977 mm/s, and no pass visits it after that.
+
+   ★ BUILT AND RUN (PH39; the step 1 plan's §3.45–§3.47; the p3 correction KEPT BY PH40); COMMITTED AND PUSHED on
+   PH41's word. Section 5, item 3, holds its state.
 2. **S1.9 part 3, the band follows the thing's own motion** (D-PHYS-1 (m)). Today the shard's ghost band reads one
    speed for the whole server (`ghost.rs:193`, from `VD_SPEED`), and the gateway reads the same key for its interest
    bands (`gateway.rs:83`). The suit is the player's own item (PH32), so the band must follow each thing's own figure.
@@ -226,16 +230,16 @@ word. Each fix is built under PH30 with its gates written before its run.
 
 **F1. The hull's re-home (D-PHYS-1 (v), D-37). FIRST.**
 - ★ BUILT AND RUN (2026-12-14, in PH35's order; the step 1 plan's §3.37–§3.39; NOT A RULING; COMMITTED LOCALLY on PH36's
-  word, not pushed). CORRECTED by the reading before the build: the source releases the hull at the demote, so after the
-  death no shard holds it (not "a frozen ghost"), and the re-home must adopt the hull from its bytes. The cure has four
-  parts, not three: (1) the orchestrator builds the hull's re-home from its `Ship` key; (2) the saga machine ends an
-  exterior walk's re-home at the target's ack; (3) the target lands a `Ship` key as its child by the table of kinds; (4)
-  the orchestrator starts no crossing toward a dead destination (else the old parent sends the hull out again, without
-  end). G-HULL-REHOME PASS: the hull is back at System 7 in 34–36 steps, with 32–34 steps with no live holder; each part
-  off fails the gate. It cures the UPWARD case while the destination stays dead past the confirmation and the abort
-  budget (RUN). Read in the code, NOT RUN (the labels CORRECTED after the run): a downward crossing whose destination
-  dies stays STUCK (not lost) until the dead realm has a live owner again (registered); a destination that comes back
-  from its file after the re-home keeps a STALE COPY of the hull (F1b below).
+  word, pushed by PH41). CORRECTED by the reading before the build: the source releases the hull at the demote, so after
+  the death no shard holds it (not "a frozen ghost"), and the re-home must adopt the hull from its bytes. The cure has
+  four parts, not three: (1) the orchestrator builds the hull's re-home from its `Ship` key; (2) the saga machine ends
+  an exterior walk's re-home at the target's ack; (3) the target lands a `Ship` key as its child by the table of
+  kinds; (4) the orchestrator starts no crossing toward a dead destination (else the old parent sends the hull out
+  again, without end). G-HULL-REHOME PASS: the hull is back at System 7 in 34–36 steps, with 32–34 steps with no live
+  holder; each part off fails the gate. It cures the UPWARD case while the destination stays dead past the confirmation
+  and the abort budget (RUN). Read in the code, NOT RUN (the labels CORRECTED after the run): a downward crossing whose
+  destination dies stays STUCK (not lost) until the dead realm has a live owner again (registered); a destination that
+  comes back from its file after the re-home keeps a STALE COPY of the hull (F1b below).
 - **Can it happen today?** YES by a reading of the code, NOT RUN (★ RUN RED in the stub rig: the step 1 plan's
   §3.38): one shard death is enough. Production code mints
   only player ids and hull ids, and a hull crosses whenever it leaves its parent's bound. If the destination shard
@@ -294,18 +298,18 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 - Example: the galaxy's shard adopts a hull and dies. The re-home brings the hull back to System 7. Then the galaxy's
   shard comes back from its file and puts the hull on its roster again. With the cure it reads the hull's head, sees
   System 7 at a later fence, and deletes its row.
-- ★ BUILT AND RUN (PH37; the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed). The
-  design CORRECTED this item's cure before the build: one test of the fence is not sufficient (§3.40), so the release
-  also needs three checks in memory (the lease not held before the reply, the realm's own realm head held, no lock) and
-  the floor `GENESIS.next()`, and the realm re-stamps its berth row at its own lease. G-STALE-HULL rows 1–15 PASS on two
-  shard kinds; each control fails; G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs). ★ CORRECTED BY
-  §3.43–§3.44 after a review of the run: the re-stamp committed once a hull, and the production store's commit waits for
-  the batch before it. Now the re-stamp runs only at a lease that the realm did not hold before the reply, writes
-  nothing where both fences read the same, and stages its write, so one drain commits once. Rows 16–18 PASS, each
-  control fails at its row, and G-RESTAMP-WRITE takes 1.33 ms for 100 re-stamps in one drain (the tolerance 5 ms; the
-  old form 405 ms). The cut-off case is READ: D-3's self-fence does not release the hull, so F1b is not the whole cure
-  (R3; F1c in section 4.2). The residues R1–R4 are D-PHYS-1 (jj)–(mm). A real restart from a file stays in the cluster
-  session (section 5, item 5).
+- ★ BUILT AND RUN (PH37; the step 1 plan's §3.40–§3.44; NOT A RULING; COMMITTED LOCALLY on PH38's word, pushed by PH41).
+  The design CORRECTED this item's cure before the build: one test of the fence is not sufficient (§3.40), so the
+  release also needs three checks in memory (the lease not held before the reply, the realm's own realm head held, no
+  lock) and the floor `GENESIS.next()`, and the realm re-stamps its berth row at its own lease. G-STALE-HULL
+  rows 1–15 PASS on two shard kinds; each control fails; G-BERTH-READ 5.5 µs a read at the median (the tolerance 20 µs).
+  ★ CORRECTED BY §3.43–§3.44 after a review of the run: the re-stamp committed once a hull, and the production store's
+  commit waits for the batch before it. Now the re-stamp runs only at a lease that the realm did not hold before the
+  reply, writes nothing where both fences read the same, and stages its write, so one drain commits once.
+  Rows 16–18 PASS, each control fails at its row, and G-RESTAMP-WRITE takes 1.33 ms for 100 re-stamps in one drain (the
+  tolerance 5 ms; the old form 405 ms). The cut-off case is READ: D-3's self-fence does not release the hull, so F1b is
+  not the whole cure (R3; F1c in section 4.2). The residues R1–R4 are D-PHYS-1 (jj)–(mm). A real restart from a file
+  stays in the cluster session (section 5, item 5).
 
 **F2. The re-home's gap past the ledger's window (D-PHYS-1 (y)).**
 - **Can it happen today?** YES by a reading of the code, NOT MEASURED. A real forward re-home fires only after the
@@ -334,8 +338,8 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 
 | Item | Can it happen today? | When the track builds it |
 |---|---|---|
-| (s) `carry` gives no number for two opposite ups (the height where the pull and the centrifugal balance, 88 000 km from the home planet's centre) | Not on the home planet: that height lies outside its realm's bound (30 127 km). On a body whose realm reaches that height, yes | with S1.8 (the same step code) |
-| (e) an arrival over a realm that holds no ground yet loses its gap (carried straight, no pull) | At a realm's boot only | with S1.8 |
+| (s) `carry` gives no number for two opposite ups (the height where the pull and the centrifugal balance, 88 000 km from the home planet's centre) | Not on the home planet: that height lies outside its realm's bound (30 127 km). On a body whose realm reaches that height, yes | with S1.8 (the same step code). ★ BUILT AND RUN with S1.8 (the step 1 plan's §3.47 item 9; the form before gave no number for 73 of 106 opposite ups and no turn for 33); its residue D-PHYS-1 (rr) |
+| (e) an arrival over a realm that holds no ground yet loses its gap (carried straight, no pull) | At a realm's boot only | with S1.8. ★ BUILT AND RUN with S1.8 (the step 1 plan's §3.47 item 9): in its catch-up an arrival over ground that answers nothing steps as in open space; its residue D-PHYS-1 (ss), the put-back of 5.35 m at the window's 52 ticks |
 | PH22's (a): a body in flight over ground whose fine tiles are not held meets the rows; while the ground comes, it meets no floor | Yes, on a fast low flight | with step 3's frontier rule (G-FRONTIER) |
 | (b) a hull's own push is nought over the gap: a hull that held itself drops by g × gap (0.78 m/s in 4 ticks) | Yes, on the ladder's hover | with the hull's own controls (P8); no hull software exists to hold it |
 | (t) at the promote's tick a look that comes with the promote turns about the crossed facing's own up | Yes, one frame | with S1.9 part 3 |
@@ -347,7 +351,10 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | (h) the gap's length in the cluster | NOT MEASURED | the cluster session (F2) |
 | PH20's (b) the floor's curve is not monotone (about 3 mm over a plain before a sharp fall); (c) at a cube face's edge the stencil reads the next face's cells at this face's places | Yes, small | with step 3's ground (the tiles read the same floor) |
 | PH20's (d) the cost of the floor's read is derived, not measured (0.1–0.9 ms a walker step) | — | measured in the window session; the memo of the cells first if it is too high |
-| The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates |
+| The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates. ★ NOT MEASURED by S1.8: its gates read loose things only; see S1.8's (pp) for the grid's one-way drift |
+| S1.8's (pp): the record's grids drift one way at a steady speed whose step is not a whole number of cells (6.375 µm in 31 steps; a hull alike) | Yes: 29 mm an hour at 8 m/s and 36 mm an hour at 15 m/s (an exact replay of the rounding); at most 90 mm an hour at any speed (PH40) | ★ the p3 correction KEPT BY PH40; a cure changes PH-Q4's form (the owner's word) |
+| PH40's (vv): the record's grids at slow motion: a coast under 25 µm/s on an axis does not move on it, and a pull under 2.5 × 10⁻⁸ m/s² changes no speed | In open space only (over a floor rest by law starts at 0.977 mm/s); no player can see it | a reading in the game first; a cure changes PH-Q4's form (the owner's word) |
+| S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured) | Yes, in a realm that holds many loose things at rest | a reading with child realms first, then its own design |
 | SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
 | F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
 
@@ -380,7 +387,7 @@ These are not the physics track's code. They are listed so that nothing is lost:
 ## 5. The recommended order
 
 1. Commit §3.35's fix (on the owner's word; PH35's "proceed" is not a commit word, so it waits). ★ DONE: committed
-   locally with F1 on PH36's word ("Commit please"), not pushed.
+   locally with F1 on PH36's word ("Commit please"), pushed by PH41.
 2. F1, the hull's re-home: the red test first, then its three parts, with its gates. ★ BUILT AND RUN (four parts;
    the step 1 plan's §3.37–§3.39; committed locally on PH36's word).
 2b. F1b, the stale copy (found after F1's run): the red test in the stub rig first, then the cure. The track's decision
@@ -388,8 +395,11 @@ These are not the physics track's code. They are listed so that nothing is lost:
     comes with the fixes that the track recommends now, before S1.8. Its code is the code that F1 opened (the exterior's
     head, the berth rows).
     ★ BUILT AND RUN (PH37; the step 1 plan's §3.40–§3.42; CORRECTED by §3.43–§3.44; committed locally on PH38's word,
-    not pushed).
-3. S1.8, loose things, with (s) and (e).
+    pushed by PH41).
+3. S1.8, loose things, with (s) and (e). ★ BUILT AND RUN (PH39's "Proceed"; the step 1 plan's §3.45–§3.47; COMMITTED AND
+   PUSHED on PH41's word): every gate passes except one clause: the p3 scenario test FAILED as written (6.375 µm
+   against 1 µm: the record's grids), and its known answer on those grids is the track's PROPOSED CORRECTION, ★ KEPT BY
+   PH40; the interest fold's n² walk cured.
 4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.

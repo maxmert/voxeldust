@@ -290,6 +290,8 @@ pub(crate) fn evaluate_realm_boundaries(
         .values()
         .map(|d| d.entity)
         .chain(owned_transients.0.keys().copied())
+        // ★ EVERY LOOSE THING AT REST (S1.8): it keeps its per-entity state while it rests, as a hull does.
+        .chain(owned_transients.still().iter().map(|(e, _)| *e))
         // ★ EVERY HELD CHILD (S1.5): a child at rest keeps its per-child state while it rests.
         .chain(driven.held().filter_map(DirectoryKey::exterior_entity))
         .collect();
@@ -360,10 +362,11 @@ pub(crate) fn evaluate_realm_boundaries(
         .filter(|(_, t)| t.status.is_held())
     {
         let pose = t.pose;
-        // A HELD TRANSIENT reads the book at ITS OWN stamp (row 18 of the instant table): it
-        // re-advances AFTER this scan, so its stamp is the previously authored instant — inside the
-        // window by construction (the `+1` in `placement_window_ticks`). Bit-identical to the old
-        // per-stamp solve. Do NOT reorder the re-advance ahead of this scan in this arc.
+        // A HELD TRANSIENT reads the book at ITS OWN stamp (row 18 of the instant table): the realm's
+        // law steps it AFTER this scan (★ S1.8, `stub::loose`), so its stamp is the previously authored
+        // instant — inside the window by construction (the `+1` in `placement_window_ticks`). A thing AT
+        // REST is in the book's second part, which this scan never reads, so its old stamp never
+        // reaches the ledger. Do NOT reorder the law's step ahead of this scan in this arc.
         let anchor = book_anchor(&regions.ix_of, config.realm, owning_realm(pose.frame));
         let book = match placements.0.at(anchor, pose.universe_tick) {
             Ok(b) => b,

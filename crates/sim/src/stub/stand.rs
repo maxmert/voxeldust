@@ -143,6 +143,10 @@ pub struct Standing {
     carried_last: u64,
     /// ★ THE GROUND UNDER THE REALM'S WALKERS (S1.6): the patches each walker's footprint read at its last step.
     walkers: BTreeMap<vd_core::EntityId, Vec<u64>>,
+    /// ★ THE PATCHES WHOSE GROUND CHANGED AT THIS TICK (S1.8; the step 1 plan's §3.45 item 6): the stand stays the one
+    /// caller of [`Ground::changed`] (the call drains the ground's list), and it leaves the list here for the loose
+    /// things' pass later in the same tick.
+    changed_now: Vec<u64>,
 }
 
 impl Standing {
@@ -162,6 +166,13 @@ impl Standing {
     #[must_use]
     pub fn ramps(&self, child: RealmId) -> bool {
         self.ramps.contains_key(&child)
+    }
+
+    /// ★ THE PATCHES WHOSE GROUND CHANGED AT THIS TICK (S1.8), as the stand's pass of this tick read them; empty where the
+    /// realm holds no ground.
+    #[must_use]
+    pub fn changed_now(&self) -> &[u64] {
+        &self.changed_now
     }
 
     /// The children over any of `patches`, each once.
@@ -490,6 +501,32 @@ impl vd_core::law::ContactFloor for BodyFloor<'_> {
     }
 }
 
+/// ★ A POINT BODY'S FLOOR (S1.8; the step 1 plan's §3.45 item 2): the ground under the body's centre, with no footprint and
+/// no clearance, held by the grip the ground states there. It reads the ground once at a place (one radius and one grip),
+/// not at the 15 points of a body's footprint. `None` where the ground is not held there, or at the realm's very centre.
+///
+/// **Example.** A piece of debris over the home planet's plain: its floor is the plain's radius under its centre, and
+/// Byerlee's 0.85 holds it there.
+pub(crate) struct PointFloor<'a> {
+    /// The realm's ground.
+    pub ground: &'a dyn Ground,
+}
+
+impl vd_core::law::ContactFloor for PointFloor<'_> {
+    fn floor_at(&self, at: DVec3) -> Option<vd_core::law::FloorAt> {
+        let up = at.normalize_or_zero();
+        if up == DVec3::ZERO {
+            return None; // the realm's very centre has no ground under it
+        }
+        let radius = self.ground.radius_m(up)?;
+        Some(vd_core::law::FloorAt {
+            floor_m: radius,
+            ground_m: radius,
+            mu: self.ground.grip(up),
+        })
+    }
+}
+
 /// ★ WHETHER A BODY'S WHOLE FOOTPRINT AT `at` IS ON FINAL GROUND (ruling PH22): every point of it ([`Ground::final_at`]).
 pub(crate) fn final_under(ground: &dyn Ground, at: DVec3, shape: Boundary, facing: DQuat) -> bool {
     let (half, axes) = box_of(shape, facing);
@@ -557,6 +594,7 @@ pub(crate) fn stand_on_ground(
     mut standing: ResMut<Standing>,
 ) {
     let Some(ground) = source.0.as_deref() else {
+        standing.changed_now.clear();
         return;
     };
     let now_s = secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s);
@@ -573,4 +611,5 @@ pub(crate) fn stand_on_ground(
     }
     standing.carried_last = standing.step(&mut regions, &mut driven, now_s);
     standing.keep(ground);
+    standing.changed_now = changed;
 }

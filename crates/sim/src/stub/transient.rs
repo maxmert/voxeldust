@@ -1,8 +1,12 @@
 //! THE TRANSIENT LANE: debris and projectiles, crossing in BATCHES.
 //!
-//! Owns: the transients this shard tracks, their Held/Arriving/Departing tiers, the closed-form
-//! re-advance that keeps them moving, and the four-phase batch hand-off (release → adopt → promote
-//! → complete) with its dead-source and dead-destination closures.
+//! Owns: the transients this shard tracks, their Held/Arriving/Departing tiers, the book's two parts
+//! (the moving things and the things at rest), and the four-phase batch hand-off (release → adopt →
+//! promote → complete) with its dead-source and dead-destination closures.
+//!
+//! Does NOT own how a loose thing moves. ★ S1.8 (ruling PH39; the step 1 plan's §3.45): the realm's
+//! one law steps each held moving thing (`stub::loose`, outside this module's fences) and moves a
+//! thing that comes to rest into the book's second part; the closed-form re-advance is gone.
 //!
 //! Does NOT own: a second transfer machinery. Durable and transient are a POLICY FAN-OUT on ONE
 //! set of machinery (HR2) — the difference is the commit point, not the code path. A transient is
@@ -123,8 +127,112 @@ impl TransientStatus {
 /// The transients this shard tracks, by entity id (D-7). The `is_held()` subset is the
 /// `TRANSIENT-AUTHORITY-HELD` oracle ground truth — anchored to the realm-lease fence, never the
 /// directory. Sits beside `Dots`/`GhostColliderRegistration` (a sibling held-set, not a fork).
+///
+/// ★ TWO PARTS (S1.8; the step 1 plan's §3.45 item 5): the first holds the MOVING things (every tier),
+/// the second ([`StillThings`]) the things AT REST. A thing at rest is held and settled, so the
+/// walks over the moving map (containment, the batch emit, the adoption re-drive, the law's pass)
+/// never read it, and its old stamp never reaches the ledger. The walks that must see every held
+/// thing read both parts: the interest rows, containment's live set, the self-fence and the
+/// harness's report.
 #[derive(Resource, Debug, Default)]
-pub struct OwnedTransients(pub BTreeMap<EntityId, Transient>);
+pub struct OwnedTransients(pub BTreeMap<EntityId, Transient>, pub StillThings);
+
+impl OwnedTransients {
+    /// The things at rest (the book's second part).
+    #[must_use]
+    pub fn still(&self) -> &StillThings {
+        &self.1
+    }
+}
+
+/// ★ THE LOOSE THINGS AT REST (S1.8; the step 1 plan's §3.45 items 5–8): each thing's record as it
+/// rested (held and settled, its velocity nought) and the patches of ground under it — the lookup a
+/// changed patch wakes it by. The realm does NOT keep the ground under a thing at rest (item 8): the
+/// patches are only the wake's lookup.
+///
+/// **Example.** A rock rests on the home planet's plain over patch 1. No pass visits it. When the
+/// tile of patch 1 changes, the change wakes it: it leaves this part and the law steps it again.
+#[derive(Debug, Default)]
+pub struct StillThings {
+    things: BTreeMap<EntityId, Transient>,
+    on_patch: BTreeMap<u64, BTreeSet<EntityId>>,
+    patches_of: BTreeMap<EntityId, Vec<u64>>,
+}
+
+impl StillThings {
+    /// How many things rest.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.things.len()
+    }
+
+    /// Whether nothing rests.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.things.is_empty()
+    }
+
+    /// The thing at rest, if `entity` rests here.
+    #[must_use]
+    pub fn get(&self, entity: &EntityId) -> Option<&Transient> {
+        self.things.get(entity)
+    }
+
+    /// Every thing at rest, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {
+        self.things.iter()
+    }
+
+    /// The patches under a thing at rest (the wake's lookup), if it rests here.
+    #[must_use]
+    pub fn patches_of(&self, entity: &EntityId) -> Option<&[u64]> {
+        self.patches_of.get(entity).map(Vec::as_slice)
+    }
+
+    /// The thing comes to rest over `patches`: it joins this part (a thing already here is replaced).
+    pub(crate) fn rest(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) {
+        self.remove(&entity);
+        for p in &patches {
+            self.on_patch.entry(*p).or_default().insert(entity);
+        }
+        self.patches_of.insert(entity, patches);
+        self.things.insert(entity, thing);
+    }
+
+    /// The thing leaves this part (a wake, an adoption of the same id, a removal); `None` if it did not rest here.
+    pub(crate) fn remove(&mut self, entity: &EntityId) -> Option<Transient> {
+        for p in self.patches_of.remove(entity).unwrap_or_default() {
+            let emptied = self.on_patch.get_mut(&p).is_some_and(|set| {
+                set.remove(entity);
+                set.is_empty()
+            });
+            if emptied {
+                self.on_patch.remove(&p);
+            }
+        }
+        self.things.remove(entity)
+    }
+
+    /// ★ THE WAKE (item 6): every thing over any of `patches` leaves this part, each once, in order.
+    pub(crate) fn wake_over(&mut self, patches: &[u64]) -> Vec<(EntityId, Transient)> {
+        let over: BTreeSet<EntityId> = patches
+            .iter()
+            .filter_map(|p| self.on_patch.get(p))
+            .flatten()
+            .copied()
+            .collect();
+        over.into_iter()
+            .filter_map(|e| self.remove(&e).map(|t| (e, t)))
+            .collect()
+    }
+
+    /// Every thing leaves this part (the self-fence).
+    pub(crate) fn clear(&mut self) {
+        self.things.clear();
+        self.on_patch.clear();
+        self.patches_of.clear();
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Slice 3d/3e — the per-shard geometric transfer-TRIGGER state (`evaluate_realm_boundaries`).
@@ -168,24 +276,14 @@ pub(crate) fn on_transient_crossing_grant(
     }
 }
 
-/// Per-shard system (D-7b): RE-ADVANCE every AUTHORITATIVELY-HELD transient's pose by its closed-form
-/// continuity each tick — debris is a MOVING object, so a frozen-on-cut pose would teleport. Runs on
-/// BOTH source and dest, each from its OWN stamped origin (no double-advance: the dest re-advances
-/// from the pose it ADOPTED, which the source already advanced to its emit tick, so by composability
-/// of constant-velocity motion the dest lands exactly where the source's trajectory would). The
-/// UNCOUNTED `Arriving` (dest mid-flight) + `Departing` (source released) tiers are SKIPPED — they are
-/// not rendered, and the dest catches up in one closed-form step at promote. Per-shard-LOCAL over
-/// `owned.0`, zero cross-shard read → `par_iter_mut`-ready for the D-7c burst (zero logic change). The
-/// f64 pose feeds ONLY render + the batch payload, NEVER a control discriminant (Category-A; the
-/// crossing trigger compares integer cells, P4/P5).
 /// Re-stamp every SIMULATING durable dot's pose to the current tick (Stage B4 machinery fix — the
 /// cure for rehome_one_mechanism §4u refutation 8). A durable pose advanced its stamp ONLY when
 /// input applied, so an input-idle (parked) occupant was measured — by the containment scan AND the
 /// hand-off flush, both of which resolve MOVING-child placements at the POSE's stamp — against a
 /// world frozen at its last-input tick: a planet could sweep straight through a parked ship and no
-/// crossing would ever fire. Transients already re-advance every tick ([`readvance_transients`]);
-/// this is the SAME rule on the durable tier (HR2: one machinery — the class split was an accident,
-/// not a design). Players are `Frozen` continuity, so [`kinematics::advance_continuity`] is a pure
+/// crossing would ever fire. The loose things move every tick too (★ S1.8: the realm's law steps each
+/// held one, `stub::loose`); this is the SAME freshness on the durable tier (HR2: one machinery — the
+/// class split was an accident, not a design). Players are `Frozen` continuity, so [`kinematics::advance_continuity`] is a pure
 /// re-stamp: position untouched — stopped means stopped at P3 (P5 inertia rides this same seam).
 pub(crate) fn readvance_dots(
     config: Res<StubConfig>,
@@ -207,8 +305,7 @@ pub(crate) fn readvance_dots(
         if in_flight.0.contains_key(&dot.entity) {
             continue;
         }
-        // Mirrors `readvance_transients`: `saturating_sub` is monotonic-forward-only (a backward
-        // target yields dt = 0), accel is ZERO (empty space through P4). ★ ONE STEP LENGTH (S1.4): the
+        // `saturating_sub` is monotonic-forward-only (a backward target yields dt = 0), accel is ZERO (empty space through P4). ★ ONE STEP LENGTH (S1.4): the
         // realm's time factor dilates the step, as it does the walk and the driven children's step.
         let dt_s = now.0.saturating_sub(dot.pose.universe_tick.0) as f64
             * config.tick_dt_s
@@ -220,40 +317,6 @@ pub(crate) fn readvance_dots(
             dt_s,
             now,
         );
-    }
-}
-
-pub(crate) fn readvance_transients(
-    config: Res<StubConfig>,
-    clock: Res<ClockSample>,
-    mut owned: ResMut<OwnedTransients>,
-) {
-    let now = clock.universe_tick;
-    for (entity, t) in owned.0.iter_mut() {
-        if t.status.is_held() {
-            // ★ NO RE-CLAMP ON THE FLIGHT PATH (owner ruling 2026-08-27, the ungoverned rock: *"a
-            // transfer NEVER changes that speed — a destination realm's ceiling limits what it may
-            // ADD, never what a thing arrives with (a re-clamp is a jump, and a jump is a seam)"*).
-            // This scaled every held transient's velocity down to the governed ceiling each tick —
-            // and walked the whole roster to find it (the galaxy wedge, 2026-09-05). A piece of
-            // debris arrives at its own speed and keeps it. Deleted 2026-09-05.
-            // The SINGLE tick_dt_s chokepoint (no inline literal); `saturating_sub` enforces
-            // monotonic-forward-only — a backward target yields dt=0 (no motion), never negative time.
-            // accel = ZERO: a stub is empty space with no gravity field (P5's SphericalSpace introduces
-            // the seed-derived analytic gravity — same primitive, non-zero accel, no system rewrite).
-            // ★ ONE STEP LENGTH (S1.4): the realm's time factor dilates the step, never the clock (the walk
-            // and the driven children's step take the same length).
-            let dt_s = now.0.saturating_sub(t.pose.universe_tick.0) as f64
-                * config.tick_dt_s
-                * config.time_multiplier;
-            t.pose = kinematics::advance_continuity(
-                continuity_of(*entity),
-                t.pose,
-                DVec3::ZERO,
-                dt_s,
-                now,
-            );
-        }
     }
 }
 
@@ -431,6 +494,9 @@ pub(crate) fn adopt_transient_batch(
                         continue;
                     }
                 };
+                // ★ ONE THING, ONE PLACE (S1.8): the batch's record replaces a copy at rest, as it
+                // replaces a moving one.
+                let _ = owned.1.remove(&item.entity);
                 owned.0.insert(
                     item.entity,
                     Transient {
@@ -700,8 +766,9 @@ pub(crate) fn on_transient_discard(
 /// RETAINED (authority.rs owns them); only the held-set-anchored transients are lost. The `+= 0` on
 /// an empty set is a covered straight-line no-op (the happy path never loses the realm).
 pub(crate) fn self_fence_drop_transients(owned: &mut OwnedTransients, stats: &mut StubStats) {
-    // GROSS eviction count (ops visibility) — every tier.
-    stats.transients_dropped += owned.0.len() as u64;
+    // GROSS eviction count (ops visibility) — every tier, and ★ every thing at rest (S1.8: the book's
+    // second part; a thing at rest is settled, so it is a resident eviction, never a hand-over loss).
+    stats.transients_dropped += (owned.0.len() + owned.1.len()) as u64;
     // HANDOVER-attributable per-kind LOSS (the D-7b.3 budget gate reads THIS, never the gross count):
     // only `is_in_handover()` items are an in-flight transfer loss; a settled `Held{outbound: None}`
     // is a resident eviction OUT of budget scope. A corrupt kind tag (HR2 — never decode-to-default)
@@ -714,4 +781,5 @@ pub(crate) fn self_fence_drop_transients(owned: &mut OwnedTransients, stats: &mu
         }
     }
     owned.0.clear();
+    owned.1.clear();
 }

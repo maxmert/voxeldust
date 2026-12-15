@@ -294,8 +294,9 @@ impl StubConfig {
 /// The ledger's backward window, in ticks: wide enough that every message-carried instant a lane can
 /// legitimately ask for is still retained — the hand-off hold window (a retained ghost's stamp is at
 /// most `handoff_hold_ttl_ticks` old) and the relay retain TTL (an observed-interior row is pruned
-/// past it), plus ONE tick for the held transients' stamp-lags-by-one shape (they re-advance AFTER
-/// the containment scan reads them). Derived, never a magic number.
+/// past it), plus ONE tick for the held moving transients' stamp-lags-by-one shape (★ S1.8: the
+/// realm's law steps them AFTER the containment scan reads them; a thing at rest is never scanned).
+/// Derived, never a magic number.
 pub(crate) fn placement_window_ticks(config: &StubConfig) -> u32 {
     u32::try_from(
         u64::from(config.handoff_hold_ttl_ticks)

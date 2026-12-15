@@ -593,6 +593,16 @@ fn aoi_decide(
                     origin: ObserverOrigin::Occupancy,
                 }),
         )
+        // ★ A LOOSE THING AT REST (S1.8; the step 1 plan's §3.45 item 5) is held too: an observer at its place, and it
+        // keeps its realm alive, as a moving one does.
+        .chain(owned.still().iter().map(|(e, t)| AoiObserver {
+            id: ObserverId::Transient(*e),
+            pos: t.pose.pos,
+            vel: t.pose.vel,
+            reach: 0.0,
+            outside_from_m: None,
+            origin: ObserverOrigin::Occupancy,
+        }))
         .chain(child_observers)
         .chain(interest_proxy)
         .collect();
@@ -700,9 +710,11 @@ fn aoi_decide(
     candidates.extend(interest_latch.iter().copied());
     let mut found: Vec<RealmId> = Vec::new();
     let generation = regions.roster_generation();
-    query_memo
-        .0
-        .retain(|id, _| observers.iter().any(|o| o.id == *id));
+    // ★ ONE LOOKUP A MEMORY (S1.8's timing reading, the step 1 plan §3.47; the track's decision under PH30): the
+    // memory keeps the observers of this tick. A walk of every observer for each memory cost n² a tick: 2 400 loose
+    // things at rest added 2.1 ms to the star system's tick. The set gives the same memories in n·log n.
+    let ids: BTreeSet<ObserverId> = observers.iter().map(|o| o.id).collect();
+    query_memo.0.retain(|id, _| ids.contains(id));
     for o in &observers {
         match o.outside_from_m {
             Some(d_out) => candidates.extend(regions.children_reachable_from_outside(d_out)),

@@ -21,28 +21,28 @@ const HULL_HALF: DVec3 = DVec3::new(6.0, 3.0, 20.0);
 
 /// The home planet's `G·M` word, m³/s² (ruling PH15), its day, s, and its level (its datum and its sea), m — the words
 /// the bins pin (`crates/bins/tests/one_law_field.rs`).
-const HOME_GM_WORD: u64 = 398_512_734_331_776;
-const HOME_DAY_S: f64 = 259_597.0;
-const HOME_LEVEL_M: f64 = 6_341_670.037 + 3_660.0;
+pub(super) const HOME_GM_WORD: u64 = 398_512_734_331_776;
+pub(super) const HOME_DAY_S: f64 = 259_597.0;
+pub(super) const HOME_LEVEL_M: f64 = 6_341_670.037 + 3_660.0;
 /// The game's tick, s.
-const GAME_DT: f64 = 0.02;
+pub(super) const GAME_DT: f64 = 0.02;
 
-fn home_gm() -> f64 {
+pub(super) fn home_gm() -> f64 {
     vd_core::law::gm_of_word(HOME_GM_WORD)
 }
 
-fn home_turn() -> DVec3 {
+pub(super) fn home_turn() -> DVec3 {
     DVec3::new(0.0, 0.0, std::f64::consts::TAU / HOME_DAY_S)
 }
 
 /// The home planet's field as its composition root composes it: the point mass of its `G·M` word at its centre.
-fn home_field() -> vd_core::law::FieldFn {
+pub(super) fn home_field() -> vd_core::law::FieldFn {
     let gm = home_gm();
     vd_core::law::FieldFn(Arc::new(move |at, _| vd_core::law::point_mass_pull(gm, at)))
 }
 
 /// The ambient the placement writer composes from the realm's field, its told turn and its level.
-fn home_ambient() -> Ambient {
+pub(super) fn home_ambient() -> Ambient {
     Ambient {
         field: Some(home_field()),
         turn: Some(home_turn()),
@@ -63,7 +63,7 @@ fn floor_along(up: DVec3) -> f64 {
 }
 
 /// `n` directions spread over the sphere (a Fibonacci lattice; no direction at a pole).
-fn spread(n: usize) -> Vec<DVec3> {
+pub(super) fn spread(n: usize) -> Vec<DVec3> {
     (0..n)
         .map(|i| {
             let z = 1.0 - (2.0 * i as f64 + 1.0) / n as f64;
@@ -77,14 +77,14 @@ fn spread(n: usize) -> Vec<DVec3> {
 /// The test's ground: the level's sphere, its patches the stand rig's five, each patch dropped by a stated depth; a patch
 /// held "not final" answers its radius but is not the final ground (PH22's gates).
 #[derive(Default)]
-struct Ball {
+pub(super) struct Ball {
     dropped: Mutex<BTreeMap<u64, f64>>,
     changed: Mutex<Vec<u64>>,
     not_final: Mutex<std::collections::BTreeSet<u64>>,
 }
 
 impl Ball {
-    fn patch(dir: DVec3) -> u64 {
+    pub(super) fn patch(dir: DVec3) -> u64 {
         if dir.x > 0.5 {
             1
         } else if dir.y > 0.5 {
@@ -98,7 +98,7 @@ impl Ball {
         }
     }
 
-    fn drop_patch(&self, patch: u64, by: f64) {
+    pub(super) fn drop_patch(&self, patch: u64, by: f64) {
         *self
             .dropped
             .lock()
@@ -127,7 +127,7 @@ impl Ball {
     }
 }
 
-struct Shared(Arc<Ball>);
+pub(super) struct Shared(pub(super) Arc<Ball>);
 
 impl Ground for Shared {
     fn grip(&self, _: DVec3) -> f64 {
@@ -308,7 +308,7 @@ impl Rig {
 }
 
 /// The radial height and radial speed of a motion.
-fn radial(m: &AuthoredMotion) -> (f64, f64) {
+pub(super) fn radial(m: &AuthoredMotion) -> (f64, f64) {
     let (p, v) = (m.metres(), m.vel_mps());
     (p.length(), v.dot(p) / p.length())
 }

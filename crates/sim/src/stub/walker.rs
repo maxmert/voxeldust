@@ -212,6 +212,10 @@ pub(crate) struct WalkerRealm<'a> {
     pub instants: (f64, f64),
     /// The step's length, seconds: the tick's times the realm's time factor.
     pub dt_s: f64,
+    /// ★ Whether the step is one of an arrival's catch-up, its last step too (S1.8's rider (e); the step 1 plan §3.45
+    /// gate 9): there a ground that answers nothing under the walker is no floor for the step (an arrival never waits,
+    /// PH22).
+    pub catching_up: bool,
 }
 
 /// ★ WHAT THE WALKER'S OWN PUSH DOES IN ONE STEP (S1.9 part 1; the step 1 plan's §3.29 item 2).
@@ -228,8 +232,9 @@ pub(crate) enum Intent {
 /// ★ ONE STEP OF ONE WALKER (S1.6): its push from its intent, its body and its suit, then the one step of the driven
 /// children, then its up. `intent` is the stick it holds or the hold of a hand-over (S1.9 part 1). Returns the push the
 /// legs or the suit made (in the realm's axes, before the drive's grid), or `None` where the walker WAITS (its realm holds
-/// ground, but not under it; or, born at a login, its ground is not final yet, PH22, or its ground comes and is not here,
-/// the track's decision after PH22; or its own state has not landed, PH33): it is not stepped.
+/// ground, but not under it, outside an arrival's catch-up — in a catch-up step that ground is no floor, S1.8's rider
+/// (e); or, born at a login, its ground is not final yet, PH22, or its ground comes and is not here, the track's decision
+/// after PH22; or its own state has not landed, PH33): it is not stepped.
 pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>) -> Option<DVec3> {
     // ★ NO THING BEFORE ITS BYTES (PH33; the step 1 plan's §3.33 item 2): an occupant whose own state has not landed is
     // not stepped; the law never moves a stand-in.
@@ -299,13 +304,15 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
             clearance_m: 0.0,
             friction: false,
         });
-    let here = match &floor {
-        Some(f) => {
-            let Some(here) = f.floor_at(at) else {
-                return None; // the realm holds no ground under it yet: it waits
-            };
-            Some(here)
+    let here = match floor.as_ref().map(|f| f.floor_at(at)) {
+        Some(Some(here)) => Some(here),
+        // ★ AN ARRIVAL NEVER WAITS (PH22; S1.8's rider (e)): during its catch-up a ground that answers nothing under it is
+        // no floor for the step, so the step is the step of open space. After the gap such a walker waits (registered).
+        Some(None) if realm.catching_up => {
+            floor = None;
+            None
         }
+        Some(None) => return None, // the realm holds no ground under it yet: it waits
         None => None,
     };
     let (t1, turn) = (realm.instants.1, realm.ambient.turn.unwrap_or(DVec3::ZERO));
@@ -432,6 +439,8 @@ fn intent_of(walker: &Walker, walk_stick: Option<[f32; 3]>) -> Option<Intent> {
 ///   to the realm's tick, each at its own instants, by this realm's own law; the steps of the gap hold, and the last step
 ///   holds or follows a stick that came before it. A record ahead of the realm takes no step; a gap past the ledger's
 ///   window takes the one step of the tick. Each is counted. Until its first stick here the arrival holds its speed.
+///   ★ An arrival never waits (PH22; S1.8's rider (e)): in the steps of its catch-up a ground that answers nothing under
+///   it is no floor, so it steps as in open space. After the gap such a walker waits, as any walker does (registered).
 /// - **No thing before its bytes (PH33; the step 1 plan's §3.33 item 2).** An occupant whose own state has not landed is
 ///   not stepped, and each tick of it is counted (`occupants_without_state`).
 ///
@@ -493,7 +502,8 @@ pub(crate) fn step_walkers(
         let home = dot.pose.frame == config.frame;
         // ★ THE GAP (§3.29 item 3): an arrival's first step here steps from its record's tick; any other walker takes the
         // one step of this tick.
-        let steps = if std::mem::take(&mut walker.catches_up) {
+        let catching_up = std::mem::take(&mut walker.catches_up);
+        let steps = if catching_up {
             let gap = crate::stub::drive::Gap::of(dot.pose.universe_tick, now, bound);
             gap.count(&mut stats);
             gap.steps.max(u64::from(gap.refused))
@@ -511,6 +521,7 @@ pub(crate) fn step_walkers(
                     kinematics::secs_since_epoch(end, tick_hz),
                 ),
                 dt_s,
+                catching_up,
             };
             // The steps of the gap hold; the last step follows the walker's intent.
             let intent = if end < now.0 { Intent::Hold } else { last };

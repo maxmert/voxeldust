@@ -13,8 +13,9 @@
 
 use std::collections::BTreeSet;
 use vd_core::entity_kind::{DurabilityClass, EntityKind};
-use vd_core::glam::DVec3;
-use vd_core::pose::RealmId;
+use vd_core::glam::{DQuat, DVec3};
+use vd_core::law::MotionRecord;
+use vd_core::pose::{LatticePos, RealmId, Tier};
 use vd_core::{AccountId, BatchId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
 use vd_harness::fabric::{CrashWhen, FaultFabric};
 use vd_harness::oracle::{verify_transient_authority_held, verify_transient_conservation_tick};
@@ -60,8 +61,12 @@ fn transient_batch_ctx(batch: TransferId, dst_fence: vd_core::Fence) -> SagaCtx 
 
 /// Assert the DEST holds `debris` at a pose that lies on its closed-form ballistic trajectory from the
 /// seeded origin (D-7b: no teleport across the cut, correct re-advance, NO double-advance). The dest's
-/// re-advanced pose at universe-tick `t` must equal `pos0 + vel·(t - tick0)·tick_dt_s` — proving the
-/// source's incremental advance + the dest's re-advance compose to the one trajectory. `pos0`/`tick0`
+/// pose at universe-tick `t` must equal `pos0 + vel·(t - tick0)·tick_dt_s` on the record's grids
+/// ([`on_the_record_grid`]; the known answer CORRECTED on PH40's word, 2026-12-15: the law
+/// writes each tick's end onto them) — proving the source's steps + the dest's steps compose to the one
+/// trajectory. The distance to the true line is printed as a reading, and on each axis it stays within the
+/// grid's rounding, 0.5 µm a write (the plan §3.45 gate 5's own bound; a check that does not read the
+/// record's code). `pos0`/`tick0`
 /// come from the SHARED [`TRANSIENT_SEED_POS0`]/[`TRANSIENT_SEED_TICK0`] (one source with the seed
 /// helper — the expected trajectory can never silently drift from what was seeded).
 fn assert_debris_on_ballistic_trajectory(topo: &mut Topology, debris: EntityId, vel: DVec3) {
@@ -80,23 +85,63 @@ fn assert_debris_on_ballistic_trajectory(topo: &mut Topology, debris: EntityId, 
         dest_stub_config().frame,
         "the settled transient pose is stated in the dest realm's own frame"
     );
-    let dt_s =
-        (dest_pose.universe_tick.0 - TRANSIENT_SEED_TICK0.0) as f64 * dest_stub_config().tick_dt_s;
-    let expected = TRANSIENT_SEED_POS0 + vel * dt_s;
+    let ticks = dest_pose.universe_tick.0 - TRANSIENT_SEED_TICK0.0;
+    let dt_s = ticks as f64 * dest_stub_config().tick_dt_s;
+    let expected = on_the_record_grid(
+        TRANSIENT_SEED_POS0,
+        vel,
+        ticks,
+        dest_stub_config().tick_dt_s,
+        dest_pose.frame.tier(),
+    );
+    let got = dest_pose
+        .pos
+        .delta_m(vd_core::pose::LatticePos::ORIGIN, dest_pose.frame.tier());
+    // THE READING: the distance to the true line (no grid), which the grid's rounding moves one way.
+    let line = TRANSIENT_SEED_POS0 + vel * dt_s;
+    println!(
+        "p3 debris at {vel:?} m/s after {ticks} ticks: {:.3} µm off the true line, {:.3} µm off the line on the \
+         record's grids",
+        (got - line).length() * 1.0e6,
+        (got - expected).length() * 1.0e6
+    );
     assert!(
-        (dest_pose
-            .pos
-            .delta_m(vd_core::pose::LatticePos::ORIGIN, dest_pose.frame.tier())
-            - expected)
-            .length()
-            < 1.0e-6,
+        (got - expected).length() < 1.0e-6,
         "debris off its ballistic trajectory: got {:?}, expected {expected:?} (dt_s={dt_s})",
         dest_pose.pos
+    );
+    // THE TRUE LINE'S OWN BOUND (ADDED with PH40's correction; the step 1 plan §3.45 gate 5, written before the run:
+    // "each step rounds the place to the µm, at most 0.5 µm a step"): on each axis the debris stands within 0.5 µm a
+    // rounding of the true line, the start's write and one write a tick. This check does not read the record's code.
+    let bound_m = 0.5e-6 * (ticks + 1) as f64 + 1.0e-9;
+    assert!(
+        (got - line).abs().max_element() <= bound_m,
+        "debris off the true line past the grid's rounding: got {got:?}, the line {line:?}, the bound {bound_m} m"
     );
     assert!(
         (dest_pose.pos.offset() - TRANSIENT_SEED_POS0).length() > 1.0,
         "the debris actually MOVED from its origin (a static check would be vacuous)"
     );
+}
+
+/// ★ THE STRAIGHT LINE ON THE RECORD'S GRIDS (the known answer CORRECTED on PH40's word, 2026-12-15;
+/// the step 1 plan §3.47). The law steps a loose thing and writes each tick's end onto the record's grids (ruling
+/// PH-Q4): a cell of 2⁻¹⁰ m and whole micrometres in it. A step that is not a whole number of cells rounds, and the
+/// cell (976.5625 µm) is not a whole number of micrometres. Before S1.8 the closed form carried the stamped pose in
+/// `f64`, so the known answer was `pos0 + vel·t`. With no field, no turn and no ground the law moves a thing on that
+/// line, written at each tick.
+///
+/// **Example.** A debris at −8 m/s on a 0.05 s tick steps −0.4 m, which is −409.6 cells. After 31 ticks it stands at
+/// −6.399993625 m, 6.375 µm over the closed form's −6.4 m (the first run's FAILED reading). A step of 30 m is 30 720
+/// whole cells, so that line lands on the closed form exactly.
+fn on_the_record_grid(pos0: DVec3, vel: DVec3, ticks: u64, tick_dt_s: f64, tier: Tier) -> DVec3 {
+    let write = |at: LatticePos| {
+        MotionRecord::write(at, vel, DQuat::IDENTITY, DVec3::ZERO, tier, 0).place()
+    };
+    let start = write(LatticePos::at(vd_core::glam::I64Vec3::ZERO, pos0));
+    (0..ticks)
+        .fold(start, |at, _| write(at.translated(vel * tick_dt_s, tier)))
+        .delta_m(LatticePos::ORIGIN, tier)
 }
 
 /// Step `topo` `ticks` times, asserting per-tick TRANSIENT-CONSERVATION (no transient COUNTED-held by

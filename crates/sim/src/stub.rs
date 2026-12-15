@@ -49,6 +49,7 @@ mod handoff;
 pub mod interest;
 mod kinds;
 pub mod lineage;
+pub mod loose;
 mod placement;
 pub mod reach;
 mod realm_head;

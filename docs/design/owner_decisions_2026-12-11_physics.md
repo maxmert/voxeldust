@@ -1515,7 +1515,7 @@ track's decision under PH30.
 
 The track built S1.9 part 2 under PH30. The plan's §3.31 holds the design and the gates (written before the build and the
 run); §3.32 holds the runs. Each item below is the track's decision under PH30. No tolerance changed. COMMITTED
-LOCALLY in one commit with PH33 on the owner's word ("Commit and proceed", 2026-12-14); not pushed.
+LOCALLY in one commit with PH33 on the owner's word ("Commit and proceed", 2026-12-14); pushed by PH41.
 1. ★ THE RECORDS CROSS WITH THE OCCUPANT (PH32 item 1, B144). `vd_core::occupant::Records` holds the body, the suit with
    its switch, and the switch key's parity. The source ships them in the crossing's existing `state` bytes, by the
    kind's TLV schema. The destination reads them whole, or it REFUSES the crossing: it adopts nothing, acks nothing, and
@@ -1598,7 +1598,7 @@ LOCALLY in one commit with PH33 on the owner's word ("Commit and proceed", 2026-
 
 The track built PH33 under PH30. The plan's §3.33 holds the design and the gates (written before the build and the run);
 §3.34 holds the run. Each item below is the track's decision under PH30. No tolerance changed. COMMITTED LOCALLY in
-one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); not pushed.
+one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); pushed by PH41.
 1. ★ ONE TABLE OF KINDS (`vd_sim::stub::kinds`). The receiver makes one call (`kinds::land`), and the table finds the
    thing's row by its id: a player lands as an occupant from its records, a hull as its new parent's child from its
    exterior bytes. A kind with no row is refused and counted (`crossing_kind_refused`); its bytes are never read as a
@@ -1650,7 +1650,7 @@ one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); n
 
 - The owner: *"Commit and proceed. Then please give me the plan on all the fixes and on remaining physics work (this is
   what we started initially here)"*
-  1. ★ COMMIT: S1.9 part 2 and PH33 are COMMITTED LOCALLY in one commit (`20667c02`), not pushed.
+  1. ★ COMMIT: S1.9 part 2 and PH33 are COMMITTED LOCALLY in one commit (`20667c02`), pushed by PH41.
   2. ★ PROCEED: the track built the next fix that it named (the step 1 plan's §3.35–§3.36). NOT COMMITTED: the commit
      word covered the work that existed then.
   3. ★ THE PLAN: `docs/investigation/2026-12-14/physics_plan.md` (the track's plan, NOT A RULING): what closes step 1,
@@ -1658,7 +1658,7 @@ one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); n
      whether they can happen in today's game, the owner's word in one list, and one question.
 - What stands: PH30, PH23's condition, SL6, no commit and no push without the owner's word, B74, PH-Q14.
 
-### PH34's build: the source keeps a thing whose kind has no row (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+### PH34's build: the source keeps a thing whose kind has no row (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, pushed by PH41)
 
 The plan's §3.35 holds the design and the gates (written before the build and the run); §3.36 holds the run. Each item
 is the track's decision under PH30. No tolerance changed.
@@ -1708,7 +1708,7 @@ is the track's decision under PH30. No tolerance changed.
   orchestrator crashes at the commit, it reads them back and the player hovers on. If the planet's shard dies while the
   player stands on a beach, the player is lost; that case is the later topic of item 2.
 
-### PH35's build: F1, the hull's re-home (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+### PH35's build: F1, the hull's re-home (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH36's word, pushed by PH41)
 
 The plan's §3.37 holds the design and the gates (written before the red test, the build and any run); §3.38 holds the
 red run and §3.39 the run. Each item is the track's decision under PH30. No tolerance changed. No wire change and no SL6
@@ -1780,7 +1780,7 @@ ask: the re-home command already carries any directory key and the thing's bytes
 - What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14.
 - Example: the track builds F1b with its red test first, records each run, and asks for the commit at the end.
 
-### PH37's build: F1b, the stale copy of a hull (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+### PH37's build: F1b, the stale copy of a hull (2026-12-14; NOT A RULING; COMMITTED LOCALLY on PH38's word, pushed by PH41)
 
 The plan's §3.40 holds the design and the gates (written before the red test, the build and any run); §3.41 holds the
 red run and §3.42 the run; §3.43 holds the correction after a review of the run (written before its build and its runs)
@@ -1830,7 +1830,7 @@ across a realm boundary, no SL6 ask.
 
 - The owner: *"Commit please. What is next in the plan?"*
   1. ★ COMMIT: F1b and its correction (PH37's build; the step 1 plan's §3.40–§3.44) are COMMITTED LOCALLY in one commit,
-     not pushed.
+     pushed by PH41.
   2. ★ THE QUESTION ANSWERED (the track's answer from the plan's section 5, not a ruling): the next item is S1.8, loose
      things (item 3), and after it S1.9 part 3, the band follows the thing's own motion (item 4). The cluster session,
      the owed runs and the window session (items 5–7) wait for the owner's word (B74). The track reads the question as
@@ -1838,3 +1838,117 @@ across a realm boundary, no SL6 ask.
 - What stands: PH30, PH23's and PH35's conditions, SL6, no push without the owner's word, B74, PH-Q14.
 - Example: a hull sheds a piece of debris over the home planet. Today the debris flies on in a straight line and never
   rests. After S1.8 it falls by the realm's pull, touches the ground and rests there after 1 s.
+
+## PH39. PROCEED: S1.8, LOOSE THINGS (2026-12-14)
+
+- The owner, after PH38's answer: *"Proceed"*
+  1. ★ THE PLAN PROCEEDS in its order (`docs/investigation/2026-12-14/physics_plan.md`, section 5, item 3): S1.8, loose
+     things under the law, with the plan's two riders (s) and (e). The track reads "Proceed" as NOT a commit word.
+  2. ★ THE DESIGN AND THE GATES are written in the step 1 plan's §3.45 before the red test, the build and any run
+     (PH-Q14). Each item is the track's decision under PH30.
+- What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14.
+- Example: a hull sheds a piece of debris 100 m over the home planet's plain. After S1.8 the planet's shard steps it by
+  the planet's pull: it lands 4.5 s later, stops on the ground and rests 1 s after that. No pass steps it again until
+  the ground under it changes.
+
+### PH39's build: S1.8, loose things (2026-12-14; NOT A RULING; COMMITTED AND PUSHED on PH41's word; the p3 correction KEPT BY PH40)
+
+The plan's §3.45 holds the design and the gates (written before the red test, the build and any run); §3.46 holds the
+red run and §3.47 the build and its runs. Each item is the track's decision under PH30. No wire change, no new data
+across a realm boundary, no SL6 ask. One older gate's known answer changes only on the owner's word (item 5).
+1. ★ THE RED RUN FIRST (§3.46): on today's code the debris did not fall. After 2 000 ticks it stood 99.9999998 m over
+   its floor: the closed form moved it only along its velocity, which was nought.
+2. ★ THE LAW STEPS A LOOSE THING (`loose::step_loose_things`, in group B after containment): each held moving thing
+   takes the law's one step with the walker's gap rule; it rests by the hull's rest test (`drive::rests_at_end`) into
+   the book's second part (`StillThings`); the stand's changed patches wake it. The closed form (`readvance_transients`)
+   is deleted.
+3. ★ THE INTEREST FOLD'S n² WALK CURED (found by the timing reading; older than S1.8): the memory walked every observer
+   for each memory; now each memory takes one lookup in a set, and the same memories stay. 2 400 things at rest added
+   2.11 ms to a tick before the cure and 0.25 ms after it.
+4. ★ THE RIDERS: `carry` takes half a turn for opposite ups (the form before gave no number for 73 of 106 and no turn
+   for 33; every other pair keeps its bits); in its catch-up an arrival over ground that answers nothing steps as in
+   open space (`WalkerRealm::catching_up`).
+5. ★ FOUND AT THE RUN, THE ONE QUESTION: the p3 scenario test FAILED as written (6.375 µm against its 1 µm check after
+   31 ticks). The cause is the record's grids (PH-Q4): the cell (976.5625 µm) is not a whole number of micrometres, so a
+   steady step that is not a whole number of cells rounds one way (+0.2 µm a step). A hull coasts the same since S1.4
+   (RUN). THE TRACK'S PROPOSED CORRECTION (in the working tree): the known answer on the record's grids with the 1 µm
+   kept, and on each axis the true line within 0.5 µm a write (gate 5's own bound, a check that does not read the
+   record's code); the distance to the true line printed (6.375 µm against a bound of 16 µm). The owner's word is owed
+   (PH-Q14) before any commit; if the owner refuses it, the test goes back to the true line and stays red. ★ KEPT BY
+   PH40 (the track's judgment that the owner's condition holds).
+- The run (§3.47): G-LOOSE-FALL (+0.0181 µs and +0.2034 µs against 1 µs), G-LOOSE-REST, the structural part of
+  G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-IDENTICAL, G-FENCE-LOOSE, G-CARRY-OPPOSITE and G-ARRIVAL-NO-GROUND PASS; the older
+  tests that §3.47 item 8 lists pass, and the two registered reds of `frame_conversion_e2e` keep their messages and
+  numbers; fmt and clippy are clean.
+- PH35's condition: a crash of a loose thing's shard loses it, at rest too (counted by its kind's budget); on the test
+  ground a falling thing costs 0.27–0.28 µs a step of the law (on the game's ground NOT MEASURED); a thing at rest costs
+  the law nothing, and 0.08–0.105 µs a tick in the interest fold in a realm with no child realm (with children NOT
+  MEASURED); a thing at rest keeps its realm awake, as a held moving loose thing did before S1.8.
+- Registered (D-PHYS-1 (nn)–(uu)), among them: the put-back after a gap over ground that answers nothing (0.0317 m after
+  4 ticks, 5.35 m after the window's 52), the record's one-way drift (29 mm an hour at 8 m/s and 36 mm an hour at
+  15 m/s), and a thing at rest that is still an observer of the interest fold.
+- Not run: HR5's coverage of S1.8's lines, the cluster gates (B74), a reading with child realms, a reading on the game's
+  ground, a run in the game, and the scenario files that read no loose thing (§3.47).
+- Example: a debris let go 200 m over the home planet's plain lands 6.359118 s later by the planet's pull (0.07 µs from
+  the known answer) and rests 1 s after its landing. For 10 000 ticks no pass steps it. Then its patch drops 2 m: the
+  debris wakes, falls and rests again on the new floor.
+
+## PH40. KEEP THE p3 CORRECTION IF THE MATH IS CLOSE TO REALITY, BELIEVABLE AND SEAMLESS (2026-12-15)
+
+- The owner, after PH39's build and its one question (item 5): *"If your math and checks produce close to reality,
+  believable and seamless experience, keep it"*
+  1. ★ A CONDITION, NOT A RULING ON THE GRID. The owner gives the keep on a condition, and the track judges the
+     condition. PH-Q4's grid stays as ruled. A cure of the grid's drift still changes PH-Q4's form, and it needs the
+     owner's word.
+  2. ★ THE TRACK'S JUDGMENT: THE CONDITION HOLDS, SO THE p3 CORRECTION IS KEPT (PH39's build, item 5; the step 1 plan's
+     §3.47 item 5). The p3 test's known answer is CORRECTED on PH40's word: the straight line on the record's grids,
+     with the 1 µm check. The true-line bound is ADDED: on each axis the debris stands within 0.5 µm a write of the true
+     line.
+  3. ★ CLOSE TO REALITY. The law's fall times are within 0.21 µs of the closed form (G-LOOSE-FALL: +0.0181 µs and
+     +0.2034 µs against 1 µs; RUN). The grid moves a coasting thing off its true line by at most 0.5 µm a step on each
+     axis, at any speed (derived from the grid). So at the game's 50 Hz its speed is off by at most 25 µm/s on each
+     axis, and in one hour its place is off by at most 90 mm on each axis.
+  4. ★ BELIEVABLE. That bound is the claim. The replay (item 6) gives examples only: at the sampled walk and flight
+     speeds (1.4–20 m/s) it reads 0.003–0.31 µm a step; the largest sample, 0.31 µm a step at 4.64 m/s, is 55 mm in one
+     hour over 16.7 km of travel. A thing at rest stays exact.
+  5. ★ SEAMLESS. The drift does not jump: each step moves a thing by its true step within 1 µm. A crossing gives the
+     same bits on both sides (G-LOOSE-SEAM-GAP, RUN; the p3 debris stands 0.000 µm off the line on the record's grids
+     across the cut, RUN).
+  6. ★ THE REPLAY (an exact replay of the record's arithmetic outside the repo: `LatticePos::translated`, then
+     `MotionRecord::write`, in IEEE doubles with ties to even; NOT a run of the game). Its anchor is p3's own run: from
+     (4, 5, 6) m at (20, 0, −8) m/s, 31 ticks of 0.05 s, it reads −6.399993625 m on z, 6.375 µm off the true line, as
+     the p3 scenario test read (RUN); the fast debris reads 0.000 µm, as that test read (RUN). Then one hour at the
+     game's tick (0.02 s), on one axis, at sampled speeds from 1 µm/s to 2 000 m/s:
+     - the worst drift of the sampled speeds is 0.48 µm a step (86 mm in one hour), at 24 µm/s;
+     - at +8 m/s the place leads its true line by 0.16 µm a step (29 mm in one hour); at +15 m/s it lags by 0.20 µm a
+       step (36 mm in one hour); the drift turns with the direction of the motion. CORRECTED: the step 1 plan's §3.47
+       item 5 said "its sign follows the direction of the motion", which is false at 15 m/s;
+     - a step of whole cells (100, 500, 1 000 and 2 000 m/s) does not drift.
+  7. ★ THE LIMITS, REGISTERED (D-PHYS-1 (vv)). A coast under 25 µm/s on an axis does not move on that axis: its step is
+     under half a micrometre and rounds to nothing (the replay). Between 25 and 50 µm/s it moves at 50 µm/s. Over a
+     floor this does not show, because rest by law starts at 0.977 mm/s, about 39 times faster: only open space reaches
+     it. Found beside it (read in the code, NOT RUN): the law writes the velocity onto the record's grid of a nanometre
+     per second at each step, so a pull under 2.5 × 10⁻⁸ m/s² changes no speed.
+  8. ★ WHAT PH40 DOES NOT COVER: the put-back after a gap over ground that answers nothing (5.35 m after the window's
+     52 ticks; D-PHYS-1 (ss)) is a jump from the same build. It stays registered; its cure is step 3's frontier rule.
+- What stands: PH30, PH23's and PH35's conditions, SL6, PH-Q4's grid, no commit or push without the owner's word, B74,
+  PH-Q14. The track reads PH40 as NOT a commit word.
+- Example: a piece of debris leaves a hull at 8 m/s along one of the star system's axes. After one hour it is 28.8 km
+  away, and its record stands 29 mm ahead of its true line. No player can see 29 mm at 28.8 km. When the debris crosses
+  into the planet's realm, the planet's shard steps it on from the same bits.
+
+## PH41. COMMIT AND PUSH (2026-12-15)
+
+- The owner, after PH40's record: *"Commit and push please"*
+  1. ★ COMMIT: S1.8, loose things (PH39's build; the step 1 plan's §3.45–§3.47), with PH40's p3 correction, is
+     COMMITTED in one commit.
+  2. ★ PUSH: the track's branch goes to the remote with this commit and the four local commits before it: `70d877c3`
+     (S1.9 part 1), `20667c02` (S1.9 part 2 and PH33), `75e3368f` (PH34–PH36: a kind with no row, F1) and `ab4a81ae`
+     (PH37–PH38: F1b). The push moves the remote branch forward from `ae1cb2d8` with no rebase. The branch's base stays
+     the remote `perf` (`0e30ec77`).
+  3. ★ THE OLDER MARKERS: in the records of those four commits, each "not pushed" now reads "pushed by PH41".
+- What stands: PH30, PH23's and PH35's conditions, SL6, PH-Q4's grid, no commit or push without the owner's word, B74,
+  PH-Q14. The track reads PH41 as NOT a "proceed": the next item in the plan, S1.9 part 3 (the band follows the
+  thing's own motion), starts at the owner's next word.
+- Example: the owner pulls the track's branch on another machine. There, as here, the planet's shard steps a piece of
+  debris by the planet's pull: the debris falls, rests on the ground, and wakes when the ground under it changes.

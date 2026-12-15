@@ -149,6 +149,8 @@ fn g_look_arrival_an_arrival_keeps_its_look_on_the_realms_level() {
         coming: false,
         instants,
         dt_s: GAME_DT,
+        // An arrival's first step is a step of its catch-up.
+        catching_up: true,
     };
     walker_step(&mut dot, Intent::Hold, &realm).expect("the walker steps");
     let turned = angle(look * DVec3::NEG_Z, gaze(&dot));

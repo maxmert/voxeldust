@@ -91,6 +91,8 @@ fn held_steps(dot: &mut Dot, n: u64, k: u64, coming: bool) {
                 kinematics::secs_since_epoch(n + j, 1.0 / GAME_DT),
             ),
             dt_s: GAME_DT,
+            // The reference of a catch-up steps as one.
+            catching_up: true,
         };
         assert!(
             walker_step(dot, Intent::Hold, &realm).is_some(),
@@ -198,6 +200,137 @@ fn g_seam_gap_2_an_arrival_takes_one_ordinary_step_for_each_tick_of_its_gap() {
                 "{label}: it holds until its first stick here, and it steps its gap once"
             );
         }
+    }
+}
+
+/// One G-ARRIVAL-NO-GROUND run on a rig of `kind`: the walker moves by `stick` from `start` to the tick `N` on the plain,
+/// then its realm's ground becomes `ground`, it arrives at its own record of `N`, and the realm ticks at `N + k`. The rig.
+fn arrival_over(
+    kind: NodeKind,
+    start: DVec3,
+    stick: [f32; 3],
+    ground: Option<Box<dyn Ground>>,
+    k: u64,
+) -> Rig {
+    let mut rig = home_rig(kind);
+    log_in(&mut rig, start);
+    for t in T0..=N {
+        let _ = tick_at(&mut rig, t, vec![stick_at(t, stick)]);
+    }
+    let record = walker_on(&rig).pose;
+    assert_eq!(record.universe_tick, UniverseTick(N));
+    rig.world.insert_resource(GroundSource(ground));
+    let _ = arrive_at(&mut rig, record);
+    let _ = tick_at(&mut rig, N + k, vec![]);
+    rig
+}
+
+/// A ground that answers nothing anywhere: the plain, not held.
+fn unheld() -> Option<Box<dyn Ground>> {
+    Some(Box::new(Round {
+        held: false,
+        ..Round::PLAIN
+    }))
+}
+
+/// The largest gap `rig` stepped.
+fn gap_of(rig: &Rig) -> u64 {
+    rig.world.resource::<StubStats>().arrival_gap_ticks_max
+}
+
+/// The walker's distance from its realm's centre, metres.
+fn radius_of(dot: &Dot) -> f64 {
+    dot.pose
+        .pos
+        .delta_m(LatticePos::ORIGIN, dot.pose.frame.tier())
+        .length()
+}
+
+/// ★ G-ARRIVAL-NO-GROUND (S1.8's rider (e); the step 1 plan §3.45 gate 9, written there before the run). A walker arrives
+/// with a gap of 4 ticks in a realm that holds ground, but none under the walker (`floor_at` answers nothing). It steps its
+/// whole gap with no floor (an arrival never waits, PH22): its state equals, bit for bit, the state of the same steps in
+/// open space (a realm with no ground), its stamp is N + 4 and the gap reads 4. Both cases, on a star system's shard and on
+/// a planet's shard, and the two kinds give the same bits (HR4).
+///
+/// ADDED after the run (the step 1 plan §3.47), for the two items the rider registers:
+/// 1. After its gap, over ground that still answers nothing, the walker waits: at N + 5 its state is its state at N + 4,
+///    bit for bit, and its stamp reads N + 5 (exact). CORRECTED at its first run: the clause first asked for the stamp
+///    N + 4 and FAILED with N + 5. A player's continuity is `Frozen`, so the re-advance gives a walker that waits the
+///    realm's tick and leaves its place.
+/// 2. A reading: the walk's case on a planet's shard, its ground back after the gap. The floor puts the walker back onto
+///    it in one step. The size of that step at a gap of 4 ticks and at the ledger's window (PH16 asks for the step's size).
+///
+/// **Example.** A player falls from a hull's ramp into the home planet's realm while the planet's shard has no tile under
+/// the player yet. The player's first step there takes the four ticks of the gap and falls on; the player never stops in
+/// the air.
+#[test]
+fn g_arrival_no_ground_an_arrival_steps_its_whole_gap_where_its_ground_answers_nothing() {
+    for (name, start, stick) in cases() {
+        let mut by_kind = Vec::new();
+        for (shard, kind) in [
+            ("a star system's shard", system_kind()),
+            ("a planet's shard", planet_kind()),
+        ] {
+            let label = format!("{name}, {shard}");
+            let mut over_none = arrival_over(kind, start, stick, unheld(), 4);
+            let in_open_space = arrival_over(kind, start, stick, None, 4);
+            let after_gap = walker_on(&over_none);
+            same_walker(&after_gap, &walker_on(&in_open_space), &label);
+            assert_eq!(
+                after_gap.pose.universe_tick,
+                UniverseTick(N + 4),
+                "{label}: the stamp"
+            );
+            assert_eq!(gap_of(&over_none), 4, "{label}: the gap");
+            assert_eq!(gap_of(&in_open_space), 4, "{label}: the gap in open space");
+            // Item 1: after its gap it waits.
+            let _ = tick_at(&mut over_none, N + 5, vec![]);
+            let waited = walker_on(&over_none);
+            same_walker(
+                &waited,
+                &after_gap,
+                &format!("{label}: it waits after its gap"),
+            );
+            assert_eq!(
+                waited.pose.universe_tick,
+                UniverseTick(N + 5),
+                "{label}: the stamp after its gap"
+            );
+            by_kind.push(after_gap);
+        }
+        same_walker(
+            &by_kind[0],
+            &by_kind[1],
+            &format!("{name}: the two shard kinds"),
+        );
+    }
+    // Item 2: the put-back, a reading.
+    let (_, start, stick) = cases()[1];
+    let window = {
+        let rig = home_rig(planet_kind());
+        u64::from(crate::stub::placement_window_ticks(
+            rig.world.resource::<StubConfig>(),
+        ))
+    };
+    let at_n = radius_of(&walker_on(&moved_to_n(start, stick)));
+    for k in [4, window] {
+        let mut rig = arrival_over(planet_kind(), start, stick, unheld(), k);
+        assert_eq!(gap_of(&rig), k, "a gap of {k} ticks is stepped");
+        let fell = walker_on(&rig);
+        rig.world
+            .insert_resource(GroundSource(Some(Box::new(Round::PLAIN))));
+        let _ = tick_at(&mut rig, N + k + 1, vec![]);
+        let back = walker_on(&rig);
+        let put_back_m = radius_of(&back) - radius_of(&fell);
+        println!(
+            "G-ARRIVAL-NO-GROUND READING: a walk's arrival with a gap of {k} ticks fell to {:.4} m under its place at N; \
+             its ground back, the floor put it {put_back_m:.4} m up in one step",
+            at_n - radius_of(&fell)
+        );
+        assert!(
+            put_back_m > 0.0,
+            "gap {k}: the floor puts the walker back up"
+        );
     }
 }
 
@@ -667,6 +800,7 @@ fn g_seam_picture_the_destination_takes_up_the_sources_last_row_by_one_ordinary_
                     kinematics::secs_since_epoch(N + k, 1.0 / GAME_DT),
                 ),
                 dt_s: GAME_DT,
+                catching_up: false,
             };
             assert!(
                 walker_step(&mut one, Intent::Stick(stick), &realm).is_some(),

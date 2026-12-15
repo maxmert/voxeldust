@@ -38,6 +38,8 @@ mod handoff;
 mod interest;
 /// ★ PH33's GATES: a thing crosses as its own bytes, no shard builds a thing, the re-home restores it, a kind with no row is refused.
 mod kinds;
+/// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
+mod loose;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
 mod movement;
 /// The ONE WRITER: a parent authoring its direct children's placements and every SL1 conversion built on it.

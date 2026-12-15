@@ -51,8 +51,8 @@ of the terrain track uses that eye.
 | S1.5 | REST BY LAW (PH-Q3, PH-Q11). PARKED is deleted as a state of a body (`stand.rs:84`). Rest is derived: a support, Coulomb's hold on the radial floor, and slow for 1 s under 0.977 mm/s. A body at rest is not stepped and no pass visits it. A push, a contact or a change of its support wakes it. | `crates/sim/src/stub/stand.rs`, `drive.rs` | G-REST, G-SCALE |
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
 | S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
-| S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
-| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, not pushed); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, not pushed); §3.40–§3.44: F1b, a realm that comes back from its file releases its stale copy of a hull, with its correction (built and run, COMMITTED LOCALLY on PH38's word, not pushed). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+| S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). ★ BUILT AND RUN (2026-12-14, PH39's "Proceed"; §3.45–§3.47; NOT A RULING; COMMITTED AND PUSHED on PH41's word): every gate passes except one clause: the p3 scenario test FAILED as written (gates 5 and 8) on the record's grids (6.375 µm against 1 µm), its known answer on those grids the track's PROPOSED CORRECTION (★ KEPT BY PH40); the interest fold's n² walk cured (2 400 things at rest 2.11 → 0.25 ms a tick); the riders (s) and (e) built and run; the law's pass is in `crates/sim/src/stub/loose.rs`. | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, pushed by PH41); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.40–§3.44: F1b, a realm that comes back from its file releases its stale copy of a hull, with its correction (built and run, COMMITTED LOCALLY on PH38's word, pushed by PH41). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
 Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
 the owner. No slice merges into `perf` without the owner's word (PH7).
@@ -3464,7 +3464,7 @@ No tolerance changes. A failure is recorded as FAILED, with its numbers.
 6. **Not run:** HR5's coverage of the new lines and the cluster gates (B74). No file of `vd-bins`,
    `vd-connection-plane` or the client changed.
 7. **Not committed at the run.** The owner's word "Commit and proceed" committed part 2 and PH33 (`20667c02`). This fix
-   waited for its own commit word. ★ COMMITTED LOCALLY on PH36's word, with F1 (`75e3368f`), not pushed.
+   waited for its own commit word. ★ COMMITTED LOCALLY on PH36's word, with F1 (`75e3368f`), pushed by PH41.
 
 Example: a named construction drifts out of a hull's realm. The hull's shard keeps it and counts it once a dwell (5
 ticks). No saga starts. A player at the same place crosses as before.
@@ -3648,7 +3648,7 @@ The red test G-HULL-REHOME (§3.37 gate 1) ran on the code of §3.36 with one in
 Example: the hull flies out of System 7, and the galaxy's shard dies at the commit. The directory says that System 7
 holds the hull again, but System 7 holds nothing, and the hull flies on with no parent for the whole run.
 
-### 3.39 F1's run (2026-12-14; the gates and tolerances of §3.37, written before the run; NOT A RULING; COMMITTED LOCALLY on PH36's word, not pushed)
+### 3.39 F1's run (2026-12-14; the gates and tolerances of §3.37, written before the run; NOT A RULING; COMMITTED LOCALLY on PH36's word, pushed by PH41)
 
 The cure of §3.37 (items 1–4) ran against the gates of §3.37. No tolerance changed. Each item is the track's decision
 under PH30.
@@ -3954,7 +3954,7 @@ as §3.40 says that they must:
 Example: System 7 comes back with the hull that the galaxy now holds. Today System 7 keeps the hull, keeps the row at
 fence 9, and asks the directory for the key on every tick.
 
-### 3.42 F1b's run (2026-12-14; the tolerances of §3.40; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+### 3.42 F1b's run (2026-12-14; the tolerances of §3.40; NOT A RULING; COMMITTED LOCALLY on PH38's word, pushed by PH41)
 
 No tolerance changed. Row 15 of G-STALE-HULL and the deeper file of G-BERTH-READ are ADDED (each before its own run),
 and the second control run on row 8 is ADDED after the first control run.
@@ -4106,7 +4106,7 @@ Example: a star system with 300 hulls that crossed in restarts on a new node, an
 Before the correction the realm commits 300 times and waits for about 299 disk syncs. After it, the realm stages 300
 writes and commits once.
 
-### 3.44 The correction's run (2026-12-14; the tolerances of §3.43; NOT A RULING; COMMITTED LOCALLY on PH38's word, not pushed)
+### 3.44 The correction's run (2026-12-14; the tolerances of §3.43; NOT A RULING; COMMITTED LOCALLY on PH38's word, pushed by PH41)
 
 No tolerance changed. ADDED before its run: G-RESTAMP-WRITE also counts how many of each drain's commits waited for the
 batch before them (the store's own counter), and it checks that each re-stamped row reads back at fence 1 and that each
@@ -4210,6 +4210,303 @@ Example: System 7 restarts on a new node with 300 hulls that crossed in before. 
 key again at 1, so the 300 leases come at fence 1 in one drain. System 7 reads 300 rows, stages 300 writes and commits
 once: about 4 ms of work and at most one disk-sync wait by G-RESTAMP-WRITE's numbers, against about 1.2 s (299 disk
 syncs) in the old form (inferred, NOT RUN at 300).
+
+### 3.45 S1.8, loose things under the law (2026-12-14; ruling PH39, "Proceed"; written before the red test, the build and any run)
+
+**Today (read in the code).**
+- `readvance_transients` moves each held loose thing by its kind's continuity. A debris or a projectile goes on in a
+  straight line with no pull. A dropped block or a rocket only takes a new stamp. Nothing falls and nothing rests.
+- Four per-tick walks read every loose thing: containment, the interest rows, the batch emit and the adoption re-drive.
+- No production code makes a loose thing today. Only tests seed them. The producers come with P6 (blocks) and P11
+  (debris, projectiles, rockets).
+
+**The design (each item the track's decision under PH30).**
+1. **One law, no kind (PH1, B143).** A new module, `stub::loose`, steps each held loose thing by the realm's law: the
+   realm's pull at the step's two instants (its field, its told turn, its level), the floor contact on the realm's
+   ground, and rest by law. It calls the hull's step (`advance_driven_between`) with no push, no turn and no facts. It
+   names no kind, so a dropped block and a rocket fall too (today neither moves). A rocket's guidance is its push, which
+   comes with P11 as what the rocket DOES. The kinds' continuity column is not read for a loose thing any more. It stays
+   for the players' re-stamp (`readvance_dots`).
+2. **A point body.** A loose thing states no facts yet, so the law steps it as a point: no drag (B144: a body without
+   its facts still moves), no spin, and its floor is the ground under its centre, held by the ground's grip. The floor
+   reads the ground once (`stand::PointFloor`), not at the walker's 15 footprint points. Registered: the shape, the mass
+   and the drag of a loose thing come with its producer (P6, P11). They will cross in the existing `TransientItem.state`
+   bytes: an SL6 ask then, with the measured size.
+3. **The step.** The pass takes the slot of `readvance_transients` (group B, after containment and before the batch
+   emit; the group stays at eight systems). The synced clock gates it, as it gates the placement writer: a clock before
+   its first sync writes no place (D-Finding-1). Each moving loose thing steps from its stamp to the realm's tick, one
+   ordinary step a tick at that tick's two instants, within the ledger's window (`Gap::of`, as the walker's gap, §3.29):
+   - normally one step;
+   - at the promote, an arrival's whole gap (PH-Q6: the gap by the ordinary step);
+   - a gap past the window is refused and takes one step, as the walker's (counted, `arrival_gap_refused`);
+   - a stamp after the realm's tick takes no step (counted, `arrival_ahead`).
+
+   A thing in a frame other than the realm's own takes the open ambient and no ground, as the walker does.
+4. **Rest by law (PH-Q3, PH-Q11).** A step passes when it ends on the floor, Coulomb holds the pull there, the speed on
+   the record is under 976 562.5 nm/s, and the thing is settled (`Held{outbound: None}`: no crossing holds it). After 50
+   passing steps in a row (1 s at 0.02 s) the thing rests, and its velocity on the record is nought. The rest test is
+   the hull's, moved into one shared function (`drive::rests_at_end`), so a hull and a loose thing pass by the same
+   code.
+5. **A thing at rest leaves the moving book.** The realm's book of loose things (`OwnedTransients`) gets a second part,
+   the things at rest (`still`): each thing's record and the patches under it. Rest moves a thing into it, and a wake
+   moves it back. So no walk over the moving map reads a thing at rest (the law's pass, containment, the batch emit, the
+   adoption re-drive), and its old stamp never reaches the ledger (no `placement_book_miss`). The walks that must see
+   every held thing read both parts:
+   - the interest rows: a thing at rest is an observer at its place, and it keeps its realm alive, as today;
+   - containment's live set: the thing's state stays while it rests, as a hull's does (S1.5);
+   - the self-fence: it drops and counts both parts;
+   - the harness's report (`owned_transients`, `held_transient_poses`).
+
+   A thing at rest is never in a crossing: rest needs a settled thing, and containment never scans a thing at rest. A
+   grant that comes for it is the existing counted no-op (`transient_grant_noop`). A region that moves over a thing at
+   rest does not take it in, as for a hull at rest (S1.5); the contact of step 3 will wake it. Registered.
+6. **The wake (G-REST item 5).** The stand stays the one caller of `Ground::changed` (the call drains the list). It
+   leaves this tick's list on its book, and the loose step reads it later in the same tick. Each thing at rest over a
+   changed patch wakes at that tick: it goes back to the moving map with the stamp of the tick before (it rested until
+   then: its place held, its velocity nought), and the law steps it at once. G-REST item 3 (a push wakes it) does not
+   apply: nothing pushes a loose thing yet.
+7. **No door into the law.** A thing in the moving map moves by the law, with no call. A promote (`Arriving` to `Held`),
+   a producer's mint (later) and a test's seed put it there. A release or a removal takes it out, and it leaves the law
+   with it. The rest clock's counts live in the law's own small book, rebuilt at each pass from the things that the pass
+   stepped, so the book keeps nothing for a thing that is gone. The things at rest and their patch lookup live in the
+   second part, so the self-fence clears them together.
+8. **No ground kept for a loose thing.** A loose thing at rest does not make the realm keep or solve the tile under it
+   (`Ground::keep`), unlike a hull or a walker. A thousand rocks on a planet must not make its shard hold a thousand
+   tiles with no viewer. The thing's patches are only the wake's lookup. Registered: when its tile leaves memory and
+   comes back, the change wakes it, and the law steps it again (it falls or rests again).
+9. **The fences.** `loose.rs` is outside the three fences. The crossing modules read the second part by a neutral name
+   (`still`). The law's fence gains the new names before the run (gate 7).
+10. **The comments that go stale.** D-7b's "a closed form, NEVER a physics re-step" is amended by PH-Q6 (the crossing's
+    gap by the ordinary step, on the condition of a seamless crossing). The build CORRECTS the doc of
+    `kinematics::advance_continuity` (its transient arms), the text of `register.rs` on `readvance_transients`,
+    containment's "re-advances AFTER this scan" (the law steps after the scan; the order stays), and the doc of
+    `placement_window_ticks` (its "+1" stays true for the moving things).
+
+**PH35's condition.**
+- A crash: a loose thing is of the transient class (D-7d). A crash of its shard loses it, at rest too, counted by its
+  kind's budget. A thing at rest is only in its shard's memory, as a player at rest is until P7 (D-PHYS-1 (cc)). A
+  crash of the orchestrator or the gateway loses nothing more than today.
+- The cost: one law step for each moving thing each tick (about four ground reads with the contact: the start, the
+  normal's two neighbours and the end; none in open space). A thing at rest costs the law nothing, and it is outside the
+  four walks over the moving map. The interest rows still read it (an older walk; gate 3 reads its cost).
+
+**The gates (written before the red test and the run; PH-Q14).** The rig: the shard's own schedule (the unit tests'
+`Rig`) at the game's tick (0.02 s), with G-REST's home planet planted (§3.23: its `G·M` word, its told turn, its level,
+the test ground of five patches at the level).
+
+1. **G-LOOSE-FALL (G-FALL for a loose thing; the red run first).** A debris at rest in the realm's own frame, 100 m over
+   the level's sphere, at the equator and at 45°. Nothing pushes it. The landing time is read as §3.1 reads it (the
+   Hermite cubic on the free step through the floor), counted from the start of its first step. The known answers come
+   from the pinned words: 4.496715 s and 4.495660 s. **Tolerance 1 µs.** Red: on today's code the debris does not fall
+   (FAIL expected).
+2. **G-LOOSE-REST (G-REST items 1, 2, 4 and 5).**
+   - Item 1: the debris let go 200 m over the floor lands by the known answer (1 µs) and rests at the end of its 50th
+     passing step (exact).
+   - Item 2: 10 000 ticks more at rest. At each tick its record is the same bit for bit, the pass steps 0 things, it is
+     in the still part, containment's `placement_book_miss` stays 0, and no `Empty` demand goes to the orchestrator (the
+     interest rows count it). All exact.
+   - Item 3 does not apply (nothing pushes a loose thing; recorded).
+   - Item 4: the shared rest test (`rests_at_end`) on a loose thing on its floor, held: 976 562 nm/s passes and
+     976 563 nm/s does not (exact).
+   - Item 5: the debris at rest on patch 1; the patch drops 2 m at tick k. At the end of tick k it is in the moving map,
+     and the pass stepped it (exact). It falls to the new floor and rests again after 50 passing steps (exact), within
+     the contact's slop (1 mm) of the new floor.
+3. **G-LOOSE-SCALE.**
+   - Structural (exact): at each tick the pass's stepped count equals the count of moving things. With 600 and 2 400
+     things at rest it reads 0.
+   - Timing (a reading for the owner, PH35; a release build, run by hand): first five runs of 1 000 ticks with no loose
+     thing, the noise stated first; then 600 and 2 400 things at rest (the shard's whole tick); then 600 and 2 400
+     falling things (the pass alone) against today's closed form on the same poses. Reported per thing per tick.
+4. **G-LOOSE-SEAM-GAP (PH-Q6; PH16's G-SEAM).** A debris falls under the home planet's field. Run A steps it 40 ticks.
+   Run B ships its record of tick 20 as the batch carries it, adopts it from the batch envelope at tick 21
+   (`Arriving`), promotes it on the orchestrator's drop at tick 24, and lets the law step the gap. At tick 40 the two
+   records are equal bit for bit. A gap past the window takes one step and counts `arrival_gap_refused` 1; a stamp
+   after the realm's tick takes no step and counts `arrival_ahead` 1. All exact.
+5. **G-LOOSE-LINE (today's line where nothing pulls).** With no field, no turn and no ground, the law gives today's
+   straight line. A debris at (10, 0, 0) m/s stamped at tick 98 lies at (2, 0, 0) m at tick 100 with the time factor 2,
+   exactly (today's `readvance_dilates_…` test, unchanged). The grids: when a step `v·dt` is a whole number of µm, N
+   steps give the closed form exactly; otherwise each step rounds the place to the µm (at most 0.5 µm a step). The two
+   p3 scenario tests seed steps of (1, 0, −0.4) m and (30, 6, 0) m a tick at 20 Hz (whole µm), and their gaps (about 10
+   and 18 ticks) lie inside the window (at least 22 ticks at 20 Hz), so their 1 µm check holds unchanged.
+6. **G-IDENTICAL (HR4).** Gates 1, 2 (items 1, 2 and 5) and 4 on a star system's shard and on a planet's shard: equal
+   records, byte for byte.
+7. **G-FENCE-LOOSE.** Before the run, the law's fence gains `step_loose_things`, `LooseLaw`, `PointFloor` and
+   `rests_at_end`, and a planted line with each new name fails the scan (the control). The kinds' fence is unchanged:
+   `loose.rs` names no kind.
+8. **The older tests that can see a change.** Expected unchanged: the transient, movement, containment, crossing and
+   placement tests of `vd-sim`; `crate_isolation`; the scenario files `p3_transient` and `frame_conversion_e2e`. A test
+   that changes is CORRECTED at the run, with its reason.
+9. **The plan's two riders, (s) and (e), each with its own gate.**
+   - (s) **G-CARRY-OPPOSITE.** `carry(u, −u)` gives a half turn (a unit quaternion that turns `u` onto `−u` within
+     10⁻¹²) for the six axis ups and for 100 spread ups. Every other input gives the same bits as the old form: the new
+     arm acts only where the old form gives no number.
+   - (e) **G-ARRIVAL-NO-GROUND.** A walker arrives with a gap of 4 ticks over a realm that holds ground, but none under
+     the walker (`floor_at` answers nothing). It steps its whole gap with no floor (an arrival never waits, PH22), and
+     its record equals the record of the same steps in open space, bit for bit. Red: on today's code it waits and loses
+     its gap (FAIL expected).
+
+No tolerance changes. A failure is recorded as FAILED, with its numbers.
+
+**Example.** A hull sheds a piece of debris 100 m over the home planet's plain. The planet's shard steps it by the
+planet's pull each tick: it lands 4.5 s later, slides to a stop, and rests 1 s after that. From then on no pass steps
+it, until the ground under it changes.
+
+### 3.46 S1.8's red run (2026-12-14; G-LOOSE-FALL on today's code, before the build)
+
+- **The test.** `stub::tests::loose::g_loose_fall_a_debris_falls_by_the_known_answer_on_both_shard_kinds`: the shard's
+  own schedule at 0.02 s, with the home planet's field, told turn, level and test ground planted.
+- **The result: FAILED, as expected.** After 2 000 ticks (40 s) the debris stands 99.9999998 m over its floor (its start
+  place on the µm grid). It never moved: today's re-advance moves a debris only along its velocity, and its velocity is
+  nought.
+- **CORRECTED (the plan's figures, not the gate).** Gate 1 of §3.45 states the known answers 4.496715 s and 4.495660 s.
+  These figures are the S1.1 spike's, which read `G × mass` (3.984775 × 10¹⁴ m³/s²) before PH15. The gate reads the
+  pinned words, as its text says: PH15's `G·M` word (398 512 734 331 776 m³/s²) gives 4.496516 s at the equator and
+  4.495461 s at 45° from 100 m, and 6.359118 s and 6.357625 s from 200 m (gate 2 item 1). The rule and the tolerance
+  (1 µs) do not change.
+
+### 3.47 S1.8's build and its runs (2026-12-14; PH39's "Proceed"; NOT A RULING; COMMITTED AND PUSHED on PH41's word)
+
+**What is built.** The design of §3.45, items 1–10, as written. Each choice is the track's decision under PH30.
+- The law's pass `loose::step_loose_things` runs in group B, after containment. It wakes each thing at rest whose patch
+  changed this tick (`Standing::changed_now`). It steps each held moving thing by the law's one step
+  (`drive::advance_driven_between`), with the gap by `Gap::of`, as a walker's. It moves a thing that rests into the
+  book's second part (`StillThings`, with the patches under it).
+- A hull and a loose thing pass one rest test (`drive::rests_at_end`). The point floor reads the ground under the
+  thing's centre once (`stand::PointFloor`).
+- The closed form `readvance_transients` is deleted (D-PHYS-1 (n) CURED). The walks that must see every held thing read
+  both parts: the interest rows, containment's live set, the self-fence and the harness's report.
+- The law's fence gains `step_loose_things`, `LooseLaw`, `PointFloor` and `rests_at_end`.
+
+**The runs, gate by gate.** The tolerances are those of §3.45. The red run is in §3.46.
+
+1. **G-LOOSE-FALL: PASS.** From 100 m at the equator the law lands at 4.496516409 s, and the known answer is 4.496516391
+   s (+0.0181 µs). At 45° the difference is +0.2034 µs. The tolerance is 1 µs. The two shard kinds give the same
+   records.
+2. **G-LOOSE-REST: PASS.**
+   - Item 1: from 200 m the law lands at 6.359118098 s, and the known answer is 6.359118031 s (+0.0662 µs). The debris
+     lands at tick 418 and rests at tick 468, at the end of its 50th passing step (exact). It lies 0.000187 mm under its
+     floor, inside the slop of 1 mm.
+   - Item 2: 10 000 ticks at rest pass every exact check. The control: with the still part emptied by hand, the realm
+     reports `Empty` at tick 10 550.
+   - Item 4: 976 562 nm/s passes and 976 563 nm/s does not (exact).
+   - Item 5: the patch drops 2 m. The debris wakes at tick 10 469, the pass steps it, and it rests again at tick 10 549,
+     0.000187 mm under its new floor.
+   - The two shard kinds give the same records (HR4).
+3. **G-LOOSE-SCALE.**
+   - Structural: PASS. With 600 and 2 400 things at rest (all rest at tick 150), the pass steps 0 things.
+   - Timing, the first run (a release build on this Mac; the one-minute load average stayed between 5 and 10 in both
+     runs, and another program used about 215 % of a core). With no loose thing the five medians read 2.000–2.291 µs
+     (the noise 0.291 µs). 600 things at rest add 99.250 µs to the whole tick, and 2 400 add 2 110.583 µs: the cost
+     grows faster than the count. The law's pass for 600 falling things: 158.625 µs (0.2644 µs a thing), and the old
+     closed form 3.833 µs (0.0064 µs a thing). For 2 400: 645.916 µs (0.2691 µs a thing), and 15.208 µs (0.0063 µs a
+     thing).
+   - THE CAUSE, older than S1.8 (read in the code, then cured). The interest fold's memory keeps the memories of this
+     tick's observers. For each memory it walked every observer (`aoi.rs`, `query_memo.0.retain(|id, _|
+     observers.iter().any(..))`): n² a tick. Each held thing is an observer (a moving one before S1.8 too), and so is
+     each player. ADDED after the first run (the track's decision under PH30): the observers' ids go into a set, and
+     each memory takes one lookup. The same memories stay.
+   - Timing, the second run (the same machine; the noise 0.458 µs, 2.209–2.667 µs with no loose thing). 600 things at
+     rest add 47.709 µs (0.080 µs a thing), and 2 400 add 252.250 µs (0.105 µs a thing). The law's pass: 164.833 µs for
+     600 falling things (0.2747 µs a thing) and 666.750 µs for 2 400 (0.2778 µs a thing). The old closed form: 0.0081
+     and 0.0064 µs a thing.
+   - So a thing at rest costs the LAW nothing, and the whole tick still pays the interest fold for it: each thing at
+     rest is an observer at its place (§3.45 item 5, an older walk). This rig holds no child realm. The fold visits each
+     candidate child for each observer, so a realm with children pays more: NOT MEASURED (registered, D-PHYS-1 (qq)).
+     CORRECTED: the names of the timing test and the rest test said that things at rest "cost nothing". The new names
+     say what the tests read.
+   - THE RIG'S GROUND (ADDED after a review): both runs plant the test ground, the level's sphere (`Ball`), where a read
+     is one radius. So the law's figures hold its arithmetic and a trivial ground. On the game's ground a read takes
+     sixteen cells (`bins::ground::ShardGround`, the floor between the cells), and a step over ground reads it (§3.45:
+     about four reads a step with the contact). A falling thing's cost on the game's ground: NOT MEASURED.
+4. **G-LOOSE-SEAM-GAP: PASS** on both shard kinds, bit for bit at tick 40. A gap past the window takes one step and
+   counts `arrival_gap_refused` 1. A record ahead takes no step and counts `arrival_ahead` 1.
+5. **G-LOOSE-LINE.** Today's two `readvance_…` tests pass unchanged. The p3 scenario test FAILED as written: gates 5 and
+   8 of §3.45 said that its 1 µm check "holds unchanged".
+   - `p3_moving_debris_re_advances_continuously_across_the_cut` read (35, 5, −6.399993625) m against the closed form's
+     (35, 5, −6.4) m after 31 ticks of 0.05 s: 6.375 µm off.
+   - THE CAUSE: the record's grids (ruling PH-Q4). The place is a cell of 2⁻¹⁰ m and whole micrometres in it, and the
+     cell (976.5625 µm) is not a whole number of micrometres. A step of −0.4 m is −409.6 cells. Each step rounds:
+     −0.0625 µm where the place stays in its cell, and +0.375 µm where it crosses into the next cell (6 steps of 10).
+     That is +0.2 µm a step, one way. An exact replay of the record's write in rationals gives −6.399993625 m: the law's
+     answer to the bit.
+   - CORRECTED, gate 5's text: "when a step `v·dt` is a whole number of µm, N steps give the closed form exactly" is
+     false. A line lands on the closed form exactly when its step is a whole number of cells. The fast p3 debris steps
+     30 m and 6 m (30 720 and 6 144 cells) and reads 0.000 µm.
+   - ADDED: a hull coasts as a loose thing does (`a_coasting_hull_and_a_loose_thing_drift_alike_on_the_records_grids`).
+     The law's one step from (4, 5, 6) m at (20, 0, −8) m/s, 31 steps of 0.05 s, with a hull's facts and with none,
+     gives the same record bit for bit: the cell (35 840, 5 120, −6 554) and the offset (0, 0, 397) µm, 6.375 µm off the
+     true line. So the drift is the grid's, and it is older than S1.8: a hull coasts through the record since S1.4.
+   - A finding beside PH-Q4. PH-Q4 measured an orbit, where "half to even" leaves a random walk. At a steady speed whose
+     step is not a whole number of cells, the rounding goes one way. At the game's tick (0.02 s), an exact replay of the
+     record's rounding (not a run of the game) gives 0.16 µm a step at 8 m/s (28.8 mm an hour) and 0.20 µm a step at 15
+     m/s (36 mm an hour). ★ CORRECTED by PH40's replay: the sign turns with the direction of the motion, but the speed
+     decides whether the place leads or lags its true line (at +8 m/s it leads, at +15 m/s it lags).
+   - ★ THE TRACK'S PROPOSED CORRECTION (★ KEPT BY PH40; the one question of this report). The p3 test's known
+     answer becomes the straight line written onto the record's grids at each tick (`on_the_record_grid`, a replay of
+     `MotionRecord::write`). The 1 µm check stays. ADDED after a review, inside the same proposal: on each axis the
+     debris must also stand within 0.5 µm a write of the true line (the start's write and one write a tick), the bound
+     that gate 5's text states before the run. That check does not read the record's code. The test prints the distance
+     to the true line as a reading. With both checks p3 passes 13 of 13: 6.375 µm against a bound of 16 µm after 31
+     ticks, and 0.000 µm after 55 ticks. Against the true line's 1 µm the proposal is a wider tolerance, which PH-Q14
+     keeps for the owner. The proposal is in the working tree, so the owner's answer comes before any commit. If the
+     owner refuses it, the test goes back to the true line and stays red until the record's grid changes. ★ KEPT BY PH40
+     (the track's judgment that the owner's condition holds; the rulings file's PH40).
+6. **G-IDENTICAL (HR4): PASS.** Gates 1, 2 (items 1, 2 and 5) and 4 give the same records on a star system's shard and
+   on a planet's shard.
+7. **G-FENCE-LOOSE: PASS** (`crate_isolation` 8). Each planted line with a new name fails the scan.
+8. **The older tests.** `vd-sim` 795 pass and 8 ignored (the whole lib, run again after the last edits). `vd-core` 419
+   and `vd-harness` 98 pass; `p3_transient` 13 (with the proposed correction) and `realm_lifecycle_e2e` 12 pass. ADDED
+   after a review (the files that seed or read a loose thing, and the crates that depend on `vd-sim`): `vd-node` 215,
+   `crossing_e2e` 7, `three_shard_round_trip_e2e` 1, `hull_crossing_e2e` 3, `p3_crash_matrix` 6 and `ship_flight_e2e` 1
+   pass. `cargo check --all-targets --keep-going` on `vd-node`, `vd-bins`, `vd-connection-plane` and `vd-io-prod`
+   compiles every target but one: the example `forest_bench` of `vd-bins`, an older fault (its match on `Species` lacks
+   `DwarfPine` and `Willow`, which `perf` added; S1.8 touches neither file). `frame_conversion_e2e`: 16 pass, and its 2
+   registered reds keep the same messages and numbers (D-PHYS-1 (o)); its slow chord-error test is skipped (the track
+   stopped its own first full run after 18 minutes in that test). The older walker tests that build a `WalkerRealm` by
+   hand (in `kinds.rs`, `walker.rs`, `facing.rs` and `seam.rs`) take rider (e)'s new field, and their expectations do
+   not change. ADDED for HR5's arms: a loose thing in another frame moves in open space. It FAILED at its first run
+   (3.19999975 m against the 3.2 m that it asked for: one write onto the record's grid), and it is CORRECTED to the
+   closed form on the record's grid.
+9. **The riders.**
+   - (s) **G-CARRY-OPPOSITE.** The red run: the form before gives no number for 73 of 106 opposite ups and no turn at
+     all for 33 (the first failure: (1, 0, 0) gave NaN). CORRECTED, the gate's text "the new arm acts only where the old
+     form gives no number": the arm also acts where the old form gives no turn (the identity, where the up's length
+     differs from one by a rounding). THE FIX: where the cross product is nought and the dot is negative, `carry` takes
+     half a turn about `from`'s `any_orthonormal_vector`. Green: the 106 ups within 10⁻¹², and 10 200 other pairs with
+     the same bits as before; `vd-core`'s kinematics tests 16 pass. Registered (rr).
+   - (e) **G-ARRIVAL-NO-GROUND.** The red run: on a star system's shard, in the cruise, the arrival over ground that
+     answers nothing stood at its record (cell z −16 080). In open space it moved 1.2 m (cell z −17 309). THE FIX (the
+     track's decision under PH30): `WalkerRealm::catching_up`. In a step of an arrival's catch-up, its last step too, a
+     ground that answers nothing under the walker is no floor, so the step is the step of open space. Green: both cases
+     on both shard kinds equal open space bit for bit, with the stamp N + 4 and the gap 4, and the two kinds give the
+     same bits. S1.6's case (5) (a walker that is not an arrival waits) is unchanged: the walker tests 39 pass.
+   - (e), ADDED for its two registered items. Item 1: after its gap, over ground that still answers nothing, the walker
+     waits. It FAILED at its first run on its stamp clause (N + 5 against the N + 4 that the clause asked for). A
+     player's continuity is `Frozen`, so the re-advance gives a walker that waits the realm's tick and leaves its place.
+     CORRECTED; its state is the same bit for bit. Item 2, a reading: when the ground comes back after the gap, the
+     floor puts the walker back onto it in one step: 0.0317 m after a gap of 4 ticks, and 5.3496 m after 52 ticks (the
+     ledger's window). That step is a seam of that size (PH16), registered (ss).
+10. `cargo fmt --check`, and clippy with `-D warnings --all-targets` on `vd-core`, `vd-sim` and `vd-harness`, and on
+    `vd-tests` with `--no-deps` (again after p3's added bound): clean.
+
+**PH35's statement.**
+- A crash, as §3.45 states: a crash of a loose thing's shard loses it, at rest too, counted by its kind's budget. A
+  crash of the orchestrator or the gateway loses nothing more than today.
+- The cost per thing per tick, at a realm's count (this Mac, a release build, on the test ground): a falling thing
+  0.27–0.28 µs a step of the law (2 400 falling things: 0.67 ms a tick). A thing at rest: nothing in the law, and
+  0.08–0.105 µs in the interest fold in a realm with no child realm (2 400 things: 0.25 ms a tick). On the game's ground
+  and with child realms: NOT MEASURED.
+- A thing at rest keeps its realm awake: it counts as an occupant (gate 2 item 2's control: emptied, the realm reports
+  `Empty`). A held moving loose thing did the same before S1.8. Registered (qq).
+
+**Not run.** HR5's coverage of S1.8's lines, the cluster gates (B74), a reading with child realms (D-PHYS-1 (qq)), a
+reading on the game's ground, a run in the game, the compile of the client crate (it names none of the changed items),
+and the scenario files that read no loose thing (`arrival_race_e2e`, `crossing_nesting_e2e`, `crossing_same_node_e2e`,
+`p0_gates`, `p1_gates`, `p2_transfer_gates`, `p3_orch_kill`, `three_shard_round_trip_durable_e2e`,
+`galaxy_adopt_measure`, `voxel_pins`).
+
+**The one question owed:** the p3 test's proposed correction (item 5). ★ ANSWERED BY PH40: kept, on the owner's
+condition, which the track judges to hold (the rulings file's PH40; D-PHYS-1 (vv)).
 
 ## 4. What a player and the owner see change
 
