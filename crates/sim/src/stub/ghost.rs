@@ -8,19 +8,26 @@
 //! the dot itself — and this module holds distances read live from it, never a copy. The overlap
 //! band is also the retained skeleton the cross-boundary collision seam will hang off; it carries no
 //! collision behaviour today and states so rather than pretending.
+//!
+//! ★ THE COPY FOLLOWS THE THING'S OWN MOTION (the physics track's S1.9 part 3; the step 1 plan's §3.48 items 3–5): the
+//! copy's edge is the thing's distance from the place it crossed when its realm's law first states its reach, plus that
+//! reach — never one speed for the whole server. The owner that leaves ends its copy. A delete removes only the copy of
+//! its own crossing, and never a copy that a return crossing landed on.
+//!
+//! **Example.** A player with the login suit walks at 1.4 m/s out of an area on the home planet into the planet's realm.
+//! The planet's law states that the player can go 11.3 m in the next 20 steps, so the area's node keeps its copy of the
+//! player until the player is 11.3 m past the place it crossed. A player that logs out there ends its copy at once.
 
 use super::{
-    Dot, Dots, HandoffHolds, HoldRole, StubConfig, StubStats, close_hold_at_fence,
-    push_entity_removed,
+    Dot, Dots, HandoffHolds, HoldRole, StubStats, close_hold_at_fence, push_entity_removed,
 };
 use crate::authority::Authority;
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::BTreeMap;
-use vd_core::geometry::OverlapBand;
-use vd_core::pose::{LatticePos, StampedPose};
-use vd_core::{EntityId, Fence, NodeId};
+use vd_core::pose::LatticePos;
+use vd_core::{EntityId, Fence, NodeId, SessionId};
 use vd_wire::intershard::{GhostFlow, InterShardFlow};
 
 /// One ghost-neighbor this shard registered at promote (1d.5b.3b → slice F): the node that RETAINS
@@ -43,6 +50,14 @@ pub struct GhostNeighbor {
     /// terms were sub-millimetre remainders, the walk from here measured ~0 forever, and the ghost this
     /// anchor exists to retire could never be retired.
     pub anchor: LatticePos,
+    /// ★ THE SESSION OF THE DOT THAT THE COPY MIRRORS (S1.9 part 3; the step 1 plan's §3.48 item 3): the sweep finds the
+    /// dot by it, one lookup, never a walk over all the dots.
+    pub session: SessionId,
+    /// ★ THE PROMOTE'S FENCE (§3.48 items 3 and 4): the delete carries it, so it removes the copy of this crossing only.
+    pub fence: Fence,
+    /// ★ THE COPY'S EDGE, metres from the anchor (§3.48 item 3): fixed once, at the first sweep where the dot states its
+    /// reach — its distance from the anchor then (the gap's catch-up) plus that reach. `None` until then.
+    pub edge_m: Option<f64>,
 }
 
 /// DEST-side ghost FEED registry (1d.5b.3b): for each entity this shard OWNS, the ghost-host
@@ -116,19 +131,32 @@ pub(crate) fn on_ghost_flow(
                 (false, _) => {}
             }
         }
-        GhostFlow::Despawn { entity, .. } => {
+        GhostFlow::Despawn {
+            entity,
+            source_fence,
+        } => {
             // Band-exit TEARDOWN (1d.5b.3c → slice F): the ghost lifecycle ENDS — remove the
             // retained ghost DOT (it stopped EMITTING at hold closure; this removes the
             // return-crossing target too). IDEMPOTENT: a reliable redelivery, or a stale Despawn
             // for an entity the source has since RE-OWNED (the `Owned` dot is structurally refused
             // by `remove_retained_ghost`), tears down nothing — a counted no-op
-            // (`ghost_despawn_no_host`), never a panic.
-            let removed_dot = remove_retained_ghost(dots, entity);
-            if removed_dot {
-                stats.ghost_despawns += 1;
-            } else {
-                stats.ghost_despawn_no_host += 1;
-            }
+            // (`ghost_despawn_no_host`), never a panic. ★ S1.9 part 3 (§3.48 item 5): only the copy of
+            // the delete's own crossing goes, and a copy that a return crossing landed on is refused
+            // (`ghost_despawn_refused_landed`): the return's promote finds it.
+            let removed_dot = match remove_retained_ghost(dots, entity, source_fence) {
+                Removal::Removed => {
+                    stats.ghost_despawns += 1;
+                    true
+                }
+                Removal::NoCopy => {
+                    stats.ghost_despawn_no_host += 1;
+                    false
+                }
+                Removal::Landed => {
+                    stats.ghost_despawn_refused_landed += 1;
+                    false
+                }
+            };
             // THE REMOVE MESSAGE (D-4(a)): the retained ghost was the LAST emitter of this entity
             // here — the band-exit teardown is the moment a bystander's drawn figure would freeze
             // forever, so their clients are told to evict it now. Gated on the dot actually
@@ -152,87 +180,139 @@ pub(crate) fn on_ghost_flow(
     }
 }
 
+/// What a delete did to the copy of its crossing (S1.9 part 3; the step 1 plan's §3.48 item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Removal {
+    /// The copy of the delete's crossing went.
+    Removed,
+    /// No copy of that crossing is held here: a redelivery, a newer copy, or a dot this shard owns again.
+    NoCopy,
+    /// ★ A return crossing landed on the copy and waits for its promote: the delete is older than that crossing, so the
+    /// copy stays.
+    Landed,
+}
+
 /// Remove the RETAINED source ghost dot for `entity` (1d.5b.3c band-exit teardown), if one is hosted
 /// here. Removes ONLY a dot whose authority is a `Ghost` (a retained source ghost); a dot the source
 /// has RE-OWNED (`Owned` — a re-acquisition transfer brought the entity back) is structurally REFUSED,
 /// so a stale Despawn from an earlier transfer can never tear out a live owner. This Ghost-only guard
 /// is the shard-LOCAL stand-in for the orchestrator's in-transfer refusal (a `vd-sim` shard cannot see
-/// the orchestrator live-saga set — `DEFERRED.md` D-2). Returns whether a dot was removed. Monomorphic
-/// (the find + the `matches!` false arm — a non-Ghost dot — are covered here, not in the decode arm).
+/// the orchestrator live-saga set — `DEFERRED.md` D-2). Monomorphic (the find + the `matches!` false arm
+/// — a non-Ghost dot — are covered here, not in the decode arm).
+///
+/// ★ THE LATE DELETE (S1.9 part 3; the step 1 plan's §3.48 item 5, as the build CORRECTS it): only the copy of the
+/// delete's own crossing goes (its `Ghost` source fence is the delete's fence), and a copy that a return crossing landed
+/// on stays. The landing records the return's fence on the dot (`apply_crossing`), so a delete older than that fence is
+/// refused: the dot carries the mark, and no book has to end it.
+///
+/// **Example.** A player walks out of Planet 7 into System 7 and turns back. System 7's delete of the copy is late on the
+/// link: the player's return lands on the copy first. The delete arrives with the first crossing's fence, older than the
+/// return's, so the copy stays and the return's promote finds it.
 #[must_use]
-fn remove_retained_ghost(dots: &mut Dots, entity: EntityId) -> bool {
-    let Some(session) = dots
+fn remove_retained_ghost(dots: &mut Dots, entity: EntityId, fence: Fence) -> Removal {
+    let Some((session, landed)) = dots
         .0
         .iter()
-        .find(|(_, d)| (d.entity == entity) & matches!(d.authority, Authority::Ghost { .. }))
-        .map(|(s, _)| *s)
+        .find(|(_, d)| (d.entity == entity) & copy_of_crossing(d, fence))
+        .map(|(s, d)| (*s, fence.is_stale_against(d.entity_fence)))
     else {
-        return false;
+        return Removal::NoCopy;
     };
+    if landed {
+        return Removal::Landed;
+    }
     dots.0.remove(&session);
-    true
+    Removal::Removed
+}
+
+/// Whether a dot is the copy that the crossing at `fence` left here: a `Ghost` whose source fence is `fence`.
+#[must_use]
+fn copy_of_crossing(d: &Dot, fence: Fence) -> bool {
+    matches!(d.authority, Authority::Ghost { source_fence, .. } if source_fence == fence)
 }
 
 /// DEST-side ghost band-exit SWEEP (1d.5b.3b → slice F): for each registered ghost-neighbor, watch
 /// the OWNED entity's distance from its crossing anchor and DESPAWN the neighbour's retained ghost
-/// when it exits the overlap band. NO pose ever streams (slice F deleted `GhostFlow::Delta` — every
+/// when it passes the copy's edge. NO pose ever streams (slice F deleted `GhostFlow::Delta` — every
 /// fed pose was a foreign-frame write into a promotable dot, the §4u corruption); the registration
-/// is also the P5 cross-boundary collision seam's retained skeleton. A registration whose entity is
-/// not currently Owned here (no dot / a non-`simulates()` dot) is a counted no-op.
+/// is also the P5 cross-boundary collision seam's retained skeleton.
+///
+/// ★ THE COPY FOLLOWS THE THING'S OWN MOTION (S1.9 part 3; the step 1 plan's §3.48 items 3 and 4): each registration
+/// finds its dot by its session (one lookup) and [`watch_copy`] decides. The delete goes on the RELIABLE carrier (a lost
+/// delete would leak the copy) with the registration's own fence, and the registration ends; the source tears the copy
+/// down on receipt (`on_ghost_flow`), and its clients were already told to evict it at hold closure (the `SpawnV2` proof).
+/// The sweep reads no server speed.
 pub(crate) fn feed_source_ghosts(
-    config: Res<StubConfig>,
     dots: Res<Dots>,
     mut registration: ResMut<GhostColliderRegistration>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    // The overlap band, seed-derived from the shard's per-tick travel (no inline literal — the
-    // factors live in `core::geometry`). Velocity-safe by construction; its destroy edge is many
-    // per-tick steps out, so a ghost registered in-band at the crossing exits only after the entity
-    // has walked well past the demote→promote→release handoff (band-exit is strictly POST-release).
-    let band = OverlapBand::for_motion(config.move_speed_mps * config.tick_dt_s);
-    let mut exited: Vec<EntityId> = Vec::new();
-    for (entity, neighbor) in registration.0.iter() {
-        let Some(dot) = dots.0.values().find(|d| d.entity == *entity) else {
-            stats.ghost_feed_skipped += 1;
-            continue;
-        };
-        if !dot.authority.simulates() {
-            stats.ghost_feed_skipped += 1;
-            continue;
-        }
-        if ghost_band_exited(&band, neighbor.anchor, &dot.pose) {
-            // BAND-EXIT (1d.5b.3c): the owned entity left the overlap band — DESPAWN the ghost on the
-            // RELIABLE carrier (a lost Despawn would leak the collider) + DEREGISTER. The source
-            // tears the ghost DOT down on receipt (`on_ghost_flow`); its clients were already told
-            // to evict at hold closure (the SpawnV2 proof), so nothing visible changes there.
+    let mut ended: Vec<EntityId> = Vec::new();
+    for (entity, neighbor) in registration.0.iter_mut() {
+        let dot = dots
+            .0
+            .get(&neighbor.session)
+            .filter(|d| d.entity == *entity);
+        if watch_copy(neighbor, dot, &mut stats) {
             outbox.push_flow_durable(
                 neighbor.source,
                 MsgClass::GhostReliable,
                 &InterShardFlow::Ghost(GhostFlow::Despawn {
                     entity: *entity,
-                    source_fence: dot.authority.fence(),
+                    source_fence: neighbor.fence,
                 }),
                 Durability::Retained,
             );
-            exited.push(*entity);
-            stats.ghost_band_exits += 1;
+            ended.push(*entity);
         }
     }
-    // Deregister the exited ghosts (the sweep stops; the source teardown is driven by the Despawn).
-    for entity in exited {
+    // End the registrations whose copy goes (the sweep stops; the source teardown is driven by the delete).
+    for entity in ended {
         registration.0.remove(&entity);
     }
 }
 
-/// Whether the owned entity has EXITED the overlap band anchored at its boundary crossing (1d.5b.3c):
-/// it is no longer a member — it has travelled past the band's destroy edge from `anchor`. A
-/// branchless monomorphic shim: the membership hysteresis lives in `OverlapBand::update_membership`
-/// (fully covered in `core`), so the dest's band-exit decision adds no uncovered branch here. The
-/// ghost was SPAWNED in-band at the crossing (distance 0 = a member), so `was_member` is always `true`.
-#[must_use]
-fn ghost_band_exited(band: &OverlapBand, anchor: LatticePos, pose: &StampedPose) -> bool {
-    !band.update_membership(true, pose.pos.delta_m(anchor, pose.frame.tier()).length())
+/// ★ ONE COPY'S WATCH (S1.9 part 3; the step 1 plan's §3.48 items 3 and 4): whether the sweep deletes the copy now, each
+/// outcome counted.
+/// - **The owner left** (no dot of the entity at the registration's session: a logout, or the next destination deleted its
+///   copy here): delete (`ghost_owner_left`).
+/// - **A dot that departs or is a copy itself** keeps its registration (`ghost_feed_skipped`): a delete at that time can
+///   reach a return's target in flight.
+/// - **The edge**, fixed once at the first watch where the dot states its reach (by its row of the table of kinds): its
+///   distance from the anchor then plus that reach. A dot that states no reach keeps its copy (`ghost_band_unstated`).
+///   Past the edge: delete (`ghost_band_exits`).
+///
+/// **Example.** A chain: a player walks from Planet 7 into System 7 and on into the galaxy. The galaxy's sweep deletes
+/// System 7's copy past its edge; then System 7's watch finds the player's dot gone and deletes Planet 7's copy.
+fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubStats) -> bool {
+    let Some(dot) = dot else {
+        stats.ghost_owner_left += 1;
+        return true;
+    };
+    if !dot.authority.simulates() | dot.departing {
+        stats.ghost_feed_skipped += 1;
+        return false;
+    }
+    let from_anchor = dot
+        .pose
+        .pos
+        .delta_m(neighbor.anchor, dot.pose.frame.tier())
+        .length();
+    if neighbor.edge_m.is_none() {
+        neighbor.edge_m = super::kinds::stated_reach_m(dot).map(|reach| from_anchor + reach);
+    }
+    match neighbor.edge_m {
+        None => {
+            stats.ghost_band_unstated += 1;
+            false
+        }
+        Some(edge) if from_anchor > edge => {
+            stats.ghost_band_exits += 1;
+            true
+        }
+        Some(_) => false,
+    }
 }
 
 /// Whether a dot is a RETAINED source ghost (1d.5b.3b): a granted, non-departing `Ghost` whose

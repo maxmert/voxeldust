@@ -14389,7 +14389,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   switch, but an adoption that takes the login records (item (1)) sets the switch at its first step: a walker that
   crosses switched off in the air arrives switched on, until S1.9 carries the records (★ RETIRED BY S1.9 PART 2: G-SEAM-FALL,
   bit for bit); (i) a press of `X` before the
-  suit's first step is dropped (the switch is not set yet); (j) THE ONE-STEP TAKE-OFF: the push-off's own time is not
+  suit's first step is dropped (the switch is not set yet) (★ CURED BY S1.9 PART 3, PH30's rider (i), the step 1 plan's
+  §3.52–§3.53: the suit's first step turns the switch that it sets once more for a kept press; G-SWITCH-EARLY passes);
+  (j) THE ONE-STEP TAKE-OFF: the push-off's own time is not
   modelled, so the apex grows with the step (0.485 m at 0.02 s and 0.572 m at the game's 0.05 s, both measured), until
   the characters' track or step 3; (k) a lost input datagram that carries a switch change is not resent,
   but the client sends its held bits at every net step, so the next datagram carries the same parity and the switch
@@ -14445,7 +14447,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (k) An arrival before the realm's first pass is not caught up.
   (l) ★ CURED BY PH33 (every re-home lands as an arrival, as a crossing's promote does; G-REHOME-RESTORE f and g; marked
   2026-12-14 with PH34). The orphan re-home's new dot is not an arrival.
-  (m) The ghost band reads `VD_SPEED` (part 3).
+  (m) The ghost band reads `VD_SPEED` (part 3). ★ CURED BY S1.9 PART 3 (items 1–5; the step 1 plan's §3.50): the copy's
+  edge is the thing's own reach, and no system of the shard reads the server speed; the world's baked interest pad still
+  reads it, item (zz).
   (n) ★ CURED BY S1.8 (2026-12-14; the step 1 plan's §3.47): the closed form `readvance_transients` is deleted, and the
   law steps a loose thing. `transient.rs:239–240` moves to S1.8.
   (o) `frame_conversion_e2e`'s two reds: red at HEAD and on the remote `perf` before part 1, and after it with the same
@@ -14488,7 +14492,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (s) `kinematics::carry` gives no number for two opposite ups (a step across the height where the pull and the
   centrifugal balance, 88 000 km from the home planet's centre).
   (t) At the promote's tick a look that comes with the promote turns about the crossed facing's own up, before the first
-  step takes the level's up.
+  step takes the level's up. ★ CURED BY S1.9 PART 3 (rider (t); the step 1 plan's §3.52–§3.53; G-LOOK-PROMOTE passes):
+  the step that takes the realm's up turns each look since the arrival about that up. That step turns the forward
+  7.769 × 10⁻² rad in the gate's case (a reading); no window draws the facing before it (read in the code, §3.53),
+  except in (fff).
   (u) An e2e G-SEAM across two fields, and a hull's hand-over G-IDENTICAL: OWED (part 1's (p)).
   ⬜ NOT RUN: HR5's coverage of part 2's lines, the cluster gates (B74), `process_parity` (the real-process tier) and
   `terrain_moving_eye` (it needs the solved world).
@@ -14522,7 +14529,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   copy, item (ii);
   (w) the login still makes a player (B145) until P7's saved record; (x) an
   input before the bytes sets the stick and the look only (the boost and the switch's parity wait for the state; the
-  parity's change is applied once at the first input after the landing); (y) a re-home's gap past the ledger's window
+  parity's change is applied once at the first input after the landing) (★ CURED BY S1.9 PART 3, rider (x), the step 1
+  plan's §3.52–§3.53: the landing applies the kept bits and the summed look once; G-INPUT-BEFORE-BYTES passes);
+  (y) a re-home's gap past the ledger's window
   (52 ticks, 1.04 s) is not stepped (a walk 1.5 m and a cruise 16.2 m behind at 55 ticks); a real forward re-home fires
   only after the death's confirmation (a run spread of 60 ticks) and the saga's abort budget (24 ticks by default), so a
   death after the flush gives a gap of at least 84 ticks, past the window (52 ticks, or 77 under a demand orchestrator),
@@ -14672,6 +14681,55 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   mass falls under it about 490 AU from the star (derived); where the game's realms hold such a field NOT READ; WHEN: a
   reading in the game first; a cure changes PH-Q4's form (the owner's word);
   ⬜ NOT RUN: HR5's coverage of PH33's, F1's, F1b's and S1.8's lines, the cluster gates (B74).
+  ✅ S1.9 PART 3 BUILT AND RUN (2026-12-15, PH42: "ok, pelase go. But please test on real
+  player/objects/other-shards-li-ship-shard crossings, so we are sure that it all works for all the cases and very
+  generic"; the step 1 plan's §3.48, written before the build, and §3.49–§3.53, the runs; each choice the track's
+  decision under PH30, NOT A RULING; COMMITTED AND PUSHED on PH43's word):
+  (1) THE MATRIX OF REAL CROSSINGS (`tests/tests/crossing_matrix_e2e.rs`, frozen before the build): ten cells (a
+  logged-in player by its own stick, a loose thing by the law, a hull flown by its pilot) between a planet's, a star
+  system's, a galaxy's and a ship's shard. On the code before part 3: 3 PASS and 7 FAILED (§3.49). After it: 9 PASS
+  and 1 FAILED (M4 (f), item (aaa), predicted).
+  (2) THE COPY FOLLOWS THE THING'S OWN MOTION (items 1–5): the law's bound on the thing's travel in the next window
+  (`law::window_travel_m`, `Records::actuation`), stated at each step; the copy's edge fixed once, at the distance plus
+  that reach; the owner's leaving ends the copy; a late delete refused by the crossing's fence (`entity_fence`, which
+  also cures an older stale fence on a landed return's renewals and its logout's revoke, NOT RUN); `ghost.rs` in both
+  fences.
+  (3) THE INTEREST PAD FOLLOWS EACH OBSERVER (item 6): `geometry::travel_pad_m`, `AoiConfig::in_range_padded`.
+  (4) THE RIDERS (item 7): (t), (x) and PH30's (i), the items above.
+  THE GATES: G-REACH, G-REACH-BOUND, G-REACH-STATED, G-COPY-EDGE, G-COPY-UNSTATED, G-COPY-OWNER-LEFT,
+  G-COPY-LATE-DELETE, G-FENCE-COPY, G-PAD-OWN (vd-core and vd-sim), G-LOOK-PROMOTE, G-INPUT-BEFORE-BYTES,
+  G-SWITCH-EARLY and each G-IDENTICAL PASS; each red run FAILED as predicted; the tests CORRECTED with their reasons
+  (§3.50, §3.53); G-SWEEP-SCALE a reading (§3.51: the sweep 30.6 µs a tick at 2 400 copies, the walk before part 3
+  5 152 µs).
+  ⬜ REGISTERED by part 3:
+  (ww) a registration is one per entity: a return to B before the chain's delete (A → B → C → B) overwrites B's
+  registration toward A at the promote, and A's copy stays (older than part 3; read in the code, NOT RUN);
+  (xx) the p2 band-exit test's margin is 3 ticks (the walker passes its edge at the 77th of the test's 80 ticks);
+  (yy) the harness's scripted client still pauses at the cut marker, and it sends no action bits, so no scenario can
+  press the switch key across a crossing without a change of that client. A look can be scripted today, but no matrix
+  cell looks across a crossing: the riders through the gateway are NOT RUN, and a look cell is OWED (§3.53);
+  (zz) the pad reads the observer's own speed: a child's own motion toward a still observer is not in it. The world's
+  baked pad (from `VD_SPEED`) covers it up to that speed. When the world's bands are built again (a world change), the
+  pad and the prediction read the speed relative to the child;
+  (aaa) ★ M4 (f), THE SEAM THAT LEFT: a pilot's walker is not stepped (the seat's interim), so it states no reach; the
+  ship shard keeps its registration and counts it each tick (`ghost_band_unstated`), and System 7 keeps the player's
+  copy after the hull left. OUT of this slice (§3.49 item 6; the track's decision under PH30);
+  (bbb) a pilot's look sum is never used (its walker is not stepped); the next arrival clears it;
+  (ccc) a walker that crosses before its first step loses a kept press (the press does not cross with the records);
+  (ddd) an arrival's first step builds the suit's stick from the facing before the take-up: one step, and only when a
+  stick comes before that step (older than part 3; read in the code, NOT RUN);
+  (eee) ★ A RETURN THAT LANDS ON THE PLAYER'S LOGIN COPY DROPS EACH INPUT FROM THE SLOT'S OPENING TO THE PROMOTE
+  (`adopt_input_slot` arms only a dot that is not granted; older than part 3; read in the code, NOT RUN). A return onto
+  a copy that was an adopt applies those inputs to the copy's old state, which the bytes then replace. A cure needs its
+  own design: on a return the landing can come before the slot's opening;
+  (fff) two cases where a window can draw the facing before the take-up step, so the turn of the up to the realm's level
+  shows, and with it rider (t)'s turn of the forward: (1) a return that lands on its copy before the copy's realm gets
+  the take-over proof of the first crossing (the copy still emits, so its frames carry the landed pose before its
+  promote; the proof leaves on the reliable lane at the first crossing's promote, before the return can start, but the
+  code does not fix the order of two lanes); (2) an arrival whose record's tick is at or after the realm's tick at its
+  promote (a clock behind its source's): its catch-up takes no step, so one frame or more holds the facing before the
+  take-up (older than part 3, except rider (t)'s turn; read in the code, NOT RUN).
+  ⬜ NOT RUN: HR5's coverage of part 3's lines, the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

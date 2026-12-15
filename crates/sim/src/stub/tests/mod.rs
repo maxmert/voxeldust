@@ -29,6 +29,8 @@ mod artifact_ship;
 mod authority;
 /// The CONTAINMENT re-home trigger section (banner 6655, running to 11217): the shell/box region forest fixtures, the ancestor chain a shard folds over its own roster, the child index proving it decides what a full scan decides without touching every child (SL9); then the deepest-container scan (rootless forest, dense crowd, first-class Station/Area and co-hosted realms, banner 9143), the shape- and motion-agnostic G-IDENTICAL fixtures, and the crossing lifecycle (banner 9817: D-38 discharge, ledger eviction, cell-carry shape, grant/abort demuxes, ttl re-drive, exhaustion backoff, demote terminal, dock/undock, boot validation).
 mod containment;
+/// ★ S1.9 PART 3: the copy at the seam follows the thing's own motion (the step 1 plan's §3.48 gates 4–7 and 9).
+mod copy;
 /// The crossing lane itself: Slice 1d.
 mod crossing;
 /// The fine tiles' ship (B2): the provider's work every tick, the occupant's finished tiles in their parts, paced, each once.
@@ -626,6 +628,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         last_applied_seq: None,
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
         prev_offset: LatticePos::ORIGIN,
+        before_bytes: None,
     }
 }
 
@@ -1038,6 +1041,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
+            before_bytes: None,
         },
     );
 }
@@ -1512,6 +1516,7 @@ fn insert_owned_dot_framed(
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
+            before_bytes: None,
         },
     );
 }

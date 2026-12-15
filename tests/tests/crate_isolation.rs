@@ -253,6 +253,9 @@ const LAW_FENCED_MODULES: &[&str] = &[
     "crates/sim/src/stub/lineage.rs",
     "crates/sim/src/stub/transient.rs",
     "crates/sim/src/stub/regions.rs",
+    // ★ ADDED with S1.9 part 3 (the step 1 plan's §3.48 gate 11), before its run: the copy at the seam, whose edge reads
+    // the thing's reach through its row of the table of kinds (`stub::kinds::stated_reach_m`), never the law
+    "crates/sim/src/stub/ghost.rs",
 ];
 
 /// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
@@ -314,6 +317,10 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "LooseLaw",
     "PointFloor",
     "rests_at_end",
+    // added with S1.9 part 3 (the copy at the seam; the step 1 plan's §3.48 gate 11), before its run: the law's bound on
+    // a thing's travel in a window, what its push can do, and the walker's statement of it
+    "window_travel_m",
+    "Actuation",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
@@ -359,6 +366,8 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "fn f(law: &LooseLaw) {}\n",
         "    let floor = PointFloor { ground };\n",
         "    let passes = rests_at_end(&next, None, false, &air, &place, t1);\n",
+        "    let edge = from_anchor + walker.window_travel_m.unwrap_or(0.0);\n",
+        "fn reach(of: &Actuation) -> f64 {\n",
     ] {
         assert_eq!(
             law_offending_lines(planted),
@@ -421,6 +430,9 @@ const KIND_FENCED_MODULES: &[&str] = &[
     "crates/sim/src/stub/transient.rs",
     "crates/sim/src/stub/regions.rs",
     "crates/sim/src/stub/session.rs",
+    // ★ ADDED with S1.9 part 3 (the step 1 plan's §3.48 gate 11), before its run: the copy at the seam asks the table of
+    // kinds for a thing's reach (`stub::kinds::stated_reach_m`)
+    "crates/sim/src/stub/ghost.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the

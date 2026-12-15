@@ -660,8 +660,10 @@ fn p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hol
 
     // PRECONDITION (anti-vacuity): the transfer settled with the SOURCE hosting the avatar as a
     // retained collider ghost — the thing band-exit must tear down actually exists (else "torn down"
-    // is vacuously true). Empirically the dest's post-marker drain leaves it ~0.5 m from the crossing
-    // anchor, well inside the 2.0 m destroy edge, so the ghost survives the settle.
+    // is vacuously true). MEASURED (S1.9 part 3; the physics track's step 1 plan §3.50): at the settle
+    // the walker stands 1.9 m from the crossing anchor at 2.0 m/s, and its destroy edge is its own
+    // reach (8.906 m stated when it stood 0.6 m away: 9.506 m), so the ghost survives the settle and
+    // the walk below passes the edge at its 77th tick.
     assert!(
         report(&topo.inspect_all(), SHARD)
             .ghost_dots

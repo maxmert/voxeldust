@@ -136,6 +136,10 @@ pub(crate) struct AoiObserver {
     /// looker be to that child" — see the proxy's construction for why the direction is absent by law.
     pub(crate) outside_from_m: Option<f64>,
     pub(crate) origin: ObserverOrigin,
+    /// ★ THE OBSERVER'S OWN TRAVEL PAD (S1.9 part 3; the physics track's step 1 plan §3.48 item 6): `K_SAFETY` travels
+    /// of one step of the law at its own speed ([`vd_core::geometry::travel_pad_m`]), read once when the entry is made.
+    /// It widens the release side of each child's band for this observer (`AoiConfig::in_range_padded`).
+    pub(crate) pad_m: f64,
 }
 
 /// Per-`(observer, child)` AoI hysteresis + grace (RLM Step 2 → VU S0 per-observer). Keyed by the
@@ -507,6 +511,8 @@ fn aoi_decide(
     // ONE observer per child either way: a child that is both occupied and watched is not counted twice.
     //
     // EMPTY at walk/static (no bit ever arrives, no window is ever opened) ⇒ byte-identical.
+    // ★ THE LAW'S STEP (S1.9 part 3; §3.48 item 6): each observer's own travel pad is `K_SAFETY` travels of it.
+    let law_step_s = config.tick_dt_s * config.time_multiplier;
     let child_observers = proxy_rows.iter().filter_map(|(region, pose)| {
         let occupied_child = child_liveness.contains_key(&region.realm);
         let watched_child = watched.contains(&region.realm);
@@ -517,6 +523,7 @@ fn aoi_decide(
             reach: region.shape.circumscribed_extent(),
             outside_from_m: None,
             origin: child_observer_origin(occupied_child),
+            pad_m: vd_core::geometry::travel_pad_m(pose.vel.length(), law_step_s),
         })
     });
 
@@ -566,6 +573,7 @@ fn aoi_decide(
             reach: 0.0,
             outside_from_m: Some(from_m),
             origin: ObserverOrigin::Interest,
+            pad_m: 0.0,
         });
     let observers: Vec<AoiObserver> = dots
         .0
@@ -578,6 +586,7 @@ fn aoi_decide(
             reach: 0.0,
             outside_from_m: None,
             origin: ObserverOrigin::Occupancy,
+            pad_m: vd_core::geometry::travel_pad_m(d.pose.vel.length(), law_step_s),
         })
         .chain(
             owned
@@ -591,6 +600,7 @@ fn aoi_decide(
                     reach: 0.0,
                     outside_from_m: None,
                     origin: ObserverOrigin::Occupancy,
+                    pad_m: vd_core::geometry::travel_pad_m(t.pose.vel.length(), law_step_s),
                 }),
         )
         // ★ A LOOSE THING AT REST (S1.8; the step 1 plan's §3.45 item 5) is held too: an observer at its place, and it
@@ -602,6 +612,7 @@ fn aoi_decide(
             reach: 0.0,
             outside_from_m: None,
             origin: ObserverOrigin::Occupancy,
+            pad_m: vd_core::geometry::travel_pad_m(t.pose.vel.length(), law_step_s),
         }))
         .chain(child_observers)
         .chain(interest_proxy)
@@ -865,7 +876,10 @@ fn aoi_decide(
                 interest_min_dist = interest_min_dist.min(dist);
             }
             let state = membership.get(&key).copied().unwrap_or_default();
-            let now_in = region.aoi.in_range(state.was_in, dist);
+            // ★ EACH OBSERVER'S OWN TRAVEL WIDENS THE RELEASE SIDE (S1.9 part 3; the physics track's step 1 plan §3.48
+            // item 6): a player, a loose thing, an occupied child at the velocity this realm authors for it, in place of
+            // the server's one speed. The world's baked pad stays the floor, so no child is released earlier than before.
+            let now_in = region.aoi.in_range_padded(state.was_in, dist, o.pad_m);
             let (verb, next) = aoi_transition(state, now_in, region.aoi.grace_ticks());
             if matches!(verb, Some(DemandVerb::SpinUp | DemandVerb::KeepAlive)) {
                 now_demanded = true;

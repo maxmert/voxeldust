@@ -19,20 +19,22 @@ The binding texts stay as they are:
 | PH6 step | State |
 |---|---|
 | 0. The design and the spike | Closed: the eighteen answers (PH-Q1 to PH-Q18). |
-| 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.8 (★ ADDED by PH41's record), S1.9 parts 1 and 2, PH33. Left: section 2. |
+| 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.8 (★ ADDED by PH41's record), S1.9 parts 1 and 2, PH33, S1.9 part 3 (★ ADDED by PH43's record). Left: section 2. |
 | 2. The air | Not started. |
 | 3. The true ground contact and the engine | Not started. |
 | 4. Water | Not started. |
 | 5. Air forces by attitude, and entry heat | Not started. |
 | 6. The inside of a hull | Not started. |
 
-The commits (★ UPDATED by PH41: all of them are on the remote branch, based on the remote `perf`):
+The commits (★ UPDATED by PH41 and PH43: all of them are on the remote branch, based on the remote `perf`):
 - up to `ae1cb2d8` (PH25–PH30), pushed on 2026-12-13;
 - `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33), pushed by PH41;
 - `75e3368f`, committed on PH36's word: step 1's plan §3.35–§3.36 (the source keeps a thing whose kind has no row)
   and F1 (§3.37–§3.39), pushed by PH41;
 - `ab4a81ae`, committed on PH38's word: F1b and its correction (§3.40–§3.44), pushed by PH41;
-- the commit of PH41: S1.8, loose things, with PH40's p3 correction (§3.45–§3.47), committed and pushed on PH41's word.
+- `67edfaa1`, the commit of PH41: S1.8, loose things, with PH40's p3 correction (§3.45–§3.47), committed and pushed on
+  PH41's word;
+- the commit of PH43: S1.9 part 3 (§3.48–§3.53), with the review's corrections, committed and pushed on PH43's word.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -80,6 +82,13 @@ build and its run (PH-Q14).
      too, that is new data to the gateway: an SL6 ask with its measured size, brought to the owner before any build.
    - Example: two players stand at a realm's edge. One flies in at its suit's boost, and the other stands still with
      no suit. The first gets the wide band, and the second gets the narrow band of its legs.
+
+   ★ BUILT AND RUN (PH42; the step 1 plan's §3.48–§3.53; COMMITTED AND PUSHED on PH43's word): the copy's edge is the
+   thing's own reach (the law's bound on its travel in the next window, `law::window_travel_m`); the interest pad
+   follows each observer's own speed; the riders (t), (x) and PH30's (i) are built. **CORRECTED by §3.48:** the gateway
+   reads `VD_SPEED` only at its boot, for the world's bands, and no gateway code reads a band at run time, so no data
+   goes to the gateway and there is no SL6 ask. The matrix of real crossings (`tests/tests/crossing_matrix_e2e.rs`):
+   9 cells PASS, and M4 (f) FAILED as predicted (the seam that left, D-PHYS-1 (aaa)).
 3. **The crossing's process gates** (D-PHYS-1 (p) and (u)): an e2e G-SEAM across two fields, and a hull's hand-over
    G-IDENTICAL through the real flow on two shard kinds. They need a process cluster, so they need the owner's word
    (B74). The track recommends one cluster session for these two gates and for the re-home's gap (section 4, F2).
@@ -342,9 +351,9 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | (e) an arrival over a realm that holds no ground yet loses its gap (carried straight, no pull) | At a realm's boot only | with S1.8. ★ BUILT AND RUN with S1.8 (the step 1 plan's §3.47 item 9): in its catch-up an arrival over ground that answers nothing steps as in open space; its residue D-PHYS-1 (ss), the put-back of 5.35 m at the window's 52 ticks |
 | PH22's (a): a body in flight over ground whose fine tiles are not held meets the rows; while the ground comes, it meets no floor | Yes, on a fast low flight | with step 3's frontier rule (G-FRONTIER) |
 | (b) a hull's own push is nought over the gap: a hull that held itself drops by g × gap (0.78 m/s in 4 ticks) | Yes, on the ladder's hover | with the hull's own controls (P8); no hull software exists to hold it |
-| (t) at the promote's tick a look that comes with the promote turns about the crossed facing's own up | Yes, one frame | with S1.9 part 3 |
-| (x) an input before the bytes sets the stick and the look only | Yes, one input | with S1.9 part 3 |
-| PH30's (i): a press of `X` before the suit's first step is dropped | Yes, at login | with S1.9 part 3 |
+| (t) at the promote's tick a look that comes with the promote turns about the crossed facing's own up | Yes, one frame | with S1.9 part 3. ★ BUILT AND RUN (the step 1 plan's §3.52–§3.53; G-LOOK-PROMOTE): the take-up step turns the forward, and no window draws the facing before that step (read in the code), except D-PHYS-1 (fff) |
+| (x) an input before the bytes sets the stick and the look only | Yes, one input | with S1.9 part 3. ★ BUILT AND RUN (§3.52–§3.53; G-INPUT-BEFORE-BYTES) |
+| PH30's (i): a press of `X` before the suit's first step is dropped | Yes, at login | with S1.9 part 3. ★ BUILT AND RUN (§3.52–§3.53; G-SWITCH-EARLY) |
 | PH30's (j): the one-step take-off (the apex 0.485 m at 0.02 s, 0.572 m at 0.05 s) | Yes | with step 3, or the characters' track |
 | PH30's (k): a lost datagram with a switch change turns the switch one step late | Yes | stays (the lossy lane taken under PH30; D-39.1 the SL6 road) |
 | (g) the source's ghost is frozen between the demote and the promote; (i) a stick between the adoption and the promote acts from the promote; (j) a walker is stepped once a local tick; (k) an arrival before the realm's first pass is not caught up | Yes, each for a few ticks | read in the cluster session (F2); cured where the session shows a seam |
@@ -400,7 +409,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    PUSHED on PH41's word): every gate passes except one clause: the p3 scenario test FAILED as written (6.375 µm
    against 1 µm: the record's grids), and its known answer on those grids is the track's PROPOSED CORRECTION, ★ KEPT BY
    PH40; the interest fold's n² walk cured.
-4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i).
+4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i). ★ BUILT AND RUN (PH42; the step 1
+   plan's §3.48–§3.53; COMMITTED AND PUSHED on PH43's word): every gate passes; the matrix of real crossings 9 PASS and
+   1 FAILED as predicted (M4 (f), D-PHYS-1 (aaa)).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -418,13 +429,14 @@ These are not the physics track's code. They are listed so that nothing is lost:
 ## 6. The owner's word, in one list
 
 - **The one question now:** A0's size and minor 50 (section 7) — ★ ANSWERED BY PH35.
-- **Data rows (SL6):** A1 before step 3; A3 with the block system; A6 at step 6; the gateway's band if part 3 needs it;
-  D-31's floor when a cluster runs mixed builds.
+- **Data rows (SL6):** A1 before step 3; A3 with the block system; A6 at step 6; the gateway's band if part 3 needs it
+  (★ NOT NEEDED: §3.48, the gateway reads no band at run time); D-31's floor when a cluster runs mixed builds.
 - **Corrections not yet confirmed:** C1 (no stored row of a body; `WHY_NO_POSITION` stands), C2 (the longer amend
   list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
 - **D-TAXON-1.**
-- **Commits and pushes:** the commit of each build (§3.35's fix and F1 are in `75e3368f`; F1b and its correction in the
-  commit of PH38); the push of `70d877c3`, `20667c02`, `75e3368f` and later commits.
+- **Commits and pushes:** the commit of each build. ★ DONE up to PH43: §3.35's fix and F1 are in `75e3368f`, F1b and
+  its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3
+  is in the commit of PH43, and PH43 pushed it.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and

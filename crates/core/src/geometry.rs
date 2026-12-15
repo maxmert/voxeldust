@@ -1286,6 +1286,37 @@ impl AoiConfig {
         let acquire = min_dist <= self.spin_up_r_m;
         (was_in & hold) | acquire
     }
+
+    /// ★ THE RELEASE SIDE FOLLOWS THE OBSERVER'S OWN TRAVEL (S1.9 part 3; the physics track's step 1 plan §3.48
+    /// item 6). It is the band's own rule ([`AoiConfig::for_velocity_safe`]: the gap is at least `K_SAFETY`
+    /// travels of a tick), with the observer's own travel ([`travel_pad_m`]) in place of the server's one speed.
+    /// Once a child is in, it holds within the larger of this band's release radius and its acquire radius plus
+    /// `pad_m`. The baked release radius stays the floor, so no child is released earlier than
+    /// [`AoiConfig::in_range`] releases it. The acquire side does not change, and an inert band stays inert.
+    /// Example: the band of a small realm is 1 000 m in and 1 000.2 m out (baked at the server's 2 m/s). A
+    /// player at 50 m/s with 0.05 s a step travels 2.5 m a step, so its pad is 5 m: it holds the realm within
+    /// 1 005 m. At rest it holds the realm within 1 000.2 m.
+    #[must_use]
+    pub fn in_range_padded(&self, was_in: bool, min_dist: f64, pad_m: f64) -> bool {
+        let widened = f64::max(self.tear_down_r_m, self.spin_up_r_m + pad_m);
+        let release = if self.spin_up_r_m > 0.0 {
+            widened
+        } else {
+            self.tear_down_r_m
+        };
+        let hold = min_dist <= release;
+        let acquire = min_dist <= self.spin_up_r_m;
+        (was_in & hold) | acquire
+    }
+}
+
+/// ★ ONE THING'S TRAVEL PAD (S1.9 part 3; the physics track's step 1 plan §3.48 item 6): `K_SAFETY` travels of
+/// one step of the law at the thing's own speed. It is the band's velocity-safe gap
+/// ([`AoiConfig::for_velocity_safe`]) for one observer, in place of the server's one speed.
+/// Example: a jumper from a hull at 3 km/s with 0.02 s a step travels 60 m a step, so its pad is 120 m.
+#[must_use]
+pub fn travel_pad_m(speed_mps: f64, step_s: f64) -> f64 {
+    speed_mps.abs() * step_s * K_SAFETY
 }
 
 /// One realm REGION: a volume that, when it is the DEEPEST region CONTAINING a point, defines that
@@ -3152,6 +3183,78 @@ mod tests {
         assert!(!b.in_range(false, 21.0)); // not acquired; not yet in
         assert!(b.in_range(true, 29.0)); // hold within the larger tear_down
         assert!(!b.in_range(true, 31.0)); // released past tear_down
+    }
+
+    /// ★ G-PAD-OWN's law (S1.9 part 3; the physics track's step 1 plan §3.48 item 6 and gate 8): the release side
+    /// follows the observer's own travel, the baked release side is the floor, the acquire side and an inert band do
+    /// not change.
+    #[test]
+    fn g_pad_own_the_release_side_follows_the_observers_own_travel() {
+        // A small realm's band baked at the rig's server speed: 1 000 m in, the need 2 · 0.05 · 2 = 0.2 m, 1 000.2 m
+        // out.
+        let band =
+            AoiConfig::for_velocity_safe(1000.0, 1.0, 1.0, 2.0, 0.05, 3, 0.0).expect("a live band");
+        assert_eq!(
+            (band.spin_up_r_m(), band.tear_down_r_m()),
+            (1000.0, 1000.0 + 0.2)
+        );
+        // 50 m/s with 0.05 s a step: 2.5 m a step, the pad 5 m; a jumper at 3 km/s with 0.02 s a step: 120 m.
+        let pad = travel_pad_m(50.0, 0.05);
+        assert_eq!(pad, 5.0);
+        assert_eq!(travel_pad_m(-3000.0, 0.02), 120.0);
+        // Inside the widened side and outside the baked one: held with the pad, released at rest.
+        assert_eq!(
+            (
+                band.in_range_padded(true, 1003.0, pad),
+                band.in_range_padded(true, 1003.0, 0.0)
+            ),
+            (true, false)
+        );
+        // The widened side's own edge: held at 1 005 m, released past it.
+        assert_eq!(
+            (
+                band.in_range_padded(true, 1005.0, pad),
+                band.in_range_padded(true, 1005.001, pad)
+            ),
+            (true, false)
+        );
+        // The pad never acquires.
+        assert!(
+            !band.in_range_padded(false, 1003.0, pad),
+            "the pad never acquires"
+        );
+        // A pad under the baked gap changes nothing: the baked side is the floor.
+        assert_eq!(
+            (
+                band.in_range_padded(true, 1000.15, 0.1),
+                band.in_range_padded(true, 1000.25, 0.1)
+            ),
+            (true, false)
+        );
+        // At rest the padded test is today's test, at every distance and on both sides of the latch.
+        for dist in [0.0, 999.9, 1000.0, 1000.1, 1000.2, 1000.3, 2000.0] {
+            for was_in in [false, true] {
+                assert_eq!(
+                    band.in_range_padded(was_in, dist, 0.0),
+                    band.in_range(was_in, dist),
+                    "at rest, {dist} m, was in {was_in}"
+                );
+            }
+        }
+        // A speed that is not a number widens nothing.
+        assert!(
+            !band.in_range_padded(true, 1003.0, f64::NAN),
+            "a speed that is not a number widens nothing"
+        );
+        // An inert band stays inert: the pad holds nothing past its zero radius.
+        let inert = AoiConfig::inert();
+        assert_eq!(
+            (
+                inert.in_range_padded(true, 3.0, pad),
+                inert.in_range(true, 3.0)
+            ),
+            (false, false)
+        );
     }
 
     #[test]

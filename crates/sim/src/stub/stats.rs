@@ -178,9 +178,21 @@ pub struct StubStats {
     /// `GhostFlow::Despawn` to the ghost-host and DEREGISTERED the feed (`GhostColliderRegistration`).
     /// The headline band-exit DETECTION counter (the dest half of the source's `ghost_despawns`).
     pub ghost_band_exits: u64,
-    /// DEST feed pass skipped a registration whose entity is NOT currently owned here (no dot, or a
-    /// non-`simulates()` dot) — a counted no-op (only an Owned dot's live pose is fed). 0 steady-state.
+    /// DEST feed pass skipped a registration whose dot does not simulate here (a copy itself) or
+    /// departs (a logout in flight) — a counted no-op that keeps the registration. 0 steady-state.
+    /// ★ Since S1.9 part 3 a registration with NO dot is not a skip: it is [`Self::ghost_owner_left`].
     pub ghost_feed_skipped: u64,
+    /// ★ DEST (S1.9 part 3; the step 1 plan's §3.48 item 4): the dot of a registration is gone (a logout, or the next
+    /// destination deleted its copy here), so the sweep deleted the copy on the source with the registration's own fence
+    /// and ended the registration.
+    pub ghost_owner_left: u64,
+    /// ★ DEST (S1.9 part 3; §3.48 item 3): a registration whose dot simulates but states no reach (not stepped by the law
+    /// since its arrival: today a player aboard a hull that flies on its stick, the seat's interim). The copy stays;
+    /// counted once a sweep.
+    pub ghost_band_unstated: u64,
+    /// ★ SOURCE (S1.9 part 3; §3.48 item 5): a delete REFUSED because a return crossing landed on the copy and waits for
+    /// its promote (the delete's fence is older than the fence the landing recorded on the dot). The copy stays.
+    pub ghost_despawn_refused_landed: u64,
     /// SOURCE: `TransientBatch` envelopes EMITTED (D-7) — one per (dest realm, tick) batch regardless
     /// of item count (G-TIER). The headline transient-egress counter.
     pub transients_emitted: u64,

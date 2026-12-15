@@ -316,10 +316,36 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     REGISTERED (D-PHYS-1 (vv)): a coast under 25 µm/s on an axis does not move (open space only: rest by law starts at
     0.977 mm/s), a pull under 2.5 × 10⁻⁸ m/s² changes no speed (read in the code, NOT RUN); the 5.35 m put-back ((ss))
     NOT covered; not a commit word.
-    ★ PH41 (2026-12-15, "Commit and push please"): S1.8 WITH PH40's p3 CORRECTION COMMITTED in one commit; THE TRACK'S
-    BRANCH PUSHED with the four local commits before it (`70d877c3`, `20667c02`, `75e3368f`, `ab4a81ae`), forward from
-    `ae1cb2d8` with no rebase, its base the remote `perf` (`0e30ec77`); each older "not pushed" now reads "pushed by
-    PH41"; not a "proceed": S1.9 part 3 (the band follows the thing's own motion) starts at the owner's next word.
+    ★ PH41 (2026-12-15, "Commit and push please"): S1.8 WITH PH40's p3 CORRECTION COMMITTED in one commit (`67edfaa1`);
+    THE TRACK'S BRANCH PUSHED with the four local commits before it (`70d877c3`, `20667c02`, `75e3368f`, `ab4a81ae`),
+    forward from `ae1cb2d8` with no rebase, its base the remote `perf` (`0e30ec77`); each older "not pushed" now reads
+    "pushed by PH41" (three in the rulings file and the plan's section 6 CORRECTED after the push); not a "proceed":
+    S1.9 part 3 (the band follows the thing's own motion) starts at the owner's next word.
+    ★ PH42 (2026-12-15, "ok, pelase go. But please test on real player/objects/other-shards-li-ship-shard crossings, so
+    we are sure that it all works for all the cases and very generic"): S1.9 PART 3 STARTS with its riders (t), (x) and
+    PH30's (i); THE OWNER'S CONDITION: real things cross by the shipped path (a logged-in player by its own stick, a
+    loose thing by the law, a flying hull) between real shard kinds, a ship shard included; THE ORDER (the track's
+    decision under PH30): the design and the gates first (the step 1 plan's §3.48), the matrix of real crossings run on
+    today's code first (a red cell there is an older defect), then the build and the same matrix again; not a commit
+    word. ★ PH42's BUILD (2026-12-15; the step 1 plan's §3.48–§3.53; NOT A RULING; COMMITTED AND PUSHED on PH43's word):
+    THE MATRIX OF REAL CROSSINGS (`tests/tests/crossing_matrix_e2e.rs`, ten cells: a player by its stick, a loose thing
+    by the law, a hull flown by its pilot, between a planet's, a star system's, a galaxy's and a ship's shard) on
+    `67edfaa1` 3 PASS and 7 FAILED (each an older defect; the worst a return stranded by a held delete); THE COPY AT THE
+    SEAM FOLLOWS THE THING'S OWN REACH (`law::window_travel_m`; the owner's leaving ends it; a late delete refused by
+    the fence); THE INTEREST PAD FOLLOWS EACH OBSERVER'S OWN SPEED; THE RIDERS (t), (x) and PH30's (i) built; after the
+    build the matrix 9 PASS and M4 (f) FAILED as predicted (the seam that left: a pilot states no reach); every unit
+    gate PASS, each red run FAILED as predicted; vd-sim 809, vd-core 423, vd-harness 98, vd-node 215; all 20 files of
+    vd-tests ran (18 pass whole, `frame_conversion_e2e`'s 2 registered reds, the matrix as above); no wire change, no
+    SL6 ask; a hull and a loose thing make no copy, so part 3 acts on a player's copy only; after a review: the take-up
+    step turns the forward, but no window draws the facing before it (read in the code; (fff) the two exceptions), and
+    THE RIDERS THROUGH THE GATEWAY are NOT RUN (the switch bits need a harness change; a look cell is owed); registered
+    D-PHYS-1 (ww)–(fff), among them a return that lands on the login copy drops its inputs until the promote (older, NOT
+    RUN); owed: HR5's coverage, the cluster gates, M5's correction (PH40's grid bound).
+    ★ PH43 (2026-12-15, "Please commit and push"): S1.9 PART 3 (PH42's build, with the review's corrections and the
+    records corrected after `67edfaa1`) COMMITTED in one commit and PUSHED, forward from `67edfaa1` with no rebase, its
+    base the remote `perf` (`0e30ec77`); each "not committed" of PH42's build now reads "committed and pushed on PH43's
+    word"; not a "proceed": the plan's next item (one cluster session, B74) and M5's correction (PH40's grid bound) wait
+    for the owner's word.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

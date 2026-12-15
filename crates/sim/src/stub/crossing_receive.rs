@@ -390,6 +390,12 @@ fn apply_crossing(
         // slot held no state until now; the pose's write below makes the thing an arrival.
         restored.land_on(dot);
         dot.adopt_pose(pose.sanitized());
+        // ★ THE LANDING RECORDS ITS FENCE ON THE DOT (S1.9 part 3; the step 1 plan's §3.48 item 5, as the build CORRECTS
+        // it): the crossing's fence is the directory's fence after its commit (the check above holds it at or over the
+        // dot's own). A fresh adopt recorded it at its grant already; a return that lands on the copy it left raises the
+        // copy's own older fence to it. So a delete older than this crossing refuses the copy (`ghost::on_ghost_flow`),
+        // and the dot renews and revokes its lease at the directory's fence after its promote.
+        dot.entity_fence = fence;
         stats.crossings_applied += 1;
     }
     outbox.push_flow(

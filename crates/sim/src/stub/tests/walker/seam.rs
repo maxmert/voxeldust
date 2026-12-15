@@ -1054,6 +1054,8 @@ fn g_records_a_walker_arrives_with_the_records_its_source_shipped() {
             arrives: true,
             catches_up: true,
             takes_up: true,
+            // The reach is not in the records (S1.9 part 3; §3.48 item 2): an arrival states none until its first step.
+            window_travel_m: None,
             ..source.walker()
         };
         assert_eq!(

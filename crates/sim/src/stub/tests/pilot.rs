@@ -8,7 +8,7 @@ use crate::capability::profiles;
 use crate::stub::drive::OwnBody;
 
 /// The stored row a built hull is: what it weighs, how wide it is to the air, how hard it pushes.
-fn a_built_hull() -> vd_core::built::BuiltBody {
+pub(super) fn a_built_hull() -> vd_core::built::BuiltBody {
     vd_core::built::BuiltBody {
         realm: config().realm,
         owner: AccountId(1000),

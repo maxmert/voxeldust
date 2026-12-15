@@ -79,6 +79,32 @@ pub struct Walker {
     /// is the server's"): set by an arrival. Its first step here reads the up from this realm's effective pull at its place
     /// and derives the look's angles from the crossed facing in that frame.
     pub takes_up: bool,
+    /// ★ HOW FAR IT CAN GO IN THE NEXT WINDOW (S1.9 part 3; the step 1 plan's §3.48 item 2): the law's bound
+    /// (`vd_core::law::window_travel_m`) on its travel in the next 20 steps of this realm's law, from its state at the end
+    /// of its last step here. `None` until its first step after its login, its landing or its arrival. A reading for the
+    /// copy at the seam (`stub::kinds::stated_reach_m`); it does not cross with the records.
+    pub window_travel_m: Option<f64>,
+    /// ★ THE LOOK SINCE ITS ARRIVAL (S1.9 part 3, rider (t); the step 1 plan's §3.52): from the first look that is not
+    /// nought after an arrival until the step that takes the realm's up, the facing before that look and the look summed
+    /// since. The take-up rebuilds the look's angles from them in the realm's up. The stick's state; it does not cross.
+    pub looked: Option<Looked>,
+    /// ★ A PRESS KEPT FOR THE SUIT'S FIRST STEP (S1.9 part 3, PH30's rider (i); the step 1 plan's §3.52): the parity of
+    /// the presses of the switch key made while the suit's switch is not set (two presses cancel). The suit's first step
+    /// turns the switch it sets over once more for it. The stick's state; it does not cross (registered: a walker that
+    /// crosses before its first step loses it).
+    pub pressed_early: bool,
+}
+
+/// ★ THE LOOK SINCE AN ARRIVAL (S1.9 part 3, rider (t)): the facing before the first look that is not nought, and the
+/// yaw and pitch summed since, in radians.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Looked {
+    /// The facing before the first look.
+    pub from: DQuat,
+    /// The summed yaw, rad.
+    pub yaw: f64,
+    /// The summed pitch, rad (not clamped: the take-up clamps the pitch after the sum).
+    pub pitch: f64,
 }
 
 impl Walker {
@@ -101,6 +127,9 @@ impl Walker {
             arrives: false,
             catches_up: false,
             takes_up: false,
+            window_travel_m: None,
+            looked: None,
+            pressed_early: false,
         }
     }
 
@@ -137,6 +166,9 @@ impl Walker {
             arrives: false,
             catches_up: false,
             takes_up: false,
+            window_travel_m: None,
+            looked: None,
+            pressed_early: false,
         }
     }
 
@@ -156,7 +188,8 @@ impl Walker {
     /// applied once, and a re-home onto the same shard keeps its own); the boost held in the realm left behind is dropped
     /// with the stick. An arrival keeps its speed, so it never waits (PH22). ★ Its first step here steps the gap from its
     /// record's tick and takes this realm's up, and its own push holds its speed until its first stick here (S1.9; the
-    /// step 1 plan's §3.29 items 2 and 3, §3.31 item 2).
+    /// step 1 plan's §3.29 items 2 and 3, §3.31 item 2). ★ It states no reach until that first step (S1.9 part 3; §3.48
+    /// item 2).
     ///
     /// **Example.** A player cruises at 15 m/s out of a hull's realm into the home planet's realm. The planet's shard takes
     /// the record four ticks after its tick, steps the player four times by its own field, the suit holding the speed,
@@ -168,6 +201,8 @@ impl Walker {
         self.arrives = true;
         self.catches_up = true;
         self.takes_up = true;
+        self.window_travel_m = None;
+        self.looked = None;
     }
 
     /// ★ THE SWITCH BIT FROM THE STICK (the step 1 plan's §3.27 item 3): where the bit differs from the bit read last, the
@@ -175,13 +210,36 @@ impl Walker {
     ///
     /// **Example.** A player on the home planet's plain presses `X`. The window flips the bit; this read finds it changed
     /// and the suit's switch turns on. The next datagrams carry the same bit and change nothing.
+    ///
+    /// ★ A PRESS BEFORE THE SUIT'S FIRST STEP (S1.9 part 3, PH30's rider (i); the step 1 plan's §3.52) is kept for that
+    /// step (`pressed_early`): the suit's own switch is not set yet, so the suit cannot turn it.
     pub(crate) fn read_switch(&mut self, bit: bool) {
         if let (Some(seen), Some(suit)) = (self.switch_seen, self.suit.as_mut())
             && seen != bit
         {
+            self.pressed_early ^= suit.engaged.is_none();
             suit.turn_over();
         }
         self.switch_seen = Some(bit);
+    }
+
+    /// ★ A LOOK BEFORE THE STEP THAT TAKES THE REALM'S UP (S1.9 part 3, rider (t); the step 1 plan's §3.52): while the
+    /// walker's next step takes the realm's up, a look that is not nought is summed, and the first one keeps `facing`, the
+    /// facing before it. The look itself turns the facing at once (`stub::dot`), as at any time.
+    ///
+    /// **Example.** A player steps off a hull's tilted deck into the home planet's realm and moves the mouse 10° right
+    /// before the planet's shard steps it. The facing turns at once about the deck's up; the first step turns the same
+    /// 10° about the planet's up.
+    pub(crate) fn note_look(&mut self, facing: DQuat, look: [f64; 2]) {
+        if self.takes_up & (look != [0.0, 0.0]) {
+            let sum = self.looked.get_or_insert(Looked {
+                from: facing,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+            sum.yaw += look[0];
+            sum.pitch += look[1];
+        }
     }
 }
 
@@ -259,12 +317,22 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
     // instant (the function that sets the up at the end of a step), and derives the look's angles from the crossed facing
     // in that frame, the pitch clamped as the look clamps it. The facing is rebuilt at the step's end, as at every step.
     // In a realm with no pull the arrival keeps the up of its facing.
+    // ★ A LOOK SINCE THE ARRIVAL ACTS ABOUT THE REALM'S UP (S1.9 part 3, rider (t); the step 1 plan's §3.52): the angles
+    // come from the facing before that look, in this frame, plus the look summed since; the pitch is clamped after the
+    // sum. With no look since the arrival they come from the facing, as before.
     if std::mem::take(&mut walker.takes_up) {
+        let looked = walker.looked.take();
         let level = realm.ambient.pull_at_time(at, realm.instants.0)
             + law::centrifugal(realm.ambient.turn.unwrap_or(DVec3::ZERO), at);
         if level != DVec3::ZERO {
             dot.up = -level.normalize();
-            let (yaw, pitch) = kinematics::yaw_pitch_in_frame(dot.up, dot.pose.orient);
+            let (yaw, pitch) = match looked {
+                None => kinematics::yaw_pitch_in_frame(dot.up, dot.pose.orient),
+                Some(look) => {
+                    let (yaw, pitch) = kinematics::yaw_pitch_in_frame(dot.up, look.from);
+                    (yaw + look.yaw, pitch + look.pitch)
+                }
+            };
             dot.yaw = yaw;
             dot.pitch = kinematics::clamp_pitch(pitch);
         }
@@ -335,8 +403,10 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
             .map_or(vel, |(here, ahead)| kinematics::carry(here, ahead) * vel)
     };
     let boost = walker.boost;
+    // ★ A press kept from before the suit's first step (rider (i)) is given to the step that sets the switch.
+    let pressed = std::mem::take(&mut walker.pressed_early);
     let suit_push = walker.suit.as_mut().and_then(|suit| {
-        suit.pushes(on_floor, asks_up).then(|| {
+        suit.pushes(on_floor, asks_up, pressed).then(|| {
             if holds {
                 suit.hold(hold_target(), vel, other, realm.dt_s)
             } else {
@@ -411,6 +481,15 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
         dot.up = up;
         dot.pose.orient = kinematics::orient_in_frame(dot.up, dot.yaw, dot.pitch);
     }
+    // ★ THE WALKER STATES ITS REACH (S1.9 part 3; the step 1 plan's §3.48 item 2): the law's bound on its travel in the
+    // next 20 steps (`MOTION_BAND_DESTROY_TRAVELS` steps of this step's length), from the step's end speed, its records and
+    // the effective pull at its end place, the pull this step reads for the up.
+    walker.window_travel_m = Some(law::window_travel_m(
+        &walker.records().actuation(),
+        dot.pose.vel.length(),
+        effective.length(),
+        vd_core::geometry::MOTION_BAND_DESTROY_TRAVELS * realm.dt_s,
+    ));
     Some(push)
 }
 

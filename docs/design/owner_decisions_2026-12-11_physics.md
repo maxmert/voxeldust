@@ -1458,7 +1458,8 @@ track's decision under PH30.
 - NOT SEAMLESS UNTIL PART 2 (the records cross; SL6, A0): a faller whose switch is off (the destination's login suit
   switches on in the air and holds the walker still, so the walker hovers), and a hull that holds itself against the
   pull (it drops by `g × gap`).
-- ★ COMMITTED LOCALLY on the owner's word (PH32: "Commit before you proceed"), `70d877c3`, with G-SEAM red. Not pushed.
+- ★ COMMITTED LOCALLY on the owner's word (PH32: "Commit before you proceed"), `70d877c3`, with G-SEAM red.
+  Pushed by PH41.
 - Example: a player cruises in the suit at 15 m/s from one realm into the next. The destination's shard takes the
   player's record four ticks late. It steps the player four times by its own field and turn, and the suit holds the
   speed. In the gate (vd-sim rigs, the same field on both sides) the destination's first row is one ordinary step from
@@ -1474,7 +1475,7 @@ track's decision under PH30.
   very lawful, meaning if player jumps from the hull with suit on, but it was not switched on and player didn't press
   space, then player should just fall. 2. We definitely need to fix this. 3. I didn't understand it, but if it's a problem
   and we are don't building the sim, but fixing the law to make proper calculations, do it."*
-  0. ★ THE COMMIT: S1.9 part 1, local, `70d877c3`, with G-SEAM red. Not pushed.
+  0. ★ THE COMMIT: S1.9 part 1, local, `70d877c3`, with G-SEAM red. Pushed by PH41.
   1. ★ THE SUIT IS THE PLAYER'S OWN ITEM. A SHARD NEVER GIVES A SUIT TO A PLAYER. What a player wears belongs to the
      player and crosses with the player unchanged (B144). Later the characters' ECS holds the inventory and the worn items
      that give abilities (for example a suit that holds its level over the ground).
@@ -1756,8 +1757,8 @@ ask: the re-home command already carries any directory key and the thing's bytes
 ## PH36. COMMIT; WHY F1 WAS NEEDED (2026-12-14)
 
 - The owner: *"Commit please. But hull rehome successfully worked before. Why did you need to build something new?"*
-  1. ★ COMMIT: §3.35's fix (PH34's build), PH35's records and F1 (PH35's build) are COMMITTED LOCALLY in one commit, not
-     pushed.
+  1. ★ COMMIT: §3.35's fix (PH34's build), PH35's records and F1 (PH35's build) are COMMITTED LOCALLY in one commit,
+     pushed by PH41.
   2. ★ THE QUESTION ANSWERED (the track's answer, not a ruling). Two things carry the name "re-home":
      - The hull's ORDINARY CROSSING (its parent changes, for example from System 7 to the galaxy) worked before F1. F1
        does not change it: its old test keeps its numbers ("berth 7 steps, out 56, told 2, down 528, told again 2").
@@ -1947,8 +1948,95 @@ across a realm boundary, no SL6 ask. One older gate's known answer changes only 
      (PH37–PH38: F1b). The push moves the remote branch forward from `ae1cb2d8` with no rebase. The branch's base stays
      the remote `perf` (`0e30ec77`).
   3. ★ THE OLDER MARKERS: in the records of those four commits, each "not pushed" now reads "pushed by PH41".
+     CORRECTED after the push: at the push (`67edfaa1`) three markers in this file still read "not pushed" (PH31's
+     build and PH32 item 0 with a capital letter, PH36 item 1 across a line break, so the search did not see them),
+     and the plan's section 6 still listed the push as owed. They are corrected after `67edfaa1`.
 - What stands: PH30, PH23's and PH35's conditions, SL6, PH-Q4's grid, no commit or push without the owner's word, B74,
   PH-Q14. The track reads PH41 as NOT a "proceed": the next item in the plan, S1.9 part 3 (the band follows the
   thing's own motion), starts at the owner's next word.
 - Example: the owner pulls the track's branch on another machine. There, as here, the planet's shard steps a piece of
   debris by the planet's pull: the debris falls, rests on the ground, and wakes when the ground under it changes.
+
+## PH42. PROCEED: S1.9 PART 3; TEST ON REAL CROSSINGS OF PLAYERS, THINGS AND OTHER SHARD KINDS (2026-12-15)
+
+- The owner, after the track's explanation of S1.9 part 3: *"ok, pelase go. But please test on real
+  player/objects/other-shards-li-ship-shard crossings, so we are sure that it all works for all the cases and very
+  generic"*
+  1. ★ S1.9 PART 3 STARTS (the plan's section 2, item 2, with the riders (t), (x) and PH30's (i)): the band at the seam
+     follows each thing's own motion. The track reads "go" as NOT a commit word.
+  2. ★ THE OWNER'S CONDITION: the tests cross real things through the shipped path (a logged-in player that moves by
+     its own stick, a loose thing that moves by the law, a hull that flies) between real shard kinds, a ship shard
+     included, so that the gates show the crossing generic for every case.
+  3. ★ THE ORDER (the track's decision under PH30): the design and the gates are written first in the step 1 plan's
+     §3.48 (PH-Q14). The matrix of real crossings runs first on today's code (`67edfaa1`), so a red cell there is an
+     older defect and not part 3's. Then part 3 is built, and the same matrix runs again with no edit.
+- What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14.
+- Example: a player logs in on a star system's shard and flies by its suit into a hull's shell, and the hull's shard
+  takes the player. The test reads the crossing, the player's records on the far side, and the copy at the seam on the
+  star system's shard. The same test file flies the hull out of its star system and drops a loose thing across a
+  realm's edge.
+
+### PH42's build: S1.9 part 3, the copy at the seam follows the thing's own motion (2026-12-15; NOT A RULING; COMMITTED AND PUSHED on PH43's word)
+
+The step 1 plan's §3.48 holds the design and the gates (written before the build and any run); §3.49 holds the matrix
+of real crossings on the code before part 3, and §3.50–§3.53 the build and its runs. Each item is the track's decision
+under PH30. No wire change, no new data across a realm boundary, no SL6 ask.
+1. ★ THE MATRIX OF REAL CROSSINGS FIRST (§3.49; `tests/tests/crossing_matrix_e2e.rs`, frozen before the build): ten
+   cells through the shipped path (a logged-in player by its own stick, a loose thing by the law, a hull flown by its
+   pilot) between a planet's, a star system's, a galaxy's and a ship's shard. On `67edfaa1`: 3 PASS and 7 FAILED, each
+   red cell an older defect. The worst: a held delete removed the copy that a return landed on, and the player was
+   stranded (no node simulated it); a player that logged out near the seam left its copy for good.
+2. ★ THE COPY FOLLOWS THE THING'S OWN MOTION (items 1–5, §3.50): the law's bound on the thing's travel in the next
+   window (`law::window_travel_m`), stated by the walker at each step; the copy's edge fixed once, at the distance plus
+   that reach; the owner's leaving ends the copy; a late delete refused by the crossing's fence. No system of the shard
+   reads the server speed.
+3. ★ THE INTEREST PAD FOLLOWS EACH OBSERVER (item 6, §3.51): its own speed times the law's step times 2.0; the acquire
+   side does not change.
+4. ★ THE RIDERS (item 7, §3.52–§3.53): (t) a look since the arrival turns about the realm's up at the step that takes
+   it; (x) an input before the bytes is applied once at the landing (its bits and its summed look); (i) a press before
+   the suit's first step turns the switch that the step sets.
+- The run: the matrix on the build 9 PASS and 1 FAILED as predicted: M4 (f), after the hull left System 7, System 7
+  keeps the player's copy, because a pilot states no reach (the seat's interim; out of this slice). Every unit gate
+  passes, and each red run FAILED as predicted; vd-sim 809, vd-core 423, vd-harness 98 and vd-node 215 pass. All 20
+  files of vd-tests ran: 18 pass whole (`crate_isolation` 8 among them), `frame_conversion_e2e` keeps its two
+  registered reds, and the matrix is as above. The dependents check with no error from part 3 (one older error in the
+  terrain track's `forest_bench` example). fmt and clippy are clean. The tests that changed are CORRECTED with their
+  reasons (§3.50, §3.53).
+- After a review (§3.53): the take-up step turns the forward (7.769 × 10⁻² rad in G-LOOK-PROMOTE's case, a reading),
+  and no window draws the facing before that step (read in the code), except in the two cases of (fff). The riders
+  through the gateway are NOT RUN: the switch bits need a change of the harness's scripted client; a look can be
+  scripted today, and a matrix cell that looks across a crossing is owed.
+- Told plainly: a hull and a loose thing make no copy at the seam (M4 (d), M5 (c)), so part 3's rule acts on a
+  player's copy only. Both cross right in the matrix.
+- PH35's condition: nothing new crosses or is stored. The copy's registration keeps three more words, lost with the
+  destination's shard as before. The kept input, the look's sum and the kept press live in the dot's shard and are
+  lost with it, as the stick is. The copy's sweep reads 30.6 µs a tick at 2 400 copies, against 5 152 µs for the walk
+  before part 3 (a reading on this Mac, not clean).
+- Registered (D-PHYS-1 (ww)–(fff)), among them: M4 (f), the seam that left; ★ a return that lands on the player's login
+  copy drops each input from the slot's opening to the promote (older than part 3; read in the code, NOT RUN); a
+  registration is one per entity, so A → B → C → B leaves A's copy; (fff) two cases where the facing before the take-up
+  shows (a return that lands on its copy before the take-over proof of the first crossing comes; an arrival whose record
+  is not behind the realm's tick). M5's 1 µm clause FAILED as written (the record's grid, as PH40 found it for p3); its
+  check reads PH40's grid bound, and the owner's word on that correction is owed (§3.49 item 9).
+- Not run: HR5's coverage of part 3's lines, the cluster gates (B74), a run in the game.
+- Example: a player walks out of Planet 7 into System 7 and turns back at once. Before part 3, System 7 deleted the
+  player's copy on the planet's node 2.1 m past the place it crossed, and the return landed on a new dot. Now the copy
+  stays until the player is 8.9 m past that place (its own reach at 2 m/s), so the return lands on its copy and
+  promotes it.
+
+## PH43. COMMIT AND PUSH (2026-12-15)
+
+- The owner, after the track's report on PH42's build and its review: *"Please commit and push"*
+  1. ★ COMMIT: S1.9 part 3 (PH42's build; the step 1 plan's §3.48–§3.53), with the review's corrections, is COMMITTED
+     in one commit. The same commit holds the records' corrections after `67edfaa1` (PH41 item 3: the three markers in
+     this file and the plan's section 6).
+  2. ★ PUSH: the track's branch goes to the remote with this commit. The push moves the remote branch forward from
+     `67edfaa1` with no rebase. The branch's base stays the remote `perf` (`0e30ec77`).
+  3. ★ THE MARKERS: in the records of PH42's build, each "not committed" now reads "committed and pushed on PH43's
+     word".
+- What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14. The
+  owner's word on M5's correction (PH40's grid bound; the step 1 plan's §3.49 item 9) is still owed. The track reads
+  PH43 as NOT a "proceed": the plan's next item (section 5, item 5: one cluster session) needs the owner's word (B74).
+- Example: the owner pulls the track's branch on another machine. There, as here, a player walks out of Planet 7 into
+  System 7 and turns back at once. The return lands on the player's own copy on the planet's node, and the planet's
+  shard promotes that copy.

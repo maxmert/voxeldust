@@ -126,6 +126,19 @@ pub(crate) fn hand_over(dot: &mut Dot) -> Option<Vec<u8>> {
     })
 }
 
+/// ★ HOW FAR THE THING CAN GO IN THE NEXT WINDOW, BY ITS ROW (the physics track's S1.9 part 3; the step 1 plan's §3.48
+/// item 3): the reach that its own law stated at its last step here (an occupant's walker), or `None` where it states none
+/// (its own state has not landed, or it was not stepped since its login, its landing or its arrival). The copy at the seam
+/// reads it here, so `ghost.rs` names no kind and no thing's own state.
+///
+/// **Example.** A player walks at 1.4 m/s on the home planet's plain: its last step stated 11.3 m. A player aboard a hull
+/// that flies on its stick is not stepped as a walker and states none.
+pub(crate) fn stated_reach_m(dot: &Dot) -> Option<f64> {
+    dot.walker
+        .as_ref()
+        .and_then(|walker| walker.window_travel_m)
+}
+
 /// ★ THE LOGIN'S FIRST SPAWN (B145's interim, with ruling PH22's wait for the final ground): the one place that makes a
 /// player, until P7's saved record restores a returning player from its own bytes (`player_ckpt`, D-37 slice 4).
 pub(crate) fn born_at_login(config: &StubConfig) -> Option<Walker> {

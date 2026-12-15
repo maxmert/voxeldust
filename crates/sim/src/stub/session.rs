@@ -194,6 +194,7 @@ pub(crate) fn on_gateway_msg(
                     // pose (byte-identical to the old `DVec3::ZERO`); the stored offset otherwise.
                     look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                     prev_offset: pose.pos,
+                    before_bytes: None,
                 }
             });
             // Idempotent re-attach: refresh the fence if the gateway's advanced.
@@ -436,6 +437,8 @@ fn adopt_input_slot(
         // Seed to the spawn offset (origin): tick-1's swept segment is degenerate.
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
         prev_offset: LatticePos::ORIGIN,
+        // ★ The slot keeps an input before the bytes here (rider (x)).
+        before_bytes: None,
     });
     // STALE-GATEWAY-DROP (the binding day-one rule, `wire::session_flow`): a slot whose
     // fence is BELOW the dot's session fence is a replay or a partitioned old gateway —

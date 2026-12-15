@@ -18,7 +18,7 @@
 
 use crate::EntityId;
 use crate::entity_kind::EntityKind;
-use crate::law::{self, Actuator};
+use crate::law::{self, Actuation, Actuator};
 use crate::tlv::{TlvError, TlvReader, TlvWriter};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -93,9 +93,14 @@ impl Suit {
     }
 
     /// ★ WHETHER THE SUIT PUSHES THIS STEP: its switch is on, and the walker stands on no floor or its stick asks up. At
-    /// the suit's first step this sets the switch from the contact (on where the walker stands on no floor).
-    pub fn pushes(&mut self, on_floor: bool, asks_up: bool) -> bool {
-        *self.engaged.get_or_insert(!on_floor) & (asks_up | !on_floor)
+    /// the suit's first step this sets the switch from the contact (on where the walker stands on no floor), and
+    /// `pressed` turns it over once more: a press that the wearer made before this first step (S1.9 part 3, PH30's rider
+    /// (i); the step 1 plan's §3.52). The push follows the switch so set.
+    ///
+    /// **Example.** A player logs in 10 m over the home planet's plain and presses `X` before the suit's first step. The
+    /// contact sets the switch on, the press turns it off, and the suit does not push: the player falls.
+    pub fn pushes(&mut self, on_floor: bool, asks_up: bool, pressed: bool) -> bool {
+        *self.engaged.get_or_insert((!on_floor) ^ pressed) & (asks_up | !on_floor)
     }
 
     /// ★ THE SUIT'S PUSH: the pull held first, the rest of the rating toward the stick's velocity (`stick` a direction no
@@ -249,6 +254,28 @@ impl Records {
             .chain(suit)
             .all(|figure| (0.0..f64::INFINITY).contains(&figure))
     }
+
+    /// ★ WHAT THE OCCUPANT'S OWN PUSH CAN DO (the physics track's S1.9 part 3; the step 1 plan's §3.48 item 1): the larger
+    /// push and the larger top speed of its legs and its suit, and its body's jump. The suit counts with its switch on or
+    /// off (one press turns it on inside a window).
+    ///
+    /// **Example.** A player with the human body and the EVA suit: 50 m/s², 500 m/s and 2.906 m/s. With no suit: 3 m/s²,
+    /// 6 m/s and 2.906 m/s.
+    #[must_use]
+    pub fn actuation(&self) -> Actuation {
+        let legs = self.body.legs;
+        let (push_mps2, top_mps) = self.suit.map_or((legs.push_mps2, legs.top_mps), |suit| {
+            (
+                legs.push_mps2.max(suit.rating.push_mps2),
+                legs.top_mps.max(suit.rating.top_mps),
+            )
+        });
+        Actuation {
+            push_mps2,
+            top_mps,
+            kick_mps: self.body.jump_mps,
+        }
+    }
 }
 
 /// An actuator's three figures: its push, its cruise and its top speed.
@@ -300,19 +327,46 @@ mod tests {
         let mut ground = Suit::worn(EVA_SUIT);
         ground.turn_over();
         assert_eq!(ground.engaged, None, "a press before the first step");
-        assert!(!ground.pushes(true, true));
+        assert!(!ground.pushes(true, true, false));
         assert_eq!(ground.engaged, Some(false));
-        assert!(!ground.pushes(false, false), "off: no push in the air");
+        assert!(
+            !ground.pushes(false, false, false),
+            "off: no push in the air"
+        );
         // Turned on: on the floor only an up stick pushes; in the air it always pushes.
         ground.turn_over();
         assert_eq!(ground.engaged, Some(true));
-        assert!(!ground.pushes(true, false));
-        assert!(ground.pushes(true, true));
-        assert!(ground.pushes(false, false));
+        assert!(!ground.pushes(true, false, false));
+        assert!(ground.pushes(true, true, false));
+        assert!(ground.pushes(false, false, false));
         // Born in the air: on.
         let mut air = Suit::worn(EVA_SUIT);
-        assert!(air.pushes(false, false));
+        assert!(air.pushes(false, false, false));
         assert_eq!(air.engaged, Some(true));
+    }
+
+    /// ★ G-SWITCH-EARLY (c) (S1.9 part 3, PH30's rider (i); the step 1 plan's §3.52 gate 3, written before the run): a
+    /// press kept from before the suit's first step turns the switch the contact sets. In the air the switch is set off
+    /// and the suit gives no push; on the floor it is set on. Exact. A set switch ignores the argument.
+    #[test]
+    fn g_switch_early_c_a_press_before_the_first_step_turns_the_switch_the_contact_sets() {
+        let mut air = Suit::worn(EVA_SUIT);
+        assert_eq!(
+            (air.pushes(false, false, true), air.engaged),
+            (false, Some(false)),
+            "born in the air with one press: off, no push"
+        );
+        let mut floor = Suit::worn(EVA_SUIT);
+        assert_eq!(
+            (floor.pushes(true, false, true), floor.engaged),
+            (false, Some(true)),
+            "born on the floor with one press: on; on the floor with no up stick it does not push"
+        );
+        assert_eq!(
+            (air.pushes(false, false, true), air.engaged),
+            (false, Some(false)),
+            "a set switch ignores the argument"
+        );
     }
 
     /// The push is the law's suit push on the record's rating.
@@ -495,5 +549,58 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+    /// ★ THE ACTUATION OF THE RECORDS (§3.48 item 1, the input of G-REACH): the larger push and top of the legs and the
+    /// suit, the switch on or off, and the body's jump; with no suit, the legs' own.
+    #[test]
+    fn the_records_actuation_is_the_larger_push_and_top_of_the_legs_and_the_suit() {
+        let login = Records {
+            body: HUMAN_BODY,
+            suit: Some(Suit::worn(EVA_SUIT)),
+            switch_seen: None,
+        };
+        let expected = crate::law::Actuation {
+            push_mps2: 50.0,
+            top_mps: 500.0,
+            kick_mps: 2.906,
+        };
+        assert_eq!(login.actuation(), expected);
+        let off = Records {
+            suit: Some(Suit {
+                engaged: Some(false),
+                ..Suit::worn(EVA_SUIT)
+            }),
+            ..login
+        };
+        assert_eq!(off.actuation(), expected);
+        // The rig's suit pushes harder than the legs and tops under their run: each figure is the larger.
+        let rig = Records {
+            suit: Some(Suit::worn(crate::law::Actuator {
+                push_mps2: 40.0,
+                cruise_mps: 2.0,
+                top_mps: 2.0,
+            })),
+            ..login
+        };
+        assert_eq!(
+            rig.actuation(),
+            crate::law::Actuation {
+                push_mps2: 40.0,
+                top_mps: 6.0,
+                kick_mps: 2.906,
+            }
+        );
+        let none = Records {
+            suit: None,
+            ..login
+        };
+        assert_eq!(
+            none.actuation(),
+            crate::law::Actuation {
+                push_mps2: 3.0,
+                top_mps: 6.0,
+                kick_mps: 2.906,
+            }
+        );
     }
 }

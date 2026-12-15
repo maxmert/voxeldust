@@ -370,6 +370,46 @@ impl Actuator {
     }
 }
 
+/// ★ WHAT A THING'S OWN PUSH CAN DO IN A WINDOW (the physics track's S1.9 part 3; the step 1 plan's §3.48 item 1): the
+/// larger push of its actuators (the legs or the suit: one of them acts in a step), the larger of their top speeds, and
+/// its body's take-off speed (the jump). A suit counts with its switch on or off: one press turns it on inside a window.
+///
+/// **Example.** A player with the human body and the login EVA suit: 50 m/s² (the suit's push), 500 m/s (the suit's
+/// boost) and 2.906 m/s (the body's jump). The same player with no suit: 3 m/s², 6 m/s and 2.906 m/s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Actuation {
+    /// The larger push of its actuators, m/s².
+    pub push_mps2: f64,
+    /// The larger top speed of its actuators, m/s.
+    pub top_mps: f64,
+    /// Its body's take-off speed, m/s.
+    pub kick_mps: f64,
+}
+
+/// ★ HOW FAR A THING CAN GO IN A WINDOW FROM ITS STATE NOW (the physics track's S1.9 part 3; the step 1 plan's §3.48 item
+/// 1, the track's decision under PH30): a bound on the distance from its place now to any place it reaches in the next
+/// `window_s` seconds, `(v + min(a·W, max(top − v, 0)) + kick + g·W) · W`.
+/// - `speed_mps` (`v`) is its speed now. `pull_mps2` (`g`) is the size of the realm's effective pull at its place (the
+///   field, the level part and the centrifugal term).
+/// - Why it holds: an actuator moves the velocity toward a target no faster than its top, by at most its push in a step,
+///   so it never lifts the speed past the larger of the speed and the top. The pull adds at most `g` each second. A jump
+///   sets the speed along the up to the take-off speed, and a landing first takes the speed into the floor, so the speed
+///   along the up stays under `kick + g·W`. The Coriolis term does no work. The floor, the friction and the drag only
+///   slow the thing.
+///
+/// **Example.** A player with the login EVA suit walks at 1.4 m/s on the home planet's plain (9.8 m/s²). In the window of
+/// 20 steps of the game (0.4 s) the player can go at most `(1.4 + 20 + 2.906 + 3.92) · 0.4` = 11.2904 m.
+#[must_use]
+pub fn window_travel_m(
+    actuation: &Actuation,
+    speed_mps: f64,
+    pull_mps2: f64,
+    window_s: f64,
+) -> f64 {
+    let gain = (actuation.push_mps2 * window_s).min((actuation.top_mps - speed_mps).max(0.0));
+    (speed_mps + gain + actuation.kick_mps + pull_mps2 * window_s) * window_s
+}
+
 /// ★ A RATED PUSH TOWARD A VELOCITY (ruling B145: the stick is a fraction of the rating, never a stated speed): the push
 /// that brings the velocity to `target` within one step, given what else accelerates the occupant (`other`: the field, the
 /// turning terms, drag), no harder than `limit_mps2` — the actuator's own software pressing on its rating. A suit at a
@@ -1437,5 +1477,43 @@ mod tests {
             split_step(&turning, origin, pos, vel, 1.7, 0.02),
             split_step_between(&turning, origin, pos, vel, (1.7, 1.7 + 0.02), 0.02)
         );
+    }
+    /// ★ G-REACH (the physics track's S1.9 part 3; the step 1 plan's §3.48 gate 1, its tolerance written before its run):
+    /// the bound on a thing's travel in a window gives its four known answers within 10⁻¹² of each answer (arithmetic
+    /// only). The rig's suit pushes 40 m/s² to 2 m/s (`StubConfig::rig_suit(2.0, 0.05)`); the human body pushes 3 m/s² to
+    /// its 6 m/s run and jumps at 2.906 m/s; the login EVA suit pushes 50 m/s² to its 500 m/s boost.
+    #[test]
+    fn g_reach_the_bound_on_a_things_travel_in_a_window_gives_its_known_answers() {
+        let rig_walker = Actuation {
+            push_mps2: 40.0,
+            top_mps: 6.0,
+            kick_mps: 2.906,
+        };
+        let no_suit = Actuation {
+            push_mps2: 3.0,
+            top_mps: 6.0,
+            kick_mps: 2.906,
+        };
+        let login = Actuation {
+            push_mps2: 50.0,
+            top_mps: 500.0,
+            kick_mps: 2.906,
+        };
+        for (actuation, speed, pull, window, answer) in [
+            // The rig's walker at its cruise, no pull, the rig's window (20 steps of 0.05 s).
+            (rig_walker, 2.0, 0.0, 1.0, 8.906),
+            // The same walker with no suit.
+            (no_suit, 2.0, 0.0, 1.0, 7.906),
+            // The login suit at a walk under the home planet's pull, the game's window (20 steps of 0.02 s).
+            (login, 1.4, 9.8, 0.4, 11.2904),
+            // A speed past every top: no gain from an actuator.
+            (login, 600.0, 0.0, 0.4, 241.1624),
+        ] {
+            let got = window_travel_m(&actuation, speed, pull, window);
+            assert!(
+                (got - answer).abs() <= 1.0e-12 * answer,
+                "{actuation:?} at {speed} m/s under {pull} m/s² in {window} s: {got} m against {answer} m"
+            );
+        }
     }
 }

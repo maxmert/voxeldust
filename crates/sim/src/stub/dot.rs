@@ -129,6 +129,19 @@ pub struct Dot {
     /// a character with a body states its own.
     pub look_extent_m: f64,
     pub prev_offset: LatticePos,
+    /// ★ AN INPUT BEFORE THE THING'S BYTES (S1.9 part 3, rider (x); the step 1 plan's §3.52): while the destination's slot
+    /// holds no state for its thing, the inputs it applies keep their action bits (the latest) and their look (summed)
+    /// here; the landing applies them once ([`Dot::adopt_pose`]). `None` on every other dot.
+    pub before_bytes: Option<BeforeBytes>,
+}
+
+/// ★ WHAT THE INPUTS BEFORE THE BYTES STATED (S1.9 part 3, rider (x)): the latest action bits and the summed look, rad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BeforeBytes {
+    /// The action bits of the latest input (`vd_core::controls`).
+    pub bits: u32,
+    /// The summed look: yaw and pitch, rad.
+    pub look: [f64; 2],
 }
 
 /// All avatars on this shard, in deterministic session order. The key set IS the
@@ -302,34 +315,46 @@ pub(crate) fn apply_input(
         return;
     }
     dot.last_applied_seq = Some(input.seq);
+    let look = [f64::from(input.look[0]), f64::from(input.look[1])];
     // ★ THE LOOK TURNS THE BODY, WHOEVER HOLDS THE STICK (owner, 2026-09-02). A pilot's facing is
     // the direction the hull pushes (see `stick_from_input`), so the look must reach it; on foot it
     // is the heading the feet follow, exactly as before (`face` then `walk` is the old integrator's
     // own order, so a walker is byte-identical).
-    face(dot, &input);
+    apply_look(dot, look);
     // The pilot's own frame stick, kept for the realm's drive producer. Built here, once, AFTER the
     // facing moved, so the push follows where the pilot looks this very tick.
     dot.last_stick = Some(stick_from_input(&input, dot.pose.orient));
     // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
     // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
     dot.walk_stick = Some(input.movement);
-    // ★ AN INPUT BEFORE THE THING'S BYTES STATES THE STICK AND THE LOOK ONLY (PH33; the step 1 plan's §3.33 item 2): the
-    // state it would set is the thing's own, and it has not landed yet. The switch's parity crosses with the bytes, so a
-    // press made meanwhile turns the switch over at the first input after they land.
-    if let Some(walker) = dot.walker.as_mut() {
-        // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
-        walker.arrives = false;
-        // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
-        walker.boost =
-            input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
-        // ★ THE SUIT'S SWITCH (PH27, PH28; the step 1 plan's §3.27 item 3): the parity of the switch key's presses; a
-        // changed bit turns the suit's switch over once, latest wins, and the seq gate above refuses an older datagram.
-        walker.read_switch(
-            input.action_bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX)
-                != 0,
-        );
+    // ★ AN INPUT BEFORE THE THING'S BYTES (PH33; the step 1 plan's §3.33 item 2, as S1.9 part 3's rider (x) amends it,
+    // §3.52): the state it would set is the thing's own, and it has not landed yet. So the slot keeps the input's action
+    // bits (the latest) and its look (summed), and the landing applies them once.
+    match dot.walker.as_mut() {
+        Some(walker) => {
+            // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
+            walker.arrives = false;
+            read_bits(walker, input.action_bits);
+        }
+        None => {
+            let kept = dot.before_bytes.get_or_insert(BeforeBytes {
+                bits: 0,
+                look: [0.0, 0.0],
+            });
+            kept.bits = input.action_bits;
+            kept.look = [kept.look[0] + look[0], kept.look[1] + look[1]];
+        }
     }
     log.record_applied(session, input.seq);
+}
+
+/// ★ THE STICK'S ACTION BITS ON THE WALKER: the boost (S1.6, decision 4: the legs' run, the suit's boost; latest wins), and
+/// the suit's switch (PH27, PH28; the step 1 plan's §3.27 item 3: the parity of the switch key's presses; a changed bit
+/// turns the suit's switch over once, latest wins, and the input's seq gate refuses an older datagram).
+fn read_bits(walker: &mut crate::stub::walker::Walker, bits: u32) {
+    walker.boost = bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
+    walker
+        .read_switch(bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX) != 0);
 }
 
 /// ★ DOES THIS REALM FLY ON AN OCCUPANT'S STICK? (owner ruling 2026-09-01) A hull with engines and a
@@ -354,14 +379,28 @@ pub(crate) fn flies_on_a_stick(
     }
 }
 
+/// ★ ONE LOOK (`look`: yaw and pitch, rad): it turns the facing at once ([`face`]), and while the walker's next step takes
+/// the realm's up it is also summed for that step, with the facing before it (S1.9 part 3, rider (t); the step 1 plan's
+/// §3.52). The one path of an input's look and of a look kept from before the bytes (rider (x)).
+///
+/// **Example.** A player steps off a hull's tilted deck into the home planet's realm and moves the mouse 10° right before
+/// the planet's shard steps it: the facing turns 10° about the deck's up now, and the first step turns it 10° about the
+/// planet's up.
+pub(crate) fn apply_look(dot: &mut Dot, look: [f64; 2]) {
+    if let Some(walker) = dot.walker.as_mut() {
+        walker.note_look(dot.pose.orient, look);
+    }
+    face(dot, look);
+}
+
 /// The look turns the body: the facing half of the old integrator, split out so a pilot — who does
 /// not walk — still turns (owner, 2026-09-02: *"when we turn the camera around, we turn the observer"*).
-fn face(dot: &mut Dot, input: &InputDatagram) {
-    dot.yaw += f64::from(input.look[0]);
+fn face(dot: &mut Dot, look: [f64; 2]) {
+    dot.yaw += look[0];
     // Pitch is CLAMPED to the valid look range (WB-1): unbounded accumulation would wrap
     // past the ±π/2 gimbal pole and silently corrupt authoritative orientation. Yaw wraps
     // freely (no pole). ONE shared bound (`vd_core::kinematics::PITCH_LIMIT`).
-    dot.pitch = kinematics::clamp_pitch(dot.pitch + f64::from(input.look[1]));
+    dot.pitch = kinematics::clamp_pitch(dot.pitch + look[1]);
     dot.orient_from_angles();
 }
 
@@ -405,8 +444,21 @@ impl Dot {
         // behind is dropped. ★ The walker holds its speed until its first stick here, its first step here steps the gap
         // (S1.9 part 1, §3.29), and it takes this realm's up (S1.9 part 2, §3.31 item 2). An occupant whose own state has
         // not landed has nothing to arrive (PH33).
-        if let Some(walker) = self.walker.as_mut() {
-            walker.arrive();
+        // ★ THE INPUT BEFORE THE BYTES, ONCE (S1.9 part 3, rider (x); the step 1 plan's §3.52): the kept look turns the
+        // arriving facing about its own up, as a look after the landing does, and it is summed for the step that takes this
+        // realm's up; the kept bits set the boost and read the switch's parity once. The stick is not kept: the arrival
+        // holds its speed until its first stick here.
+        let Some(walker) = self.walker.as_mut() else {
+            return;
+        };
+        walker.arrive();
+        let Some(kept) = self.before_bytes.take() else {
+            return;
+        };
+        read_bits(walker, kept.bits);
+        // A look of nought turns nothing, so the arriving facing keeps its bits.
+        if kept.look != [0.0, 0.0] {
+            apply_look(self, kept.look);
         }
     }
 
@@ -540,6 +592,9 @@ mod stick_tests {
                 arrives: false,
                 catches_up: false,
                 takes_up: false,
+                window_travel_m: None,
+                looked: None,
+                pressed_early: false,
             }),
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),
             account: AccountId(1),
@@ -561,9 +616,10 @@ mod stick_tests {
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::ORIGIN,
+            before_bytes: None,
         };
         // A zero look leaves the stand where it was born: no roll appears, the nose stays 8° down.
-        face(&mut dot, &input([0.0; 3], [0.0; 2], 0));
+        face(&mut dot, [0.0, 0.0]);
         let nose = dot.pose.orient * DVec3::NEG_Z;
         let nose_up = nose.dot(up);
         assert!((nose_up - pitch.sin()).abs() < 1e-9, "{nose_up}");
@@ -572,7 +628,7 @@ mod stick_tests {
             "no roll: the right axis lies in the stand's horizon"
         );
         // A yaw turns about the stand's up: the pitch against its horizon is unchanged.
-        face(&mut dot, &input([0.0; 3], [0.5, 0.0], 0));
+        face(&mut dot, [0.5, 0.0]);
         let nose = dot.pose.orient * DVec3::NEG_Z;
         assert!((nose.dot(up) - pitch.sin()).abs() < 1e-9);
         assert!((dot.pose.orient * DVec3::X).dot(up).abs() < 1e-9);
@@ -580,7 +636,7 @@ mod stick_tests {
         dot.up = DVec3::Y;
         dot.yaw = 1.2;
         dot.pitch = 0.3;
-        face(&mut dot, &input([0.0; 3], [0.0; 2], 0));
+        face(&mut dot, [0.0, 0.0]);
         assert_eq!(dot.pose.orient, kinematics::orient_from_yaw_pitch(1.2, 0.3));
     }
 

@@ -150,6 +150,7 @@ fn a_granted_shard_renews_its_realm_and_granted_entities_on_cadence() {
         last_applied_seq: None,
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
         prev_offset: LatticePos::ORIGIN,
+        before_bytes: None,
     };
     let granted_e = EntityId::pack(EntityKind::Player, 10, 1, 1);
     let provisional_e = EntityId::pack(EntityKind::Player, 10, 2, 2);
@@ -246,6 +247,7 @@ fn a_cohosting_shard_renews_its_child_realm_lease_on_cadence() {
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::ORIGIN,
+            before_bytes: None,
         },
     );
     let renew_keys = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<DirectoryKey> {

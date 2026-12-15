@@ -52,7 +52,7 @@ of the terrain track uses that eye.
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
 | S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
 | S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). ★ BUILT AND RUN (2026-12-14, PH39's "Proceed"; §3.45–§3.47; NOT A RULING; COMMITTED AND PUSHED on PH41's word): every gate passes except one clause: the p3 scenario test FAILED as written (gates 5 and 8) on the record's grids (6.375 µm against 1 µm), its known answer on those grids the track's PROPOSED CORRECTION (★ KEPT BY PH40); the interest fold's n² walk cured (2 400 things at rest 2.11 → 0.25 ms a tick); the riders (s) and (e) built and run; the law's pass is in `crates/sim/src/stub/loose.rs`. | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
-| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, pushed by PH41); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.40–§3.44: F1b, a realm that comes back from its file releases its stale copy of a hull, with its correction (built and run, COMMITTED LOCALLY on PH38's word, pushed by PH41). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) and the e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed — ★ CURED BY PART 2 on PH32's word, G-SEAM PASS). Part 2 (the records cross) waits for the SL6 word — ★ BUILT BY PH32 (§3.31–§3.32) and PH33 (the table of kinds, the re-home from the bytes; §3.33–§3.34), COMMITTED LOCALLY (`20667c02`, pushed by PH41); §3.35–§3.36: the source keeps a thing whose kind has no row (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.37–§3.39: F1, the hull's re-home after its new parent's death (built and run, COMMITTED LOCALLY on PH36's word, pushed by PH41); §3.40–§3.44: F1b, a realm that comes back from its file releases its stale copy of a hull, with its correction (built and run, COMMITTED LOCALLY on PH38's word, pushed by PH41). Part 3 (the ghost band reads the walker's own suit, D-PHYS-1 (m)) ★ BUILT AND RUN BY PH42 (§3.48–§3.53: the copy at the seam follows the thing's own reach, `law::window_travel_m`; the matrix of real crossings 9 PASS and M4 (f) FAILED as predicted), COMMITTED AND PUSHED on PH43's word. The e2e gates (an e2e G-SEAM across two fields, a hull's hand-over G-IDENTICAL) stay owed: the plan of 2026-12-14 (`docs/investigation/2026-12-14/physics_plan.md`). | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
 Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
 the owner. No slice merges into `perf` without the owner's word (PH7).
@@ -4507,6 +4507,696 @@ and the scenario files that read no loose thing (`arrival_race_e2e`, `crossing_n
 
 **The one question owed:** the p3 test's proposed correction (item 5). ★ ANSWERED BY PH40: kept, on the owner's
 condition, which the track judges to hold (the rulings file's PH40; D-PHYS-1 (vv)).
+
+### 3.48 S1.9 part 3, the copy at the seam follows the thing's own motion (2026-12-15; ruling PH42; written before the matrix's first run, the build and any run)
+
+**Today (read in the code).**
+- A crossing between two nodes leaves a copy on the source. The source's dot stays as a retained ghost
+  (`Authority::Ghost`): it is the target of a return crossing and P5's collision skeleton. At the promote the
+  destination registers the copy (`GhostColliderRegistration`), with the landing's place as the copy's anchor
+  (`saga_arms.rs`, `register_and_spawn_source_ghost`). A crossing inside one node makes no copy. A hull's exterior and
+  a loose thing make no copy.
+- Each tick the destination's sweep (`ghost.rs`, `feed_source_ghosts`) deletes the copy when its dot passes one edge
+  from the anchor: 20 ticks of travel at ONE speed for the whole server (`config.move_speed_mps`, from `VD_SPEED`). The
+  edge is 2.0 m in the scenario rigs (2 m/s at 0.05 s) and 200 m in the dev cluster (500 m/s at 0.02 s). In the dev
+  cluster a walker at 1.4 m/s keeps its copy for 143 s, and a jumper from a hull at 3 km/s loses it in 0.07 s.
+- The sweep finds the dot of each copy by a walk over all the dots. The cost is the copies × the dots, each tick.
+- Only the band exit ends a registration. A player that leaves the destination by another crossing, or logs out,
+  leaves its registration for ever: the sweep counts a skip for it each tick (`ghost_feed_skipped`), and nothing
+  deletes the copy on the first source (a chain A → B → C keeps A's copy).
+- The source deletes ANY retained ghost of the entity at a delete (`remove_retained_ghost`). It compares no fence. A
+  return crossing lands on the retained ghost (`crossing_target`), and the dot stays `Ghost` until its promote. So a
+  late delete from the first crossing's destination, between the return's landing and its promote, removes the
+  return's target: the promote finds no dot, and the other side already demoted (read in the code, NOT RUN).
+- The interest check (`aoi.rs`) releases a child past its band's tear-down radius. The band's pad comes from the world
+  build's one speed (`VD_SPEED`, `AoiConfig::for_velocity_safe`). A fast observer gets no more room than a slow one.
+- The gateway reads `VD_SPEED` only at its boot, for the world's bands. No gateway code reads a band at run time (by
+  search). So the plan's item 2 ("the gateway's band") needs no new data and no SL6 ask. The build CORRECTS that line.
+- The seat's interim: a shard that flies on its occupant's stick (a ship profile with a body) steps no walker, and the
+  stick drives the hull (`dot::flies_on_a_stick`). So a player aboard a real hull cannot walk or fly out of it today,
+  and no law states its motion there.
+
+**The design (each item the track's decision under PH30).**
+1. **The thing's own reach (a law in vd-core).** `law::window_travel_m` bounds how far a thing can go in a window from
+   its state now:
+
+   `reach = (v + min(a·W, max(top − v, 0)) + kick + g·W) · W`
+   - `v` is its speed now, and `W` is the window: 20 steps of the law (`MOTION_BAND_DESTROY_TRAVELS` × the tick × the
+     time factor), the window of today's edge.
+   - `a` is the larger push of its actuators (the legs or the suit: one of them acts in a step), and `top` is the larger
+     of their top speeds. `kick` is its body's take-off speed (the jump).
+   - `g` is the size of the realm's effective pull at its place (the field, the level and the centrifugal). The Coriolis
+     does no work. The floor, the friction and the drag only slow.
+   - Why it holds: an actuator moves the velocity toward a target no faster than its top, by at most its push in a step,
+     so it never lifts the speed past the larger of the speed and the top. The pull adds at most `g` each second. A jump
+     sets the speed along the up to the take-off speed, and a landing first takes the speed into the floor, so the speed
+     along the up stays under `kick + g·W`. G-REACH-BOUND tests the claim on the law's real step.
+   - The figures: a walker at 1.4 m/s with the login suit under the home planet's pull (9.8 m/s²) reaches 11.3 m in the
+     0.4 s window; at the suit's boost (500 m/s), 202.7 m. In the scenario rigs (the rig's suit, 2 m/s,
+     no pull, the window 1.0 s) a walker reaches 8.9 m, and 7.9 m with no suit. A jumper from a hull at 3 km/s reaches
+     about 1.2 km.
+2. **The walker states its reach.** At the end of each step the law stores the figure on the walker
+   (`Walker::window_travel_m`), from the step's end speed, the walker's records and the effective pull that the step
+   already computes for the up. A walker that was not stepped since its login, its birth, its landing or its arrival
+   states none (`None`). The records do not carry it, so their measured sizes (104 and 78 bytes, PH35) do not change.
+3. **The copy's edge.** The registration keeps the copy's session, its fence (the promote's) and its edge. At the first
+   sweep where the dot states its reach, the edge is fixed once: the distance from the anchor now (the gap's catch-up)
+   plus the reach. The sweep deletes the copy at the first tick where the dot is past the edge. So the copy goes 20 or
+   more steps after the edge is fixed. The sweep reads the reach through one row of the table of kinds (`kinds`), so
+   `ghost.rs` names no kind and no thing's own state. It reads no server speed (`move_speed_mps` leaves the sweep). It
+   finds the dot by its session (one lookup, not a walk). A dot that states no reach keeps its copy, and the sweep
+   counts it (`ghost_band_unstated`): today that is a player aboard a hull that flies on its stick.
+4. **The owner leaves.** When the dot of a registration is gone (a logout, or the next destination deleted its retained
+   ghost), the sweep sends the delete with the registration's own fence, ends the registration and counts it
+   (`ghost_owner_left`). A dot that departs or is a retained ghost keeps its registration, as today (counted
+   `ghost_feed_skipped`), because a delete at that time can reach a return's target in flight. So a chain cleans
+   itself: C's band exit deletes B's copy, and then B's registration sees its dot gone and deletes A's copy.
+5. **The late delete.** The source deletes a retained ghost only where the ghost's fence is the delete's fence (the copy
+   of that crossing, not a newer copy). The receiver keeps a short book of the crossings that landed on a dot and wait
+   for their promote (`LandedCrossings`: the entity and its transfer, set at the landing's first apply, ended at the
+   promote's flip or when the dot goes). A delete for an entity in that book is refused and counted
+   (`ghost_despawn_refused_landed`). Registered: a return that lands and then aborts keeps its copy until the player's
+   next crossing or its logout.
+6. **The interest pad follows each observer.** The release side of the interest check widens by each observer's own
+   travel: `K_SAFETY` × its speed × the law's tick (`AoiConfig::in_range_padded`). Each observer gets it: a player, a
+   loose thing and an occupied child (at the velocity its parent authors). The baked pad of the world's bands (from
+   `VD_SPEED`) stays as the floor in this slice. Registered: it goes when the world's bands are built again (a world
+   change). So a fast observer keeps a child alive past the old edge, and no child is released earlier than today.
+7. **The riders**, each after the core and each with its own gate:
+   - (t) **The look at the promote's tick.** A look turned after the landing and before the arrival's first step acts
+     about the up that the first step takes (the realm's up), not about the up of the facing that crossed.
+   - (x) **An input before the bytes.** The dot keeps the latest input's action bits. When the bytes land, the landing
+     applies the boost and the switch's parity once, so a press made while the crossing flew does not wait for the next
+     input.
+   - PH30's (i) **A press before the suit's first step.** The walker keeps the press (on `Walker`, not in the records),
+     and the first step turns the switch over once after it sets the switch from the contact.
+
+**The matrix of real crossings (PH42).** One new scenario file, `tests/tests/crossing_matrix_e2e.rs`. Each cell logs a
+player in through the gateway and moves it by its own stick (the client's script), or lets the law move a loose thing,
+or flies a hull by its occupant's stick. No cell teleports a thing across a seam. The matrix runs FIRST on today's code
+(`67edfaa1`, §3.49), and then on the build with no edit (§3.50). A cell that is red on today's code shows an older
+defect, and it is recorded with its numbers. The tier: the in-process harness (the virtual clock and the fault fabric),
+a real login through the gateway, the real shard profiles where the rig has them. The process cluster session (real
+processes and sockets) stays owed (B74).
+
+| Cell | The rig | What crosses, and how | What it exercises |
+|---|---|---|---|
+| M1 | `p2_cluster_planet_in_system` (Planet 7 → System 7, two nodes), the cell's own regions | A logged-in player with the login suit walks out of Planet 7 by its stick, walks on until its copy is deleted, then turns back and walks into Planet 7 again | The copy's band (part 3's core); a return with no copy |
+| M2 | As M1 | The same player turns back at once after its promote | A return that lands on the copy (item 5's path) |
+| M3a | As M1 | A player with no suit coasts at 3 m/s across the seam (no pull) | The records with no suit; the speed kept; the copy's figure with no suit |
+| M3b | As M1, with each realm's pull planted (Planet 7's body at its own centre: the planet's field on its shard, the same body at its authored place on the star system's shard) | A player with no suit falls across the seam by the pull | The lawful fall through a crossing (PH32) on two realms' fields |
+| M4 | `hull_crossing_cluster` (System 7, the galaxy, System 8: real profiles; a ship shard), the cell's own regions | A logged-in player flies by its suit into a berthed hull's shell; the ship shard takes it; its stick flies the hull out of System 7, through the galaxy, into System 8 | A player's crossing into a ship shard; the hull's crossings with an occupant aboard; the seat's interim |
+| M5 | As M4 | A loose thing on the ship shard coasts out of the hull's shell into System 7, and on into the galaxy | A loose thing's crossing out of a ship shard by the law |
+| M6 | As M4 | A logged-in player walks out of System 7 into the galaxy, walks on until its copy is deleted, then turns back | The copy's band between real profiles (a star system and the galaxy) |
+| M7 | `p2_cluster_cohost` (System 7 ⊃ Planet 7 on one node) | A logged-in player walks from System 7 into Planet 7 | The control: a crossing inside one node makes no copy |
+
+The tolerances of the matrix (written before its first run; PH-Q14):
+- **M1 and M6.** (a) The crossing out commits within 600 ticks of the first input, and the head moves to the far node.
+  (b) The records on the far node equal the records the source shipped, bit for bit. (c) The source holds the copy
+  after the promote. Within 3 000 ticks the far node counts one band exit and the source one delete. A reading: the
+  ticks and the distance from the promote to the delete. (d) The return commits within 600 ticks of the turn, the head
+  comes back, the records equal bit for bit, and the source applies the player's input again.
+- **M2.** The return lands on the source's copy (the source counts a crossing applied on its retained ghost) and its
+  promote flips it (no promote finds no dot), within 600 ticks of the turn. The records equal bit for bit. A reading:
+  the path the return took (onto the copy, or onto a new slot).
+- **M3a.** The crossing commits, the far node's walker wears no suit (exact), and its speed equals the speed the
+  source shipped, bit for bit (no pull acts; 3 m/s is a whole number on the record's grids).
+- **M3b.** The fall carries the player across the seam: the crossing commits, the far node's walker wears no suit
+  (exact), and its speed on the far node is larger than its speed when it left the planet's shell (it falls toward
+  the body). A reading: the speeds on each side and the gap's steps.
+- **M4.** (a) The boarding commits within 600 ticks of the first input, and the player's head moves to the ship shard;
+  the records equal bit for bit, the suit included. (b) The hull's push reaches System 7 after the boarding. (c) The
+  galaxy holds the hull, then System 8 holds it, within 4 000 ticks. (d) No node registers a copy of the hull (exact).
+  (e) The player's head stays on the ship shard during the hull's crossings (exact). A reading: the player's copy on
+  System 7 and its registration on the ship shard (kept: the seat's interim states no reach).
+- **M5.** (a) System 7 holds the loose thing within 600 ticks. (b) At every tick after its crossing its place in System
+  7's frame is the berth plus its place in the hull's frame at the seed tick plus its velocity × the time since, within
+  1 µm, and its velocity is the seeded velocity, bit for bit. (c) No node registers a copy of it (exact). (d) The
+  galaxy holds it within 4 000 ticks, with the same velocity, bit for bit.
+- **M7.** No registration is made on the node (exact), and its counts of band exits, deletes and skips stay 0 (exact).
+
+**PH35's condition.**
+- A crash. The edge lives on the existing registration, in the destination's memory. A crash of the destination loses
+  the registration with the dot, as today. A crash of the source loses only the copy (a mirror). The delete goes on the
+  reliable lane (`GhostReliable`), as today. No new durable record and no new wire arm.
+- The cost. A walker's step adds one figure (a few products; the effective pull is already computed for the up). A
+  copy costs the sweep one lookup by its session and one distance test each tick (today a walk over all the dots: the
+  copies × the dots). The interest check adds one product and one sum for each pair of an observer and a candidate
+  child. G-SWEEP-SCALE measures the sweep at a realm's count.
+
+**The gates (written before the red tests and the runs; PH-Q14).** The rig: the shard's own schedule (the unit tests'
+`Rig`) at the rig's tick, unless a gate says another.
+1. **G-REACH (vd-core).** `window_travel_m` gives its known answers: the rig's walker with its suit at 2 m/s, no pull,
+   `W` = 1.0 s: 8.906 m; the same with no suit: 7.906 m; the login suit at 1.4 m/s under 9.8 m/s², `W` = 0.4 s:
+   11.2904 m; a speed past every top (600 m/s with the login suit, no pull, `W` = 0.4 s): 241.1624 m (no actuator
+   gain). **Tolerance 10⁻¹² of the answer** (arithmetic only).
+2. **G-REACH-BOUND (vd-sim).** The law's own step, from 40 start states (speeds 0–30 m/s, with and without a suit, the
+   switch on and off, on the test ground and in the air, under the home planet's field): each tick the stick takes a
+   new value from a fixed list (the up included, so the walker jumps on the floor), and the boost turns on and off. For
+   each start the distance travelled in the next 20 steps is at most the figure the walker stated at the start, plus
+   the record's grid (1 µm). Exact inequality.
+3. **G-REACH-STATED (vd-sim).** A stepped walker states its figure at the end of each step, equal bit for bit to
+   `window_travel_m` on that step's end state. A login, a birth, a walker from records and an arrival state none until
+   their first step (exact). The records' bytes do not change (104 and 78 bytes, exact).
+4. **G-COPY-EDGE (vd-sim; the red run first).** A crossing promotes a walker that holds the stick full forward. The copy
+   stays while the dot is within the edge and goes at the first sweep past it: one delete with the promote's fence, the
+   registration ended, one band exit (exact). The control: the server speed set ten times larger moves no tick of the
+   delete (exact). Red: on today's code the delete comes at the server speed's edge (FAIL expected).
+5. **G-COPY-UNSTATED (vd-sim).** On a ship profile with a body (the seat's interim), the dot of a promoted player is
+   never stepped: its copy stays for 500 ticks, and the sweep counts `ghost_band_unstated` once each tick (exact).
+6. **G-COPY-OWNER-LEFT (vd-sim; the red run first).** (a) The dot logs out: the next sweep sends one delete with the
+   registration's fence, ends the registration and counts `ghost_owner_left` 1 (exact). (b) The dot departs, or is a
+   retained ghost: the registration stays (`ghost_feed_skipped` counts, exact). (c) The chain: when the next
+   destination deletes that retained ghost, the next sweep deletes the first copy (exact). Red: on today's code (a)
+   keeps the registration (FAIL expected).
+7. **G-COPY-LATE-DELETE (vd-sim; the red run first).** A return crossing lands on the copy, a late delete of the first
+   crossing arrives, and then the return's promote: the dot is promoted with the landed records and the landed place
+   (exact), and the source counts the refused delete. A delete with another fence removes no copy (exact). Red: on
+   today's code the promote finds no dot (FAIL expected).
+8. **G-PAD-OWN (vd-sim).** An observer at 50 m/s, beside a member child, inside the release side widened by its own pad
+   and outside today's release side, keeps the child demanded for 200 ticks (exact). The control: the same place at
+   rest releases the child after the band's grace (exact).
+9. **G-IDENTICAL (HR4).** Gates 4, 6 and 7 on a star system's shard and on a planet's shard: equal results, bit for bit.
+10. **G-SWEEP-SCALE (a reading for the owner, PH35; a release build, run by hand).** The sweep alone, with 1, 600 and
+    2 400 copies and as many dots, five runs of 1 000 ticks each, the noise stated first; today's walk beside it on the
+    same rig. Reported per copy per tick.
+11. **G-FENCE-COPY.** Before the run, the law's fence gains `window_travel_m` and `Actuation` (the crossing modules must
+    not name them). The kinds' fence stays: `ghost.rs` reads the figure through `kinds`. A planted line with each new
+    name fails the scan (the control).
+12. **The riders' gates (vd-sim; each red run first).**
+    - **G-LOOK-PROMOTE (t).** An arrival whose crossed facing stands 30° off the realm's up takes a look of +10° of yaw
+      before its first step. After that step its facing is the facing of the crossed look in the realm's up, turned
+      +10° about that up (within 10⁻¹² rad). Red: today the turn acts about the crossed up (FAIL expected).
+    - **G-INPUT-BEFORE-BYTES (x).** An input with the boost on and a changed switch parity reaches the input slot before
+      the bytes. The bytes land, and no input follows: the walker's boost is on and its switch turned over once (exact).
+      The next input with the same bits turns nothing (exact). Red: today the boost is off and the switch waits (FAIL
+      expected).
+    - **G-SWITCH-EARLY (PH30's (i)).** A walker born in the air gets one press before its first step: after that step
+      its switch is off (the contact set it on, the press turned it once). With two presses it is on. Exact. Red: today
+      one press leaves it on (FAIL expected).
+13. **The older tests that can see a change** (the predictions; a test that changes is CORRECTED at the run, with its
+    reason):
+    - `handoff.rs`, `the_dest_feed_despawns_on_band_exit_and_deregisters`, moves the dot 3 m against the edge of 2.0 m.
+      Its crossing's pose is stamped at tick 200, ahead of the rig's clock, so the walker takes no step and states no
+      reach. Expected: the copy stays, the test FAILS as written and needs a new form (a pose at the rig's tick, a
+      stated reach, then a move past the edge).
+    - `handoff.rs`, the two skip tests (a registration with no Owned dot): where no dot is left, item 4 now deletes and
+      ends the registration (CORRECTED); a retained-ghost dot is still skipped.
+    - `p2_transfer_gates.rs`, `p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hold_closure`,
+      waits 80 ticks for the exit from about 0.5 m against the edge of 2.0 m. Under part 3 the rig's edge is about 8.9
+      m plus the catch-up. Expected: FAIL as written; the wait reads the band exit's count with a bound from the figure.
+    - Expected unchanged: the crossing, handoff, ghost, re-home and interest tests of vd-sim not named here; the
+      scenario files `p2_transfer_gates` (its other tests), `crossing_e2e`, `crossing_same_node_e2e`,
+      `hull_crossing_e2e`, `frame_conversion_e2e` and `p3_transient`.
+
+No tolerance changes. A failure is recorded as FAILED, with its numbers.
+
+**Example.** A player with the login suit walks at 1.4 m/s out of an area on the home planet (a realm on its own node)
+into the planet's realm. Today the area's node keeps its copy of the player for 143 s, until the player is 200 m
+away. With part 3 the planet's law states that the player can go 11.3 m in the next 0.4 s, so the copy goes once
+the player is 11.3 m past the place it crossed, about 8 s later. A player that boosts away at 500 m/s states 202.7 m,
+and its copy stays until it is past that edge.
+
+### 3.49 The matrix of real crossings on today's code (2026-12-15; ruling PH42; `67edfaa1`, no product change)
+
+The runs: `cargo test -p vd-tests --test crossing_matrix_e2e -- --test-threads=1 --nocapture`, the in-process harness
+(§3.48's tier). The tolerances are §3.48's, written before the first run.
+
+1. **The first run** (the file as §3.48 wrote it): 4 PASS (M3a, M3b, M4, M7) and 4 FAILED.
+   - M1 (d) and M6 (d) FAILED: no return started in 600 ticks (the head stayed on the far node, no saga ran).
+   - M2 FAILED: no return in 600 ticks.
+   - M5 (b) FAILED: the place in System 7 was 31.75 µm off the berth plus the coast, against 1 µm.
+2. **The causes**, read with two probes (deleted after the reading):
+   - M1, M2 and M6: a fault of the fixture, not of the product. The harness's scripted client pauses when it stamps
+     the cut marker, and a scenario must resume it. The shipped client never pauses. Since S6 the cut is
+     server-timed, the shipped client ignores the cut request (`net.rs`, `the_client_never_stamps_a_cut_marker`), and
+     the gateway routes a stamped marker as an ordinary input (`transfer.rs`, the note after `apply_release`). The
+     probe showed it: after the crossing out, the far node applied 1 input and then none, and it discarded none,
+     while the player kept 2.0 m/s by the arrival's hold.
+   - M5 (b): the record's grid, as PH40 found it for p3. The hull stays at its berth bit for bit (at rest at
+     0, 0, −30 m). The loose thing drifts 0.2 µm a step along its motion at 3 m/s: in the hull's frame 23.69 µm
+     at its 118th step, in System 7 31.75 µm at its 157th step. The seam adds about 0.26 µm, inside one step's
+     grid bound (0.5 µm).
+3. **The corrections** (CORRECTED after the first run, PH-Q14):
+   - The fixture: the scenario resumes the scripted client before each tick (`tick`), so the client sends its stick
+     as the shipped client does. No cell's check changed with it.
+   - M5 (b): its check is now PH40's claim, the grid's bound (0.5 µm a step on each axis since the seed), as PH40
+     kept it for p3. The 1 µm clause stays FAILED as written.
+4. **The second run:** 8 PASS. The readings:
+   - M1: the copy went 15 ticks after the promote, the player 2.1 m from the place it crossed, at 2.0 m/s (one band
+     exit, one delete at the source). After the return, the planet's node registers 1 copy (the far node's).
+   - M2: the return took 73 ticks. But the planet deleted the copy before the return (its deletes 0 → 1), so the
+     cell did not test its claim (item 5).
+   - M3a: the records are 78 bytes; no copy at the read; one band exit.
+   - M3b: 3.647051 m/s at the promote up, 0.018867 m/s at the slowest, 9.327070 m/s at the promote down, at
+     12.7176 m from the planet's centre.
+   - M4: the hull flew through the galaxy into System 8; no node holds a copy of the hull; its head stays on the ship
+     shard. The player's copy on System 7 stays, and the ship shard registers it with no band exit and no skip (the
+     seat's interim, §3.48 "Today").
+   - M5: at most 31.750 µm off, 0.406 of the grid's bound; the velocity bit for bit; no copy; the galaxy holds it.
+   - M6: as M1, with the galaxy in place of the planet's star system.
+   - M7: no registration; the counts are 0.
+5. **M2's claim** (ADDED after the second run): the cell reads the tick of each event, and it checks that the copy
+   stays until the return's promote and that the return lands on it. **The third run (M2 only): FAILED.** The planet
+   deleted the copy at universe tick 284, and the return landed and promoted at tick 324. The cause, read in the code
+   and the rig's numbers: the copy's edge is the server's one speed (2.0 m in the rigs), and a player that turns back
+   must cross the containment's dead zone before it can enter again: the inset 2.0 m plus the outset 2.0 m
+   (`ContainmentBand::for_containment_velocity_safe(2.0, 2.0, 2.0, 0.05, 1.0)`). So the player passes the copy's
+   edge about 2 m before it can enter. This is the one-speed edge of §3.48 "Today", seen in a real crossing. It
+   loses nothing: the return lands on a new dot and works (M1 (d)). Part 3's edge in the rig (about 8.9 m, §3.48
+   item 1) is past the dead zone, so M2 is expected to pass after the build.
+
+Registered: the harness's scripted client still pauses at the cut marker (the client-timed cut's legacy). A scenario
+that crosses by a stick and does not resume the client stops the stick at its first crossing. The older p2 gates use
+the pause to test the cut's buffer, so the harness keeps it in this slice.
+
+**Example.** A player walks out of Planet 7's shell into System 7 and turns back at once. Today System 7's node
+deletes the player's copy on the planet's node 2 m past the place it crossed, and the return lands on a new dot 2 s
+later. With part 3 the copy stays until the player is about 8.9 m past that place. The seam's dead zone (4 m) is
+shorter than that, so the return lands on the copy.
+
+**The frozen matrix.** The reviewer's additions, ADDED after the second run and before the build (PH-Q14: each
+tolerance written before its run). The matrix is frozen with them.
+
+6. **The additions:**
+   - M1, M3a and M6 check part 3's claim: the copy goes only past the law's reach. The reach is 8.906 m for the rig's
+     walker at its cruise, and also for a player with no suit thrown at 3 m/s (G-REACH's first answer, §3.48 item 1).
+   - M2 reads the tick of each event and checks its claim (item 5). Its condition is the track's decision under PH30:
+     the return lands on the copy where the seam's dead zone is shorter than the player's reach. The shipped band law
+     gives a realm under 45 km the dead zone min(60 m, half its inscribed size), with a 3 m floor where the cap allows
+     it. So an area has 1.5 m, a station 2.5 m, and a realm 20 m across 10 m, each shorter than a walker's 11.3 m. On
+     a wider seam the copy goes first, and the return lands on a new dot (as in M1 (d)). Today the dev cluster's edge
+     is 200 m, so a turn-back lands on the copy on every seam narrower than that.
+   - M4 (f): once its hull has left System 7, no node keeps a copy of the player there. Part 3 does not reach it,
+     because a pilot states no reach and the seam itself moved. The track's decision under PH30: OUT of this slice,
+     registered as the seam that left.
+   - M5 (a′): the seam's own step stays within one step's grid bound (0.5 µm on each axis).
+   - M8 (new): a player that logs out near the seam leaves no copy (the owner leaves, §3.48 item 4).
+   - M9 (new): a delete held on the link does not remove a return that landed on the copy (the late delete, §3.48
+     item 5). The fixture holds the star system's link to the planet's node from the promote to the landing. Then it
+     holds the orchestrator's link (with the promote on it) for 10 ticks while the delete goes.
+   - The frozen file: `tests/tests/crossing_matrix_e2e.rs`, 1 329 lines, SHA-256 `34f29f290591f358` (the first 16
+     hex digits).
+7. **The fourth run, the baseline** (the frozen file on `67edfaa1`): 3 PASS (M3b, M5, M7) and 7 FAILED. Each red cell
+   shows an older defect:
+   - M1 (c) and M6 (c): the copy went at 2.1000 m (the one-speed edge), against the claim of more than 8.906 m.
+   - M2: the copy went at universe tick 284, and the return landed and promoted at tick 324.
+   - M3a: the copy went at 2.1000 m.
+   - M4 (f): System 7's node keeps the copy, and the ship shard registers it (no band exit, no skip).
+   - M5: the seam's own step was 0.0000 µm (System 7's first stamp and the ship shard's sample, both at tick 132;
+     the bound 0.5 µm). The place was at most 31.750 µm off the line, 0.406 of the grid's bound.
+   - M8: the player stood 0.85 m from the place it crossed, and logged out. 600 ticks after its release, the
+     planet's node still keeps its copy, and the star system still registers it. A leak: nothing ends either.
+   - M9: the race was set (at the landing the planet's dot was the copy, waiting for its promote). The held delete
+     removed that dot. A probe (deleted after the reading) read the state for 3 000 ticks after that: the directory
+     names the planet's node (fence 3), the planet's node holds no dot of the player, the star system keeps a
+     retained ghost, and the saga stays in `Promoting` (the promote acked, the delivery never confirmed). **The
+     player is stranded: no node simulates it.** This is older than part 3 (§3.48 "Today" read it in the code). Now
+     a real crossing shows it.
+8. The first run's passes of M3a, M3b and M4 ran with the client paused after its first crossing (in M4 the stick
+   after the boarding never reached the ship shard). They are not a baseline; the fourth run is.
+9. M5's correction (item 3), under PH-Q14: FAILED as written; the track's correction under PH40's claim; the owner's
+   word owed on it.
+10. Told plainly: a hull and a loose thing make no copy (M4 (d), M5 (c)), so part 3 acts on a player's copy only.
+
+Next, the build in this order: items 1–5 of §3.48 (the law, the stated reach, the copy's edge, the owner leaves, the
+late delete), then the frozen matrix with no edit (§3.50), then item 6 (the pad) and item 7 (the riders), each with
+its own gates. So a cell that changes has one cause.
+
+### 3.50 Items 1–5 built, and the frozen matrix again (2026-12-15; ruling PH42; on `67edfaa1`; COMMITTED AND PUSHED on PH43's word)
+
+**What was built** (§3.48 items 1–5; each choice the track's decision under PH30):
+- The law (vd-core): `law::Actuation` and `law::window_travel_m`; `Records::actuation` (the larger push and top of
+  the legs and the suit, the body's jump as the kick).
+- The stated reach: `Walker::window_travel_m`, set at the end of each step by the law; `None` after a login, a birth,
+  a landing from records and an arrival.
+- The copy's edge (`ghost.rs`): the registration keeps the copy's session, its fence and its edge. The edge is fixed
+  once, at the first sweep where the dot states its reach: the distance from the anchor then, plus the reach. The
+  sweep reads the reach through one row of the table of kinds (`kinds::stated_reach_m`) and finds the dot by its
+  session. It reads no server speed: no system of the shard reads `move_speed_mps` now (its doc says so).
+- The owner leaves: a registration whose dot is gone sends the delete with its own fence, ends and counts
+  (`ghost_owner_left`). A dot that departs or is a retained ghost keeps its registration (`ghost_feed_skipped`).
+- The late delete: the source deletes only the copy whose fence is the delete's fence, and it refuses a delete older
+  than the dot's fence (`ghost_despawn_refused_landed`). **CORRECTED** (§3.48 item 5): no `LandedCrossings` book.
+  The crossing's landing records the crossing's fence on the dot (`entity_fence`), so a landed return refuses the
+  late delete by the fence alone. This also cures an older defect, read in the code and NOT RUN: a return that landed
+  on its copy kept the copy's old fence, so its lease renewals and its logout's revoke named a stale fence.
+- G-FENCE-COPY: `ghost.rs` is **ADDED** to both fences (the law's names and the kinds' names; it names neither), and
+  the law's fence refuses `window_travel_m` and `Actuation` in the crossing modules. The two planted lines fail the
+  scan (the control).
+
+**The red run** (the old rule re-enacted in `ghost.rs` and `crossing_receive.rs` for this run only, then the build
+restored byte for byte, its SHA-256 checked). The three gates FAILED as §3.48 predicted:
+- G-COPY-EDGE: the delete came at the server speed's edge (the dot 2.050 m from the anchor, the thing's edge 8.956 m).
+- G-COPY-OWNER-LEFT: no delete after the logout.
+- G-COPY-LATE-DELETE: the late delete removed the copy that the return landed on.
+
+**The green run** (the unit gates, the rig's tick 0.05 s):
+- G-REACH: the four answers within 10⁻¹² (8.906, 7.906, 11.2904 and 241.1624 m). PASS.
+- G-REACH-BOUND: 40 starts, each path within its stated figure. The longest path 11.449024 m; the least slack
+  2.433766 m (start 1: at rest, no suit, 10 m up). PASS.
+- G-REACH-STATED: **FAILED as written** (103 bytes against 104). The cause: the fixture read no input, so the switch
+  key's parity was not set, and postcard writes an unset value one byte shorter. §3.31 measured 104 bytes with the
+  parity read. **CORRECTED** (the fixture reads one input before it measures); then PASS.
+- G-COPY-EDGE: the delete at the 91st tick after the first stick, at the edge 8.956 m (the first step 0.05 m and the
+  reach 8.906 m), the dot 9.050018 m from the anchor (18 µm of the record's grid, inside PH40's bound). The control
+  (the server speed ten times larger) gives the same tick. PASS.
+- G-COPY-UNSTATED, G-COPY-OWNER-LEFT (2 skips while departing, 1 owner left, 2 skips as a copy, the chain's delete
+  1, its owner left 1), G-COPY-LATE-DELETE (1 refused, 1 with no copy, no delete, 1 promote; the dot's fence the
+  return's, **ADDED**) and G-IDENTICAL (gates 4, 6 and 7 on a star system's and a planet's shard). PASS.
+- vd-sim's library: 799 pass and 3 FAILED. Two were predicted (§3.48 gate 13, `handoff.rs`); the third was NOT
+  predicted: `crossing.rs`, `producer_less_reliable_flows_push_with_the_retained_marker`, part (b), which reuses the
+  band-exit setup (the same cause). The three are **CORRECTED**: they move the dot past the edge that the walker
+  stated, and a registration with no dot now ends with one delete. vd-core 421 pass; `crate_isolation` 8 pass.
+
+**The frozen matrix with no edit** (run 5; the file's SHA-256 `34f29f290591f358`, checked before the run): 9 PASS
+and 1 FAILED. Six cells turned green, and each cell's cause is the build:
+
+| Cell | Run 4 (§3.49, today's code) | Run 5 (items 1–5) |
+|---|---|---|
+| M1 | FAILED: the copy went at 2.1000 m | PASS: the copy went 91 ticks after the promote, at 9.7000 m, at 2.0 m/s |
+| M2 | FAILED: the copy went at tick 284, the return landed at 324 | PASS: no delete; the return landed on the copy at 320 and promoted at 324 |
+| M3a | FAILED: the copy went at 2.1000 m | PASS: 78 bytes; the copy went at 9.8999870625 m |
+| M3b | PASS | PASS (the same numbers) |
+| M4 | FAILED (f) | FAILED (f), as predicted: System 7 keeps the player's copy; the ship shard registers it |
+| M5 | PASS | PASS (the same numbers: the seam's step 0.0000 µm; 31.750 µm, 0.406 of the bound) |
+| M6 | FAILED: the copy went at 2.1000 m | PASS: as M1 |
+| M7 | PASS | PASS |
+| M8 | FAILED: the copy and its registration stayed 600 ticks | PASS: one tick after the release, no dot and no registration |
+| M9 | FAILED: the player stranded | PASS: the held delete refused, the copy kept; the return promoted after 2 ticks |
+
+M4 (f) is the seam that left (§3.49 item 6): the pilot states no reach (the seat's interim), so the ship shard keeps its
+registration and counts it each tick (`ghost_band_unstated`), and System 7 keeps the copy. It is out of this slice.
+
+**Gate 13's scenario files** (the binaries built from items 1–5 alone, before item 6's edits; run directly):
+`crossing_e2e` 7, `crossing_same_node_e2e` 3, `hull_crossing_e2e` 3, `p2_transfer_gates` 8 and `p3_transient` 13
+pass. `frame_conversion_e2e`: 16 pass, and its 2 registered reds keep their messages and numbers (D-PHYS-1 (o)); its
+slow chord-error test is skipped, as before.
+- **The prediction was wrong.** §3.48 predicted that
+  `p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hold_closure` FAILS as written. It PASSES
+  as written. A probe (deleted after the reading) shows why: at the settle the player stands 1.9 m from the anchor
+  (the test's comment said about 0.5 m) and walks at 2.0 m/s from the first tick. It stated its reach (8.906 m) when it
+  stood 0.600 m away, so its edge is 9.506 m, and it passes the edge at the 77th of the test's 80 ticks. The margin is
+  3 ticks (registered). The test's comment is **CORRECTED** to these numbers; no check changed.
+- A first combined run of the six files was stopped by the track: it ran the slow test (it is skipped in every run
+  since part 1), and its output was lost. The run above replaced it.
+
+Registered (D-PHYS-1): a registration is one per entity, so a return to B before the chain's delete (A → B → C → B)
+overwrites B's registration toward A at the promote, and A's copy stays (older than part 3; read in the code, NOT RUN);
+the p2 test's margin of 3 ticks; the harness's scripted client still pauses at the cut marker.
+
+**Example.** A player walks out of Planet 7 into System 7 and turns back at once. Before the build, System 7 deleted
+the player's copy on the planet's node 2.1 m past the place it crossed, and the return landed on a new dot. Now the
+copy stays until the player is 8.9 m past that place, so the return lands on its copy and promotes it.
+
+### 3.51 Item 6 built: the interest pad follows each observer (2026-12-15; ruling PH42; on `67edfaa1`; COMMITTED AND PUSHED on PH43's word)
+
+**What is built** (§3.48 item 6):
+- `vd_core::geometry::travel_pad_m(speed, step)` is `K_SAFETY` (2.0) × the speed × the law's step.
+  `AoiConfig::in_range_padded(was_in, distance, pad)` releases past the larger of today's release side and the
+  acquire side plus the pad. The acquire side does not change, and a band with no acquire side stays inert.
+- Each observer entry of the interest fold (`stub::aoi`) carries its own pad, read once when the entry is made: a
+  player's and a loose thing's from its own velocity, an occupied child's from the velocity its parent authors. The
+  interest proxy's pad is nought. The law's step is the tick times the time factor.
+- **CORRECTED during the build:** the first form kept the pads in a new list for each fold. Now the pad is a field of
+  the observer's entry, so the fold makes no new allocation.
+- **The track's decision under PH30:** the pad reads the observer's own speed, as the fold's prediction does (it also
+  reads the observer's velocity alone). Registered (D-PHYS-1): a child's own motion toward a still observer is not in
+  the pad. In this slice the world's baked pad (from `VD_SPEED`) covers it up to that speed. When the world's bands are
+  built again (a world change), the pad and the prediction read the speed relative to the child.
+
+**The gates** (each tolerance written before its run, §3.48 gate 8):
+- **G-PAD-OWN (vd-core): PASS.** A band of 1 000 m with a release side of 1 000.2 m. A pad of 5.0 m holds the child at
+  1 005 m and releases it at 1 005.001 m; with no pad it releases it at 1 003 m. A pad never acquires. A pad under the
+  band's own gap changes nothing. At rest the rule gives `in_range` exactly, at seven distances and both latches. A pad
+  that is not a number widens nothing, and an inert band stays inert. A jumper at 3 km/s with 0.02 s a step has a pad
+  of 120 m.
+- **G-PAD-OWN (vd-sim).** One observer 1 003 m from a child whose band is 1 000 m. **The red run** (the fold's line set
+  back to `in_range` for one run, then the file restored and its SHA-256 checked): FAILED as expected. The observer at
+  50 m/s kept the child 3 ticks (the grace) and then released it; the gate wants 200 ticks. **The green run: PASS.** At
+  50 m/s the child stays alive for all 200 ticks; a still observer keeps it 3 ticks and releases it for the other 17.
+- **G-IDENTICAL for G-PAD-OWN (HR4): ADDED** after the reviewer's word and written before its run: the same verbs, tick
+  for tick, on a star system's shard and on a planet's shard (50 m/s and still). PASS.
+- The crates: vd-sim 804 pass (8 timing tests ignored, as always), vd-core 422 pass, `crate_isolation` 8 pass.
+
+**The frozen matrix on items 1–6** (run 6; the file's SHA-256 `34f29f290591f358`, checked before the run): the same as
+run 5, reading for reading. 9 PASS, and M4 FAILED at (f) with the same numbers. So item 6 changed no cell.
+
+**The scenario files that read the interest check** (rebuilt on items 1–6, because gate 13's binaries were older than
+item 6): `realm_lifecycle_e2e` 12, `ship_flight_e2e` 1, `hull_crossing_e2e` 3, `three_shard_round_trip_e2e` 1,
+`three_shard_round_trip_durable_e2e` 1, `crossing_e2e` 7, `crossing_same_node_e2e` 3, `p2_transfer_gates` 8 and
+`p3_transient` 13 pass. `frame_conversion_e2e`: 16 pass, its 2 registered reds keep their messages (D-PHYS-1 (o)),
+and its slow chord-error test is skipped, as before.
+
+**G-SWEEP-SCALE (gate 10; a reading for the owner, PH35).** A release build on this Mac, with other programs running:
+not a clean reading. The sweep alone (`ghost::feed_source_ghosts`), five runs of 1 000 ticks for each count. Each dot
+stands 1 m from its copy's anchor, so no copy goes during a run. Beside it, the sweep before part 3 (a walk over all
+the dots for each copy) replayed on the same rig. The first run did not start (the test ran one system on five
+worlds); **CORRECTED:** one schedule for each rig.
+
+| Copies | The sweep, a tick (the noise) | A copy, a tick | The walk before part 3, a tick (the noise) | A copy, a tick |
+|---|---|---|---|---|
+| 1 | 0.125 µs (0.041 µs) | 0.125 µs | 0.083 µs (0.041 µs) | 0.083 µs |
+| 600 | 6.750 µs (6.333 µs: one run's median 13.0 µs) | 0.011 µs | 256.3 µs (3.2 µs) | 0.43 µs |
+| 2 400 | 30.6 µs (2.1 µs) | 0.013 µs | 5 152 µs (126 µs) | 2.15 µs |
+
+So the sweep grows with the count of copies, and the walk before part 3 grew with its square: at 2 400 copies it took
+5.2 ms of each tick.
+
+**PH35: what a crash loses, and the cost.**
+- Item 6 holds nothing across ticks: each fold reads each observer's velocity again. A crash of any machine loses
+  nothing more than before.
+- Items 1–5: the reach is a reading of the walker's last step (it does not cross and it is not stored). The
+  registration keeps three more words (the session, the fence, the edge) in the destination's memory, beside the
+  anchor it kept before. A crash of the destination loses them with the registration, as before part 3.
+- The cost: the sweep's reading above. The pad adds one product to each observer entry and one larger-of to each pair
+  of an observer and a child that the fold already visits (not measured alone).
+
+**Example.** A player jumps out of a hull at 3 km/s toward System 7's moon. The moon's band releases it at 1 000.2 m
+today. Now the player's own pad (120 m) holds the moon alive to 1 120 m, so a fast player does not drop the moon at
+the band's old edge and wake it again on the next tick.
+
+### 3.52 Item 7, the riders: the build and the gates before the code (2026-12-15; the track's decisions under PH30)
+
+Written before any rider code and before any rider run. Each tolerance is fixed here; a clause beyond §3.48 is marked
+ADDED. Two facts read first: the window sends an input at 20 Hz in all states (`vd_client::net`), and it draws the
+shard's facing (it interpolates the shard's poses; no prediction). So a look that the shard throws away is a camera
+that stops while the mouse moves.
+
+**(t) The look before the first step acts about the realm's up.**
+- The look stays live: each input turns the facing at once, about the up the dot holds, as today. A pilot's look too:
+  a pilot's walker is never stepped (the seat's interim), so a look must not wait for a step.
+- The walker keeps the look summed since its arrival (`Walker::looked`): the facing before the first look that is not
+  nought, and the summed yaw and pitch. A look of nought adds nothing. An arrival clears it.
+- At the take-up (the arrival's first step in a realm with a pull) the angles are rebuilt from that facing in the
+  realm's up, plus the sum: the yaw plus the summed yaw, the pitch plus the summed pitch, clamped after the sum. With no
+  look since the arrival the take-up reads the dot's facing, as today (the same bits). In a realm with no pull there is
+  no take-up, as today, and the sum is dropped.
+- Registered: a pilot's sum is never used (its walker is not stepped); the next arrival clears it.
+
+**(x) An input before the bytes is applied once when they land.**
+- An input that the destination's slot applies before the thing's bytes land keeps its action bits (the latest) and
+  its look (summed) on the dot (`Dot::before_bytes`).
+- When the bytes land, the one write of an arrival (`Dot::adopt_pose`: the crossing, the re-home flip and the orphan)
+  applies it once after the arrival's clear. The kept look turns the crossed facing about the crossed up, as a look
+  after the landing does, and it enters (t)'s sum. The boost is set from the kept bits, and the switch bit is read once.
+  The kept input is then gone.
+- **ADDED:** the look (§3.48 named the bits only). Today the look before the bytes is thrown away at the landing.
+- The stick before the bytes is not kept: an arrival holds its speed until its first stick here (§3.29's hold rule),
+  and the window states the stick again within 50 ms.
+- Registered (read in the code, NOT RUN; older than part 3): a return that lands on the player's login copy does not
+  arm the slot (`adopt_input_slot` arms only a dot that is not granted), so each input from the slot's opening to the
+  promote is dropped (`PendingAuthority`), its look with it. A return that lands on a copy that was an adopt applies
+  those inputs to the copy's old state, which the bytes then replace. A cure needs its own design: on a return the
+  landing can come before the slot's opening.
+
+**(i) A press before the suit's first step.**
+- The walker keeps a press made while the suit's switch is not set (`Walker::pressed_early`, a parity: two presses
+  cancel). A set switch turns over at a press, as today. The suit's own rule does not change: `Suit::turn_over` on a
+  switch that is not set does nothing.
+- The suit's first step sets the switch from the contact and turns it once more for a kept press, in one expression
+  (`Suit::pushes(on_floor, asks_up, pressed)`: `engaged.get_or_insert(!on_floor ^ pressed)`). The push follows the
+  switch so set, so a walker born in the air with one press does not fire at all.
+- The press is not in the records, so their sizes (104 and 78 bytes, PH35) stay. Registered: a walker that crosses
+  before its first step loses a kept press.
+
+**The gates** (vd-sim and vd-core; each red run first; every tolerance below):
+1. **G-LOOK-PROMOTE (t).** The home planet's field, a walker 10 m over the plain with its switch on and still. It
+   adopts a facing whose up stands 30° off the realm's up. Walker A takes no look; walker B takes a look of +10° of
+   yaw (as the window sends it, an `f32`) before its first step. After that step, B's forward and B's own up are A's
+   turned by that yaw about A's up: each within 10⁻¹² rad. Red: today B's turn acts about the crossed up (FAIL
+   expected). **ADDED:** (b) the same with +5° of pitch beside the yaw: B equals `orient_in_frame(A's up, A's yaw +
+   yaw, clamp(A's pitch + pitch))` within 10⁻¹² rad. (c) The look is live: right after B's look, before any step,
+   B's facing is `orient_in_frame(the crossed up, the crossed yaw + yaw, the crossed pitch)`, bit for bit. (d) In open
+   space (no pull) B's facing after its step equals today's rule, bit for bit: the look about the crossed up.
+2. **G-INPUT-BEFORE-BYTES (x).** A star system's shard opens the slot; an input with the boost on and the switch
+   parity off (the records' parity is on) and a look of 0.25 rad of yaw and 0.125 rad of pitch reaches the slot before
+   the bytes. The bytes land (the records with the switch on), and no input follows: the walker's boost is on and its
+   switch turned over once (off; the parity read off). Exact. The next input with the same bits turns nothing (exact).
+   Red: today the boost is off and the switch waits (FAIL expected). **ADDED:** (b) right after the landing the facing
+   is the crossed facing turned by the kept look about the crossed up:
+   `orient_in_frame(the crossed up, the crossed yaw + 0.25, clamp(the crossed pitch + 0.125))`, bit for bit (red
+   expected: today the look is lost). (c) The same crossing delivered again turns nothing (bit for bit). (d) A landing
+   with no input before it is today's landing, bit for bit (the walker and the facing).
+3. **G-SWITCH-EARLY (i).** A walker with the login records born 10 m over the plain (its switch not set). The first
+   input notes the parity; one press before its first step. After that step its switch is off (the contact set it on,
+   the press turned it once), and its suit did not fire. With two presses it is on, and the suit fired. Exact. Red:
+   today one press leaves it on (FAIL expected). **ADDED:** (b) born on the floor with one press, the switch is on after
+   its first step (the contact set it off). (c) In vd-core: `Suit::pushes(false, false, true)` on a new suit sets the
+   switch off and gives no push; `pushes(true, false, true)` sets it on.
+4. **G-IDENTICAL for the riders (HR4): ADDED.** Gates 1 (through the real slot, landing, promote and step), 2 and 3
+   (through the walker system) on a star system's shard and on a planet's shard: the same readings, bit for bit.
+5. **The older tests that can see a change** (a test that changes is CORRECTED at the run, with its reason):
+   `kinds.rs` G-NO-BUILT-THING a/b's middle check reads "the early boost and parity touched nothing" (the rule (x)
+   changes: now the landing applies them); its last check stays (the next input turns nothing). vd-core's switch test
+   takes the third argument (no change of meaning). No other test presses or looks before a first step or a landing
+   (searched).
+
+### 3.53 Item 7, the riders: the runs (2026-12-15; ruling PH42; on `67edfaa1`; COMMITTED AND PUSHED on PH43's word)
+
+**The red run.** For this run only, four marked lines re-enacted today's rules: the take-up reads no sum, the landing
+drops the kept input, and the suit's first step reads no kept press (in vd-sim and in vd-core). The three product files
+were saved before the run and restored after it, and their SHA-256 values were checked; no marked line stays. Each new
+gate FAILED as §3.52 predicted:
+- G-LOOK-PROMOTE: (a) B's forward 7.769 × 10⁻² rad and B's own up 7.688 × 10⁻² rad off A's frame turned by the look
+  (the tolerance 10⁻¹² rad); the reading of (b) 8.477 × 10⁻² rad and 6.793 × 10⁻² rad. So before the riders a look of
+  10° before the first step left the view about 4.5° away from the direction that the look gives on the realm's level.
+- G-INPUT-BEFORE-BYTES: (a) the boost off, the switch on, the parity on, and no look kept. Its clauses (b)–(d) were not
+  reached: the first clause stops the test.
+- G-SWITCH-EARLY: a walker born in the air with one press has its switch on and its suit fired (the gate wants the
+  switch off and no fire). In vd-core, clause (c): `pushes(false, false, true)` gave a push and the switch on (the gate
+  wants no push and the switch off).
+- G-IDENTICAL for the riders, the walker's side: FAILED at gate 3's first tick, which it checks first (the reading of
+  G-SWITCH-EARLY, the same on both kinds).
+- Not red, as expected: G-IDENTICAL for G-INPUT-BEFORE-BYTES (both kinds lose the input alike), G-NO-BUILT-THING a/b
+  (it checks today's rule) and vd-core's older switch test.
+
+**The green run** (the build):
+- G-LOOK-PROMOTE: PASS. (a) the forward 5.551 × 10⁻¹⁷ rad and the own up 7.473 × 10⁻¹⁷ rad off; (b) 0 rad and 0 rad;
+  (c) the live look and (d) open space, bit for bit.
+- **ADDED after a review** (a reading, no tolerance): the take-up step itself turns B's forward 7.769 × 10⁻² rad
+  against B's facing just before it. The rule before the rider turned it 3.1 × 10⁻¹⁶ rad, and A (no look)
+  2.5 × 10⁻¹⁶ rad. So the rider moves the look's axis into the take-up step. The check in the code below shows when a
+  window can draw the facing before that step: only in the two cases of (fff). G-LOOK-PROMOTE ran again alone with the
+  reading: PASS.
+- G-INPUT-BEFORE-BYTES (a)–(d): PASS, exact and bit for bit.
+- G-SWITCH-EARLY: PASS (in the air, one press: off and no fire; two presses: on and fired; on the floor, one press: on).
+  vd-core's clause (c): PASS.
+- Both G-IDENTICAL gates: PASS, bit for bit.
+- G-NO-BUILT-THING a/b FAILED at its middle check, as §3.52 item 5 predicted: the landed walker has the boost on, the
+  switch off, the parity off and the look summed (0.25 rad of yaw and 0.125 rad of pitch from the crossed facing). The
+  check is **CORRECTED** to that walker, exact, because the rule (x) changes: the landing now applies the kept input.
+  Its last check did not change, and it PASSES: the next input with the same bits turns nothing. Its message and the
+  test's doc are CORRECTED to say so.
+- vd-core's older switch test takes the third argument `false` (no change of meaning): PASS.
+- The crates: vd-sim 809 pass (9 tests ignored: the 8 timing and measuring tests as always, and G-SWEEP-SCALE, a
+  timing reading run by hand), vd-core 423 pass, `crate_isolation` 8 pass. The 809 are §3.51's 804 and the five new
+  rider gates; no test was lost.
+
+**The frozen matrix on items 1–7** (run 7; the file's SHA-256 `34f29f290591f358`, checked before the run): the same
+as runs 5 and 6, reading for reading (12 readings). 9 PASS, and M4 FAILED at (f) with the same numbers (System 7 keeps
+the player's copy; the ship shard registers it). So the riders changed no cell.
+- After run 7, rustfmt changed the file's layout only: line breaks, two closure bodies put in braces, and one trailing
+  comma. No check, name or number changed. **CORRECTED after a review** (the line said "line breaks only, no token
+  changed"): with the spaces, the braces and the commas removed, the file before and the file after are the same,
+  character for character (a mechanical comparison). The file's SHA-256 is now `c1b8f09449d855ca` (1 337 lines).
+  Run 8 on it gives run 7's result, reading for reading.
+
+**The scenario files** (rebuilt on items 1–7): `crossing_e2e` 7, `crossing_same_node_e2e` 3, `hull_crossing_e2e` 3,
+`p2_transfer_gates` 8 (the band-exit test among them), `p3_transient` 13, `p3_crash_matrix` 6 (**ADDED**: the riders
+change the landing that the re-home arms use), `realm_lifecycle_e2e` 12, `ship_flight_e2e` 1,
+`three_shard_round_trip_durable_e2e` 1 and `three_shard_round_trip_e2e` 1 pass. `frame_conversion_e2e`: 16 pass, its 2
+registered reds keep their messages (D-PHYS-1 (o)), and its slow chord-error test is skipped, as before.
+- **CORRECTED:** `ship_flight_e2e` and `hull_crossing_e2e` build a dot by its fields, so their first build failed (the
+  new field). Each now states `before_bytes: None`. No check changed.
+- **ADDED after a review:** the other seven files of vd-tests ran on items 1–7 too, and pass: `arrival_race_e2e` 6,
+  `crossing_nesting_e2e` 2, `galaxy_adopt_measure` 1, `p0_gates` 3, `p1_gates` 6, `p3_orch_kill` 5 and `voxel_pins` 1.
+  So all 20 files of vd-tests ran: the matrix as above, `frame_conversion_e2e` with its 2 registered reds, and 18
+  files pass whole (`crate_isolation` among them).
+
+**The dependents** (**ADDED after a review**): `cargo check --all-targets` on vd-wire, vd-physics, vd-weather-shard,
+vd-node, vd-connection-plane, vd-io-prod, vd-harness and vd-bins (vd-client's library builds with them) finds no error
+from part 3. One error is older than part 3: the terrain track's example `forest_bench` (vd-bins) does not match two
+tree kinds (`Species::DwarfPine` and `Species::Willow`), and part 3 changes neither of its files. The other targets of
+vd-bins check clean. The libraries' tests: vd-harness 98 pass, vd-node 215 pass.
+
+**fmt and clippy:** clean on vd-core, vd-sim and vd-tests. **CORRECTED** to get there: clippy refused three
+`assert_eq!` lines with a literal bool (G-PAD-OWN in vd-core, two lines, and its rig in vd-sim, one line; item 6's)
+and one doc line that began with `+` (G-LOOK-PROMOTE). Each check is now an `assert!` with its message, and the doc
+is wrapped again. rustfmt changed the layout only. The three crates were then run again whole: vd-sim 809 pass
+(9 ignored), vd-core 423 pass, `crate_isolation` 8 pass. **ADDED after a review:** the reading's new lines in
+G-LOOK-PROMOTE are clean too (rustfmt added one line break; clippy on vd-sim's targets is clean).
+
+**A check read in the code (rider (x)).** On the shipped path the cut is the gateway's own. At `FreezeSource` it takes
+its high-water of the inputs that it sent to the source (`marker_seq`), and it keeps each later input for the
+destination. At `CommitAuthority` it opens the destination's slot at that seq (`OpenInputSlot { resume_from_seq }`),
+and the slot refuses a seq at or under it. The client's own stamped marker is inert (the shipped client never pauses
+at a cut). So every input that the slot keeps is newer than every input that the source can apply. The switch bit is
+a level (the parity of the presses): each later input carries it, and the walker reads it against the parity in the
+records. So a press turns the switch once, on the side that reads it first. This holds also when an input under the
+cut reaches the source after its records left. **CORRECTED after a review:** the paragraph cited p2's exactly-once
+gate here, which counts the input seqs only and does not see the switch; and it named the client's marker as the
+slot's opening, which is the gateway's own high-water.
+
+**A check read in the code (rider (t)): no window draws the facing before the take-up step.**
+- Between its landing and its promote, the destination's dot is a `Ghost` with the source fence `GENESIS`. It does not
+  emit (`frames::emits` wants a dot that simulates, or a retained copy whose realm holds its source hold), and the law
+  does not step it (`step_walkers` steps only a dot that simulates).
+- The promote (`on_saga_promote`, inside `process_inbound`) and the arrival's first step (`step_walkers`: an arrival's
+  intent is a hold, so it steps at once) run in the same tick, before `emit_frames`. Where its catch-up takes at least
+  one step, the destination's first frame holds the facing after the take-up. No early exit of the step is open to the
+  steps of an arrival's catch-up (its wait is cleared at the arrival, and a ground that answers nothing is open space
+  there).
+- So the player sees this: across the gap the window draws the source's copy, frozen at its demote. A look made in the
+  gap shows in the destination's first frame, under both rules. The rule decides only the axis of that look. Both
+  rules turn the view's up to the realm's level at that frame (30° in the gate).
+- **CORRECTED after a second review** (the line said "one exception"): two exceptions, registered (fff). (1) A return
+  that lands on its copy before the copy's realm gets the take-over proof of the first crossing. (2) An arrival whose
+  record's tick is at or after the realm's tick at its promote: its catch-up takes no step (`drive::Gap`), so its first
+  frame holds the facing before the take-up, and the take-up comes at its next step that ends (a step that waits for
+  its ground holds the old facing longer).
+
+**The riders through the gateway: NOT RUN.** The harness's scripted client sends no action bits (`action_bits: 0` in
+`ScriptedClient::send_input`), so no scenario can press the switch key across a crossing without a change of that
+client. A look can be scripted today (the script returns it), but the matrix's script sends a look of nought, so the
+look's sum and the kept look stay nought there. A matrix cell that looks across a crossing is OWED. In vd-sim the
+riders' twin gates run gate 1 through the shard's own slot, landing, promote and step, and gates 2 and 3 through the
+slot and the walker system, on a star system's shard and on a planet's shard. Registered with (yy).
+
+**PH35: what a crash loses, and the cost.**
+- The kept input (`Dot::before_bytes`), the look's sum (`Walker::looked`) and the kept press (`Walker::pressed_early`)
+  live only in the memory of the shard that holds the dot, as the stick and the look do today. A crash of that shard
+  loses them with the dot. The window states the stick and the bits again at its next input (20 Hz); a look made
+  before the crash is lost, as today. The records, the wire and the orchestrator's snapshot do not change (104 bytes
+  and 78 bytes; no wire arm; no SL6 ask). A crash of the gateway or of the orchestrator loses nothing more than before.
+- The cost: no new pass and no walk. Each step of a walker reads and clears one bit (the kept press) inside the step
+  that runs today. The take-up reads the look's sum once an arrival. An input adds one sum while the slot waits for
+  the bytes or while the walker waits for its take-up. A landing applies the kept input once. At 2 400 walkers in a
+  realm this is 2 400 moves of one bit a step. Not measured: the riders add no path, only one move to a path that
+  exists.
+
+**Registered** (D-PHYS-1 (bbb)–(fff); each read in the code, NOT RUN; part 3's other items are (ww)–(aaa)):
+- A pilot's look sum is never used: a pilot's walker is not stepped (the seat's interim). The next arrival clears it.
+- A walker that crosses before its first step loses a kept press: the press does not cross with the records.
+- The first step of an arrival builds the suit's stick from the facing before the take-up, because the facing is
+  rebuilt at the step's end. It acts for one step, and only when a stick comes before that step (an arrival holds
+  until its first stick). Older than part 3.
+- A return that lands on the player's login copy drops each input from the slot's opening to the promote (§3.52's
+  registration; older than part 3).
+- **ADDED after a review** (fff): two cases where a window can draw the facing before the take-up step, so the turn of
+  the up to the realm's level shows, and with it rider (t)'s turn of the forward. (1) A return that lands on its copy
+  before the copy's realm gets the take-over proof of the first crossing: the copy still emits, so its frames carry the
+  landed pose (the place and the facing) before its promote. The proof leaves at the first crossing's promote on the
+  reliable lane, before the return can start, but the code does not fix the order of two lanes. (2) An arrival whose
+  record's tick is at or after the realm's tick at its promote (a clock behind its source's): no step at the promote,
+  so one frame or more holds the facing before the take-up. Both are older than part 3, except rider (t)'s turn.
+
+**Example.** A player steps off a hull whose deck stands 30° off the home planet's level, and moves the mouse 10° right
+before the planet's shard steps it. **CORRECTED after a review:** before the riders, the look turned the facing about
+the deck's up at once, and the first step kept that forward; the view ended about 4.5° away from a 10° turn on the
+planet's level. Now the first step turns the same 10° about the planet's up. In a normal crossing the window draws
+neither facing before that step: the player sees the 10° turn on the planet's level in the first frame from the
+planet's shard.
 
 ## 4. What a player and the owner see change
 

@@ -136,6 +136,9 @@ fn login() -> Walker {
         arrives: false,
         catches_up: false,
         takes_up: false,
+        window_travel_m: None,
+        looked: None,
+        pressed_early: false,
     }
 }
 
@@ -1295,6 +1298,8 @@ fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
 }
 
 mod facing;
+/// ★ S1.9 PART 3's REACH GATES: G-REACH-BOUND and G-REACH-STATED (the step 1 plan's §3.48 gates 2 and 3).
+mod reach;
 mod seam;
 mod slope;
 
@@ -1330,4 +1335,234 @@ fn reading_the_cost_of_a_walker_step() {
             runs[2]
         );
     }
+}
+
+/// One login walker of G-SWITCH-EARLY (§3.52 gate 3) at `at`: its first input notes the switch key's parity, then
+/// `presses` presses before its first step; one step with a still stick. The switch and whether the suit fired.
+fn early_switch(at: DVec3, presses: u32) -> (Option<bool>, bool) {
+    let mut dot = walker_at(at, login());
+    let mut bit = false;
+    dot.walker_mut().read_switch(bit);
+    for _ in 0..presses {
+        bit = !bit;
+        dot.walker_mut().read_switch(bit);
+    }
+    step(&mut dot, 1, [0.0; 3], &home(), Some(&Round::PLAIN)).expect("the walker steps");
+    let walker = dot.walker();
+    (walker.suit.and_then(|s| s.engaged), walker.fires)
+}
+
+/// ★ G-SWITCH-EARLY (S1.9 part 3, PH30's rider (i); the step 1 plan's §3.52 gate 3, every tolerance written before the
+/// run). A walker with the login records born 10 m over the plain, its switch not set: its first input notes the parity,
+/// then one press before its first step. After that step its switch is off (the contact set it on, the press turned it
+/// once) and its suit did not fire. With two presses it is on and the suit fired. (b) Born on the floor with one press,
+/// the switch is on after its first step (the contact set it off). Exact.
+#[test]
+fn g_switch_early_a_press_before_the_suits_first_step_turns_the_switch_it_sets() {
+    let floor = DVec3::X * floor_at(&Round::PLAIN, DVec3::X * HOME_LEVEL_M);
+    let air = floor + DVec3::X * 10.0;
+    assert_eq!(
+        early_switch(air, 1),
+        (Some(false), false),
+        "born in the air with one press: off, and the suit does not fire"
+    );
+    assert_eq!(
+        early_switch(air, 2),
+        (Some(true), true),
+        "two presses cancel: on, and the suit fires"
+    );
+    assert_eq!(
+        early_switch(floor, 1),
+        (Some(true), false),
+        "(b) born on the floor with one press: on"
+    );
+}
+
+/// The clock and the told turn at tick `t` on a rig.
+fn at_tick(rig: &mut Rig, t: u64) {
+    {
+        let mut clock = rig.world.resource_mut::<ClockSample>();
+        clock.universe_tick = UniverseTick(t);
+        clock.local_tick = TickId(t - 90);
+    }
+    rig.world.resource_mut::<ToldPlacement>().0 = Some(HeldRow {
+        placement: FramePlacement {
+            angular_velocity: home_turn(),
+            ..FramePlacement::identity()
+        },
+        parent_fence: Fence(1),
+        at: UniverseTick(t),
+    });
+}
+
+/// A rig of `kind` that holds the home planet's field, its level and the plain ground, at the game's tick.
+fn home_rig(kind: NodeKind) -> Rig {
+    let mut rig = Rig::with_config_and_kind(
+        StubConfig {
+            login_suit: EVA_SUIT,
+            tick_dt_s: GAME_DT,
+            ..config()
+        },
+        kind,
+    );
+    rig.grant_realm();
+    rig.world.insert_resource(RealmField(Some(home_field())));
+    rig.world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
+    rig.world
+        .insert_resource(GroundSource(Some(Box::new(Round::PLAIN))));
+    rig
+}
+
+/// A walker's readings at a tick, as bits: the place's cell and offset, the velocity, the facing, the up, the look's two
+/// angles, the switch and whether the suit fired.
+type Reading = (
+    I64Vec3,
+    [u64; 3],
+    [u64; 3],
+    [u64; 4],
+    [u64; 3],
+    [u64; 2],
+    Option<bool>,
+    bool,
+);
+
+fn reading(dot: &Dot) -> Reading {
+    let walker = dot.walker();
+    (
+        dot.pose.pos.cell(),
+        dot.pose.pos.offset().to_array().map(f64::to_bits),
+        dot.pose.vel.to_array().map(f64::to_bits),
+        dot.pose.orient.to_array().map(f64::to_bits),
+        dot.up.to_array().map(f64::to_bits),
+        [dot.yaw.to_bits(), dot.pitch.to_bits()],
+        walker.suit.and_then(|s| s.engaged),
+        walker.fires,
+    )
+}
+
+/// Gate 1 through the real path on a shard of `kind` (§3.52 gate 4): the slot opens, the head flips, the crossing lands a
+/// walker with its switch on 10 m over the plain at `+X` facing `crossed` at tick 100, an input turns the look by `look`
+/// (the parity as the records'), the promote flips it, and the walker system steps it. The readings at ticks 101–103.
+fn promote_through_the_slot(kind: NodeKind, crossed: DQuat, look: [f32; 2]) -> Vec<Reading> {
+    use vd_core::controls::{SUIT_SWITCH_INDEX, mask_of};
+    let floor = DVec3::X * floor_at(&Round::PLAIN, DVec3::X * HOME_LEVEL_M);
+    let mut rig = home_rig(kind);
+    at_tick(&mut rig, 100);
+    let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    let _ = rig.tick(vec![adopted_head(Fence(2))]);
+    let pose = StampedPose {
+        orient: crossed,
+        ..StampedPose::at_rest(config().frame, floor + DVec3::X * 10.0, UniverseTick(100))
+    };
+    let records = vd_core::occupant::Records {
+        body: HUMAN_BODY,
+        suit: Some(Suit {
+            rating: EVA_SUIT,
+            engaged: Some(true),
+        }),
+        switch_seen: Some(true),
+    };
+    let _ = rig.tick(vec![crossing_msg_with(
+        TransferId(7),
+        Fence(2),
+        pose,
+        records.blob(SUBJECT),
+    )]);
+    let _ = rig.tick(vec![input_msg_bits(
+        6,
+        Fence(1),
+        [0.0; 3],
+        look,
+        mask_of(SUIT_SWITCH_INDEX),
+    )]);
+    let _ = rig.tick(vec![promote_msg(Fence(2), NodeId(99))]);
+    (101..=103)
+        .map(|t| {
+            at_tick(&mut rig, t);
+            let _ = rig.tick(vec![]);
+            reading(&rig.world.resource::<Dots>().0[&SESSION])
+        })
+        .collect()
+}
+
+/// Gate 3 through the walker system on a shard of `kind` (§3.52 gate 4): a player logs in 10 m over the plain at `+X`;
+/// in its first tick its first input notes the parity and `presses` more inputs press the switch key before the step; a
+/// still stick for 20 more ticks. The readings at each tick.
+fn early_press_through_the_system(kind: NodeKind, presses: u64) -> Vec<Reading> {
+    use vd_core::controls::{SUIT_SWITCH_INDEX, mask_of};
+    let floor = DVec3::X * floor_at(&Round::PLAIN, DVec3::X * HOME_LEVEL_M);
+    let start = floor + DVec3::X * 10.0;
+    let mut rig = home_rig(kind);
+    let mut spawn = StampedPose::at_rest(config().frame, start, UniverseTick(100));
+    spawn.orient = kinematics::orient_in_frame(start.normalize(), 0.0, 0.0);
+    let _ = rig.attach_request_with(SESSION, GATEWAY, Some(spawn));
+    let _ = rig.confirm_entity_grant(SESSION);
+    let bits = |press: u64| {
+        if press % 2 == 1 {
+            mask_of(SUIT_SWITCH_INDEX)
+        } else {
+            0
+        }
+    };
+    let mut readings = Vec::new();
+    for i in 0..21_u64 {
+        at_tick(&mut rig, 100 + i);
+        let inputs = if i == 0 {
+            (0..=presses)
+                .map(|press| input_msg_bits(press + 1, Fence(1), [0.0; 3], [0.0, 0.0], bits(press)))
+                .collect()
+        } else {
+            vec![input_msg_bits(
+                presses + 1 + i,
+                Fence(1),
+                [0.0; 3],
+                [0.0, 0.0],
+                bits(presses),
+            )]
+        };
+        let _ = rig.tick(inputs);
+        readings.push(reading(&rig.world.resource::<Dots>().0[&SESSION]));
+    }
+    readings
+}
+
+/// ★ G-IDENTICAL FOR THE RIDERS (HR4; S1.9 part 3; the step 1 plan's §3.52 gate 4, ADDED and written before its run):
+/// gate 1 through the real slot, landing, promote and step, and gate 3 through the walker system, on a star system's
+/// shard and on a planet's shard: the same readings at every tick, bit for bit. Gate 3's first tick reads as the gate
+/// states it: one press, the switch off and no fire; two presses, on and fired.
+#[test]
+fn g_identical_the_riders_give_the_same_bits_on_a_star_systems_shard_and_a_planets_shard() {
+    let floor = DVec3::X * floor_at(&Round::PLAIN, DVec3::X * HOME_LEVEL_M);
+    let at = floor + DVec3::X * 10.0;
+    let level_up = at.normalize();
+    let crossed = kinematics::orient_in_frame(
+        DQuat::from_axis_angle(DVec3::Z, 30.0_f64.to_radians()) * level_up,
+        2.5,
+        0.0,
+    );
+    let look = [10.0_f32.to_radians(), 5.0_f32.to_radians()];
+    assert_eq!(
+        promote_through_the_slot(system_kind(), crossed, look),
+        promote_through_the_slot(planet_kind(), crossed, look),
+        "gate 1 through the slot"
+    );
+    let (one, two) = (
+        early_press_through_the_system(system_kind(), 1),
+        early_press_through_the_system(system_kind(), 2),
+    );
+    assert_eq!(
+        ((one[0].6, one[0].7), (two[0].6, two[0].7)),
+        ((Some(false), false), (Some(true), true)),
+        "gate 3's first tick through the system"
+    );
+    assert_eq!(
+        one,
+        early_press_through_the_system(planet_kind(), 1),
+        "gate 3, one press"
+    );
+    assert_eq!(
+        two,
+        early_press_through_the_system(planet_kind(), 2),
+        "gate 3, two presses"
+    );
 }

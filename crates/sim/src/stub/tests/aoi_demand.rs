@@ -412,6 +412,97 @@ fn evaluate_realm_aoi_grace_then_drop() {
     );
 }
 
+/// One run of G-PAD-OWN on a shard of `kind`: an observer acquires the child at 500 m, then holds 1 003 m from it at
+/// `speed_mps` (tangential) for `ticks` ticks. The child's band is a small realm's band, baked at the rig's server
+/// speed: 1 000 m in, 1 000.2 m out. Returns the demand's verb each tick after the move.
+fn pad_run(kind: NodeKind, speed_mps: f64, ticks: usize) -> Vec<Option<DemandVerb>> {
+    let band = vd_core::geometry::AoiConfig::for_velocity_safe(1000.0, 1.0, 1.0, 2.0, 0.05, 3, 0.0)
+        .expect("a live band");
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    plant_aoi(
+        &mut rig,
+        vec![
+            root_region(),
+            own_region(),
+            RealmRegion {
+                aoi: band,
+                ..region(OTHER_REALM, Some(OWN_REALM), DVec3::ZERO, 100.0)
+            },
+        ],
+    );
+    insert_owned_dot(
+        &mut rig,
+        TRIG_SESSION,
+        player(7),
+        DVec3::new(500.0, 0.0, 0.0),
+    );
+    // The test holds the observer's place and speed: no law steps a dot with no state (PH33), and the rig's
+    // universe tick stands still, so the gate reads the interest check alone.
+    rig.world
+        .resource_mut::<Dots>()
+        .0
+        .get_mut(&TRIG_SESSION)
+        .expect("the dot")
+        .walker = None;
+    assert_eq!(
+        demands(&rig.tick(vec![]))
+            .iter()
+            .map(|d| d.verb)
+            .collect::<Vec<_>>(),
+        vec![DemandVerb::SpinUp],
+        "the observer acquires the child at 500 m"
+    );
+    move_dot(&mut rig, TRIG_SESSION, DVec3::new(1003.0, 0.0, 0.0));
+    rig.world
+        .resource_mut::<Dots>()
+        .0
+        .get_mut(&TRIG_SESSION)
+        .expect("the dot")
+        .pose
+        .vel = DVec3::new(0.0, speed_mps, 0.0);
+    (0..ticks)
+        .map(|_| {
+            let sent = demands(&rig.tick(vec![]));
+            assert!(sent.len() <= 1, "one demand a child at most");
+            sent.first().map(|d| d.verb)
+        })
+        .collect()
+}
+
+/// ★ G-PAD-OWN (S1.9 part 3; the physics track's step 1 plan §3.48 item 6 and gate 8): an observer at 50 m/s,
+/// beside a member child, inside the release side widened by its own pad (1 005 m) and outside today's release
+/// side (1 000.2 m), keeps the child demanded for 200 ticks. The control: the same place at rest releases the
+/// child after the band's grace (3 ticks).
+#[test]
+fn g_pad_own_a_fast_observer_keeps_its_child_past_the_baked_edge_and_a_still_one_releases_it() {
+    assert_eq!(
+        pad_run(NodeKind::StubShard, 50.0, 200),
+        vec![Some(DemandVerb::KeepAlive); 200],
+        "at 50 m/s the pad is 5 m: the child holds within 1 005 m"
+    );
+    let mut still = vec![Some(DemandVerb::KeepAlive); 3];
+    still.extend(vec![None; 17]);
+    assert_eq!(
+        pad_run(NodeKind::StubShard, 0.0, 20),
+        still,
+        "at rest the child is released after the band's grace, as before"
+    );
+}
+
+/// ★ G-IDENTICAL for G-PAD-OWN (HR4; ADDED after the reviewer's word, written before its run, the step 1 plan §3.51):
+/// the same runs on a star system's shard and on a planet's shard give the same verbs, bit for bit.
+#[test]
+fn g_identical_g_pad_own_gives_the_same_verbs_on_a_star_systems_shard_and_a_planets_shard() {
+    for (speed, ticks) in [(50.0, 200), (0.0, 20)] {
+        assert_eq!(
+            pad_run(system_kind(), speed, ticks),
+            pad_run(planet_kind(), speed, ticks),
+            "at {speed} m/s"
+        );
+    }
+}
+
 #[test]
 fn evaluate_realm_aoi_predictive_spinup() {
     // F7: an occupant OUTSIDE the spin-up radius but whose `pos + vel·horizon` lands inside ⇒ SpinUp

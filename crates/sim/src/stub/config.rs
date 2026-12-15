@@ -110,11 +110,12 @@ pub struct StubConfig {
     /// the set is the lone `realm`).
     pub held_realms: BTreeSet<RealmId>,
     pub frame: FrameRef,
-    /// ★ THE BOUND OF AN OCCUPANT'S SPEED that the ghost band is sized by, metres per second (the shard binary's
-    /// `VD_SPEED`; the same number sizes the area of interest's pad through the world's config). Until the physics
-    /// track's S1.6 it was also the walker's speed; since S1.6 the walker moves by the law, on its body's legs and its
-    /// suit ([`StubConfig::login_suit`]), and this number only sizes the band (registered in D-PHYS-1: the band and the
-    /// pad read the suit's rating at S1.9).
+    /// ★ THE SERVER'S ONE SPEED, metres per second (the shard binary's `VD_SPEED`; the same number sizes the area of
+    /// interest's pad through the world's config). Until the physics track's S1.6 it was also the walker's speed; since
+    /// S1.6 the walker moves by the law, on its body's legs and its suit ([`StubConfig::login_suit`]). ★ Since S1.9 part 3
+    /// (the step 1 plan's §3.48 item 3) the copy at the seam follows each thing's own reach, and no system of the shard
+    /// reads this number. It stays the floor of the interest pad in the world's bands (registered in D-PHYS-1: it goes
+    /// when the world's bands are built again).
     pub move_speed_mps: f64,
     /// ★ THE LOGIN SUIT'S FIGURES (the physics track's S1.6, ruling B145's interim "one EVA suit with today's figures"):
     /// the suit a NEW PLAYER starts with at a login on this shard. It is the player's record from that moment: it crosses

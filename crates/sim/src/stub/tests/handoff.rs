@@ -693,8 +693,8 @@ fn on_re_home_no_ops_for_a_non_entity_subject_or_a_target_without_its_realm() {
 }
 
 /// Slice F: the dest-side pass STREAMS NOTHING — no pose ever crosses back to the source (the
-/// Delta feed is dead; the registration only drives the band-exit Despawn). A registration with
-/// no Owned dot is still a counted skip.
+/// Delta feed is dead; the registration only drives the band-exit Despawn). ★ S1.9 part 3: a registration
+/// whose dot is gone is the owner that left — one delete, the registration ended (CORRECTED).
 #[test]
 fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
     let mut rig = Rig::new();
@@ -712,7 +712,9 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
         flows_to(&sent, source).is_empty(),
         "the sweep streams no poses to the ghost host: {sent:?}"
     );
-    // A registration whose entity is NOT owned here (no dot) is a counted no-op.
+    // ★ CORRECTED by S1.9 part 3 (the step 1 plan's §3.48 items 4 and 13, predicted before the run; FAILED as written,
+    // the registration was no longer skipped): a registration whose dot is gone (here: never held) is the owner that left.
+    // The sweep deletes the copy with the registration's own fence and ends the registration, once.
     rig.world
         .resource_mut::<GhostColliderRegistration>()
         .0
@@ -721,14 +723,35 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
             GhostNeighbor {
                 source,
                 anchor: LatticePos::ORIGIN,
+                session: SessionId(0xABCD),
+                fence: Fence(2),
+                edge_m: None,
             },
         );
     let skipped_before = rig.world.resource::<StubStats>().ghost_feed_skipped;
-    let _ = rig.tick(vec![]);
+    let sent = rig.tick(vec![]);
     assert_eq!(
-        rig.world.resource::<StubStats>().ghost_feed_skipped,
-        skipped_before + 1,
-        "a registration with no Owned dot is skipped"
+        flows_to(&sent, source),
+        vec![InterShardFlow::Ghost(GhostFlow::Despawn {
+            entity: EntityId(0xABCD),
+            source_fence: Fence(2),
+        })],
+        "the owner left: one delete with the registration's fence"
+    );
+    assert_eq!(
+        (
+            rig.world.resource::<StubStats>().ghost_owner_left,
+            rig.world.resource::<StubStats>().ghost_feed_skipped,
+        ),
+        (1, skipped_before),
+        "counted as the owner that left, not as a skip"
+    );
+    assert!(
+        !rig.world
+            .resource::<GhostColliderRegistration>()
+            .0
+            .contains_key(&EntityId(0xABCD)),
+        "the registration ends"
     );
 }
 
@@ -746,6 +769,9 @@ fn the_dest_feed_pass_skips_a_ghost_dot_registration() {
             GhostNeighbor {
                 source: NodeId(88),
                 anchor: LatticePos::ORIGIN,
+                session: SESSION,
+                fence: Fence(2),
+                edge_m: None,
             },
         );
     let sent = rig.tick(vec![]);
@@ -943,9 +969,13 @@ fn the_dest_feed_despawns_on_band_exit_and_deregisters() {
     );
     let exits_before = rig.world.resource::<StubStats>().ghost_band_exits;
 
-    // BAND-EXIT: move the owned dot well past the destroy edge from the crossing anchor. The band
-    // is `for_motion(move_speed*dt)` = `for_motion(0.1)`, destroy_above = 20*0.1 = 2.0 m; +3 m exits.
-    let exit_pos = fm(crossing_pose().pos) + DVec3::new(3.0, 0.0, 0.0);
+    // BAND-EXIT: move the owned dot past the copy's edge from the crossing anchor. ★ CORRECTED by S1.9 part 3 (the step 1
+    // plan's §3.48 gate 13, predicted before the run; FAILED as written, the copy stayed): the edge is the thing's own
+    // reach, fixed at its first statement (the walker's hold step at tick 6: 8.906 m at rest with the rig's suit), no longer
+    // the server speed's 2.0 m (`for_motion(move_speed*dt)`), so +3 m stays inside it. The dot moves 1 m past the edge.
+    let copy = rig.world.resource::<GhostColliderRegistration>().0[&SUBJECT];
+    let edge = copy.edge_m.expect("the walker stated its reach at tick 6");
+    let exit_pos = fm(copy.anchor) + DVec3::new(edge + 1.0, 0.0, 0.0);
     rig.world
         .resource_mut::<Dots>()
         .0

@@ -38,6 +38,9 @@ fn arrival_of(records: Records) -> Walker {
         arrives: true,
         catches_up: true,
         takes_up: true,
+        window_travel_m: None,
+        looked: None,
+        pressed_early: false,
     }
 }
 
@@ -133,7 +136,9 @@ fn dot_on(rig: &Rig) -> Dot {
 
 /// ★ G-NO-BUILT-THING a and b (§3.33 gates 2a, 2b). (a) The destination's input slot holds no state for its thing. (b) An
 /// input that comes before the bytes sets the stick and the look, and the state stays `None`; when the bytes land the
-/// state is all theirs, and the switch key's press made meanwhile turns the switch over once at the first input after.
+/// state is all theirs. ★ CORRECTED at the riders' run (§3.52 item 5, §3.53): the landing applies the input kept before
+/// the bytes once (the rule (x)), so the press made meanwhile turns the switch over at the landing, the boost is on and
+/// the look enters the walker's sum; the next input with the same bits turns nothing (that check is unchanged).
 #[test]
 fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_stick_and_the_look() {
     use vd_core::controls::{BOOST_INDEX, SUIT_SWITCH_INDEX, mask_of};
@@ -181,10 +186,26 @@ fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_st
         switched_on().blob(SUBJECT),
     )]);
     let landed = dot_on(&rig);
+    // CORRECTED (§3.53): before the riders this check read the records' state untouched ("the early boost and parity
+    // touched nothing"); now the landing applies the kept input once.
+    let applied = Walker {
+        boost: true,
+        suit: Some(Suit {
+            rating: EVA_SUIT,
+            engaged: Some(false),
+        }),
+        switch_seen: Some(false),
+        looked: Some(crate::stub::walker::Looked {
+            from: crossing_pose().orient,
+            yaw: 0.25,
+            pitch: 0.125,
+        }),
+        ..arrival_of(switched_on())
+    };
     assert_eq!(
         (landed.walker, landed.walk_stick),
-        (Some(arrival_of(switched_on())), None),
-        "the bytes' state, whole; the early boost and parity touched nothing"
+        (Some(applied), None),
+        "the bytes' state, with the early input applied once: the boost on, the switch turned over, the look kept"
     );
     let _ = rig.tick(vec![input_msg_bits(
         7,
@@ -202,7 +223,7 @@ fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_st
             after.boost
         ),
         (Some(Some(false)), Some(false), false, true),
-        "the press made during the crossing turns the switch over once, at the first input after the landing"
+        "the next input with the same bits turns nothing: the press made during the crossing turned the switch once"
     );
 }
 
@@ -1827,5 +1848,148 @@ fn g_stale_hull_18_two_leases_in_one_drain_re_stamp_both_rows_with_one_commit() 
     assert_eq!(
         planet, system,
         "G-IDENTICAL: a planet's shard commits as a star system's shard commits"
+    );
+}
+
+/// [`exact`]'s readings: the frame, the tick, the cell, the offset, the velocity, the facing, the up, the look's two
+/// angles and the swept prior.
+type Exact = (
+    FrameRef,
+    UniverseTick,
+    I64Vec3,
+    [u64; 3],
+    [u64; 3],
+    [u64; 4],
+    [u64; 3],
+    [u64; 2],
+    LatticePos,
+);
+
+/// The readings of G-INPUT-BEFORE-BYTES on a shard of `kind` (§3.52 gate 2): the walker and the dot's place and facing
+/// right after the landing; after the same crossing came again; after the next input; and a landing with no input before
+/// it, on a second rig.
+fn before_bytes_run(kind: NodeKind) -> [(Option<Walker>, Exact); 4] {
+    use vd_core::controls::{BOOST_INDEX, mask_of};
+    let mut rig = slot_on(kind);
+    // The player holds W with the boost and looks 0.25 rad right and 0.125 rad up; the parity is off (the records'
+    // parity is on: the player pressed X while the crossing flew).
+    let _ = rig.tick(vec![input_msg_bits(
+        6,
+        Fence(1),
+        [1.0, 0.0, 0.0],
+        [0.25, 0.125],
+        mask_of(BOOST_INDEX),
+    )]);
+    let crossing = || {
+        crossing_msg_with(
+            TransferId(7),
+            Fence(2),
+            crossing_pose(),
+            switched_on().blob(SUBJECT),
+        )
+    };
+    let _ = rig.tick(vec![crossing()]);
+    let landed = dot_on(&rig);
+    let _ = rig.tick(vec![crossing()]);
+    let again = dot_on(&rig);
+    let _ = rig.tick(vec![input_msg_bits(
+        7,
+        Fence(1),
+        [0.0; 3],
+        [0.0, 0.0],
+        mask_of(BOOST_INDEX),
+    )]);
+    let next = dot_on(&rig);
+    let mut plain = slot_on(kind);
+    let _ = plain.tick(vec![crossing()]);
+    let bare = dot_on(&plain);
+    [landed, again, next, bare].map(|dot| (dot.walker, exact(&dot)))
+}
+
+/// ★ G-INPUT-BEFORE-BYTES (S1.9 part 3, rider (x); the step 1 plan's §3.52 gate 2, every tolerance written before the
+/// run). A star system's shard opens the slot; an input with the boost on, the switch parity off (the records' parity is
+/// on) and a look of 0.25 rad of yaw and 0.125 rad of pitch reaches the slot before the bytes. The bytes land (the
+/// records with the switch on) and no input follows: the walker's boost is on and its switch turned over once. The next
+/// input with the same bits turns nothing. ★ ADDED: (b) right after the landing the facing is the crossed facing turned
+/// by the kept look about the crossed up; (c) the same crossing delivered again turns nothing; (d) a landing with no
+/// input before it is the landing before the rider. Exact, bit for bit.
+#[test]
+fn g_input_before_bytes_the_landing_applies_an_input_before_the_bytes_once() {
+    let [landed, again, next, bare] = before_bytes_run(system_kind());
+    let turned = Walker {
+        boost: true,
+        suit: Some(Suit {
+            rating: EVA_SUIT,
+            engaged: Some(false),
+        }),
+        switch_seen: Some(false),
+        looked: Some(crate::stub::walker::Looked {
+            from: crossing_pose().orient,
+            yaw: 0.25,
+            pitch: 0.125,
+        }),
+        ..arrival_of(switched_on())
+    };
+    assert_eq!(
+        landed.0,
+        Some(turned),
+        "(a) the boost on and the switch turned over once, at the landing"
+    );
+    // (b) The crossed facing, turned by the kept look about the crossed up.
+    let mut want = slice6_dot(
+        SUBJECT,
+        config().frame,
+        Authority::Owned { fence: Fence(2) },
+    );
+    want.walker = None;
+    want.adopt_pose(crossing_pose());
+    let (up, yaw, pitch) = (
+        want.up,
+        want.yaw + 0.25,
+        vd_core::kinematics::clamp_pitch(want.pitch + 0.125),
+    );
+    let orient = vd_core::kinematics::orient_in_frame(up, yaw, pitch);
+    assert_eq!(
+        (landed.1.5, landed.1.6, landed.1.7),
+        (
+            orient.to_array().map(f64::to_bits),
+            up.to_array().map(f64::to_bits),
+            [yaw.to_bits(), pitch.to_bits()]
+        ),
+        "(b) the kept look turns the crossed facing once"
+    );
+    assert_eq!(again, landed, "(c) the same crossing again turns nothing");
+    assert_eq!(
+        next.0
+            .map(|w| (w.suit.map(|s| s.engaged), w.switch_seen, w.boost)),
+        Some((Some(Some(false)), Some(false), true)),
+        "the next input with the same bits turns nothing"
+    );
+    let mut today = slice6_dot(
+        SUBJECT,
+        config().frame,
+        Authority::Owned { fence: Fence(2) },
+    );
+    today.walker = Some(crate::stub::walker::Walker::from_records(switched_on()));
+    today.adopt_pose(crossing_pose());
+    assert_eq!(
+        (bare.0, &bare.1.5, &bare.1.6, &bare.1.7),
+        (
+            Some(arrival_of(switched_on())),
+            &today.pose.orient.to_array().map(f64::to_bits),
+            &today.up.to_array().map(f64::to_bits),
+            &[today.yaw.to_bits(), today.pitch.to_bits()]
+        ),
+        "(d) a landing with no input before it is the landing before the rider"
+    );
+}
+
+/// ★ G-IDENTICAL FOR G-INPUT-BEFORE-BYTES (HR4; §3.52 gate 4, ADDED and written before its run): gate 2's readings on a
+/// star system's shard and on a planet's shard are the same, bit for bit.
+#[test]
+fn g_identical_g_input_before_bytes_gives_the_same_bits_on_two_shard_kinds() {
+    assert_eq!(
+        before_bytes_run(system_kind()),
+        before_bytes_run(planet_kind())
     );
 }

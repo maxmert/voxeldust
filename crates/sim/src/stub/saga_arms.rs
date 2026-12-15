@@ -344,6 +344,7 @@ fn promote_apply(
     // `self_node` guards the source==dest same-node re-home (no self-ghost feed loop).
     register_and_spawn_source_ghost(
         entity,
+        session,
         cmd.source,
         self_node,
         pose,
@@ -369,9 +370,14 @@ fn promote_apply(
 /// feed loop (the owner would `GhostFlow::Delta` its own retained copy). Skip BOTH here — the dot is already
 /// Owned+rendered on this node; there is no foreign owner to feed. A cross-node source (`source != self_node`)
 /// takes the register+Spawn path exactly as before. Monomorphic, both arms covered.
+///
+/// ★ S1.9 part 3 (the step 1 plan's §3.48 items 3 and 4): the registration keeps the dot's `session` (the sweep finds the
+/// dot by it), the promote's fence (the delete carries it) and no edge yet (the sweep fixes it at the first reach the dot
+/// states).
 #[allow(clippy::too_many_arguments)]
 fn register_and_spawn_source_ghost(
     entity: EntityId,
+    session: SessionId,
     source: NodeId,
     self_node: NodeId,
     pose: StampedPose,
@@ -389,6 +395,9 @@ fn register_and_spawn_source_ghost(
         GhostNeighbor {
             source,
             anchor: pose.pos,
+            session,
+            fence: source_fence,
+            edge_m: None,
         },
     );
     // The pose-free proof (slice F), RETAINED: a promote redelivery re-acks without re-spawning,
@@ -641,7 +650,7 @@ fn re_home_occupant(
         .iter()
         .find(|(_, d)| d.entity == entity)
         .map(|(s, _)| *s);
-    match (held, restored) {
+    let session = match (held, restored) {
         (Some(session), restored) if restored.is_some() | dots.0[&session].landed() => {
             let dot = dots
                 .0
@@ -668,6 +677,7 @@ fn re_home_occupant(
             }
             dot.adopt_pose(pose);
             stats.re_home_flipped += 1;
+            session
         }
         (None, Some(restored)) => {
             // Deterministic clientless session key (entity id ↦ session) so seed-replay stays byte-identical and
@@ -719,6 +729,7 @@ fn re_home_occupant(
                 // Seed to the re-homed pose offset: this tick's swept segment is degenerate.
                 look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                 prev_offset: pose.pos,
+                before_bytes: None,
             };
             // ★ THE THING LANDS FROM ITS BYTES, THEN AS AN ARRIVAL (PH33; the track's decision under PH30): the one landing of
             // the crossing and the flip — its own state from the bytes, then the whole arriving pose through the one write,
@@ -726,6 +737,7 @@ fn re_home_occupant(
             restored.land_on(&mut dot);
             dot.adopt_pose(pose);
             dots.0.insert(session, dot);
+            session
         }
         _ => {
             // ★ A POSE ALONE BUILDS NOTHING (PH33; §3.33 item 3): no bytes came (a saga that held none), and this target
@@ -739,13 +751,14 @@ fn re_home_occupant(
             );
             return false;
         }
-    }
+    };
     stats.re_home_adopted += 1;
     // Register the (re-home) source as a ghost-neighbor + spawn its ghost — the target (owner) now drives
     // the collider feed to it, exactly as `promote_apply` does. Shared tail — see the fn doc. `self_node`
     // guards the source==dest same-node re-home (no self-ghost feed loop).
     register_and_spawn_source_ghost(
         entity,
+        session,
         cmd.source,
         self_node,
         pose,
