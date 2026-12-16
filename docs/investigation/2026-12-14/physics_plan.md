@@ -7,7 +7,7 @@ remaining physics work (this is what we started initially here)"*
 Each choice below is the track's decision under PH30. Section 6 lists every place that needs the owner's word.
 
 The binding texts stay as they are:
-- the rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (PH0–PH38, PH-Q1–PH-Q18);
+- the rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (PH0–PH44, PH-Q1–PH-Q18);
 - the design: `docs/investigation/2026-12-11/physics_design.md` (§13 the gates, §14 the order);
 - step 1's plan: `docs/investigation/2026-12-12/physics_step1_plan.md` (§2 the slices, §3 the gates and the runs);
 - the registry: `docs/design/DEFERRED.md`, D-PHYS-1 (each registered item by its letter).
@@ -34,7 +34,9 @@ The commits (★ UPDATED by PH41 and PH43: all of them are on the remote branch,
 - `ab4a81ae`, committed on PH38's word: F1b and its correction (§3.40–§3.44), pushed by PH41;
 - `67edfaa1`, the commit of PH41: S1.8, loose things, with PH40's p3 correction (§3.45–§3.47), committed and pushed on
   PH41's word;
-- the commit of PH43: S1.9 part 3 (§3.48–§3.53), with the review's corrections, committed and pushed on PH43's word.
+- `4afae407`, the commit of PH43: S1.9 part 3 (§3.48–§3.53), with the review's corrections, committed and pushed on
+  PH43's word;
+- PH44's build (§3.54–§3.55, one check of a coast for every crossing): committed locally on PH45's word, not pushed.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -412,6 +414,15 @@ These are not the physics track's code. They are listed so that nothing is lost:
 4. S1.9 part 3, the band follows the thing's own motion, with (t), (x) and PH30's (i). ★ BUILT AND RUN (PH42; the step 1
    plan's §3.48–§3.53; COMMITTED AND PUSHED on PH43's word): every gate passes; the matrix of real crossings 9 PASS and
    1 FAILED as predicted (M4 (f), D-PHYS-1 (aaa)).
+   ★ ADDED by PH44: M5's correction as ONE CHECK OF A COAST FOR EVERY CROSSING (PH40's grid bound in its general form).
+   BUILT AND RUN (the step 1 plan's §3.54–§3.55; COMMITTED LOCALLY on PH45's word): M3a (e), M5 (e) and M10–M14:
+   6 of 7 PASS, and M10 FAILED at T6 (one holder at each tick, ADDED after the third run): an older defect,
+   D-PHYS-1 (jjj), a loose thing that leaves one realm a second time exists twice. The whole matrix 13 PASS, M10 at T6,
+   and M4 (f) as registered.
+   ★ NEXT, the track's recommendation (NOT A RULING): (jjj)'s cure, because it breaks HR2 in the game today (a short
+   design first: each hand-over needs its own id; the options and their prices, an SL6 ask where one needs new data;
+   M10 its red test); then the coast check in a turning frame ((ggg)). ★ STARTED BY PH45 ("Commit and proceed"): the
+   design first, the step 1 plan's §3.56.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -435,8 +446,8 @@ These are not the physics track's code. They are listed so that nothing is lost:
   list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
 - **D-TAXON-1.**
 - **Commits and pushes:** the commit of each build. ★ DONE up to PH43: §3.35's fix and F1 are in `75e3368f`, F1b and
-  its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3
-  is in the commit of PH43, and PH43 pushed it.
+  its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3 is
+  in the commit of PH43 (`4afae407`), and PH43 pushed it. PH44's build is committed locally on PH45's word, not pushed.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and

@@ -4,6 +4,7 @@
 //! Standing rule: every phase ADDS scenarios; nothing is deleted. The accumulated
 //! suite re-running green is the release gate for every later phase.
 
+pub mod coast;
 pub mod frame_fixture;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -113,7 +113,9 @@ fn assert_debris_on_ballistic_trajectory(topo: &mut Topology, debris: EntityId, 
     // THE TRUE LINE'S OWN BOUND (ADDED with PH40's correction; the step 1 plan §3.45 gate 5, written before the run:
     // "each step rounds the place to the µm, at most 0.5 µm a step"): on each axis the debris stands within 0.5 µm a
     // rounding of the true line, the start's write and one write a tick. This check does not read the record's code.
-    let bound_m = 0.5e-6 * (ticks + 1) as f64 + 1.0e-9;
+    // ★ CORRECTED (PH44; the step 1 plan's §3.54): the same bound through the one count of writes every coast check
+    // reads (`record_drift_bound_m`), the value unchanged.
+    let bound_m = vd_core::law::record_drift_bound_m(ticks + 1) + 1.0e-9;
     assert!(
         (got - line).abs().max_element() <= bound_m,
         "debris off the true line past the grid's rounding: got {got:?}, the line {line:?}, the bound {bound_m} m"

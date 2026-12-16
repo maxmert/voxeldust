@@ -5198,6 +5198,321 @@ planet's level. Now the first step turns the same 10° about the planet's up. In
 neither facing before that step: the player sees the 10° turn on the planet's level in the first frame from the
 planet's shard.
 
+### 3.54 PH44: one check of a coast across every crossing, the design and the gates before the code (2026-12-15; the track's decisions under PH30)
+
+Written before any code of this item and before any run. Each tolerance is fixed here (PH-Q14); a change after a run is
+marked CORRECTED or ADDED. The owner accepted PH40's bound in its general form as M5's check, on three conditions
+(PH44): no ground rule breaks; a thing that crosses a realm's edge stays seamless and close to reality; the check is
+generic, so the same check applies to every crossing, a ship's realm included.
+
+**What the check claims (PH40's bound in its general form).**
+- A write puts a place onto the record's grid (whole µm in the tier's cell, PH-Q4). One write moves a place by at most
+  0.5 µm on each axis, and a velocity by at most 0.5 nm/s on each axis.
+- A statement of a coasting thing is at most `record_drift_bound_m(w) + record_velocity_bound_mps(v) × t + 1 nm` off
+  its true line on each axis: `w` the count of the place's writes, `v` the count of the velocity's writes, `t` the time
+  since the line's start. The 1 nm is the margin for the double's own rounding (a hop's rotation; a row's travel held
+  as one double).
+- THE COUNT `w` is the sum of four terms:
+  1. the seed's write: 1 when the line starts at a place that no write made; 0 when it starts at a statement;
+  2. one write for each step of the thing (one step a tick; a gap's catch-up steps tick by tick);
+  3. one write for each hop: the receiver writes the converted place again at its first step;
+  4. for each hop through the row of a driven carrier (a hull, any moving child), the carrier's own writes at the hop:
+     `1 + its steps` for a carrier with a speed, 1 for a carrier with nought speed (its step leaves its place as it
+     is). A static row (a region's centre, which no write makes) counts 0.
+- A line with nought speed adds no write a step, for the same reason.
+- THE COUNT `v`: 1 for the seed, and 2 for each hop (the receiver's write, and the carrier's own velocity).
+- WHERE A HOP TURNS THE AXES (a carrier whose facing is not its parent's axes) the check reads the offset's length
+  against √3 times the bound, because the turned drift is no longer along the axes.
+- An exact replay of the record's arithmetic outside the repo (the game's doubles; the truth in exact fractions) found
+  this count, and found the terms needed. Six kinds of hop, 200 speeds to 20 m/s, 240 samples each (48 000 a kind): a
+  static row off the cell's corner, up and down; a tier change, fine to galaxy and back; a moving hull; a moving hull
+  turned by 30°. With the full count no sample is over the bound in any kind (the worst share 0.973–0.994). Without
+  the seed's term 165–576 samples are over (the worst 1.52–1.92). Without the carrier's term 1 052 samples are over
+  for the moving hull (the worst 1.68) and 4 for the turned one (1.03). Without the hop's term no sample is over (a
+  step's drift is mostly 0.2–0.25 µm, so the samples leave room), but the hop is a real rounding, so the count keeps
+  it.
+
+**The truth (the oracle is not the code under test).**
+- The truth line starts from the rig's own numbers (the seed's place and velocity), or from a statement the law wrote.
+- At each hop the truth line is carried into the next frame through a TRUTH BOOK: a `PlacementBook` built at the hop's
+  instant from the rig's numbers (a static region's centre; a carrier's own true line: its berth plus its speed times
+  the time, and its facing). The one conversion (`vd_core::frame::transfer_motion`, a pure function) carries it. No
+  row of the product enters a truth book.
+- Each place is read as the separation of two lattice places (`LatticePos::separation`), never as metres from a
+  realm's centre, so the check reads the same at any distance from that centre.
+
+**The gates** (each a clause of every cell that uses the check):
+- **T1, each statement.** Each statement of each holder, at its own stamp and in its own frame: on each axis within
+  the bound above (after a turned hop, the length within √3 times it).
+- **T2, the velocity.** On each axis within `record_velocity_bound_mps(v) + 1 pm/s` of the line's velocity (after a
+  turned hop, the length within √3 times it). A reading says "bit for bit" where it is.
+- **T3, the seam's own step (the seamless clause).** The receiver's first statement, against the source's statement
+  at the hop's instant `T` mapped through the PRODUCT'S book at `T` (the parent's head book at `T`, which the test
+  keeps at each tick) and carried on by its velocity to the receiver's stamp `t1`: on each axis within
+  `record_drift_bound_m(1 + (t1 − T)) + record_velocity_bound_mps(1) × (t1 − T) × 0.05 s + 1 nm`, and the velocity
+  within `record_velocity_bound_mps(1) + 1 pm/s`. So the hop adds no jump past its own write and the gap's steps. The
+  instant `T`: for a loose thing and a player, the stamp of the receiver's first statement (the converted pose before
+  its first step); for a hull, `T = t_a − g`, with `t_a` the tick of the adoption and `g` the receiver's
+  `arrival_gap_ticks_max` after it. That stat is a maximum, so the cell requires it to be 0 before the hop; else the
+  cell prints that `T` is not known and does not check T3 for that hop (marked).
+  ★ CORRECTED after the first run (§3.55): for a player, `T` is the stamp of the source's last statement at or before
+  the receiver's first stamp (the statement it shipped). The receiver steps a player's gap in the tick it lands the
+  player, so its first statement is later than `T`. For a hull, `t_a` is the receiver's last pass when it adopts the
+  hull (its head book's instant then), not the clock's tick. For a loose thing the reading does not change.
+- **T4, the rows.** The product's row of each carrier at `T`, against the truth row: a static row within 1 nm; a
+  driven carrier's rows read as a coast of their own (T1 and T2, with the carrier's own count).
+- **T5, the path.** Each cell names its legs (the holder and its frame) and a budget of ticks for each hop. A hop past
+  its budget FAILS.
+- **T6, one holder at each tick.** ★ ADDED after the third run (§3.55). At each tick that a cell observes: no loose
+  thing is counted-held by two shards (D-7b's per-tick law, `verify_transient_conservation_tick`); each durable thing
+  has exactly one holder, the transfer's own window excused (P1's law, `verify_authority_unique`); and for a carrier
+  that changes its parent, at most one parent's book states its row at each instant (SL1: the parent is the only
+  writer). No tolerance: the laws' exact count. A second holder that steps the thing on the same line passes T1–T5,
+  so T6 reads the holders themselves.
+
+**The code** (tests and two pure functions; no product path changes):
+- `vd_core::law::record_drift_bound_m(writes)` and `record_velocity_bound_mps(writes)`: the bound that a count of
+  writes allows, read from the grids' own constants, so no test holds the literal `0.5e-6`. Their unit test: 0, 1 and
+  157 writes (78.5 µm), and one write of a place on each axis, the cell's edge included. ★ CORRECTED (§3.55): M5's
+  clauses (a′) and (b) held the literal; they now read `record_drift_bound_m`, the value unchanged.
+- `vd_tests::coast`, THE ONE CHECK: the line and its truth, the count, the carry through a truth book, the seam's
+  step, the readings. Its unit tests include a NEGATIVE CONTROL: a statement one write and 1 nm past the bound FAILS;
+  a statement at the bound PASSES.
+- The matrix reads three kinds of statement with the one check: a loose thing's pose (`OwnedTransients`, in any
+  state); a player's pose (`Dots`; a copy, and a slot whose records have not landed, are not statements); a hull's row
+  in its parent's head book, read back as a pose. The test keeps each author's head book at each tick, by its instant.
+- p3's true-line bound (§3.47) reads `record_drift_bound_m(ticks + 1) + 1 nm`: the same number as its literal.
+
+**The cells** (`tests/tests/crossing_matrix_e2e.rs`), each with its predicted result:
+- **M3a (e), ADDED.** The player with no suit coasts out of the planet into the star system (the planet rig; a static
+  row on the cell's corner). The line starts at the first statement after the throw's first step. Two legs. Predicted:
+  PASS.
+- **M5 (e), ADDED.** M5's loose thing: the hull's realm, System 7, the galaxy (a still driven carrier, then a static
+  row with a tier change), and 40 ticks in the galaxy (M5 read only its first statement there). Its clauses (a′) and
+  (b) stay as written: their count (the steps alone) is tighter than the general count, and it holds here because the
+  seed (−5 m), the berth and the galaxy's row stand on the grid. Predicted: PASS.
+- **M10, NEW: a loose thing passes through a berthed hull.** Seeded in System 7 off the grids at
+  (0.000 123 4, −0.000 045 6, −5.000 000 37) m with the velocity (0.012 345 678 9, −0.006 543 2, −3.000 001 7) m/s. It
+  enters the hull's realm on the ship's shard (DOWN), leaves it (UP), coasts on out of System 7 (a 60 m shell) into
+  the galaxy, and 40 ticks there. Four legs and three hops; System 7 holds it twice. Budgets: 600 ticks into the hull,
+  600 out of it, 4 000 into the galaxy. Predicted: PASS. ★ FAILED at T6, ADDED after the third run (§3.55): System 7
+  keeps the thing after the galaxy takes it up (D-PHYS-1 (jjj)).
+- **M11, NEW: a loose thing leaves a moving, turned hull.** System 7 adopts the hull again at its berth with the speed
+  (1.0, 0.5, −0.7) m/s and a facing of 30° about (0.3, 1, 0.2), on the facing's grid (the rig checks that one write
+  leaves that facing as it is). A loose thing seeded in the hull's realm at M10's place and velocity (in the hull's
+  frame) leaves the hull's shell into System 7 (a 1 km shell), and 40 ticks there. Two legs and one turned hop through
+  a moving carrier; the hull's own rows are checked as its own coast (T4). The cell prints System 7's
+  `placement_skew_clamped` before and after. Budget: 600 ticks. Predicted: PASS. ★ CORRECTED after the first run
+  (§3.55): the hull's line starts at System 7's last pass at the adoption (its head book's instant then), not at the
+  clock's tick.
+- **M12, NEW: a loose thing passes through a planet's realm.** The planet rig with the planet's centre OFF the cell's
+  corner, at (2 000.000 123 4, −0.000 045 6, 0.000 078 9) m. Seeded in System 7 at that centre plus
+  (0.000 123 4, −0.000 045 6, 30.000 000 37) m with M10's velocity: into the planet's realm (DOWN), out of it (UP),
+  and 40 ticks in System 7. Three legs and two hops through a static row off the grid, so each hop's write moves the
+  place. Budgets: 600 ticks each way. Predicted: PASS.
+- **M13, NEW: a player with no suit coasts through the galaxy into the next star system.** The hull rig with no berth
+  (System 7 a 60 m shell). The player is put at M10's seed in System 7 and thrown at (0, 0, −20) m/s with no suit. It
+  crosses into the galaxy, and from the galaxy into System 8 (DOWN, a tier change; no run before crossed a player from
+  the galaxy into a star system), and 40 ticks in System 8. Three legs. The line starts at the first statement after
+  the throw's first step. Budgets: 600 ticks into the galaxy, 2 600 into System 8. Predicted: PASS. ★ CORRECTED after
+  the second run (§3.55): thrown at (0.012 345 678 9, −0.006 543 2, −20.000 001 7) m/s. The first speed steps exactly
+  1 m a tick (1 024 whole cells), so no step rounds and the legs could show no drift.
+- **M14, NEW: a hull with no one aboard coasts out of its star system into the galaxy.** System 7 adopts the hull
+  again at its berth with M10's velocity. Its statements are its rows in its parent's head book: System 7's, then the
+  galaxy's. Two legs and one hop with a tier change; 40 ticks of rows in the galaxy. The cell prints the galaxy's
+  `placement_skew_clamped` before and after. Budget: 2 000 ticks. Predicted: PASS.
+- A new cell that is red shows an older defect: it is marked FAILED with its numbers and registered, and this item does
+  not cure it.
+
+**Not checked (registered).**
+- A turning frame (a realm with a told turn, or a carrier with a spin): no rig tells a turn (`tell_rows` tells nothing
+  on the rigs), and the law's own error there needs its own tolerance. NOT RUN.
+- A player through a hull: a ship's shard steps no walker (the seat's interim, `flies_on_a_stick`), so a player cannot
+  coast through a hull on today's code.
+- A pull or a push: the line is straight only for a coast. A fall (M3b) and a hull's push (M4) keep their own checks.
+- A carrier that speeds up: step 6 (PH3, the inside of a hull).
+- The velocity's top: `on_record_grid` saturates near 9.22 × 10⁹ m/s (about 31 c). Read in the code, NOT RUN.
+
+**The ground rules (PH44's first condition).** Tests and two pure functions in vd-core; no product path changes; no
+wire arm and no SL6 ask; no cost a tick; nothing that a crash can lose (SL9 and PH35: the check reads, it holds no
+state in the game). HR4 and PH1: the check names no kind of thing and no kind of realm; the same code reads a loose
+thing, a player and a hull, in a star system's, a planet's, a galaxy's and a ship's realm. HR5: the two vd-core
+functions are Tier-A and get their own unit test; vd-tests is not Tier-A. B74: targeted runs only (the new vd-core
+test, vd-tests' library tests, the matrix file, the p3 file).
+
+**Example.** A crate of ore drifts out of a hull's cargo bay at 3 m/s while the hull cruises at 1.3 m/s, turned 30°
+from its star system's axes. The ship's shard writes the crate's place each tick in the hull's frame. When the crate
+leaves the hull's shell, the star system's shard turns and adds the hull's row and writes the crate again in its own
+frame. The check carries the crate's true line through the hull's true row, and it holds each statement of both shards
+within 0.5 µm a write of that line. At the hop it holds the first statement of the star system within one write and
+the gap's steps of the hull's last statement: no jump.
+
+### 3.55 PH44: the runs of the one check of a coast (2026-12-15; the track's decisions under PH30; COMMITTED LOCALLY on PH45's word)
+
+Not a ruling. The gates T1–T5 and the predictions are §3.54's, written before the runs; no tolerance changed. T6 was
+ADDED after the third run (below); it has no tolerance (the laws' exact count). B74: targeted runs only. Each change
+after a run is marked in §3.54 and in the code.
+
+**The first run** (M3a (e), M5 (e), M10–M14): 3 PASS (M5 (e), M10, M12) and 4 FAILED. Each failure was a defect of
+the test, not of the game. Each is CORRECTED with its reason:
+- **M11 FAILED.** Each statement in System 7 and each row of the hull stood one hull's step off the true line:
+  (0.049 999, 0.024 971, −0.034 995) m at the first statement (tick 132), 321 times the bound; 38 of 38 statements and
+  158 of 158 rows over. The cause: the rig took the record's instant from the clock that `now_on` reads. A record
+  speaks at the writer's last pass, and that pass is one tick before that clock when a test reads it between ticks
+  (RUN: the head book's instant is that clock less one). CORRECTED: the instant is System 7's head book instant at the
+  adoption. ★ CORRECTED (the review after the third run): the first text also gave a cause for the late clock
+  (`observe_clock_syncs` runs after the authors) and cited the order record's example (`crates/node/src/app.rs:213`).
+  That example is about Bevy 0.18 and is not a reading of today's schedule, so that cause is NOT MEASURED.
+- **M14 FAILED at the rig's own assert.** The rig required the speed on its grid. §3.54 gives M14 M10's speed, which
+  is off the grid by design (the seed's write counts it). CORRECTED: the rig asserts the facing only, because the
+  truth's row reads the facing. The hop's instant read the same clock as M11's rig; CORRECTED to the galaxy's head
+  book instant at the adoption, less the gap.
+- **M3a (e) and M13 FAILED before their legs.** T3's lookup wanted the source's statement at the receiver's first
+  stamp (ticks 174 and 84). A player's receiver steps the gap in the tick it lands the player (`live_arrivals`), so its
+  first statement is later than the shipped one, and the source states nothing after it ships. CORRECTED: the
+  source's last statement at or before the receiver's first stamp (ticks 171 and 81, the shipped ones) and the
+  author's book at that instant. `coast::seam` already carried the pose over the gap (3 ticks here); it did not change.
+  A loose thing's receiver notes its converted pose at the shipped stamp, so its readings did not change.
+
+**The second run**: 7 PASS. M13's legs in System 7 and in System 8 read 0.0000 µm. The design's speed (0, 0, −20) m/s
+steps exactly 1 m a tick (1 024 whole cells), so no step rounds and the legs could show no drift. CORRECTED (the
+cell was too weak, not wrong): thrown at (0.012 345 678 9, −0.006 543 2, −20.000 001 7) m/s, the bound unchanged. The
+third run: M13 PASS.
+
+**The review after the third run: a second holder that no coast clause sees.** The third run read 7 of 7 PASS. A
+review found that M10's leg "System 7, after the hull" held 104 statements to tick 439, while the galaxy held the
+thing from tick 398. A probe (removed after its run) read both shards at the run's end: System 7 held the thing as
+`Held { outbound: Some(batch) }`, the galaxy as `Held { outbound: None }`. System 7 counted 2 batches sent, 1
+hand-over and 2 release no-ops (`transient_release_noop`). The law steps a second holder's thing on the same true
+line, so T1–T5 pass it. ADDED: T6, one holder at each tick (§3.54), in the one check (`Trace::note_holders`,
+`Trace::row_authors`) with two negative controls. Every cell that calls the check reads T6 (`assert_coast`), and M14
+also reads its hull's one parent. M10 also prints each change of System 7's state of the thing.
+★ CORRECTED with it:
+- §3.54 said that no test holds the literal `0.5e-6`. M5's clauses (a′) and (b) held it. They now read
+  `record_drift_bound_m`, the value unchanged.
+- The third run's text gave 9 hops of a loose thing and 13 hops in all. These were counting errors: 8 hops of a loose
+  thing (M5 (e) 2, M10 3, M11 1, M12 2) and 12 hops in all (also M3a (e) 1, M13 2, M14 1).
+
+**The fourth run** (the final run; the whole matrix file): 13 PASS. M10 FAILED at T6, as T6 must. M4 FAILED at its
+clause (f), as PH42 registered it (the seam that left). T1–T5's readings did not change.
+- **M10 FAILED at T6.** 37 of 426 ticks read with two holders: System 7's node and the galaxy's node, from tick 404
+  (the galaxy takes the thing up) to tick 440 (the run's end). System 7's states of the thing (RUN):
+  `Held { outbound: None }` from tick 15; `Held { outbound: Some(X) }` from tick 66 (it ships the thing into the hull);
+  `Departing` from tick 69; gone from tick 73; `Arriving` with the batch X from tick 334 (the hull ships the thing
+  back, under the same id); `Held { outbound: None }` from tick 338; `Held { outbound: Some(X) }` from tick 399, and
+  never `Departing` after it. X is `TransferId(76804549420016832574894647386227712257)` at each of the three
+  hand-overs.
+- **The cause** (read in the code; the one id RUN). The orchestrator makes a loose thing's batch id from the thing, the
+  source realm's lease fence and the attempt 0 (`crossing_transfer_id(req.subject, req.src_realm_fence, 0)` in
+  `handle_transient_crossing_request`, `crates/node/src/saga_runtime/crossing.rs`). Each realm of the rig holds its
+  lease at one fence, so each hand-over of the thing takes the same id. The source records its release by that id
+  (`on_transient_release`, `crates/sim/src/stub/transient.rs`). At the third hand-over System 7 finds its own first
+  release, does nothing, and still sends the acknowledgement that lets the galaxy take the thing up. The thing then
+  exists twice, and System 7 steps its copy on the same line without end. The journal keeps each step for the
+  shard's life (`AppliedSteps`, a set with no prune), so the collision comes at any later time while the shard holds
+  that lease. The defect is older than PH44 (the batched hand-over of slice 3f-C, P3). It was NOTED BEFORE: C-6c's
+  round-trip gate (DEFERRED.md) gave each leg a fresh thing to avoid it, on the premise that production fences
+  advance per re-home. A realm's lease fence advances only when its lease is granted again (a renewal keeps it,
+  `Directory::renew`; read in the code), so that premise does not hold within one lease. M10 reproduces the
+  collision on the shipped path. NOT CURED (§3.54's rule: a red cell shows an older defect); registered as D-PHYS-1
+  (jjj). Read in the code, NOT RUN: out, back and out again between the same two realms leaves the thing at its
+  source (the destination's journal also holds the id, so it acknowledges an adopt that it does not make); T5
+  catches that form, T6 does not. Neither form needs a hull.
+- **T6 PASS in every other cell** (one holder at each tick read): M3a (e) 220 ticks, M5 (e) 227, M11 160, M12 393,
+  M13 2 050, M14 203. M14's hull: one parent's row at each of 203 instants (System 7's rows to tick 176, the galaxy's
+  from tick 177).
+
+**The readings** (the fourth run; the same as the third). Each line is the worst statement of a leg; the share is of
+the bound at that statement (after a turned hop, the length against √3 times the bound). Every velocity is within
+0.200 of its bound, bit for bit where the speed was on its grid.
+
+| Cell | Leg or seam | Statements (ticks) | Worst off the line | Share |
+|---|---|---|---|---|
+| M3a (e) | the planet's realm | 157 (15–171) | 0.375 µm | 0.749 |
+| M3a (e) | System 7 | 61 (174–234) | 43.375 µm | 0.400 |
+| M3a (e) | T4, the planet's static rows in System 7 | 220 | 0 | 0 |
+| M3a (e) | T3 out of the planet (T 171, first 174) | — | 0.250 µm | 0.125 |
+| M5 (e) | the still hull's realm | 120 (15–134) | 0.750 µm | 0.500 |
+| M5 (e) | System 7 | 66 (132–201) | 36.750 µm | 0.397 |
+| M5 (e) | the galaxy | 38 (199–240) | 37.063 µm | 0.394 |
+| M5 (e) | T4, the hull's rows; System 7's rows in the galaxy | 227 each | 0 | 0 |
+| M5 (e) | T3 out of the hull (132), into the galaxy (199) | — | 0 | 0 |
+| M10 | System 7, before the hull | 53 (15–67) | 0.684 µm | 0.683 |
+| M10 | the hull's realm | 266 (65–334) | 90.065 µm | 0.563 |
+| M10 | System 7, after the hull | 104 (332–439) | 119.990 µm | 0.562 |
+| M10 | the galaxy | 38 (398–439) | 108.613 µm | 0.558 |
+| M10 | T4, the hull's rows; System 7's rows in the galaxy | 426 each | 0 | 0 |
+| M10 | T3 into the hull (65), out of it (332), into the galaxy (398) | — | 0 | 0 |
+| M11 | the moving, turned hull's realm | 120 (15–134) | 0.684 µm | 0.683 |
+| M11 | System 7, turned | 38 (132–173) | 29.225 µm | 0.144 |
+| M11 | T4, the moving hull's rows in System 7 | 159 (15–173) | 1.563 µm | 0.521 |
+| M11 | T3 out of the hull (132) | — | 0 | 0 |
+| M12 | System 7, before the planet | 87 (15–101) | 23.450 µm | 0.565 |
+| M12 | the planet's realm | 265 (99–367) | 100.300 µm | 0.567 |
+| M12 | System 7, after the planet | 38 (365–406) | 110.375 µm | 0.566 |
+| M12 | T4, the planet's rows (its centre off the grid) | 393 | 0 | 0 |
+| M12 | T3 into the planet (99), out of it (365) | — | 0 | 0 |
+| M13 | System 7 | 66 (16–81) | 0.403 µm | 0.803 |
+| M13 | the galaxy | 1 938 (84–2 021) | 546.882 µm | 0.545 |
+| M13 | System 8 | 41 (2 024–2 064) | 545.643 µm | 0.543 |
+| M13 | T4, System 7's and System 8's rows in the galaxy | 2 050 each | 0 | 0 |
+| M13 | T3 into the galaxy (T 81, first 84) | — | 1.477 µm | 0.738 |
+| M13 | T3 into System 8 (T 2 021, first 2 024) | — | 1.523 µm | 0.761 |
+| M14 | the hull's rows in System 7 | 162 (15–176) | 0.920 µm | 0.613 |
+| M14 | the hull's rows in the galaxy | 41 (177–217) | 45.855 µm | 0.556 |
+| M14 | T4, System 7's rows in the galaxy | 203 | 0 | 0 |
+| M14 | T3 into the galaxy (T 174: the pass 176 less the gap 2; first 177) | — | 0.855 µm | 0.427 |
+
+M11 and M14 printed `placement_skew_clamped` 0 before and 0 after. The worst share of all legs is 0.803 (M13's first
+leg, 66 statements). M10's leg "System 7, after the hull" includes the second thing's statements after tick 398: they
+pass T1–T5, because System 7's law steps the second thing on the same line.
+
+**The other runs** (on the final tree). vd-core's library: 424 PASS; after a later fix of a doc comment in `law.rs`,
+its bound test PASS again. vd-tests' library: 14 PASS (the coast check's 8, three negative controls among them).
+`p3_transient`: 13 PASS. `cargo fmt` and `cargo clippy` (vd-core and vd-tests, all targets, no deps, `-D warnings`):
+clean. M5's correction, owed since PH42 (PH40's grid bound), is this item: M5 (e).
+
+**PH44's three conditions, as the runs read them** (the track's judgment, not a ruling):
+1. **No ground rule breaks by this build.** No line of the game changed: `crates/sim`, `crates/node` and
+   `crates/wire` are as before. Two pure functions in `vd_core::law`, which only tests read now; T6 reads the
+   harness's reports only. No new data crosses; no wire arm; no SL6 ask; no cost a tick; nothing that a crash can
+   lose. But the check found an older break of a ground rule in the game: on M10's path the hand-over breaks HR2's
+   conservation (a second thing, (jjj)).
+2. **Seamless and close to reality on the paths run, with one exception.** A loose thing's first statement after a
+   hop is the source's statement mapped, with no step (0 µm at 8 hops). A player's is within 1.523 µm of the source's
+   statement carried over its 3-tick gap (0.761 of its bound). No hop added a jump past its own write and the gap's
+   steps. Over 97 s at 20 m/s, through the galaxy and two hops, the player stood at most 0.55 mm off its true line
+   (the bound then about 1.0 mm). A static row is exact, also off the grid. THE EXCEPTION: a thing that leaves one
+   realm a second time exists twice (M10, (jjj)); a player sees two crates. THE LIMITS (NOT RUN): each frame of the
+   runs is still, but a real planet turns, and the check refuses a turning frame ((ggg)); no pull and no push acts on
+   a coast.
+3. **Generic on the kinds and realms run.** One check, with no kind of thing and no kind of realm in it, ran on a
+   loose thing, a player and a hull's own rows, through a still hull's realm, a moving hull's realm turned 30°, a
+   planet's realm with its centre off the grid, two star systems and the galaxy at its 2 m tier: 12 hops, down and
+   up. The count follows what the path does (a seed, a step, a hop, a carrier's writes), never what a realm is. T6
+   reads a loose thing, a player and a hull by the laws of their durability class and by SL1, never by kind. THE
+   LIMITS (NOT RUN): a player in a ship's realm (the owner named Ships; a ship's shard steps no walker today, (hhh));
+   a turning frame ((ggg)).
+
+**A fact for later tests (not a defect).** A record that a test puts into a writer's book speaks at that writer's last
+pass, one tick before the clock that the shard holds after its tick. A test reads the head book's instant for it.
+
+**Not run, still registered** (§3.54): a turning frame; a player through a hull; a pull or a push; a carrier that
+speeds up; the velocity's top. T6 reads each tick that a cell observes (from its first observation; not the rig's
+boot), and it reads a hull's one parent in M14 only (the one cell where a hull changes its parent). Owed on the
+owner's word: HR5's coverage run, the cluster session and its gates.
+
+**Next** (the track's recommendation): (jjj)'s cure first, because it breaks HR2 in the game today: a short design
+(each hand-over needs its own id, and a request sent again must keep its id; the options and their prices, with an
+SL6 ask where one needs new data), M10 its red test. Then the coast check in a turning frame ((ggg)).
+
+**Example.** A miner throws a sample bag out of a hull's airlock at 20 m/s toward the next star system. The star
+system's shard writes the bag's place each tick, then the galaxy's shard, then the next star system's. Each write
+moves the bag at most 0.5 µm on each axis. After 97 s and two crossings the bag stands at most 0.55 mm from the line
+that the throw started, and no crossing moves it by more than its own write and the gap's steps. But a crate that
+drifts into a berthed hull's realm, drifts out again and then leaves the star system (M10's path) stays in the star
+system and also appears in the galaxy: two crates, until (jjj)'s cure.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

@@ -579,6 +579,32 @@ pub fn on_record_grid(value: f64, units_per: f64) -> i64 {
     if scaled.is_finite() { scaled as i64 } else { 0 }
 }
 
+/// ★ THE PLACE'S DRIFT THAT A COUNT OF WRITES ALLOWS (ruling PH40; its general form by ruling PH44, the step 1 plan's
+/// §3.54). One write rounds each axis of a place onto the record's grid, so it moves the place by at most half a grid
+/// unit on each axis. A coasting thing's statement stands at most this far off its true line on each axis, where
+/// `writes` counts the seed's write, each step, each hop and each driven carrier's own writes (and the velocity's grid
+/// adds [`record_velocity_bound_mps`] times the time).
+///
+/// **Example.** A crate of ore that stood on the grid coasts out of a hull's cargo bay for 157 steps: 157 writes, so it
+/// stands at most 78.5 µm off its true line on each axis.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // ★ exact for any count under 2⁵³ writes (about 5.7 million years at 50 Hz).
+pub fn record_drift_bound_m(writes: u64) -> f64 {
+    writes as f64 * (0.5 / RECORD_PLACE_UNITS_PER_M)
+}
+
+/// ★ THE VELOCITY'S DRIFT THAT A COUNT OF WRITES ALLOWS (ruling PH44; the step 1 plan's §3.54). One write rounds each
+/// axis of a velocity onto the record's grid, so it moves the velocity by at most half a grid unit on each axis.
+///
+/// **Example.** A loose thing seeded at 3.000 001 7 m/s and carried over one hop through a hull's row: three writes,
+/// so its velocity is at most 1.5 nm/s off its true velocity on each axis, and after one minute that error has moved
+/// it at most 90 nm.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // ★ exact for any count under 2⁵³ writes.
+pub fn record_velocity_bound_mps(writes: u64) -> f64 {
+    writes as f64 * (0.5 / RECORD_VELOCITY_UNITS_PER_MPS)
+}
+
 /// ★ A BODY'S MOTION ON THE RECORD'S GRIDS (ruling PH-Q4; the design's §3.3): the state at the end of a tick. The
 /// integrator reads these grids, steps in `f64`, and writes the grids again, so a body's path does not depend on how long
 /// it stayed in memory in a finer form. A crossing carries it (S1.9). Nothing stores it (`WHY_NO_POSITION` stands).
@@ -1310,6 +1336,72 @@ mod tests {
             on_record_grid(f64::INFINITY, RECORD_VELOCITY_UNITS_PER_MPS),
             0
         );
+    }
+
+    /// ★ PH44 (the step 1 plan's §3.54): the bound that a count of writes allows is half a grid unit a write, read from
+    /// the grids' own constants, and one write of a place stays within it on each axis, the cell's far edge included.
+    #[test]
+    fn a_count_of_writes_allows_half_a_grid_unit_a_write_and_one_write_stays_within_it() {
+        use crate::pose::{LatticePos, Tier};
+        assert_eq!(record_drift_bound_m(0), 0.0);
+        assert_eq!(record_drift_bound_m(1), 0.5e-6);
+        assert!((record_drift_bound_m(157) - 78.5e-6).abs() < 1.0e-18);
+        assert_eq!(record_velocity_bound_mps(0), 0.0);
+        assert_eq!(record_velocity_bound_mps(1), 0.5e-9);
+        assert!((record_velocity_bound_mps(3) - 1.5e-9).abs() < 1.0e-21);
+        let fine = Tier::Fine;
+        let still = DVec3::ZERO;
+        let galaxy = Tier::Galaxy;
+        let off_grid = [
+            // A crate between grid points on each axis.
+            (
+                LatticePos::from_metres(DVec3::new(0.000_123_4, -0.000_045_6, -5.000_000_37), fine),
+                fine,
+            ),
+            // A tie on each axis (a whole micrometre and a half): ties go to even.
+            (
+                LatticePos::at(
+                    glam::I64Vec3::new(3, -2, 0),
+                    DVec3::new(2.5e-6, 3.5e-6, 976.5e-6),
+                ),
+                fine,
+            ),
+            // 976.55 µm rounds onto the cell's far edge and carries into the next cell.
+            (
+                LatticePos::at(glam::I64Vec3::new(5, 0, 0), DVec3::new(976.55e-6, 0.0, 0.0)),
+                fine,
+            ),
+            // In the galaxy's tier (2 m cells) the same grid holds.
+            (
+                LatticePos::from_metres(DVec3::new(-61.999_999_37, 0.123_456_789, 1.0e-7), galaxy),
+                galaxy,
+            ),
+        ];
+        for (place, tier) in off_grid {
+            let rec = MotionRecord::write(place, still, glam::DQuat::IDENTITY, still, tier, 0);
+            let moved = rec
+                .place()
+                .separation(place, tier)
+                .metres()
+                .abs()
+                .max_element();
+            // The doubles' own rounding (a tie of 2.5 µm is not exact in binary: it moves 6.6 × 10⁻²⁰ m past half a
+            // micrometre) is under 10⁻¹² m, inside the check's 1 nm margin.
+            assert!(
+                moved <= record_drift_bound_m(1) + 1.0e-12,
+                "one write moved {place:?} by {moved} m"
+            );
+        }
+        let vel = DVec3::new(0.012_345_678_9, -0.006_543_2, -3.000_001_7);
+        let rec = MotionRecord::write(
+            LatticePos::ORIGIN,
+            vel,
+            glam::DQuat::IDENTITY,
+            still,
+            fine,
+            0,
+        );
+        assert!((rec.velocity() - vel).abs().max_element() <= record_velocity_bound_mps(1));
     }
 
     #[test]

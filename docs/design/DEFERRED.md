@@ -14730,6 +14730,49 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   promote (a clock behind its source's): its catch-up takes no step, so one frame or more holds the facing before the
   take-up (older than part 3, except rider (t)'s turn; read in the code, NOT RUN).
   ⬜ NOT RUN: HR5's coverage of part 3's lines, the cluster gates (B74).
+  ✅ ONE CHECK OF A COAST FOR EVERY CROSSING (2026-12-15, PH44: "I accept if that will not break any ground rules we
+  have, that it will be seamless and close to reality experience even when they cross the realms boundaries, if it's
+  generic enough, meaning that the changes can and will be applied to any crossings, even other realms like Ships,
+  etc."; the step 1 plan's §3.54, written before the code and any run, and §3.55, the runs; each choice the track's
+  decision under PH30, NOT A RULING; COMMITTED LOCALLY on PH45's word): PH40's grid bound in its general form is M5's
+  check and every crossing's. `law::record_drift_bound_m` and `law::record_velocity_bound_mps` (half a grid unit a
+  write); `vd_tests::coast` (a true line carried through truth books, the count of writes, the gates T1–T5, a negative
+  control; ★ ADDED after the third run: T6, one holder at each tick, by HR2's two per-tick laws and, for a carrier,
+  SL1's one parent, with two negative controls); M3a (e), M5 (e) and M10–M14: 6 of 7 PASS, M10 FAILED at T6 ((jjj)
+  below); the worst leg 0.803 of its bound; the seam's own step 0 µm for a loose thing at 8 hops (★ CORRECTED from 9)
+  and at most 1.523 µm for a player over its 3-tick gap; 0.55 mm at most after 97 s at 20 m/s through two hops; a static
+  row exact. The first run's 4 reds and M13's speed on the grid were defects of the test, CORRECTED (§3.55). The whole
+  matrix 13 PASS, M10 FAILED at T6, M4 (f) as (aaa). No line of the game changed. The check covers a coast only: a fall
+  (M3b) and a hull's push (M4) keep their own checks, and a carrier that speeds up is step 6's.
+  ⬜ REGISTERED by PH44 (§3.54; NOT RUN):
+  (ggg) THE COAST CHECK IN A TURNING FRAME (a realm with a told turn, a carrier with a spin): no rig tells a turn
+  (`tell_rows` tells nothing on the rigs), and the law's own error there needs its own tolerance;
+  (hhh) A PLAYER THROUGH A HULL: a ship's shard steps no walker (the seat's interim, `flies_on_a_stick`), so a player
+  cannot coast through a hull on today's code; with (aaa)'s cure;
+  (iii) THE VELOCITY'S TOP: `on_record_grid` casts to a 64-bit integer, so the velocity's grid saturates near
+  9.22 × 10⁹ m/s, about 31 c (read in the code);
+  ⬜ REGISTERED by PH44 after the third run (§3.55; RUN, M10 red; its cause read in the code; NOT CURED):
+  (jjj) A LOOSE THING THAT LEAVES ONE REALM A SECOND TIME EXISTS TWICE (HR2's conservation broken; older than PH44:
+  the batched hand-over of slice 3f-C, P3). NOTED BEFORE, NOW REPRODUCED: C-6c's round-trip gate (above) gave each leg
+  a fresh thing to avoid this collision, on the premise that production fences advance per re-home. Read in the code,
+  a realm's lease fence advances only when its lease is granted again (a renewal keeps it, `Directory::renew`), so the
+  premise does not hold for a thing that leaves one realm twice within one lease. The orchestrator makes a batch's id
+  from the thing, the source realm's lease fence and the attempt 0 (`crossing_transfer_id(req.subject,
+  req.src_realm_fence, 0)` in `handle_transient_crossing_request`, `crates/node/src/saga_runtime/crossing.rs`), so
+  each hand-over of one thing from realms at one fence takes the same id (RUN: one id at M10's three hand-overs). The
+  source records its release by that id (`on_transient_release`, `crates/sim/src/stub/transient.rs`): at the second
+  departure it finds its own first release, does nothing, and still sends the acknowledgement that lets the
+  destination take the thing up. The journal keeps each step for the shard's life (`AppliedSteps`, a set with no
+  prune), so the second departure collides at any later time while the shard holds that lease. M10: System 7 and the
+  galaxy both hold the crate from tick 404 to the run's end (37 of 426 ticks read), and System 7 steps its copy
+  without end. Read in the code, NOT RUN: out, back and out again between the same two realms leaves the thing at
+  its source (the destination's journal also holds the id, so it acknowledges an adopt that it does not make); T5
+  catches that form, T6 does not. Neither form needs a hull. Read in the code, NOT MEASURED: the journal grows by
+  each step of each hand-over for the shard's life. THE CURE needs its own design: each hand-over needs its own id,
+  and a request sent again must keep its id (the orchestrator's own comment); the options and their prices, an SL6
+  ask where one needs new data; M10 its red test;
+  ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
+  (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

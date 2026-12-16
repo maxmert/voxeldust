@@ -339,13 +339,42 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     SL6 ask; a hull and a loose thing make no copy, so part 3 acts on a player's copy only; after a review: the take-up
     step turns the forward, but no window draws the facing before it (read in the code; (fff) the two exceptions), and
     THE RIDERS THROUGH THE GATEWAY are NOT RUN (the switch bits need a harness change; a look cell is owed); registered
-    D-PHYS-1 (ww)–(fff), among them a return that lands on the login copy drops its inputs until the promote (older, NOT
-    RUN); owed: HR5's coverage, the cluster gates, M5's correction (PH40's grid bound).
+    D-PHYS-1 (ww)–(fff), among them a return that lands on the login copy drops its inputs until the promote (older,
+    NOT RUN); owed: HR5's coverage, the cluster gates, M5's correction (PH40's grid bound; ★ ANSWERED BY PH44).
     ★ PH43 (2026-12-15, "Please commit and push"): S1.9 PART 3 (PH42's build, with the review's corrections and the
-    records corrected after `67edfaa1`) COMMITTED in one commit and PUSHED, forward from `67edfaa1` with no rebase, its
-    base the remote `perf` (`0e30ec77`); each "not committed" of PH42's build now reads "committed and pushed on PH43's
-    word"; not a "proceed": the plan's next item (one cluster session, B74) and M5's correction (PH40's grid bound) wait
-    for the owner's word.
+    records corrected after `67edfaa1`) COMMITTED in one commit (`4afae407`) and PUSHED, forward from `67edfaa1` with no
+    rebase, its base the remote `perf` (`0e30ec77`); each "not committed" of PH42's build now reads "committed and
+    pushed on PH43's word"; not a "proceed": the plan's next item (one cluster session, B74) waits for the owner's word,
+    and M5's correction (PH40's grid bound) waited for it (★ ANSWERED BY PH44).
+    ★ PH44 (2026-12-15, "I accept if that will not break any ground rules we have, that it will be seamless and close to
+    reality experience even when they cross the realms boundaries, if it's generic enough, meaning that the changes can
+    and will be applied to any crossings, even other realms like Ships, etc."): PH40's GRID BOUND IS THE CHECK OF EVERY
+    CROSSING, on three conditions (no ground rule breaks; seamless and close to reality across a realm's edge; generic,
+    a ship's realm included); it answers the owed word on M5's correction; PH-Q4's grid stays (a cure of its drift needs
+    the owner's word); not a commit word. ★ PH44's BUILD (2026-12-15; the step 1 plan's §3.54–§3.55; NOT A RULING;
+    COMMITTED LOCALLY on PH45's word): `law::record_drift_bound_m` and `record_velocity_bound_mps` (half a grid unit a
+    write); THE ONE CHECK `vd_tests::coast` (a true line carried through truth books by the one conversion; the count of
+    writes: a seed, a step, a hop, a carrier's writes; the gates T1–T5; a negative control; ★ T6 ONE HOLDER AT EACH
+    TICK, ADDED after the third run: HR2's two per-tick laws of the harness and, for a carrier, SL1's one parent), which
+    names no kind of thing or realm; M3a (e) and M5 (e) ADDED, M10–M14 NEW (a loose thing through a still hull, out of a
+    moving hull turned 30°, through a planet's realm whose centre is off the grid; a player with no suit through the
+    galaxy into System 8; a hull's own rows into the galaxy): 6 of 7 PASS, ★ M10 FAILED AT T6 — AN OLDER DEFECT,
+    D-PHYS-1 (jjj): A LOOSE THING THAT LEAVES ONE REALM A SECOND TIME EXISTS TWICE (a batch's id is
+    `crossing_transfer_id(the thing, the source realm's fence, 0)`, one id at each hand-over within one lease; the
+    source's second release finds its first and does nothing, and its acknowledgement still lets the galaxy take the
+    thing up; 37 of 426 ticks with two holders; noted in C-6c, which avoided it in its test, now reproduced; NOT CURED,
+    its cure a design first); the worst leg 0.803 of its bound, the seam's own step 0 µm for a loose thing (8 hops) and
+    at most 1.523 µm for a player over its 3-tick gap, at most 0.55 mm after 97 s at 20 m/s through two hops, a static
+    row exact; the first run's 4 reds and M13's speed on the grid were defects of the test, CORRECTED (a record speaks
+    at the writer's last pass, one tick before the clock a test reads); the whole matrix 13 PASS, M10 at T6, M4 (f) as
+    registered; no line of the game changed, no SL6 ask; THE CONDITIONS JUDGED WITH THEIR LIMITS (no turning frame and
+    no player in a ship's realm RUN); registered D-PHYS-1 (ggg)–(iii) (a turning frame, a player through a hull, the
+    velocity's top; NOT RUN); owed: HR5's coverage run, the cluster session and its gates; next (the track's): (jjj)'s
+    cure, then a turning frame.
+    ★ PH45 (2026-12-16, "Commit and proceed"): PH44's BUILD COMMITTED LOCALLY in one commit, with M10 red and (jjj)
+    registered; NOT PUSHED (the word names no push); each "not committed" of PH44's build now reads "committed locally
+    on PH45's word"; PROCEED: (jjj)'s cure starts, its design first (the step 1 plan's §3.56; M10 its red test), then
+    the coast check in a turning frame ((ggg)).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

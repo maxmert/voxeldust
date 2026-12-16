@@ -1653,7 +1653,8 @@ one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); p
   what we started initially here)"*
   1. ★ COMMIT: S1.9 part 2 and PH33 are COMMITTED LOCALLY in one commit (`20667c02`), pushed by PH41.
   2. ★ PROCEED: the track built the next fix that it named (the step 1 plan's §3.35–§3.36). NOT COMMITTED: the commit
-     word covered the work that existed then.
+     word covered the work that existed then. ★ LATER (ADDED by PH44's record): committed in `75e3368f` on PH36's word,
+     pushed by PH41.
   3. ★ THE PLAN: `docs/investigation/2026-12-14/physics_plan.md` (the track's plan, NOT A RULING): what closes step 1,
      steps 2–6 in PH6's order (each with what is ruled and what is still owed before it starts), the fixes ordered by
      whether they can happen in today's game, the owner's word in one list, and one question.
@@ -2017,7 +2018,7 @@ under PH30. No wire change, no new data across a realm boundary, no SL6 ask.
   registration is one per entity, so A → B → C → B leaves A's copy; (fff) two cases where the facing before the take-up
   shows (a return that lands on its copy before the take-over proof of the first crossing comes; an arrival whose record
   is not behind the realm's tick). M5's 1 µm clause FAILED as written (the record's grid, as PH40 found it for p3); its
-  check reads PH40's grid bound, and the owner's word on that correction is owed (§3.49 item 9).
+  check reads PH40's grid bound, and the owner's word on that correction is owed (§3.49 item 9). ★ ANSWERED BY PH44.
 - Not run: HR5's coverage of part 3's lines, the cluster gates (B74), a run in the game.
 - Example: a player walks out of Planet 7 into System 7 and turns back at once. Before part 3, System 7 deleted the
   player's copy on the planet's node 2.1 m past the place it crossed, and the return landed on a new dot. Now the copy
@@ -2031,12 +2032,113 @@ under PH30. No wire change, no new data across a realm boundary, no SL6 ask.
      in one commit. The same commit holds the records' corrections after `67edfaa1` (PH41 item 3: the three markers in
      this file and the plan's section 6).
   2. ★ PUSH: the track's branch goes to the remote with this commit. The push moves the remote branch forward from
-     `67edfaa1` with no rebase. The branch's base stays the remote `perf` (`0e30ec77`).
+     `67edfaa1` with no rebase. The branch's base stays the remote `perf` (`0e30ec77`). ★ ADDED by PH44's record: the
+     commit is `4afae407`.
   3. ★ THE MARKERS: in the records of PH42's build, each "not committed" now reads "committed and pushed on PH43's
      word".
 - What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word, B74, PH-Q14. The
-  owner's word on M5's correction (PH40's grid bound; the step 1 plan's §3.49 item 9) is still owed. The track reads
-  PH43 as NOT a "proceed": the plan's next item (section 5, item 5: one cluster session) needs the owner's word (B74).
+  owner's word on M5's correction (PH40's grid bound; the step 1 plan's §3.49 item 9) is still owed (★ ANSWERED BY
+  PH44). The track reads PH43 as NOT a "proceed": the plan's next item (section 5, item 5: one cluster session) needs
+  the owner's word (B74).
 - Example: the owner pulls the track's branch on another machine. There, as here, a player walks out of Planet 7 into
   System 7 and turns back at once. The return lands on the player's own copy on the planet's node, and the planet's
   shard promotes that copy.
+
+## PH44. PH40'S GRID BOUND IS THE CHECK OF EVERY CROSSING, ON THREE CONDITIONS (2026-12-15)
+
+- The track explained M5's correction: PH40's grid bound in its general form (half a grid unit a write on each axis,
+  from the record's one grid; checked in every realm on a thing's path, the galaxy and its seam too; each place read as
+  a separation of two lattice places). The owner asked: *"Can you explain with a bit more details please? Also
+  consider that we are building the generic solutions, meaning any limitations that we apply should not be applicable
+  only to a certain realms."* The track answered. Then the owner: *"I accept if that will not break any ground rules we
+  have, that it will be seamless and close to reality experience even when they cross the realms boundaries, if it's
+  generic enough, meaning that the changes can and will be applied to any crossings, even other realms like Ships,
+  etc."*
+  1. ★ A YES ON THREE CONDITIONS (as PH40): PH40's grid bound in its general form is M5's check, if (a) no ground rule
+     breaks, (b) a thing that crosses a realm's edge stays seamless and close to reality, and (c) the check is generic:
+     the same check applies to every crossing, a ship's realm included. The track judges the conditions with runs and
+     reports them (PH44's build, below).
+  2. ★ IT ANSWERS the owner's word on M5's correction, owed since PH42's build (the step 1 plan's §3.49 item 9).
+  3. PH-Q4's grid stays as ruled. A cure of the grid's drift still changes PH-Q4's form, and it needs the owner's word.
+- What stands: PH30, PH23's and PH35's conditions, SL6, PH-Q4's grid, no commit or push without the owner's word, B74,
+  PH-Q14. The track reads PH44 as NOT a commit word.
+- Example: a crate of ore drifts out of a hull's cargo bay while the hull cruises, turned from its star system's axes.
+  The same check holds the crate's place on the hull's shard, on the star system's shard and on the galaxy's shard, and
+  at each crossing between them.
+
+### PH44's build: one check of a coast for every crossing (2026-12-15; NOT A RULING; COMMITTED LOCALLY on PH45's word)
+
+The step 1 plan's §3.54 holds the design and the gates (written before the code and any run), and §3.55 the runs. Each
+item is the track's decision under PH30. No line of the game changed; no new data, no wire arm, no SL6 ask.
+1. ★ THE BOUND IN ONE PLACE: `vd_core::law::record_drift_bound_m(writes)` and `record_velocity_bound_mps(writes)`, half
+   a grid unit a write, read from the grids' own constants. p3's true-line bound reads it (the same number).
+2. ★ THE ONE CHECK, `vd_tests::coast`: a thing's true line from the rig's own numbers, carried at each hop through a
+   truth book by the one conversion (`frame::transfer_motion`); the count of writes (the seed, a step, a hop, a
+   carrier's own writes), which an exact replay outside the repo found needed term by term; each place read as a
+   separation of two lattice places; the gates T1–T5 (each statement, the velocity, the seam's own step, the rows, the
+   budgets). It names no kind of thing and no kind of realm. Its negative control fails a statement one write past the
+   bound. ★ ADDED after the third run: T6, ONE HOLDER AT EACH TICK — HR2's two per-tick laws of the harness (D-7b for a
+   loose thing, P1 for a durable thing) over every node's report, and for a carrier one parent's row at each instant
+   (SL1); no tolerance; two negative controls. A second holder that steps the thing on the same line passes T1–T5.
+3. ★ THE CELLS (`tests/tests/crossing_matrix_e2e.rs`): M3a (e) and M5 (e) ADDED; NEW: M10, a loose thing through a
+   still hull, down and up, and on into the galaxy; M11, out of a moving hull turned 30°; M12, through a planet's realm
+   with its centre off the grid; M13, a player with no suit through the galaxy into System 8; M14, a hull's own rows
+   out of System 7 into the galaxy. ★ CORRECTED: M5's clauses (a′) and (b) read `record_drift_bound_m` in place of
+   the literal `0.5e-6`, the value unchanged (§3.54 said no test held the literal; they did).
+4. ★ THE RUNS (§3.55): the first run 3 PASS and 4 FAILED, each a defect of the test, CORRECTED with its reason (a
+   record speaks at the writer's last pass, one tick before the clock that the test read; the rig's assert of M14's
+   speed; a player's seam read from its shipped statement); M13's first speed stepped whole cells, so it was CORRECTED
+   off the grid. The third run read 7 of 7 PASS; a review then found M10's thing held by two shards, and T6 was ADDED.
+   THE FOURTH RUN (the final): 6 of 7 coast cells PASS; M10 FAILED at T6 (37 of 426 ticks read with two holders,
+   System 7's node and the galaxy's, from tick 404 to the run's end at 440); T1–T5's readings did not change. The
+   worst leg reads 0.803 of its bound. The seam's own step is 0 µm for a loose thing (8 hops; ★ CORRECTED from 9) and
+   at most 1.523 µm for a player over its 3-tick gap. After 97 s at 20 m/s and two hops the player stood at most
+   0.55 mm off its true line. A static row is exact, also off the grid. T6 PASS in the other six cells, and M14's hull
+   has one parent at each of 203 instants. The whole matrix file: 13 PASS, M10 FAILED at T6, M4 FAILED at (f) as
+   registered. vd-core 424, vd-tests' library 14 and `p3_transient` 13 PASS; fmt and clippy clean.
+5. ★ AN OLDER DEFECT, REPRODUCED BY T6 (D-PHYS-1 (jjj); NOT CURED, by §3.54's rule): A LOOSE THING THAT LEAVES ONE
+   REALM A SECOND TIME EXISTS TWICE. The orchestrator makes the batch id from the thing, the source realm's lease
+   fence and the attempt 0 (`crossing_transfer_id(req.subject, req.src_realm_fence, 0)`), so each hand-over of one
+   thing from realms at one fence takes the same id (RUN: one id at M10's three hand-overs). At the second departure
+   System 7's release finds its own first release and does nothing, but its acknowledgement still lets the galaxy
+   take the thing up; System 7 keeps its copy and steps it without end. The journal never drops a step, so this
+   comes at any later time within one lease. Older than PH44 (slice 3f-C, P3); the cause read in the code. NOTED
+   BEFORE in C-6c (its test gave each leg a fresh thing, on the premise that production fences advance per
+   re-home); a realm's fence advances only at a new grant of its lease (read in the code), so the premise does not
+   hold within one lease. Read in the code, NOT RUN: out, back and out again leaves the thing at its source.
+6. ★ THE CONDITIONS, as the track judges them on these runs:
+   (a) no ground rule breaks BY THIS BUILD (no line of the game changed; no cost a tick; nothing that a crash can
+   lose) — but the check found an older break of HR2 in the game (item 5);
+   (b) seamless and close to reality on the paths run (item 4), WITH ONE EXCEPTION: a thing that leaves one realm a
+   second time exists twice (a player sees two crates); NOT RUN: a turning frame (each frame of the runs is still,
+   but a real planet turns, and the check refuses a turning frame), a pull or a push;
+   (c) generic on the kinds and realms run (one check, and T6, on a loose thing, a player and a hull's rows, through a
+   still and a moving hull's realm, a planet's realm, two star systems and the galaxy: 12 hops, down and up;
+   ★ CORRECTED from 13); NOT RUN: a player in a ship's realm (the owner named Ships; a ship's shard steps no walker
+   today), a turning frame.
+- Registered: D-PHYS-1 (ggg)–(iii) (NOT RUN): a turning frame; a player through a hull; the velocity's top. (jjj)
+  (RUN: M10 red): the second thing.
+- Not run: HR5's coverage run (the two functions' unit test covers each value), the cluster gates (B74).
+- Next, the track's recommendation: (jjj)'s cure first (a short design; M10 its red test), then a turning frame.
+- Example: a miner throws a sample bag out of a hull's airlock at 20 m/s toward the next star system. Three shards
+  write its place in turn. After 97 s and two crossings the bag stands at most 0.55 mm from the line that the throw
+  started, and no crossing moves it by more than its own write and the gap's steps. But a crate that drifts into a
+  berthed hull's realm, out again, and then out of the star system, stays in the star system and also appears in the
+  galaxy: two crates, until (jjj)'s cure.
+
+## PH45. COMMIT AND PROCEED (2026-12-16)
+
+- The owner, after the track's report on PH44's build (M10 FAILED at T6, D-PHYS-1 (jjj) registered) and its question
+  (commit PH44's build, then push it): *"Commit and proceed"*
+  1. ★ COMMIT: PH44's build (the step 1 plan's §3.54–§3.55), with M10 red and (jjj) registered, is COMMITTED LOCALLY
+     in one commit. The track reads no push in the word: the commit stays on this machine until the owner's word on a
+     push.
+  2. ★ THE MARKERS: in the records of PH44's build, each "not committed" now reads "committed locally on PH45's word".
+     The commit's hash goes into the records of the next build (as PH44's record added `4afae407` to PH43's).
+  3. ★ PROCEED: the track reads "proceed" as the start of the item that its report recommended: (jjj)'s cure, a short
+     design first (the step 1 plan's §3.56), with M10 its red test; then the coast check in a turning frame ((ggg)).
+- What stands: PH30, PH23's and PH35's conditions, SL6 (a cure that needs new data or a wire change is asked first),
+  no commit or push without the owner's word, B74, PH-Q14.
+- Example: a crate drifts into a berthed hull's realm, out again, and then out of System 7 into the galaxy. Today two
+  crates exist after that, System 7's and the galaxy's. The cure's design starts now: each hand-over needs its own id,
+  so that System 7's second release acts and one crate leaves.

@@ -20,6 +20,21 @@
 //! - M8 (ADDED after the second run, §3.49): a player that logs out near the seam leaves no copy behind.
 //! - M9 (ADDED after the second run, §3.49): a delete held on the link does not remove a return that landed on the copy.
 //!
+//! THE ONE CHECK OF A COAST (ADDED by ruling PH44; the step 1 plan's §3.54–§3.55): `vd_tests::coast` holds each
+//! statement of a coasting thing, in every realm on its path, within half a grid unit a write of its true line, and
+//! each hop within its own write and its gap's steps. It names no kind of thing and no kind of realm:
+//! - M3a (e) and M5 (e) (ADDED): the check on M3a's player and on M5's loose thing; no older clause changed its value
+//!   (★ CORRECTED, §3.55: M5's (a′) and (b) read `record_drift_bound_m` in place of the literal);
+//! - M10: a loose thing passes through a berthed hull (DOWN and UP) and on into the galaxy;
+//! - M11: a loose thing leaves a moving hull turned 30° from its star system's axes;
+//! - M12: a loose thing passes through a planet's realm whose centre is off the grid;
+//! - M13: a player with no suit coasts through the galaxy into the next star system;
+//! - M14: a hull with no one aboard coasts out of its star system into the galaxy (its rows are its statements).
+//!
+//! ★ T6, ONE HOLDER AT EACH TICK (ADDED after the third run; §3.55): every coast cell reads HR2's two per-tick laws
+//! over every node at each tick that it observes, and M14 reads its hull's one parent. M10 FAILS at T6: System 7 keeps
+//! the thing after the galaxy takes it up (an older defect, D-PHYS-1 (jjj); not cured here).
+//!
 //! THE ORDER (PH42 item 3): this file runs FIRST on the code before part 3 (`67edfaa1`; the plan's §3.49), and then on
 //! the build with no edit (§3.50). A cell that is red before part 3 shows an older defect. The tolerances are the
 //! plan's, written before the first run (PH-Q14); a reading is printed, never asserted.
@@ -37,11 +52,13 @@ use vd_core::fence::Fence;
 use vd_core::geometry::{AoiConfig, Boundary, ContainmentBand, ParentCentre, RealmRegion};
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, UniverseTick};
+use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::{InputCmd, ScriptedClient};
 use vd_harness::fabric::{FaultFabric, LinkPolicy};
 use vd_harness::topology::{InspectReport, Topology};
 use vd_sim::stub::StubStats;
+use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, HULL_NODE, ORCH, SHARD, entity_head_node, hull_crossing_cluster,
     hull_entity, hull_realm, live_sagas, p1_client, p2_cluster_cohost, p2_cluster_planet_in_system,
@@ -251,9 +268,10 @@ const PLANET_AT_M: DVec3 = DVec3::new(2_000.0, 0.0, 0.0);
 const PLANET_SHELL_M: f64 = 20.0;
 const PLANET_SYSTEM_SHELL_M: f64 = 10_000.0;
 
-/// The planet-and-star forest of M1–M3: an ambient root, System 7 (10 km), and Planet 7 (a 20 m shell) at 2 km from the
-/// star's centre. The planet does not move: its stored centre is its place.
-fn planet_in_system_forest() -> Vec<RealmRegion> {
+/// The planet-and-star forest of M1–M3: an ambient root, System 7 (10 km), and Planet 7 (a 20 m shell) at
+/// `planet_at_m` in System 7's frame (2 km from the star's centre in M1–M3; ★ PH44, M12: a centre off the cell's
+/// corner, the step 1 plan's §3.54). The planet does not move: its stored centre is its place.
+fn planet_in_system_forest_at(planet_at_m: DVec3) -> Vec<RealmRegion> {
     let band = walk_band();
     let root = RealmId::System(1);
     let shell = |r: f64| Boundary::Shell { r };
@@ -281,7 +299,7 @@ fn planet_in_system_forest() -> Vec<RealmRegion> {
         },
         RealmRegion {
             realm: PLANET,
-            center: ParentCentre::authored(LatticePos::from_metres(PLANET_AT_M, system_tier)),
+            center: ParentCentre::authored(LatticePos::from_metres(planet_at_m, system_tier)),
             frame: FrameRef::PlanetCentered { planet_seed: 7 },
             shape: shell(PLANET_SHELL_M),
             look: Some(shell(PLANET_SHELL_M)),
@@ -295,6 +313,15 @@ fn planet_in_system_forest() -> Vec<RealmRegion> {
 /// Boot the planet-and-star rig with a logged-in player on the planet, plant the forest on both shards, and wait until
 /// the player is live there. The player holds a still stick.
 fn boot_planet_cell(fabric: &FaultFabric, stick: &Stick) -> (Topology, SessionId, EntityId) {
+    boot_planet_cell_at(fabric, stick, PLANET_AT_M)
+}
+
+/// [`boot_planet_cell`] with the planet's centre at `planet_at_m` (★ PH44, M12).
+fn boot_planet_cell_at(
+    fabric: &FaultFabric,
+    stick: &Stick,
+    planet_at_m: DVec3,
+) -> (Topology, SessionId, EntityId) {
     let mut topo = p2_cluster_planet_in_system(fabric, 8);
     topo.add_node(Box::new(steered(fabric, stick, 0)));
     let warm = step_until(&mut topo, 200, |t| {
@@ -309,8 +336,18 @@ fn boot_planet_cell(fabric: &FaultFabric, stick: &Stick) -> (Topology, SessionId
         warm.is_some(),
         "the player logs in on the planet and the star system's shard holds its realm",
     );
-    plant_regions(&mut topo, SHARD, planet_in_system_forest(), BTreeMap::new());
-    plant_regions(&mut topo, DEST, planet_in_system_forest(), BTreeMap::new());
+    plant_regions(
+        &mut topo,
+        SHARD,
+        planet_in_system_forest_at(planet_at_m),
+        BTreeMap::new(),
+    );
+    plant_regions(
+        &mut topo,
+        DEST,
+        planet_in_system_forest_at(planet_at_m),
+        BTreeMap::new(),
+    );
     let (session, subject, _) = read_subject(&mut topo);
     wait_until_live(&mut topo, SHARD, session, subject);
     (topo, session, subject)
@@ -707,8 +744,24 @@ fn m3a_a_player_with_no_suit_coasts_across_the_seam_with_its_speed() {
     let shipped = held(&mut topo, SHARD, subject)
         .and_then(|h| h.records)
         .expect("the planet holds the player's records");
+    // (e) ★ ADDED (ruling PH44; the step 1 plan's §3.54): each tick notes each holder's statement and System 7's head
+    // book, for the one check of a coast at the cell's end.
+    let thrown_at = held(&mut topo, SHARD, subject)
+        .expect("the planet holds the player")
+        .pose
+        .universe_tick;
+    let observe = |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        trace.note("planet", player_statement(t, SHARD, subject));
+        trace.note("S7", player_statement(t, DEST, subject));
+        trace.note_book("S7 book", head_book(t, DEST, SYSTEM));
+    };
+    let mut trace = Trace::default();
 
-    let out = step_until(&mut topo, 600, |t| crossed_to(t, DEST, subject));
+    let out = step_until(&mut topo, 600, |t| {
+        observe(t, &mut trace);
+        crossed_to(t, DEST, subject)
+    });
     assert!(
         out.is_some(),
         "the coast carries the player across the seam within 600 ticks: head {:?}, sagas {:?}",
@@ -733,6 +786,7 @@ fn m3a_a_player_with_no_suit_coasts_across_the_seam_with_its_speed() {
     let mut exit_m = None;
     for n in 0..600 {
         tick(&mut topo);
+        observe(&mut topo, &mut trace);
         let now = held(&mut topo, DEST, subject).expect("the star system holds the player");
         if n < 40 {
             speeds.push(now.pose.vel);
@@ -762,6 +816,47 @@ fn m3a_a_player_with_no_suit_coasts_across_the_seam_with_its_speed() {
     assert!(
         exit_m > THROWN_WALKER_REACH_M,
         "the copy goes only past the law's reach ({THROWN_WALKER_REACH_M} m): it went at {exit_m} m",
+    );
+
+    // (e) ★ ADDED (PH44; §3.54): the one check over the path, from the first statement after the throw's first step:
+    // the planet's realm, then System 7 (through the planet's static row).
+    let line0 = CoastLine::from_statement(
+        trace
+            .first_from("planet", thrown_at.0 + 1)
+            .expect("the planet stepped the thrown player"),
+        TICK_S,
+    );
+    let t1 = trace
+        .first_from("S7", 0)
+        .expect("System 7 states the player")
+        .universe_tick;
+    let line1 = line0.carried(
+        t1,
+        planet_rig_system(),
+        &planet_rig_truth(t1, PLANET_AT_M),
+        0,
+    );
+    assert_coast(
+        &trace,
+        "[M3a (e)]",
+        &[
+            line0.check_all(
+                "[M3a (e)] T1/T2 the planet's realm",
+                trace.statements("planet", thrown_at.0 + 1..),
+            ),
+            line1.check_all("[M3a (e)] T1/T2 System 7", trace.statements("S7", ..)),
+            static_rows(
+                &trace,
+                "S7 book",
+                planet_rig_planet(),
+                |at| planet_rig_truth(at, PLANET_AT_M),
+                "[M3a (e)] T4 the planet's rows in System 7",
+            ),
+        ],
+        &[(
+            "[M3a (e)] T3 out of the planet",
+            seam_at(&trace, ("planet", "S7 book", "S7"), t1),
+        )],
     );
 }
 
@@ -943,6 +1038,251 @@ fn m4_a_player_boards_a_hull_and_its_stick_flies_the_hull_to_the_next_system() {
     );
 }
 
+// ── PH44: the one check of a coast across every crossing (the step 1 plan's §3.54) ──────────────────────────
+
+/// ★ A VELOCITY OFF THE nm/s GRID (§3.54): the seeds of M10, M11 and M12 and M14's hull move along each axis, mostly
+/// along −Z.
+const OFF_GRID_VEL: DVec3 = DVec3::new(0.012_345_678_9, -0.006_543_2, -3.000_001_7);
+
+/// The hull's own frame.
+fn hull_frame() -> FrameRef {
+    FrameRef::ShipLocal {
+        ship: hull_entity(),
+    }
+}
+
+/// A realm's own frame.
+fn frame_of(realm: RealmId) -> FrameRef {
+    frame_for_realm(realm, None).expect("a seeded realm resolves a frame")
+}
+
+/// `realm`'s head book on `node`, if it published one: the book a hop converted through at its instant.
+fn head_book(topo: &mut Topology, node: NodeId, realm: RealmId) -> Option<PlacementBook> {
+    world_of(topo, node)
+        .resource::<vd_sim::stub::Placements>()
+        .0
+        .head(realm)
+        .cloned()
+}
+
+/// A player's statement on `node`: its pose where the node holds its records and does not keep it as a copy.
+fn player_statement(topo: &mut Topology, node: NodeId, subject: EntityId) -> Option<StampedPose> {
+    held(topo, node, subject)
+        .filter(|h| !h.copy && h.records.is_some())
+        .map(|h| h.pose)
+}
+
+/// Notes a loose thing's statement on each `(name, arriving name, node)`: under the name in any state, and under the
+/// arriving name where it is a fresh arrival (the converted pose before its first step there).
+fn note_loose(
+    topo: &mut Topology,
+    trace: &mut Trace,
+    entity: EntityId,
+    holders: &[(&'static str, &'static str, NodeId)],
+) {
+    for &(name, arriving, node) in holders {
+        let held = world_of(topo, node)
+            .resource::<vd_sim::stub::OwnedTransients>()
+            .0
+            .get(&entity)
+            .map(|t| {
+                (
+                    t.pose,
+                    matches!(t.status, vd_sim::stub::TransientStatus::Arriving { .. }),
+                )
+            });
+        trace.note(name, held.map(|(pose, _)| pose));
+        trace.note(
+            arriving,
+            held.filter(|(_, fresh)| *fresh).map(|(pose, _)| pose),
+        );
+    }
+}
+
+/// Seed a loose thing on `node` in `frame` at `place_m` with `vel`, under `realm`'s lease: the cell's fixture. Its pose
+/// as seeded (no write made it).
+#[allow(clippy::too_many_arguments)]
+fn seed_loose(
+    topo: &mut Topology,
+    node: NodeId,
+    realm: RealmId,
+    entity: EntityId,
+    frame: FrameRef,
+    place_m: DVec3,
+    vel: DVec3,
+) -> StampedPose {
+    let fence = realm_fence(topo, realm);
+    let pose = StampedPose {
+        vel,
+        ..StampedPose::at_rest(frame, place_m, now_on(topo, node))
+    };
+    world_of(topo, node)
+        .resource_mut::<vd_sim::stub::OwnedTransients>()
+        .0
+        .insert(
+            entity,
+            vd_sim::stub::Transient {
+                pose,
+                anchor_fence: fence,
+                status: vd_sim::stub::TransientStatus::Held { outbound: None },
+                prev_offset: pose.pos,
+            },
+        );
+    pose
+}
+
+/// THE GALAXY'S TRUTH BOOK at `at`, by the rig's own numbers: System 7 at the galaxy's centre, System 8 3 km down −Z.
+fn galaxy_truth(at: UniverseTick) -> PlacementBook {
+    let row = |m: DVec3| {
+        truth_row(
+            LatticePos::from_metres(m, Tier::Galaxy),
+            DVec3::ZERO,
+            DQuat::IDENTITY,
+        )
+    };
+    PlacementBook::new(
+        frame_of(galaxy()),
+        at,
+        vec![
+            (frame_of(SYSTEM), row(DVec3::ZERO)),
+            (frame_of(RealmId::System(8)), row(SYSTEM_8_CENTRE_M)),
+        ],
+    )
+}
+
+/// The hull's TRUE LINE in System 7's frame: at its berth, with `vel` and `facing` since `from` (the rig's adoption).
+fn hull_line(vel: DVec3, facing: DQuat, from: UniverseTick) -> CoastLine {
+    CoastLine::seeded(
+        StampedPose {
+            frame: frame_of(SYSTEM),
+            pos: LatticePos::from_metres(BERTH_M, Tier::Fine),
+            vel,
+            orient: facing,
+            universe_tick: from,
+        },
+        TICK_S,
+    )
+}
+
+/// SYSTEM 7'S TRUTH BOOK at `at` in the hull rig: the hull's row from its true line.
+fn system_7_truth(at: UniverseTick, hull: &CoastLine) -> PlacementBook {
+    let truth = hull.truth_at(at);
+    PlacementBook::new(
+        frame_of(SYSTEM),
+        at,
+        vec![(hull_frame(), truth_row(truth.pos, truth.vel, truth.orient))],
+    )
+}
+
+/// System 7's frame in the planet rig.
+fn planet_rig_system() -> FrameRef {
+    FrameRef::SystemSpace { system_seed: 7 }
+}
+
+/// The planet's frame in the planet rig.
+fn planet_rig_planet() -> FrameRef {
+    FrameRef::PlanetCentered { planet_seed: 7 }
+}
+
+/// SYSTEM 7'S TRUTH BOOK at `at` in the planet rig: the planet's centre at `planet_at_m`, a static row.
+fn planet_rig_truth(at: UniverseTick, planet_at_m: DVec3) -> PlacementBook {
+    PlacementBook::new(
+        planet_rig_system(),
+        at,
+        vec![(
+            planet_rig_planet(),
+            truth_row(
+                LatticePos::from_metres(planet_at_m, planet_rig_system().tier()),
+                DVec3::ZERO,
+                DQuat::IDENTITY,
+            ),
+        )],
+    )
+}
+
+/// The hop's instant: the first fresh arrival noted under `arriving` at a stamp of `after` or later.
+fn hop_at(trace: &Trace, arriving: &'static str, after: UniverseTick) -> UniverseTick {
+    trace
+        .first_from(arriving, after.0)
+        .unwrap_or_else(|| {
+            panic!("a fresh arrival is noted under {arriving:?} at or after {after:?}")
+        })
+        .universe_tick
+}
+
+/// T3 at the hop whose receiver states the thing first at `first_at` (§3.54): the `source`'s last statement at or
+/// before `first_at` (the statement it shipped: its hop's instant `T`), mapped through the `author`'s head book at `T`,
+/// against the `receiver`'s first statement, carried on over the gap. ★ CORRECTED after the first run (the step 1
+/// plan's §3.55): the source's statement AT `first_at` holds for a loose thing only (the receiver notes its converted
+/// pose before its first step, at `T`); a walker's receiver steps the gap in the tick it lands it, so its first
+/// statement is later than `T`, and its source states nothing after `T`.
+fn seam_at(
+    trace: &Trace,
+    (source, author, receiver): (&'static str, &'static str, &'static str),
+    first_at: UniverseTick,
+) -> SeamReading {
+    let first = trace
+        .at(receiver, first_at.0)
+        .unwrap_or_else(|| panic!("{receiver} holds a statement at {first_at:?}"));
+    let from = *trace
+        .statements(source, ..=first_at.0)
+        .last()
+        .unwrap_or_else(|| panic!("{source} holds a statement at or before {first_at:?}"));
+    let book = trace.book(author, from.universe_tick.0).unwrap_or_else(|| {
+        panic!(
+            "{author} holds a head book at the hop's instant {:?}",
+            from.universe_tick
+        )
+    });
+    seam(&from, book, &first, TICK_S)
+}
+
+/// T4 for a static row (§3.54): `author`'s row of `frame` at each instant, against the truth book's row (no write
+/// makes a static row, so the bound is the double's own rounding).
+fn static_rows(
+    trace: &Trace,
+    author: &'static str,
+    frame: FrameRef,
+    truth: impl Fn(UniverseTick) -> PlacementBook,
+    label: &str,
+) -> LegReading {
+    let rows = trace.rows(author, frame);
+    let first = rows
+        .first()
+        .unwrap_or_else(|| panic!("{author} states a row of {frame:?}"));
+    let truth_pose =
+        row_pose(&truth(first.universe_tick), frame).expect("the truth book holds the row");
+    CoastLine::from_statement(truth_pose, TICK_S).check_all(label, rows.iter())
+}
+
+/// THE READINGS OF A PATH, printed before any assert (a red cell shows every leg's numbers), then each asserted.
+fn assert_coast(trace: &Trace, cell: &str, legs: &[LegReading], seams: &[(&str, SeamReading)]) {
+    let holders = trace.holders();
+    let t6 = format!("{cell} T6 one holder at each tick");
+    for leg in legs {
+        println!("{}", leg.line());
+    }
+    for (label, reading) in seams {
+        println!("{}", reading.line(label));
+    }
+    println!("{}", holders.line(&t6));
+    for leg in legs {
+        leg.assert_within();
+    }
+    for (label, reading) in seams {
+        reading.assert_within(label);
+    }
+    holders.assert_one(&t6);
+}
+
+/// ★ T6 (ADDED after the run; the step 1 plan's §3.55): the holders at this tick, read by HR2's two per-tick laws over
+/// every node's report ([`Trace::note_holders`]).
+fn note_holders(topo: &mut Topology, trace: &mut Trace) {
+    let at = now_on(topo, SHARD);
+    let reports = topo.inspect_all();
+    trace.note_holders(at, &reports);
+}
+
 // ── M5: a loose thing coasts out of the hull into its star system and on into the galaxy ─────────────────────
 
 fn loose_pose(topo: &mut Topology, node: NodeId, entity: EntityId) -> Option<StampedPose> {
@@ -996,10 +1336,30 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
             })
             .sum::<usize>()
     };
+    // (e) ★ ADDED (ruling PH44; the step 1 plan's §3.54): the one check of a coast over the whole path. Each tick notes
+    // each holder's statement and each author's head book.
+    let observe = |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        note_loose(
+            t,
+            trace,
+            debris,
+            &[
+                ("hull", "hull arriving", HULL_NODE),
+                ("S7", "S7 arriving", SHARD),
+                ("galaxy", "galaxy arriving", GALAXY),
+            ],
+        );
+        trace.note_book("S7 book", head_book(t, SHARD, SYSTEM));
+        trace.note_book("galaxy book", head_book(t, GALAXY, galaxy()));
+    };
+    let mut trace = Trace::default();
+    observe(&mut topo, &mut trace);
 
     // (a) OUT of the hull, into System 7. The ship shard's place of it is kept at each tick, by the pose's own stamp.
     let mut in_hull: BTreeMap<u64, DVec3> = BTreeMap::new();
     let into_7 = step_until(&mut topo, 600, |t| {
+        observe(t, &mut trace);
         if let Some(p) = loose_pose(t, HULL_NODE, debris) {
             in_hull.insert(p.universe_tick.0, metres(&p));
         }
@@ -1027,8 +1387,9 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
     let seam_m = ((metres(&first_7) - BERTH_M - line(s7)) - (hull_m - line(sh)))
         .abs()
         .max_element();
-    #[allow(clippy::cast_precision_loss)]
-    let seam_bound_m = 0.5e-6 * (1 + s7 - sh) as f64;
+    // ★ CORRECTED (PH44; the step 1 plan's §3.55): the bound through the one count of writes every coast check reads,
+    // the value unchanged (0.5 µm a write).
+    let seam_bound_m = vd_core::law::record_drift_bound_m(1 + s7 - sh);
     println!(
         "[M5] reading: the seam's own step {:.4} µm (System 7's first stamp {s7}, the ship shard's sample at {sh}; the \
          bound {:.4} µm)",
@@ -1060,13 +1421,14 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
         let expected = BERTH_M + start_m + vel * since_s;
         let off_m = (metres(&at) - expected).abs().max_element();
         worst_m = worst_m.max(off_m);
-        #[allow(clippy::cast_precision_loss)]
-        let bound_m = 0.5e-6 * steps as f64;
+        // ★ CORRECTED (PH44; §3.55): the same bound through the one count of writes, the value unchanged.
+        let bound_m = vd_core::law::record_drift_bound_m(steps);
         worst_share = worst_share.max(off_m / bound_m);
         if at.vel != vel {
             speeds_off.push(at.vel);
         }
         tick(&mut topo);
+        observe(&mut topo, &mut trace);
     }
     println!(
         "[M5] reading: in System 7 for {ticks_in_7} sampled ticks, the place at most {:.3} µm off the berth plus the \
@@ -1088,6 +1450,7 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
 
     // (d) ON into the galaxy.
     let into_galaxy = step_until(&mut topo, 4_000, |t| {
+        observe(t, &mut trace);
         loose_pose(t, GALAXY, debris).is_some()
     });
     assert!(
@@ -1101,6 +1464,637 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
         "(d) the velocity in the galaxy is the seeded one, bit for bit"
     );
     assert_eq!(copies(&mut topo), 0, "(c) no node registers a copy of it");
+
+    // (e) ★ ADDED (PH44; §3.54): 40 ticks in the galaxy, then the one check over the path: the hull's realm, System 7
+    // (through the still hull's row), and the galaxy (through System 7's static row, a tier change).
+    for _ in 0..40 {
+        tick(&mut topo);
+        observe(&mut topo, &mut trace);
+    }
+    let still_hull = hull_line(DVec3::ZERO, DQuat::IDENTITY, UniverseTick(0));
+    let t1 = hop_at(&trace, "S7 arriving", UniverseTick(0));
+    let t2 = hop_at(&trace, "galaxy arriving", t1);
+    let line0 = CoastLine::seeded(pose, TICK_S);
+    let line1 = line0.carried(
+        t1,
+        frame_of(SYSTEM),
+        &system_7_truth(t1, &still_hull),
+        still_hull.writes(t1),
+    );
+    let line2 = line1.carried(t2, frame_of(galaxy()), &galaxy_truth(t2), 0);
+    let hull_rows = trace.rows("S7 book", hull_frame);
+    assert_coast(
+        &trace,
+        "[M5 (e)]",
+        &[
+            line0.check_all(
+                "[M5 (e)] T1/T2 the hull's realm (the ship's shard)",
+                trace.statements("hull", ..),
+            ),
+            line1.check_all("[M5 (e)] T1/T2 System 7", trace.statements("S7", ..)),
+            line2.check_all("[M5 (e)] T1/T2 the galaxy", trace.statements("galaxy", ..)),
+            still_hull.check_all("[M5 (e)] T4 the hull's rows in System 7", hull_rows.iter()),
+            static_rows(
+                &trace,
+                "galaxy book",
+                frame_of(SYSTEM),
+                galaxy_truth,
+                "[M5 (e)] T4 System 7's rows in the galaxy",
+            ),
+        ],
+        &[
+            (
+                "[M5 (e)] T3 out of the hull",
+                seam_at(&trace, ("hull", "S7 book", "S7"), t1),
+            ),
+            (
+                "[M5 (e)] T3 into the galaxy",
+                seam_at(&trace, ("S7", "galaxy book", "galaxy"), t2),
+            ),
+        ],
+    );
+}
+
+// ── M10–M14: the one check of a coast on new paths (ruling PH44; the step 1 plan's §3.54) ─────────────────────
+
+/// Step `max` ticks at most until `cond`, noting each tick; panics with `what` past the budget (T5).
+fn hop_within(
+    topo: &mut Topology,
+    trace: &mut Trace,
+    observe: &dyn Fn(&mut Topology, &mut Trace),
+    max: u64,
+    what: &str,
+    mut cond: impl FnMut(&mut Topology, &Trace) -> bool,
+) -> u64 {
+    let took = step_until(topo, max, |t| {
+        observe(t, trace);
+        cond(t, trace)
+    });
+    took.unwrap_or_else(|| panic!("T5: {what} within {max} ticks"))
+}
+
+/// Step `n` ticks, noting each.
+fn note_ticks(
+    topo: &mut Topology,
+    trace: &mut Trace,
+    observe: &dyn Fn(&mut Topology, &mut Trace),
+    n: u32,
+) {
+    for _ in 0..n {
+        tick(topo);
+        observe(topo, trace);
+    }
+}
+
+#[test]
+fn m10_a_loose_thing_passes_through_a_berthed_hull_and_on_into_the_galaxy() {
+    let fabric = FaultFabric::new(0x0051_9310, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, _subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    let thing = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 1, 0);
+    let seed = seed_loose(
+        &mut topo,
+        SHARD,
+        SYSTEM,
+        thing,
+        frame_of(SYSTEM),
+        DVec3::new(0.000_123_4, -0.000_045_6, -5.000_000_37),
+        OFF_GRID_VEL,
+    );
+    // ★ A READING OF T6's CAUSE (ADDED after the run; §3.55): each change of System 7's state of the thing, with the
+    // clock's tick. Two hand-overs from System 7 at one realm fence show one batch id.
+    let s7_states = std::cell::RefCell::new(Vec::<(u64, String)>::new());
+    let s7_states_ref = &s7_states;
+    let observe = move |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        note_loose(
+            t,
+            trace,
+            thing,
+            &[
+                ("S7", "S7 arriving", SHARD),
+                ("hull", "hull arriving", HULL_NODE),
+                ("galaxy", "galaxy arriving", GALAXY),
+            ],
+        );
+        trace.note_book("S7 book", head_book(t, SHARD, SYSTEM));
+        trace.note_book("galaxy book", head_book(t, GALAXY, galaxy()));
+        let state = world_of(t, SHARD)
+            .resource::<vd_sim::stub::OwnedTransients>()
+            .0
+            .get(&thing)
+            .map_or_else(|| "none".to_owned(), |x| format!("{:?}", x.status));
+        let at = now_on(t, SHARD).0;
+        let mut states = s7_states_ref.borrow_mut();
+        if states.last().map(|(_, last)| last) != Some(&state) {
+            states.push((at, state));
+        }
+    };
+    let mut trace = Trace::default();
+    observe(&mut topo, &mut trace);
+    // T5: into the hull (600 ticks), out of it (600), into the galaxy (4 000), and 40 ticks there.
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "the ship's shard holds the thing",
+        |t, _| loose_pose(t, HULL_NODE, thing).is_some(),
+    );
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "System 7 holds the thing again",
+        |_, tr| tr.first_from("S7 arriving", 0).is_some(),
+    );
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        4_000,
+        "the galaxy holds the thing",
+        |t, _| loose_pose(t, GALAXY, thing).is_some(),
+    );
+    note_ticks(&mut topo, &mut trace, &observe, 40);
+    for (at, state) in s7_states.borrow().iter() {
+        println!("[M10] reading: System 7's state of the thing from tick {at}: {state}");
+    }
+    let still_hull = hull_line(DVec3::ZERO, DQuat::IDENTITY, UniverseTick(0));
+    let t1 = hop_at(&trace, "hull arriving", UniverseTick(0));
+    let t2 = hop_at(&trace, "S7 arriving", t1);
+    let t3 = hop_at(&trace, "galaxy arriving", t2);
+    let line0 = CoastLine::seeded(seed, TICK_S);
+    let line1 = line0.carried(
+        t1,
+        hull_frame(),
+        &system_7_truth(t1, &still_hull),
+        still_hull.writes(t1),
+    );
+    let line2 = line1.carried(
+        t2,
+        frame_of(SYSTEM),
+        &system_7_truth(t2, &still_hull),
+        still_hull.writes(t2),
+    );
+    let line3 = line2.carried(t3, frame_of(galaxy()), &galaxy_truth(t3), 0);
+    let hull_rows = trace.rows("S7 book", hull_frame());
+    assert_coast(
+        &trace,
+        "[M10]",
+        &[
+            line0.check_all(
+                "[M10] T1/T2 System 7, before the hull",
+                trace.statements("S7", ..t2.0),
+            ),
+            line1.check_all(
+                "[M10] T1/T2 the hull's realm (the ship's shard)",
+                trace.statements("hull", ..),
+            ),
+            line2.check_all(
+                "[M10] T1/T2 System 7, after the hull",
+                trace.statements("S7", t2.0..),
+            ),
+            line3.check_all("[M10] T1/T2 the galaxy", trace.statements("galaxy", ..)),
+            still_hull.check_all("[M10] T4 the hull's rows in System 7", hull_rows.iter()),
+            static_rows(
+                &trace,
+                "galaxy book",
+                frame_of(SYSTEM),
+                galaxy_truth,
+                "[M10] T4 System 7's rows in the galaxy",
+            ),
+        ],
+        &[
+            (
+                "[M10] T3 into the hull",
+                seam_at(&trace, ("S7", "S7 book", "hull"), t1),
+            ),
+            (
+                "[M10] T3 out of the hull",
+                seam_at(&trace, ("hull", "S7 book", "S7"), t2),
+            ),
+            (
+                "[M10] T3 into the galaxy",
+                seam_at(&trace, ("S7", "galaxy book", "galaxy"), t3),
+            ),
+        ],
+    );
+}
+
+/// System 7 adopts the hull again at its berth, with `vel` and `facing` (the facing on its grid): the cell's fixture.
+/// The instant the record speaks at, and the hull's true line from it. ★ CORRECTED after the first run (the step 1
+/// plan's §3.55): the record speaks at the writer's last pass (the next pass steps it one step a tick from there), and
+/// that pass ran one tick before the clock that `now_on` reads between ticks (RUN: the head book's instant is that
+/// clock less one; the cause, that a shard takes the clock's word late in its tick, is read from the order record's
+/// example, not measured). The first form took the clock's tick and put the true line one step behind the rows. And the
+/// speed may stand off its grid (M14's does): the seed's write counts it; only the facing must stand on its grid, as
+/// the truth's row reads it.
+fn move_the_hull(topo: &mut Topology, vel: DVec3, facing: DQuat) -> (UniverseTick, CoastLine) {
+    let berth = LatticePos::from_metres(BERTH_M, Tier::Fine);
+    let record =
+        vd_sim::stub::authored::AuthoredMotion::new(berth, vel, facing, DVec3::ZERO, Tier::Fine);
+    assert_eq!(
+        record.orient(),
+        facing,
+        "the rig's facing stands on the record's grid",
+    );
+    let at = head_book(topo, SHARD, SYSTEM)
+        .expect("System 7 publishes its head book")
+        .at();
+    world_of(topo, SHARD)
+        .resource_mut::<vd_sim::stub::authored::MovingChildren>()
+        .adopt(hull_realm(), record, at);
+    (at, hull_line(vel, facing, at))
+}
+
+/// A facing of 30° about (0.3, 1, 0.2), written onto the facing's grid: one write leaves it as it is.
+fn turned_facing() -> DQuat {
+    let turn = DQuat::from_axis_angle(DVec3::new(0.3, 1.0, 0.2).normalize(), 30_f64.to_radians());
+    let on_grid = vd_sim::stub::authored::AuthoredMotion::new(
+        LatticePos::ORIGIN,
+        DVec3::ZERO,
+        turn,
+        DVec3::ZERO,
+        Tier::Fine,
+    )
+    .orient();
+    assert_ne!(on_grid, DQuat::IDENTITY, "the facing is turned");
+    on_grid
+}
+
+#[test]
+fn m11_a_loose_thing_leaves_a_moving_turned_hull_into_its_star_system() {
+    let fabric = FaultFabric::new(0x0051_9311, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, _subject) = boot_hull_cell(&fabric, &stick, 1_000.0, true);
+    let (moved_at, hull) = move_the_hull(&mut topo, DVec3::new(1.0, 0.5, -0.7), turned_facing());
+    let skew_before = stats(&mut topo, SHARD).placement_skew_clamped;
+    let thing = EntityId::pack(EntityKind::Debris, HULL_NODE.0 as u32, 1, 0);
+    let seed = seed_loose(
+        &mut topo,
+        HULL_NODE,
+        hull_realm(),
+        thing,
+        hull_frame(),
+        DVec3::new(0.000_123_4, -0.000_045_6, -5.000_000_37),
+        OFF_GRID_VEL,
+    );
+    let observe = move |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        note_loose(
+            t,
+            trace,
+            thing,
+            &[
+                ("hull", "hull arriving", HULL_NODE),
+                ("S7", "S7 arriving", SHARD),
+            ],
+        );
+        trace.note_book("S7 book", head_book(t, SHARD, SYSTEM));
+    };
+    let mut trace = Trace::default();
+    observe(&mut topo, &mut trace);
+    // T5: out of the moving hull (600 ticks), and 40 ticks in System 7.
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "System 7 holds the thing",
+        |t, _| loose_pose(t, SHARD, thing).is_some(),
+    );
+    note_ticks(&mut topo, &mut trace, &observe, 40);
+    println!(
+        "[M11] reading: System 7's placement_skew_clamped {skew_before} before, {} after",
+        stats(&mut topo, SHARD).placement_skew_clamped,
+    );
+
+    let t1 = hop_at(&trace, "S7 arriving", UniverseTick(0));
+    let line0 = CoastLine::seeded(seed, TICK_S);
+    let line1 = line0.carried(
+        t1,
+        frame_of(SYSTEM),
+        &system_7_truth(t1, &hull),
+        hull.writes(t1),
+    );
+    // The rows from the first pass after the adoption (the book of the adoption's own tick is older than it).
+    let hull_rows: Vec<StampedPose> = trace
+        .rows("S7 book", hull_frame())
+        .into_iter()
+        .filter(|row| row.universe_tick > moved_at)
+        .collect();
+    assert_coast(
+        &trace,
+        "[M11]",
+        &[
+            line0.check_all(
+                "[M11] T1/T2 the moving, turned hull's realm (the ship's shard)",
+                trace.statements("hull", ..),
+            ),
+            line1.check_all("[M11] T1/T2 System 7 (turned)", trace.statements("S7", ..)),
+            hull.check_all(
+                "[M11] T4 the moving hull's rows in System 7",
+                hull_rows.iter(),
+            ),
+        ],
+        &[(
+            "[M11] T3 out of the moving, turned hull",
+            seam_at(&trace, ("hull", "S7 book", "S7"), t1),
+        )],
+    );
+}
+
+/// M12's planet: its centre off the cell's corner in System 7's frame (§3.54).
+const PLANET_OFF_CELL_M: DVec3 = DVec3::new(2_000.000_123_4, -0.000_045_6, 0.000_078_9);
+
+#[test]
+fn m12_a_loose_thing_passes_through_a_planets_realm_whose_centre_is_off_the_grid() {
+    let fabric = FaultFabric::new(0x0051_9312, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, _subject) = boot_planet_cell_at(&fabric, &stick, PLANET_OFF_CELL_M);
+    let thing = EntityId::pack(EntityKind::Debris, DEST.0 as u32, 1, 0);
+    let seed = seed_loose(
+        &mut topo,
+        DEST,
+        SYSTEM,
+        thing,
+        planet_rig_system(),
+        PLANET_OFF_CELL_M + DVec3::new(0.000_123_4, -0.000_045_6, 30.000_000_37),
+        OFF_GRID_VEL,
+    );
+    let observe = move |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        note_loose(
+            t,
+            trace,
+            thing,
+            &[
+                ("S7", "S7 arriving", DEST),
+                ("planet", "planet arriving", SHARD),
+            ],
+        );
+        trace.note_book("S7 book", head_book(t, DEST, SYSTEM));
+    };
+    let mut trace = Trace::default();
+    observe(&mut topo, &mut trace);
+    // T5: into the planet's realm (600 ticks), out of it (600), and 40 ticks in System 7.
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "the planet's shard holds the thing",
+        |t, _| loose_pose(t, SHARD, thing).is_some(),
+    );
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "System 7 holds the thing again",
+        |_, tr| tr.first_from("S7 arriving", 0).is_some(),
+    );
+    note_ticks(&mut topo, &mut trace, &observe, 40);
+
+    let truth = |at: UniverseTick| planet_rig_truth(at, PLANET_OFF_CELL_M);
+    let t1 = hop_at(&trace, "planet arriving", UniverseTick(0));
+    let t2 = hop_at(&trace, "S7 arriving", t1);
+    let line0 = CoastLine::seeded(seed, TICK_S);
+    let line1 = line0.carried(t1, planet_rig_planet(), &truth(t1), 0);
+    let line2 = line1.carried(t2, planet_rig_system(), &truth(t2), 0);
+    assert_coast(
+        &trace,
+        "[M12]",
+        &[
+            line0.check_all(
+                "[M12] T1/T2 System 7, before the planet",
+                trace.statements("S7", ..t2.0),
+            ),
+            line1.check_all(
+                "[M12] T1/T2 the planet's realm",
+                trace.statements("planet", ..),
+            ),
+            line2.check_all(
+                "[M12] T1/T2 System 7, after the planet",
+                trace.statements("S7", t2.0..),
+            ),
+            static_rows(
+                &trace,
+                "S7 book",
+                planet_rig_planet(),
+                truth,
+                "[M12] T4 the planet's rows in System 7 (off the grid)",
+            ),
+        ],
+        &[
+            (
+                "[M12] T3 into the planet",
+                seam_at(&trace, ("S7", "S7 book", "planet"), t1),
+            ),
+            (
+                "[M12] T3 out of the planet",
+                seam_at(&trace, ("planet", "S7 book", "S7"), t2),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn m13_a_player_with_no_suit_coasts_through_the_galaxy_into_the_next_star_system() {
+    let fabric = FaultFabric::new(0x0051_9313, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, false);
+    // ★ CORRECTED after the second run (the step 1 plan's §3.55): the speed off the grid on each axis. The design's
+    // (0, 0, −20) m/s steps exactly 1 m a tick (1 024 whole cells), so its legs could show no drift at all.
+    throw_without_suit(
+        &mut topo,
+        subject,
+        Some(DVec3::new(0.000_123_4, -0.000_045_6, -5.000_000_37)),
+        DVec3::new(0.012_345_678_9, -0.006_543_2, -20.000_001_7),
+    );
+    let thrown_at = now_on(&mut topo, SHARD);
+    let observe = move |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        trace.note("S7", player_statement(t, SHARD, subject));
+        trace.note("galaxy", player_statement(t, GALAXY, subject));
+        trace.note("S8", player_statement(t, DEST, subject));
+        trace.note_book("galaxy book", head_book(t, GALAXY, galaxy()));
+    };
+    let mut trace = Trace::default();
+    // T5: into the galaxy (600 ticks), into System 8 (2 600), and 40 ticks there.
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        600,
+        "the galaxy takes the player",
+        |t, _| crossed_to(t, GALAXY, subject),
+    );
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        2_600,
+        "System 8 takes the player",
+        |t, _| crossed_to(t, DEST, subject),
+    );
+    note_ticks(&mut topo, &mut trace, &observe, 40);
+
+    let line0 = CoastLine::from_statement(
+        trace
+            .first_from("S7", thrown_at.0 + 1)
+            .expect("System 7 stepped the thrown player"),
+        TICK_S,
+    );
+    let t1 = trace
+        .first_from("galaxy", 0)
+        .expect("the galaxy states the player")
+        .universe_tick;
+    let t2 = trace
+        .first_from("S8", 0)
+        .expect("System 8 states the player")
+        .universe_tick;
+    let line1 = line0.carried(t1, frame_of(galaxy()), &galaxy_truth(t1), 0);
+    let line2 = line1.carried(t2, frame_of(RealmId::System(8)), &galaxy_truth(t2), 0);
+    assert_coast(
+        &trace,
+        "[M13]",
+        &[
+            line0.check_all(
+                "[M13] T1/T2 System 7",
+                trace.statements("S7", thrown_at.0 + 1..),
+            ),
+            line1.check_all("[M13] T1/T2 the galaxy", trace.statements("galaxy", ..)),
+            line2.check_all("[M13] T1/T2 System 8", trace.statements("S8", ..)),
+            static_rows(
+                &trace,
+                "galaxy book",
+                frame_of(SYSTEM),
+                galaxy_truth,
+                "[M13] T4 System 7's rows in the galaxy",
+            ),
+            static_rows(
+                &trace,
+                "galaxy book",
+                frame_of(RealmId::System(8)),
+                galaxy_truth,
+                "[M13] T4 System 8's rows in the galaxy",
+            ),
+        ],
+        &[
+            (
+                "[M13] T3 into the galaxy",
+                seam_at(&trace, ("S7", "galaxy book", "galaxy"), t1),
+            ),
+            (
+                "[M13] T3 into System 8",
+                seam_at(&trace, ("galaxy", "galaxy book", "S8"), t2),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn m14_a_hull_with_no_one_aboard_coasts_out_of_its_star_system_into_the_galaxy() {
+    let fabric = FaultFabric::new(0x0051_9314, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, _subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    let (moved_at, hull) = move_the_hull(&mut topo, OFF_GRID_VEL, DQuat::IDENTITY);
+    let gap_before = stats(&mut topo, GALAXY).arrival_gap_ticks_max;
+    let skew_before = stats(&mut topo, GALAXY).placement_skew_clamped;
+    let observe = |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        trace.note_book("S7 book", head_book(t, SHARD, SYSTEM));
+        trace.note_book("galaxy book", head_book(t, GALAXY, galaxy()));
+    };
+    let mut trace = Trace::default();
+    // T5: into the galaxy (2 000 ticks), and 40 ticks of rows there. The adoption's pass is noted as it happens: the
+    // catch-up steps the record to the writer's last pass of the tick it lands in (its head book's instant then).
+    let mut adopted_at = None;
+    hop_within(
+        &mut topo,
+        &mut trace,
+        &observe,
+        2_000,
+        "the galaxy adopts the hull",
+        |t, _| {
+            let moves = world_of(t, GALAXY)
+                .resource::<vd_sim::stub::authored::MovingChildren>()
+                .moves(hull_realm());
+            if moves && adopted_at.is_none() {
+                adopted_at = head_book(t, GALAXY, galaxy()).map(|book| book.at());
+            }
+            moves
+        },
+    );
+    note_ticks(&mut topo, &mut trace, &observe, 41);
+    let gap = stats(&mut topo, GALAXY).arrival_gap_ticks_max;
+    println!(
+        "[M14] reading: the galaxy adopted the hull at its pass {adopted_at:?} after a gap of {gap} ticks (the stat \
+         {gap_before} before); the galaxy's placement_skew_clamped {skew_before} before, {} after",
+        stats(&mut topo, GALAXY).placement_skew_clamped,
+    );
+
+    let in_7: Vec<StampedPose> = trace
+        .rows("S7 book", hull_frame())
+        .into_iter()
+        .filter(|row| row.universe_tick > moved_at)
+        .collect();
+    let in_galaxy = trace.rows("galaxy book", hull_frame());
+    let first = *in_galaxy.first().expect("the galaxy states the hull's row");
+    // The hop's instant (§3.54 T3): the adoption's pass less its gap, where the stat was nought before the hop.
+    let hop = adopted_at
+        .filter(|_| gap_before == 0)
+        .map(|at| UniverseTick(at.0 - gap));
+    let line1 = hull.carried(
+        hop.unwrap_or(UniverseTick(first.universe_tick.0 - 1)),
+        frame_of(galaxy()),
+        &galaxy_truth(hop.unwrap_or(UniverseTick(first.universe_tick.0 - 1))),
+        0,
+    );
+    let mut seams = Vec::new();
+    match hop {
+        Some(at) => {
+            let from = in_7
+                .iter()
+                .find(|row| row.universe_tick == at)
+                .expect("System 7 states the hull's row at the hop's instant");
+            let book = trace
+                .book("galaxy book", at.0)
+                .expect("the galaxy's head book at the hop's instant");
+            seams.push(("[M14] T3 into the galaxy", seam(from, book, &first, TICK_S)));
+        }
+        None => println!(
+            "[M14] T3 NOT CHECKED: the hop's instant is not known (the gap's stat was {gap_before} before)"
+        ),
+    }
+    assert_coast(
+        &trace,
+        "[M14]",
+        &[
+            hull.check_all("[M14] T1/T2 the hull's rows in System 7", in_7.iter()),
+            line1.check_all(
+                "[M14] T1/T2 the hull's rows in the galaxy",
+                in_galaxy.iter(),
+            ),
+            static_rows(
+                &trace,
+                "galaxy book",
+                frame_of(SYSTEM),
+                galaxy_truth,
+                "[M14] T4 System 7's rows in the galaxy",
+            ),
+        ],
+        &seams,
+    );
+    // ★ T6 FOR A CARRIER (ADDED after the run; the step 1 plan's §3.55): one parent states the hull's row at each
+    // instant (SL1: the parent is the only writer).
+    let one_parent = trace.row_authors(&["S7 book", "galaxy book"], hull_frame());
+    let label = "[M14] T6 one parent states the hull's row at each instant";
+    println!("{}", one_parent.line(label));
+    one_parent.assert_one(label);
 }
 
 // ── M6: a player out of its star system into the galaxy and back (real profiles) ─────────────────────────────
