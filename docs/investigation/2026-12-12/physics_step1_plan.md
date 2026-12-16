@@ -5347,7 +5347,7 @@ frame. The check carries the crate's true line through the hull's true row, and 
 within 0.5 µm a write of that line. At the hop it holds the first statement of the star system within one write and
 the gap's steps of the hull's last statement: no jump.
 
-### 3.55 PH44: the runs of the one check of a coast (2026-12-15; the track's decisions under PH30; COMMITTED LOCALLY on PH45's word)
+### 3.55 PH44: the runs of the one check of a coast (2026-12-15; the track's decisions under PH30; COMMITTED LOCALLY on PH45's word, pushed by PH47)
 
 Not a ruling. The gates T1–T5 and the predictions are §3.54's, written before the runs; no tolerance changed. T6 was
 ADDED after the third run (below); it has no tolerance (the laws' exact count). B74: targeted runs only. Each change
@@ -5512,6 +5512,485 @@ moves the bag at most 0.5 µm on each axis. After 97 s and two crossings the bag
 that the throw started, and no crossing moves it by more than its own write and the gap's steps. But a crate that
 drifts into a berthed hull's realm, drifts out again and then leaves the star system (M10's path) stays in the star
 system and also appears in the galaxy: two crates, until (jjj)'s cure.
+
+### 3.56 (jjj)'s cure, each hand-over of a loose thing has its own id: the design and the gates before the code (2026-12-16; ruling PH45, "Commit and proceed"; the track's decisions under PH30; NOT A RULING)
+
+**The defect again, from the code** (the run is M10's, §3.55):
+- The orchestrator mints a batch's id from the thing, the source realm's lease fence and the attempt 0
+  (`crossing_transfer_id(req.subject, req.src_realm_fence, 0)` in `handle_transient_crossing_request`). A realm's
+  fence changes only at a new grant of its lease (`Directory::renew` keeps it), and the first lease of each realm
+  takes the same first fence (C-6c's note: every realm of its rig rests at `Fence(1)`). So every hand-over of one
+  thing takes one id while those leases last (RUN: one id at M10's three hand-overs, from System 7, the hull and
+  System 7).
+- Each shard journals each step by its id and its step (`AppliedSteps`), and it never drops a row. A step that the
+  journal holds does nothing, but the shard still sends its acknowledgement, so the saga goes on.
+- So the defect has THREE FORMS. The role that each shard had before decides the form:
+  1. TWO THINGS. The source released this id before, so its release does nothing. The destination never adopted this
+     id, so it adopts and promotes. (M10: System 7 and the galaxy; RUN.)
+  2. A THING THAT NEVER CROSSES. The source released this id before, and the destination adopted it before. Both do
+     nothing, and the thing stays at its source. (Out, back and out again between two realms; read in the code;
+     ★ RUN after this design: R1, FAILED as predicted, §3.57.)
+  3. A LOST THING. The source never released this id, so it releases and removes its copy. The destination adopted
+     this id before, so it adopts nothing. (System 7 → galaxy → System 8 → galaxy: the galaxy adopts a second time
+     at the third hand-over; read in the code; ★ RUN after this design: R2, FAILED as predicted, §3.57.)
+
+**What the cure must hold** (written before the options):
+- C1: each hand-over of a thing has its own id at the source, at the destination and at the orchestrator.
+- C2: a request that the source sends again in one hand-over keeps its id. The source sends the request again each
+  5 ticks while it holds the thing outside its realm (`k_dwell`), and this mends a lost grant.
+- C3: a grant that arrives late, from an earlier hand-over, never moves the thing of a later stay.
+- C4: no order of messages is assumed. The harness's fabric delays each message by its own draw
+  (`max_extra_delay_ticks`, read in the code), so a later message can arrive first.
+- C5: one machinery that names no kind of thing and no realm (HR2, HR3, PH1); no cost a tick; the least new data, and
+  an SL6 ask before any.
+
+**The options, with their prices:**
+- (a) THE STAY'S OWN ID (the track's recommendation). ★ CORRECTED before any build (a review after the red runs; read in
+  the code): the first text keyed a stay by its instant, the shard's universe tick at the adopt or at a seed. That
+  instant can repeat. A shard's universe tick is 0 until its first clock sync (`ClockSample`), and it changes only when
+  a sync arrives (`observe_clock_syncs`); the sync is a Membership-class message, which the cluster may lose. A shard
+  also adopts a loose thing before its first sync (`process_inbound` has no sync gate). So two stays of one thing at one
+  realm could take one instant. NOW: each shard's copy of a thing records the id of the hand-over that began its stay
+  (`Transient::stay`, a `TransferId`: the batch's id at the adopt; at a seed, the genesis value `TransferId(0)`), and it
+  keeps that id while the thing rests and wakes. The request carries it (one new field, `stay`). The orchestrator mints
+  the next id from the thing, the source realm, the source realm's fence and the stay (a new `transient_batch_id`, in
+  the crossing namespace `0x39`). The source derives the same id and refuses a grant for another stay (counted). So each
+  id names the one before it, and two stays of one thing share an id only if two hashes collide, the risk that every
+  transfer id already takes (`namespaced_transfer_id` keeps 120 bits; read in the code). No clock and no sync gate take
+  part. A thing's first stay takes the genesis value, because a thing is made once; today the game makes a loose thing's
+  record only at the adopt, and the harness and the tests' helpers make one at a seed (read in the code, every crate); a
+  maker in the game must never give a new thing the id of an earlier one (the condition (nnn) below). C1–C5 hold. THE
+  PRICE: a wire change (the request's new field, wire minor 51; the floor stays 49, as at minor 3, which appended
+  `to_parent` to this same request: a mesh carrier, and no shard link negotiates a minor, so a build that mixes old and
+  new shards stays D-31's item). THIS IS THE SL6 ASK. The build's items, the costs, G-STAY-STAMP and the example below
+  are CORRECTED with it.
+- (b) A COUNT OF HAND-OVERS THAT CROSSES WITH THE THING. The batch carries the count to the destination (new data across
+  a realm's edge), and the request carries it to the orchestrator (the same wire change as (a)). It is more data than
+  option (a) for the same result. Refused. ★ CORRECTED with (a): (a)'s id is about 18 bytes and (b)'s
+  count 1 to 3 bytes, so "more data" holds only at the realm's edge. The reason stands there: (b) adds new data that
+  crosses a realm's edge with the thing (SL6), and (a) adds none, because the destination already holds the id of the
+  batch that it adopts.
+- (c) THE ORCHESTRATOR'S LIVE INDEX (no wire change). The orchestrator uses again the id of a live hand-over of the
+  same thing from the same realm and fence, and it mints a new id otherwise. It fails C3 and C4. When the source's
+  last message of a hand-over is lost or late, the saga stays live while the thing comes back to that realm, and
+  the new stay's request takes the old id (the defect again). A late request after the saga ended mints a new id,
+  and its grant can move the thing of a later stay toward the old destination. Refused.
+- (d) THE DESTINATION REALM IN THE ID (no wire change). It cures form 1 when the two destinations differ (M10), but
+  not form 2 or form 3 (one destination twice). Refused.
+- (e) THE THING'S STATE IN PLACE OF THE JOURNAL (no wire change). A step acts by the thing's state, not by its id.
+  It fails at the destination: a batch that the source's outbox sends again after the promote would land again over
+  the promoted copy, and that stale copy would wait as Arriving for ever. That is the reason for the batch's
+  journal row (R-6d3c). Refused.
+
+**The build of (a), after the owner's SL6 word** (each item the track's decision under PH30):
+1. vd-wire: `TransientCrossingRequest::stay: TransferId`, appended (a postcard field-append, as `to_parent`);
+   `transient_batch_id(subject, from_realm, src_realm_fence, stay)`; the wire ledger's minor 51.
+2. vd-node: `handle_transient_crossing_request` mints by `transient_batch_id`. Nothing else in the saga changes (read in
+   the code: that is the one product site of a loose thing's batch id; the harness's oracle reads a go-token by its
+   fence only; the saga's restore and its re-solicit carry the saga's own id).
+3. vd-sim: `Transient::stay`, set at the adopt (the batch's id) and at each seed (the genesis value); the request
+   carries it; `on_transient_crossing_grant` flips the thing only on the grant of its own stay's id and counts a grant
+   for another stay (`transient_grant_other_stay`).
+4. vd-harness and vd-tests: each seed sets the genesis stay.
+5. The older tests that pin today's rule (the batch's id `crossing_transfer_id(subject, fence, 0)`) are CORRECTED to the
+   new rule, each with its reason. They are in vd-node's saga tests, vd-sim's containment and crossing tests and
+   `crossing_e2e` (read in the code); some of these pin a durable crossing's id, which does not change, so each is read
+   at the build.
+
+**The costs** (PH35):
+- A tick: none. No new per-tick path. The source sends its request at the dwell's cadence, as today, with one more field
+  (a postcard varint of the id: 18 bytes for an id of the crossing namespace, 1 byte for the genesis value; read from
+  the encoding, NOT MEASURED).
+- Memory: 16 bytes in each held thing's record (the id's size; the record's padding NOT MEASURED).
+- THE LEDGERS. Today the hand-overs of one thing share one id, so they add no row after the first. After the cure, each
+  hand-over adds its own rows: one at the source (the release), two at the destination (the batch and the promote), each
+  an element of 32 bytes in a set (read from the types, NOT MEASURED), and one go-token at the orchestrator, in its RAM
+  and in its store. Neither ledger drops a row today (the journal's retention bound is owed since slice 1d.1;
+  `batch_goes` is never collected, as `vd_harness::oracle` states). So the cure makes their growth follow the
+  hand-overs, not the things. Example: 10 000 loose things that each cross once a minute add about 30 000 journal rows
+  and 10 000 go-tokens a minute across the cluster. A retention bound is owed before many players (registered as (mmm)
+  below). ★ ADDED after the owner's question on high load (2026-12-16; MEASURED in a scratch program outside the repo,
+  with the same element types and ids spread as hashes, a million hand-overs): a journal row takes about 53 bytes of RAM
+  (its 32-byte element and its share of the tree's nodes), and a go-token about 63 bytes, plus its record in the
+  orchestrator's store (NOT MEASURED). Example of a high load: 1 000 loose things that cross a realm's edge each second
+  add about 570 MB an hour to the shards' RAM and 230 MB an hour to the orchestrator's RAM. Today the rate is the same
+  when each thing crosses once (a projectile); the cure adds rows only for a thing that crosses again. With one id for
+  each hand-over, each row belongs to one finished hand-over, so the bound can drop it once no message of that hand-over
+  can come again; with today's shared id no row can go safely, because a late message of an old hand-over would act on
+  the thing's next hand-over.
+- A crash: no change. A loose thing lives in its shard's RAM, and a crash of that shard loses it, as today. The
+  orchestrator keeps its sagas and its go-tokens in its store, as today.
+
+**The gates and the red tests** (written before any run; no tolerance, because each reads a count of holders or an
+exact id):
+- G-STAY-ID (vd-wire, unit): two stays of one thing give two ids; one stay gives one id; the id's namespace is
+  `0x39`.
+- G-STAY-MINT (vd-node, unit): the orchestrator mints from the request's stay; two requests of one stay start one
+  saga, and two stays start two.
+- G-STAY-GRANT (vd-sim, unit): the source flips on its own stay's grant and refuses another stay's grant (counted); a
+  second grant of its own stay is a no-op, as today.
+- G-STAY-STAMP (vd-sim, unit): the adopt records the batch's id as the stay; a seed records the genesis value; a thing
+  that rests and wakes keeps its stay.
+- ★ ADDED before any build (the same review): G-STAY-GRANT and G-STAY-STAMP run on the shard-kind pair (HR4's
+  G-IDENTICAL). G-KIND-FENCE and the law-name fence (PH17) still pass after the build: the stay is the crossing's own
+  bookkeeping, an id like the outbound batch id that `TransientStatus::Held` holds today, and it names no kind and no
+  state of the thing.
+- THE RED CELLS, on today's code first (the harness tier, C-6c's rig: System 7's, the galaxy's and System 8's
+  shards; ONE thing through every leg; each tick reads every shard's held things; the test prints each realm's
+  fence, because the forms depend on one fence for all three realms):
+  - R1, OUT, BACK AND OUT (System 7 → galaxy → System 7 → galaxy). PREDICTED on today's code: FAILED at the third
+    hand-over, by form 2 (System 7 keeps the thing, and the galaxy never holds it again). After the build: PASS.
+  - R2, THE CHAIN (System 7 → galaxy → System 8 → galaxy → System 7). PREDICTED on today's code: FAILED at the third
+    hand-over, by form 3 (no shard holds the thing after System 8 releases it). After the build: PASS.
+  - M10 (the matrix): FAILED at T6 today (form 1, RUN). After the build: PASS.
+  - Each red cell also asserts at most one holder at each tick.
+- ★ ADDED before any build (the second review): a leg of R1 and R2 ends only when no saga is live. A request that
+  arrives after its hand-over ended starts a saga that never ends ((lll)), and then a leg would read FAILED on a correct
+  cure. In this rig that cannot happen: the fabric has no loss, no copy and no extra delay (the default link policy;
+  read in the code), so each request arrives before its saga ends. A rig with faulted links is not in this cure's gates.
+- After the build, the older gates run again: `p3_transient`, `three_shard_round_trip_e2e`, the matrix (M4 (f) as
+  registered), vd-sim's and vd-node's transient tests, and vd-wire's tests.
+
+**Registered by this design** (read in the code, NOT RUN; older than PH45; not in this cure):
+- (kkk) A REQUEST SENT AGAIN TOWARD ANOTHER REALM IN ONE HAND-OVER. When the first grant is lost and the thing's
+  container changes before the source asks again, the orchestrator grants the live saga's id with the new realm's
+  node, but the saga promotes at its first destination. The new destination's copy waits as Arriving (uncounted),
+  and the source removes its own copy: the thing is lost.
+- (lll) A REQUEST THAT ARRIVES AFTER ITS HAND-OVER ENDED starts its saga again (a saga leaves the orchestrator at its
+  tombstone), and that saga waits in AwaitAdopt while its source lives (the probe is a no-op at a live source).
+  Today its grant can move the thing of a later stay. With the cure the source refuses that grant, so the thing stays
+  whole; the saga stays.
+- (mmm) THE LEDGERS' RETENTION. The shards' step journal and the orchestrator's go-tokens drop no row (above). A
+  bound is owed before many players. A row can go only when no message can bring its step again; the destination's
+  batch row needs a bound on the outbox's replay.
+
+**A condition of the cure** (★ ADDED with (a)'s correction; read in the code; NOT RUN): (nnn) THE GAME'S MAKER OF A
+LOOSE THING (S1.8's debris, projectiles, dropped blocks and rockets; today the game makes a record only at the adopt)
+must never give a new thing the id of an earlier one, because the first stay of each thing takes the genesis value.
+
+**Example.** A crate drifts out of System 7 into the galaxy, back into System 7, and out into the galaxy again. Today
+the third crossing finds its id in both journals: System 7 keeps the crate, and the galaxy never holds it again. With
+the cure, the crate's second stay in System 7 began under the id of its second crossing, so the third crossing has its
+own id, and the galaxy holds the crate again.
+
+### 3.57 (jjj)'s red runs on today's code (2026-12-16; ruling PH45; on `db8fc1f3`, no product change)
+
+Not a ruling. The predictions are §3.56's, written before the first run. The cells have no tolerance: each reads a
+count of holders. B74: targeted runs only.
+
+**The rig** (`tests/tests/three_shard_round_trip_e2e.rs`): C-6c's rig, with System 7's, the galaxy's and System 8's
+shards. ONE thing (a crate) goes through every leg. The rig seeds the crate at System 7's centre under System 7's
+realm fence. At each tick the rig writes the leg's waypoint into every copy of the crate (C-6c's scripted position),
+steps once and reads every shard's held things. A leg ends when its shard holds the crate alone and no saga is live.
+A leg that does not end in 200 ticks is FAILED, and the drive stops there. Each cell asserts that every leg ends and
+that no tick has two holders.
+
+**The fences** (RUN; each cell prints them): System 7, the galaxy and System 8 hold their leases at `Fence(1)`. So
+every hand-over of the crate takes one batch id, `crossing_transfer_id(the crate, Fence(1), 0)`, from any source
+realm.
+
+**R1, out, back and out again (System 7 → galaxy → System 7 → galaxy): FAILED at leg 3, as predicted (form 2).**
+- Leg 1 PASS. Leg 2 PASS. Leg 3 FAILED: after 200 ticks System 7 still holds the crate, and the galaxy never holds it
+  again.
+- System 7 counts 2 release no-ops (`transient_release_noop`): its journal holds its release of leg 1, so it does
+  nothing. The galaxy counts 1 adopt redelivered (`transients_adopt_redelivered`) and 1 promote no-op
+  (`transient_drop_noop`): its journal holds its adopt and its promote of leg 1, so it sends the acknowledgements and
+  does nothing. ★ ADDED after the first run (a reading only, no new assert): each shard's counts at the end of each
+  leg. Every count is 0 after legs 1 and 2, so all four come in leg 3. In leg 3 the galaxy counts one adopt and one
+  promote, but System 7 counts two releases: the cause of the second release is NOT MEASURED.
+- 227 ticks read. No tick with two holders.
+
+**R2, the chain (System 7 → galaxy → System 8 → galaxy → System 7): FAILED at leg 3, as predicted (form 3).**
+- Leg 1 PASS. Leg 2 PASS. Leg 3 FAILED: after System 8 releases the crate, no shard holds it. A LOST THING. Leg 4
+  did not run.
+- System 8 counts no no-op: it never released the id before, so its release applies. The galaxy counts 1 adopt
+  redelivered and 1 promote no-op (its rows of leg 1). System 7 counts none.
+- 227 ticks read. No tick with two holders: the one-holder assert does not see form 3, and the leg's own assert sees
+  it.
+
+**The other runs** (the final tree: the test file after `rustfmt`, its module note and the leg's counts):
+- C-6c's round trip (`three_shard_round_trip_flips_the_holder_through_the_full_chain_both_ways`, a fresh thing at
+  each leg): PASS.
+- `cargo fmt -p vd-tests -- --check`: clean.
+- `cargo clippy -p vd-tests --tests --no-deps -- -D warnings`: clean.
+
+**What the runs show.** The three forms of (jjj) are RUN: two things (M10), a thing that never crosses (R1) and a lost
+thing (R2). The role that each shard had in the earlier hand-over with the same id decides the form:
+- The source released the id before, and the destination never adopted it: two things.
+- The source released the id before, and the destination adopted it before: the thing stays at its source.
+- The source never released the id, and the destination adopted it before: no shard holds the thing.
+
+No form needs a hull, and each form breaks HR2's conservation. C-6c's note gave a fresh thing to each leg on the
+premise that a fence advances at each re-home. That premise does not hold for a loose thing: CORRECTED in the test
+file's module note.
+
+**Next**: the owner's SL6 word on §3.56's one new field (in the request, the id of the hand-over that began the
+thing's stay; wire minor 51). Then the build by §3.56's items 1–5. After the build R1, R2 and M10 must PASS, and the
+older gates run again.
+
+**Example.** A crate drifts out of System 7 into the galaxy and on into System 8. Then it drifts out of System 8 into
+the galaxy again, and today it vanishes. System 8 lets the crate go, but the galaxy finds the crate's first crossing
+under the same id in its journal, so it takes nothing up.
+
+### 3.58 PH46: the cure built, and the end of a hand-over that moves no thing (2026-12-16; ruling PH46, "Build it please"; the track's decisions under PH30; NOT A RULING)
+
+Not a ruling. PH46 gives the SL6 word on §3.56's one new field (`stay`, wire minor 51, the floor 49). It asks for the
+cure and the limit on the two ledgers in one step of two slices: the cure first, then the limit with its design and
+gates before its code. It is not a commit word. B74: targeted runs only.
+
+**Slice 1 as built by §3.56's items 1–5** (committed and pushed on PH47's word):
+1. vd-wire: `TransientCrossingRequest::stay`, appended; `GENESIS_STAY`, the first stay of each thing;
+   `transient_batch_id(subject, from_realm, src_realm_fence, stay)` in the namespace `0x39`; `PROTO_MINOR` 51, the
+   floor 49.
+2. vd-node: `handle_transient_crossing_request` mints the batch's id by `transient_batch_id` from the request's stay.
+3. vd-sim: `Transient::stay` (the adopt sets the batch's id; a seed sets the genesis value). The request carries the
+   thing's stay. A dot that carries a loose thing's tag has no stay, so it sends no request, and the shard counts it
+   (`crossing_transient_no_stay`). The grant flips a settled thing only when the grant's id is the id of the thing's
+   own stay. The shard counts another stay's grant (`transient_grant_other_stay`) and a grant that it gets with no
+   lease for its realm (`transient_grant_no_lease`).
+4. vd-harness and vd-tests: each seed sets the genesis stay (38 records).
+5. Three older tests CORRECTED, each with its reason in its comment: vd-sim's
+   `the_grant_demux_flips_a_source_transient_to_crossing` granted the made-up id 77, and now the grant carries the id
+   of the thing's stay; vd-node's `transient_request_grants_resolved_dest` and
+   `transient_request_grant_starts_a_batchhandoff_awaitadopt_saga` pinned the old id, and now they pin the id that the
+   request's stay gives. No durable crossing's id changes.
+
+**The runs of slice 1** (no tolerance: each check reads a count, an exact id or a holder):
+- vd-wire: 110 unit tests and `intershard_closed`'s 7 PASS, with G-STAY-ID.
+- vd-node: 216 PASS, with G-STAY-MINT and the two CORRECTED tests.
+- vd-sim (the modules of loose things, containment, crossing, the law of loose things, movement, placement and the
+  table of kinds): 241 PASS and 1 ignored, with G-STAY-GRANT, G-STAY-STAMP and the lane with no stay, each on
+  `system_kind()` and `planet_kind()` with equal readings (G-IDENTICAL). G-STAY-GRANT with the lease: the first stay's
+  grant is refused, the own stay's grant flips the crate and ships its batch, a second own grant does nothing; with no
+  lease each grant is counted and the crate stays settled. G-STAY-STAMP: the crate is adopted at tick 101, rests at
+  tick 181, wakes at tick 182 and rests again at tick 262, and at each of the 162 readings its stay is the batch's id.
+- vd-harness: 98 PASS.
+- vd-tests: `crossing_e2e` 7, `p3_transient` 13 and `p3_orch_kill` 5 PASS. The matrix: 14 PASS, and M4 (f) FAILED as
+  registered. ★ M10 PASSES (FAILED at T6 before the cure, §3.55). `frame_conversion_e2e`: 16 PASS and its 2
+  registered reds (D-PHYS-1 (o)); its slow chord-error test skipped, as before.
+- `cargo check --workspace --all-targets --keep-going`: every target compiles except the terrain track's
+  `forest_bench` example (`Species::DwarfPine` and `Species::Willow` not covered), as before.
+- The red cells (§3.57's rig): R1 PASSES (its 3 legs, one holder at each of 43 ticks, no journal hit). R2 FAILED at
+  leg 3 (System 8 → galaxy): the galaxy holds the crate alone, but a saga stays in AwaitAdopt for the leg's 200
+  ticks. C-6c's round trip (`three_shard_round_trip_flips_the_holder_through_the_full_chain_both_ways`) FAILED at its
+  third leg by the same cause; it PASSED before the cure.
+
+**The cause, RUN** (a probe in the test that prints each copy, each live saga and each shard's counts at each tick;
+deleted after the reading):
+1. At leg 3's adopt the galaxy places the crate at System 8's point in its own frame (x ≈ 203.3 m) and seeds the
+   crate's previous point there.
+2. The next tick the rig writes the leg's waypoint (the gap, x ≈ 73.3 m) into the galaxy's copy: a jump of 130 m
+   across System 8 (its centre at x ≈ 130 m).
+3. The galaxy's swept test reads the line from 203.3 m to 73.3 m. The line passes through System 8, so the galaxy
+   asks to hand the crate to System 8.
+4. The orchestrator mints a new id from the crate's stay (the id of leg 3), starts that saga and grants it. The galaxy
+   flips the crate to `Crossing`.
+5. The emit's entry check refuses, because System 8 does not hold the point 73.3 m (the galaxy counts
+   `flush_stale_entry` 1, `flush_stale_exit` 0 and `placement_book_miss` 0). The galaxy keeps the crate as
+   `Held{None}` and ships no batch.
+6. The saga waits in AwaitAdopt without end: the orchestrator re-solicits the galaxy each 8 ticks, and a live source
+   does nothing on a re-solicit.
+
+Before the cure the galaxy's request took `crossing_transfer_id(the crate, Fence(1), 0)`, the id of System 8's leg-3
+saga, which was still live. So the request joined that saga, and the wait did not show. The wait is older than the cure:
+it is (lll)'s family, in order, with no late message. The cure shows it.
+
+**A second reading, RUN** (the same probe, with leg 3 let end while its saga waits): leg 4 (galaxy → System 7) LOSES
+the crate.
+- The refusal did not move the crate's stay, so the galaxy's next request, toward System 7, minted the id of the
+  waiting saga.
+- The orchestrator granted that id with System 7's node. The saga was live, so the orchestrator started nothing.
+- System 7 adopted the crate as `Arriving`. The saga, whose destination is System 8, sent its promote to System 8,
+  which held no copy. The galaxy released and retired its copy.
+- At the end no shard holds the crate, System 7's copy waits as `Arriving`, and no saga is live: (kkk)'s loss with no
+  lost grant.
+
+**The track's decision under PH30: the end of such a hand-over moves into slice 1.** Each id must serve at most one
+hand-over (§3.56's C1). A refusal leaves an id that no batch used and that the thing can mint again, and the second
+reading shows the loss. So R2 and C-6c are red cells of the cure itself, and their cure belongs to slice 1. The limit
+on the two ledgers stays slice 2.
+
+**The rules of the end** (the track's decisions under PH30; written before any code):
+- **E-1, AN EMIT THAT REFUSES ITS THING.** When the emit's check refuses a thing (a stale exit, a stale entry or a
+  missing placement), the batch still ships, with no item, and the thing takes the batch's id as its stay. The source
+  keeps the thing, as today.
+- **E-2, A GRANT THAT THE SOURCE DOES NOT TAKE.** Each grant that the source gets gives one batch:
+  - The thing is in the hand-over of the grant's batch (`Crossing`, `Held{Some}` or `Departing` with that id): the
+    source does nothing, because that batch exists or comes (a grant sent again).
+  - A settled thing whose stay gives the grant's id: the thing flips, as today.
+  - Any other case (another stay's grant, a thing at rest, a thing that this shard does not hold, a thing in another
+    batch's hand-over): a batch with no item ships at once. A thing at rest whose stay gives the grant's id takes that
+    id as its stay.
+- **E-3, THE DESTINATION ACKNOWLEDGES A BATCH WITH NO THING AGAIN.** When the destination applies a batch for the
+  first time and adopts no item from it (the batch had none, or the destination refused each item), it keeps the
+  batch's id until the batch's promote, its discard or the realm's self-fence. It acknowledges the kept batch at each
+  tick, as it does a batch whose things wait as `Arriving`. A batch that the journal holds already gets one
+  acknowledgement, as today.
+- THE STAY'S MEANING, WIDENED: the stay is the id of the last hand-over that ended with this copy holding the thing
+  (the hand-over that brought it, or one that moved nothing). The field's documentation says so; its bytes do not
+  change.
+- **★ CORRECTED before any code: E-2 NARROWED** (the track's decision under PH30). E-2 as written above ships a batch
+  with no item for each grant that the source does not take, toward the grant's node. A grant sent again can name
+  another node than its saga's own, because the orchestrator resolves the destination again at each request ((kkk)).
+  That node keeps the batch's id by E-3, but the saga's promote and discard go to the saga's own node, so the keeper
+  acknowledges the id at each tick without end. So E-2 as built has ONE new arm:
+  - a thing AT REST whose stay gives the grant's id takes that id as its stay and stays at rest; its batch with no
+    item ships at this tick's emit (the shard counts `transient_grant_at_rest`);
+  - each other arm keeps today's behaviour: a settled moving copy whose stay gives the id flips; another stay's grant
+    is counted (`transient_grant_other_stay`); a grant to a copy in a hand-over or to a thing that this shard does not
+    hold is a counted no-op (`transient_grant_noop`).
+
+  Why the other arms can wait for slice 2 (read in the code, NOT RUN): the id is a function of the thing, the realm, its
+  fence and the stay, so two requests of one stay at one fence give one id. The stay moves only at an adopt, at E-1 and
+  at the at-rest arm, each time on the id of that stay. So a grant that a copy does not take names a hand-over that
+  already ended its stay, unless a grant was lost or the realm's fence changed (D-PHYS-1 (ooo)). Its saga waits only
+  when a late request started that saga again after its end ((lll)). The end of those arms moves to slice 2 with
+  (lll)'s end, after the (kkk) re-grant echo (the orchestrator grants a live saga's id with the saga's own node, realm
+  and fence). The risk that stays, registered with (kkk): when a first grant is lost and a grant sent
+  again names another node, E-1's or the at-rest arm's batch with no item reaches that node, which keeps the id for
+  ever (today a real batch is lost there instead). The echo cures it.
+
+**Why the rules hold** (read in the code; the runs come after the build):
+- A batch with no item takes the ordinary steps. The destination journals it and acknowledges it. The release finds no
+  copy in that batch, the promote finds no `Arriving` copy, the source's retire finds nothing, and the saga ends
+  (`Done`). No step at a shard changes a thing.
+- No real batch can follow a batch with no item under the same id. The copy whose stay gave the id moves its stay (E-1,
+  E-2), and a stay only moves forward. Each other case names an id that no copy in this shard can mint.
+- A grant sent again for a live hand-over reaches the source before that hand-over ends. The lanes are ordered: the
+  source's acknowledgements of the hand-over follow its request, and the orchestrator's retire command follows its
+  grant. So the grant finds the copy in the batch's hand-over, and E-2 does nothing.
+
+**No new message, arm or field (SL6):** a batch with no item is the existing `TransientBatch` with `items: []`; the
+acknowledgement is the existing `BatchAdopted`, and the steps are the existing steps. No new data crosses. The report
+states this to the owner.
+
+**The costs** (PH35):
+- A tick: no new path for each thing. The emit's walk over the moving map is today's. E-2's queue empties at the next
+  emit. E-3 adds the kept batches to the acknowledgement walk, at most one for each saga toward this shard.
+- Memory: one entry for each refused grant until the next emit (one tick); one kept id for each batch with no thing
+  until its promote (a few ticks).
+- Messages: a hand-over that moves no thing takes the messages of a hand-over, and one more acknowledgement each tick
+  until its promote.
+- A crash:
+  - The source: its queue goes with its RAM, and the saga of a dead source ends by today's discard. A shipped batch
+    with no item is retained and replayed at the source's boot; the destination's journal holds it, so the destination
+    acknowledges once.
+  - The destination: its kept ids and its journal go with its RAM. The orchestrator's abandon finds no copy in that
+    batch at the source (the kept thing is `Held{None}`), so nothing is lost.
+  - The orchestrator: a kill in AwaitAdopt after a batch with no thing ends after the restart, because the destination
+    acknowledges the kept batch at each tick (G-END-KILL).
+
+**What the end does not cover** (registered as D-PHYS-1 (ooo); read in the code, NOT RUN). A saga waits while its
+source lives when:
+- a grant never reaches the source (an orchestrator crash after the saga's commit and before the grant leaves), and
+  the thing stops asking;
+- a grant reaches a shard with no lease for its realm (it ships nothing without a fence);
+- the one acknowledgement of a batch that the destination's journal holds is lost (the orchestrator's kill before it
+  reads it).
+
+- ★ ADDED with E-2's correction: a grant that the source does not take outside the at-rest arm (another stay's grant,
+  a grant to a copy in another hand-over, a grant for a thing that this shard does not hold). Its saga waits as today
+  when such a grant names a hand-over that never shipped; slice 2.
+
+Their end needs the source to answer the re-solicit. The re-solicit names only the saga's id and the fence
+(`TransientHandoff`). It names no thing and no destination, and the source cannot find a thing from an id without a walk
+over its things (SL9). So that end needs a new field: an SL6 question, asked in the report. ★ ANSWERED BY PH47: SL6 YES
+for a new arm of the re-solicit that carries the thing's key and the hand-over's own destination (wire minor 52, the
+floor 49), on four conditions (robust, scalable, lawful, and generic for everything that can cross); built in slice 2
+(§3.59). Also registered: a thing that comes to rest between its request and its grant stays where it rests until it
+wakes (E-2 takes its id). The pass-through that the entry check refuses is registered already (the arrival flush guard's
+guarantee, in DEFERRED's S5 notes): a durable crossing's refusal aborts its saga, and now a loose thing's refusal ends
+its saga too.
+
+**The gates** (written before the code; each red run on today's tree comes first; no tolerance: each reads a count, an
+id or a holder):
+- **G-END-EMIT** (vd-sim, unit, on both shard kinds): a source holds a crate in `Crossing` toward a realm whose region
+  does not hold the crate's point. PREDICTED on today's tree: FAILED (no batch ships, and the stay stays the genesis
+  value). After E-1: one batch ships with the grant's id, node, realm and fence and no item; the crate is `Held{None}`
+  with that id as its stay; `flush_stale_entry` reads 1; both kinds read the same.
+- **G-END-GRANT** (vd-sim, unit, on both kinds): (i) another stay's grant to a settled crate; (ii) the grant of a
+  resting crate's own stay; (iii) a grant for a crate that this shard does not hold; (iv) a grant sent again while the
+  crate is `Crossing`, `Held{Some}` and `Departing` in that grant's batch. PREDICTED on today's tree: (i)–(iii) FAILED
+  (no batch ships), (iv) PASS. After E-2: (i)–(iii) each ship one batch with no item, and the crate does not change
+  except (ii)'s stay, which becomes the grant's id; (iv) ships only the one real batch.
+  ★ CORRECTED before any code (with E-2): (i) and (iii) keep today's counted no-op, so they PASS on today's tree and
+  after it. PREDICTED on today's tree: (ii) FAILED (no batch ships, and the stay does not move), (i), (iii) and (iv)
+  PASS. After E-2: (ii) ships one batch with no item and its stay becomes the grant's id; (i) and (iii) ship nothing;
+  (iv) ships only its one real batch. The crates are stamped at the rig's tick, so no step of the law and no rest
+  clock runs during the gate.
+- **G-END-ACK** (vd-sim, unit, on both kinds): a destination applies a batch with no item. PREDICTED on today's tree:
+  FAILED (one acknowledgement, and none after). After E-3: one acknowledgement at the adopt and one at each tick until
+  the batch's promote, and none after; the same until a discard; a batch whose one item the destination refuses is
+  kept alike; a second delivery of the batch gives one acknowledgement and keeps nothing more.
+- **G-END-KILL** (vd-tests, with the orchestrator's retained store, as `p3_orch_kill`): a crate in `Crossing` whose
+  point the emit refuses, so its batch ships with no item; the orchestrator is killed (`kill`: the fabric drops each
+  message toward it) before the destination's acknowledgement reaches it, and then it is rebuilt from its store.
+  PREDICTED on today's tree: FAILED (no batch ships, and the saga waits). After E-1–E-3: the saga ends after the
+  rebuild, the source holds the crate alone, and no saga is live. A control (E-3 cut in a scratch run, then put
+  back): FAILED.
+- **The cells again:** R1, R2, C-6c and M10 PASS, with one holder at each tick and no live saga at each leg's end. The
+  older gates run again: the matrix (M4 (f) as registered), `p3_transient`, `p3_orch_kill`, `crossing_e2e` and the
+  unit tests of vd-wire, vd-node, vd-sim and vd-harness.
+
+**Example.** A projectile from a ship's gun passes through a small hull's realm in one tick and leaves on the far side.
+The star system's swept test sees the line cross the hull's realm and asks to hand the projectile to it. At the emit
+the hull's realm does not hold the projectile's point, so the star system keeps the projectile and ships an empty
+batch. The hand-over ends with no thing moved, the projectile takes that hand-over's id as its stay, and its next
+crossing has its own id.
+
+**★ ADDED after the build: the end as built** (slice 1; committed and pushed on PH47's word):
+- vd-sim, `stub::transient`: the book of loose things gains a third part, `EmptyBatches`. It holds the batches with no
+  item that wait for this tick's emit (the at-rest arm of E-2) and the ids that this shard applied with no adopted item
+  (E-3). The emit starts its batches from the waiting ones. A refused thing keeps its group, so its batch ships with no
+  item (E-1). The adopt keeps an id when it adopts no item. The acknowledgement walk adds the kept ids. The promote and
+  the discard of an id end it, and the realm's self-fence clears the part. `StillThings::get_mut` lets the grant
+  handler move a resting thing's stay.
+- Three new counters: `transient_grant_at_rest`, `transient_batches_with_no_thing` (also counted in
+  `transients_emitted`) and `transient_batches_kept`.
+- vd-tests: `run_orch_kill_empty_batch` (G-END-KILL's rig) and `transient_grants_on_orchestrator` (the cells' reports
+  read the orchestrator's grants and its requests with no destination head beside each shard's grant arms).
+- One older test CORRECTED and renamed: vd-sim's `a_transient_whose_flush_refuses_returns_to_held_and_ships_nothing`
+  is now `a_transient_whose_flush_refuses_stays_held_and_its_batch_ships_with_no_item`. Under E-1 the refused crate
+  stays `Held{None}`, its batch ships with no item, and the crate takes the batch's id as its stay.
+- One new unit test of the part's counts and its clear at the self-fence:
+  `the_hand_overs_that_move_no_thing_are_counted_and_cleared_by_the_self_fence`.
+
+**★ ADDED: the runs of the end** (in the order written; no tolerance: each check reads a count, an id or a holder):
+1. The red runs on the tree before E-1–E-3, each FAILED as predicted:
+   - G-END-EMIT: no batch ships; the crate is `Held{None}` with the genesis stay; `flush_stale_entry` reads 1 and
+     `transients_emitted` 0.
+   - G-END-GRANT: (ii) FAILED (no batch ships, and the resting crate's stay stays `0x51`); (i), (iii) and (iv) PASS.
+   - G-END-ACK: one acknowledgement at the adopt and none after it, for the batch with no item and for the batch whose
+     one item the destination refuses.
+   - G-END-KILL: one saga is live after the 200 ticks of re-drive (predicted 0). ★ ADDED before the build: the gate
+     first reads the source's `flush_stale_exit` 1, so the refusal happens in the run (it read 1).
+2. After the build the four gates PASS, and each unit gate reads the same on `system_kind()` and `planet_kind()`
+   (G-IDENTICAL). G-END-ACK reads two acknowledgements at the adopt's tick (the adopt's own and the walk's), one at the
+   next tick, the promote's `DropApplied`, and then none; a late copy gets one; the batch whose one item is refused
+   reads two, then one, then none after its discard.
+3. The control (E-3 cut in a scratch run, then put back and checked): G-END-KILL FAILED with one saga live.
+4. vd-sim's unit tests: 814 PASS, 9 ignored and 1 FAILED as predicted, the older test above. After its correction the
+   module of loose things reads 28 PASS, with the new count test, and the whole of vd-sim's unit tests again reads
+   816 PASS and 9 ignored.
+5. The cells (§3.57's rig): R1 PASS (3 legs, 43 ticks, one holder at each tick, no live saga at each leg's end); R2 PASS
+   (4 legs, 57 ticks, the same); C-6c PASS. In R2 the end acts once: at leg 3 the galaxy ships one batch with no thing
+   (E-1), and System 8 keeps its id until the promote (E-3). The reports account for each request: R1's 5 requests
+   give 3 grants and 2 requests with no destination head, R2's 7 give 5 and 2. A print in the orchestrator, RUN once
+   and then removed, read their realms: System 7 → Planet 7 and System 8 → Planet 8. A leg's scripted jump from a
+   system's centre to the gap passes through that system's planet, and no shard runs the planet in this rig. So the
+   orchestrator counts the request and sends nothing, and the system's next request names the galaxy.
+6. The older gates: the matrix 14 PASS (M10 among them) and M4 (f) FAILED as registered; `crossing_e2e` 7,
+   `p3_orch_kill` 6 (G-END-KILL among them), `p3_transient` 13 and the round-trip file 3 PASS; `frame_conversion_e2e`
+   16 PASS and its 2 registered reds (D-PHYS-1 (o)), its slow chord-error test skipped; vd-wire 110 and
+   `intershard_closed` 7, vd-node 216 and `spike0a_virtual` 5, vd-harness 98 PASS.
+7. The checks: `cargo fmt` clean; clippy with `-D warnings` clean on vd-wire, vd-node, vd-sim, vd-harness and vd-tests
+   (`--no-deps`); `cargo check --workspace --all-targets --keep-going` compiles each target except the terrain track's
+   `forest_bench` example, as before.
+
+**★ ADDED: found while reading, older than PH46** (read in the code, NOT MEASURED; registered as D-PHYS-1 (ppp)): each
+step of a hand-over walks the whole moving map to find the batch's things (the source's release and retire, the
+destination's promote, discard and abandon). So one hand-over costs about three walks of the shard's moving things. Its
+cure, an index from a batch's id to its things, belongs to slice 2's load design.
 
 ## 4. What a player and the owner see change
 

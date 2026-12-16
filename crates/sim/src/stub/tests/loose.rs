@@ -83,6 +83,7 @@ impl LooseRig {
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
                 prev_offset: pose.pos,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
     }
@@ -849,6 +850,106 @@ fn g_loose_seam_gap_a_gap_past_the_window_takes_one_step_and_a_record_ahead_none
     assert_eq!(rig.stats().arrival_gap_refused, 0);
 }
 
+/// One reading of G-STAY-STAMP: the tick, whether the crate rests (the book's second part), its stay and its record.
+type StaySeen = (u64, bool, TransferId, vd_core::law::MotionRecord);
+
+/// The crate's reading at `now`, from the part of the book that holds it.
+fn stay_seen(rig: &LooseRig, entity: EntityId, now: u64) -> StaySeen {
+    let owned = rig.rig.world.resource::<OwnedTransients>();
+    let (at_rest, thing) = match owned.0.get(&entity) {
+        Some(moving) => (false, moving),
+        None => (true, owned.still().get(&entity).expect("the rig holds it")),
+    };
+    (
+        now,
+        at_rest,
+        thing.stay,
+        motion_of(&thing.pose).motion_record(now),
+    )
+}
+
+/// ★ ONE RUN OF G-STAY-STAMP on one shard kind: a reading at each tick from the adopt to the second rest.
+fn stay_stamp_run(kind: NodeKind) -> Vec<StaySeen> {
+    use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
+    let entity = debris(1);
+    let up = DVec3::X;
+    assert_eq!(Ball::patch(up), 1);
+    let mut rig = LooseRig::home(kind);
+    // The batch that brings the crate from System 8, its first hand-over there (the id a source mints from System 8,
+    // its fence and the genesis stay).
+    let batch = transient_batch_id(
+        DirectoryKey::Entity(entity),
+        RealmId::System(8),
+        Fence(1),
+        GENESIS_STAY,
+    );
+    let carried = StampedPose::at_rest(
+        config().frame,
+        up * (HOME_LEVEL_M + 2.0),
+        UniverseTick(GRANT_TICK),
+    );
+    // ITEM 1: the adopt records the batch's id as the stay; the promote keeps it.
+    rig.deliver_batch(GRANT_TICK + 1, batch, entity, carried);
+    let arriving = rig.rig.world.resource::<OwnedTransients>().0[&entity];
+    assert_eq!(arriving.status, TransientStatus::Arriving { batch });
+    assert_eq!(arriving.stay, batch, "the adopt records the batch's id");
+    let mut seen = vec![stay_seen(&rig, entity, GRANT_TICK + 1)];
+    rig.promote(GRANT_TICK + 2, batch);
+    let held = rig.rig.world.resource::<OwnedTransients>().0[&entity];
+    assert_eq!(held.status, TransientStatus::Held { outbound: None });
+    assert_eq!(held.stay, batch, "the promote keeps the stay");
+    seen.push(stay_seen(&rig, entity, GRANT_TICK + 2));
+    // ITEM 2: it falls 2 m, lands and rests.
+    let mut now = GRANT_TICK + 2;
+    while !seen.last().expect("a reading").1 {
+        now += 1;
+        assert!(now < GRANT_TICK + 2_000, "it rests");
+        let _ = rig.tick(now);
+        seen.push(stay_seen(&rig, entity, now));
+    }
+    let rested = now;
+    // ITEM 3: its patch drops 2 m: the wake moves it back to the moving map; it rests again.
+    rig.ball.drop_patch(1, 2.0);
+    now += 1;
+    let _ = rig.tick(now);
+    seen.push(stay_seen(&rig, entity, now));
+    assert!(!seen.last().expect("a reading").1, "the wake moved it");
+    while !seen.last().expect("a reading").1 {
+        now += 1;
+        assert!(now < rested + 2_000, "it rests again");
+        let _ = rig.tick(now);
+        seen.push(stay_seen(&rig, entity, now));
+    }
+    println!(
+        "G-STAY-STAMP: adopted at tick {}, rested at tick {rested}, woken at tick {}, rested again at tick {now}; {} \
+         readings",
+        GRANT_TICK + 1,
+        rested + 1,
+        seen.len()
+    );
+    for (at, _, stay, _) in &seen {
+        assert_eq!(*stay, batch, "tick {at}: the stay is the batch's id");
+    }
+    seen
+}
+
+/// ★ G-STAY-STAMP (D-PHYS-1 (jjj)'s cure; ruling PH46; the step 1 plan's §3.56, written before the run) and its
+/// G-IDENTICAL. A crate crosses into the home planet's realm in batch B (the id System 8's first hand-over of it takes),
+/// 2 m over the equator's floor (patch 1):
+/// 1. Its arriving copy records B as its stay (the adopt), and its held copy after the promote keeps B.
+/// 2. It falls, lands and rests: at rest (the book's second part) it keeps B.
+/// 3. Its patch drops 2 m: the wake moves it back to the moving map with B; it rests again with B.
+///
+/// All exact. A star system's shard and a planet's shard give the same readings at each tick, bit for bit (HR4).
+#[test]
+fn g_stay_stamp_a_crossing_thing_keeps_its_stay_through_rest_and_wake_on_both_shard_kinds() {
+    let runs: Vec<_> = [system_kind(), planet_kind()]
+        .into_iter()
+        .map(stay_stamp_run)
+        .collect();
+    assert_eq!(runs[0], runs[1], "the same readings on both shard kinds");
+}
+
 /// ★ THE RECORD'S GRIDS ON A COASTING BODY (ADDED at S1.8's run, after p3's FAILED reading; the step 1 plan §3.47).
 /// The law's one step (`advance_driven_between`: a hull's step since S1.4, a loose thing's since S1.8) takes the record of
 /// (4, 5, 6) m at (20, 0, −8) m/s in open space through 31 steps of 0.05 s. A hull's facts and a loose thing's (none)
@@ -932,6 +1033,7 @@ fn a_loose_thing_in_another_frame_moves_in_open_space() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: pose.pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let _ = rig.tick(GRANT_TICK + 1);
@@ -1005,6 +1107,7 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
         anchor_fence: Fence(1),
         status: TransientStatus::Held { outbound: None },
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut still = StillThings::default();
     assert_eq!((still.len(), still.is_empty()), (0, true));

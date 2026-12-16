@@ -14752,25 +14752,96 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (iii) THE VELOCITY'S TOP: `on_record_grid` casts to a 64-bit integer, so the velocity's grid saturates near
   9.22 × 10⁹ m/s, about 31 c (read in the code);
   ⬜ REGISTERED by PH44 after the third run (§3.55; RUN, M10 red; its cause read in the code; NOT CURED):
-  (jjj) A LOOSE THING THAT LEAVES ONE REALM A SECOND TIME EXISTS TWICE (HR2's conservation broken; older than PH44:
-  the batched hand-over of slice 3f-C, P3). NOTED BEFORE, NOW REPRODUCED: C-6c's round-trip gate (above) gave each leg
-  a fresh thing to avoid this collision, on the premise that production fences advance per re-home. Read in the code,
-  a realm's lease fence advances only when its lease is granted again (a renewal keeps it, `Directory::renew`), so the
+  (jjj) A LOOSE THING THAT LEAVES ONE REALM A SECOND TIME EXISTS TWICE (HR2's conservation broken; older than PH44: the
+  batched hand-over of slice 3f-C, P3). NOTED BEFORE, NOW REPRODUCED: C-6c's round-trip gate (above) gave each leg a
+  fresh thing to avoid this collision, on the premise that production fences advance per re-home. Read in the code, a
+  realm's lease fence advances only when its lease is granted again (a renewal keeps it, `Directory::renew`), so the
   premise does not hold for a thing that leaves one realm twice within one lease. The orchestrator makes a batch's id
   from the thing, the source realm's lease fence and the attempt 0 (`crossing_transfer_id(req.subject,
-  req.src_realm_fence, 0)` in `handle_transient_crossing_request`, `crates/node/src/saga_runtime/crossing.rs`), so
-  each hand-over of one thing from realms at one fence takes the same id (RUN: one id at M10's three hand-overs). The
-  source records its release by that id (`on_transient_release`, `crates/sim/src/stub/transient.rs`): at the second
-  departure it finds its own first release, does nothing, and still sends the acknowledgement that lets the
-  destination take the thing up. The journal keeps each step for the shard's life (`AppliedSteps`, a set with no
-  prune), so the second departure collides at any later time while the shard holds that lease. M10: System 7 and the
-  galaxy both hold the crate from tick 404 to the run's end (37 of 426 ticks read), and System 7 steps its copy
-  without end. Read in the code, NOT RUN: out, back and out again between the same two realms leaves the thing at
-  its source (the destination's journal also holds the id, so it acknowledges an adopt that it does not make); T5
-  catches that form, T6 does not. Neither form needs a hull. Read in the code, NOT MEASURED: the journal grows by
-  each step of each hand-over for the shard's life. THE CURE needs its own design: each hand-over needs its own id,
-  and a request sent again must keep its id (the orchestrator's own comment); the options and their prices, an SL6
-  ask where one needs new data; M10 its red test;
+  req.src_realm_fence, 0)` in `handle_transient_crossing_request`, `crates/node/src/saga_runtime/crossing.rs`), so each
+  hand-over of one thing from realms at one fence takes the same id (RUN: one id at M10's three hand-overs). The source
+  records its release by that id (`on_transient_release`, `crates/sim/src/stub/transient.rs`): at the second departure
+  it finds its own first release, does nothing, and still sends the acknowledgement that lets the destination take the
+  thing up. The journal keeps each step for the shard's life (`AppliedSteps`, a set with no prune), so the second
+  departure collides at any later time while the shard holds that lease. M10: System 7 and the galaxy both hold the
+  crate from tick 404 to the run's end (37 of 426 ticks read), and System 7 steps its copy without end. ★ THE TWO OTHER
+  FORMS RUN (2026-12-16, PH45; the step 1 plan's §3.56–§3.57; C-6c's rig with ONE thing through every leg; every realm
+  at `Fence(1)`): R1, out, back and out again (System 7 → galaxy → System 7 → galaxy), FAILED at its third leg:
+  System 7 keeps the thing, and the galaxy never holds it again (System 7 counts 2 release no-ops, the galaxy 1 adopt
+  redelivered and 1 promote no-op); R2, the chain (System 7 → galaxy → System 8 → galaxy → System 7), FAILED at its
+  third leg: no shard holds the thing after System 8 releases it, A LOST THING (the galaxy counts 1 adopt redelivered
+  and 1 promote no-op). So the defect has three forms, by the role that each shard had before: two things (M10), a thing
+  that never crosses (R1), a lost thing (R2). No form needs a hull. Read in the code, NOT MEASURED: the journal grows by
+  each step of each hand-over for the shard's life ((mmm)). THE CURE'S DESIGN (§3.56; the track's, NOT A RULING): (a)
+  THE STAY'S OWN ID. Each shard's copy records the id of the hand-over that began its stay (the batch's id at the adopt,
+  the genesis value at a seed), the request carries it (one new field: a wire change, minor 51, the floor 49), the
+  orchestrator mints the next id from the thing, the source realm, its fence and the stay, and the source refuses a
+  grant for another stay; so each id names the one before it, and no clock takes part (★ CORRECTED before any build: the
+  first text keyed a stay by its instant, and that instant can repeat, because a shard's universe tick is 0 before its
+  first clock sync and changes only when a sync arrives); the options (b) to (e) refused with their reasons; THE SL6 ASK
+  owed before the build; M10, R1 and R2 its red tests;
+  ⬜ REGISTERED by PH45's design (the step 1 plan's §3.56; read in the code, NOT RUN; older than PH45; not in (jjj)'s
+  cure):
+  (kkk) A REQUEST SENT AGAIN TOWARD ANOTHER REALM IN ONE HAND-OVER: when the first grant is lost and the thing's
+  container changes before the source asks again, the orchestrator grants the live saga's id with the new realm's node,
+  but the saga promotes at its first destination; the new destination's copy waits as Arriving (uncounted), and the
+  source removes its own copy: the thing is lost;
+  (lll) A REQUEST THAT ARRIVES AFTER ITS HAND-OVER ENDED starts its saga again (a saga leaves the orchestrator at its
+  tombstone), and that saga waits in AwaitAdopt while its source lives (the probe is a no-op at a live source); today
+  its grant can move the thing of a later stay, and with (jjj)'s cure the source refuses that grant;
+  (mmm) THE LEDGERS' RETENTION: the shards' step journal (`AppliedSteps`, its retention bound owed since slice 1d.1) and
+  the orchestrator's go-tokens (`batch_goes` and its store records, never collected) drop no row; with (jjj)'s cure each
+  hand-over adds its own rows (about three journal rows and one go-token). A bound is owed before many players: a row
+  can go only when no message can bring its step again, and the destination's batch row needs a bound on the outbox's
+  replay. ★ ADDED after the owner's question on high load (2026-12-16; MEASURED in a scratch program outside the repo,
+  the same element types): about 53 bytes of RAM a journal row and 63 bytes a go-token (its store record NOT MEASURED),
+  so 1 000 loose things that cross a realm's edge each second add about 570 MB an hour to the shards' RAM and 230 MB an
+  hour to the orchestrator's; (jjj)'s cure makes the bound safe, because each row then belongs to one finished
+  hand-over;
+  ⬜ A CONDITION OF (jjj)'s CURE (★ ADDED with its correction; read in the code; NOT RUN): (nnn) THE GAME'S MAKER OF A
+  LOOSE THING (S1.8's debris, projectiles, dropped blocks and rockets; today the game makes a record only at the adopt,
+  and the harness and the tests' helpers make one at a seed) must never give a new thing the id of an earlier one,
+  because the first stay of each thing takes the genesis value;
+  ★ PH46's BUILD, SLICE 1 (2026-12-16; ruling PH46, "Build it please", the SL6 yes for `stay`; the step 1 plan's §3.58;
+  each choice the track's decision under PH30; NOT A RULING; COMMITTED AND PUSHED on PH47's word): (jjj) 🟩 CURED by its
+  design (a): the request carries the thing's stay (wire minor 51, the floor 49), the orchestrator mints the batch's id
+  by `transient_batch_id`, and the source refuses another stay's grant. WITH IT, THE END OF A HAND-OVER THAT MOVES NO
+  THING (a red cell of the cure itself, RUN: R2 and C-6c FAILED at leg 3, where an emit refused its thing, shipped
+  nothing and left its saga waiting in AwaitAdopt; a later request of the same stay joined that saga and leg 4 LOST the
+  thing). The end's rules need no new message, arm or field (a batch with no item is the existing `TransientBatch` with
+  `items: []`): E-1, a refused emit ships its batch with no item and the thing takes its id; E-2, a thing at rest takes
+  its own stay's grant and its batch ships with no item (★ NARROWED before any code to this one arm, because a batch
+  with no item that reaches a node other than its saga's is kept there for ever, (kkk)); E-3, the destination keeps an
+  id that it applied with no adopted item and acknowledges it at each tick until its promote, its discard or the
+  self-fence. RUN: G-END-EMIT, G-END-GRANT and G-END-ACK (on both shard kinds, equal readings) and G-END-KILL FAILED on
+  the tree before the end as predicted and PASS after it; the control (E-3 cut) FAILED; M10, R1, R2 and C-6c PASS; the
+  older gates as before (the matrix 14 PASS and M4 (f), the frame file's 2 registered reds); one older test CORRECTED.
+  The cost: no new path for each thing a tick; a waiting batch lives until the next emit, a kept id until its promote.
+  (kkk) ★ ADDED by PH46's build: with E-3, a batch with no item (E-1's or the at-rest arm's) that a grant sent again
+  sends to another node is kept there for ever (today a real batch is lost there instead). The cure, the re-grant echo:
+  the orchestrator grants a live saga's id with the saga's own node, realm and fence (slice 2; no new field).
+  (lll) ★ ADDED by PH46's build: E-2's other arms (another stay's grant, a grant to a copy in another hand-over or for a
+  thing that this shard does not hold) keep today's counted no-op; such a grant names a hand-over that already ended
+  (read in the code, NOT RUN), so its saga waits only when a late request started it again. Its end: slice 2, after the
+  echo, by E-2's wide form toward the saga's own node.
+  (mmm) ★ ADDED by PH46's build: the limit is slice 2, its design and gates before its code; a bound on the
+  destination's batch row needs an SL6 question first. ★ ADDED by PH47 (the track's reading, NOT RULED): the owner's
+  generic condition binds the limit, so it acts on the step journal of every crossing, durable and loose, and on the
+  go-tokens, through the one machinery.
+  ⬜ REGISTERED by PH46's build (the step 1 plan's §3.58; read in the code, NOT RUN): (ooo) A SAGA THAT WAITS WHILE ITS
+  SOURCE LIVES, outside the end: a grant lost while the thing stops asking; a grant at a shard with no lease for its
+  realm; the lost single acknowledgement of a batch that the destination's journal holds; a destination that restarts
+  and then gets a late batch with no item of a finished saga (it keeps the id for ever). Their end needs the source to
+  answer the re-solicit (`ReSolicitBatch`), which names only the saga's id, a step and its fence: a new field, an SL6
+  question in PH46's report. ★ ANSWERED BY PH47: SL6 YES for a new arm of the re-solicit that carries the thing's key
+  and the hand-over's own destination (wire minor 52, the floor 49), on four conditions (robust, scalable, lawful, and
+  generic for everything that can cross); built in slice 2.
+  ⬜ REGISTERED by PH46's build (read in the code, NOT MEASURED; older than PH46): (ppp) THE HAND-OVER'S STEPS WALK THE
+  MOVING MAP: the source's release and retire and the destination's promote, discard and abandon each walk every moving
+  loose thing of the shard to find the batch's things (`stub::transient`). So one hand-over costs about three walks.
+  Example: 1 000 hand-overs a second on shards that hold 10 000 moving things each give about 30 million reads a
+  second. The cure: an index from a batch's id to its things, kept at the emit and the adopt; with slice 2's load
+  design.
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
   (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the

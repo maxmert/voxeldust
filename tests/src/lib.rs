@@ -976,6 +976,7 @@ pub fn seed_transient_crossing_in_frame(
                     // Slice 3d: the geometric-trigger prev-offset seed (the test plants no boundaries,
                     // so it is never read — seed to the pose offset for the degenerate first segment).
                     prev_offset: pose.pos,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
     });
@@ -1364,6 +1365,7 @@ pub fn seed_held_transient(
                     anchor_fence: anchor,
                     status: vd_sim::stub::TransientStatus::Held { outbound: None },
                     prev_offset: pose.pos,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
     });
@@ -1397,6 +1399,7 @@ pub fn seed_held_transient_on(
                     // prior counted in a different unit than the position it is compared against is
                     // a swept-membership test over a segment that never happened.
                     prev_offset: vd_core::pose::LatticePos::from_metres(pos, frame.tier()),
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
     });
@@ -1652,6 +1655,29 @@ pub fn saga_states(topo: &mut Topology) -> Vec<String> {
 pub fn live_sagas(topo: &mut Topology) -> usize {
     with_orchestrator(topo, |orch| {
         orch.world_mut().resource::<SagaRuntimeRes>().live()
+    })
+}
+
+/// ★ The orchestrator's live sagas, each as the admin snapshot shows it (its id, state and start tick): a reading for
+/// a cell that ends with a saga still live (D-PHYS-1 (jjj)'s cure, the step 1 plan's §3.58).
+#[must_use]
+pub fn live_saga_views(topo: &mut Topology) -> Vec<vd_wire::admin::SagaView> {
+    with_orchestrator(topo, |orch| {
+        orch.world_mut().resource::<SagaRuntimeRes>().views()
+    })
+}
+
+/// ★ (jjj)'s cells (ruling PH46): the orchestrator's answers to loose things' requests — the grants it sent and the
+/// requests whose destination realm had no head. A cell's report reads them beside each shard's grant arms, so every
+/// request is accounted for: answered, unresolved, or still on its way when the cell ends.
+#[must_use]
+pub fn transient_grants_on_orchestrator(topo: &mut Topology) -> (u64, u64) {
+    with_orchestrator(topo, |orch| {
+        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
+        (
+            rt.transient_crossings_granted(),
+            rt.transient_dest_unresolved(),
+        )
     })
 }
 
@@ -2507,6 +2533,127 @@ pub fn run_orch_kill_transient(seed: u64, durable: bool) -> OrchKillOutcome {
         dead,
         recovered_states,
     }
+}
+
+/// ★ G-END-KILL (D-PHYS-1 (jjj)'s end, rules E-1 and E-3; ruling PH46; the step 1 plan's §3.58, written before
+/// the code): a hand-over that moves no thing ends after the orchestrator's kill and rebuild.
+///
+/// 1. The source's saga for a loose thing waits in `BatchHandoff`, persisted in the orchestrator's store.
+/// 2. The orchestrator is KILLED: the fabric drops each message toward it (`kill`, not `crash`).
+/// 3. Only then the source holds the thing in `Crossing`, at a point inside its own realm (System 7's shell),
+///    so the emit refuses the thing as a stale exit: the batch ships with no item (E-1), and the destination's
+///    one acknowledgement of it is dropped.
+/// 4. The orchestrator is rebuilt from its retained store, and the re-drive runs for at most 200 ticks, with
+///    the conservation check at each tick.
+///
+/// Returns the outcome, the count of live sagas at the end, and the source's count of stale exits (the
+/// anti-vacuity reading: the emit refused the thing). PREDICTED on the tree before E-1 and E-3: the saga waits for
+/// the 200 ticks (no batch ships); with E-1 alone it waits too (the one acknowledgement is lost).
+#[must_use]
+pub fn run_orch_kill_empty_batch(seed: u64) -> (OrchKillOutcome, usize, u64) {
+    let fabric = FaultFabric::new(seed, 2);
+    let (mut topo, store) = p2_cluster_durable_orch(&fabric, 8);
+    fault_step_until(&mut topo, 80, |t| {
+        let r = t.inspect_all();
+        fault_report(&r, SHARD)
+            .held_realms
+            .iter()
+            .any(|(realm, _)| *realm == RealmId::System(7))
+            && fault_report(&r, DEST)
+                .held_realms
+                .iter()
+                .any(|(realm, _)| *realm == RealmId::System(8))
+    });
+    let src_fence = realm_fence(&mut topo, RealmId::System(7));
+    let dst_fence = realm_fence(&mut topo, RealmId::System(8));
+    // The source's own realm, so the emit can find that the thing never left it (System 8 is not in the roster).
+    plant_crossing_boundaries(
+        &mut topo,
+        vec![
+            crossing_region(CROSSING_ROOT_REALM, None, 1.0e9),
+            crossing_region(stub_config().realm, Some(CROSSING_ROOT_REALM), 100_000.0),
+        ],
+    );
+    let debris = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 1, 0);
+    let batch = TransferId(1);
+    trigger_transfer(
+        &mut topo,
+        SagaCtx {
+            exterior: false,
+            transfer: batch,
+            session: SessionId(0),
+            subject: DirectoryKey::Realm(RealmId::System(8)),
+            expected_fence: dst_fence,
+            source: SHARD,
+            dest: DEST,
+            class: DurabilityClass::Transient,
+            needs_provision: false,
+            from_realm: RealmId::System(7),
+            to_realm: RealmId::System(8),
+            to_parent: None,
+        },
+    );
+    fault_step_until(&mut topo, 60, |t| {
+        saga_states(t).iter().any(|s| s.starts_with("BatchHandoff"))
+    });
+    assert!(
+        saga_states(&mut topo)
+            .iter()
+            .any(|s| s.starts_with("BatchHandoff")),
+        "anti-vacuity: the saga is in BatchHandoff when the orchestrator is killed"
+    );
+    assert!(
+        !store.is_empty(),
+        "the orchestrator committed the saga before the kill"
+    );
+    fabric.kill(ORCH);
+    seed_transient_crossing_in_frame(
+        &mut topo,
+        debris,
+        batch,
+        src_fence,
+        dst_fence,
+        vd_core::glam::DVec3::ZERO,
+        stub_config().frame,
+    );
+    for _ in 0..4 {
+        topo.step();
+        let tick = topo.tick();
+        let dead = topo.dead_nodes();
+        let reports = topo.inspect_all();
+        verify_transient_conservation_tick_excluding(&reports, &dead, tick)
+            .expect("no transient COUNTED-held by two LIVE shards while the orchestrator is dead");
+    }
+    rebuild_orchestrator(&mut topo, &fabric, store.clone());
+    let recovered_states = saga_states(&mut topo);
+    for _ in 0..200 {
+        topo.step();
+        let tick = topo.tick();
+        let dead = topo.dead_nodes();
+        let reports = topo.inspect_all();
+        verify_transient_conservation_tick_excluding(&reports, &dead, tick)
+            .expect("no transient COUNTED-held by two LIVE shards at any tick of the re-drive");
+        if live_sagas(&mut topo) == 0 {
+            break;
+        }
+    }
+    let live = live_sagas(&mut topo);
+    let stale_exits = with_node(&mut topo, SHARD, |s| {
+        s.world_mut()
+            .resource::<vd_sim::stub::StubStats>()
+            .flush_stale_exit
+    });
+    let dead = topo.dead_nodes();
+    (
+        OrchKillOutcome {
+            topo,
+            subject: debris,
+            dead,
+            recovered_states,
+        },
+        live,
+        stale_exits,
+    )
 }
 
 /// D-6 e2e: kill-9 the orchestrator mid-saga of a live DURABLE player transfer, then rebuild it — the

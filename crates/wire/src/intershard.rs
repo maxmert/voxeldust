@@ -23,7 +23,8 @@
 //! - CA-1 S3: `ReSolicitBatch` (orch→source AwaitAdopt liveness probe; reuses `TransientHandoff`).
 //! - Slice 3c (spatial transfer-trigger, INERT — planted here, consumer routes land later): `CrossingRequest`
 //!   / `TransientCrossingRequest` (shard→orch: a durable/transient entity crossed a realm boundary — key
-//!   idempotency on the subject/src-realm `Fence`, NO `TransferId` at emit), `TransientCrossingGrant`
+//!   idempotency on the subject/src-realm `Fence`, NO batch id at emit; ★ minor 51, PH46: the transient request
+//!   carries its `stay`, the id the orchestrator mints the batch's id from), `TransientCrossingGrant`
 //!   (orch→source: the resolved dest, its four fields mirror `TransientStatus::Crossing`), `CrossingAborted`
 //!   (orch→source: the resolve saga aborted pre-CAS — clear the source's `RequestInFlight` latch).
 //!
@@ -237,9 +238,10 @@ pub enum InterShardFlow {
     /// SHARD → orchestrator (Slice 3c, spatial transfer-trigger): a TRANSIENT crossed a realm boundary; the
     /// orchestrator resolves the dest for `to_realm` and GRANTS it back (`TransientCrossingGrant` below), which
     /// the source flips its pending `Crossing` item to. INERT this slice (planted; the explicit orch route
-    /// lands later — the demux wildcards catch it). Carries NO `TransferId` at emit (the orchestrator mints the
-    /// batch id), so `effect_class` keys idempotency on `src_realm_fence` (`FencedKey`), not `(transfer, step)`.
-    /// Side-effecting. APPENDED (preserves every existing postcard discriminant).
+    /// lands later — the demux wildcards catch it). Carries NO batch id at emit (the orchestrator mints it, ★ since
+    /// minor 51 from the request's `stay` by [`transient_batch_id`]), so `effect_class` keys idempotency on
+    /// `src_realm_fence` (`FencedKey`), not `(transfer, step)`. Side-effecting. APPENDED (preserves every existing
+    /// postcard discriminant).
     TransientCrossingRequest(TransientCrossingRequest),
     /// ORCHESTRATOR → SOURCE shard (Slice 3c): the GRANT carrying the resolved dest for a
     /// `TransientCrossingRequest`. Its four fields EXACTLY match `TransientStatus::Crossing`
@@ -1872,8 +1874,8 @@ pub struct CrossingRequest {
 
 /// SHARD → ORCHESTRATOR (Slice 3c spatial transfer-trigger): a TRANSIENT crossed a realm boundary; the
 /// orchestrator resolves the dest for `to_realm` and grants it back ([`TransientCrossingGrant`]). Carries
-/// NO `TransferId` (the orchestrator mints the batch id), so `effect_class` keys idempotency on
-/// `src_realm_fence` ([`IdempotencyKey::FencedKey`]).
+/// NO batch id (the orchestrator mints it from `stay`, [`transient_batch_id`]), so `effect_class` keys
+/// idempotency on `src_realm_fence` ([`IdempotencyKey::FencedKey`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransientCrossingRequest {
     pub subject: DirectoryKey,
@@ -1885,6 +1887,16 @@ pub struct TransientCrossingRequest {
     /// source → orchestrator → [`TransientCrossingGrant`] → `TransientStatus::Crossing` for wire-shape
     /// compatibility only; flag-day removal ledgered D-WIRE-1. APPENDED (postcard field-append).
     pub to_parent: Option<RealmId>,
+    /// ★ THE STAY (wire minor 51; ruling PH46, the SL6 yes; D-PHYS-1 (jjj)): the id of the hand-over that began
+    /// the thing's stay at its source — the batch's id at its adopt there, or [`GENESIS_STAY`] for a thing that
+    /// never crossed. The orchestrator mints the next batch's id from it ([`transient_batch_id`]), so each
+    /// hand-over of one thing has its own id: a request sent again in one stay keeps its id, and a grant of an
+    /// earlier stay never moves the thing of a later one. APPENDED (postcard field-append, as `to_parent`).
+    ///
+    /// ★ ADDED (the step 1 plan's §3.58): a hand-over that moved no thing also ends a stay. Its batch ships with no
+    /// item, and the source's copy takes its id. Example: a crate refused at its emit stays in System 7 under the
+    /// id of that empty hand-over, and its next request names a new one.
+    pub stay: TransferId,
 }
 
 /// ORCHESTRATOR → SOURCE shard (Slice 3c): the GRANT carrying the resolved dest for a
@@ -1954,6 +1966,32 @@ pub fn crossing_transfer_id(
 ) -> TransferId {
     let seed =
         postcard::to_allocvec(&(subject, subject_fence, attempt)).expect("encode crossing id seed");
+    namespaced_transfer_id(0x39, &seed)
+}
+
+/// ★ THE GENESIS STAY (wire minor 51; ruling PH46): the stay of a loose thing that never crossed — the one
+/// input of [`transient_batch_id`] that no hand-over minted. A thing is made once, so its first stay is the
+/// genesis one; a maker must never give a new thing an earlier thing's id (D-PHYS-1 (nnn)). It is only ever an
+/// input to the id's hash, never a batch's id itself.
+pub const GENESIS_STAY: TransferId = TransferId(0);
+
+/// ★ THE BATCH ID OF A LOOSE THING'S HAND-OVER (wire minor 51; ruling PH46; the step 1 plan's §3.56; D-PHYS-1
+/// (jjj)'s cure): the orchestrator mints it, and the source derives the same id to tell its own stay's grant
+/// from another's. It hashes the thing, the source realm, the source realm's lease fence and the STAY (the id of
+/// the hand-over that began the thing's stay there, [`GENESIS_STAY`] for a thing that never crossed), in the
+/// crossing namespace `0x39`. So each id names the one before it: two hand-overs of one thing take one id only if
+/// two hashes collide (120 bits, as every namespaced id), and no clock takes part. Example: a crate drifts out of
+/// System 7 into the galaxy, back into System 7 and out again; its second stay in System 7 began under the id of
+/// its second crossing, so its third crossing has its own id.
+#[must_use]
+pub fn transient_batch_id(
+    subject: DirectoryKey,
+    from_realm: RealmId,
+    src_realm_fence: Fence,
+    stay: TransferId,
+) -> TransferId {
+    let seed = postcard::to_allocvec(&(subject, from_realm, src_realm_fence, stay))
+        .expect("encode a transient batch id seed");
     namespaced_transfer_id(0x39, &seed)
 }
 
@@ -2853,6 +2891,48 @@ mod tests {
         assert_eq!(id.0 >> 120, 0x39);
     }
 
+    /// ★ G-STAY-ID (the step 1 plan's §3.56; ruling PH46; D-PHYS-1 (jjj)'s cure): one stay gives one id (a
+    /// request sent again keeps it), two stays of one thing give two ids, and the id carries the crossing
+    /// namespace `0x39`. The source realm and its fence take part too, as in the request. Example: a crate's
+    /// first crossing out of System 7 (the genesis stay) and its second (the stay that its return began) take
+    /// two ids, though System 7's fence and the crate are the same.
+    #[test]
+    fn g_stay_id_each_stay_of_one_thing_takes_its_own_batch_id() {
+        let crate_key = DirectoryKey::Entity(eid(EntityKind::Debris));
+        let system_7 = RealmId::System(7);
+        let first = transient_batch_id(crate_key, system_7, Fence(1), GENESIS_STAY);
+        // One stay, one id: the dwell's re-request derives the same id.
+        assert_eq!(
+            first,
+            transient_batch_id(crate_key, system_7, Fence(1), GENESIS_STAY)
+        );
+        // The stay that the crate's return began: a second id, at the same realm and fence.
+        let back = TransferId(0x39 << 120 | 0x1234);
+        let second = transient_batch_id(crate_key, system_7, Fence(1), back);
+        assert_ne!(first, second);
+        // The realm and the fence take part, as the thing does.
+        assert_ne!(
+            first,
+            transient_batch_id(crate_key, RealmId::Galaxy(1), Fence(1), GENESIS_STAY)
+        );
+        assert_ne!(
+            first,
+            transient_batch_id(crate_key, system_7, Fence(2), GENESIS_STAY)
+        );
+        assert_ne!(
+            first,
+            transient_batch_id(
+                DirectoryKey::Entity(eid(EntityKind::Player)),
+                system_7,
+                Fence(1),
+                GENESIS_STAY
+            )
+        );
+        // The crossing namespace.
+        assert_eq!(first.0 >> 120, 0x39);
+        assert_eq!(second.0 >> 120, 0x39);
+    }
+
     #[test]
     fn crossing_arms_roundtrip() {
         for flow in [
@@ -2872,6 +2952,8 @@ mod tests {
                 to_realm: RealmId::Planet(2),
                 src_realm_fence: Fence(4),
                 to_parent: Some(RealmId::System(1)),
+                // A minted stay (not the genesis value) roundtrips the appended field's full width.
+                stay: TransferId(0x39 << 120 | 7),
             }),
             InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
                 subject: DirectoryKey::Entity(eid(EntityKind::Player)),

@@ -17,8 +17,8 @@
 //! crash-phase sweep + the cut-warmup cell ride this same machinery and are owed next (DEFERRED.md D-6).
 
 use vd_tests::{
-    DEST, EndState, assert_end_state, assert_transient_end_state, run_orch_kill_durable,
-    run_orch_kill_transient,
+    DEST, EndState, SHARD, assert_end_state, assert_transient_end_state, run_orch_kill_durable,
+    run_orch_kill_empty_batch, run_orch_kill_transient,
 };
 
 // ---- TRANSIENT class -------------------------------------------------------------------------------
@@ -45,6 +45,37 @@ fn p3_orchestrator_kill_9_recovers_an_in_flight_transient_batch() {
         out.subject,
         &out.dead,
         EndState::BatchCommittedAt { node: DEST },
+    );
+}
+
+/// ★ G-END-KILL (D-PHYS-1 (jjj)'s end; ruling PH46; the step 1 plan's §3.58, written before the code): a loose
+/// thing's hand-over that moves no thing (its emit refused it, so its batch shipped with no item) ends after the
+/// orchestrator's kill and rebuild, although the destination's one acknowledgement was dropped with the dead
+/// orchestrator: the destination acknowledges the kept batch at each tick (E-3). The source holds the thing
+/// alone, and no saga is live. PREDICTED on the tree before E-1 and E-3: FAILED (the saga stays live).
+#[test]
+fn g_end_kill_a_hand_over_that_moves_no_thing_ends_after_the_orchestrators_kill() {
+    let (mut out, live, stale_exits) = run_orch_kill_empty_batch(0xD6_5E40);
+    assert!(
+        out.recovered_states
+            .iter()
+            .any(|s| s.starts_with("BatchHandoff")),
+        "anti-vacuity: the rebuilt orchestrator re-hydrated the waiting saga: {:?}",
+        out.recovered_states,
+    );
+    assert_eq!(
+        stale_exits, 1,
+        "anti-vacuity: the source's emit refused the thing once (a stale exit)"
+    );
+    assert_eq!(
+        live, 0,
+        "the hand-over that moved no thing ended after the rebuild"
+    );
+    assert_transient_end_state(
+        &mut out.topo,
+        out.subject,
+        &out.dead,
+        EndState::BatchCommittedAt { node: SHARD },
     );
 }
 

@@ -374,6 +374,9 @@ fn every_arm() -> Vec<InterShardFlow> {
             to_realm: RealmId::Planet(2),
             src_realm_fence: Fence(7),
             to_parent: Some(RealmId::System(1)),
+            // ★ minor 51 (PH46): the stay the batch's id is minted from — a minted value here, so the appended
+            // field roundtrips at its full width (the genesis value is one varint byte).
+            stay: TransferId(0x39 << 120 | 11),
         }),
         // The GRANT + ABORTED carry a real minted TransferId (keyed on `(transfer, TRANSIENT_BATCH_STEP)`).
         InterShardFlow::TransientCrossingGrant(vd_wire::intershard::TransientCrossingGrant {

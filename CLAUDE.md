@@ -372,9 +372,46 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     velocity's top; NOT RUN); owed: HR5's coverage run, the cluster session and its gates; next (the track's): (jjj)'s
     cure, then a turning frame.
     ★ PH45 (2026-12-16, "Commit and proceed"): PH44's BUILD COMMITTED LOCALLY in one commit, with M10 red and (jjj)
-    registered; NOT PUSHED (the word names no push); each "not committed" of PH44's build now reads "committed locally
+    registered; PUSHED BY PH47 (PH45 named no push); each "not committed" of PH44's build now reads "committed locally
     on PH45's word"; PROCEED: (jjj)'s cure starts, its design first (the step 1 plan's §3.56; M10 its red test), then
-    the coast check in a turning frame ((ggg)).
+    the coast check in a turning frame ((ggg)). ★ PH45's WORK (2026-12-16; the step 1 plan's §3.56–§3.57; NOT A RULING;
+    COMMITTED AND PUSHED on PH47's word): THE DEFECT HAS THREE FORMS, ALL RUN — two things (M10), A THING THAT NEVER
+    CROSSES (R1, out, back and out again: System 7 keeps it), A LOST THING (R2, System 7 → galaxy → System 8 → galaxy:
+    no shard holds it); R1 and R2 FAILED at leg 3 as predicted, C-6c's own round trip PASS; THE RECOMMENDED CURE (a) THE
+    STAY'S OWN ID (each copy records the id of the hand-over that began its stay, the request carries it, the
+    orchestrator mints the next id from the thing, the source realm, its fence and the stay, the source refuses another
+    stay's grant; no clock and no cost a tick; ★ CORRECTED before any build from the stay's instant, which can repeat: a
+    shard's universe tick is 0 before its first clock sync and moves only when a sync arrives); (b)–(e) refused;
+    registered (kkk)–(mmm) (the ledgers keep every row: a bound owed before many players); a condition of the cure,
+    (nnn): a new thing never takes an earlier thing's id; ★ THE ONE QUESTION OWED (SL6): the request's new field `stay`
+    (wire minor 51, the floor 49); no build before the owner's word (★ ANSWERED BY PH46).
+    ★ PH46 (2026-12-16, "Will that solution work on scale, on the high load?" → "Build it please"): THE ANSWER (not a
+    ruling; MEASURED outside the repo): the cure's own cost does not grow with the load, but the two ledgers ((mmm))
+    drop no row — about 53 bytes a journal row and 63 a go-token, so 1 000 crossings a second add about 570 MB an hour
+    to the shards' RAM and 230 MB an hour to the orchestrator's; a bound needs the cure (one id for each hand-over);
+    ★ SL6 YES: the request's new field `stay` (wire minor 51, the floor 49); ★ BUILD the cure and the limit on the two
+    records in one step, in two slices (the cure first, green on its gates and red cells; then the limit, its design and
+    gates before its code; (lll)'s end with it); a limit that needs another new message or field is asked first; no
+    commit or push in the word. ★ PH46's BUILD, SLICE 1 (2026-12-16; the step 1 plan's §3.58; NOT A RULING;
+    COMMITTED AND PUSHED on PH47's word): (jjj) CURED (the stay, `transient_batch_id`, minor 51); a red cell of the cure
+    itself RUN (R2 and C-6c at leg 3: a refused emit shipped nothing and its saga waited; leg 4 then LOST the thing) →
+    THE END OF A HAND-OVER THAT MOVES NO THING (no new message, arm or field): E-1 a refused emit ships its batch with
+    no item and the thing takes its id, E-2 a thing at rest takes its own stay's grant (★ NARROWED before any code to
+    that one arm), E-3 the destination acknowledges a kept id at each tick until its promote or discard; the four end
+    gates FAILED before and PASS after, the control FAILED, M10, R1, R2 and C-6c PASS, the older gates as before;
+    registered (ooo), the sagas that wait outside the end, and (ppp), each hand-over step walks the whole moving map
+    (older); ★ THE QUESTION OWED (SL6): the thing's key and the saga's own destination on the re-solicit (a new arm,
+    minor 52), so a live source ends a waiting saga (★ ANSWERED BY PH47); NEXT slice 2 (the limit, (lll)'s end, the
+    re-grant echo).
+    ★ PH47 (2026-12-16, "Please commit and push. I agree with your recommendation while it's robust, scalable and going
+    along with the ground rules and laws. Also it should be generic and support everything that can cross"): PH45's
+    WORK AND PH46's SLICE 1 COMMITTED in one commit and PUSHED with PH44's build (`db8fc1f3`), forward from `4afae407`
+    with no rebase; ★ SL6 YES for the re-solicit's new arm (the thing's key and the hand-over's own destination; wire
+    minor 52, the floor 49) ON FOUR CONDITIONS: robust (no thing lost or doubled), scalable (no walk over things, sagas
+    or children; a bound on each ledger), lawful (the hard rules and the standing laws), generic (everything that can
+    cross; no kind of thing or realm named); the track's reading, NOT RULED: the generic condition binds slice 2 as a
+    whole (the limit and the ends act on every crossing, durable and loose, through the one machinery); NEXT slice 2's
+    design and gates first (the step 1 plan's §3.59).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

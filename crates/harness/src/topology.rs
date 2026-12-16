@@ -1284,6 +1284,7 @@ mod tests {
                     // Slice 3d: the geometric-trigger prev-offset seed (no boundaries planted here, so
                     // it is never read — seed to the pose offset for the degenerate first segment).
                     prev_offset: pose.pos,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
             owned.insert(
@@ -1295,6 +1296,7 @@ mod tests {
                         batch: vd_core::TransferId(1),
                     },
                     prev_offset: pose.pos,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
         }
@@ -1634,6 +1636,7 @@ mod tests {
                     anchor_fence: Fence(1),
                     status: TransientStatus::Held { outbound: None },
                     prev_offset: pose.pos,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
         }

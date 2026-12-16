@@ -343,7 +343,10 @@ pub(crate) fn evaluate_realm_boundaries(
             &pose,
             dot.prev_offset,
             dot.authority.fence(),
-            SubjectLane::ByKind(Some(*session)),
+            SubjectLane::ByKind {
+                session: Some(*session),
+                stay: None,
+            },
             None,
             &mut progress.0,
             &mut membership.0,
@@ -383,8 +386,12 @@ pub(crate) fn evaluate_realm_boundaries(
             t.prev_offset,
             realm_fence,
             // A transient carries no session (its batch handoff emits no session-bearing command); it
-            // dispatches to the Transient arm, which never reads this. Slice 3f.
-            SubjectLane::ByKind(None),
+            // dispatches to the Transient arm, which never reads this. Slice 3f. ★ It carries its STAY, the
+            // id of the hand-over that began its stay here (D-PHYS-1 (jjj)'s cure, PH46): the request takes it.
+            SubjectLane::ByKind {
+                session: None,
+                stay: Some(t.stay),
+            },
             None,
             &mut progress.0,
             &mut membership.0,
@@ -493,7 +500,12 @@ fn led_pose(pose: &StampedPose, lead_s: f64) -> StampedPose {
 /// child's exterior is its own policy (HR2: policy fan-out on one machinery).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubjectLane {
-    ByKind(Option<SessionId>),
+    /// A dot (its session) or a loose thing (★ its stay: the id of the hand-over that began its stay here,
+    /// D-PHYS-1 (jjj)'s cure, ruling PH46), dispatched on its entity's durability class.
+    ByKind {
+        session: Option<SessionId>,
+        stay: Option<TransferId>,
+    },
     Exterior,
 }
 
@@ -705,7 +717,8 @@ fn evaluate_one_subject(
     subject_fence: Fence,
     // The lane that scanned this subject: a dot carries its session (the durable `CrossingRequest`
     // carries it so the orchestrator's saga can `PrepareSubscribe` to the client's gateway), a
-    // transient none, and a driven child's exterior is its own arm. Slice 3f; the ruler switch, slice 1.
+    // transient none but its stay (★ PH46), and a driven child's exterior is its own arm. Slice 3f; the
+    // ruler switch, slice 1.
     lane: SubjectLane,
     // A region the fold must NOT ask about: a driven child's OWN region, which always holds its own
     // centre and would otherwise be its own deepest container. `None` for a dot.
@@ -1040,7 +1053,11 @@ fn fan_out_crossing(
     // that carries it to the orchestrator is the third request arm on the wire (beside the durable
     // and the transient one), which under SL6 waits for the owner's word. The cooldown is armed so
     // a hull dwelling on a shell is decided once per dwell, not once per tick.
-    let SubjectLane::ByKind(subject_session) = lane else {
+    let SubjectLane::ByKind {
+        session: subject_session,
+        stay,
+    } = lane
+    else {
         stats.exterior_crossings_decided += 1;
         tracing::info!(
             entity = entity.0,
@@ -1187,6 +1204,14 @@ fn fan_out_crossing(
             }
         }
         DurabilityClass::Transient => {
+            // ★ THE STAY (D-PHYS-1 (jjj)'s cure, ruling PH46): a loose thing's request carries the id of the
+            // hand-over that began its stay here, and the orchestrator mints the batch's id from it. A
+            // Transient-TAGGED subject from the dot lane carries none (a kind/loop mismatch, the twin of the
+            // durable arm's session-less degrade): DEGRADED — counted, nothing emitted, never a made-up stay.
+            let Some(stay) = stay else {
+                stats.crossing_transient_no_stay += 1;
+                return;
+            };
             // The transient crossing request (the batched-grant path — no per-entity latch; the batch
             // idempotency lives in the grant/adopt journal). `src_realm_fence` is the realm fence.
             outbox.push_flow(
@@ -1198,6 +1223,7 @@ fn fan_out_crossing(
                     to_realm,
                     src_realm_fence: ctx.realm_fence,
                     to_parent,
+                    stay,
                 }),
             );
             state.last_commit_tick = Some(ctx.clock.local_tick);

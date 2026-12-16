@@ -2066,7 +2066,7 @@ under PH30. No wire change, no new data across a realm boundary, no SL6 ask.
   The same check holds the crate's place on the hull's shard, on the star system's shard and on the galaxy's shard, and
   at each crossing between them.
 
-### PH44's build: one check of a coast for every crossing (2026-12-15; NOT A RULING; COMMITTED LOCALLY on PH45's word)
+### PH44's build: one check of a coast for every crossing (2026-12-15; NOT A RULING; COMMITTED LOCALLY on PH45's word, pushed by PH47)
 
 The step 1 plan's §3.54 holds the design and the gates (written before the code and any run), and §3.55 the runs. Each
 item is the track's decision under PH30. No line of the game changed; no new data, no wire arm, no SL6 ask.
@@ -2142,3 +2142,148 @@ item is the track's decision under PH30. No line of the game changed; no new dat
 - Example: a crate drifts into a berthed hull's realm, out again, and then out of System 7 into the galaxy. Today two
   crates exist after that, System 7's and the galaxy's. The cure's design starts now: each hand-over needs its own id,
   so that System 7's second release acts and one crate leaves.
+
+### PH45's work: (jjj)'s cure, the design and the red cells (2026-12-16; NOT A RULING; COMMITTED AND PUSHED on PH47's word)
+
+The step 1 plan's §3.56 holds the design and the gates (written before the code and any run), and §3.57 the red runs
+on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No line of the game changed.
+1. ★ THE DEFECT HAS THREE FORMS (RUN). Every hand-over of one loose thing between realms at one fence takes one batch
+   id (RUN: System 7, the galaxy and System 8 hold their leases at `Fence(1)`). A step that a shard's journal holds
+   does nothing, but its acknowledgement still moves the saga on. The role that each shard had in the earlier
+   hand-over decides the form: TWO THINGS (M10: the source released the id before, and the destination never
+   adopted it); A THING THAT NEVER CROSSES (R1, out, back and out again: the source released the id before, and the
+   destination adopted it before; System 7 keeps the thing, and the galaxy never holds it again); A LOST THING (R2,
+   System 7 → galaxy → System 8 → galaxy: the source never released the id, and the destination adopted it before;
+   no shard holds the thing after System 8 releases it). No form needs a hull, and each breaks HR2's conservation.
+2. ★ THE RED CELLS (`tests/tests/three_shard_round_trip_e2e.rs`; C-6c's rig with ONE thing through every leg; each
+   tick reads every shard's held things): R1 and R2 FAILED at leg 3, as predicted before the first run. C-6c's own
+   round trip PASS. ★ CORRECTED: the test file's module note (C-6c gave each leg a fresh thing on the premise that a
+   fence advances at each re-home; for a loose thing that premise does not hold).
+3. ★ THE RECOMMENDED CURE, (a) THE STAY'S OWN ID. Each shard's copy of a loose thing records the id of the hand-over
+   that began its stay (the batch's id at the adopt; at a seed, the genesis value), and it keeps that id while the thing
+   rests and wakes. The crossing request carries the id. The orchestrator mints the next id from the thing, the source
+   realm, its fence and the stay (in the crossing namespace). The source derives the same id and refuses a grant for
+   another stay (counted). So each id names the one before it: a request sent again keeps its id, a late grant never
+   moves the thing of a later stay, and no order of messages is assumed. No clock takes part. ★ CORRECTED before any
+   build (a review after the red runs; read in the code): the design's first text keyed a stay by its instant (the
+   shard's universe tick). That instant can repeat: a shard's universe tick is 0 before its first clock sync, it changes
+   only when a sync arrives, and a shard adopts a loose thing also before its first sync. REFUSED, each with its reason
+   in §3.56: (b) a count of hand-overs that crosses with the thing (new data across a realm's edge, the same result; (a)
+   adds none there); (c) the orchestrator's live index (a lost or late message breaks it); (d) the destination realm in
+   the id (it cures form 1 only); (e) the thing's state in place of the journal (a batch sent again would land again
+   after the promote).
+4. ★ ITS COSTS (PH35; read in the code and the encoding, NOT MEASURED): no cost a tick; the request grows by one id (a
+   postcard varint: 18 bytes, or 1 byte for the genesis value); each held record grows by 16 bytes; each hand-over adds
+   about three journal rows and one go-token; a crash loses what it loses today (a loose thing lives in its shard's RAM;
+   the orchestrator keeps its sagas and go-tokens in its store).
+5. ★ THE ONE QUESTION OWED (SL6, a wire change): the request's new field `stay`, the id of the hand-over that began the
+   thing's stay, appended to the loose thing's crossing request (wire minor 51; the floor stays 49, as at minor 3, which
+   appended `to_parent` to this same request). The orchestrator cannot compute it: it holds no copy of the thing, and
+   only the source knows which hand-over began its copy's stay. Without it, the id needs an index that a lost or late
+   message breaks ((c)), or new data that crosses a realm's edge with the thing ((b)).
+6. Registered by the design (D-PHYS-1; read in the code, NOT RUN; older than PH45; not in the cure): (kkk) a request
+   sent again toward another realm in one hand-over loses the thing; (lll) a request that arrives after its hand-over
+   ended starts its saga again, and that saga waits without end while its source lives; (mmm) the ledgers' retention:
+   the shards' step journal and the orchestrator's go-tokens drop no row, and a bound is owed before many players.
+7. ★ A CONDITION OF THE CURE (ADDED with item 3's correction; read in the code): (nnn) the game's maker of a loose thing
+   must never give a new thing the id of an earlier one, because each thing's first stay takes the genesis value (today
+   the game makes a loose thing's record only at the adopt; the harness and the tests' helpers make one at a seed).
+- Not run: HR5's coverage run, the cluster gates (B74).
+- Next: the owner's SL6 word on item 5; then the build by §3.56's items 1–5; after it R1, R2 and M10 must PASS, and the
+  older gates run again; then the coast check in a turning frame ((ggg)).
+- Example: a crate drifts out of System 7 into the galaxy, on into System 8, and out of System 8 into the galaxy again.
+  Today it vanishes at that last crossing: the galaxy finds the crate's first crossing under the same id in its journal,
+  so it takes nothing up. With the cure, the crate's stay in System 8 began under the id of its crossing into System 8,
+  so the next crossing has its own id, and the galaxy holds the crate.
+
+## PH46. WILL THE CURE WORK AT SCALE; BUILD IT (2026-12-16)
+
+- The owner, after the report on PH45's work: *"Will that solution work on scale, on the high load?"* The track's
+  answer (not a ruling; MEASURED in a scratch program outside the repo, with the same element types, for a million
+  hand-overs; the rest read in the code):
+  1. The cure's own cost does not grow with the load: one id more in each request (a varint of 18 bytes, 1 byte for
+     the genesis value), 16 bytes more in each held record, one hash at each hand-over, nothing a tick; a crash loses
+     nothing more.
+  2. The crossing path is not ready for a high load: the shards' step journal and the orchestrator's go-tokens drop no
+     row ((mmm)). A journal row takes about 53 bytes of RAM and a go-token about 63 bytes. Example: 1 000 loose things
+     that cross a realm's edge each second add about 570 MB an hour to the shards' RAM and about 230 MB an hour to the
+     orchestrator's (about 14 GB and 5.5 GB a day). Today the rate is the same when each thing crosses once; the cure
+     adds rows only for a thing that crosses again.
+  3. A bound needs the cure: with one id for each hand-over, each row belongs to one finished hand-over; with today's
+     shared id no row can go safely, because a late message of an old hand-over would act on the next one.
+  4. Costs that the cure does not change: one saga of about 10 messages a hand-over, 9 of them through the
+     orchestrator, with one store commit a tick; a saga that never ends ((lll)); each tick a shard walks its moving
+     loose things.
+  5. The recommendation: build the cure; in the same step a limit on the two records ((mmm)) and an end for a saga
+     that never ends ((lll)), a design first; a load test before many players (1 000 and 10 000 loose things that
+     cross in one second: the orchestrator's time a tick, the messages, the memory after one game hour).
+- The question: "May I add the one field to the crossing request (the id of the crossing that began the thing's
+  current stay, about 18 bytes, wire version 51), and build the cure together with the limit on the two records as
+  one step?" The owner: *"Build it please"*
+  1. ★ SL6 YES: the loose thing's crossing request carries the new field `stay`, the id of the hand-over that began
+     the thing's stay at its source (wire minor 51; the floor stays 49, as at minor 3).
+  2. ★ BUILD: the cure (the step 1 plan's §3.56 items 1–5) and the limit on the two records, in one step. The track
+     builds them in two slices, so that a red test has one cause: first the cure, green on its gates and its red
+     cells; then the limit, its design and gates written before its code; (lll)'s end in the same step.
+  3. The word covers the one field. A limit or an end that needs another new message or field is asked first (SL6).
+- What stands: PH30, PH23's and PH35's conditions, SL6, no commit or push without the owner's word (the word names
+  neither), B74 (targeted tests only), PH-Q14.
+- Example: a battle at a station sends 1 000 pieces of debris across the station's edge each second. With the cure,
+  each crossing of a piece has its own id, so no piece is doubled or lost. The limit's aim: the records of finished
+  crossings go, so the servers' memory does not grow for as long as the battle lasts.
+- ★ PH46's BUILD, SLICE 1 (2026-12-16; the step 1 plan's §3.58; each choice the track's decision under PH30; NOT A
+  RULING; COMMITTED AND PUSHED on PH47's word):
+  1. THE CURE AS DESIGNED (§3.56 items 1–5): the request's `stay`, `GENESIS_STAY` and `transient_batch_id`, wire minor
+     51 (the floor 49); the source refuses another stay's grant. With the cure alone M10 and R1 PASS.
+  2. A RED CELL OF THE CURE ITSELF (RUN): R2 and C-6c FAILED at leg 3. An emit refused its thing (the destination did
+     not hold the thing's point), shipped nothing, and its saga waited without end. A later request of the same stay
+     joined that saga, and leg 4 LOST the thing. The wait is older than the cure ((lll)'s family); the cure shows it.
+  3. THE END OF A HAND-OVER THAT MOVES NO THING (no new message, arm or field: a batch with no item is the existing
+     `TransientBatch` with `items: []`): E-1, a refused emit still ships its batch, with no item, and the thing takes
+     its id; E-2, a thing at rest takes its own stay's grant, and its batch ships with no item (★ NARROWED before any
+     code to this one arm; the other arms keep today's no-op, and their end is slice 2's); E-3, the destination keeps
+     an id that it applied with no adopted item and acknowledges it at each tick until its promote, its discard or the
+     self-fence.
+  4. RUN: the four end gates FAILED on the tree before the end as predicted and PASS after it (each unit gate on both
+     shard kinds, equal readings); the control (E-3 cut) FAILED; M10, R1, R2 and C-6c PASS; the older gates read as
+     before; one older test CORRECTED (a refused crate's batch now ships with no item).
+  5. Registered: (ooo), the sagas that wait while their source lives outside the end; (kkk)'s risk with E-3 (a batch
+     with no item that reaches another node is kept there for ever; its cure, the re-grant echo, is slice 2's and
+     needs no new field); (ppp), older than PH46, each step of a hand-over walks the shard's whole moving map (about
+     three walks a hand-over; its cure, an index from a batch's id to its things, with slice 2's load design).
+  6. THE QUESTION OWED (SL6): (ooo)'s end needs a live source to answer the orchestrator's re-solicit of a waiting
+     saga. Today the re-solicit names only the saga's id, a step and its fence, so the source cannot find the thing
+     without a walk over its things (SL9). The track asks for the thing's key and the saga's own destination on the
+     re-solicit (a new arm, so the other three steps keep their bytes; wire minor 52; at most about 40 bytes; sent once
+     each 8 ticks and only for a saga that waits). ★ ANSWERED BY PH47 (SL6 YES, on four conditions).
+  7. NEXT: slice 2, the limit on the two ledgers, (lll)'s end and the re-grant echo, their design and gates first.
+
+## PH47. COMMIT AND PUSH; THE RE-SOLICIT'S NEW ARM, ON FOUR CONDITIONS (2026-12-16)
+
+- The owner, after the report on PH46's slice 1 and its two questions (the SL6 question of the build's item 6, then a
+  local commit): *"Please commit and push. I agree with your recommendation while it's robust, scalable and going
+  along with the ground rules and laws. Also it should be generic and support everything that can cross."*
+  1. ★ COMMIT AND PUSH: PH45's work (the step 1 plan's §3.56–§3.57) and PH46's slice 1 (§3.58), with this record, are
+     COMMITTED in one commit. The commit and PH44's build before it (`db8fc1f3`) are PUSHED to the track's own
+     branch, forward from `4afae407` with no rebase. Nothing merges into `perf` (PH7). The commit's hash goes into the
+     records of the next build.
+  2. ★ SL6 YES, ON FOUR CONDITIONS: the orchestrator's re-solicit of a hand-over that waits gets a new arm. The arm
+     carries the thing's key and the hand-over's own destination (wire minor 52; the floor stays 49; the three steps
+     that share today's arm keep their bytes). The four conditions:
+     - ROBUST: no thing is lost or doubled when a message is lost, late or sent again, or when a machine crashes;
+     - SCALABLE: no cost grows with the count of things, sagas or children (no walk over them, SL9), and each ledger
+       has a bound;
+     - LAWFUL: the hard rules and the standing laws hold (HR1–HR6, SL1–SL10);
+     - GENERIC: the end supports everything that can cross (a player, a hull, a loose thing and every kind in the
+       table of kinds), and it names no kind of thing or realm (PH1, HR2, HR3).
+  3. The track's reading (NOT RULED): the generic condition binds slice 2 as a whole. The limit on the ledgers and the
+     end of a hand-over that waits must act on every crossing's rows and sagas, durable and loose, through the one
+     machinery. An end that only a loose thing gets does not meet the word.
+  4. NEXT: slice 2's design and gates (the step 1 plan's §3.59), written before its code. The durable crossing path is
+     read first, so that the design covers everything that can cross.
+- What stands: PH30, PH23's and PH35's conditions, SL6 for each other new message or field (the bound on the
+  destination's batch row among them), no commit or push without the owner's word, B74 (targeted tests only), PH-Q14.
+- Example: a crate drifts out of System 7 toward the galaxy. The galaxy's grant is lost, and the crate comes to rest
+  before it asks again. Today that hand-over waits without end. With the new arm, the orchestrator asks System 7
+  again and names the crate and the galaxy. System 7 finds the crate by its key, with no walk over its other things,
+  and the hand-over ends. A hand-over of a hull or of a player that waits must end by the same rules.

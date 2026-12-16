@@ -748,6 +748,7 @@ fn a_held_transient_re_homing_into_a_cohosted_child_emits_a_transient_request_wi
                 DVec3::new(20.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
             ),
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let mut all: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();
@@ -1284,6 +1285,10 @@ fn slice4a_nonzero_cell_is_carried_unchanged_and_the_offset_crossing_still_fires
     );
 }
 
+/// ★ CORRECTED for D-PHYS-1 (jjj)'s cure (ruling PH46; the step 1 plan's §3.58): the grant carried the made-up batch
+/// `TransferId(77)`. The source now flips a thing only on the grant of its own stay's id, so a made-up id is refused
+/// as another stay's grant. The grant carries the id the orchestrator mints for this thing's stay: `transient_batch_id`
+/// of the thing, the rig's realm, the lease's fence (1) and the genesis stay of a thing seeded here.
 #[test]
 fn the_grant_demux_flips_a_source_transient_to_crossing() {
     let mut rig = Rig::new();
@@ -1296,14 +1301,21 @@ fn the_grant_demux_flips_a_source_transient_to_crossing() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: transient_pose().pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
+    );
+    let batch = vd_wire::intershard::transient_batch_id(
+        DirectoryKey::Entity(entity),
+        config().realm,
+        Fence(1),
+        vd_wire::intershard::GENESIS_STAY,
     );
     let grant = TransientCrossingGrant {
         subject: DirectoryKey::Entity(entity),
         dest: DEST_NODE,
         to_realm: OTHER_REALM,
         dst_realm_fence: Fence(3),
-        batch: TransferId(77),
+        batch,
         to_parent: None,
     };
     let _ = rig.tick(vec![wire_msg(
@@ -1322,7 +1334,7 @@ fn the_grant_demux_flips_a_source_transient_to_crossing() {
     assert_eq!(
         rig.world.resource::<OwnedTransients>().0[&entity].status,
         TransientStatus::Held {
-            outbound: Some(TransferId(77)),
+            outbound: Some(batch),
         },
         "the flipped Crossing was emitted, leaving Held{{outbound: Some(batch)}}",
     );
@@ -1339,6 +1351,112 @@ fn the_grant_demux_flips_a_source_transient_to_crossing() {
         1,
         "the redelivered grant did NOT re-emit",
     );
+}
+
+/// One reading of G-STAY-GRANT after a step: the grant counters, the emits and the crate's status.
+type StayGrantSeen = (u64, u64, u64, u64, u64, Option<TransientStatus>);
+
+/// ★ ONE RUN OF G-STAY-GRANT on one shard kind (`lease`: whether the rig holds its realm's lease); a reading after each
+/// grant, for G-IDENTICAL.
+fn stay_grant_run(kind: NodeKind, lease: bool) -> Vec<StayGrantSeen> {
+    use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    if lease {
+        rig.grant_realm();
+    }
+    let entity = EntityId::pack(EntityKind::Debris, 10, 1, 17);
+    let subject = DirectoryKey::Entity(entity);
+    // Its first stay here ended when it left in the batch `first`; the batch `back` brought it back and began its
+    // second stay (the id a source mints from the galaxy, its fence and the first stay).
+    let first = transient_batch_id(subject, config().realm, Fence(1), GENESIS_STAY);
+    let back = transient_batch_id(subject, RealmId::Galaxy(0), Fence(1), first);
+    let own = transient_batch_id(subject, config().realm, Fence(1), back);
+    rig.world.resource_mut::<OwnedTransients>().0.insert(
+        entity,
+        Transient {
+            pose: transient_pose(),
+            anchor_fence: Fence(1),
+            status: TransientStatus::Held { outbound: None },
+            prev_offset: transient_pose().pos,
+            stay: back,
+        },
+    );
+    let grant = |batch| {
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
+                subject,
+                dest: DEST_NODE,
+                to_realm: OTHER_REALM,
+                dst_realm_fence: Fence(3),
+                batch,
+                to_parent: None,
+            }),
+        )
+    };
+    let mut seen = Vec::new();
+    for batch in [first, own, own] {
+        let _ = rig.tick(vec![grant(batch)]);
+        let stats = rig.world.resource::<StubStats>();
+        seen.push((
+            stats.transient_grant_other_stay,
+            stats.transient_grants_applied,
+            stats.transients_emitted,
+            stats.transient_grant_noop,
+            stats.transient_grant_no_lease,
+            rig.world
+                .resource::<OwnedTransients>()
+                .0
+                .get(&entity)
+                .map(|t| t.status),
+        ));
+    }
+    seen
+}
+
+/// ★ G-STAY-GRANT (D-PHYS-1 (jjj)'s cure; ruling PH46; the step 1 plan's §3.56, written before the run) and its
+/// G-IDENTICAL. A crate in its second stay in the rig's realm (its stay `back`, the id of the batch that brought it
+/// back), held and settled:
+/// 1. The grant of its first stay's id (a late grant of the earlier hand-over) never moves it: `other_stay` 1, nothing
+///    emitted, it stays `Held{None}`.
+/// 2. The grant of its own stay's id (`transient_batch_id` of the crate, the realm, the lease's fence and `back`) flips
+///    it: applied 1, emitted 1, `Held{Some(own)}`.
+/// 3. The same grant again is a counted no-op: noop 1, nothing more emitted.
+/// 4. A shard with no realm lease derives no id: `no_lease` 1 at each grant, the crate unmoved and nothing emitted.
+///
+/// A star system's shard and a planet's shard give the same readings, bit for bit (HR4). All exact.
+#[test]
+fn g_stay_grant_a_thing_moves_only_on_its_own_stays_grant_on_both_shard_kinds() {
+    use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
+    let subject = DirectoryKey::Entity(EntityId::pack(EntityKind::Debris, 10, 1, 17));
+    let first = transient_batch_id(subject, config().realm, Fence(1), GENESIS_STAY);
+    let back = transient_batch_id(subject, RealmId::Galaxy(0), Fence(1), first);
+    let own = transient_batch_id(subject, config().realm, Fence(1), back);
+    let settled = Some(TransientStatus::Held { outbound: None });
+    let emitted = Some(TransientStatus::Held {
+        outbound: Some(own),
+    });
+    let leased = vec![
+        (1, 0, 0, 0, 0, settled),
+        (1, 1, 1, 0, 0, emitted),
+        (1, 1, 1, 1, 0, emitted),
+    ];
+    let unleased = vec![
+        (0, 0, 0, 0, 1, settled),
+        (0, 0, 0, 0, 2, settled),
+        (0, 0, 0, 0, 3, settled),
+    ];
+    let mut runs = Vec::new();
+    for kind in [system_kind(), planet_kind()] {
+        let with = stay_grant_run(kind, true);
+        let without = stay_grant_run(kind, false);
+        println!("G-STAY-GRANT: leased {with:?}, unleased {without:?}");
+        assert_eq!(with, leased, "items 1-3");
+        assert_eq!(without, unleased, "item 4");
+        runs.push((with, without));
+    }
+    assert_eq!(runs[0], runs[1], "the same readings on both shard kinds");
 }
 
 #[test]

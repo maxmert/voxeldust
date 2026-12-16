@@ -280,6 +280,7 @@ fn a_transient_keeps_the_speed_it_arrived_with_and_is_never_re_clamped() {
                     anchor_fence: Fence(1),
                     status: TransientStatus::Held { outbound: None },
                     prev_offset: LatticePos::ORIGIN,
+                    stay: vd_wire::intershard::GENESIS_STAY,
                 },
             );
         }

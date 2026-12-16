@@ -1048,6 +1048,7 @@ fn the_detector_counts_a_missing_book_and_skips_the_subject() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: stale.pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     rig.tick(vec![]);

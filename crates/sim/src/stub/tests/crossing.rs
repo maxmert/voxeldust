@@ -980,6 +980,7 @@ fn producer_less_reliable_flows_push_with_the_retained_marker() {
                 to_parent: None,
             },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     assert_eq!(
@@ -1487,6 +1488,7 @@ fn a_transient_crossing_emits_a_transient_crossing_request() {
                 DVec3::new(100.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
             ),
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     // A transient carries NO per-entity latch (its batch journal dedups instead), so the ONLY
@@ -1502,6 +1504,8 @@ fn a_transient_crossing_emits_a_transient_crossing_request() {
     assert_eq!(reqs[0].subject, DirectoryKey::Entity(entity));
     assert_eq!(reqs[0].to_realm, OTHER_REALM);
     assert_eq!(reqs[0].src_realm_fence, Fence(1));
+    // ★ (jjj)'s cure (PH46): the request carries the thing's stay — the genesis stay of a thing seeded here.
+    assert_eq!(reqs[0].stay, vd_wire::intershard::GENESIS_STAY);
     assert_eq!(
         rig.world
             .resource::<StubStats>()
@@ -1537,6 +1541,7 @@ fn a_durable_tagged_transient_degrades_instead_of_panicking() {
                 DVec3::new(100.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
             ),
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let mut all: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();
@@ -1558,6 +1563,40 @@ fn a_durable_tagged_transient_degrades_instead_of_panicking() {
             .crossing_durable_no_session
             > 0,
         "the kind/loop mismatch is counted, not panicked",
+    );
+}
+
+#[test]
+fn a_transient_tagged_dot_degrades_instead_of_making_up_a_stay() {
+    // ★ D-PHYS-1 (jjj)'s cure (ruling PH46; the step 1 plan's §3.58): the twin of the durable arm's session-less
+    // degrade above. A Transient-TAGGED entity in the dot set (a kind/loop mismatch) reaches the transient crossing
+    // arm from the dot lane, which carries no stay. The arm must DEGRADE (count, emit nothing), never send a request
+    // with a made-up stay: the orchestrator would mint a batch id that no copy of the thing can match.
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    plant_dock_regions(&mut rig);
+    // A Debris entity is TRANSIENT, but we place it (wrongly) in the dot set, inside the child region.
+    let entity = EntityId::pack(EntityKind::Debris, 10, 1, 10);
+    insert_owned_dot(&mut rig, TRIG_SESSION, entity, DVec3::new(100.0, 0.0, 0.0));
+    let mut all: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();
+    for t in 2..8 {
+        rig.set_local_tick(t);
+        all.extend(rig.tick(vec![])); // must not panic
+    }
+    assert_eq!(
+        transient_crossing_requests(&all).len(),
+        0,
+        "a stay-less transient subject emits NO TransientCrossingRequest",
+    );
+    assert_eq!(
+        rig.world
+            .resource::<StubStats>()
+            .transient_crossings_requested,
+        0
+    );
+    assert!(
+        rig.world.resource::<StubStats>().crossing_transient_no_stay > 0,
+        "the kind/loop mismatch is counted",
     );
 }
 

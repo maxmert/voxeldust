@@ -26,7 +26,7 @@ The binding texts stay as they are:
 | 5. Air forces by attitude, and entry heat | Not started. |
 | 6. The inside of a hull | Not started. |
 
-The commits (★ UPDATED by PH41 and PH43: all of them are on the remote branch, based on the remote `perf`):
+The commits (★ UPDATED by PH41, PH43 and PH47: all of them are on the remote branch, based on the remote `perf`):
 - up to `ae1cb2d8` (PH25–PH30), pushed on 2026-12-13;
 - `70d877c3` (S1.9 part 1) and `20667c02` (S1.9 part 2 and PH33), pushed by PH41;
 - `75e3368f`, committed on PH36's word: step 1's plan §3.35–§3.36 (the source keeps a thing whose kind has no row)
@@ -36,7 +36,9 @@ The commits (★ UPDATED by PH41 and PH43: all of them are on the remote branch,
   PH41's word;
 - `4afae407`, the commit of PH43: S1.9 part 3 (§3.48–§3.53), with the review's corrections, committed and pushed on
   PH43's word;
-- PH44's build (§3.54–§3.55, one check of a coast for every crossing): committed locally on PH45's word, not pushed.
+- PH44's build (§3.54–§3.55, one check of a coast for every crossing): committed on PH45's word, pushed by PH47.
+- the commit of PH47: (jjj)'s design and red runs (§3.56–§3.57) and slice 1 of its cure (§3.58), committed and
+  pushed on PH47's word, with `db8fc1f3` (PH44's build) before it.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -415,14 +417,24 @@ These are not the physics track's code. They are listed so that nothing is lost:
    plan's §3.48–§3.53; COMMITTED AND PUSHED on PH43's word): every gate passes; the matrix of real crossings 9 PASS and
    1 FAILED as predicted (M4 (f), D-PHYS-1 (aaa)).
    ★ ADDED by PH44: M5's correction as ONE CHECK OF A COAST FOR EVERY CROSSING (PH40's grid bound in its general form).
-   BUILT AND RUN (the step 1 plan's §3.54–§3.55; COMMITTED LOCALLY on PH45's word): M3a (e), M5 (e) and M10–M14:
+   BUILT AND RUN (the step 1 plan's §3.54–§3.55; COMMITTED on PH45's word, pushed by PH47): M3a (e), M5 (e) and M10–M14:
    6 of 7 PASS, and M10 FAILED at T6 (one holder at each tick, ADDED after the third run): an older defect,
    D-PHYS-1 (jjj), a loose thing that leaves one realm a second time exists twice. The whole matrix 13 PASS, M10 at T6,
    and M4 (f) as registered.
    ★ NEXT, the track's recommendation (NOT A RULING): (jjj)'s cure, because it breaks HR2 in the game today (a short
    design first: each hand-over needs its own id; the options and their prices, an SL6 ask where one needs new data;
    M10 its red test); then the coast check in a turning frame ((ggg)). ★ STARTED BY PH45 ("Commit and proceed"): the
-   design first, the step 1 plan's §3.56.
+   design first, the step 1 plan's §3.56. ★ THE DESIGN WRITTEN AND THE RED CELLS RUN (§3.56–§3.57; NOT A RULING;
+   COMMITTED AND PUSHED on PH47's word): the defect has three forms, all RUN (two things, M10; a thing that never
+   crosses, R1; a lost thing, R2); R1 and R2 FAILED at leg 3 as predicted; the recommended cure (a), the stay's own id;
+   THE OWNER'S SL6 WORD OWED on its one new field (the request's `stay`, wire minor 51) before the build. ★ PH46 ("Build
+   it please"): the SL6 yes; the cure and the limit on the two ledgers in two slices. ★ SLICE 1 BUILT AND RUN (§3.58;
+   NOT A RULING; COMMITTED AND PUSHED on PH47's word): the cure, and the end of a hand-over that moves no thing (E-1 to
+   E-3; a red cell of the cure itself); M10, R1, R2 and C-6c PASS. NEXT slice 2: the limit, (lll)'s end and the re-grant
+   echo, their design and gates first; one SL6 question owed for (ooo) (the thing's key and the saga's own destination
+   on the re-solicit). ★ PH47 ("Please commit and push"): committed and pushed; the SL6 YES for (ooo)'s new arm
+   (minor 52) on four conditions (robust, scalable, lawful, generic for everything that can cross); NEXT slice 2's
+   design and gates (§3.59).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -442,12 +454,14 @@ These are not the physics track's code. They are listed so that nothing is lost:
 - **The one question now:** A0's size and minor 50 (section 7) — ★ ANSWERED BY PH35.
 - **Data rows (SL6):** A1 before step 3; A3 with the block system; A6 at step 6; the gateway's band if part 3 needs it
   (★ NOT NEEDED: §3.48, the gateway reads no band at run time); D-31's floor when a cluster runs mixed builds.
+- **Wire (SL6):** ★ ANSWERED: the request's `stay` (minor 51, PH46) and the re-solicit's new arm (minor 52, PH47, on
+  four conditions). Owed with slice 2's design: the bound on the destination's batch row, if it needs new data.
 - **Corrections not yet confirmed:** C1 (no stored row of a body; `WHY_NO_POSITION` stands), C2 (the longer amend
   list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
 - **D-TAXON-1.**
-- **Commits and pushes:** the commit of each build. ★ DONE up to PH43: §3.35's fix and F1 are in `75e3368f`, F1b and
+- **Commits and pushes:** the commit of each build. ★ DONE up to PH47: §3.35's fix and F1 are in `75e3368f`, F1b and
   its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3 is
-  in the commit of PH43 (`4afae407`), and PH43 pushed it. PH44's build is committed locally on PH45's word, not pushed.
+  in the commit of PH43 (`4afae407`), and PH43 pushed it. PH47 pushed `db8fc1f3` (PH44's build) and the commit of PH47.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and

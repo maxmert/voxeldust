@@ -435,7 +435,14 @@ pub const PROTO_MAJOR: u16 = 1;
 /// a player's records, 104 bytes with a suit, 78 without; bounded by the kind's cap; once a re-home); and an occupant's
 /// `SourceFlushed.state` / `StubCrossing.state` now carry its records (the kind's TLV blob; empty before). Mesh-only — no
 /// shard link negotiates a minor (the note at minor 3) and no client sees either — so the floor does not move.
-pub const PROTO_MINOR: u16 = 50;
+/// **51** — EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46: "Build it
+/// please", the word on the question "May I add the one field to the crossing request (the id of the crossing that began
+/// the thing's current stay, about 18 bytes, wire version 51)"): `TransientCrossingRequest` gains `stay`, APPENDED after
+/// `to_parent` — the id of the hand-over that began the thing's stay at its source (`GENESIS_STAY` for a thing that never
+/// crossed). The orchestrator mints the batch's id from it (`transient_batch_id`), so two hand-overs of one thing never
+/// share an id (D-PHYS-1 (jjj)). Mesh-only — no shard link negotiates a minor (the note at minor 3) and no client sees it
+/// — so the floor does not move, as when the `to_parent` field was appended to this same request.
+pub const PROTO_MINOR: u16 = 51;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -712,8 +719,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 50,
-            "minor 50 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
+            PROTO_MINOR, 51,
+            "minor 51 is EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46): TransientCrossingRequest carries stay after to_parent, the batch's id minted from it, mesh-only, the floor unmoved; \
+             minor 50 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
              minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
              minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
              minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
@@ -856,7 +864,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.50");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.51");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

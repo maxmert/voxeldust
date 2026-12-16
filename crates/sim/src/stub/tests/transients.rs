@@ -103,6 +103,7 @@ fn a_partitioned_holder_proactively_self_fences_then_re_arms_on_re_grant() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
 
@@ -182,6 +183,7 @@ fn readvance_advances_held_transients_and_skips_the_uncounted_tiers() {
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
                 prev_offset: LatticePos::ORIGIN,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
         owned.0.insert(
@@ -193,6 +195,7 @@ fn readvance_advances_held_transients_and_skips_the_uncounted_tiers() {
                     batch: TransferId(1),
                 },
                 prev_offset: LatticePos::ORIGIN,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
         owned.0.insert(
@@ -204,6 +207,7 @@ fn readvance_advances_held_transients_and_skips_the_uncounted_tiers() {
                     batch: TransferId(1),
                 },
                 prev_offset: LatticePos::ORIGIN,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
     }
@@ -254,6 +258,7 @@ fn readvance_dilates_a_held_transients_step_by_the_realms_time_factor() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let _ = rig.tick(vec![]);
@@ -283,6 +288,7 @@ fn emit_transient_batch_ships_one_envelope_and_marks_outbound() {
                 to_parent: None,
             },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let sent = rig.tick(vec![]);
@@ -338,11 +344,17 @@ fn emit_transient_batch_ships_one_envelope_and_marks_outbound() {
 }
 
 #[test]
-fn a_transient_whose_flush_refuses_returns_to_held_and_ships_nothing() {
+fn a_transient_whose_flush_refuses_stays_held_and_its_batch_ships_with_no_item() {
     // Stage B1 reaches the TRANSIENT lane too: a crossing item whose re-read pose is still held
     // by this shard's own band (the departure is no longer true) is NOT shipped — it returns to
     // plain `Held`, this shard keeps authority, and the scan re-decides. Shipping anyway would
     // hand a peer a position nobody vouches for; dropping while marked sent would strand it.
+    //
+    // ★ CORRECTED by D-PHYS-1 (jjj)'s end, rule E-1 (ruling PH46; the step 1 plan's §3.58; this test was
+    // `a_transient_whose_flush_refuses_returns_to_held_and_ships_nothing`): the item still stays here, but
+    // its BATCH now ships, with no item, and the item takes the batch's id as its stay. Before E-1 nothing
+    // shipped, so the saga that waited for the batch waited without end, and the item's next request
+    // minted that waiting saga's id again (RUN: the step 1 plan's §3.58, a lost crate at R2's fourth leg).
     let mut rig = Rig::new();
     rig.grant_realm();
     // A roster whose OWN region still HOLDS the transient's pose (5 m inside a 1000 m shell).
@@ -361,19 +373,31 @@ fn a_transient_whose_flush_refuses_returns_to_held_and_ships_nothing() {
                 to_parent: None,
             },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let sent = rig.tick(vec![]);
-    assert!(
-        !sent.iter().any(|(to, _, _)| *to == DEST_NODE),
-        "the refused item ships nothing: {sent:?}"
-    );
     assert_eq!(
-        rig.world.resource::<OwnedTransients>().0[&entity].status,
-        TransientStatus::Held { outbound: None },
-        "the item is back to plain Held — this shard is still its authority"
+        flows_to(&sent, DEST_NODE),
+        vec![empty_batch(TransferId(0xB3), RealmId::System(8), Fence(2))],
+        "the refused item does not ship; its batch ships with no item (E-1)"
     );
-    assert_eq!(rig.world.resource::<StubStats>().transients_emitted, 0);
+    let item = rig.world.resource::<OwnedTransients>().0[&entity];
+    assert_eq!(
+        (item.status, item.stay),
+        (TransientStatus::Held { outbound: None }, TransferId(0xB3)),
+        "the item is back to plain Held — this shard is still its authority — and the batch's id is its stay"
+    );
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (
+            stats.flush_stale_exit,
+            stats.transients_emitted,
+            stats.transient_batches_with_no_thing
+        ),
+        (1, 1, 1),
+        "one stale exit, and one envelope shipped, which carries no item"
+    );
 }
 
 #[test]
@@ -394,6 +418,7 @@ fn emit_transient_batch_ships_nothing_without_a_realm_lease() {
             anchor_fence: Fence(1),
             status: crossing,
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let sent = rig.tick(vec![]);
@@ -556,6 +581,7 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
         anchor_fence: Fence(2),
         status,
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut owned = OwnedTransients::default();
     owned.0.insert(
@@ -755,6 +781,7 @@ fn self_fence_drops_held_transients_as_a_counted_loss() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let takeover = DirectoryReply::Head {
@@ -796,6 +823,7 @@ fn self_fence_drops_held_transients_on_realm_revoke() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let revoked = DirectoryReply::Head {
@@ -861,6 +889,7 @@ fn self_fence_buckets_handover_loss_per_kind_and_excludes_resident_and_corrupt()
         anchor_fence: Fence(2),
         status,
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut owned = OwnedTransients::default();
     // Four Debris in handover (one per tier).
@@ -937,6 +966,7 @@ fn on_transient_abandon_drops_the_batch_as_accounted_loss_and_is_idempotent() {
         anchor_fence: Fence(3),
         status,
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut owned = OwnedTransients::default();
     let dep_this = EntityId::pack(EntityKind::Debris, 1, 1, 0);
@@ -1022,6 +1052,7 @@ fn on_transient_discard_removes_arriving_poisons_adopt_and_is_idempotent() {
         anchor_fence: Fence(4),
         status,
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut owned = OwnedTransients::default();
     let arr_this = EntityId::pack(EntityKind::Debris, 1, 1, 0);
@@ -1157,6 +1188,7 @@ fn transient_discard_flows_through_the_inbound_dispatch() {
             anchor_fence: Fence(1),
             status: TransientStatus::Arriving { batch },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let discard = TransientHandoff {
@@ -1200,6 +1232,7 @@ fn redrive_pending_adoptions_re_emits_one_ack_per_distinct_arriving_batch() {
         anchor_fence: Fence(1),
         status: TransientStatus::Arriving { batch: b },
         prev_offset: LatticePos::ORIGIN,
+        stay: vd_wire::intershard::GENESIS_STAY,
     };
     {
         let mut owned = rig.world.resource_mut::<OwnedTransients>();
@@ -1221,6 +1254,7 @@ fn redrive_pending_adoptions_re_emits_one_ack_per_distinct_arriving_batch() {
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
                 prev_offset: LatticePos::ORIGIN,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
     }
@@ -1256,6 +1290,7 @@ fn redrive_pending_adoptions_is_a_noop_when_nothing_is_arriving() {
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let sent = rig.tick(vec![]);
@@ -1388,6 +1423,7 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
                 outbound: Some(src_batch),
             },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let rel = TransientHandoff {
@@ -1455,6 +1491,7 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
                 batch: abandon_batch,
             },
             prev_offset: LatticePos::ORIGIN,
+            stay: vd_wire::intershard::GENESIS_STAY,
         },
     );
     let sent = rig.tick(vec![wire_msg(
@@ -1482,4 +1519,492 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
         "the abandoned Debris is bucketed as an accounted loss"
     );
     assert!(sent.is_empty(), "TransientAbandon is terminal — no ack");
+}
+
+// ============ ★ THE END OF A HAND-OVER THAT MOVES NO THING (D-PHYS-1 (jjj)'s end; ruling PH46) ============
+// The step 1 plan's §3.58 writes these gates and their predictions before the code. Each reads an exact
+// flow, a status, a stay or a count: no tolerance.
+
+/// The envelope of a batch with no item, as this rig's source ships it toward `to_realm` (rules E-1 and E-2).
+fn empty_batch(batch: TransferId, to_realm: RealmId, dst_realm_fence: Fence) -> InterShardFlow {
+    InterShardFlow::Transfer(TransferEnvelope {
+        transfer_id: batch,
+        universe_epoch: vd_core::EpochId(1),
+        schema_version: TRANSFER_SCHEMA_VERSION,
+        fence: dst_realm_fence,
+        step_id: TRANSIENT_BATCH_STEP,
+        class: DurabilityClass::Transient,
+        payload: TransitionPayload::TransientBatch {
+            from_realm: config().realm,
+            to_realm,
+            src_realm_fence: Fence(1),
+            dst_realm_fence,
+            source_tick: vd_core::TickId(1),
+            items: vec![],
+        },
+    })
+}
+
+/// What G-END-EMIT reads on one shard kind: the flows toward the destination's node, the crate's status and
+/// stay after the tick, the source's count of stale entries and its count of shipped envelopes.
+type EndEmitSeen = (Vec<InterShardFlow>, TransientStatus, TransferId, u64, u64);
+
+/// G-END-EMIT's run: System 7 holds a crate at (1, 2, 3) in `Crossing` toward Planet 9, which stands 5 km out
+/// with a radius of 500 m, so the emit's entry check refuses the crate.
+fn end_emit_run(kind: NodeKind) -> EndEmitSeen {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    let planet = region(
+        RealmId::Planet(9),
+        Some(OWN_REALM),
+        DVec3::new(5000.0, 0.0, 0.0),
+        500.0,
+    );
+    *rig.world.resource_mut::<RealmRegions>() =
+        RealmRegions::new(vec![root_region(), own_region(), planet]).with_own_realm(OWN_REALM);
+    let entity = EntityId::pack(EntityKind::Debris, 1, 7, 1);
+    rig.world.resource_mut::<OwnedTransients>().0.insert(
+        entity,
+        Transient {
+            pose: transient_pose(),
+            anchor_fence: Fence(1),
+            status: TransientStatus::Crossing {
+                dest: DEST_NODE,
+                to_realm: RealmId::Planet(9),
+                dst_realm_fence: Fence(2),
+                batch: TransferId(0xE1),
+                to_parent: Some(OWN_REALM),
+            },
+            prev_offset: transient_pose().pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
+        },
+    );
+    let sent = rig.tick(vec![]);
+    let crate_now = rig.world.resource::<OwnedTransients>().0[&entity];
+    let stats = rig.world.resource::<StubStats>();
+    (
+        flows_to(&sent, DEST_NODE),
+        crate_now.status,
+        crate_now.stay,
+        stats.flush_stale_entry,
+        stats.transients_emitted,
+    )
+}
+
+/// ★ G-END-EMIT (rule E-1): a crate whose point the destination does not hold stays at its source, and its
+/// batch still ships, with no item, so the saga that waits for it ends; the crate takes the batch's id as its
+/// stay, so its next crossing has its own id. On both shard kinds, with equal readings (HR4). PREDICTED on the
+/// tree before E-1: FAILED (no batch ships, and the stay stays the genesis value).
+#[test]
+fn g_end_emit_a_refused_crate_ships_an_empty_batch_and_takes_its_id_on_both_shard_kinds() {
+    let system = end_emit_run(system_kind());
+    let planet = end_emit_run(planet_kind());
+    let batch = TransferId(0xE1);
+    assert_eq!(
+        system,
+        (
+            vec![empty_batch(batch, RealmId::Planet(9), Fence(2))],
+            TransientStatus::Held { outbound: None },
+            batch,
+            1,
+            1,
+        ),
+        "E-1: the refused crate stays settled, its batch ships with no item, and the batch's id is its stay",
+    );
+    assert_eq!(
+        system, planet,
+        "G-IDENTICAL: both shard kinds read the same"
+    );
+}
+
+/// What G-END-GRANT reads: the flows toward the destination's node after each of its six ticks, the resting
+/// crate's record at the end, and the settled crate's status and stay at the end.
+type EndGrantSeen = (
+    Vec<Vec<InterShardFlow>>,
+    Option<Transient>,
+    TransientStatus,
+    TransferId,
+);
+
+/// The pose of G-END-GRANT's crates: the rig's point, stamped at the rig's tick.
+fn end_grant_pose() -> StampedPose {
+    StampedPose {
+        universe_tick: UniverseTick(100),
+        ..transient_pose()
+    }
+}
+
+/// G-END-GRANT's run, six ticks on one rig:
+/// - (ii) the grant of a resting crate's own stay;
+/// - (i) another stay's grant to a settled crate;
+/// - (iii) a grant for a crate that this shard does not hold;
+/// - (iv) the grant of a crate's own hand-over, while the crate is `Crossing`, then `Held{Some}`, then
+///   `Departing` in that hand-over.
+fn end_grant_run(kind: NodeKind) -> EndGrantSeen {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    let prior = TransferId(0x51); // the id of the hand-over that began each crate's stay here
+    let resting = EntityId::pack(EntityKind::Debris, 1, 7, 1);
+    let settled = EntityId::pack(EntityKind::Debris, 1, 7, 2);
+    let absent = EntityId::pack(EntityKind::Debris, 1, 7, 3);
+    let crossing = EntityId::pack(EntityKind::Debris, 1, 7, 4);
+    // Stamped at the rig's tick, so the law takes no step and no rest clock runs.
+    let pose = end_grant_pose();
+    let thing = |status, stay| Transient {
+        pose,
+        anchor_fence: Fence(1),
+        status,
+        prev_offset: pose.pos,
+        stay,
+    };
+    let settled_status = TransientStatus::Held { outbound: None };
+    {
+        let mut owned = rig.world.resource_mut::<OwnedTransients>();
+        owned.1.rest(resting, thing(settled_status, prior), vec![]);
+        owned.0.insert(settled, thing(settled_status, prior));
+    }
+    let id = |e: EntityId, stay| {
+        vd_wire::intershard::transient_batch_id(
+            DirectoryKey::Entity(e),
+            config().realm,
+            Fence(1),
+            stay,
+        )
+    };
+    let grant = |e: EntityId, batch| {
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
+                subject: DirectoryKey::Entity(e),
+                dest: DEST_NODE,
+                to_realm: OTHER_REALM,
+                dst_realm_fence: Fence(3),
+                batch,
+                to_parent: None,
+            }),
+        )
+    };
+    let mut seen = Vec::new();
+    // (ii) the resting crate's own stay.
+    seen.push(flows_to(
+        &rig.tick(vec![grant(resting, id(resting, prior))]),
+        DEST_NODE,
+    ));
+    // (i) another stay's grant: the id of the genesis stay, which the settled crate left behind.
+    let other = id(settled, vd_wire::intershard::GENESIS_STAY);
+    seen.push(flows_to(&rig.tick(vec![grant(settled, other)]), DEST_NODE));
+    // (iii) a crate this shard does not hold.
+    seen.push(flows_to(
+        &rig.tick(vec![grant(absent, id(absent, prior))]),
+        DEST_NODE,
+    ));
+    // (iv) the crate's own hand-over, three times: its batch ships once, from the emit.
+    let own = id(crossing, prior);
+    rig.world.resource_mut::<OwnedTransients>().0.insert(
+        crossing,
+        thing(
+            TransientStatus::Crossing {
+                dest: DEST_NODE,
+                to_realm: OTHER_REALM,
+                dst_realm_fence: Fence(3),
+                batch: own,
+                to_parent: None,
+            },
+            prior,
+        ),
+    );
+    seen.push(flows_to(&rig.tick(vec![grant(crossing, own)]), DEST_NODE));
+    seen.push(flows_to(&rig.tick(vec![grant(crossing, own)]), DEST_NODE));
+    rig.world
+        .resource_mut::<OwnedTransients>()
+        .0
+        .get_mut(&crossing)
+        .expect("the crossing crate is held")
+        .status = TransientStatus::Departing { batch: own };
+    seen.push(flows_to(&rig.tick(vec![grant(crossing, own)]), DEST_NODE));
+    let owned = rig.world.resource::<OwnedTransients>();
+    let settled_now = owned.0[&settled];
+    (
+        seen,
+        owned.still().get(&resting).copied(),
+        settled_now.status,
+        settled_now.stay,
+    )
+}
+
+/// ★ G-END-GRANT (rule E-2 as CORRECTED before any code, the step 1 plan's §3.58): the grant of a resting crate's
+/// own stay ships one batch with no item at once, and the crate takes the grant's id as its stay and stays at
+/// rest; another stay's grant, a grant for a crate this shard does not hold, and a grant sent again during the
+/// crate's own hand-over ship nothing (the crate's own hand-over ships its one real batch from the emit). On
+/// both shard kinds, with equal readings (HR4). PREDICTED on the tree before E-2: case (ii) FAILED (nothing
+/// ships and the stay does not move); the other cases PASS.
+#[test]
+fn g_end_grant_only_a_resting_crates_own_grant_ends_with_an_empty_batch_on_both_shard_kinds() {
+    let system = end_grant_run(system_kind());
+    let planet = end_grant_run(planet_kind());
+    let prior = TransferId(0x51);
+    let resting = EntityId::pack(EntityKind::Debris, 1, 7, 1);
+    let crossing = EntityId::pack(EntityKind::Debris, 1, 7, 4);
+    let id = |e: EntityId| {
+        vd_wire::intershard::transient_batch_id(
+            DirectoryKey::Entity(e),
+            config().realm,
+            Fence(1),
+            prior,
+        )
+    };
+    // The crossing crate's one real batch: its pose re-stamped to the head book's instant, as the emit ships it.
+    let real = InterShardFlow::Transfer(TransferEnvelope {
+        transfer_id: id(crossing),
+        universe_epoch: vd_core::EpochId(1),
+        schema_version: TRANSFER_SCHEMA_VERSION,
+        fence: Fence(3),
+        step_id: TRANSIENT_BATCH_STEP,
+        class: DurabilityClass::Transient,
+        payload: TransitionPayload::TransientBatch {
+            from_realm: config().realm,
+            to_realm: OTHER_REALM,
+            src_realm_fence: Fence(1),
+            dst_realm_fence: Fence(3),
+            source_tick: vd_core::TickId(1),
+            items: vec![TransientItem {
+                entity: crossing,
+                pose: end_grant_pose(),
+                state: vec![],
+            }],
+        },
+    });
+    let resting_after = Transient {
+        pose: end_grant_pose(),
+        anchor_fence: Fence(1),
+        status: TransientStatus::Held { outbound: None },
+        prev_offset: end_grant_pose().pos,
+        stay: id(resting),
+    };
+    assert_eq!(
+        system,
+        (
+            vec![
+                vec![empty_batch(id(resting), OTHER_REALM, Fence(3))],
+                vec![],
+                vec![],
+                vec![real],
+                vec![],
+                vec![],
+            ],
+            Some(resting_after),
+            TransientStatus::Held { outbound: None },
+            prior,
+        ),
+        "E-2: only the resting crate's own grant ships an empty batch and moves the crate's stay",
+    );
+    assert_eq!(
+        system, planet,
+        "G-IDENTICAL: both shard kinds read the same"
+    );
+}
+
+/// Every acknowledgement in `sent` toward the orchestrator, in order.
+fn acks_to_orch(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<InterShardFlow> {
+    flows_to(sent, ORCH)
+}
+
+/// G-END-ACK's run, ten ticks on one destination: an empty batch, its promote and a late copy of it; then a batch
+/// whose one item the destination refuses, and its discard. Returns the flows toward the orchestrator at each tick.
+fn end_ack_run(kind: NodeKind) -> Vec<Vec<InterShardFlow>> {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    let empty = TransferId(0xE1);
+    let refused = TransferId(0xE2);
+    let batch = |transfer, items| {
+        wire_msg(
+            NodeId(50),
+            MsgClass::Saga,
+            &InterShardFlow::Transfer(TransferEnvelope {
+                transfer_id: transfer,
+                universe_epoch: vd_core::EpochId(1),
+                schema_version: TRANSFER_SCHEMA_VERSION,
+                fence: Fence(1),
+                step_id: TRANSIENT_BATCH_STEP,
+                class: DurabilityClass::Transient,
+                payload: TransitionPayload::TransientBatch {
+                    from_realm: RealmId::System(8),
+                    to_realm: config().realm,
+                    src_realm_fence: Fence(1),
+                    dst_realm_fence: Fence(1),
+                    source_tick: vd_core::TickId(1),
+                    items,
+                },
+            }),
+        )
+    };
+    // A pose in a sibling's frame: nobody told this realm where that sibling is, so the item is refused.
+    let misframed = TransientItem {
+        entity: EntityId::pack(EntityKind::Debris, 1, 8, 9),
+        pose: StampedPose::at_rest(
+            FrameRef::SystemSpace { system_seed: 99 },
+            DVec3::new(3.0, 0.0, 0.0),
+            UniverseTick(5),
+        ),
+        state: vec![],
+    };
+    let order = |flow: InterShardFlow| wire_msg(ORCH, MsgClass::Saga, &flow);
+    let handoff = |transfer, step_id| TransientHandoff {
+        transfer,
+        step_id,
+        fence: Fence(1),
+    };
+    vec![
+        acks_to_orch(&rig.tick(vec![batch(empty, vec![])])),
+        acks_to_orch(&rig.tick(vec![])),
+        acks_to_orch(&rig.tick(vec![order(InterShardFlow::TransientDrop(handoff(
+            empty,
+            TRANSIENT_DROP_STEP,
+        )))])),
+        acks_to_orch(&rig.tick(vec![])),
+        acks_to_orch(&rig.tick(vec![batch(empty, vec![])])),
+        acks_to_orch(&rig.tick(vec![])),
+        acks_to_orch(&rig.tick(vec![batch(refused, vec![misframed])])),
+        acks_to_orch(&rig.tick(vec![])),
+        acks_to_orch(
+            &rig.tick(vec![order(InterShardFlow::TransientDiscard(handoff(
+                refused,
+                TRANSIENT_DISCARD_STEP,
+            )))]),
+        ),
+        acks_to_orch(&rig.tick(vec![])),
+    ]
+}
+
+/// ★ G-END-ACK (rule E-3): a destination that applies a batch and adopts no item from it (the batch had none, or
+/// the destination refused each item) acknowledges it at each tick until its promote or its discard, as it does a
+/// batch whose things wait as `Arriving`; a late copy of a batch that ended gets one acknowledgement and starts
+/// nothing. On both shard kinds, with equal readings (HR4). PREDICTED on the tree before E-3: FAILED (one
+/// acknowledgement at the apply, and none after).
+#[test]
+fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_shard_kinds() {
+    let system = end_ack_run(system_kind());
+    let planet = end_ack_run(planet_kind());
+    let adopted = |transfer| {
+        InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+            transfer_id: transfer,
+            step_id: TRANSIENT_BATCH_STEP,
+        })
+    };
+    let (empty, refused) = (TransferId(0xE1), TransferId(0xE2));
+    assert_eq!(
+        system,
+        vec![
+            // The apply: the adopt's acknowledgement, then the tick's re-drive of the kept batch.
+            vec![adopted(empty), adopted(empty)],
+            vec![adopted(empty)],
+            // The promote ends the keep: its own acknowledgement only.
+            vec![InterShardFlow::TransferAck(TransferAck::DropApplied {
+                transfer_id: empty,
+                step_id: TRANSIENT_DROP_STEP,
+            })],
+            vec![],
+            // A late copy: one acknowledgement, and the batch is not kept again.
+            vec![adopted(empty)],
+            vec![],
+            vec![adopted(refused), adopted(refused)],
+            vec![adopted(refused)],
+            // The discard ends the keep and acknowledges nothing (its saga is terminal).
+            vec![],
+            vec![],
+        ],
+        "E-3: a batch that adopts no thing is acknowledged at each tick until its promote or its discard",
+    );
+    assert_eq!(
+        system, planet,
+        "G-IDENTICAL: both shard kinds read the same"
+    );
+}
+
+/// ★ (jjj)'s end (ruling PH46; the step 1 plan's §3.58): the book's third part counts the batches that wait and the
+/// batches that are kept; a resting thing takes only its own stay's grant; and the realm's self-fence clears the third
+/// part (it holds no thing, so nothing is lost).
+#[test]
+fn the_hand_overs_that_move_no_thing_are_counted_and_cleared_by_the_self_fence() {
+    let cfg = config();
+    let mut owned = OwnedTransients::default();
+    let mut stats = StubStats::default();
+    let resting = EntityId::pack(EntityKind::Debris, 1, 7, 1);
+    let stay = TransferId(0x51);
+    owned.1.rest(
+        resting,
+        Transient {
+            pose: transient_pose(),
+            anchor_fence: Fence(1),
+            status: TransientStatus::Held { outbound: None },
+            prev_offset: transient_pose().pos,
+            stay,
+        },
+        vec![],
+    );
+    let grant = |batch| TransientCrossingGrant {
+        subject: DirectoryKey::Entity(resting),
+        dest: DEST_NODE,
+        to_realm: OTHER_REALM,
+        dst_realm_fence: Fence(3),
+        batch,
+        to_parent: None,
+    };
+    let own = vd_wire::intershard::transient_batch_id(
+        DirectoryKey::Entity(resting),
+        cfg.realm,
+        Fence(1),
+        stay,
+    );
+    // Another stay's grant: counted, and nothing waits.
+    on_transient_crossing_grant(
+        grant(TransferId(0x52)),
+        cfg.realm,
+        Some(Fence(1)),
+        &mut owned,
+        &mut stats,
+    );
+    // The resting thing's own grant: its batch with no item waits for the emit.
+    on_transient_crossing_grant(
+        grant(own),
+        cfg.realm,
+        Some(Fence(1)),
+        &mut owned,
+        &mut stats,
+    );
+    // A batch applied with no item: kept.
+    let mut applied = AppliedSteps::default();
+    let mut outbox = OutboundBox::default();
+    adopt_transient_batch(
+        TransferId(0xE1),
+        cfg.realm,
+        Fence(1),
+        vec![],
+        &cfg,
+        &RealmRegions::default(),
+        &PlacementLedger::default(),
+        &mut owned,
+        &mut applied,
+        &mut stats,
+        &mut outbox,
+    );
+    assert_eq!(
+        (
+            owned.2.waiting(),
+            owned.2.kept(),
+            stats.transient_grant_other_stay,
+            stats.transient_grant_at_rest,
+            stats.transient_batches_kept,
+            owned.still().get(&resting).map(|t| t.stay),
+        ),
+        (1, 1, 1, 1, 1, Some(own)),
+        "one batch waits, one is kept, and only the own grant moved the resting thing's stay"
+    );
+    self_fence_drop_transients(&mut owned, &mut stats);
+    assert_eq!(
+        (owned.2.waiting(), owned.2.kept()),
+        (0, 0),
+        "the self-fence clears the third part"
+    );
 }

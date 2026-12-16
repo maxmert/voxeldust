@@ -304,6 +304,28 @@ pub struct StubStats {
     /// Slice 3e — `TransientCrossingGrant` for a NON-Entity subject (Realm/Session/Ship) — a counted no-op.
     /// `0` in a healthy run (a transient crossing subject is always an Entity).
     pub transient_grant_no_entity: u64,
+    /// ★ D-PHYS-1 (jjj)'s cure (ruling PH46): a `TransientCrossingGrant` whose batch is not the id of the thing's
+    /// own stay (`transient_batch_id` of the thing, this realm, its fence and the copy's stay) — a late grant of an
+    /// earlier hand-over, or one minted at another fence. It never moves the thing (C3): a counted no-op.
+    pub transient_grant_other_stay: u64,
+    /// ★ (jjj)'s cure: a `TransientCrossingGrant` reached a shard with no realm lease, so it cannot derive its
+    /// stay's id (a self-fenced shard dropped its loose things anyway) — a counted no-op. `0` in a healthy run.
+    pub transient_grant_no_lease: u64,
+    /// ★ (jjj)'s cure: a Transient-TAGGED subject reached the transient crossing arm from the dot lane, which
+    /// carries no stay (the twin of `crossing_durable_no_session`): DEGRADED — counted, nothing emitted. `0` in a
+    /// well-formed shard.
+    pub crossing_transient_no_stay: u64,
+    /// ★ (jjj)'s end, rule E-2 (ruling PH46; the step 1 plan's §3.58): a `TransientCrossingGrant` whose id the stay of
+    /// a thing AT REST gives (the thing rested between its request and its grant). The thing takes the id as its stay
+    /// and stays at rest, and a batch with no item ships at the next emit, so the saga that waits for it ends.
+    pub transient_grant_at_rest: u64,
+    /// ★ (jjj)'s end, rules E-1 and E-2: `TransientBatch` envelopes that carry NO item (the emit refused the thing, or
+    /// a resting thing's own grant). Each is also counted in `transients_emitted`.
+    pub transient_batches_with_no_thing: u64,
+    /// ★ (jjj)'s end, rule E-3 — DEST: batches applied for the first time from which no item was adopted (the batch had
+    /// none, or each item was refused). Each is kept and acknowledged at each tick until its promote, its discard or
+    /// the realm's self-fence (its re-acknowledgements are counted in `batch_adopts_redriven`).
+    pub transient_batches_kept: u64,
     /// Slice 3e — `CrossingAborted` for a NON-Entity subject — a counted no-op. `0` in a healthy run.
     pub crossing_abort_no_entity: u64,
     /// Slice 3e — `CrossingAborted` whose transfer id did NOT match the subject's current latch (a stale

@@ -1126,6 +1126,7 @@ fn seed_loose(
                 anchor_fence: fence,
                 status: vd_sim::stub::TransientStatus::Held { outbound: None },
                 prev_offset: pose.pos,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
     pose
@@ -1320,6 +1321,7 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
                 anchor_fence: fence,
                 status: vd_sim::stub::TransientStatus::Held { outbound: None },
                 prev_offset: pose.pos,
+                stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
 

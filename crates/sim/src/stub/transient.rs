@@ -31,7 +31,7 @@ use vd_wire::intershard::{
     InterShardFlow, TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP, TRANSIENT_BATCH_STEP,
     TRANSIENT_COMPLETE_STEP, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP,
     TransferAck, TransferEnvelope, TransientCrossingGrant, TransientHandoff, TransientItem,
-    TransitionPayload,
+    TransitionPayload, transient_batch_id,
 };
 
 /// One TRANSIENT (debris/projectile) this shard tracks (D-7). Pose-only for D-7a — the ballistic
@@ -52,6 +52,19 @@ pub struct Transient {
     /// is degenerate, then written LAST each evaluation tick — anti-tunneling over the whole segment.
     /// INERT in production through P3 (the boundary registry is EMPTY).
     pub prev_offset: LatticePos,
+    /// ★ THE STAY (D-PHYS-1 (jjj)'s cure; ruling PH46; the step 1 plan's §3.56): the id of the hand-over that
+    /// began this copy's stay at this shard — the batch's id at its adopt, or `vd_wire::intershard::GENESIS_STAY`
+    /// for a thing seeded here. It is kept while the thing rests and wakes. The crossing request carries it, the
+    /// orchestrator mints the next batch's id from it (`transient_batch_id`), and the grant handler flips the thing
+    /// only on its own stay's grant. The crossing's own bookkeeping, like `Held`'s outbound id: it names no kind and
+    /// no state of the thing. Example: a crate's second stay in System 7 began under the id of its second crossing,
+    /// so its third crossing takes its own id.
+    ///
+    /// ★ ADDED (the end of a hand-over that moves no thing; the step 1 plan's §3.58): the stay is the id of the last
+    /// hand-over that ENDED with this copy holding the thing. A hand-over that moved no thing also ends a stay: a
+    /// crate whose emit was refused (rule E-1) or that came to rest between its request and its grant (rule E-2)
+    /// takes that hand-over's id, so its next request names a new hand-over.
+    pub stay: TransferId,
 }
 
 /// A transient's lifecycle tier (D-7) — the Held-vs-Arriving split is the transient twin of the
@@ -134,8 +147,15 @@ impl TransientStatus {
 /// never read it, and its old stamp never reaches the ledger. The walks that must see every held
 /// thing read both parts: the interest rows, containment's live set, the self-fence and the
 /// harness's report.
+///
+/// ★ THE THIRD PART ((jjj)'s end; ruling PH46; the step 1 plan's §3.58): the hand-overs that move no
+/// thing ([`EmptyBatches`]). It holds no thing, so no walk over the things reads it.
 #[derive(Resource, Debug, Default)]
-pub struct OwnedTransients(pub BTreeMap<EntityId, Transient>, pub StillThings);
+pub struct OwnedTransients(
+    pub BTreeMap<EntityId, Transient>,
+    pub StillThings,
+    pub EmptyBatches,
+);
 
 impl OwnedTransients {
     /// The things at rest (the book's second part).
@@ -176,6 +196,12 @@ impl StillThings {
     #[must_use]
     pub fn get(&self, entity: &EntityId) -> Option<&Transient> {
         self.things.get(entity)
+    }
+
+    /// The thing at rest, to change its record in place (★ (jjj)'s end: a resting thing's own grant moves its
+    /// stay). The patches under it do not change.
+    pub(crate) fn get_mut(&mut self, entity: &EntityId) -> Option<&mut Transient> {
+        self.things.get_mut(entity)
     }
 
     /// Every thing at rest, in order.
@@ -234,6 +260,79 @@ impl StillThings {
     }
 }
 
+/// ★ THE HAND-OVERS THAT MOVE NO THING (D-PHYS-1 (jjj)'s end; ruling PH46; the step 1 plan's §3.58): the book's
+/// third part. It holds ids, never a thing, and it names no kind and no state of a thing.
+/// - At a SOURCE: the batches with no item that wait for this tick's emit (rule E-2: the grant of a resting
+///   thing's own stay). The emit ships each one and empties this list.
+/// - At a DESTINATION: the batches that it applied for the first time and adopted no item from (rule E-3). It
+///   acknowledges each at each tick, as it does a batch whose things wait as `Arriving`, until the batch's
+///   promote, its discard or the realm's self-fence.
+///
+/// **Example.** A projectile from a ship's gun passes through a small hull's realm within one tick. At the emit
+/// the hull's realm does not hold the projectile's point, so the star system keeps the projectile and ships its
+/// batch with no item. The hull's shard keeps the batch's id here and acknowledges it at each tick until the
+/// orchestrator's promote, so the hand-over ends although no projectile moved.
+#[derive(Debug, Default)]
+pub struct EmptyBatches {
+    waiting: BTreeMap<TransferId, EmptyBatch>,
+    kept: BTreeSet<TransferId>,
+}
+
+/// Where a waiting batch with no item goes: its grant's destination node, realm and realm fence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EmptyBatch {
+    dest: NodeId,
+    to_realm: RealmId,
+    dst_realm_fence: Fence,
+}
+
+impl EmptyBatches {
+    /// How many batches with no item wait for the next emit (at a source).
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// How many batches with no adopted item this shard acknowledges at each tick (at a destination).
+    #[must_use]
+    pub fn kept(&self) -> usize {
+        self.kept.len()
+    }
+
+    /// A batch with no item waits for the next emit, toward the grant's destination.
+    fn wait(&mut self, grant: &TransientCrossingGrant) {
+        self.waiting.insert(
+            grant.batch,
+            EmptyBatch {
+                dest: grant.dest,
+                to_realm: grant.to_realm,
+                dst_realm_fence: grant.dst_realm_fence,
+            },
+        );
+    }
+
+    /// Every waiting batch leaves the list for the emit.
+    fn take_waiting(&mut self) -> BTreeMap<TransferId, EmptyBatch> {
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// A batch applied for the first time with no adopted item: acknowledged at each tick until its end.
+    fn keep(&mut self, batch: TransferId) {
+        self.kept.insert(batch);
+    }
+
+    /// The batch's end: its promote or its discard (a batch not kept is a no-op).
+    fn end(&mut self, batch: TransferId) {
+        self.kept.remove(&batch);
+    }
+
+    /// Every id leaves (the self-fence).
+    fn clear(&mut self) {
+        self.waiting.clear();
+        self.kept.clear();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Slice 3d/3e — the per-shard geometric transfer-TRIGGER state (`evaluate_realm_boundaries`).
 // INERT in production through P3: the trigger early-returns on an EMPTY `RealmBoundaries` registry
@@ -248,8 +347,24 @@ impl StillThings {
 /// batch` then ships it. A grant for a NON-Entity subject, an UNKNOWN transient, or a non-`Held` one (a
 /// redelivery after the flip) is a counted no-op (degrade, never panic). Monomorphic so every arm is
 /// covered once (HR5).
+///
+/// ★ ONLY ITS OWN STAY'S GRANT (D-PHYS-1 (jjj)'s cure; ruling PH46; the step 1 plan's §3.56 item 3): the source
+/// derives the id the orchestrator minted for the thing's current stay (`transient_batch_id` of the thing, this
+/// realm, this realm's lease fence and the copy's `stay`) and flips the thing only on a grant of that id. A grant
+/// of another stay — a late grant of an earlier hand-over — never moves the thing (C3): counted,
+/// `transient_grant_other_stay`. A shard with no realm lease derives no id: counted, `transient_grant_no_lease`.
+///
+/// ★ A RESTING THING'S OWN GRANT ((jjj)'s end, rule E-2; ruling PH46; the step 1 plan's §3.58): a thing that came
+/// to rest between its request and its grant does not cross, but its saga waits for a batch. So the thing takes the
+/// grant's id as its stay and stays at rest, and a batch with no item waits for this tick's emit (the book's third
+/// part): the hand-over ends with no thing moved, and the thing's next crossing has its own id. Counted,
+/// `transient_grant_at_rest`. Each other grant that moves no thing stays a counted no-op in this slice: an empty
+/// batch for it could reach a destination that is not its saga's (D-PHYS-1 (kkk)), and that destination would keep
+/// the batch's id without end (rule E-3).
 pub(crate) fn on_transient_crossing_grant(
     grant: TransientCrossingGrant,
+    own_realm: RealmId,
+    realm_fence: Option<Fence>,
     owned: &mut OwnedTransients,
     stats: &mut StubStats,
 ) {
@@ -257,22 +372,45 @@ pub(crate) fn on_transient_crossing_grant(
         stats.transient_grant_no_entity += 1;
         return;
     };
+    let Some(fence) = realm_fence else {
+        stats.transient_grant_no_lease += 1;
+        return;
+    };
+    let own_id = |stay| transient_batch_id(grant.subject, own_realm, fence, stay);
+    let OwnedTransients(moving, still, empty) = owned;
     // Flip ONLY a SETTLED `Held{outbound: None}` transient → Crossing. A `Held{outbound: Some}` (already
     // emitted this batch), a `Crossing` (already flipped), or an Arriving/Departing (mid-handoff) item is
     // a counted no-op — so a REDELIVERED grant never re-flips + re-emits an in-flight batch (at-least-once).
-    match owned.0.get_mut(&entity) {
+    match moving.get_mut(&entity) {
         Some(t) if matches!(t.status, TransientStatus::Held { outbound: None }) => {
-            t.status = TransientStatus::Crossing {
-                dest: grant.dest,
-                to_realm: grant.to_realm,
-                dst_realm_fence: grant.dst_realm_fence,
-                batch: grant.batch,
-                to_parent: grant.to_parent,
-            };
-            stats.transient_grants_applied += 1;
+            if grant.batch == own_id(t.stay) {
+                t.status = TransientStatus::Crossing {
+                    dest: grant.dest,
+                    to_realm: grant.to_realm,
+                    dst_realm_fence: grant.dst_realm_fence,
+                    batch: grant.batch,
+                    to_parent: grant.to_parent,
+                };
+                stats.transient_grants_applied += 1;
+            } else {
+                // Another stay's grant: it never moves this stay's thing (C3).
+                stats.transient_grant_other_stay += 1;
+            }
         }
-        // Unknown transient OR one already crossing/emitted/handing-off (a redelivery) — counted no-op.
-        Some(_) | None => stats.transient_grant_noop += 1,
+        // One already crossing/emitted/handing-off (a redelivery) — counted no-op.
+        Some(_) => stats.transient_grant_noop += 1,
+        None => match still.get_mut(&entity) {
+            // ★ E-2: the thing rested between its request and its grant. It takes the id and stays at rest; its
+            // batch ships with no item at this tick's emit.
+            Some(t) if grant.batch == own_id(t.stay) => {
+                t.stay = grant.batch;
+                empty.wait(&grant);
+                stats.transient_grant_at_rest += 1;
+            }
+            Some(_) => stats.transient_grant_other_stay += 1,
+            // Unknown transient — counted no-op.
+            None => stats.transient_grant_noop += 1,
+        },
     }
 }
 
@@ -326,6 +464,11 @@ pub(crate) fn readvance_dots(
 /// transition each emitted item to `Held{outbound: Some(batch)}` (still authoritative — the source
 /// holds it until the orchestrator's `TransientDrop`, adopt-before-drop). A shard without its realm
 /// lease ships nothing (the Crossing items were dropped on the self-fence).
+///
+/// ★ EACH GRANT GIVES ONE BATCH ((jjj)'s end, rules E-1 and E-2; ruling PH46; the step 1 plan's §3.58): a batch whose
+/// thing the check below refuses still ships, with no item, and the thing takes the batch's id as its stay; and each
+/// batch with no item that a resting thing's own grant queued (the book's third part) ships here too. So the saga
+/// that waits for the batch ends, and no later hand-over of the thing can mint that id again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_transient_batch(
     config: Res<StubConfig>,
@@ -348,8 +491,24 @@ pub(crate) fn emit_transient_batch(
         dst_realm_fence: Fence,
         items: Vec<TransientItem>,
     }
-    let mut batches: BTreeMap<TransferId, Group> = BTreeMap::new();
-    for (entity, t) in owned.0.iter_mut() {
+    let OwnedTransients(moving, _, empty) = &mut *owned;
+    // ★ E-2: the batches with no item that resting things' own grants queued ship with the rest.
+    let mut batches: BTreeMap<TransferId, Group> = empty
+        .take_waiting()
+        .into_iter()
+        .map(|(batch, e)| {
+            (
+                batch,
+                Group {
+                    dest: e.dest,
+                    to_realm: e.to_realm,
+                    dst_realm_fence: e.dst_realm_fence,
+                    items: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    for (entity, t) in moving.iter_mut() {
         if let TransientStatus::Crossing {
             dest,
             to_realm,
@@ -358,6 +517,13 @@ pub(crate) fn emit_transient_batch(
             ..
         } = t.status
         {
+            // ★ E-1: the batch ships whether its thing does or not.
+            let group = batches.entry(batch).or_insert(Group {
+                dest,
+                to_realm,
+                dst_realm_fence,
+                items: Vec::new(),
+            });
             // THE SOURCE'S HALF OF THE CONVERSION, through the SAME helper the durable flush uses
             // (HR3, one rule): convert only into a realm this shard AUTHORS the placement of, and
             // otherwise ship the pose VERBATIM in this shard's own frame, for whoever does know.
@@ -385,29 +551,25 @@ pub(crate) fn emit_transient_batch(
                 // this shard is still its authority and it is still somewhere real. Shipping it anyway
                 // would hand a peer a position nobody computed; dropping it while marking it sent would
                 // strand it in a batch that never existed.
+                //
+                // ★ E-1: its batch still ships, with no item, so the saga that waits for it ends; and the thing
+                // takes the batch's id as its stay, so its next crossing has its own id (the id is spent).
                 t.status = TransientStatus::Held { outbound: None };
+                t.stay = batch;
                 continue;
             };
-            batches
-                .entry(batch)
-                .or_insert(Group {
-                    dest,
-                    to_realm,
-                    dst_realm_fence,
-                    items: Vec::new(),
-                })
-                .items
-                .push(TransientItem {
-                    entity: *entity,
-                    pose,
-                    state: Vec::new(),
-                });
+            group.items.push(TransientItem {
+                entity: *entity,
+                pose,
+                state: Vec::new(),
+            });
             t.status = TransientStatus::Held {
                 outbound: Some(batch),
             };
         }
     }
     for (batch, g) in batches {
+        stats.transient_batches_with_no_thing += u64::from(g.items.is_empty());
         let env = TransferEnvelope {
             transfer_id: batch,
             universe_epoch: clock.epoch,
@@ -451,6 +613,12 @@ pub(crate) fn emit_transient_batch(
 /// item is one of a batched swarm whose source releases on the batch ack, so the refusal is an
 /// accounted per-item loss within the Transient class budget — the batch still acks and the
 /// placeable items still adopt.
+///
+/// ★ A BATCH THAT ADOPTS NO THING ((jjj)'s end, rule E-3; ruling PH46; the step 1 plan's §3.58): on its first
+/// application a batch from which no item was adopted (it had none, or each was refused) is KEPT in the book's
+/// third part, so `redrive_pending_adoptions` acknowledges it at each tick until its promote, its discard or the
+/// realm's self-fence, as it does a batch whose things wait as `Arriving`: a lost acknowledgement never strands
+/// its saga. A batch that the journal holds already gets one acknowledgement and is not kept again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adopt_transient_batch(
     transfer: TransferId,
@@ -467,6 +635,7 @@ pub(crate) fn adopt_transient_batch(
 ) {
     match applied.journal_step(transfer, TRANSIENT_BATCH_STEP) {
         StepOutcome::FirstApply => {
+            let mut adopted = false;
             for item in items {
                 // SANITIZE network input at the decode-ingress chokepoint (D-7b): a corrupt /
                 // diverged sender could carry NaN/Inf, which would poison the ballistic
@@ -505,9 +674,17 @@ pub(crate) fn adopt_transient_batch(
                         status: TransientStatus::Arriving { batch: transfer },
                         // Seed to the adopted pose offset: the first evaluation segment is degenerate.
                         prev_offset: pose.pos,
+                        // ★ (jjj)'s cure: this batch began the thing's stay here (PH46).
+                        stay: transfer,
                     },
                 );
                 stats.transients_adopted += 1;
+                adopted = true;
+            }
+            // ★ E-3: no thing waits as `Arriving` to bring this batch's acknowledgement again, so the id does.
+            if !adopted {
+                owned.2.keep(transfer);
+                stats.transient_batches_kept += 1;
             }
         }
         StepOutcome::AlreadyApplied => stats.transients_adopt_redelivered += 1,
@@ -535,13 +712,17 @@ pub(crate) fn adopt_transient_batch(
 /// by the FSM catch-all. TERMINATION: a permanently-orphaned `Arriving` item is dropped by the realm
 /// self-fence (`self_fence_grace_ticks > 0`, enforced at prod boot) → the re-drive then stops (nothing
 /// Arriving); in a finite test rig it is bounded by the run length.
+///
+/// ★ THE KEPT BATCHES TOO ((jjj)'s end, rule E-3; ruling PH46; the step 1 plan's §3.58): each batch that this shard
+/// applied with no adopted item is acknowledged here at each tick, until its promote, its discard or the realm's
+/// self-fence ends it (the book's third part). One acknowledgement a batch, never one a thing.
 pub(crate) fn redrive_pending_adoptions(
     config: Res<StubConfig>,
     owned: Res<OwnedTransients>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    let mut batches: BTreeSet<TransferId> = BTreeSet::new();
+    let mut batches: BTreeSet<TransferId> = owned.2.kept.clone();
     for t in owned.0.values() {
         if let TransientStatus::Arriving { batch } = t.status {
             batches.insert(batch);
@@ -627,6 +808,8 @@ pub(crate) fn on_transient_promote(
         }
         StepOutcome::AlreadyApplied => stats.transient_drop_noop += 1,
     }
+    // ★ E-3: the promote ends a kept batch's acknowledgements (a batch not kept is a no-op).
+    owned.2.end(promote.transfer);
     outbox.push_flow(
         config.orchestrator,
         MsgClass::Saga,
@@ -758,6 +941,8 @@ pub(crate) fn on_transient_discard(
         }
         StepOutcome::AlreadyApplied => stats.transient_release_noop += 1,
     }
+    // ★ E-3: the discard ends a kept batch's acknowledgements (a batch not kept is a no-op).
+    owned.2.end(discard.transfer);
 }
 
 /// On a realm SELF-FENCE (the lease was taken over / revoked), DROP every transient this shard
@@ -782,4 +967,6 @@ pub(crate) fn self_fence_drop_transients(owned: &mut OwnedTransients, stats: &mu
     }
     owned.0.clear();
     owned.1.clear();
+    // ★ (jjj)'s end: the hand-overs that move no thing go too (they hold no thing, so nothing is lost).
+    owned.2.clear();
 }

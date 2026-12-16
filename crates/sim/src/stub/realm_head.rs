@@ -730,7 +730,7 @@ pub(crate) fn on_directory_reply(
         // The grant's four fields EXACTLY match `TransientStatus::Crossing`. A grant for a
         // non-Entity subject or an unknown/settled transient is a counted no-op (degrade, never panic).
         Ok(InterShardFlow::TransientCrossingGrant(g)) => {
-            on_transient_crossing_grant(g, owned_transients, stats);
+            on_transient_crossing_grant(g, config.realm, authority.0, owned_transients, stats);
             return;
         }
         // SOURCE (Slice 3e): the crossing resolve/start saga ABORTED pre-CAS — CLEAR the subject's

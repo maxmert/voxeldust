@@ -19,7 +19,7 @@ use vd_sim::saga::SagaCtx;
 use vd_wire::intershard::{
     CrossingRequest, ExteriorCrossingRequest, InterShardFlow, STUB_CROSSING_STEP,
     TRANSFER_SCHEMA_VERSION, TransferEnvelope, TransientCrossingGrant, TransientCrossingRequest,
-    TransitionPayload, crossing_transfer_id,
+    TransitionPayload, crossing_transfer_id, transient_batch_id,
 };
 use vd_wire::seams::directory::DirectoryKey;
 
@@ -226,9 +226,11 @@ pub(crate) fn handle_crossing_request(
 /// Slice 3f-C — consume a TRANSIENT `TransientCrossingRequest`: resolve the dest realm's owner and GRANT it
 /// back to the transport-origin `from`. A transient is NOT a directory `OwnerRecord` (burst isolation — HR2),
 /// so `from` (the connection the request arrived on) is the ONLY authoritative reply address; there is no
-/// owner lookup for the source. The `batch` id is `crossing_transfer_id(req.subject, req.src_realm_fence)` —
-/// deterministic per subject, so a redelivered request re-grants the SAME batch (absorbed at the source's
-/// `on_transient_crossing_grant` no-op). The grant is `ReDriven` (the source re-requests) ⇒ plain `push_flow`
+/// owner lookup for the source. ★ The `batch` id is `transient_batch_id(req.subject, req.from_realm,
+/// req.src_realm_fence, req.stay)` (D-PHYS-1 (jjj)'s cure, ruling PH46; the step 1 plan's §3.56 item 2) —
+/// deterministic per STAY, so a redelivered request of one stay re-grants the SAME batch (absorbed at the
+/// source's `on_transient_crossing_grant` no-op), and the next stay of the same thing takes its own id (it was
+/// one id per subject and fence: every hand-over of one thing between realms at one fence shared it). The grant is `ReDriven` (the source re-requests) ⇒ plain `push_flow`
 /// (Ephemeral), never `Retained`. D-43 #9: the resolved arm ALSO starts the `BatchHandoff` saga (keyed on the
 /// same `batch`) so the dest's `BatchAdopted` lands on a live `AwaitAdopt` (see the inline note for why this
 /// causes no double-emit).
@@ -244,8 +246,11 @@ pub(crate) fn handle_transient_crossing_request(
 ) {
     match dir.head(DirectoryKey::Realm(req.to_realm)) {
         Some(rec) => {
-            // Transients carry no per-entity attempt (no durable latch / abort-reply) → attempt 0.
-            let batch = crossing_transfer_id(req.subject, req.src_realm_fence, 0);
+            // ★ One id for each hand-over: minted from the stay that the request carries (PH46). This is the one
+            // product site of a loose thing's batch id; the source derives the same id to tell its own stay's
+            // grant from another's.
+            let batch =
+                transient_batch_id(req.subject, req.from_realm, req.src_realm_fence, req.stay);
             outbox.push_flow(
                 from,
                 MsgClass::Saga,

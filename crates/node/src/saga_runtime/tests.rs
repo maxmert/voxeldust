@@ -39,6 +39,7 @@ use vd_wire::intershard::{
     TransientCrossingRequest, TransientHandoff, TransitionPayload, crossing_transfer_id,
     namespaced_transfer_id,
 };
+use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
 use vd_wire::seams::directory::AuthorityRef;
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
 use vd_wire::seams::transfer_control::TransferControlAck;
@@ -4420,13 +4421,20 @@ fn crossing_request_redelivery_is_one_saga() {
 
 /// A transient crossing request for `subject()` into TO_REALM at `src_realm_fence`. Carries a concrete
 /// `to_parent` so the orchestrator's VERBATIM copy into the `TransientCrossingGrant` is asserted below.
+/// ★ The thing's first stay (the genesis value, PH46); [`transient_req_in_stay`] names another.
 fn transient_req(src_realm_fence: Fence) -> TransientCrossingRequest {
+    transient_req_in_stay(src_realm_fence, GENESIS_STAY)
+}
+
+/// ★ A transient crossing request of the stay that `stay` began (D-PHYS-1 (jjj)'s cure, ruling PH46).
+fn transient_req_in_stay(src_realm_fence: Fence, stay: TransferId) -> TransientCrossingRequest {
     TransientCrossingRequest {
         subject: subject(),
         from_realm: FROM_REALM,
         to_realm: TO_REALM,
         src_realm_fence,
         to_parent: Some(FROM_REALM),
+        stay,
     }
 }
 
@@ -4444,7 +4452,7 @@ fn grant_wire(grant: TransientCrossingGrant) -> Inbound {
 #[test]
 fn transient_request_grants_resolved_dest() {
     // Realm(to) resolves to DEST@RF → ONE grant back to the transport-origin (SOURCE), carrying the
-    // resolved dest, the current realm-lease fence, and the deterministic per-subject batch id.
+    // resolved dest, the current realm-lease fence, and the batch id (★ CORRECTED below: minted from the stay).
     let mut rig = Rig::new();
     let realm_fence = Fence(4);
     rig.grant_key(
@@ -4456,7 +4464,10 @@ fn transient_request_grants_resolved_dest() {
     let _ = rig.drain_source();
     rig.transient_crossing_request(transient_req(Fence(2)));
 
-    let batch = crossing_transfer_id(subject(), Fence(2), 0);
+    // ★ CORRECTED (PH46; D-PHYS-1 (jjj)'s cure): the batch's id is minted from the thing, the source realm, its
+    // fence and the request's stay (`transient_batch_id`); it was `crossing_transfer_id(subject, fence, 0)`, one id
+    // for every hand-over of one thing at one fence.
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
     assert_eq!(
         rig.drain_source(),
         vec![grant_wire(TransientCrossingGrant {
@@ -4491,7 +4502,8 @@ fn transient_request_grant_starts_a_batchhandoff_awaitadopt_saga() {
     rig.transient_crossing_request(transient_req(Fence(2))); // tick N: grant + enqueue the start
     rig.settle(); // tick N+1: process_starts inserts the BatchHandoff saga → drives to AwaitAdopt
 
-    let batch = crossing_transfer_id(subject(), Fence(2), 0);
+    // ★ CORRECTED (PH46): minted from the request's stay, as in `transient_request_grants_resolved_dest`.
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
     // EXACTLY ONE live saga, under `batch`.
     assert_eq!(rig.live(), 1, "the grant started exactly one saga");
     let ctx = rig.saga_ctx(batch);
@@ -4562,6 +4574,52 @@ fn transient_request_redelivery_regrants_same_batch() {
     // D-43 #9 idempotency (the `if !contains_key` FALSE arm): the re-request did NOT start a second
     // saga — one batch, one `BatchHandoff` saga, absorbed by the guard.
     assert_eq!(rig.live(), 1, "one batch, one saga (idempotent re-grant)");
+}
+
+/// ★ G-STAY-MINT (the step 1 plan's §3.56; ruling PH46; D-PHYS-1 (jjj)'s cure): the orchestrator mints the
+/// batch's id from the request's stay. Two requests of one stay start ONE saga under one id; a request of the
+/// next stay (the stay that the first hand-over began, at the same realm and fence) starts a SECOND saga under
+/// its own id. Example: a crate leaves System 7 at `Fence(2)`, comes back, and leaves again at the same fence;
+/// the second departure is its own hand-over, never a redelivery of the first.
+#[test]
+fn g_stay_mint_one_saga_for_each_stay_of_one_thing() {
+    let mut rig = Rig::new();
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(4),
+    );
+    let _ = rig.drain_source(); // discard the LeaseGrant reply (seeding artifact)
+    let first = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    rig.settle();
+    rig.transient_crossing_request(transient_req(Fence(2))); // the dwell's re-request: the same stay
+    rig.settle();
+    assert_eq!(rig.live(), 1, "one stay, one saga");
+    assert_eq!(rig.saga_ctx(first).transfer, first);
+    // The next stay: the one that the first hand-over began (its batch's id), at the same realm and fence.
+    let second = transient_batch_id(subject(), FROM_REALM, Fence(2), first);
+    assert_ne!(first, second, "the next stay takes its own id");
+    rig.transient_crossing_request(transient_req_in_stay(Fence(2), first));
+    rig.settle();
+    assert_eq!(rig.live(), 2, "two stays, two sagas");
+    assert_eq!(rig.saga_ctx(second).transfer, second);
+    // The grants carried each stay's own id, in order.
+    let batches: Vec<TransferId> = rig
+        .drain_source()
+        .into_iter()
+        .map(|inbound| match inbound {
+            Inbound::Wire { bytes, .. } => {
+                match postcard::from_bytes::<InterShardFlow>(&bytes).expect("decode") {
+                    InterShardFlow::TransientCrossingGrant(g) => g.batch,
+                    other => panic!("only grants go to the source here: {other:?}"),
+                }
+            }
+            other => panic!("only wire frames go to the source here: {other:?}"),
+        })
+        .collect();
+    assert_eq!(batches, vec![first, first, second]);
+    assert_eq!(rig.count(SagaRuntimeRes::transient_crossings_granted), 3);
 }
 
 // ───────────────────────── Slice 3f-D: durable crossing-abort core (Mechanism Y) ─────────────────────

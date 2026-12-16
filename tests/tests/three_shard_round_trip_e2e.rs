@@ -42,6 +42,16 @@
 //! surviving all four hops is a same-subject batch-idempotency concern, orthogonal to the CONTAINMENT
 //! routing under test — a durable dot, whose entity fence advances per commit, has no such collision.)
 //!
+//! ★ CORRECTED (2026-12-16, the step 1 plan's §3.56; D-PHYS-1 (jjj)): the premise "production fences ADVANCE per
+//! re-home" does not hold for a loose thing. A realm's fence changes only at a new grant of its lease, so in a cluster
+//! too every hand-over of one thing within its realms' leases takes one batch id. The cells R1 and R2 at the end of
+//! this file drive ONE thing through the legs, and on today's code they FAIL by the defect's second and third forms.
+//!
+//! ★ ADDED (2026-12-16, ruling PH46; the step 1 plan's §3.58): the cure is built. The request carries the thing's
+//! stay, and the orchestrator mints each hand-over's id from it (`transient_batch_id`). A hand-over that moves no
+//! thing ships its batch with no item and ends the stay (rules E-1, E-2 and E-3). R1, R2 and C-6c PASS. C-6c keeps
+//! its fresh subject for each leg as written; R1 and R2 drive one thing.
+//!
 //! TIER: HARNESS (in-process `Topology`), per the vetted plan — the IDENTICAL detector + saga + directory
 //! the process bins run. Each leg's position is SCRIPTED (the physical walk-across-SOI is the D-15/D-30
 //! visual owed line); each leg's re-home is a REAL saga-driven batched handoff.
@@ -55,7 +65,7 @@ use vd_harness::topology::{InspectReport, Topology};
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, SHARD, dest_stub_config, galaxy_stub_config, p3_galaxy_cluster,
     plant_seed_neighbourhood, realm_fence, seed_held_transient_on, set_transient_offset_on,
-    stub_config, transient_holder,
+    shard_stats, stub_config, transient_holder,
 };
 
 /// The universe seed the whole cluster shares.
@@ -370,4 +380,264 @@ fn three_shard_round_trip_flips_the_holder_through_the_full_chain_both_ways() {
     vd_harness::oracle::verify_transient_authority_held(&final_reports)
         .expect("TRANSIENT-AUTHORITY-HELD holds after the round-trip settles");
     let _ = fabric; // keep the fabric alive for the whole run (the transports hold clones)
+}
+
+// ★ (jjj)'s RED CELLS (the step 1 plan's §3.56; ruling PH45; the track's decisions under PH30; written before their
+// first run). ONE loose thing goes through every leg, so each hand-over after the first meets the journal rows of the
+// earlier ones. Today the orchestrator mints one batch id for every hand-over of one thing from realms at one fence,
+// and a step that a shard's journal holds does nothing (its acknowledgement still moves the saga on). PREDICTED on
+// today's code: R1 FAILED at its third hand-over (form 2: System 7 keeps the thing, and the galaxy never holds it
+// again); R2 FAILED at its third hand-over (form 3: no shard holds the thing after System 8 releases it). Each tick
+// reads every shard's held things, and each cell asserts at most one holder at each tick.
+
+/// One leg of ONE thing: the waypoint, and the shard that must hold the thing alone when the leg ends.
+struct OneLeg {
+    offset: f64,
+    expect_holder: NodeId,
+    label: &'static str,
+}
+
+/// What the legs of one thing read.
+struct OneThingReading {
+    /// Each leg's label and whether its holder flipped, in order, up to the first leg that did not.
+    legs: Vec<(&'static str, bool)>,
+    /// The ticks that the legs read.
+    ticks_read: u64,
+    /// Each tick (counted from the first leg) with more than one holder, and its holders.
+    doubled: Vec<(u64, Vec<NodeId>)>,
+    /// The holders after the last leg that ran.
+    end_holders: Vec<NodeId>,
+    /// ★ ADDED after the first run (§3.57): each shard's journal hits at the end of each leg that ran, in `SHARDS`'s
+    /// order: (release no-ops, adopts redelivered, promote no-ops).
+    leg_hits: Vec<[(u64, u64, u64); 3]>,
+}
+
+/// Each shard's journal hits now, in `SHARDS`'s order.
+fn journal_hits(topo: &mut Topology) -> [(u64, u64, u64); 3] {
+    SHARDS.map(|n| {
+        let s = shard_stats(topo, n);
+        (
+            s.transient_release_noop,
+            s.transients_adopt_redelivered,
+            s.transient_drop_noop,
+        )
+    })
+}
+
+/// Every shard of the rig that holds `subject` (its held things only: `Arriving` and `Departing` are not held).
+fn holders_of(reports: &[(NodeId, InspectReport)], subject: EntityId) -> Vec<NodeId> {
+    SHARDS
+        .into_iter()
+        .filter(|n| {
+            report(reports, *n)
+                .owned_transients
+                .iter()
+                .any(|(e, _)| *e == subject)
+        })
+        .collect()
+}
+
+/// Seed ONE thing at System 7's centre and drive it through `legs`. Each tick writes the leg's waypoint into every
+/// copy of the thing (C-6c's scripted position), steps the rig once and reads every shard's holders. A leg ends when
+/// its holder holds the thing alone and no saga is live, or after 200 ticks; the drive stops at the first leg that
+/// does not end.
+fn drive_one_thing(topo: &mut Topology, subject: EntityId, legs: &[OneLeg]) -> OneThingReading {
+    let anchor = realm_fence(topo, realm_of(SHARD));
+    seed_held_transient_on(topo, SHARD, frame_of(SHARD), subject, anchor, DVec3::ZERO);
+    let owned_at_home = step_until(topo, 20, |t| {
+        holders_of(&t.inspect_all(), subject) == vec![SHARD]
+    });
+    assert!(
+        owned_at_home,
+        "System 7 holds the seeded thing at its centre before the first leg"
+    );
+    let mut reading = OneThingReading {
+        legs: Vec::new(),
+        ticks_read: 0,
+        doubled: Vec::new(),
+        end_holders: Vec::new(),
+        leg_hits: Vec::new(),
+    };
+    for leg in legs {
+        let off = DVec3::new(leg.offset, 0.0, 0.0);
+        let mut ended = false;
+        for _ in 0..200 {
+            for n in SHARDS {
+                set_transient_offset_on(topo, n, subject, off);
+            }
+            topo.step();
+            reading.ticks_read += 1;
+            let holders = holders_of(&topo.inspect_all(), subject);
+            if holders.len() > 1 {
+                reading.doubled.push((reading.ticks_read, holders.clone()));
+            }
+            if holders == vec![leg.expect_holder] && vd_tests::live_sagas(topo) == 0 {
+                ended = true;
+                break;
+            }
+        }
+        reading.legs.push((leg.label, ended));
+        reading.leg_hits.push(journal_hits(topo));
+        if !ended {
+            break;
+        }
+    }
+    reading.end_holders = holders_of(&topo.inspect_all(), subject);
+    reading
+}
+
+/// Boot C-6c's rig (System 7, the galaxy, System 8) and plant each shard's neighbourhood, as the round trip does.
+fn boot_round_trip_rig(fabric: &FaultFabric) -> Topology {
+    let mut topo = p3_galaxy_cluster(fabric, 8);
+    let ready = step_until(&mut topo, 40, |t| {
+        let r = t.inspect_all();
+        let holds = |node: NodeId, realm| {
+            report(&r, node)
+                .held_realms
+                .iter()
+                .any(|(rl, _)| *rl == realm)
+        };
+        holds(SHARD, stub_config().realm)
+            && holds(GALAXY, galaxy_stub_config().realm)
+            && holds(DEST, dest_stub_config().realm)
+    });
+    assert!(ready, "all three shards grant their realms before the legs");
+    plant_seed_neighbourhood(&mut topo, SHARD, UNIVERSE_SEED, stub_config().realm);
+    plant_seed_neighbourhood(&mut topo, GALAXY, UNIVERSE_SEED, galaxy_stub_config().realm);
+    plant_seed_neighbourhood(&mut topo, DEST, UNIVERSE_SEED, dest_stub_config().realm);
+    topo
+}
+
+/// Print a cell's reading, its realms' fences and each shard's journal hits, then assert every leg and one holder at
+/// each tick.
+fn report_and_assert(topo: &mut Topology, cell: &str, reading: &OneThingReading, legs: &[OneLeg]) {
+    for n in SHARDS {
+        let fence = realm_fence(topo, realm_of(n));
+        let stats = shard_stats(topo, n);
+        println!(
+            "{cell} reading: {:?} holds {:?} at {:?}; release no-ops {}, adopts redelivered {}, promote no-ops {}",
+            n,
+            realm_of(n),
+            fence,
+            stats.transient_release_noop,
+            stats.transients_adopt_redelivered,
+            stats.transient_drop_noop,
+        );
+    }
+    for ((label, ended), hits) in reading.legs.iter().zip(&reading.leg_hits) {
+        println!(
+            "{cell} leg {label}: {}; the hits after it (release no-ops, adopts redelivered, promote no-ops) by \
+             System 7, the galaxy, System 8: {hits:?}",
+            if *ended { "PASS" } else { "FAILED" }
+        );
+    }
+    for n in SHARDS {
+        let s = shard_stats(topo, n);
+        println!(
+            "{cell} grants at {n:?}: requested {}, applied {}, another stay's {}, no-ops {}, no lease {}, at rest {}, \
+             no entity {}; batches with no thing {}, kept {}",
+            s.transient_crossings_requested,
+            s.transient_grants_applied,
+            s.transient_grant_other_stay,
+            s.transient_grant_noop,
+            s.transient_grant_no_lease,
+            s.transient_grant_at_rest,
+            s.transient_grant_no_entity,
+            s.transient_batches_with_no_thing,
+            s.transient_batches_kept,
+        );
+    }
+    let (granted, unresolved) = vd_tests::transient_grants_on_orchestrator(topo);
+    println!(
+        "{cell} the orchestrator: grants sent {granted}, requests with no destination head {unresolved}"
+    );
+    println!(
+        "{cell} live sagas at the end: {:?}",
+        vd_tests::live_saga_views(topo)
+    );
+    println!(
+        "{cell} holders after the last leg: {:?}; ticks read {}; ticks with two holders {} (the first {:?})",
+        reading.end_holders,
+        reading.ticks_read,
+        reading.doubled.len(),
+        reading.doubled.first(),
+    );
+    let ran: Vec<&str> = reading.legs.iter().map(|(l, _)| *l).collect();
+    let all: Vec<&str> = legs.iter().map(|l| l.label).collect();
+    assert_eq!(
+        reading.legs.iter().filter(|(_, e)| *e).count(),
+        legs.len(),
+        "{cell}: every leg's holder flips (legs run {ran:?} of {all:?}); the holders after the last leg run are \
+         {:?}",
+        reading.end_holders,
+    );
+    assert!(
+        reading.doubled.is_empty(),
+        "{cell}: at most one holder at each tick; {} ticks had two (the first {:?})",
+        reading.doubled.len(),
+        reading.doubled.first(),
+    );
+}
+
+/// R1, OUT, BACK AND OUT (§3.56): ONE thing System 7 → galaxy → System 7 → galaxy.
+#[test]
+fn r1_one_thing_out_back_and_out_keeps_one_holder_at_each_leg() {
+    let fabric = FaultFabric::new(0x0006_A115, 2);
+    let mut topo = boot_round_trip_rig(&fabric);
+    let gap = walk_gap_offset_m();
+    let legs = [
+        OneLeg {
+            offset: gap,
+            expect_holder: GALAXY,
+            label: "1 System 7 → galaxy",
+        },
+        OneLeg {
+            offset: 0.0,
+            expect_holder: SHARD,
+            label: "2 galaxy → System 7",
+        },
+        OneLeg {
+            offset: gap,
+            expect_holder: GALAXY,
+            label: "3 System 7 → galaxy again",
+        },
+    ];
+    let subject = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 0x0A11, 0);
+    let reading = drive_one_thing(&mut topo, subject, &legs);
+    report_and_assert(&mut topo, "[R1]", &reading, &legs);
+    let _ = fabric;
+}
+
+/// R2, THE CHAIN (§3.56): ONE thing System 7 → galaxy → System 8 → galaxy → System 7.
+#[test]
+fn r2_one_thing_through_the_chain_keeps_one_holder_at_each_leg() {
+    let fabric = FaultFabric::new(0x0006_A116, 2);
+    let mut topo = boot_round_trip_rig(&fabric);
+    let gap = walk_gap_offset_m();
+    let legs = [
+        OneLeg {
+            offset: gap,
+            expect_holder: GALAXY,
+            label: "1 System 7 → galaxy",
+        },
+        OneLeg {
+            offset: 100.0,
+            expect_holder: DEST,
+            label: "2 galaxy → System 8",
+        },
+        OneLeg {
+            offset: gap,
+            expect_holder: GALAXY,
+            label: "3 System 8 → galaxy",
+        },
+        OneLeg {
+            offset: 0.0,
+            expect_holder: SHARD,
+            label: "4 galaxy → System 7",
+        },
+    ];
+    let subject = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 0x0A12, 0);
+    let reading = drive_one_thing(&mut topo, subject, &legs);
+    report_and_assert(&mut topo, "[R2]", &reading, &legs);
+    let _ = fabric;
 }
