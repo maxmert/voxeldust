@@ -13980,7 +13980,8 @@ wire minor 49, the floor 49), held by the client's book per level (`FineBook::wo
   the far design §17): on the plains a fine gully network appears at the rung 8/9 edge as it sweeps outward (rung 9's side smooth,
   even at a still eye). NOT its carrier, each measured on the same descent: the detail map's finer half and the plants' words
   handed over across the whole territory (`VD_DETAIL_TERRITORY=1`, kept as a switch), the far words as the 128 m law's fold (B401,
-  kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (reverted).
+  kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (kept, B402;
+  its added bytes unmeasured, owed).
   NEXT: the carrier by removal at a still eye (`VD_CANOPY=0`, `VD_DEBUG_FINE_OWN=1`), then — if it is the relief (the 128 m
   channels a 256 m feature rung 9's 512 m mean averages away) — the rung's shading from the 256 m level where held, or the relief's
   fade toward its fold over rung 8's territory; priced with pairs. ALSO OWED: a version on the far record (a client's disk keeps old

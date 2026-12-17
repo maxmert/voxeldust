@@ -1528,8 +1528,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     blend over each rung's whole territory MEASURED no change (a bench switch, `VD_DETAIL_TERRITORY=1`); A FINISHED TILE'S FAR WORDS
     FROM ITS OWN 128 m CELLS, folded to the far levels (the near rungs' law; a far-copy tile keeps its 512 m law; no new form) —
     built, the home planet's 6 007 finished tiles rewritten.
-    ★ B402 (2026-12-17, "Commit all, document for the future fix"): one local commit; THE RUNG 8/9 WAVE OPEN — its carrier not the
-    detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next experiment).
+    ★ B402 (2026-12-17, "Commit all, document for the future fix" → "Also push. Let latest fixes be there, don't revert"): committed
+    and pushed, every fix kept (the mean levels' wider ask too, its bytes owed a measurement); THE RUNG 8/9 WAVE OPEN — its carrier
+    not the detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next step).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

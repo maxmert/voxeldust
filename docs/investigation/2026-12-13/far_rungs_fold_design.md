@@ -507,8 +507,9 @@ step. In the mountains the same edge changes little.
    slowed and the whole ones rose (the pieces rebuilt as the finer ground landed). Now such a fine level is the piece's own level
    spread (the piece built again as before). The pictures unchanged (session 104, `hover104`/`desc104`). KEPT (a correctness rule).
 4. THE MEAN LEVELS ASKED ONE COARSER PIECE FARTHER (the next coarser rung's whole piece as the ask's margin past each level's
-   reach, in `vd_terrain::artifact::level_reaches`): the maps without their finer level 240 against 244 — no change — and every
-   fine level (the 16 m tiles near the ground too) asked farther. REVERTED.
+   reach, `vd_terrain::artifact::fine_level_margin_m`): the maps without their finer level 240 against 244 — no change: the
+   finer ground had not landed yet, not never asked — and every fine level (the 16 m tiles near the ground too) asked farther,
+   its bytes unmeasured. KEPT on the owner's word (ruling B402: "Let latest fixes be there, don't revert").
 
 **WHAT IS LEFT, for the future fix.** None of the four changed the front, so its carrier is not the detail map's finer half, not
 the plants' words and not the far words' law. Unmeasured candidates: (a) the relief itself — the 128 m level's drainage channels

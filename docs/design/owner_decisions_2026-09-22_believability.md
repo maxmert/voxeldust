@@ -7084,8 +7084,10 @@ before, `--finished-only`, `--compare`); the home planet's 6 007 finished tiles 
 ## B402 — COMMIT ALL; THE RUNG 8/9 WAVE DOCUMENTED FOR THE FUTURE FIX (2026-12-17)
 
 **Context**: the wave's carrier not found after four measured changes (§17: the territory blend, B401's words, the detail map's
-fine level never coarser than the piece's own, the mean levels asked farther — the last reverted).
+fine level never coarser than the piece's own, the mean levels asked farther).
+**The owner, after the first commit** (which had reverted the last): **"Also push. Let latest fixes be there, don't revert"** → "Push"
+— the mean levels' wider ask restored and kept (its bytes unmeasured, owed); the commits pushed.
 **Ruling** (the owner: **"Commit all, document for the future fix. What is next in our plan?"**): ONE LOCAL COMMIT of the work since
 `56158181` (B399–B401, the descent film's three cures with the clouds' anchor, wind epoch and fade, the far words' 128 m fold, the
 detail map's own-level fallback, the territory blend as a bench switch, the diagnostics); THE RUNG 8/9 WAVE OPEN, written up in
-§17 with its measurements, the tools and the next experiment; no push.
+§17 with its measurements, the tools and the next experiment.
