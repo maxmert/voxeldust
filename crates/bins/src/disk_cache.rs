@@ -62,7 +62,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use vd_core::pose::RealmId;
-use vd_terrain::fine::tile::{RUNON_FOLD_LO, carries_runon_fold, owes_runon_fold};
+use vd_terrain::fine::tile::{
+    RUNON_FOLD_LO, carries_far_words, carries_runon_fold, owes_far_words, owes_runon_fold,
+};
 use vd_wire::channels::BulkMsg;
 
 /// The 128 m level's number in a fine tile's name (`BulkMsg::FineTilePart::level`): the level whose records carry the run-on fold.
@@ -252,8 +254,11 @@ impl DiskCache {
                     if let Some((_, dir)) = self.heads.get(&realm).cloned() {
                         let name = record_name(tile, first);
                         // ★ A 128 m RECORD OF THE RUN-ON FORM TAKES THE PLACE OF AN OLDER ONE (ruling B377 §4): written again,
-                        // so a far level the disk kept without its fold does not stand beside the wire's new one.
-                        let kept = if (tile.0 == L1_LEVEL) & carries_runon_fold(&record) {
+                        // so a far level the disk kept without its fold does not stand beside the wire's new one — ★ and one of
+                        // the far words' form (ruling B399) so.
+                        let kept = if (tile.0 == L1_LEVEL)
+                            & (carries_runon_fold(&record) | carries_far_words(&record))
+                        {
                             self.keep_again(&dir, &name, &record)
                         } else {
                             self.keep(&dir, &name, &record)
@@ -663,7 +668,8 @@ impl DiskCache {
             };
             // ★ A 128 m RECORD OWING THE RUN-ON FOLD IS NOT FINAL (ruling B377 §4): the tile's far records are forgotten and the
             // tile is the wire's for this run — every level of it, the run-on form's far copies and the near levels they join.
-            if (tile.0 == L1_LEVEL) & owes_runon_fold(&record) {
+            // ★ (Ruling B399: so is one owing the far words.)
+            if (tile.0 == L1_LEVEL) & (owes_runon_fold(&record) | owes_far_words(&record)) {
                 self.forget_far(realm, &dir, tile);
                 self.held.insert((realm, tile), 0);
                 break;

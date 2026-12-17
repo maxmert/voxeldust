@@ -301,7 +301,7 @@ pub fn range_label(bytes: &[u8]) -> Option<(u8, u8)> {
         [form, lo, count, ..]
             if matches!(
                 *form,
-                RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM
+                RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM | WORDS_RANGE_FORM
             ) =>
         {
             Some((*lo, *count))
@@ -361,16 +361,23 @@ pub const RUNON_RANGE_FORM: u8 = 8;
 /// ★ THE FIRST LEVEL A RUN-ON RECORD FOLDS (ruling B377 §2): levels 2 up — cells of 4² to 32² level-0 cells, 512 m to 4 km on the
 /// home planet; levels 0–1 read the run-on of their own ground.
 pub const RUNON_FOLD_LO: u32 = 2;
+/// ★ THE LEVELS' RECORD WITH THE FAR WORDS (ruling B399, SL6: "Yes, replace run-on (Recommended)"): a [`RUNON_RANGE_FORM`]
+/// record whose levels from [`RUNON_FOLD_LO`] each carry, after their three water planes, ONE length-prefixed block — the tile's far
+/// words at that level ([`crate::plants::far_words::encode_level`], over the level's land) — in place of the run-on fold's eight
+/// class planes, and whose list slot follows its levels when they start at level 0. The planet's shard makes it at the send
+/// ([`with_far_words`]) from the stored record and the tile's stored words; nothing stores this form but a client's disk.
+pub const WORDS_RANGE_FORM: u8 = 9;
 
 /// Whether a record's form carries the run-on fold.
 fn folds(form: u8) -> bool {
     (form == RUNON_TILE_FORM) | (form == RUNON_RANGE_FORM)
 }
 
-/// The length-prefixed codes level `k` of a record of `form` carries: its three water planes, and in the run-on forms from
-/// [`RUNON_FOLD_LO`] the fold's [`CLASSES`].
+/// The length-prefixed codes level `k` of a record of `form` carries: its three water planes, and from [`RUNON_FOLD_LO`] in the
+/// run-on forms the fold's [`CLASSES`], in [`WORDS_RANGE_FORM`] the far words' one block.
 fn codes_at(form: u8, k: u32) -> usize {
-    3 + CLASSES * usize::from(folds(form) & (k >= RUNON_FOLD_LO))
+    let far = k >= RUNON_FOLD_LO;
+    3 + CLASSES * usize::from(folds(form) & far) + usize::from((form == WORDS_RANGE_FORM) & far)
 }
 
 /// The codes of a record of `form`'s levels `lo .. hi`.
@@ -406,6 +413,29 @@ pub fn carries_runon_fold(bytes: &[u8]) -> bool {
         _ => false,
     }
 }
+/// ★ WHETHER A LEVELS' RECORD CARRIES THE FAR WORDS (ruling B399: a client's disk keeps it in place of an older one): a
+/// [`WORDS_RANGE_FORM`] record holding a level from [`RUNON_FOLD_LO`].
+#[must_use]
+pub fn carries_far_words(bytes: &[u8]) -> bool {
+    match bytes {
+        [WORDS_RANGE_FORM, lo, count, ..] => u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO,
+        _ => false,
+    }
+}
+
+/// ★ WHETHER A CLIENT'S KEPT 128 m RECORD OWES THE FAR WORDS (ruling B399, as B377 §4 for the run-on fold: the disk forgets it and
+/// the wire is asked again): a levels' record of an older form holding a level from [`RUNON_FOLD_LO`]. The words' own form, the
+/// finer levels alone and bytes that are no levels' record owe none. The caller asks it of the 128 m level's records only.
+#[must_use]
+pub fn owes_far_words(bytes: &[u8]) -> bool {
+    match bytes {
+        [WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM, lo, count, ..] => {
+            u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO
+        }
+        _ => false,
+    }
+}
+
 /// A cell wholly under water (a standing water or a carved river); a smaller share is a narrower river's tint.
 pub const WET_FULL: i32 = 255;
 
@@ -551,7 +581,7 @@ pub fn decode_river_list(bytes: &[u8]) -> Option<Vec<super::river_list::ListLink
             rest @ ..,
         ]
         | [
-            form @ (RIVER_RANGE_FORM | RUNON_RANGE_FORM),
+            form @ (RIVER_RANGE_FORM | RUNON_RANGE_FORM | WORDS_RANGE_FORM),
             0,
             count,
             _,
@@ -936,8 +966,8 @@ fn decode_water_codes(
         }
         out.level.push(level);
         out.wet.push(wet);
-        // ★ The level's run-on fold (ruling B377), read or passed over.
-        let folded = codes_at(form, k as u32) > 3;
+        // ★ The level's run-on fold (ruling B377), read or passed over (the far words' block, B399, passed over here).
+        let folded = folds(form) & (k as u32 >= RUNON_FOLD_LO);
         runon.push(if folded & fold {
             Some(pop_fold(&mut rest, s, k as u32)?)
         } else {
@@ -1099,7 +1129,7 @@ fn decode_levels_range(
     let (lo, count, ts) = (u32::from(*lo), u32::from(*count), u32::from(*ts));
     if !matches!(
         *form,
-        WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM
+        WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM | WORDS_RANGE_FORM
     ) | (count == 0)
         | (lo + count > level.mean_levels() + 1)
         | (ts < level.mean_levels())
@@ -1115,6 +1145,77 @@ fn decode_levels_range(
         fold,
     )?;
     Some((ts, lo, levels, runon))
+}
+
+/// ★ THE LEVELS' RECORD WITH THE FAR WORDS (ruling B399): a levels' record of the water's, the river list's or the run-on's form
+/// as [`WORDS_RANGE_FORM`] — each level its three water codes as they stand, a run-on level's fold passed over, and each level from
+/// [`RUNON_FOLD_LO`] its words' block `blocks(k)`; the list slot after the levels when they start at level 0 (as it stands, an empty
+/// slot for the water's form). `None` where the record is not one, or a far level has no block.
+#[must_use]
+pub fn with_far_words(range: &[u8], blocks: &dyn Fn(u32) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let [form, lo, count, ts, rest @ ..] = range else {
+        return None;
+    };
+    if !matches!(*form, WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM) {
+        return None;
+    }
+    let (lo, end) = (u32::from(*lo), u32::from(*lo) + u32::from(*count));
+    let mut rest = rest;
+    let mut out = vec![WORDS_RANGE_FORM, lo as u8, *count, *ts];
+    for k in lo..end {
+        for _ in 0..3 {
+            let (len, tail) = rest.split_first_chunk::<4>()?;
+            let n = u32::from_le_bytes(*len) as usize;
+            out.extend_from_slice(len);
+            out.extend_from_slice(tail.get(..n)?);
+            rest = &tail[n..];
+        }
+        rest = skip_codes(rest, codes_at(*form, k) - 3)?;
+        if k >= RUNON_FOLD_LO {
+            let block = blocks(k)?;
+            out.extend_from_slice(&(block.len() as u32).to_le_bytes());
+            out.extend_from_slice(&block);
+        }
+    }
+    if lo == 0 {
+        if *form == WATER_RANGE_FORM {
+            out.extend_from_slice(&0u32.to_le_bytes());
+        } else {
+            let (len, list) = rest.split_first_chunk::<4>()?;
+            out.extend_from_slice(len);
+            out.extend_from_slice(list.get(..u32::from_le_bytes(*len) as usize)?);
+        }
+    }
+    Some(out)
+}
+
+/// ★ A LEVELS' RECORD'S FAR WORDS' BLOCKS (ruling B399): each level's block at `[k − lo]` (`None` under [`RUNON_FOLD_LO`]) beside
+/// the record's water levels, as [`decode_water_range`] reads them. `None` where the record is not of [`WORDS_RANGE_FORM`] or ends
+/// early.
+#[must_use]
+pub fn decode_water_range_words(
+    bytes: &[u8],
+    level: FineLevel,
+) -> Option<(u32, u32, WaterLevels, Vec<Option<Vec<u8>>>)> {
+    let [WORDS_RANGE_FORM, _, count, _, rest @ ..] = bytes else {
+        return None;
+    };
+    let (ts, lo, levels, _) = decode_levels_range(bytes, level, false)?;
+    let mut rest = rest;
+    let mut blocks = Vec::with_capacity(usize::from(*count));
+    for k in lo..lo + u32::from(*count) {
+        rest = skip_codes(rest, 3)?;
+        blocks.push(if k >= RUNON_FOLD_LO {
+            let (len, tail) = rest.split_first_chunk::<4>()?;
+            let n = u32::from_le_bytes(*len) as usize;
+            let block = tail.get(..n)?.to_vec();
+            rest = &tail[n..];
+            Some(block)
+        } else {
+            None
+        });
+    }
+    Some((ts, lo, levels, blocks))
 }
 
 #[cfg(test)]
@@ -1491,6 +1592,72 @@ mod tests {
         assert_eq!(encode_water_levels_runon(&levels, 5, &[], &huge), None);
     }
 
+
+    /// ★ THE FAR WORDS' RECORD (ruling B399): a run-on levels' record made into the words' form carries each level's water as it
+    /// stood and each far level's block in place of its fold — read back block by block, its water read as the water's records are,
+    /// its list from level 0 kept (an empty slot for the water's form), its label the gateway's; a far level without a block, or a
+    /// record of another form, makes none.
+    #[test]
+    fn a_words_record_carries_each_far_levels_block_in_place_of_its_fold() {
+        use super::super::river_list::{ListLink, ListPoint};
+        let n = L1.mean_levels();
+        let (levels, fold) = runon_tile();
+        let p = |i: i32| ListPoint {
+            face: 0,
+            i,
+            j: 4,
+            k: 1,
+        };
+        let links = vec![ListLink {
+            from: p(3),
+            to: p(4),
+            width: 40,
+            depth: 20,
+            thalweg_cm: 900,
+            stage: 12,
+            speed: 100,
+            d50: 200,
+            state: 0,
+        }];
+        let finished = encode_water_levels_runon(&levels, 5, &links, &fold).expect("codes");
+        let block = |k: u32| Some(vec![k as u8; 3 + k as usize]);
+        for lo in [0, 2, 3] {
+            let range = water_range_record(&finished, lo, n + 1).expect("a range");
+            let words = with_far_words(&range, &block).expect("the words' form");
+            assert_eq!(words[0], WORDS_RANGE_FORM);
+            assert_eq!(range_label(&words), range_label(&range));
+            let (ts, first, back, blocks) = decode_water_range_words(&words, L1).expect("decodes");
+            assert_eq!((ts, first), (5, lo));
+            assert_eq!(back, decode_water_range(&range, L1).expect("decodes").2);
+            assert_eq!(decode_water_range(&words, L1).map(|r| r.2), Some(back));
+            for (k, b) in (lo..=n).zip(&blocks) {
+                assert_eq!(*b, (k >= RUNON_FOLD_LO).then(|| vec![k as u8; 3 + k as usize]));
+            }
+            let list = if lo == 0 { links.clone() } else { Vec::new() };
+            assert_eq!(decode_river_list(&words), Some(list));
+            // The run-on reader reads no fold from it.
+            assert!(decode_water_range_runon(&words, L1).is_some_and(|r| r.3.iter().all(Option::is_none)));
+        }
+        // The water's form: an empty list slot from level 0.
+        let water = water_range_record(&encode_water_levels(&levels, 5).expect("codes"), 0, n + 1).expect("a range");
+        let words = with_far_words(&water, &block).expect("the words' form");
+        assert_eq!(decode_river_list(&words), Some(Vec::new()));
+        assert!(decode_water_range_words(&words, L1).is_some());
+        // No block for a far level, another form, a record cut short: none.
+        let range = water_range_record(&finished, 2, n + 1).expect("a range");
+        assert_eq!(with_far_words(&range, &|k| (k != 4).then(|| vec![1])), None);
+        assert_eq!(with_far_words(&finished, &block), None);
+        assert_eq!(with_far_words(&range[..range.len() - 1], &block), None);
+        assert_eq!(decode_water_range_words(&range, L1), None);
+        // The disk's rules: a far words' record carries them; an older far record owes them; finer levels alone neither.
+        let words = with_far_words(&range, &block).expect("the words' form");
+        assert!(carries_far_words(&words) & !owes_far_words(&words));
+        assert!(!carries_far_words(&range) & owes_far_words(&range));
+        let near = water_range_record(&finished, 0, 2).expect("a range");
+        let near_words = with_far_words(&near, &block).expect("the words' form");
+        assert!(!owes_far_words(&near) & !carries_far_words(&near_words));
+        assert!(!owes_far_words(&finished));
+    }
     /// ★ A FOLD THAT DOES NOT COUNT ITS CELLS IS REFUSED (ruling B377): a level's cell whose counts are not its `4^k` level-0
     /// cells, or hold a count under nought, refuses the record to the fold's reader; a record cut short in its fold refuses both
     /// readers.

@@ -2,6 +2,8 @@
 //! the plants themselves, computed once by the planet's shard from the stored world, read the same on every host.
 
 pub mod facts;
+pub mod far_canopy;
+pub mod far_words;
 pub mod field;
 pub mod record;
 pub mod rocks;

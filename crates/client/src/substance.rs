@@ -338,6 +338,14 @@ pub enum NodeDraw {
     Water,
 }
 
+/// ★ THE FAR CANOPY'S RUN CONTROL (ruling B398 step 4): `VD_FAR_CANOPY=0` draws the far texels' plants as before it (the far shares'
+/// cover law past the row square) — a bench's control for the pictures' "before", never the product's.
+#[must_use]
+pub fn far_canopy_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_CANOPY").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// ★ THE LANDSLIDES' ROCK PLACED OVER THE FINE CELLS (rulings B375–B376, the owner: "Yes, finish it"): the node law's bare share
 /// (`vd_terrain::substance::landslide_bare_share` over the climate's production) placed over the 16 m cells by the soil's potential,
 /// the crowns on what it leaves — THE DEFAULT; `VD_BENCH_ROCK_LANDSLIDE=0` the control (B362's one soil: the 16 m law's own line).
@@ -614,6 +622,9 @@ pub const TODAY: TexelWords = TexelWords {
     grass_seasons: 0,
 };
 
+/// The rock kind a land texel draws where its outcrop holds no bedrock ([`texel_words_plants`]): the weathered face (today's).
+const NO_BEDROCK: usize = Material::WeatheredRockFace as usize;
+
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
 /// with its share of the composition's whole; `None` for an empty composition.
 fn mean_and_strongest(
@@ -841,11 +852,19 @@ pub fn texel_words_plants(
             ..TODAY
         };
     }
-    // No land node: no rock composition either (a land node's province rocks sum to its weight).
-    let Some((rock_colour, rock_kind, rock_share)) = mean_and_strongest(&rock, |k| LAW_COLOUR[k])
-    else {
+    // No land node: today's words (the sea's own ground is drawn above).
+    if weight <= 0.0 {
         return TODAY;
-    };
+    }
+    // ★ A LAND WHOSE OUTCROP HOLDS NO BEDROCK (2026-12-14, the 3 000 km view's plain stair-steps; B227, B233): the record's outcrop
+    // rule names a till's or a talus' gravel, an ejecta's regolith or an evaporite's salt where no bedrock reaches the ground, and
+    // the bedrock composition is then empty — MEASURED: the far shares' rock planes nought over land and plants at every far cell
+    // of the home planet's till plains, and their near nodes alike, so the whole texel (its cover, plants and canopy) was drawn as
+    // today's paint (`TODAY`), a block of soil with no forest at every rung past the on-foot one. Its land is drawn as land: only
+    // the bare share's kind is unnamed here, the weathered face its stand-in — a NAMED INTERIM until the outcrop's gravel, salt and
+    // regolith join the rock composition the nodes and the far shares carry (the on-foot drawing reads the record's own bands).
+    let (rock_colour, rock_kind, rock_share) = mean_and_strongest(&rock, |k| LAW_COLOUR[k])
+        .unwrap_or((TODAY.rock, NO_BEDROCK, 1.0));
     // ★ THE PLANTS ARE COVER KINDS (ruling B220): they take their share of the ground out of the soil-mantled cover (its
     // whole at most), each form by its own plants; the soils keep the rest in their own proportions.
     let soil: f64 = cover[ROCK_MATERIALS..].iter().sum();
@@ -930,7 +949,11 @@ pub fn texel_words_plants(
             Material::Soil as usize - ROCK_MATERIALS,
             1.0,
         ));
-    let (rock_kind2, rock_split) = second(&rock, rock_kind);
+    let (rock_kind2, rock_split) = if rock_kind == NO_BEDROCK {
+        (NO_BEDROCK, 1.0)
+    } else {
+        second(&rock, rock_kind)
+    };
     let (cover_next, cover_split) = second(&comp, cover_best);
     TexelWords {
         cover: cover_colour,
@@ -1090,7 +1113,10 @@ pub struct MaterialMap {
     /// ★ THE CANOPY PLANES THE BUILD WAITS FOR (ruling B379, `crate::canopy_ahead`): the 16 m tiles whose planes it found missing
     /// (read by the 128 m level's law) or made before a neighbour landed; the piece is built again once they are made
     /// (`crate::chunks::ChunkGeometry::canopy_wait`). Empty for a build that read every plane it needed.
-    pub canopy_wait: Vec<vd_terrain::fine::l1::TileKey>,
+    pub canopy_wait: Vec<crate::canopy_ahead::PlaneKey>,
+    /// ★ BUILT BEFORE THE FAR RECORD LANDED with a texel that reads the far fold (ruling B398 step 4): its canopy words are the far
+    /// canopy's once the record is here, so the piece is built again then (`crate::chunks::ChunkGeometry::far`'s wait).
+    pub awaits_far: bool,
 }
 
 impl MaterialMap {
@@ -1109,6 +1135,7 @@ impl MaterialMap {
             g: Vec::new(),
             awaits_climate: false,
             canopy_wait: Vec::new(),
+            awaits_far: false,
         }
     }
 }
@@ -1136,6 +1163,71 @@ pub fn texel_nodes(
         ((1.0 - fi) * fj, node_at(lattice, face, ni, nj + 1)),
         (fi * fj, node_at(lattice, face, ni + 1, nj + 1)),
     ]
+}
+
+/// ★ A PIECE COLUMN'S FAR WORD (ruling B399): the column `(ci, cj)` of `face` at the level `k` of the 128 m book whose cell the
+/// column is — its far words' crowns (the trees and the shrubs) and bare rock, as the fine plants word carries them, with the crowns'
+/// kind `code(trees, shrubs)` from the column's shares; for a column coarser than the book's coarsest level, the mean of the land
+/// cells under it whose words are held. `None` under the far words' first level or where no cell under it holds words.
+fn far_word(
+    book: &vd_terrain::fine::read::FineBook,
+    (face, k): (Face, u8),
+    (ci, cj): (i32, i32),
+    code: impl FnOnce(f64, f64) -> u8,
+) -> Option<[u8; 4]> {
+    use vd_terrain::plants::far_words::{BARE, SHRUBS, TREES, WORDS_LO};
+    let k = u32::from(k);
+    let top = book.level().mean_levels();
+    if k < WORDS_LO {
+        return None;
+    }
+    let (level, span) = if k <= top { (k, 1i64) } else { (top, 1i64 << (k - top)) };
+    // ★ THE COLUMN'S HELD LAND (2026-12-15, the 2 500 km island's pale squares — MEASURED by the canopy paint: the crest's and the
+    // coast's columns unwritten, the material texels' 15 km crowns drawn there): a coarser column's mean over the cells under it
+    // that hold words — a sea or lake cell holds none, nor a tile with no words — where one such cell left the whole column
+    // unwritten. (`VD_FAR_WORD_PARTIAL=0`, a bench's control: every cell needed, as before.)
+    let (mut crowns, mut bare, mut held) = (0.0, 0.0, 0usize);
+    let (mut trees, mut shrubs) = (0.0, 0.0);
+    for y in 0..span {
+        for x in 0..span {
+            let Some(w) = book.word_at(face, level, i64::from(ci) * span + x, i64::from(cj) * span + y) else {
+                if far_word_partial() {
+                    continue;
+                }
+                return None;
+            };
+            crowns += (f64::from(w[TREES]) + f64::from(w[SHRUBS])).min(254.0);
+            bare += f64::from(w[BARE]);
+            trees += f64::from(w[TREES]);
+            shrubs += f64::from(w[SHRUBS]);
+            held += 1;
+        }
+    }
+    if held == 0 {
+        return None;
+    }
+    let n = held as f64;
+    let code = code(trees / n / 255.0, shrubs / n / 255.0) & (crate::ecotone::FINE_LINE_FLAG - 1);
+    Some([(crowns / n).round() as u8, (bare / n).round() as u8, code, 255])
+}
+
+/// The far columns' own crowns' kind ([`far_word`]'s code by the column's nodes); `VD_FAR_COLUMN_KIND=0` a bench's control (the
+/// material texel's code, as before).
+fn far_column_kind() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_COLUMN_KIND").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// The far word's held-land reading ([`far_word`]); `VD_FAR_WORD_PARTIAL=0` a bench's control (every cell under a column needed).
+fn far_word_partial() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_WORD_PARTIAL").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// A bench's reading's switch (`VD_DEBUG_TEXEL_PATH`), read once.
+fn debug_texel_path() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_DEBUG_TEXEL_PATH").is_ok())
 }
 
 /// A bench's reading's switch (`VD_DEBUG_PLANTS_NONE`), read once.
@@ -1438,7 +1530,10 @@ pub fn material_map_at(
         // is never built again for a record that will not come.
         awaits_climate: life && !a.wind_held(),
         canopy_wait: Vec::new(),
+        awaits_far: false,
     };
+    // (Whether any texel read the far fold: such a piece built before the far record waits for it.)
+    let mut any_far = false;
     // ★ THE FAR SHARES (ruling B247 item 3, `crate::far_fold`): a far texel's ground the fold of the nodes under it, inside
     // the row square or outside it; `None` before the shard's fold lands (or under `VD_FAR_SHARES=0`): its nodes.
     let fold = crate::far_fold::of(a);
@@ -1460,20 +1555,47 @@ pub fn material_map_at(
         if debug_plants_none() && unheld && !folded_here {
             texels_today += 1;
         }
-        let near: Vec<(f64, Option<NodeDraw>)> = match fold.and_then(|f| {
+        let folded = fold.and_then(|f| {
             f.texel(
                 &lattice,
                 footprint,
                 (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS),
                 unheld,
             )
-        }) {
+        });
+        let far_texel = folded.is_some();
+        any_far |= far_texel;
+        let near: Vec<(f64, Option<NodeDraw>)> = match folded {
             Some(folded) => folded,
             None => four
                 .iter()
                 .map(|&(w, n)| (w, draws.get(&n).copied()))
                 .collect(),
         };
+        // ★ THE FAR CANOPY (ruling B398 step 4; B227): a texel that reads the far shares' fold reads the canopy law's fold over the
+        // solved ground too — past the row square, where no node's row is held for the law, and at the far rungs alike — the words a
+        // texel there draws (`crate::ecotone::far_canopy_forms`). MEASURED before (3 000 km): every texel past the 25 row tiles
+        // held drew no canopy word, the row square's straight edges standing across the land.
+        let far_plants = (far_texel
+            && crate::ecotone::canopy_on()
+            && far_canopy_on()
+            && ecotone.is_some())
+            .then(|| a.far_canopy())
+            .flatten()
+            .and_then(|fc| {
+                let scale = f64::from(1u32 << rung) / f64::from(lattice.cells_per_node);
+                let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+                let at = |c: i32, t: usize| {
+                    (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * scale
+                };
+                fc.texel(
+                    &lattice,
+                    face,
+                    (at(x, tx), at(y, ty)),
+                    MATERIAL_STEP * scale,
+                )
+            })
+            .map(|c| crate::ecotone::far_canopy_forms(&c));
         // The texel's threshold from its land nodes' soil and recharge, blended; its wet share over the 16 m index.
         let (mut weight, mut z, mut q) = (0.0, 0.0, 0.0);
         for (w, d) in &near {
@@ -1538,75 +1660,81 @@ pub fn material_map_at(
                 crate::wet::SeaTexel::default(),
             ),
         };
-        // ★ THE ECOTONE BENCH'S SWITCH (`crate::ecotone`; off: `None`, today's words): the texel's own plants.
-        let own_plants = ecotone.as_mut().and_then(|f| {
-            let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
-            let scale = f64::from(1u32 << rung);
-            let centre =
-                |c: i32, t: usize| (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * scale;
-            // ★ THE BLOTCHES' BENCH (`crate::ecotone::placing`): today's plants, each node's exposure placed on its cells.
-            if crate::ecotone::placing() {
+        // ★ THE ECOTONE BENCH'S SWITCH (`crate::ecotone`; off: `None`, today's words): the texel's own plants — the far canopy's
+        // where the texel reads it.
+        let own_plants = if let Some(forms) = far_plants {
+            Some((Some(forms), None))
+        } else {
+            ecotone.as_mut().and_then(|f| {
+                let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+                let scale = f64::from(1u32 << rung);
+                let centre = |c: i32, t: usize| {
+                    (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * scale
+                };
+                // ★ THE BLOTCHES' BENCH (`crate::ecotone::placing`): today's plants, each node's exposure placed on its cells.
+                if crate::ecotone::placing() {
+                    let land: Vec<(f64, u32, f64)> = four
+                        .iter()
+                        .filter_map(|&(w, n)| match draws.get(&n) {
+                            Some(NodeDraw::Land { exposure, .. }) => Some((w, n, *exposure)),
+                            _ => None,
+                        })
+                        .collect();
+                    let bare = f.placed(
+                        face,
+                        rung,
+                        (centre(x, tx), centre(y, ty)),
+                        MATERIAL_STEP * scale,
+                        &land,
+                    );
+                    // ★ THE CANOPY BY THE WATER (B296, the default): the plants and the floor by Walter's two layers beside the
+                    // rock's placing.
+                    let plants = crate::ecotone::canopy_on()
+                        .then(|| {
+                            // Every one of the four nodes (the law reads each one's row from the artifact and refuses the sea's):
+                            // a far texel's nodes are often not the piece's held ones, and the canopy must not stop where the
+                            // held square does.
+                            let soils: Vec<(f64, u32, f64)> = four
+                                .iter()
+                                .map(|&(w, n)| match draws.get(&n) {
+                                    Some(NodeDraw::Land { soil_m, .. }) => (w, n, *soil_m),
+                                    _ => (w, n, 0.0),
+                                })
+                                .collect();
+                            f.texel(
+                                face,
+                                rung,
+                                (centre(x, tx), centre(y, ty)),
+                                MATERIAL_STEP * scale,
+                                &soils,
+                            )
+                            .and_then(|(p, _)| p)
+                        })
+                        .flatten();
+                    // (The canopy's plants stand on every rung: the rock's placing reads the 16 m level alone and names nothing
+                    // above its top rung — FOUND 2026-11-27 on the owner's descent: the canopy's plants were dropped there with
+                    // it, and from 15 km the forest went beige.)
+                    return match (plants, bare) {
+                        (None, None) => None,
+                        (plants, bare) => Some((plants, bare)),
+                    };
+                }
                 let land: Vec<(f64, u32, f64)> = four
                     .iter()
                     .filter_map(|&(w, n)| match draws.get(&n) {
-                        Some(NodeDraw::Land { exposure, .. }) => Some((w, n, *exposure)),
+                        Some(NodeDraw::Land { soil_m, .. }) => Some((w, n, *soil_m)),
                         _ => None,
                     })
                     .collect();
-                let bare = f.placed(
+                f.texel(
                     face,
                     rung,
                     (centre(x, tx), centre(y, ty)),
                     MATERIAL_STEP * scale,
                     &land,
-                );
-                // ★ THE CANOPY BY THE WATER (B296, the default): the plants and the floor by Walter's two layers beside the
-                // rock's placing.
-                let plants = crate::ecotone::canopy_on()
-                    .then(|| {
-                        // Every one of the four nodes (the law reads each one's row from the artifact and refuses the sea's):
-                        // a far texel's nodes are often not the piece's held ones, and the canopy must not stop where the
-                        // held square does.
-                        let soils: Vec<(f64, u32, f64)> = four
-                            .iter()
-                            .map(|&(w, n)| match draws.get(&n) {
-                                Some(NodeDraw::Land { soil_m, .. }) => (w, n, *soil_m),
-                                _ => (w, n, 0.0),
-                            })
-                            .collect();
-                        f.texel(
-                            face,
-                            rung,
-                            (centre(x, tx), centre(y, ty)),
-                            MATERIAL_STEP * scale,
-                            &soils,
-                        )
-                        .and_then(|(p, _)| p)
-                    })
-                    .flatten();
-                // (The canopy's plants stand on every rung: the rock's placing reads the 16 m level alone and names nothing
-                // above its top rung — FOUND 2026-11-27 on the owner's descent: the canopy's plants were dropped there with
-                // it, and from 15 km the forest went beige.)
-                return match (plants, bare) {
-                    (None, None) => None,
-                    (plants, bare) => Some((plants, bare)),
-                };
-            }
-            let land: Vec<(f64, u32, f64)> = four
-                .iter()
-                .filter_map(|&(w, n)| match draws.get(&n) {
-                    Some(NodeDraw::Land { soil_m, .. }) => Some((w, n, *soil_m)),
-                    _ => None,
-                })
-                .collect();
-            f.texel(
-                face,
-                rung,
-                (centre(x, tx), centre(y, ty)),
-                MATERIAL_STEP * scale,
-                &land,
-            )
-        });
+                )
+            })
+        };
         let (own_plants, own_bare) = own_plants.unwrap_or((None, None));
         // (A bench's reading, `VD_DEBUG_PLANTS_NONE`: the texels the canopy law named no plants for, by reason.)
         if debug_plants_none() {
@@ -1618,14 +1746,26 @@ pub fn material_map_at(
                 plants_none.2 += 1;
             }
         }
-        let [pa, pb, mut pc, pd, pe, pf] = pack(&texel_words_plants(
-            &near,
-            wet,
-            (beach, sea),
-            warm,
-            own_plants,
-            own_bare,
-        ));
+        let mut words_k = texel_words_plants(&near, wet, (beach, sea), warm, own_plants, own_bare);
+        // ★ THE TEXELS' PATHS PAINTED (a bench's reading, `VD_DEBUG_TEXEL_PATH`, 2026-12-14: the 3 000 km view's plain stair-steps):
+        // green a far texel with the far canopy, blue a far texel without it, grey a near texel with its law's plants, red a near
+        // texel without them, yellow a texel no land node answered.
+        if debug_texel_path() {
+            let mark = if words_k == TODAY {
+                [0.6, 0.6, 0.0]
+            } else {
+                match (far_texel, far_plants.is_some(), own_plants.is_some()) {
+                    (true, true, _) => [0.0, 0.5, 0.0],
+                    (true, false, _) => [0.0, 0.0, 0.6],
+                    (false, _, true) => [0.3, 0.3, 0.3],
+                    (false, _, false) => [0.6, 0.0, 0.0],
+                }
+            };
+            words_k.cover = mark;
+            words_k.rock = mark;
+            words_k.exposure = 0.0;
+        }
+        let [pa, pb, mut pc, pd, pe, pf] = pack(&words_k);
         // ★ THE GULLY SNOW'S DEPTH (ruling B281) in the written byte's free bits over the life form: sixteen steps
         // (`crate::snow_deposit::depth_level`); the drawing keeps it where it passes the melt at the pixel's own height.
         if let Some(f) = &mut snow_field {
@@ -1703,6 +1843,13 @@ pub fn material_map_at(
         let chunk = CHUNK_EDGE as i32;
         let mut g = Vec::with_capacity(own * own);
         let mut any = false;
+        // ★ THE FAR WORDS AT THE PIECE'S COLUMNS (ruling B399): past the 16 m level's reach, each column the planet's shard's own
+        // word at the 128 m level's cell the column IS (rung `7 + k` is level `k`), coarser rungs the exact mean of the cells
+        // under the column — one word a geometry cell where the material texels' 3.875 columns drew the far view 4–14 pixels wide.
+        let far_words = a
+            .fine()
+            .filter(|_| crate::ecotone::far_words_on() && crate::ecotone::far_word_cells_on())
+            .map(|book| (book, l1.rung()));
         for b in 0..own as i32 {
             for a in 0..own as i32 {
                 let (ci, cj) = (x * chunk + a + first, y * chunk + b + first);
@@ -1718,7 +1865,42 @@ pub fn material_map_at(
                             (w.to_f64(), n, e)
                         })
                         .collect();
-                let word = f.fine_word(face, rung, at, scale, &nodes);
+                // The crowns' kind at the column where no finer plane names it: the material texel's own code (the shader's
+                // nearest texel).
+                let texel_code = || {
+                    let t = |c: i32| {
+                        ((f64::from(c) + 0.5) / MATERIAL_STEP + 1.0)
+                            .floor()
+                            .clamp(0.0, (MATERIAL_TEXELS - 1) as f64) as usize
+                    };
+                    map.e
+                        .get(t(b + first) * MATERIAL_TEXELS + t(a + first))
+                        .map_or(0, |e| e[2])
+                };
+                let word = f
+                    .fine_word(face, rung, at, scale, &nodes)
+                    // ★ RUNGS 7–8 (ruling B399): the 128 m level's own plane at the column, made ahead from the finished tile.
+                    .or_else(|| {
+                        let k = rung.checked_sub(l1.rung())?;
+                        let (crowns, bare) =
+                            f.l1_column(face, u32::from(k), (i64::from(ci), i64::from(cj)))?;
+                        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        let code = texel_code() & (crate::ecotone::FINE_LINE_FLAG - 1);
+                        Some([byte(crowns), byte(bare), code, 255])
+                    })
+                    .or_else(|| {
+                        let (book, base) = far_words.as_ref()?;
+                        // ★ The crowns' kind at the column by its own nodes (`Field::column_code`), the material texel's code only
+                        // where no node names a stand (`VD_FAR_COLUMN_KIND=0`, a bench's control: the texel's code everywhere).
+                        far_word(book, (face, rung.checked_sub(*base)?), (ci, cj), |trees, shrubs| {
+                            far_column_kind()
+                                .then(|| f.column_code(&nodes, trees, shrubs))
+                                .flatten()
+                                .map_or_else(texel_code, |c| {
+                                    c.round().clamp(0.0, f64::from(crate::ecotone::FINE_LINE_FLAG - 1)) as u8
+                                })
+                        })
+                    });
                 any |= word.is_some();
                 g.push(word.unwrap_or([0; 4]));
             }
@@ -1745,6 +1927,13 @@ pub fn material_map_at(
             map.g = g;
         }
     }
+    // ★ (B398 step 4: a piece whose far texels drew before the far record waits for it, where the canopy law draws and a far record
+    // comes — a body with a fine level.)
+    map.awaits_far = any_far
+        && ecotone.is_some()
+        && crate::ecotone::canopy_on()
+        && !a.far_applied()
+        && vd_terrain::fine::read::applies(a.head.sea_m);
     map.canopy_wait = ecotone.map(|f| f.canopy_wait()).unwrap_or_default();
     map
 }
@@ -2079,6 +2268,41 @@ mod tests {
         {
             assert!((c - l).abs() < 1e-12);
         }
+        // ★ A LAND WHOSE OUTCROP HOLDS NO BEDROCK (2026-12-14): a till plain's grassland node, its bedrock composition empty — land
+        // words (its soil and its grass), never today's; the bare share's kind the weathered face (the named interim).
+        let till = NodeDraw::Land {
+            exposure: 0.1,
+            rock: [0.0; ROCK_MATERIALS],
+            cover: {
+                let mut c = [0.0; MATERIALS];
+                c[Material::SoilYoung.index()] = 0.9;
+                c
+            },
+            plant: 0.6,
+            form: LifeForm::Grass as u8,
+            soil_m: 0.0,
+            recharge: 0.0,
+            floor: [0.0; 3],
+        };
+        let w = texel_words(&[(1.0, Some(till))]);
+        assert_ne!(w, TODAY);
+        assert_eq!(
+            (w.cover_kind, w.cover_kind2),
+            (
+                GroundKind::Plants(LifeForm::Grass),
+                GroundKind::Material(Material::SoilYoung)
+            )
+        );
+        assert!((w.exposure - 0.1).abs() < 1e-12);
+        assert_eq!(
+            (w.rock_kind, w.rock_kind2, w.rock_split, w.rock),
+            (
+                Material::WeatheredRockFace,
+                Material::WeatheredRockFace,
+                1.0,
+                TODAY.rock
+            )
+        );
         // ★ THE SEA FLOOR (rulings B333–B335): a texel wholly over the sea floor takes the floor's sediment as its cover and its
         // bare rock as its exposure (today's rock words); half under the water beside a rocky node, the floor's mud takes half
         // the cover and the floor's rock half its share of the exposure.

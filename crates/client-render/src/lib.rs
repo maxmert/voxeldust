@@ -677,6 +677,19 @@ pub(crate) const ATTRIBUTE_DETAIL: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderDetail", 0x5741_001E, VertexFormat::Uint16x4);
 const DETAIL_SHADER_LOCATION: u32 = 17;
 const DETAIL_SHADER_DEF: &str = "DETAIL_MAP";
+/// ★ THE DETAIL OVER THE PIECE'S WHOLE TERRITORY (2026-12-17, the descent film's wave; `ladder_fade.wesl`'s `detail_whole`): the
+/// detail map's finer half and the plants' words hand over across each piece's whole territory, log-linear in the distance —
+/// A BENCH'S SWITCH (`VD_DETAIL_TERRITORY=1`): MEASURED on the descent (one session, the clouds held) the pictures 0.7 levels
+/// apart and the ring the same, the front being the rungs' content (the 8/9 words' seam), not the band's width; the default
+/// hands over across the fade-out band alone (`DETAIL_BAND`).
+const DETAIL_BAND_SHADER_DEF: &str = "DETAIL_BAND";
+
+/// Whether the detail hands over across the fade-out band alone (the default; `VD_DETAIL_TERRITORY=1` the whole territory).
+fn detail_band_only() -> bool {
+    static BAND: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| !std::env::var("VD_DETAIL_TERRITORY").is_ok_and(|v| v.trim() == "1"));
+    *BAND
+}
 /// The shading's diagnostic switch and its define (`VD_TERRAIN_DEBUG=1`).
 const TERRAIN_DEBUG_ENV: &str = "VD_TERRAIN_DEBUG";
 const TERRAIN_DEBUG_SHADER_DEF: &str = "TERRAIN_DEBUG";
@@ -966,6 +979,9 @@ fn ground_vertex_layout(
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(DETAIL_SHADER_DEF.into());
                 fragment.shader_defs.push("VERTEX_TANGENTS".into());
+                if detail_band_only() {
+                    fragment.shader_defs.push(DETAIL_BAND_SHADER_DEF.into());
+                }
             }
         }
         // ★ THE SEA (ruling B109): a sheet carries its water's words beside its floor's paint.

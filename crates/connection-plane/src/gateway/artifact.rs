@@ -1326,13 +1326,22 @@ pub(crate) fn serve_artifacts(
             // artifact, its far lake list goes out once — before any fine level, to a session that reads it. MEASURED
             // before (2026-10-19, the rung pictures): served after the fine levels, the list waited while the tiles took
             // every beat's budget, and until it came rung 13 and up drew no lake at all.
+            // ★ PART BY PART IN THE BEAT'S BUDGET (2026-12-14, B398's far ground): the record's next part kept for the next beat —
+            // MEASURED: the far ground's 5.5 MB in one beat passed the client link's 4 MB retry buffer (the plants' pieces' limit,
+            // B396), as the 300 KB list it replaced never did.
+            let next = match session.lakes_sent.get(&realm) {
+                Some(&(digest, next)) if digest == cache.digest => next,
+                _ => 0,
+            };
             if session.negotiated_minor >= LAKES_MINOR
                 && budget > 0
                 && session.artifact_held.get(&realm) == Some(&cache.digest)
-                && session.lakes_sent.get(&realm) != Some(&cache.digest)
                 && let Some(parts) = cache.lakes_whole()
+                && next < parts.len()
             {
-                for bytes in parts {
+                let mut k = next;
+                while k < parts.len() && budget > 0 {
+                    let bytes = parts[k];
                     push_control(
                         outbox,
                         session.client,
@@ -1342,13 +1351,17 @@ pub(crate) fn serve_artifacts(
                     );
                     stats.artifact_parts_served += 1;
                     budget = budget.saturating_sub(bytes.len());
+                    k += 1;
                 }
-                session.lakes_sent.insert(realm, cache.digest);
-                tracing::info!(
-                    realm = %realm,
-                    client = ?session.client,
-                    "the realm's far lake list is served to a session (ruling B116)"
-                );
+                session.lakes_sent.insert(realm, (cache.digest, k));
+                if k == parts.len() {
+                    tracing::info!(
+                        realm = %realm,
+                        client = ?session.client,
+                        parts = parts.len(),
+                        "the realm's far record is served to a session whole (ruling B116, B398)"
+                    );
+                }
             }
             // ★ THE FINE LEVELS BY THIS SESSION'S OWN DISTANCE (ruling B87), whatever realm it stands in: the nearest tile
             // first, each tile's levels the session lacks the coarsest first, from the realm's cache, in the beat's

@@ -1933,6 +1933,12 @@ struct Drawn {
     /// no entity, no draw and no placement. MEASURED at the hull stand: 4 655 of 17 036 built chunks are empty.
     entity: Option<Entity>,
     twin: Option<Entity>,
+    /// ★ THE MESHES RIDING ON IT (the descent's light sea, 2026-12-16): its sea sheet, its floor under the water and an
+    /// ablation's other parts — children drawn by the ground's fade shader with the chunk's own tag, so every rewrite of the
+    /// tag (an open quarter, a covered stand-in) reaches them too ([`Drawn::retag`]). MEASURED before: the sheet kept its
+    /// landing stamp, so over an open quarter the ground stood at its own height while its sea sank by the rung's whole sink
+    /// (≥ 6 km at rung 12) — the water read pale through the air under the sea until the finer ground landed.
+    riders: Vec<Entity>,
     counts: [u64; 4],
     /// The mesh's bytes as the engine uploads them (M8-2): the vertex buffer and the indices.
     bytes: u64,
@@ -1956,6 +1962,27 @@ struct Drawn {
         crate::detail::DetailLease,
         Arc<vd_client::detail::DetailMap>,
     )>,
+}
+
+impl Drawn {
+    /// ★ THE TAG REWRITTEN ON EVERY MESH THE CHUNK DRAWS: its entity, its probe twin and its riders (the sea sheet, the floor,
+    /// the ablation's parts) — one tag, so the sea stands or sinks with its own ground.
+    fn retag(&mut self, commands: &mut Commands, tag: u32) {
+        if tag == self.tag {
+            return;
+        }
+        self.tag = tag;
+        let riders = riders_retag_on().then_some(self.riders.iter().copied());
+        for entity in self.entity.into_iter().chain(self.twin).chain(riders.into_iter().flatten()) {
+            commands.entity(entity).insert(bevy::mesh::MeshTag::new(tag));
+        }
+    }
+}
+
+/// The riders' retag (`VD_RIDERS_RETAG=0` the before: the sea sheet and the floor keep their landing stamp).
+fn riders_retag_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_RIDERS_RETAG").map_or(true, |v| v != "0"))
 }
 
 /// ★ WHAT A HELD-BACK PIECE KEEPS ASIDE while it is out of the picture (B373): its relief base mesh and its detail slot at
@@ -3530,19 +3557,7 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
         }
     }
     let mut quartered: BTreeSet<(RealmId, ChunkKey)> = BTreeSet::new();
-    let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| {
-        if tag != drawn.tag {
-            drawn.tag = tag;
-            if let Some(entity) = drawn.entity {
-                commands
-                    .entity(entity)
-                    .insert(bevy::mesh::MeshTag::new(tag));
-            }
-            if let Some(twin) = drawn.twin {
-                commands.entity(twin).insert(bevy::mesh::MeshTag::new(tag));
-            }
-        }
-    };
+    let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| drawn.retag(commands, tag);
     for ((realm, column), quarters) in &open {
         let top = ChunkKey {
             z: i32::MAX,
@@ -4819,17 +4834,7 @@ pub(crate) fn sync_terrain(
                 standing_no_more.push((*realm, *key));
             }
             if settled & !covered & arrived {
-                drawn.tag = vd_client::arrival::covered_stamp(now_ticks);
-                if let Some(entity) = drawn.entity {
-                    commands
-                        .entity(entity)
-                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
-                }
-                if let Some(twin) = drawn.twin {
-                    commands
-                        .entity(twin)
-                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
-                }
+                drawn.retag(&mut commands, vd_client::arrival::covered_stamp(now_ticks));
             }
         }
         for stood in &standing_no_more {
@@ -5453,7 +5458,12 @@ pub(crate) fn sync_terrain(
             // (B383's reading: the piece's state past the words' own flags.)
             let mut record = record;
             if crate::detail::piece_state_debug() {
-                record[3] |= crate::detail::piece_state_bits(map, ready.geometry.incomplete());
+                record[3] |=
+                    crate::detail::piece_state_bits(
+                    map,
+                    ready.geometry.incomplete(),
+                    (key.rung, key.face.index()),
+                );
             }
             terrain.detail.words_ramp(lease.slot(), record);
         }
@@ -5619,6 +5629,7 @@ pub(crate) fn sync_terrain(
                 .is_some_and(|l| l.wanted.is_hidden(key))
             & !casts_itself
             & !terrain.config.no_occlusion;
+        let mut riders: Vec<Entity> = Vec::new();
         let (entity, twin) = match (empty, mesh) {
             (true, _) => (None, None),
             (false, mesh) => {
@@ -5714,6 +5725,7 @@ pub(crate) fn sync_terrain(
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
                     commands.entity(entity).add_child(sheet);
+                    riders.push(sheet);
                 }
                 // ★ THE FLOOR (V3a) rides as the chunk's child too, with the chunk's own material: under the opaque top it
                 // draws nothing from above; an eye under the water sees it.
@@ -5742,11 +5754,12 @@ pub(crate) fn sync_terrain(
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
                     commands.entity(entity).add_child(under);
+                    riders.push(under);
                 }
                 // The other parts of a split chunk ride on it as children: placed with it, despawned with it.
                 if ablate {
                     for part in 1..split_draws {
-                        commands.spawn((
+                        let rider = commands.spawn((
                             Mesh3d(meshes.add(part_of(part))),
                             MeshMaterial3d(part_material.clone()),
                             Transform::default(),
@@ -5754,6 +5767,7 @@ pub(crate) fn sync_terrain(
                             bevy::mesh::MeshTag::new(stamp),
                             ChildOf(entity),
                         ));
+                        riders.push(rider.id());
                     }
                 }
                 let twin = probe_materials.as_mut().zip(mesh).map(|(pm, mesh)| {
@@ -5813,6 +5827,7 @@ pub(crate) fn sync_terrain(
             Drawn {
                 entity,
                 twin,
+                riders,
                 counts,
                 bytes,
                 caster,

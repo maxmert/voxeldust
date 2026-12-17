@@ -7032,3 +7032,60 @@ relief's shade, the materials from the fine level) and ONE BIT PER 128 m TILE (t
 disk cache; the client reads it from rung 13 up, and rung 12 over a tile the advance never solves reads the rows; ONE MACHINERY FOR
 EVERY PLANET AND MOON; the far lakes' list retires into it; stills at 20 000 km, 3 000 km and 400 km and the orbit film before and
 after.
+
+## B399 — THE FAR RUNGS' WORDS PER GEOMETRY CELL, COMPUTED BY THE SHARD; SL6 YES IN PLACE OF THE RUN-ON (2026-12-15)
+
+**Context**: the owner on the 3 000 km still: "quite a lot of parts are blurred … The only thing that should blur the view is the
+athmosphere" → "Yes, let's try that. Please remember, only generic solutions that works for any planets or objects". MEASURED (the far
+design §12): the relief's shade at the pixel at every height, the colours and the crowns 4–14 pixels wide from 400 km up (the material
+texel spans 3.875 geometry cells; the 8 km rows and the 32 km folds behind it), the rungs' seams 27–42/255 from rung 11. Asked who
+computes the far words per geometry cell, the owner: **"B"** (the planet's shard, once per world version; the client only draws).
+MEASURED for the ask (§13, all 55 358 stored 128 m tiles): the canopy law's seven parts, the bare rock placed by the soil law and the
+rock by the outcrop rule at each far copy cell (512 m–4 km) cost 41.9 KB a tile; the copies' run-on classes (63.2 KB of their 91.7 KB)
+have one reader on the client, the far canopy reading these words replace. **Ruling** (the owner: **"Yes, replace run-on
+(Recommended)"**): SL6 YES — THE PLANET'S SHARD COMPUTES EACH 128 m TILE'S FAR WORDS at its far copy levels from the stored copies
+(no tile solved again; 0.27 s a tile on one core) and keeps them in its store (+2.3 GB; the run-on stays there as their input); THEY
+CROSS INSIDE THE TILE'S FAR DATA IN PLACE OF THE RUN-ON CLASSES (a tile −23 %; the sharp 3 000 km view 17.5 MB against today's blurred
+19 MB); the client draws one word per geometry cell from rung 9 up, its own 128 m planes made ahead at rungs 7–8 (B379, no new data),
+the 32 km folds only past a 4 km cell under the pixel; ONE MACHINERY FOR EVERY BODY; the rung 8/9 seam (p95 crowns 6, grass 10, bare
+16 /255) and the stills before and after judged.
+
+## B400 — THE COVER'S KINDS CHOSEN PER COLUMN AT THE FAR RUNGS (2026-12-15)
+
+**Context**: B399's stills (`docs/investigation/2026-12-13/far_rungs_fold_design.md` §15; the report "Far ground per cell"): the
+2 500 km island's pale squares stood before B399 and after it. MEASURED one still a login: the grass's season read at the far copies'
+height (no change, kept), the clouds off (the same), the shard's far words' bare rock placed inside each node's square (a real defect,
+cured by B376's four-node blend and every tile's words computed again — the island the same), the bench's kind paint: THE COVER'S
+KIND (the grass beside the soils under the crowns) chosen per material texel (15.5 km at rung 12) while the crowns stand per 4 km
+column — the drawing keeps each class's two heaviest kinds over the four texels round a pixel, so the pair switches along the texel
+lattice. A shift of the plants' split per column inside the pair was tried and reverted (the squares unchanged, white specks).
+**Ruling** (the owner: **"(B) Kinds per column (Recommended)"**): EACH COLUMN'S OPEN PLANTS', LITTER'S AND SOIL'S SHARES (from the
+same sources as its crowns: the 16 m plane, the 128 m planes made ahead, the shard's far words) SCALE THE FOUR TEXELS' KIND WEIGHTS
+BEFORE THE TWO HEAVIEST ARE CHOSEN, against the same bilinear field the texels draw (one small plane a piece); pairs at 2 500 km,
+3 000 km and 63 km; if the squares stay, option (A) — the far texels' words at the columns' resolution — measured for its cost.
+**Measured before the build** (the design §15): the grass term off and the canopy paint's channels showed the squares are the
+CROWNS' KIND (broad-leaved beside conifers), a far column's kind code read at its nearest material texel — so B400 is built for the
+crowns' kind: each far column's kind by its own nodes, as the 16 m path names it; the squares gone in the pair.
+
+## B401 — A FINISHED TILE'S FAR WORDS FROM ITS OWN 128 m CELLS (2026-12-17)
+
+**Context**: the descent film with every §16 cure (`descent_orbit100on_to_landing.mp4`); the owner: "1:39-1:45 - the rung change
+still as wave. Can we blend it? In general, would the blend work better for all far rungs? The rest looks good for now". MEASURED
+(`docs/investigation/2026-12-13/far_rungs_fold_design.md` §17): the blend over each rung's whole territory left the pictures 0.7
+levels apart and the front the same; the rungs 7–8 words are the client's 128 m law, rung 9's the shard's 512 m law on the far copy
+(`examples/far_words_fine.rs`, 40 finished tiles: crowns p95 19/255, grass p95 18/255 at 512 m).
+**Ruling** (the owner: **"Shard folds 128 m (Recommended)"**): FOR EVERY FINISHED TILE THE SHARD COMPUTES THE FAR WORDS FROM ITS 128 m
+CELLS — the law the near rungs draw, the run-on routed over its finished neighbours' cells as the client's planes route it — AND
+FOLDS THEM by land to the far levels, so every rung shows one field, only coarser (B227); a tile with far copies alone keeps its
+copy's 512 m law; no new data form. The stated price: a tile's far view changes once when it becomes finished.
+**Built**: `tile_words` from any first level (`FirstLevel::level`, `FirstLevel::areas`), `examples/far_words.rs` (`--copies` the
+before, `--finished-only`, `--compare`); the home planet's 6 007 finished tiles rewritten (250 MB, 20 min). The front unchanged (§17).
+
+## B402 — COMMIT ALL; THE RUNG 8/9 WAVE DOCUMENTED FOR THE FUTURE FIX (2026-12-17)
+
+**Context**: the wave's carrier not found after four measured changes (§17: the territory blend, B401's words, the detail map's
+fine level never coarser than the piece's own, the mean levels asked farther — the last reverted).
+**Ruling** (the owner: **"Commit all, document for the future fix. What is next in our plan?"**): ONE LOCAL COMMIT of the work since
+`56158181` (B399–B401, the descent film's three cures with the clouds' anchor, wind epoch and fade, the far words' 128 m fold, the
+detail map's own-level fallback, the territory blend as a bench switch, the diagnostics); THE RUNG 8/9 WAVE OPEN, written up in
+§17 with its measurements, the tools and the next experiment; no push.

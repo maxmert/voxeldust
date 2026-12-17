@@ -6649,7 +6649,59 @@ B395 THE PLANTS DESIGN FINISHED, ITEM BY ITEM (2026-12-13; the mountain forms st
     planet, built by `examples/far_ground.rs` and kept under the far lakes' row.
   - **Client:** the far rungs' heights and water fold from it; rung 13 stands on the solved nodes; the 128 m book never waits for a
     tile outside the solved set.
-  - **The rectangles stay at 3 000 km.** The tint MEASURED their cause: rung 12's materials and finer normals from the tiles, rungs
-    13+ from the 8 km rows. The cure is the design's steps 3 (the relief's shade) and 4 (the materials from the fine level).
+  - ★ CORRECTED 2026-12-14: **the record never reached a client** until its crossing was paced (5.5 MB in one tick passed the
+    transport's 4 MB retry buffer, B263's limit; the gateway sent it to a session in one beat too). Now paced on both legs
+    (`fine_ship::FAR_BYTES_PER_TICK`, the gateway's `lakes_sent` part by part): `far_held` 3 542 912 rows, the 65 rung-12 pieces
+    that waited for deep-sea tiles that never come no longer rough. The pairs before were void.
+  - **The rectangles' cause, MEASURED** (`VD_DEBUG_PIECE_STATE=2` by rung, `VD_DEBUG_CANOPY_TERM=1`, `VD_CANOPY=0`): all inside
+    rung 12, the canopy law's words drawn only inside the client's row square (25 row tiles); past it the far shares' older cover law.
+  - **Step 4 for the canopy built** (`vd_terrain::plants::far_canopy`): the canopy law's fold over the solved ground per far cell,
+    after the nodes in the same record — 2.73 MB more (the record 8.23 MB against the ruling's ~4–6 MB estimate, the honest size);
+    35 min on all cores; a far texel reads it (`vd_client::ecotone::canopy_forms`, one assembly with the near texel's).
+  - **The straight lines after step 4 (the owner: "the difference between areas is visible and strait lines")** — the design note
+    §10–§11: the dark wedge is the 8 km world's belt triangle at a plate junction (B264, registered; the 1 228 unfolded tiles
+    REFUTED as its cause — all deep sea); its cure the junctions' belt law and a world move (the owner: "resolve is ok"). The orange
+    stair-steps were LAND TEXELS DRAWN AS TODAY'S PAINT: where the record's outcrop names gravel (till, talus), regolith (ejecta) or
+    salt and no bedrock, the five-kind rock composition is empty and the client read that as "no land node" — CURED in the client
+    (the land by its weight; the bare share's kind the weathered face, a NAMED INTERIM until the far shares carry the three, an SL6
+    ask). Bench switches: `VD_DEBUG_TEXEL_PATH=1` (each texel's words path), `examples/far_shares_at.rs` (the stored far shares and
+    far canopy at named nodes).
+  - **The far blur and the rungs' seams MEASURED (2026-12-15, the design note §12)** — `examples/far_resolution.rs` (the drawn words'
+    data spacing over the pixel at an eye; the 128 m copies a pixel-sharp drawing needs, sized from the store) and
+    `examples/rung_words.rs` (each rung's texels against the finer texels' mean): the shade at the pixel at every height; the
+    colours and crowns 4–14× the pixel from 400 km up (the 3.875-cell texel and the 8–32 km sources); the seams from rung 11 (the
+    bare share p95 27–42/255 at rungs 11–13). The cure (words per geometry cell from the 128 m level's coarse copies) awaits the
+    owner's choice of who computes them.
 - **NEXT:** the far rungs' steps 3–4; the plants' memory, the far rungs' source (a still at 3 000 km tinted by each piece's ground), the eye's pairs; the near
   ground's remaining frame cost at a landing (trees, grass), the touchdown's last 1.8 s frame.
+  - **Option (b) MEASURED (2026-12-15, the owner: "B"; the design note §13)** — `examples/far_words_size.rs` over all 55 358 stored
+    128 m tiles and `examples/far_words_fine.rs` on 200 finished ones: the shard's words at each far copy cell (the canopy law's seven
+    parts, the bare rock placed by the soil law, the rock by the outcrop rule — §11's gravel, salt and regolith carried) cost 41.9 KB a
+    tile at 512 m–4 km against the copies' 91.7 KB, whose run-on classes (63.2 KB, read only by the far canopy reading the words
+    replace) leave the crossing: a tile −23 %, the pixel-sharp 3 000 km view 17.5 MB (today's blurred login 19 MB); the store +2.3 GB;
+    0.27 s a tile on one core (31 min the planet on ten). The 128 m / 256 m words (471 / 128 KB a tile) are the client's own planes
+    made ahead (B379). The rung 8/9 seam p95 crowns 6, grass 10, bare 16 (/255) against today's far seams 27–42. SL6 asked.
+  - **B399 BUILT (2026-12-15, "Yes, replace run-on (Recommended)"; the design note §14, DEFERRED D-TERRAIN-26)** — the far words in
+    the generator (`plants::far_words`), kept per tile (`examples/far_words.rs`, every stored tile), sent by the shard in place of the
+    run-on fold (`WORDS_RANGE_FORM`, wire minor 49), held by the client's book, read by the far forest and drawn per geometry cell at
+    rungs 9–14 (crowns and bare rock in the fine plants word). THE PAIRS TAKEN (the design note §15: 3 000 km, 2 500 km, 63 km —
+    the valleys' forests and the bare crests per cell where the texels drew a pale wash); rungs 7–8 built (the client's 128 m planes
+    ahead; no change seen at 63 km); the far words' bare rock placed inside each node's square CURED by B376's four-node blend (every
+    tile's words computed again); the island's pale squares MEASURED as the crowns' kind code a far column read at its nearest
+    material texel (broad-leaved beside conifers, 15 km squares) and CURED by B400 — each far column's kind by its own nodes; the
+    cube face 3/5 edge's straight line (older than B399) next. Owed: the grass and rock kind per cell, the
+    shard's own pass, a lifeless body's words, the all-lake texels' paint (D-TERRAIN-26).
+  - **THE DESCENT FILM'S THREE DEFECTS (2026-12-16; the design note §16)** — THE LIGHT WATER CURED (a piece's sea sheet and floor kept
+    their landing tag when its quarter opened, so the sea sank ≥ 6 km under the sea-level air while its ground stood; every tag rewrite
+    now reaches the riders, `client-v22-rb43`; the pair: gone at every height); THE WAVE at 129–75 km traced to the plants word with
+    no fade-out band (the rung-8 ring's gully forests sweeping over rung 9's) and SOFTENED by the band (the words to their two-by-two
+    fold across the band, as the normals; `client-v22-rb44`; the pair under held clouds: the ground's sudden detail 58 → 13 tiles,
+    by twice 8 → 0; the young ring softer while in its band) — but the owner on the new film (2026-12-17): "1:39-1:45 - the rung
+    change still as wave": THE RUNG 8/9 WAVE OPEN (§17, D-TERRAIN-26; four changes measured, none its carrier — B401's far words
+    from the finished tiles' 128 m cells kept; the next experiment the carrier by removal); THE CLOUDS' BLINK CURED (a cluster of small cumulus on one recorded
+    frame in three, ~2.5 s, steady under a still eye: the cover map re-centred on the foot each eighth of a texel slid its grid
+    over the ground — THE MAP NOW STANDS ON THE GROUND, re-centred a quarter-reach on by whole texels; the final form's pairs:
+    one-frame clouds 16 → 0 held, 12 → 1 live; the six shadow cascades no longer re-marched at every bake, the saving not
+    measured); the live run's one event left (the reach's quarter-octave step) and the wind's drift bakes answered by THE MAP'S
+    WIND EPOCH and THE FADE of its changes (on by default, their benefit owed a film); the shadow cascades' own step (a
+    lighting step at ~109.5 km) and the crowns' kinds on the node lattice registered (D-TERRAIN-26).

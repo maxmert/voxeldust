@@ -806,6 +806,28 @@ struct State {
     far_copies: BTreeMap<LKey, Arc<Vec<u8>>>,
     /// Tiles whose far copies the store does not hold (read once; a far record the advance writes leaves the set).
     far_unstored: BTreeSet<LKey>,
+    /// ★ THE FAR WORDS (ruling B399): each named 128 m tile's stored words row (`vd_terrain::plants::far_words`), read once with the
+    /// tile; `None` where the store holds none (the tile served as before). Sent in place of the run-on fold ([`far_words_range`]).
+    far_words: BTreeMap<LKey, Option<Arc<Vec<u8>>>>,
+}
+
+/// ★ THE FAR WORDS' RUN CONTROL ON THE SHARD (ruling B399): `VD_FAR_WORDS=0` sends the run-on fold as before them — a bench's
+/// control (the pictures' "before" in a session of its own), never the product's.
+fn far_words_served() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_WORDS").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ A LEVELS' RECORD WITH THE TILE'S FAR WORDS (ruling B399, SL6: "Yes, replace run-on (Recommended)"): the record's far levels
+/// each carry their words' block from the tile's stored row in place of the run-on fold
+/// ([`vd_terrain::fine::tile::with_far_words`]); `None` where the row is of another version or misses a far level the record holds.
+fn far_words_range(range: &[u8], row: &[u8]) -> Option<Vec<u8>> {
+    let (lo, blocks) = vd_terrain::plants::far_words::tile_blocks(row)?;
+    vd_terrain::fine::tile::with_far_words(range, &|k| {
+        blocks
+            .get(k.checked_sub(lo)? as usize)
+            .map(|b| b.to_vec())
+    })
 }
 
 /// A book's slot in [`State::books`].
@@ -1043,6 +1065,7 @@ impl FineWork {
                 finest: BTreeMap::new(),
                 far_copies: BTreeMap::new(),
                 far_unstored: BTreeSet::new(),
+                far_words: BTreeMap::new(),
             })),
             meter,
         })
@@ -1127,6 +1150,14 @@ impl FineWork {
     fn far_at(&self, (level, key): LKey) -> FineAt {
         FineAt {
             form: FineForm::Far,
+            ..self.at((level, key), true)
+        }
+    }
+
+    /// ★ A 128 m tile's far words' place in the store (ruling B399): [`FineForm::FarWords`] under the tile's own input word.
+    fn words_at(&self, (level, key): LKey) -> FineAt {
+        FineAt {
+            form: FineForm::FarWords,
             ..self.at((level, key), true)
         }
     }
@@ -2140,6 +2171,7 @@ impl FineTiles for FineWork {
             .collect();
         state.finished.retain(|key, _| wanted.contains(key));
         state.far_copies.retain(|key, _| wanted.contains(key));
+        state.far_words.retain(|key, _| wanted.contains(key));
         state.wire.retain(|(key, _, _), _| wanted.contains(key));
         // A 128 m tile a wanted 16 m tile's solve reads stays in memory too.
         let wanted: BTreeSet<LKey> = wanted
@@ -2168,6 +2200,14 @@ impl FineTiles for FineWork {
         for key in reasons {
             if Self::busy(state) >= threads {
                 break;
+            }
+            // ★ THE TILE'S FAR WORDS (ruling B399), read once with it: sent in place of its run-on fold.
+            if (key.0 == FineLevel::L1) & !state.far_words.contains_key(&key)
+                && let Some(store) = store.as_deref()
+            {
+                let row = read_fine_record(store, &self.words_at(key)).ok().flatten();
+                state.far_words.insert(key, row.map(Arc::new));
+                state.wire.retain(|(k, _, _), _| *k != key);
             }
             // ★ (Ruling B377: a held record owing the run-on fold of a tile the advance makes again does not stop the work.)
             if state
@@ -2615,6 +2655,13 @@ impl FineTiles for FineWork {
         let range = match state.finished.get(&key) {
             Some(record) => water_range_record(record, u32::from(lo), end)?,
             None => water_range_cut(state.far_copies.get(&key)?, u32::from(lo), end)?,
+        };
+        // ★ THE FAR WORDS IN PLACE OF THE RUN-ON FOLD (ruling B399), where the store holds the tile's row.
+        let range = match state.far_words.get(&key).and_then(Option::as_deref) {
+            Some(row) if end > vd_terrain::plants::far_words::WORDS_LO && far_words_served() => {
+                far_words_range(&range, row).unwrap_or(range)
+            }
+            _ => range,
         };
         let parts = self.wire_parts(key, &range);
         state.wire.insert((key, lo, hi), Arc::clone(&parts));

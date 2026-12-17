@@ -54,6 +54,10 @@ pub const FINE_BYTES_PER_TICK: usize = 256 * 1024;
 /// the 16 m level), its face and its index there (ruling B95: one machinery for every level).
 pub type FineName = (u8, u8, u32, u32);
 
+/// ★ The far record's bytes a gateway is sent a tick at most (ruling B116 part 2; B398's far ground), at least one part: as much as
+/// the ground's own ([`FINE_BYTES_PER_TICK`]) — the home planet's 5.5 MB in about a second at twenty ticks.
+pub const FAR_BYTES_PER_TICK: usize = FINE_BYTES_PER_TICK;
+
 /// ★ The plants' pieces' bytes a gateway is sent a tick at most (B386–B391): as much as the ground's own ([`FINE_BYTES_PER_TICK`]),
 /// at least one part.
 pub const PLANTS_BYTES_PER_TICK: usize = FINE_BYTES_PER_TICK;
@@ -115,8 +119,9 @@ pub struct FineGateway {
     pub named: Vec<(FineName, u8)>,
     pub sent: BTreeMap<FineName, u8>,
     pub current: Option<(FineName, u8, usize)>,
-    /// ★ Whether the realm's far lake list went to this gateway (ruling B116 part 2): once, when it exists.
-    pub far_sent: bool,
+    /// ★ How many of the realm's far record's parts went to this gateway (ruling B116 part 2; B398's far ground): once, when it
+    /// exists, paced by [`FAR_BYTES_PER_TICK`] — the record whole past its last.
+    pub far_next: usize,
     /// ★ THE PLANTS' PIECES this gateway was sent (B386–B391), each the next part to send — a piece whole past its parts.
     pub plants_sent: BTreeMap<(FineName, u8), usize>,
 }
@@ -256,14 +261,22 @@ pub(crate) fn emit_fine(
             stats.fine_parts_sent += 1;
         };
         let finished = answer(source, &g.named, &mut g.sent, &mut g.current, &mut send);
-        // ★ THE FAR LAKES (ruling B116 part 2): the realm's list once to each gateway, the moment it exists.
-        if !g.far_sent
-            && let Some(parts) = source.far_lakes()
-        {
-            for part in parts.iter() {
-                send(part.clone());
+        // ★ THE FAR RECORD (ruling B116 part 2; B398's far ground): the realm's record once to each gateway from the moment it
+        // exists, its parts in order, PACED by bytes, at least one a tick. MEASURED 2026-12-14: the far ground's 5.5 MB in one
+        // tick (172 parts) passed the transport's 4 MB retry buffer (B263's limit) and never reached a gateway — the list of
+        // 300 KB it replaced had always fitted.
+        if let Some(parts) = source.far_lakes() {
+            let mut budget = FAR_BYTES_PER_TICK;
+            while g.far_next < parts.len() {
+                let part = parts[g.far_next].clone();
+                let len = part.len();
+                if len > budget && budget < FAR_BYTES_PER_TICK {
+                    break;
+                }
+                budget = budget.saturating_sub(len);
+                send(part);
+                g.far_next += 1;
             }
-            g.far_sent = true;
         }
         // ★ THE PLANTS' PIECES (B386–B391): after the ground's own answers, each named tile's pieces its need reads, the nearest
         // first, up to [`PLANTS_BYTES_PER_TICK`] a gateway a tick, each piece's parts in order.

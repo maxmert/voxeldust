@@ -374,14 +374,25 @@ pub fn detail_map_at(
             structure,
         });
     };
+    // ★ NEVER A GROUND COARSER THAN THE PIECE'S OWN (2026-12-17, the descent film's wave at the rung 8/9 switch): MEASURED
+    // (`VD_DEBUG_DETAIL_GROUND=1`, the descent 140 → 70 km) a third of rung 9's maps built with their fine level on the rough
+    // view — the 8 km rows, smoother than the piece's own 512 m ground — where the finer ground under them had not landed. A
+    // fine level the finer ground does not hold is now the piece's own level spread; the piece is built again once that
+    // ground lands, as before. (The descent's pictures did not change with it: the wave's carrier is elsewhere — the far
+    // design §17.)
     let coarse = artifact.map(ArtifactCache::coarse_view);
-    let rough = artifact.map(ArtifactCache::rough_view);
     let views = [
         (artifact, FineGround::Whole),
         (coarse.as_ref(), FineGround::Coarse),
-        (rough.as_ref(), FineGround::Rough),
     ];
-    let from = views.iter().position(|(_, g)| *g == start).unwrap_or(0);
+    // (`VD_DEBUG_FINE_OWN=1`, a diagnostic: every fine level the piece's own spread — what the shade owes the finer rung.)
+    static FINE_OWN: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("VD_DEBUG_FINE_OWN").is_ok_and(|v| v.trim() == "1"));
+    let from = if *FINE_OWN {
+        views.len()
+    } else {
+        views.iter().position(|(_, g)| *g == start).unwrap_or(views.len())
+    };
     let fine = views[from..].iter().find_map(|(view, ground)| {
         let field = rung_field(body, *view, finer)?;
         let points = patch(
@@ -401,6 +412,7 @@ pub fn detail_map_at(
         Some((level_texels(&points, FINE_TEXELS, &fine_rivers), *ground))
     });
     let (fine, fine_ground) = fine.unwrap_or_else(|| (spread_own(&own), FineGround::Own));
+    count_fine_ground(rung, fine_ground);
     Some(DetailMap {
         fine,
         own,
@@ -408,6 +420,43 @@ pub fn detail_map_at(
         material,
         structure,
     })
+}
+
+/// ★ THE FINE LEVELS' GROUND BY RUNG (a diagnostic, `VD_DEBUG_DETAIL_GROUND=1`; 2026-12-17, the descent's wave at the rung 8/9
+/// switch): every map built counted by its rung and the ground its fine level stood on, the counts logged every 256 maps.
+static FINE_GROUND_COUNTS: [[std::sync::atomic::AtomicU64; 4]; 24] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 4] }; 24];
+
+fn count_fine_ground(rung: u8, ground: FineGround) {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("VD_DEBUG_DETAIL_GROUND").is_ok_and(|v| v.trim() == "1"));
+    static MAPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if !*ON {
+        return;
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    let g = match ground {
+        FineGround::Whole => 0,
+        FineGround::Coarse => 1,
+        FineGround::Rough => 2,
+        FineGround::Own => 3,
+    };
+    FINE_GROUND_COUNTS[usize::from(rung).min(23)][g].fetch_add(1, Relaxed);
+    if MAPS.fetch_add(1, Relaxed) % 256 == 255 {
+        let rows: Vec<String> = (6..14)
+            .map(|r| {
+                let c = &FINE_GROUND_COUNTS[r];
+                format!(
+                    "r{r} whole {} coarse {} rough {} own {}",
+                    c[0].load(Relaxed),
+                    c[1].load(Relaxed),
+                    c[2].load(Relaxed),
+                    c[3].load(Relaxed)
+                )
+            })
+            .collect();
+        eprintln!("THE DETAIL MAPS' FINE GROUND: {}", rows.join("; "));
+    }
 }
 
 /// How many detail maps the workers keep: the pieces of one footprint stacked along the radial share one.

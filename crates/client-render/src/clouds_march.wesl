@@ -274,7 +274,11 @@ fn radiance_from_ground(position: vec3<f32>, normal: vec3<f32>, height: f32, bel
 // from orbit a 4 km step jumps the 1.5 km low band and leaves sparse specks — so a step is held to a share of the ray's
 // crossing of the band it is in (`mu` the ray's sine of elevation there, held off nought at a grazing ray). From the ground
 // takram's own step is the shorter.
+@if(!COST_LAYER_FINE)
 const LAYER_SAMPLES: f32 = 8.0;
+// (The bench's `VD_CLOUDS_COST=layer32`: four times the samples over a layer's crossing.)
+@if(COST_LAYER_FINE)
+const LAYER_SAMPLES: f32 = 32.0;
 const GRAZING_MU: f32 = 0.05;
 
 // `height` over the sea's level, `layers` the low and middle layers' bounds there (ruling B162: the column's own depth).
@@ -809,7 +813,13 @@ fn march(@builtin(global_invocation_id) thread: vec3<u32>) {
     }
     let ray_origin = near_far.x * ray_direction + camera;
     let mip_level = ray_mip_level(near_far.x, camera_height);
-    let jitter = interleaved_gradient_noise(vec2<f32>(texel) + 5.588238 * f32(clouds.frame % 64u));
+    // (The bench's `VD_CLOUDS_COST=jitterhold`: one jitter pattern every frame — the 64-frame cycle's share of the descent's
+    // blinking cumulus, measured against the default.)
+    @if(COST_JITTER_HOLD)
+    let jitter_turn = 0.0;
+    @if(!COST_JITTER_HOLD)
+    let jitter_turn = 5.588238 * f32(clouds.frame % 64u);
+    let jitter = interleaved_gradient_noise(vec2<f32>(texel) + jitter_turn);
     // (The bench's view 9 draws the near march alone.)
     let far = select(shape_far_weight(near_far.x * march_pixel_rad), 0.0, clouds.debug == 9u);
     let marched = march_both(ray_origin, ray_direction, near_far, cos_theta, jitter, mip_level, far);

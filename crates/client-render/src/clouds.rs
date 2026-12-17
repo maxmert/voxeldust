@@ -129,6 +129,11 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
                 "gapjump" => defs.push("COST_GAP_JUMP".into()),
                 "sunone" => defs.push("COST_SUN_ONE".into()),
                 "step15" => defs.push("COST_STEP_COARSE".into()),
+                // (2026-12-16, the descent's blinking cumulus: four times the samples over a layer's crossing — the march's
+                // undersampling of a thin layer seen from high up, measured against the default.)
+                "layer32" => defs.push("COST_LAYER_FINE".into()),
+                // (The same blinks: one jitter pattern every frame — the march's 64-frame cycle against the default.)
+                "jitterhold" => defs.push("COST_JITTER_HOLD".into()),
                 _ => {}
             }
         }
@@ -220,6 +225,104 @@ const COVER_MAP_SIZE: u32 = 1024;
 /// texel, or the climate's record changed.
 const COVER_MAP_EYE_TEXELS: f64 = 0.125;
 const COVER_MAP_DRIFT_TEXELS: f64 = 1.0;
+/// ★ THE COVER MAP STANDING ON THE GROUND (2026-12-16, the owner on the descent film: "clouds flickering from time to time when
+/// approaching"; `VD_CLOUDS_COVER_ANCHOR=1`, the bench's switch): MEASURED — a cluster of small cumulus on in one recorded
+/// frame of three at 140–70 km, steady under a still eye (90 frames at 100 km), the period one cover-map texel of the foot's
+/// travel (2.9 km at ~1 150 m/s: 2.5 s). The map re-centred on the foot every eighth of a texel slides its grid over the
+/// ground, and the octaves the fold keeps 1–4 texels wide are point-sampled at its centres, so a place's cover swings with
+/// the grid's phase and the clouds at their threshold switch. Under the switch the map keeps its centre until the foot has
+/// moved this share of the cap's reach, its own reach that share wider (the cap stays inside) over as many more texels (the
+/// texel today's): between re-centres every bake reads the same places, and a re-centre moves the map by whole texels of its
+/// own grid with its axes carried along ([`anchored_frame`]), so near the eye the new texels fall on the old. MEASURED (the
+/// descent 140 → 70 km, one session each, the final form `client-v22-rb47`): one-frame clouds 16 → 0 with the clock held,
+/// 12 → 1 on the live clock. Every bake had also marched all six shadow cascades again (~3 bakes a second at the foot's
+/// speed, now one a quarter reach) — the saving NOT measured: the capture's frame counts are its own writing's (one build
+/// read 135 and 261 ms a frame in two runs). On by default; `VD_CLOUDS_COVER_ANCHOR=0` the before (the map on the foot every
+/// eighth of a texel).
+const COVER_MAP_ANCHOR_SHARE: f64 = 0.25;
+static COVER_ANCHOR: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_ANCHOR").map_or(true, |v| v != "0"));
+
+/// ★ THE MAP'S WIND EPOCH (2026-12-16, the anchored map's live descent: a cloud pair gone between two recorded frames, the
+/// shadows' light changing two frames before, every other frame steady): a bake because the fastest wind has carried the
+/// cover a texel ([`COVER_MAP_DRIFT_TEXELS`]) samples the field again at the same ground points while the air has moved on, so
+/// the clouds slide up to a texel against the grid at each such bake — the eye's grid-phase swing again, driven by the wind.
+/// Under the anchor the map keeps the second its readers reckon the wind from (its epoch): the texel at `p` holds the place
+/// `x` the air that stood at `p` at the epoch has reached, `x = p + u(x)·(t − epoch)` (the readers' own step, solved in the
+/// bake), so a bake for the drift samples the same air and only the field's own change shows. The epoch moves on at a bake
+/// once the fastest wind's drift since it passes half the anchor's share of the reach (the margin holds the foot's wander and
+/// the drift together; hours at a still eye). `VD_CLOUDS_COVER_EPOCH=0` the before (the epoch every bake's own second).
+static COVER_EPOCH: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_EPOCH").map_or(true, |v| v != "0"));
+
+/// ★ A CHANGE OF THE MAP FADES IN (2026-12-16, the anchored map's live descent: the one cloud event left, a pair of small
+/// cumulus gone between two recorded frames, fell on the frame whose eye stood at the logged reach step, 106 374 m over the
+/// sea): every bake changes what a place reads — the reach's quarter-octave step changes the texel 19 % and with it the fold
+/// and the grid, a re-centre moves the far texels up to half a texel, the field's own change since the last bake lands at
+/// once — so a cloud at its threshold switches in a frame. Under the anchor a bake over a map now keeps the old one (two
+/// textures, alternating) and the readers mix the two, the old map's weight falling from one to nought over this many
+/// seconds of the display's own time (a breath, not a frame; the clouds' clock may be held or running fast), no bake starting
+/// before the fade ends; the shadows' cascades are marched again halfway and at the end. `VD_CLOUDS_COVER_FADE=0` the before.
+const COVER_MAP_FADE_S: f64 = 2.0;
+static COVER_FADE: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_FADE").map_or(true, |v| v != "0"));
+
+/// A map fading out ([`COVER_FADE`]): its bake, when the fade began, and whether the cascades were marched at its middle.
+struct CoverFade {
+    bake: CoverBake,
+    since: std::time::Instant,
+    halfway_marched: bool,
+}
+
+/// A cover map's statement for the readers at the clouds' second `now_s`: its frame, its reach, its seconds since its wind
+/// epoch, `weight` (the current map's one; an old map's its fading weight) and the body's `radius`.
+fn cover_uniform(b: &CoverBake, now_s: f64, weight: f32, radius: f64) -> CoverMapUniform {
+    CoverMapUniform {
+        centre: b.centre.as_vec3().extend((b.seconds - b.epoch) as f32),
+        east: b.east.as_vec3().extend(0.0),
+        north: b.centre.cross(b.east).as_vec3().extend(0.0),
+        reach: Vec4::new(b.reach as f32, (now_s - b.epoch) as f32, weight, radius as f32),
+    }
+}
+
+/// The cover map's texels a side: under the anchor a quarter more, so its texel stays the cap's own.
+fn cover_map_size() -> u32 {
+    if *COVER_ANCHOR {
+        COVER_MAP_SIZE + COVER_MAP_SIZE / 4
+    } else {
+        COVER_MAP_SIZE
+    }
+}
+
+/// A cover map's east at its centre `centre` (unit, planet-centred): the plane's axis round the body's pole.
+fn cover_east(centre: DVec3) -> DVec3 {
+    DVec3::Z
+        .cross(centre)
+        .try_normalize()
+        .unwrap_or_else(|| DVec3::X.cross(centre).normalize())
+}
+
+/// ★ THE ANCHORED MAP'S CENTRE AND EAST for the foot `foot` (unit): the bake `b`'s own while the foot stays within `recentre`
+/// (radians) of its centre; past that moved toward the foot by whole texels `texel_rad` of its own grid (the texels' centres
+/// at half-texel offsets from it, so a whole-texel move keeps the lattice) along the great circle, the rotation that carries
+/// the centre carrying its axes — MEASURED (its test): up to 160 km from the eye the new texels lie within 0.001–0.044 of a
+/// texel of the old ones (a re-centre moves the map ~130 texels), toward the rim up to half a texel; a re-centre comes once a
+/// quarter of the reach travelled, against the before's new grid every eighth of a texel.
+fn anchored_frame(b: &CoverBake, foot: DVec3, recentre: f64, texel_rad: f64) -> (DVec3, DVec3) {
+    let alpha = b.centre.angle_between(foot);
+    let north = b.centre.cross(b.east);
+    let dir = DVec2::new(foot.dot(b.east), foot.dot(north)).try_normalize();
+    let steps = dir.map_or(DVec2::ZERO, |d| (d * alpha / texel_rad).round());
+    let a = steps.length() * texel_rad;
+    if alpha <= recentre || a <= 0.0 {
+        return (b.centre, b.east);
+    }
+    let bearing = steps / steps.length();
+    let towards = b.east * bearing.x + north * bearing.y;
+    let centre = (b.centre * a.cos() + towards * a.sin()).normalize();
+    let carried = DQuat::from_axis_angle(b.centre.cross(towards).normalize(), a) * b.east;
+    (centre, (carried - centre * carried.dot(centre)).normalize())
+}
 
 /// ★ THE EDDIES' TURNOVER (ruling B153): an eddy of size `l` turns over in `l / δu(l)`, its speed `δu(l) = U·(l/L)^H` — the
 /// parent field's own exponent (H = 1/3, Kolmogorov's: the same law that sets the field's spectrum sets its eddies'
@@ -755,10 +858,11 @@ fn floor_range(floor: &[f32], column: &[[f32; 4]], foot: DVec3, reach: f64) -> (
 /// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wesl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct CoverMapUniform {
+    /// The map's centre, and the bake's seconds since its epoch ([`COVER_EPOCH`]).
     centre: Vec4,
     east: Vec4,
     north: Vec4,
-    /// The cap's angular radius, the seconds since the bake, one once baked, the body's radius.
+    /// The cap's angular radius, the seconds since its epoch, one once baked, the body's radius.
     reach: Vec4,
 }
 
@@ -767,8 +871,12 @@ struct CoverMapUniform {
 #[derive(Clone, Debug, PartialEq)]
 struct CoverBake {
     centre: DVec3,
+    /// The map's east at its centre (the plane's other axis `centre × east`): carried along a re-centre under the anchor.
+    east: DVec3,
     reach: f64,
     seconds: f64,
+    /// The second the readers reckon the wind's carry from ([`COVER_EPOCH`]; the bake's own second without it).
+    epoch: f64,
     storms: Vec<GpuStorm>,
     record: Option<CoverKey>,
 }
@@ -1325,6 +1433,11 @@ fn init_clouds(
                 texture_2d(TextureSampleType::Float { filterable: true }),
             ),
             (53, uniform_buffer::<CoverMapUniform>(false)),
+            (
+                60,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (61, uniform_buffer::<CoverMapUniform>(false)),
             (54, uniform_buffer::<CloudsDrift>(false)),
             (56, uniform_buffer::<CloudWater>(false)),
             (
@@ -1459,6 +1572,11 @@ fn init_clouds(
                     texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
                 (53, uniform_buffer::<CoverMapUniform>(false)),
+                (
+                    60,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (61, uniform_buffer::<CoverMapUniform>(false)),
                 (54, uniform_buffer::<CloudsDrift>(false)),
                 (56, uniform_buffer::<CloudWater>(false)),
                 (
@@ -2160,11 +2278,15 @@ struct ShadowMap {
     marched_at: [f64; SHADOW_CASCADES as usize],
     mask: UniformBuffer<UVec4>,
     statement: UniformBuffer<CloudShadowUniform>,
-    /// ★ THE VIEW'S COVER MAP (ruling B153): its texture, its statement and what it was last baked for.
-    _cover_texture: Texture,
-    cover_view: TextureView,
+    /// ★ THE VIEW'S COVER MAP (ruling B153): its texture, its statement and what it was last baked for — two textures,
+    /// the current one `cover_cur` and the one before it while it fades out ([`COVER_FADE`]), with its statement.
+    _cover_textures: [Texture; 2],
+    cover_views: [TextureView; 2],
+    cover_cur: usize,
     cover_statement: UniformBuffer<CoverMapUniform>,
+    cover_prev_statement: UniformBuffer<CoverMapUniform>,
     cover_baked: Option<CoverBake>,
+    cover_fade: Option<CoverFade>,
 }
 
 impl ShadowMap {
@@ -2188,11 +2310,11 @@ impl ShadowMap {
             dimension: Some(TextureViewDimension::D2Array),
             ..default()
         });
-        let cover_texture = device.create_texture(&TextureDescriptor {
+        let cover_texture = || device.create_texture(&TextureDescriptor {
             label: Some("vd_clouds_cover_map"),
             size: Extent3d {
-                width: COVER_MAP_SIZE,
-                height: COVER_MAP_SIZE,
+                width: cover_map_size(),
+                height: cover_map_size(),
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -2202,7 +2324,8 @@ impl ShadowMap {
             usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let cover_view = cover_texture.create_view(&TextureViewDescriptor::default());
+        let cover_textures = [cover_texture(), cover_texture()];
+        let cover_views = cover_textures.each_ref().map(|t| t.create_view(&TextureViewDescriptor::default()));
         ShadowMap {
             _texture: texture,
             view,
@@ -2210,10 +2333,13 @@ impl ShadowMap {
             marched_at: [f64::NEG_INFINITY; SHADOW_CASCADES as usize],
             mask: UniformBuffer::default(),
             statement: UniformBuffer::default(),
-            _cover_texture: cover_texture,
-            cover_view,
+            _cover_textures: cover_textures,
+            cover_views,
+            cover_cur: 0,
             cover_statement: UniformBuffer::default(),
+            cover_prev_statement: UniformBuffer::default(),
             cover_baked: None,
+            cover_fade: None,
         }
     }
 }
@@ -2676,6 +2802,8 @@ struct CloudsView {
     shadow_mask: u32,
     /// ★ The view's cover map (ruling B153), and whether the shadow's pass bakes it this frame.
     cover_map: TextureView,
+    /// The map before the last bake ([`COVER_FADE`]; read only while it fades out).
+    cover_prev: TextureView,
     bake_cover: bool,
     size: UVec2,
     composite: CachedRenderPipelineId,
@@ -2892,15 +3020,36 @@ fn prepare_clouds(
                 "THE CLOUDS: the shell over the eye's cap (ruling B161)"
             );
         }
-        let texel_rad = 2.0 * reach / f64::from(COVER_MAP_SIZE);
+        // (Under the anchor the map's own reach is the cap's and the share the foot may wander: `COVER_MAP_ANCHOR_SHARE`.)
+        let cap_reach = reach;
+        let reach = if *COVER_ANCHOR {
+            reach * (1.0 + COVER_MAP_ANCHOR_SHARE)
+        } else {
+            reach
+        };
+        let texel_rad = 2.0 * reach / f64::from(cover_map_size());
+        let recentre = if *COVER_ANCHOR {
+            COVER_MAP_ANCHOR_SHARE * cap_reach
+        } else {
+            COVER_MAP_EYE_TEXELS * texel_rad
+        };
         let cover_ready = shadow_ready
             && cache.get_compute_pipeline(pipeline.cover_map).is_some()
             && cache.get_compute_pipeline(pipeline.parent_sample).is_some()
             && cache.get_compute_pipeline(pipeline.parent_table).is_some();
+        // The fastest wind's carry since a second `since`, radians (the epoch's share of the anchor's margin).
+        let epoch_on = *COVER_ANCHOR && *COVER_EPOCH;
+        let drift_rad = |since: f64| {
+            if epoch_on {
+                cover.max_wind * (now_s - since).max(0.0) / radius
+            } else {
+                0.0
+            }
+        };
         let stale = shadow_map.cover_baked.as_ref().is_none_or(|b| {
             b.reach != reach
                 || b.record != cover.from
-                || b.centre.angle_between(foot) > COVER_MAP_EYE_TEXELS * texel_rad
+                || b.centre.angle_between(foot) + drift_rad(b.epoch) > recentre
                 || now_s < b.seconds
                 || cover.max_wind * (now_s - b.seconds)
                     > COVER_MAP_DRIFT_TEXELS * texel_rad * radius
@@ -2932,36 +3081,52 @@ fn prepare_clouds(
             }
             // (16: baked every frame where it stands — the bake's own repeatability.)
             16 => (cover_ready, foot, reach),
-            _ => (stale && cover_ready, foot, reach),
+            // ([`COVER_FADE`]: no bake while the last one fades in.)
+            _ => (stale && cover_ready && shadow_map.cover_fade.is_none(), foot, reach),
         };
+        // Under the anchor a bake of the same reach keeps the map's centre and axes, or moves them by whole texels
+        // ([`anchored_frame`]); a new reach, the bench's views and the before stand the map on the foot.
+        // ([`COVER_EPOCH`]: the epoch kept while its drift is within half the margin, the re-centre then taking the rest.)
+        let (centre, east, epoch) = match &shadow_map.cover_baked {
+            Some(b) if *COVER_ANCHOR && b.reach == reach && centre == foot => {
+                let epoch = if epoch_on && now_s >= b.epoch && drift_rad(b.epoch) <= 0.5 * recentre {
+                    b.epoch
+                } else {
+                    now_s
+                };
+                let (centre, east) = anchored_frame(b, foot, recentre - drift_rad(epoch), texel_rad);
+                (centre, east, epoch)
+            }
+            _ => (centre, cover_east(centre), now_s),
+        };
+        // ([`COVER_FADE`]: a bake over a map writes the other texture and keeps the old map fading out; the bench's every-frame
+        // views and the before bake in place.)
+        let fade_on = *COVER_FADE && *COVER_ANCHOR && !matches!(*CLOUDS_DEBUG, 14..=16);
+        let mut fade_began = false;
+        if bake_cover && fade_on {
+            if let Some(old) = shadow_map.cover_baked.take() {
+                shadow_map.cover_fade = Some(CoverFade {
+                    bake: old,
+                    since: std::time::Instant::now(),
+                    halfway_marched: false,
+                });
+                fade_began = true;
+            }
+            shadow_map.cover_cur ^= 1;
+        }
         if bake_cover {
             shadow_map.cover_baked = Some(CoverBake {
                 centre,
+                east,
                 reach,
                 seconds: now_s,
+                epoch,
                 storms: frame.storms.clone(),
                 record: cover.from,
             });
         }
         let cover_statement = match &shadow_map.cover_baked {
-            Some(b) => {
-                let mut east = DVec3::Z.cross(b.centre);
-                if east.length_squared() < 1.0e-12 {
-                    east = DVec3::X.cross(b.centre);
-                }
-                let east = east.normalize();
-                CoverMapUniform {
-                    centre: b.centre.as_vec3().extend(0.0),
-                    east: east.as_vec3().extend(0.0),
-                    north: b.centre.cross(east).as_vec3().extend(0.0),
-                    reach: Vec4::new(
-                        b.reach as f32,
-                        (now_s - b.seconds) as f32,
-                        1.0,
-                        radius as f32,
-                    ),
-                }
-            }
+            Some(b) => cover_uniform(b, now_s, 1.0, radius),
             None => CoverMapUniform {
                 reach: Vec4::new(reach as f32, 0.0, 0.0, radius as f32),
                 ..default()
@@ -2969,6 +3134,33 @@ fn prepare_clouds(
         };
         shadow_map.cover_statement.set(cover_statement);
         shadow_map.cover_statement.write_buffer(&device, &queue);
+        // ★ THE OLD MAP'S FADE ([`COVER_FADE`]): its weight by the display's time since the bake; the cascades marched again
+        // halfway and as it ends (the shadows of the mixed cover), the fade then dropped.
+        let mut fade_remarch = false;
+        let old_weight = match &mut shadow_map.cover_fade {
+            Some(f) => {
+                let w = 1.0 - (f.since.elapsed().as_secs_f64() / COVER_MAP_FADE_S).clamp(0.0, 1.0);
+                if w <= 0.5 && !f.halfway_marched {
+                    f.halfway_marched = true;
+                    fade_remarch = true;
+                }
+                w
+            }
+            None => 0.0,
+        };
+        if shadow_map.cover_fade.is_some() && old_weight <= 0.0 {
+            shadow_map.cover_fade = None;
+            fade_remarch = true;
+        }
+        let prev_statement = match &shadow_map.cover_fade {
+            Some(f) => cover_uniform(&f.bake, now_s, old_weight as f32, radius),
+            None => CoverMapUniform {
+                reach: cover_statement.reach.with_z(0.0),
+                ..cover_statement
+            },
+        };
+        shadow_map.cover_prev_statement.set(prev_statement);
+        shadow_map.cover_prev_statement.write_buffer(&device, &queue);
         // ★ THE MAP: its geometry over this eye in the planet's frame, the cascades that moved since their last march (all
         // of them under a new sun or a new cover map; ruling B153: each by its own texel's drift since its own march), and
         // the readers' statement — no cascades without a sun.
@@ -2994,8 +3186,9 @@ fn prepare_clouds(
                                 > SHADOW_DRIFT_TEXELS * geometry.texel(i)
                     })
                     .fold(0, |mask, i| mask | 1 << i);
-                // (The bench's view 11 marches every cascade every frame: the map's whole cost.)
-                let mask = if bake_cover || *CLOUDS_DEBUG == 11 {
+                // (The bench's view 11 marches every cascade every frame: the map's whole cost. Under [`COVER_FADE`] a bake
+                // that begins a fade waits for its middle and its end.)
+                let mask = if (bake_cover && !fade_began) || fade_remarch || *CLOUDS_DEBUG == 11 {
                     (1 << SHADOW_CASCADES) - 1
                 } else {
                     geometry.changed_since(shadow_map.marched.as_ref()) | drifted
@@ -3040,7 +3233,8 @@ fn prepare_clouds(
             });
         }
         let shadow_view = shadow_map.view.clone();
-        let cover_map = shadow_map.cover_view.clone();
+        let cover_map = shadow_map.cover_views[shadow_map.cover_cur].clone();
+        let cover_prev = shadow_map.cover_views[shadow_map.cover_cur ^ 1].clone();
         let uniform = state.uniforms.entry(entity).or_default();
         uniform.set(CloudsUniform {
             view_from_clip: projection.inverse(),
@@ -3102,6 +3296,7 @@ fn prepare_clouds(
             shadow_map: shadow_view,
             shadow_mask,
             cover_map,
+            cover_prev,
             bake_cover,
             size,
             composite,
@@ -3422,6 +3617,7 @@ fn march_group<'w>(
     let map = state.shadow_maps.get(&view_entity)?;
     let shadow = map.statement.binding()?;
     let cover_map = map.cover_statement.binding()?;
+    let cover_prev = map.cover_prev_statement.binding()?;
     let drift = state.drift.binding()?;
     let clouds_view = inputs.clouds_view;
     let air = inputs.air;
@@ -3462,6 +3658,8 @@ fn march_group<'w>(
     entries.extend_from_slice(&BindGroupEntries::with_indices((
         (52, &clouds_view.cover_map),
         (53, cover_map),
+        (60, &clouds_view.cover_prev),
+        (61, cover_prev),
         (54, drift),
         (56, textures.water.as_entire_binding()),
         (58, &cover.floor_view),
@@ -3626,12 +3824,13 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
     {
         return;
     }
-    let Some((Some(statement), Some(mask), Some(cover_map), Some(drift))) =
+    let Some((Some(statement), Some(mask), Some(cover_map), Some(cover_prev), Some(drift))) =
         state.shadow_maps.get(&view_entity).map(|m| {
             (
                 m.statement.binding(),
                 m.mask.binding(),
                 m.cover_statement.binding(),
+                m.cover_prev_statement.binding(),
                 state.drift.binding(),
             )
         })
@@ -3674,7 +3873,7 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
         let span = diagnostics.pass_span(&mut pass, "vd_clouds_cover_map");
         pass.set_pipeline(bake);
         pass.set_bind_group(0, &group, &[]);
-        let groups = COVER_MAP_SIZE.div_ceil(MARCH_GROUP);
+        let groups = cover_map_size().div_ceil(MARCH_GROUP);
         pass.dispatch_workgroups(groups, groups, 1);
         span.end(&mut pass);
     }
@@ -3703,6 +3902,8 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
             (50, &textures.parent_table),
             (52, &clouds_view.cover_map),
             (53, cover_map),
+            (60, &clouds_view.cover_prev),
+            (61, cover_prev),
             (54, drift),
             (56, textures.water.as_entire_binding()),
             (58, &cover.floor_view),
@@ -3970,6 +4171,61 @@ mod tests {
 
     /// A star's disc as wide as the Sun's from Earth, radians.
     const DISC: f64 = 0.0093;
+
+    /// A place's texel coordinates in a cover map of centre `c`, east `e` and texel `texel` (radians): the azimuthal
+    /// equidistant plane's, in texels from the centre.
+    fn texel_of(c: DVec3, e: DVec3, texel: f64, n: DVec3) -> DVec2 {
+        let north = c.cross(e);
+        let t = DVec2::new(n.dot(e), n.dot(north));
+        t.normalize_or_zero() * c.angle_between(n) / texel
+    }
+
+    /// ★ THE ANCHORED MAP (2026-12-16, the descent's blinking cumulus): within the re-centre distance a bake keeps its centre
+    /// and axes; past it the map moves by whole texels and its new texels' centres fall on the old grid's — MEASURED for a
+    /// 1 500 km cap moved 1.3 times the re-centre distance, at three latitudes and bearings: within 0.001–0.044 of a texel
+    /// up to 160 km from the new centre, 0.18–0.55 at 1 100–1 700 km (the azimuthal plane is not the same plane moved).
+    #[test]
+    fn anchored_map_moves_by_whole_texels_on_its_own_grid() {
+        let reach = 1.5e6 / RADIUS;
+        let texel = 2.0 * reach * 1.25 / f64::from(COVER_MAP_SIZE + COVER_MAP_SIZE / 4);
+        let recentre = COVER_MAP_ANCHOR_SHARE * reach;
+        for (lat, lon, bearing) in [(0.3_f64, 1.1_f64, 0.4_f64), (-1.2, -2.0, 2.5), (1.45, 0.2, -1.0)] {
+            let centre = DVec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+            let east = cover_east(centre);
+            let b = CoverBake {
+                centre,
+                east,
+                reach: reach * 1.25,
+                seconds: 0.0,
+                epoch: 0.0,
+                storms: Vec::new(),
+                record: None,
+            };
+            let north = centre.cross(east);
+            let toward = east * bearing.cos() + north * bearing.sin();
+            let near = (centre * (0.5 * recentre).cos() + toward * (0.5 * recentre).sin()).normalize();
+            assert_eq!(anchored_frame(&b, near, recentre, texel), (centre, east));
+            let far = (centre * (1.3 * recentre).cos() + toward * (1.3 * recentre).sin()).normalize();
+            let (c2, e2) = anchored_frame(&b, far, recentre, texel);
+            assert!(c2.angle_between(far) < texel, "the new centre within a texel of the foot");
+            assert!(e2.dot(c2).abs() < 1.0e-12, "the carried east on the new tangent plane");
+            let moved = texel_of(centre, east, texel, c2);
+            assert!((moved - moved.round()).length() < 1.0e-6, "a whole-texel move: {moved}");
+            let n2 = c2.cross(e2);
+            let off_grid = |i: f64, j: f64| {
+                let off = DVec2::new(i, j) * texel;
+                let a = off.length();
+                let d = (e2 * off.x + n2 * off.y) / a;
+                let place = (c2 * a.cos() + d * a.sin()).normalize();
+                let old = texel_of(centre, east, texel, place) - DVec2::splat(0.5);
+                (old - old.round()).length()
+            };
+            let near = [(10.5, -3.5), (-24.5, 17.5), (30.5, 30.5)].map(|(i, j)| off_grid(i, j));
+            let far = [(300.5, -100.5), (-400.5, 250.5)].map(|(i, j)| off_grid(i, j));
+            assert!(near.iter().all(|&d| d < 0.05), "the new grid on the old near the eye: {near:?}");
+            assert!(far.iter().all(|&d| d < 0.6), "the new grid on the old toward the rim: {far:?}");
+        }
+    }
 
     /// The finest square holding `p` (render axes) as the vendored reader picks it — half a texel inside its edge, a metre
     /// of slack for f32 places at the planet's radius — or `None` past the map.

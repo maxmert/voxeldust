@@ -156,6 +156,9 @@ pub struct ArtifactCache {
     /// solved ground, a rung-13 column on its node's own, and the 128 m book never waits for a tile outside them. `None` for the
     /// far lakes' list or before a record lands.
     far_solved: Option<Arc<vd_terrain::fine::far::SolvedTiles>>,
+    /// ★ THE FAR CANOPY (ruling B398 step 4): the canopy law's fold over the solved ground, the far ground's record's tail — a far
+    /// texel's plants past the row square; `None` before the record lands or where it carries none.
+    far_canopy: Option<Arc<vd_terrain::plants::far_canopy::FarCanopy>>,
     /// ★ THE FAR SHARES (ruling B247 item 3; B178 Q5's data): the fold of every node's ground by level, the coast stream's
     /// record after the mask — `None` until the coast lands, or where the shard folded none (a far texel then reads its
     /// nodes, today's paint where none is held).
@@ -203,6 +206,12 @@ impl ArtifactCache {
     #[must_use]
     pub fn far_ground(&self) -> bool {
         self.far_solved.is_some()
+    }
+
+    /// ★ The far canopy (ruling B398 step 4), to share by pointer; `None` before the far ground lands or where it carries none.
+    #[must_use]
+    pub fn far_canopy(&self) -> Option<&Arc<vd_terrain::plants::far_canopy::FarCanopy>> {
+        self.far_canopy.as_ref()
     }
 
     /// ★ The far lake list's row count once folded (ruling B116 part 2), for the dev state.
@@ -366,6 +375,7 @@ impl ArtifactCache {
             far: None,
             far_rows: None,
             far_solved: None,
+            far_canopy: None,
             far_shares: None,
             plants: None,
             epoch: first_epoch(),
@@ -893,12 +903,37 @@ type ParkedFine = (
     TileKey,
     u32,
     u32,
-    (
-        vd_terrain::fine::tile::WaterLevels,
-        vd_terrain::fine::tile::RunonFold,
-    ),
+    FinePlanes,
     Vec<vd_terrain::fine::river_list::ListLink>,
 );
+
+/// ★ A FINE RECORD'S PLANES: its levels with their water, each level's run-on fold (ruling B377) and each level's far words (ruling
+/// B399; empty for a record of another form).
+type FinePlanes = (
+    vd_terrain::fine::tile::WaterLevels,
+    vd_terrain::fine::tile::RunonFold,
+    Vec<Option<Vec<vd_terrain::plants::far_words::Word>>>,
+);
+
+/// ★ A FAR WORDS' RECORD'S PLANES (ruling B399): its levels with their water and each level's words decoded over the level's land;
+/// `None` where the record is not one or a block does not decode.
+fn decode_words_record(record: &[u8], level: FineLevel) -> Option<(u32, u32, FinePlanes)> {
+    use vd_terrain::plants::far_words::{decode_level, mask};
+    let (ts, lo, levels, blocks) = vd_terrain::fine::tile::decode_water_range_words(record, level)?;
+    let mut words = Vec::with_capacity(blocks.len());
+    for (k, block) in (lo..).zip(&blocks) {
+        words.push(match block {
+            Some(b) => {
+                let at = (k - lo) as usize;
+                let (h, w) = (levels.heights.get(at)?, levels.wet.get(at)?);
+                Some(decode_level(b, &mask(h, w), 1usize << ts.checked_sub(k)?)?)
+            }
+            None => None,
+        });
+    }
+    let fold = vec![None; levels.heights.len()];
+    Some((ts, lo, (levels, fold, words)))
+}
 
 /// Whether every part of a record assembling is here.
 fn slot_whole(slot: Option<&Vec<Option<Vec<u8>>>>) -> bool {
@@ -1407,7 +1442,8 @@ impl ArtifactReceiver {
         self.lakes.remove(&realm);
         // ★ Either record (ruling B398): the far lakes' list, or the far ground — every solved node and the solved tiles.
         let edge = cache.head.edge;
-        let Some((rows, solved)) = vd_terrain::fine::far::decode_far(&record, edge) else {
+        let Some((rows, solved, canopy)) = vd_terrain::fine::far::decode_far_all(&record, edge)
+        else {
             return ArtifactIngest::Shape;
         };
         let book = Arc::make_mut(&mut self.book);
@@ -1461,6 +1497,7 @@ impl ArtifactReceiver {
         cache.far_rows = Some(Arc::new(rows));
         // ★ The solved tiles to the 128 m book, now and for a book made later (ruling B398).
         cache.far_solved = solved.map(Arc::new);
+        cache.far_canopy = canopy.map(Arc::new);
         if let Some(book) = cache.fine.as_mut() {
             Arc::make_mut(book).set_solved(cache.far_solved.clone());
         }
@@ -1551,7 +1588,10 @@ impl ArtifactReceiver {
             }
         }
         if let Some((trees, shrubs)) = standing {
-            held.standing = Some(Arc::new((StandingList::new(trees), StandingList::new(shrubs))));
+            held.standing = Some(Arc::new((
+                StandingList::new(trees),
+                StandingList::new(shrubs),
+            )));
         }
         if let Some(field) = rocks {
             held.rocks = Some(Arc::new(field));
@@ -1754,12 +1794,15 @@ impl ArtifactReceiver {
         });
         let held = book.and_then(|b| b.held_from(key));
         // ★ (Ruling B377: a record bringing the run-on fold of a level the book holds without it is no duplicate — the fold joins
-        // the level held.)
+        // the level held; ruling B399: so is one bringing far words the book's level lacks.)
+        let words_form = record.first() == Some(&vd_terrain::fine::tile::WORDS_RANGE_FORM);
         if let [
             vd_terrain::fine::tile::WATER_RANGE_FORM
             | vd_terrain::fine::tile::RIVER_RANGE_FORM
-            | vd_terrain::fine::tile::RUNON_RANGE_FORM,
+            | vd_terrain::fine::tile::RUNON_RANGE_FORM
+            | vd_terrain::fine::tile::WORDS_RANGE_FORM,
             lo,
+            count,
             ..,
         ] = record[..]
             && held.is_some_and(|h| h <= u32::from(lo))
@@ -1770,12 +1813,24 @@ impl ArtifactReceiver {
                         u32::from(lo).max(vd_terrain::fine::tile::RUNON_FOLD_LO),
                     )
                 }))
+            && !(words_form
+                && u32::from(lo) + u32::from(count) > vd_terrain::plants::far_words::WORDS_LO
+                && book.is_some_and(|b| {
+                    !b.holds_words(
+                        key,
+                        u32::from(lo).max(vd_terrain::plants::far_words::WORDS_LO),
+                    )
+                }))
         {
             return ArtifactIngest::Duplicate;
         }
-        let Some((ts, lo, levels, fold)) =
+        let decoded = if words_form {
+            decode_words_record(&record, level)
+        } else {
             vd_terrain::fine::tile::decode_water_range_runon(&record, level)
-        else {
+                .map(|(ts, lo, levels, fold)| (ts, lo, (levels, fold, Vec::new())))
+        };
+        let Some((ts, lo, planes)) = decoded else {
             return ArtifactIngest::Shape;
         };
         // ★ R1 (B341 step 2): the tile's river list, carried by a range from level 0.
@@ -1788,10 +1843,10 @@ impl ArtifactReceiver {
                 parked.remove(0);
                 self.counters.parked_dropped += 1;
             }
-            parked.push((level, key, ts, lo, (levels, fold), rivers));
+            parked.push((level, key, ts, lo, planes, rivers));
             return ArtifactIngest::FineParked;
         }
-        if self.hold_fine(realm, level, key, ts, lo, (levels, fold), rivers) {
+        if self.hold_fine(realm, level, key, ts, lo, planes, rivers) {
             ArtifactIngest::FineTile
         } else {
             ArtifactIngest::Shape
@@ -1814,10 +1869,7 @@ impl ArtifactReceiver {
         key: TileKey,
         ts: u32,
         lo: u32,
-        (levels, fold): (
-            vd_terrain::fine::tile::WaterLevels,
-            vd_terrain::fine::tile::RunonFold,
-        ),
+        (levels, fold, words): FinePlanes,
         rivers: Vec<vd_terrain::fine::river_list::ListLink>,
     ) -> bool {
         let Some(cache) = Arc::make_mut(&mut self.book).realms.get_mut(&realm) else {
@@ -1845,7 +1897,13 @@ impl ArtifactReceiver {
         let held = match slot {
             Some(book) if book.side_shift() == ts => {
                 let book = Arc::make_mut(book);
-                if !book.insert_water_runon_from(key, lo, levels, fold) {
+                // ★ (Ruling B399: a far words' record's words beside its levels, in place of the run-on fold.)
+                let inserted = if words.is_empty() {
+                    book.insert_water_runon_from(key, lo, levels, fold)
+                } else {
+                    book.insert_water_words_from(key, lo, levels, words)
+                };
+                if !inserted {
                     return false;
                 }
                 if !rivers.is_empty() {
@@ -1858,7 +1916,13 @@ impl ArtifactReceiver {
                 let Some(mut book) = fresh() else {
                     return false;
                 };
-                if !book.insert_water_runon_from(key, lo, levels, fold) {
+                // ★ (Ruling B399: a far words' record's words beside its levels, in place of the run-on fold.)
+                let inserted = if words.is_empty() {
+                    book.insert_water_runon_from(key, lo, levels, fold)
+                } else {
+                    book.insert_water_words_from(key, lo, levels, words)
+                };
+                if !inserted {
                     return false;
                 }
                 if !rivers.is_empty() {
@@ -1929,17 +1993,42 @@ mod tests {
     fn a_standing_list_packed_reads_back_every_entry() {
         use vd_terrain::plants::record::Standing;
         let list = vec![
-            Standing { y: 4_095, x: 0, k: 127, canopy: true },
-            Standing { y: 0, x: 4_095, k: 0, canopy: false },
-            Standing { y: 1_234, x: 2_047, k: 9, canopy: true },
+            Standing {
+                y: 4_095,
+                x: 0,
+                k: 127,
+                canopy: true,
+            },
+            Standing {
+                y: 0,
+                x: 4_095,
+                k: 0,
+                canopy: false,
+            },
+            Standing {
+                y: 1_234,
+                x: 2_047,
+                k: 9,
+                canopy: true,
+            },
         ];
         let held = StandingList::new(list.clone());
         assert_eq!(held.iter().collect::<Vec<_>>(), list);
         assert_eq!(held.held(), (3, 12));
         // A body whose tile holds 100 000 cells a side: the fields need 17 bits each, so 64-bit words.
         let big = vec![
-            Standing { y: 99_999, x: 3, k: 5, canopy: false },
-            Standing { y: 7, x: 99_999, k: 1, canopy: true },
+            Standing {
+                y: 99_999,
+                x: 3,
+                k: 5,
+                canopy: false,
+            },
+            Standing {
+                y: 7,
+                x: 99_999,
+                k: 1,
+                canopy: true,
+            },
         ];
         let held = StandingList::new(big.clone());
         assert_eq!(held.iter().collect::<Vec<_>>(), big);
@@ -2247,6 +2336,75 @@ mod tests {
                 .and_then(|c| c.fine().map(|b| b.holds_runon(key(0), 5))),
             Some(true)
         );
+    }
+
+    /// ★ A TILE'S FAR WORDS ARE HELD BY LEVEL (ruling B399): a levels' record of the far words' form lands each far level's words in
+    /// the book (decoded over the level's land), the same record again is a duplicate; a tile held from a run-on record takes the
+    /// words from the far words' form (no duplicate); a record whose block does not decode is refused.
+    #[test]
+    fn a_tiles_far_words_are_held_by_level() {
+        use vd_terrain::plants::far_words::{PLANES, Word, encode_level, mask};
+        let realm = RealmId::Planet(45);
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(stated_head(realm, 0)), ArtifactIngest::Head);
+        let msg = |tx: u32, bytes: Vec<u8>| BulkMsg::FineTilePart {
+            realm,
+            level: 1,
+            face: 2,
+            tx,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        let means = vd_terrain::fine::read::MEAN_LEVELS;
+        let heights: Vec<Vec<i32>> = (0..=means)
+            .map(|k| vec![100; (32usize >> k) * (32usize >> k)])
+            .collect();
+        let water = vd_terrain::fine::tile::WaterLevels {
+            level: heights
+                .iter()
+                .map(|l| vec![vd_terrain::fine::stitch::MISSING; l.len()])
+                .collect(),
+            wet: heights
+                .iter()
+                .map(|l| (0..l.len()).map(|c| if c % 3 == 0 { 255 } else { 0 }).collect())
+                .collect(),
+            heights,
+        };
+        let area: Vec<f64> = (0..32 * 32).map(|c| f64::from(c + 1)).collect();
+        let fold = vd_terrain::fine::runon::fold_levels(&area, 32, 2, means as u8).expect("a fold");
+        let whole = vd_terrain::fine::tile::encode_water_levels_runon(&water, 5, &[], &fold).expect("codes");
+        let word = |k: u32, c: usize| -> Word { [(k as usize * 40 + c) as u8; PLANES] };
+        let block = |k: u32| {
+            let (h, w) = (&water.heights[k as usize], &water.wet[k as usize]);
+            let land = mask(h, w);
+            let words: Vec<Word> =
+                (0..h.len()).map(|c| if land[c] { word(k, c) } else { [0; PLANES] }).collect();
+            encode_level(&words, &land, 32usize >> k)
+        };
+        let range = vd_terrain::fine::tile::water_range_record(&whole, 2, means + 1).expect("a range");
+        let words = vd_terrain::fine::tile::with_far_words(&range, &block).expect("the words' form");
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let word_at = |rx: &ArtifactReceiver, x: i64, k: u32| {
+            rx.book()
+                .get(realm)
+                .and_then(|c| c.fine().and_then(|b| b.word_at(face, k, x, 0)))
+        };
+        assert_eq!(rx.accept(msg(0, words.clone())), ArtifactIngest::FineTile);
+        assert_eq!(word_at(&rx, 1, 2), Some(word(2, 1)));
+        assert_eq!(word_at(&rx, 0, 2), Some([0; PLANES]));
+        assert_eq!(word_at(&rx, 2, 3), Some(word(3, 2)));
+        assert_eq!(rx.accept(msg(0, words.clone())), ArtifactIngest::Duplicate);
+        // A tile held from the run-on form takes the words from the far words' form.
+        assert_eq!(rx.accept(msg(1, range.clone())), ArtifactIngest::FineTile);
+        assert_eq!(word_at(&rx, 9, 2), None);
+        let other = vd_terrain::fine::tile::with_far_words(&range, &block).expect("the words' form");
+        assert_eq!(rx.accept(msg(1, other)), ArtifactIngest::FineTile);
+        assert_eq!(word_at(&rx, 9, 2), Some(word(2, 1)));
+        // A block that does not decode: refused.
+        let broken = vd_terrain::fine::tile::with_far_words(&range, &|_| Some(vec![1, 2, 3])).expect("the form");
+        assert_eq!(rx.accept(msg(2, broken)), ArtifactIngest::Shape);
     }
 
     /// The field a pick hands a build on the fine ground, or none while it waits or stands on the rough ground.

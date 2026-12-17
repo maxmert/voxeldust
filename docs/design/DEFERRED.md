@@ -13916,6 +13916,80 @@ OWED:
   braided or anabranching form for a wide fine-bed river has no law in the game yet.
 - 🟥 NOT YET BUILT: the world move.
 
+### D-TERRAIN-26 🟨 THE FAR WORDS PER GEOMETRY CELL (ruling B399, 2026-12-15; `docs/investigation/2026-12-13/far_rungs_fold_design.md` §13–§15)
+
+Built: the generator's far words (`vd_terrain::plants::far_words`: the canopy law's seven parts over each far copy cell's run-on classes,
+the bare rock placed by the soil law, the rock by the outcrop rule; levels 2–5; the masked Rice code), kept per 128 m tile under
+`FineForm::FarWords`, sent by the planet's shard in place of the run-on fold (`fine::tile::WORDS_RANGE_FORM`, `fine_source::parts`;
+wire minor 49, the floor 49), held by the client's book per level (`FineBook::word_at`), read by the far forest's reading
+(`ecotone::Ground::Words`) and drawn per geometry cell at rungs 9–14 in the fine plants word (`substance::far_word`);
+`VD_FAR_WORDS=0` (shard and client) the "before", `VD_FAR_WORD_CELLS=0` (client) the texels' resolution for a pair in one login.
+- 🟧 **THE WORDS BY A TOOL**: `examples/far_words.rs` folds them from the store (cluster down, ~36 min the home planet on ten cores),
+  as `examples/far_ground.rs` folds the far ground — the shard's own pass at each world version (after the advance) owed.
+- 🟨 **RUNGS 7–8**: the 128 m and 256 m words (471 and 128 KB a tile, too large to send) are the client's own planes made ahead from
+  the finished tiles it holds (B379's machinery: `canopy_ahead`'s `PlaneKey`, `Field::l1_column`) — BUILT (2026-12-15); no change
+  seen at 63 km (0.01 % of pixels), a 9 km pair owed.
+- 🟩 **THE BARE ROCK'S NODE SQUARES**: the far words placed each node's landslides' share inside its own square alone — now B376's
+  blend of the four nodes' verdicts (`far_words::blended_bare`, the margin `soil_margin`); every tile's words computed again
+  (2 329 MB). Not the island's squares (the render after it the same).
+- 🟩 **THE ISLAND'S PALE SQUARES = THE CROWNS' KIND AT THE TEXELS** (B400; MEASURED by the canopy paint: broad-leaved crowns
+  beside conifers, a far column's kind code read at its nearest material texel): each far column's kind by its own nodes
+  (`Field::column_code`; `VD_FAR_COLUMN_KIND=0` the before) — the squares gone in the pair. The cover's kinds stay the texels'
+  (no still has shown them since).
+- 🟨 **THE GRASS'S SEASON PAST THE FINEST LEVEL**: read at the books' finest held coarser height (`ecotone::Field::grass_seasons`,
+  `VD_SEASON_FAR_HEIGHT=0` the before) — no change seen at the island (not the squares' cause); the nodes' vote between different
+  climates stays (a texel's own `Place::at` its cure if a picture shows the nodes' midlines).
+- 🟥 **THE ALL-LAKE TEXELS**: a texel whose four nodes are all lake draws today's paint (`substance::TODAY`, the weathered face's orange
+  in zig-zag steps beside small lakes) where the finer ground draws land; the far fold folds the same nodes and cannot fill it — the
+  cure proposed: such a texel reads its words from its nearest land nodes.
+- 🟨 **GRASS AND ROCK AT THE TEXELS**: the stills showed the grass's (the island's squares): the open plants' share per column built
+  (above); the rock's kind per column still the material texels' (owed if a still shows it).
+- 🟧 **A BODY WITHOUT A CLIMATE RECORD**: the tool needs the canopy's laws (the climate record), so a lifeless body has no far words;
+  its bare rock and rock per cell owed with the words' laws read without the canopy.
+- 🟧 **THE TREES' KIND** stays the nodes' facts at the material texel (the far canopy's 32 km cells past the row square).
+- 🟩 **THE LIGHT WATER ON THE DESCENT** (2026-12-16, the owner: "tiles becoming lighter and then becoming normal again"; §16): a piece's
+  sea sheet and floor kept their landing tag when its quarter opened over a pending finer piece, so its ground stood while its sea sank
+  by the rung's sink (≥ 6 km at rung 12) under the sea-level air — every tag rewrite now reaches the piece's riders (`Drawn::retag`,
+  `VD_RIDERS_RETAG=0` the before); the pair: the light rectangles gone at every height.
+- 🟩 **THE WORDS' BAND** (2026-12-16, the owner: "details are not blended but loaded like a wave"; §16): the plants word had no fade-out
+  band, so each rung's edge stepped from its words to the coarser's (the rung-8 ring's gully forests sweeping over rung 9's on the
+  descent) — the words now go to their own two-by-two fold across the band and over the arrival, as the detail map's normals do
+  (`ladder_fade.wesl`'s `fine_plants`; `VD_SURFACE_PARTS_OFF=4096` the before); the pair (one session, the clouds held): the ground's
+  sudden detail 58 → 13 tiles (by twice 8 → 0); the young ring reads softer while its pieces stand in their band (the price, stated).
+  The band is built; the wave the owner sees is not gone — 🟥 THE RUNG 8/9 WAVE below.
+- 🟩 **THE CLOUDS' BLINK ON THE DESCENT** (2026-12-16, the owner: "clouds flickering from time to time when approaching"; §16): a cluster of
+  small cumulus on one recorded frame in three (~2.5 s) at 140–70 km, steady under a still eye — the cover map re-centred on the foot
+  each eighth of a texel slid its grid over the ground, its kept octaves 1–4 texels wide point-sampled, so a place's cover swung with
+  the grid's phase. THE MAP STANDS ON THE GROUND (`COVER_ANCHOR`, `VD_CLOUDS_COVER_ANCHOR=0` the before): re-centred a quarter of the
+  reach on, by whole texels with its axes carried; the final form (1 280 texels, on by default): one-frame clouds 16 → 0 (the clock
+  held) and 12 → 1 (live); the shadow cascades no longer marched again at every bake (the saving not measured: the capture's frame
+  rate is its own writing's).
+- 🟨 **THE MAP'S CHANGES FADE IN AND ITS BAKES FOLLOW THE AIR** (2026-12-16, §16's live residuals; built, on by default, the benefit
+  not yet shown on a film): the live run's one event left was the reach's quarter-octave step (a cumulus pair gone at the logged
+  step); a bake for the wind's drift slid the clouds up to a texel against the grid (every ~4 min at 100 km, ~30–60 s on the
+  ground). THE WIND EPOCH (`COVER_EPOCH`, `VD_CLOUDS_COVER_EPOCH=0`): each texel holds the air that stood on it at the map's epoch, so
+  a drift bake samples the same air; THE FADE (`COVER_FADE`, `VD_CLOUDS_COVER_FADE=0`): every bake over a map fades the old one out
+  over 2 s (two textures; no bake during a fade) — reach steps, re-centres (THE ANCHORED MAP'S RIM, 0.18–0.55 of a texel at
+  1 100–1 700 km), season steps and the field's change between bakes. Not breaking (the 60× time-lapse descents alike; the held run with the fade: no one-frame cloud, no step);
+  OWED: a film whose cloud sits at its threshold at a bake (the populations tried held none), and a glide for the re-centres.
+- 🟧 **THE CLOUDS' LIGHTING STEP AT ~109–110 km** (2026-12-16, §16): a cluster's self-shadow shading appears in one frame (the live
+  run on `rb47` 34 → 35 and the held run with the fade off 17 → 18, both ~109–110 km over the sea; nothing logged there — the
+  reach and shell step stands at 106.4 km); the cause not pinned (a shadow cascade's own extent step, or a bake's march of all six
+  cascades); the two runs with the fade on show none. A film at that height with the fade on is the check.
+- 🟥 **THE RUNG 8/9 WAVE** (2026-12-17, the owner on the descent film: "1:39-1:45 - the rung change still as wave"; rulings B401–B402;
+  the far design §17): on the plains a fine gully network appears at the rung 8/9 edge as it sweeps outward (rung 9's side smooth,
+  even at a still eye). NOT its carrier, each measured on the same descent: the detail map's finer half and the plants' words
+  handed over across the whole territory (`VD_DETAIL_TERRITORY=1`, kept as a switch), the far words as the 128 m law's fold (B401,
+  kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (reverted).
+  NEXT: the carrier by removal at a still eye (`VD_CANOPY=0`, `VD_DEBUG_FINE_OWN=1`), then — if it is the relief (the 128 m
+  channels a 256 m feature rung 9's 512 m mean averages away) — the rung's shading from the 256 m level where held, or the relief's
+  fade toward its fold over rung 8's territory; priced with pairs. ALSO OWED: a version on the far record (a client's disk keeps old
+  far words under the same input word).
+- 🟥 **THE CROWNS' KINDS ON THE NODE LATTICE** (2026-12-16, the canopy paint on the descent): broad-leaved against conifer in blocks with
+  straight stepped edges — the two heaviest groups by the nodes' bilinear weights (`Field::stand_pair`) switch where those sums cross;
+  not seen in the default picture at 75–130 km; a still owed (B233).
+- 🟥 **HR5**: the new code's coverage not run (B74).
+
 ### D-SOLVE-SPEED 🟥 A VERY FAST WORLD SOLVE (rulings B356–B358, 2026-12-04; `docs/investigation/2026-12-04/world_solve_speed.md`)
 - WHAT: the owner — "we will need to have very fast solve of the world". Today one planet: the 8 km first solve 140 min, the 128 m
   precompute ~1½–2 days on this Mac after B357's B + D (a land tile 12.7 s on ten threads; ~2½ days before), a 16 m tile 5–6 s on

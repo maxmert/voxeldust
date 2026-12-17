@@ -198,7 +198,11 @@ pub fn tile_far_ground(
 ) -> Vec<FarNode> {
     let side = (1usize << geom.ts) >> k;
     let per = (1usize << geom.shift) >> k;
-    if per == 0 || heights.len() < side * side || level.len() < side * side || wet.len() < side * side {
+    if per == 0
+        || heights.len() < side * side
+        || level.len() < side * side
+        || wet.len() < side * side
+    {
         return Vec::new();
     }
     let nodes = side / per;
@@ -210,7 +214,8 @@ pub fn tile_far_ground(
                 (key.tx << (geom.ts - geom.shift)) + a as i32,
                 (key.ty << (geom.ts - geom.shift)) + b as i32,
             );
-            let (mut n_wet, mut floor, mut top, mut n_dry, mut dry) = (0i64, 0i64, MISSING, 0i64, 0i64);
+            let (mut n_wet, mut floor, mut top, mut n_dry, mut dry) =
+                (0i64, 0i64, MISSING, 0i64, 0i64);
             for y in 0..per {
                 for x in 0..per {
                     let c = (b * per + y) * side + a * per + x;
@@ -231,16 +236,22 @@ pub fn tile_far_ground(
             if cells == 0 {
                 continue;
             }
-            let share = ((n_wet * 255 + cells / 2) / cells).clamp(
-                i64::from(n_wet > 0),
-                254 + i64::from(n_dry == 0),
-            );
+            let share = ((n_wet * 255 + cells / 2) / cells)
+                .clamp(i64::from(n_wet > 0), 254 + i64::from(n_dry == 0));
             let mean = |sum: i64, n: i64| metres((2 * sum + n).div_euclid(2 * n), sea_m);
             out.push(FarNode {
                 node,
                 share: share as u8,
-                level_m: if n_wet == 0 { DRY_M } else { metres(i64::from(top), sea_m) },
-                floor_m: if n_wet == 0 { DRY_M } else { mean(floor, n_wet) },
+                level_m: if n_wet == 0 {
+                    DRY_M
+                } else {
+                    metres(i64::from(top), sea_m)
+                },
+                floor_m: if n_wet == 0 {
+                    DRY_M
+                } else {
+                    mean(floor, n_wet)
+                },
                 dry_m: if n_dry == 0 { DRY_M } else { mean(dry, n_dry) },
             });
         }
@@ -272,7 +283,8 @@ impl SolvedTiles {
     fn slot(&self, key: TileKey) -> Option<usize> {
         let p = self.per_edge as i32;
         ((0..p).contains(&key.tx) & (0..p).contains(&key.ty)).then(|| {
-            (usize::from(key.face.index()) * self.per_edge as usize + key.ty as usize) * self.per_edge as usize
+            (usize::from(key.face.index()) * self.per_edge as usize + key.ty as usize)
+                * self.per_edge as usize
                 + key.tx as usize
         })
     }
@@ -310,8 +322,16 @@ pub const FAR_GROUND_FORM: u8 = 2;
 /// The four planes of a face in the record: the share over every solved node, the dry ground where some is dry, the floor and
 /// the level where some is wet.
 fn plane_masks(share: &[i32], solved: &[bool]) -> [Vec<bool>; 4] {
-    let dry = solved.iter().zip(share).map(|(&s, &v)| s & (v < 255)).collect();
-    let wet: Vec<bool> = solved.iter().zip(share).map(|(&s, &v)| s & (v > 0)).collect();
+    let dry = solved
+        .iter()
+        .zip(share)
+        .map(|(&s, &v)| s & (v < 255))
+        .collect();
+    let wet: Vec<bool> = solved
+        .iter()
+        .zip(share)
+        .map(|(&s, &v)| s & (v > 0))
+        .collect();
     [solved.to_vec(), dry, wet.clone(), wet]
 }
 
@@ -320,7 +340,12 @@ fn plane_masks(share: &[i32], solved: &[bool]) -> [Vec<bool>; 4] {
 /// node grid, row by row, coded by the tiles' adaptive Rice code over its mask, [`super::coder::encode_masked`]), each length
 /// first. Every node of a solved tile is in `rows`; a node of another tile is left out. `None` where a plane does not code.
 #[must_use]
-pub fn encode_far_ground(rows: &[FarNode], solved: &SolvedTiles, edge: u32, shift: u32) -> Option<Vec<u8>> {
+pub fn encode_far_ground(
+    rows: &[FarNode],
+    solved: &SolvedTiles,
+    edge: u32,
+    shift: u32,
+) -> Option<Vec<u8>> {
     let mut out = vec![FAR_GROUND_FORM];
     out.extend_from_slice(&edge.to_le_bytes());
     out.push(shift as u8);
@@ -357,6 +382,33 @@ pub fn encode_far_ground(rows: &[FarNode], solved: &SolvedTiles, edge: u32, shif
 /// The far ground back: its rows sorted by node and its solved tiles. `None` for another form or a record that does not read.
 #[must_use]
 pub fn decode_far_ground(bytes: &[u8], lattice_edge: u32) -> Option<(Vec<FarNode>, SolvedTiles)> {
+    decode_far_ground_all(bytes, lattice_edge).map(|(rows, solved, _)| (rows, solved))
+}
+
+/// ★ THE FAR GROUND WITH ITS CANOPY (ruling B398 step 4): the record's far canopy appended after the nodes' planes
+/// ([`crate::plants::far_canopy::FarCanopy::to_bytes`], its length first) — [`encode_far_ground`]'s bytes with it; `None` where it
+/// cannot be coded.
+#[must_use]
+pub fn with_far_canopy(
+    mut record: Vec<u8>,
+    canopy: &crate::plants::far_canopy::FarCanopy,
+) -> Option<Vec<u8>> {
+    let bytes = canopy.to_bytes()?;
+    record.extend_from_slice(&u32::try_from(bytes.len()).ok()?.to_le_bytes());
+    record.extend_from_slice(&bytes);
+    Some(record)
+}
+
+/// [`decode_far_ground`] and the far canopy appended to it, where one is ([`with_far_canopy`]).
+#[must_use]
+pub fn decode_far_ground_all(
+    bytes: &[u8],
+    lattice_edge: u32,
+) -> Option<(
+    Vec<FarNode>,
+    SolvedTiles,
+    Option<crate::plants::far_canopy::FarCanopy>,
+)> {
     let mut at = 0usize;
     let mut take = |len: usize| -> Option<&[u8]> {
         let s = bytes.get(at..at + len)?;
@@ -388,7 +440,10 @@ pub fn decode_far_ground(bytes: &[u8], lattice_edge: u32) -> Option<(Vec<FarNode
         let f = vd_seed::bend::Face::from_index(face)?;
         let mask: Vec<bool> = (0..n)
             .map(|i| {
-                let (x, y) = ((i % edge as usize) as i32, i.div_euclid(edge as usize) as i32);
+                let (x, y) = (
+                    (i % edge as usize) as i32,
+                    i.div_euclid(edge as usize) as i32,
+                );
                 solved.contains(TileKey {
                     face: f,
                     tx: x >> shift,
@@ -402,7 +457,12 @@ pub fn decode_far_ground(bytes: &[u8], lattice_edge: u32) -> Option<(Vec<FarNode
         let mut planes = Vec::with_capacity(3);
         for m in &masks[1..] {
             let len = word(take(4)?) as usize;
-            planes.push(super::coder::decode_masked(take(len)?, m, edge as usize, edge as usize)?);
+            planes.push(super::coder::decode_masked(
+                take(len)?,
+                m,
+                edge as usize,
+                edge as usize,
+            )?);
         }
         let narrow = |v: i32| i16::try_from(v).ok();
         for i in 0..n {
@@ -412,24 +472,58 @@ pub fn decode_far_ground(bytes: &[u8], lattice_edge: u32) -> Option<(Vec<FarNode
             rows.push(FarNode {
                 node: u32::from(face) * n as u32 + i as u32,
                 share: u8::try_from(share[i]).ok()?,
-                dry_m: if masks[1][i] { narrow(planes[0][i])? } else { DRY_M },
-                floor_m: if masks[2][i] { narrow(planes[1][i])? } else { DRY_M },
-                level_m: if masks[3][i] { narrow(planes[2][i])? } else { DRY_M },
+                dry_m: if masks[1][i] {
+                    narrow(planes[0][i])?
+                } else {
+                    DRY_M
+                },
+                floor_m: if masks[2][i] {
+                    narrow(planes[1][i])?
+                } else {
+                    DRY_M
+                },
+                level_m: if masks[3][i] {
+                    narrow(planes[2][i])?
+                } else {
+                    DRY_M
+                },
             });
         }
     }
-    (at == bytes.len()).then_some((rows, solved))
+    if at == bytes.len() {
+        return Some((rows, solved, None));
+    }
+    // ★ The far canopy (B398 step 4): its length, then its record, to the record's end.
+    let len = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+    let tail = bytes.get(at + 4..)?;
+    if tail.len() != len {
+        return None;
+    }
+    let canopy = crate::plants::far_canopy::FarCanopy::from_bytes(tail)?;
+    (canopy.edge == lattice_edge).then_some((rows, solved, Some(canopy)))
 }
 
 /// ★ THE FAR RECORD BACK, either form: the far lakes' list (form [`FAR_FORM`]: its rows, no solved tiles) or the far ground
 /// (form [`FAR_GROUND_FORM`], ruling B398: every solved node's rows and the solved tiles).
 #[must_use]
 pub fn decode_far(bytes: &[u8], lattice_edge: u32) -> Option<(Vec<FarNode>, Option<SolvedTiles>)> {
+    decode_far_all(bytes, lattice_edge).map(|(rows, solved, _)| (rows, solved))
+}
+
+/// [`decode_far`] with the far ground's canopy where it carries one (ruling B398 step 4).
+#[must_use]
+pub fn decode_far_all(
+    bytes: &[u8],
+    lattice_edge: u32,
+) -> Option<(
+    Vec<FarNode>,
+    Option<SolvedTiles>,
+    Option<crate::plants::far_canopy::FarCanopy>,
+)> {
     match *bytes.first()? {
-        FAR_FORM => decode_far_nodes(bytes).map(|rows| (rows, None)),
-        FAR_GROUND_FORM => {
-            decode_far_ground(bytes, lattice_edge).map(|(rows, solved)| (rows, Some(solved)))
-        }
+        FAR_FORM => decode_far_nodes(bytes).map(|rows| (rows, None, None)),
+        FAR_GROUND_FORM => decode_far_ground_all(bytes, lattice_edge)
+            .map(|(rows, solved, canopy)| (rows, Some(solved), canopy)),
         _ => None,
     }
 }
@@ -529,7 +623,18 @@ pub fn fold_level_of(
     }
     let nodes = 1i64 << (2 * k);
     let mut out = BTreeMap::new();
-    for (block, BlockSums { mut wet, mut floor, mut level, dry, dry_w, solved }) in sums {
+    for (
+        block,
+        BlockSums {
+            mut wet,
+            mut floor,
+            mut level,
+            dry,
+            dry_w,
+            solved,
+        },
+    ) in sums
+    {
         let Some(mean) = z_m(block) else {
             continue;
         };
@@ -577,6 +682,12 @@ pub fn fold_level_of(
 
 #[cfg(test)]
 mod tests {
+    //! A test may divide (ruling F7's rule is about the shipped path): a fixture places its cells with a quotient and a remainder.
+    #![allow(
+        clippy::integer_division,
+        clippy::modulo_arithmetic,
+        reason = "a fixture's placing; never a kernel's path"
+    )]
     use super::*;
 
     /// The list comes back exactly, sorted, with node gaps of any size; a short record and another form are refused.
@@ -663,23 +774,79 @@ mod tests {
         };
         let four = [dry(0, 10), dry(1, 20), dry(4, 30), dry(5, 40)];
         let folded = fold_level_of(&four, true, 4, 1, |_| Some(500), |_| None);
-        assert_eq!(folded.get(&0), Some(&FarBlock { z_m: 25, level_m: DRY_M }));
+        assert_eq!(
+            folded.get(&0),
+            Some(&FarBlock {
+                z_m: 25,
+                level_m: DRY_M
+            })
+        );
         // One solved node at 10 m, three at the block mean 500 m: (10 + 3·500)/4 = 377.5 → 378.
         let one = [dry(0, 10)];
         let folded = fold_level_of(&one, true, 4, 1, |_| Some(500), |_| None);
-        assert_eq!(folded.get(&0), Some(&FarBlock { z_m: 378, level_m: DRY_M }));
+        assert_eq!(
+            folded.get(&0),
+            Some(&FarBlock {
+                z_m: 378,
+                level_m: DRY_M
+            })
+        );
         // A node half wet: its floor weighs its share, its dry ground the rest; three dry nodes keep the block dry.
-        let half = FarNode { node: 0, share: 128, level_m: 5, floor_m: -20, dry_m: 12 };
-        let folded = fold_level_of(&[half, dry(1, 12), dry(4, 12), dry(5, 12)], true, 4, 1, |_| Some(500), |_| None);
-        assert_eq!(folded.get(&0), Some(&FarBlock { z_m: 12, level_m: DRY_M }));
+        let half = FarNode {
+            node: 0,
+            share: 128,
+            level_m: 5,
+            floor_m: -20,
+            dry_m: 12,
+        };
+        let folded = fold_level_of(
+            &[half, dry(1, 12), dry(4, 12), dry(5, 12)],
+            true,
+            4,
+            1,
+            |_| Some(500),
+            |_| None,
+        );
+        assert_eq!(
+            folded.get(&0),
+            Some(&FarBlock {
+                z_m: 12,
+                level_m: DRY_M
+            })
+        );
         // Four solved nodes all wet: the block stands at their floor with their level.
-        let sea = |node| FarNode { node, share: 255, level_m: 0, floor_m: -900, dry_m: DRY_M };
-        let folded = fold_level_of(&[sea(0), sea(1), sea(4), sea(5)], true, 4, 1, |_| Some(500), |_| None);
-        assert_eq!(folded.get(&0), Some(&FarBlock { z_m: -900, level_m: 0 }));
+        let sea = |node| FarNode {
+            node,
+            share: 255,
+            level_m: 0,
+            floor_m: -900,
+            dry_m: DRY_M,
+        };
+        let folded = fold_level_of(
+            &[sea(0), sea(1), sea(4), sea(5)],
+            true,
+            4,
+            1,
+            |_| Some(500),
+            |_| None,
+        );
+        assert_eq!(
+            folded.get(&0),
+            Some(&FarBlock {
+                z_m: -900,
+                level_m: 0
+            })
+        );
         // ★ The shelf's edge: one solved sea node, three the record does not carry under the 8 km ground's sea (its water word
         // 0, its mean −3 000 m) — the block stays wet, at (−900 + 3·−3 000)/4 = −2 475 m.
         let folded = fold_level_of(&[sea(0)], true, 4, 1, |_| Some(-3_000), |_| Some(0));
-        assert_eq!(folded.get(&0), Some(&FarBlock { z_m: -2_475, level_m: 0 }));
+        assert_eq!(
+            folded.get(&0),
+            Some(&FarBlock {
+                z_m: -2_475,
+                level_m: 0
+            })
+        );
     }
 
     /// ★ A SOLVED TILE FOLDS BY THE CLASS RULE (ruling B398): at its 256 m level (32 cells a node a side on the home planet),
@@ -689,11 +856,16 @@ mod tests {
     fn a_solved_tile_folds_every_node_by_the_class_rule() {
         let body = crate::home::home_planet();
         let lattice = MacroLattice::of(&body).expect("a lattice");
-        let geom = LevelGeom::of(super::super::level::FineLevel::L1, &body, &lattice).expect("a geometry");
+        let geom =
+            LevelGeom::of(super::super::level::FineLevel::L1, &body, &lattice).expect("a geometry");
         let k = 1;
         let side = (1usize << geom.ts) >> k;
         let per = (1usize << geom.shift) >> k;
-        let (mut h, mut l, mut w) = (vec![40i32; side * side], vec![MISSING; side * side], vec![0i32; side * side]);
+        let (mut h, mut l, mut w) = (
+            vec![40i32; side * side],
+            vec![MISSING; side * side],
+            vec![0i32; side * side],
+        );
         // Node (0, 0): its first quarter of rows wet, floor −80 quarters (−20 m), level 20 quarters (5 m).
         for y in 0..per / 4 {
             for x in 0..per {
@@ -704,14 +876,24 @@ mod tests {
             }
         }
         h[side * (per - 1) + per - 1] = MISSING;
-        let key = TileKey { face: vd_seed::bend::Face::from_index(0).expect("a face"), tx: 0, ty: 0 };
+        let key = TileKey {
+            face: vd_seed::bend::Face::from_index(0).expect("a face"),
+            tx: 0,
+            ty: 0,
+        };
         let rows = tile_far_ground(key, (&h, &l, &w), k, geom, &lattice, 0);
         assert_eq!(rows.len(), (side / per) * (side / per));
         let first = rows[0];
         assert_eq!(first.node, lattice.index(key.face, 0, 0));
-        assert_eq!((first.share, first.floor_m, first.level_m, first.dry_m), (64, -20, 5, 10));
+        assert_eq!(
+            (first.share, first.floor_m, first.level_m, first.dry_m),
+            (64, -20, 5, 10)
+        );
         let second = rows[1];
-        assert_eq!((second.share, second.floor_m, second.level_m, second.dry_m), (0, DRY_M, DRY_M, 10));
+        assert_eq!(
+            (second.share, second.floor_m, second.level_m, second.dry_m),
+            (0, DRY_M, DRY_M, 10)
+        );
     }
 
     /// ★ THE FAR GROUND'S RECORD ROUND-TRIPS (ruling B398): two solved tiles' every node with its four words, the solved
@@ -724,7 +906,11 @@ mod tests {
         let mut solved = SolvedTiles::new(lattice.edge >> shift);
         let mut rows = Vec::new();
         for (face, tx, ty) in [(0u8, 3, 4), (5u8, 151, 0)] {
-            let key = TileKey { face: vd_seed::bend::Face::from_index(face).expect("a face"), tx, ty };
+            let key = TileKey {
+                face: vd_seed::bend::Face::from_index(face).expect("a face"),
+                tx,
+                ty,
+            };
             solved.insert(key);
             for j in 0..1i32 << shift {
                 for i in 0..1i32 << shift {
@@ -733,7 +919,11 @@ mod tests {
                     rows.push(FarNode {
                         node,
                         share,
-                        dry_m: if share < 255 { (i * 13 - j * 7) as i16 } else { DRY_M },
+                        dry_m: if share < 255 {
+                            (i * 13 - j * 7) as i16
+                        } else {
+                            DRY_M
+                        },
                         floor_m: if share > 0 { (-40 - i) as i16 } else { DRY_M },
                         level_m: if share > 0 { (3 + j) as i16 } else { DRY_M },
                     });
@@ -746,17 +936,55 @@ mod tests {
         let (back, back_solved) = decode_far_ground(&bytes, lattice.edge).expect("read back");
         assert_eq!(back, rows);
         assert_eq!(back_solved, solved);
-        assert_eq!(decode_far(&bytes, lattice.edge), Some((rows.clone(), Some(solved.clone()))));
-        assert_eq!(decode_far_ground(&bytes[..bytes.len() - 1], lattice.edge), None);
+        assert_eq!(
+            decode_far(&bytes, lattice.edge),
+            Some((rows.clone(), Some(solved.clone())))
+        );
+        assert_eq!(
+            decode_far_ground(&bytes[..bytes.len() - 1], lattice.edge),
+            None
+        );
         assert_eq!(decode_far_ground(&bytes, lattice.edge + 1), None);
         let mut other = bytes.clone();
         other[0] = FAR_FORM;
         assert_eq!(decode_far_ground(&other, lattice.edge), None);
         let lakes = encode_far_nodes(&rows[..3]);
-        assert_eq!(decode_far(&lakes, lattice.edge).map(|(r, s)| (r.len(), s)), Some((3, None)));
+        assert_eq!(
+            decode_far(&lakes, lattice.edge).map(|(r, s)| (r.len(), s)),
+            Some((3, None))
+        );
         assert_eq!(decode_far(&[9], lattice.edge), None);
+        // ★ The far canopy rides after the nodes (B398 step 4): the same rows and tiles back, and the canopy; a canopy of another
+        // edge or cut short refused.
+        let n =
+            crate::far_shares::cells_per_edge(lattice.edge, crate::plants::far_canopy::FIRST_LEVEL)
+                as usize;
+        let mut cells = vec![[0u8; crate::plants::far_canopy::PLANES]; 6 * n * n];
+        cells[7][crate::plants::far_canopy::HELD] = 200;
+        cells[7][crate::plants::far_canopy::TREES] = 90;
+        let canopy = crate::plants::far_canopy::FarCanopy::from_first(lattice.edge, cells)
+            .expect("the levels");
+        let both = with_far_canopy(bytes.clone(), &canopy).expect("coded");
+        let (r, s, c) = decode_far_all(&both, lattice.edge).expect("read back");
+        assert_eq!(
+            (r, s, c),
+            (rows.clone(), Some(solved.clone()), Some(canopy))
+        );
+        assert_eq!(
+            decode_far(&both, lattice.edge),
+            Some((rows.clone(), Some(solved.clone())))
+        );
+        assert_eq!(decode_far_all(&both[..both.len() - 1], lattice.edge), None);
+        assert_eq!(
+            decode_far_all(&bytes, lattice.edge).map(|(_, _, c)| c),
+            Some(None)
+        );
         // A tile off the face is never solved; the set is empty when nothing is.
-        assert!(!solved.contains(TileKey { face: vd_seed::bend::Face::from_index(0).expect("a face"), tx: -1, ty: 0 }));
+        assert!(!solved.contains(TileKey {
+            face: vd_seed::bend::Face::from_index(0).expect("a face"),
+            tx: -1,
+            ty: 0
+        }));
         assert!(SolvedTiles::new(4).is_empty());
     }
 }

@@ -108,6 +108,19 @@ pub struct HeldLevels {
     /// class ([`super::runon::fold_levels`]), `None` at a level held without it (under [`super::tile::RUNON_FOLD_LO`], a record of
     /// an older form). A level's fold, once held, stays when a finer level arrives without one.
     pub runon: Vec<Option<HeldFold>>,
+    /// ★ THE TILE'S FAR WORDS (ruling B399), at the same levels as `levels`: each cell's word
+    /// ([`crate::plants::far_words::Word`], nought off the level's land), `None` at a level held without them (under
+    /// [`crate::plants::far_words::WORDS_LO`], a record of another form). A level's words, once held, stay when a finer level
+    /// arrives without them.
+    pub words: Vec<Option<HeldWords>>,
+}
+
+/// ★ A HELD LEVEL'S FAR WORDS (ruling B399): its cells' words, row by row.
+pub type HeldWords = Arc<Vec<crate::plants::far_words::Word>>;
+
+/// The words of level `k` in words held from level `lo`, if any.
+fn words_of(lo: u32, words: &[Option<HeldWords>], k: u32) -> Option<&HeldWords> {
+    words.get(k.checked_sub(lo)? as usize)?.as_ref()
 }
 
 /// ★ A HELD LEVEL'S RUN-ON FOLD (ruling B377): its cells' class counts in sixteen bits — a level-`k` cell counts `4^k` level-0
@@ -174,7 +187,13 @@ impl FineBook {
                 let rivers = t.rivers.as_ref().map_or(0, |r| {
                     r.len() * std::mem::size_of::<super::river_list::ListLink>()
                 });
-                levels + water + runon + rivers
+                let words: usize = t
+                    .words
+                    .iter()
+                    .flatten()
+                    .map(|w| w.len() * crate::plants::far_words::PLANES)
+                    .sum();
+                levels + water + runon + rivers + words
             })
             .sum();
         (self.tiles.len(), bytes)
@@ -275,7 +294,7 @@ impl FineBook {
     /// (and nothing changed) where a level has another size, the levels stop short of the coarsest the book needs, or a
     /// gap would stand between them and the levels held.
     pub fn insert_from(&mut self, key: TileKey, lo: u32, levels: Vec<Vec<i32>>) -> bool {
-        self.insert_planes(key, lo, levels, None, &[])
+        self.insert_planes(key, lo, levels, None, (&[], &[]))
     }
 
     /// ★ HOLDS THE LEVELS `lo ..` OF THE TILE `key` WITH THEIR WATER (slice W2): as [`FineBook::insert_from`], the water's
@@ -326,7 +345,43 @@ impl FineBook {
                     level: levels.level,
                     wet: levels.wet,
                 }),
-                &held,
+                (&held, &[]),
+            )
+    }
+
+    /// ★ HOLDS THE LEVELS `lo ..` OF THE TILE `key` WITH THEIR WATER AND THEIR FAR WORDS (ruling B399): as
+    /// [`FineBook::insert_water_from`], each level's words (`words[k − lo]`, none past its end) held beside it — a held level's
+    /// words stand, a held level without them takes them from these levels. `false` (and nothing changed) as there, or where a
+    /// level's words have another size than the level.
+    pub fn insert_water_words_from(
+        &mut self,
+        key: TileKey,
+        lo: u32,
+        levels: super::tile::WaterLevels,
+        words: Vec<Option<Vec<crate::plants::far_words::Word>>>,
+    ) -> bool {
+        let n = levels.heights.len();
+        let sized = (levels.level.len() == n)
+            && (levels.wet.len() == n)
+            && (0..n).all(|k| {
+                (levels.level[k].len() == levels.heights[k].len())
+                    && (levels.wet[k].len() == levels.heights[k].len())
+            })
+            && words
+                .iter()
+                .zip(&levels.heights)
+                .all(|(w, h)| w.as_ref().is_none_or(|w| w.len() == h.len()));
+        let held: Vec<Option<HeldWords>> = words.into_iter().map(|w| w.map(Arc::new)).collect();
+        sized
+            && self.insert_planes(
+                key,
+                lo,
+                levels.heights,
+                Some(HeldWater {
+                    level: levels.level,
+                    wet: levels.wet,
+                }),
+                (&[], &held),
             )
     }
 
@@ -339,7 +394,7 @@ impl FineBook {
         lo: u32,
         levels: Vec<Vec<i32>>,
         water: Option<HeldWater>,
-        fold: &[Option<HeldFold>],
+        (fold, words): (&[Option<HeldFold>], &[Option<HeldWords>]),
     ) -> bool {
         let top = self.geom.level.mean_levels() + 1;
         let hi = lo + levels.len() as u32;
@@ -355,10 +410,12 @@ impl FineBook {
         if !sized || !joins {
             return false;
         }
-        // The levels held stand as they are; only a run-on fold they lack joins them (ruling B377).
+        // The levels held stand as they are; only a run-on fold or far words they lack join them (rulings B377, B399).
         if let Some(h) = held.filter(|h| h.lo <= lo)
             && (lo..hi)
                 .all(|k| fold_of(h.lo, &h.runon, k).is_some() | fold_of(lo, fold, k).is_none())
+            && (lo..hi)
+                .all(|k| words_of(h.lo, &h.words, k).is_some() | words_of(lo, words, k).is_none())
         {
             return true;
         }
@@ -368,6 +425,14 @@ impl FineBook {
             .map(|k| {
                 held.and_then(|h| fold_of(h.lo, &h.runon, k))
                     .or_else(|| fold_of(lo, fold, k))
+                    .cloned()
+            })
+            .collect();
+        // ★ Each level's far words (ruling B399): these levels', else the held level's (a newer record's words take the place).
+        let words: Vec<Option<HeldWords>> = (first..top)
+            .map(|k| {
+                words_of(lo, words, k)
+                    .or_else(|| held.and_then(|h| words_of(h.lo, &h.words, k)))
                     .cloned()
             })
             .collect();
@@ -403,6 +468,7 @@ impl FineBook {
                 rivers,
                 channels,
                 runon,
+                words,
             }),
         );
         true
@@ -821,6 +887,26 @@ impl FineBook {
         self.tiles.get(&key).map(|h| h.lo)
     }
 
+    /// ★ WHETHER THE TILE `key` HOLDS ITS LEVEL `k`'s FAR WORDS (ruling B399).
+    #[must_use]
+    pub fn holds_words(&self, key: TileKey, k: u32) -> bool {
+        self.tiles
+            .get(&key)
+            .is_some_and(|h| words_of(h.lo, &h.words, k).is_some())
+    }
+
+    /// ★ A LEVEL'S FAR WORD AT A SAMPLE (ruling B399): the level-`k` cell `(x, y)` of `face`'s chart's word, by the read's own crossing
+    /// rule (nought off the level's land); `None` where no held tile holds that level's words there.
+    #[must_use]
+    pub fn word_at(&self, face: Face, k: u32, x: i64, y: i64) -> Option<crate::plants::far_words::Word> {
+        if k > self.geom.ts {
+            return None;
+        }
+        let (key, index) = self.locate(face, k, x, y);
+        let held = self.tiles.get(&key)?;
+        words_of(held.lo, &held.words, k)?.get(index).copied()
+    }
+
     /// ★ WHETHER THE TILE `key` HOLDS ITS LEVEL `k`'s RUN-ON FOLD (ruling B377).
     #[must_use]
     pub fn holds_runon(&self, key: TileKey, k: u32) -> bool {
@@ -842,6 +928,14 @@ impl FineBook {
         fold_of(held.lo, &held.runon, k)?
             .get(index)
             .map(|cell| cell.map(u32::from))
+    }
+
+    /// ★ THE TILE HOLDING A LEVEL'S SAMPLE (ruling B399: the far words' soil window reads its neighbours' cells): the tile whose
+    /// level-`k` cells hold the sample `(x, y)` of `face`'s chart, by the read's own crossing rule (a sample past a face's edge in the
+    /// face it falls on).
+    #[must_use]
+    pub fn key_at(&self, face: Face, k: u32, x: i64, y: i64) -> TileKey {
+        self.locate(face, k.min(self.geom.ts), x, y).0
     }
 
     /// ★ A LEVEL'S WET SHARE (ruling B377: the far copies' dry share): the level-`k` sample `(x, y)` of `face`'s chart's wet share
@@ -1759,6 +1853,49 @@ mod tests {
             read(&book, 3, (3 * 512 + 200) << 4, (j + 25) << 4),
             read(&plain, 3, (3 * 512 + 200) << 4, (j + 25) << 4)
         );
+    }
+
+    /// ★ THE HELD FAR WORDS (ruling B399): a far tile's levels 2–5 with their words read back at their cells (across nothing: the
+    /// tile's own chart); a finer level arriving without words keeps the coarser words; a tile held without words takes them from
+    /// levels that carry them; a level or a tile not held reads none; words of another size than their level are refused.
+    #[test]
+    fn a_held_tile_keeps_its_far_words() {
+        use super::super::tile::WaterLevels;
+        use crate::plants::far_words::{PLANES, Word};
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let mut book = FineBook::new(FineLevel::L1, &body, &lattice, 0).expect("a book");
+        let face = Face::from_index(0).expect("a face");
+        let (key, other) = (TileKey { face, tx: 3, ty: 4 }, TileKey { face, tx: 4, ty: 4 });
+        let cells = |k: u32| (512usize >> k) * (512usize >> k);
+        let water = |lo: u32| WaterLevels {
+            heights: (lo..=MEAN_LEVELS).map(|k| vec![7; cells(k)]).collect(),
+            level: (lo..=MEAN_LEVELS).map(|k| vec![crate::fine::stitch::MISSING; cells(k)]).collect(),
+            wet: (lo..=MEAN_LEVELS).map(|k| vec![0; cells(k)]).collect(),
+        };
+        let word = |k: u32, c: usize| -> Word { [(k as usize * 31 + c % 200) as u8; PLANES] };
+        let words = |lo: u32| -> Vec<Option<Vec<Word>>> {
+            (lo..=MEAN_LEVELS).map(|k| Some((0..cells(k)).map(|c| word(k, c)).collect())).collect()
+        };
+        assert!(book.insert_water_words_from(key, 2, water(2), words(2)));
+        let (x, y) = (3 * 128 + 5, 4 * 128 + 9);
+        assert_eq!(book.word_at(face, 2, x, y), Some(word(2, 9 * 128 + 5)));
+        assert_eq!((book.holds_words(key, 2), book.holds_words(key, 5)), (true, true));
+        // A finer level without words: the coarser words stay.
+        assert!(book.insert_water_from(key, 1, water(1)));
+        assert_eq!(book.word_at(face, 2, x, y), Some(word(2, 9 * 128 + 5)));
+        assert_eq!((book.word_at(face, 1, 2 * x, 2 * y), book.holds_words(key, 1)), (None, false));
+        // A tile held without words takes them from a record that carries them.
+        assert!(book.insert_water_from(other, 3, water(3)));
+        assert!(!book.holds_words(other, 3));
+        assert!(book.insert_water_words_from(other, 3, water(3), words(3)));
+        assert!(book.holds_words(other, 3));
+        assert_eq!(book.word_at(face, 12, x, y), None);
+        assert_eq!(book.word_at(face, 2, x + 512, y + 512), None);
+        // Words of another size than their level: refused.
+        let mut wrong = words(2);
+        wrong[0] = Some(vec![[0; PLANES]; 3]);
+        assert!(!book.insert_water_words_from(TileKey { face, tx: 9, ty: 9 }, 2, water(2), wrong));
     }
 
     /// ★ THE HELD RUN-ON FOLD (ruling B377): a far tile's levels 2–5 with their folds read back at their cells (the counts

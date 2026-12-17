@@ -44,6 +44,7 @@ use vd_terrain::substance::{
 };
 
 use crate::artifact_book::ArtifactCache;
+use crate::canopy_ahead::PlaneKey;
 
 /// ★ THE CANOPY ON THE 128 m LEVEL ALONE (a bench's, `VD_BENCH_CANOPY_COARSE=1`; ruling B371's pairs): the canopy law reads no
 /// 16 m tile — what a piece drawn before its 16 m tiles land shows — so the 128 m look stands beside the 16 m one at a pose.
@@ -54,6 +55,29 @@ pub fn canopy_coarse() -> bool {
 
 /// ★ WHETHER THE 128 m LEVEL READS ITS OWN RUN-ON (ruling B371, the default): `VD_BENCH_COARSE_RUNON=0` the control (the place's
 /// own rain alone there, as before).
+/// ★ THE FAR WORDS' RUN CONTROL (ruling B399): `VD_FAR_WORDS=0` reads the far copies as before them (the law over the run-on fold
+/// where held) — a bench's control for the pictures' "before", never the product's.
+#[must_use]
+pub fn far_words_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_WORDS").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ THE FAR WORDS AT THE PIECE'S COLUMNS (ruling B399): `VD_FAR_WORD_CELLS=0` keeps the far pieces' words at their material texels
+/// (the far words read there as before at 3.875 columns) — a bench's control for a pair inside one login, never the product's.
+#[must_use]
+pub fn far_word_cells_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_FAR_WORD_CELLS").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ THE GRASS'S SEASONS AT THE FAR COPIES' HEIGHT (as B303 for the plants): `VD_SEASON_FAR_HEIGHT=0` reads the nodes' own rows
+/// where no finest level is held — a bench's control for a pair inside one login, never the product's.
+fn season_far_height() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_SEASON_FAR_HEIGHT").is_ok_and(|v| v.trim() == "0"))
+}
+
 fn coarse_runon() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("VD_BENCH_COARSE_RUNON").map_or(true, |v| v.trim() != "0"))
@@ -251,7 +275,7 @@ pub const TRUNK_SPACE: usize = LIFE_FORMS + 4;
 /// over it). E.g. a 25 m beech with a 9 m crown: 1.8.
 #[must_use]
 pub fn trunk_space(stand: &vd_terrain::forest::Stand) -> f64 {
-    (stand.top_m.to_f64() / stand.crown_m.to_f64().max(0.5) - 1.0).max(0.0)
+    vd_terrain::plants::field::trunk_space(stand)
 }
 
 /// ★ A PLACE'S HEIGHT ON A BOOK'S FINEST HELD COARSER LEVEL (B303): at `(u, v)` in level-0 samples, the four samples of the
@@ -393,14 +417,7 @@ pub fn in_river(artifact: &crate::artifact_book::ArtifactCache, dir: [f64; 3], c
 /// their own leaves' group.
 #[must_use]
 pub fn species_group(species: vd_terrain::forest::Species) -> u8 {
-    use vd_terrain::forest::Species;
-    match species {
-        Species::Spruce | Species::Fir => 0,
-        // (★ B319: the dwarf pines with the pines, the summergreen willows with the beeches.)
-        Species::Pine | Species::DwarfPine => 1,
-        Species::Beech | Species::Willow => 2,
-        Species::HolmOak | Species::TropicalEvergreen | Species::TropicalPioneer => 3,
-    }
+    vd_terrain::plants::field::species_group(species)
 }
 
 /// ★ THE CROWNS' TWO KINDS AT A PLACE ([`Field::stand_pair`]; the descent film's straight edges, 2026-12-08): the heavier species
@@ -424,6 +441,150 @@ impl StandPair {
     pub fn code(&self) -> f64 {
         f64::from(self.first) + 8.0 * f64::from(self.second)
     }
+}
+
+/// ★ THE CROWNS' TWO KINDS AS THE WORDS READ THEM ([`StandPair`]'s words): the two heaviest groups' codes, the heavier's share of the
+/// two, the stands' broad-leaved share and trunk space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PairWords {
+    pub first: u8,
+    pub second: u8,
+    pub share: f64,
+    pub broad: f64,
+    pub trunk: f64,
+}
+
+/// ★ A SHRUB STAND AS THE WORDS READ IT: its code ([`shrub_code`]), its own species' group's code (one more than
+/// [`species_group`]), whether it is the willows' and its trunk space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShrubWords {
+    pub code: f64,
+    pub group: f64,
+    pub willow: bool,
+    pub trunk: f64,
+}
+
+/// ★ WHAT A TEXEL'S CANOPY WORDS ARE MADE FROM (B398 step 4: one assembly for the near texel's law and the far canopy's fold): the
+/// trees', the shrubs', the open green's and the herbs' shares, the shrubs' mean height, whether the wet ground holds half the
+/// samples, the crowns' two kinds, the first shrub stand, each open form's share of the nodes' weight, the green seasons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanopyWords {
+    pub c_trees: f64,
+    pub c_shrubs: f64,
+    pub g_open: f64,
+    pub herbs: f64,
+    pub shrub_h: f64,
+    pub wet: bool,
+    pub pair: Option<PairWords>,
+    pub shrub: Option<ShrubWords>,
+    pub open: [f64; LIFE_FORMS],
+    pub seasons: Option<u32>,
+}
+
+/// ★ A TEXEL'S CANOPY WORDS (the forms the material words carry: the sward's forms, the litters, the crowns' cover, their kinds and
+/// broad share, the trunk space, the open green, the green seasons) from [`CanopyWords`] — the one assembly a near texel's law and a
+/// far texel's fold both run.
+#[must_use]
+pub fn canopy_forms(w: &CanopyWords) -> [f64; KINDS] {
+    let c = (w.c_trees + w.c_shrubs).min(0.999);
+    // Where no tree stand holds, the shrubs' own: the willows' where the wet ground holds most of them, else the pines'.
+    let shrub_stand = w
+        .shrub
+        .filter(|_| w.pair.is_none() && w.c_shrubs > 0.0)
+        .map(|s| {
+            if w.wet {
+                ShrubWords {
+                    group: f64::from(species_group(vd_terrain::forest::Species::Willow)) + 1.0,
+                    willow: true,
+                    ..s
+                }
+            } else {
+                s
+            }
+        });
+    // The broad-leaved share of the crowns (the stands' by their weights; a shrub texel's willows whole).
+    let broad = match (shrub_stand, w.pair) {
+        (Some(s), _) => {
+            if s.willow {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        (None, Some(p)) => p.broad,
+        (None, None) => 1.0,
+    };
+    let mut forms = [0.0; KINDS];
+    // ★ THE HERBS UNDER THE CROWNS (B324, the bench's [`herb_light`]): the herbs on the whole floor at their light law's share, the
+    // litter under the crowns where they leave it; without it today's — the open green between the crowns, the litter the crowns'
+    // whole cover.
+    let (sward, litter, sward_green) = if herb_light().is_some() {
+        (w.herbs, c * (1.0 - w.herbs), w.herbs)
+    } else {
+        ((1.0 - c) * w.g_open, c, w.g_open)
+    };
+    for (f, share) in w.open.iter().enumerate() {
+        forms[f] = share * sward;
+    }
+    forms[LIFE_FORMS] = broad * litter;
+    forms[LIFE_FORMS + 1] = (1.0 - broad) * litter;
+    forms[LIFE_FORMS + 2] = 0.0;
+    forms[CROWN_COVER] = c;
+    // (The broad channel: the heavier kind's share of the two where a second kind is named, the shader's blend of their looks; else
+    // the broad-leaved share.)
+    forms[CROWN_BROAD] = match w.pair {
+        Some(p) if p.second > 0 && w.c_shrubs <= w.c_trees => p.share,
+        _ => broad,
+    };
+    // ★ THE STAND'S SPECIES GROUP (B300's descent), one more than [`species_group`] in the forest chance's slot; ★ A SHRUB TEXEL
+    // (B321: the shrubs outweigh the trees): the code past the trees' groups and its shrubs' mean height in the trunk slot.
+    if w.c_shrubs > w.c_trees {
+        forms[FOREST_CHANCE] = w.shrub.map_or(SHRUB_CODE, |s| s.code);
+        forms[TRUNK_SPACE] = w.shrub_h;
+    } else if let Some(p) = w.pair {
+        forms[FOREST_CHANCE] = f64::from(p.first) + 8.0 * f64::from(p.second);
+        forms[TRUNK_SPACE] = p.trunk;
+    } else {
+        forms[FOREST_CHANCE] = shrub_stand.map_or(0.0, |s| s.group);
+        forms[TRUNK_SPACE] = shrub_stand.map_or(0.0, |s| s.trunk);
+    }
+    forms[OPEN_GREEN] = sward_green;
+    forms[GRASS_SEASONS] = w.seasons.map_or(0.0, f64::from);
+    forms
+}
+
+/// ★ A FAR TEXEL'S CANOPY WORDS FROM THE FAR CANOPY'S FOLD (ruling B398 step 4): the fold's means, its stems' two heaviest groups, its
+/// shrubs' code (its own kind the pines' unless the wet ground makes it the willows', its trunk space unknown: nought), each open
+/// form's share of its nodes and its green seasons — [`canopy_forms`].
+#[must_use]
+pub fn far_canopy_forms(c: &vd_terrain::plants::far_canopy::Canopy) -> [f64; KINDS] {
+    let pair = c.stand.map(|(w, broad, trunk)| {
+        let (first, second, share) = two_heaviest(&w);
+        PairWords {
+            first,
+            second,
+            share,
+            broad,
+            trunk,
+        }
+    });
+    canopy_forms(&CanopyWords {
+        c_trees: c.trees,
+        c_shrubs: c.shrubs,
+        g_open: c.open,
+        herbs: c.herbs,
+        shrub_h: c.shrub_h,
+        wet: c.wet >= 0.5,
+        pair: pair.filter(|p| p.first > 0),
+        shrub: c.shrub_code.map(|code| ShrubWords {
+            code,
+            group: f64::from(species_group(vd_terrain::forest::Species::DwarfPine)) + 1.0,
+            willow: false,
+            trunk: 0.0,
+        }),
+        open: c.forms,
+        seasons: c.seasons,
+    })
 }
 
 /// The two heaviest of the groups' weights `w` (by code, one more than the group): the codes and the first's share of the two.
@@ -582,11 +743,12 @@ struct Store {
     runon_order: VecDeque<(u8, TileKey)>,
     /// ★ The 16 m tiles' canopy planes ([`CanopyPlane`]), each with its run-on plane's held mask (a neighbour arriving changes
     /// the run-on of the tile's edge cells and builds it again), held to [`KEPT_CANOPY`].
-    canopy: BTreeMap<TileKey, (u16, Arc<CanopyPlane>)>,
-    canopy_order: VecDeque<TileKey>,
+    /// (★ Ruling B399: by level — the 128 m level's planes beside the 16 m level's.)
+    canopy: BTreeMap<PlaneKey, (u16, Arc<CanopyPlane>)>,
+    canopy_order: VecDeque<PlaneKey>,
     /// The canopy planes a builder is making now (another builder waits for it: MEASURED, four builders made the same tile's
     /// plane at once, 1–2 s each).
-    canopy_building: std::collections::BTreeSet<TileKey>,
+    canopy_building: std::collections::BTreeSet<PlaneKey>,
 }
 
 /// The run-on planes kept (a 16 m tile's plane is 512² cells, 1 MB).
@@ -948,17 +1110,17 @@ pub(crate) fn note_plane_made() {
 /// held at its finest level, or kept in the store for the tile's held neighbours now ([`plane_fresh`]); each one not made is asked
 /// of the builder ahead again (a plane the store let go is made again).
 #[must_use]
-pub fn planes_ready(realm: RealmId, artifact: &ArtifactCache, keys: &[TileKey]) -> bool {
-    let Some(book) = artifact.finer() else {
-        return true;
-    };
-    let waiting: Vec<TileKey> = {
+pub fn planes_ready(realm: RealmId, artifact: &ArtifactCache, keys: &[PlaneKey]) -> bool {
+    let waiting: Vec<PlaneKey> = {
         let s = store();
         let ours = s.id == Some((realm, artifact.head.digest));
         keys.iter()
             .copied()
             .filter(|key| {
-                let mask = Field::held_mask(book, key.face, key.tx, key.ty);
+                let Some(book) = level_book(artifact, key.0) else {
+                    return false;
+                };
+                let mask = Field::held_mask(book, key.1.face, key.1.tx, key.1.ty);
                 let kept = s.canopy.get(key).filter(|_| ours).map(|(m, _)| *m);
                 !plane_fresh(mask, kept)
             })
@@ -968,6 +1130,14 @@ pub fn planes_ready(realm: RealmId, artifact: &ArtifactCache, keys: &[TileKey]) 
         crate::canopy_ahead::ask(realm, key);
     }
     waiting.is_empty()
+}
+
+/// A level's book of a realm's ground (ruling B399: the planes by level).
+fn level_book(artifact: &ArtifactCache, level: vd_terrain::fine::level::FineLevel) -> Option<&FineBook> {
+    match level {
+        vd_terrain::fine::level::FineLevel::L1 => artifact.fine().map(|b| &**b),
+        vd_terrain::fine::level::FineLevel::L2 => artifact.finer().map(|b| &**b),
+    }
 }
 
 /// ★ A CANOPY PLANE'S RULE (ruling B379): a tile whose finest level is not held (`mask`'s middle bit, [`Field::held_mask`]) waits
@@ -1023,7 +1193,7 @@ fn store_lock() -> &'static Mutex<Store> {
 
 /// ★ A CANOPY PLANE'S MAKING CLAIMED BY ONE BUILDER ([`Store::canopy_building`]), released when dropped — the plane made or not
 /// (a panic in the law: ruling B379's builders ahead outlive one) — and the waiters woken, so none waits for a plane nobody makes.
-struct Making(TileKey);
+struct Making(PlaneKey);
 
 impl Drop for Making {
     fn drop(&mut self) {
@@ -1222,7 +1392,7 @@ pub struct Field<'a> {
     /// ★ A READER AHEAD (ruling B379, [`Field::read_planes_ahead`]): the canopy planes are read as kept, never built nor waited for.
     ahead: bool,
     /// ★ The canopy planes this reader ahead found missing (`true`) or built before a neighbour landed (`false`).
-    canopy_wait: BTreeMap<TileKey, bool>,
+    canopy_wait: BTreeMap<PlaneKey, bool>,
     laws: Arc<Laws>,
     /// ★ The generator's laws of this ground (ruling B391: the canopy planes made by `vd_terrain::plants::field`, one code with
     /// the planet's shard).
@@ -1260,7 +1430,7 @@ pub struct Field<'a> {
     /// Each node's climate input (B297's cost: a place built once a node, not once a sample).
     nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
     /// ★ The 16 m tiles' canopy planes this piece has read ([`CanopyPlane`]).
-    canopy_planes: BTreeMap<TileKey, Option<Arc<CanopyPlane>>>,
+    canopy_planes: BTreeMap<PlaneKey, Option<Arc<CanopyPlane>>>,
     /// Each node's placing threshold this piece has read (the store's, without its lock a cell).
     thresholds_local: BTreeMap<u32, Option<f32>>,
     /// The body's substance words (B375's bench: the nodes' laws read again for their landslides' share) and each node's share.
@@ -1304,6 +1474,8 @@ enum Fold {
 pub const SOURCES: usize = 6;
 /// The far copies' run-on fold's source (ruling B377).
 const SRC_FAR_FOLD: usize = 5;
+/// The far copies' far words' source (ruling B399): the far fold's slot, which the words take the place of.
+const SRC_FAR_WORDS: usize = SRC_FAR_FOLD;
 
 /// ★ A PLACE'S GROUND FOR THE PLANTS' LAWS ([`Field::point_ground`]): ONE ground — its height (m over the sea), its run-on factor,
 /// its topsoil's capacity where held and its dry share — or, on a far copy whose 128 m tile's run-on fold is held (ruling B377),
@@ -1317,6 +1489,10 @@ enum Ground {
         dry: f64,
         classes: [(f64, f64); CLASSES],
     },
+    /// ★ THE FAR WORDS (ruling B399): the planet's shard's own answer of the canopy law at the far copy's cells round the place —
+    /// the trees, the open green, the herbs, the grass, the shrubs, the shrubs' height (m) and the willows' wet share — read
+    /// between the four cells, no law run here.
+    Words([f64; 7]),
 }
 
 impl Ground {
@@ -1327,8 +1503,28 @@ impl Ground {
             Ground::Classes { z, dry, classes } => {
                 (z, classes.iter().map(|(w, a)| w * a).sum(), dry)
             }
+            Ground::Words(_) => (f64::NAN, f64::NAN, f64::NAN),
         }
     }
+}
+
+/// ★ THE FAR WORDS ROUND A PLACE (ruling B399): the four level-`k` cells' words round `(u, v)` (in level-0 samples) read between
+/// them — the canopy's seven values (the shrubs' height in metres); `None` where a cell's words are not held there.
+fn word_parts(book: &FineBook, face: Face, u: f64, v: f64, k: u32) -> Option<[f64; 7]> {
+    use vd_terrain::plants::far_words::{SHRUB_H, TREES, WET};
+    let mut out = [0.0; 7];
+    for (x, y, w) in level_corners(u, v, k) {
+        let word = book.word_at(face, k, x, y)?;
+        for (p, o) in (TREES..=WET).zip(out.iter_mut()) {
+            let scale = if p == SHRUB_H {
+                vd_terrain::plants::field::SHRUB_H_SCALE_M
+            } else {
+                1.0
+            };
+            *o += w * f64::from(word[p]) / 255.0 * scale;
+        }
+    }
+    Some(out)
 }
 
 /// ★ THE CANOPY BY THE WATER ([`Mode::Canopy`]; B292–B293 bench).
@@ -1701,6 +1897,19 @@ impl Field<'_> {
                 break;
             }
         }
+        // ★ THE FAR COPIES' HEIGHT (2026-12-15, the 2 500 km island's pale squares: where no finest level was held each node
+        // voted its season at its own row's height, so the dry grass stood in the 8 km nodes' squares): the books' finest held
+        // coarser level's height at the place, as the plants read it ([`Self::point_ground`], B303); the nodes' rows only where
+        // none is held.
+        if z.is_none() && season_far_height() {
+            for book in books.into_iter().flatten() {
+                let cell = f64::from(1u32 << book.level().rung());
+                if let Some((_, h)) = coarse_height(book, face, cu / cell, cv / cell) {
+                    z = Some(h);
+                    break;
+                }
+            }
+        }
         let lapse = self.laws.air.lapse_k_m.to_f64();
         let w_grass = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M));
         let mut votes = [0.0f64; 32];
@@ -1871,6 +2080,7 @@ impl Field<'_> {
     fn parts_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, f64, f64, f64)> {
         match ground {
             Ground::One(g) => self.parts_on(g, nodes),
+            Ground::Words(p) => Some((p[0], p[1], p[2], p[3])),
             Ground::Classes { z, dry, classes } => {
                 let mut sum = (0.0, 0.0, 0.0, 0.0);
                 for (w, a) in classes {
@@ -1987,6 +2197,7 @@ impl Field<'_> {
     fn shrub_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, bool, f64)> {
         match ground {
             Ground::One(g) => self.shrub_on(g, nodes),
+            Ground::Words(p) => Some((p[4], p[6] >= 0.5, p[5])),
             Ground::Classes { z, dry, classes } => {
                 let (mut share, mut wet, mut height) = (0.0, 0.0, 0.0);
                 for (w, a) in classes {
@@ -2202,6 +2413,14 @@ impl Field<'_> {
                 let Some((k, z)) = coarse_height(book, face, u, v) else {
                     continue;
                 };
+                // ★ THE FAR WORDS (ruling B399): where the tile's far copy holds them, the shard's own answer — in place of the
+                // law over the run-on fold, which no longer crosses with them.
+                if far_words_on()
+                    && let Some(p) = word_parts(book, face, u, v, k.max(u32::from(FOLD_LO)))
+                {
+                    self.src_last = SRC_FAR_WORDS;
+                    return Some(Ground::Words(p));
+                }
                 if let Some(weights) = fold_weights(book, face, u, v, k.max(u32::from(FOLD_LO))) {
                     let per = f64::from(1u32 << (2 * book.level().rung().saturating_sub(r16)));
                     let mut classes = [(0.0, 0.0); CLASSES];
@@ -2521,7 +2740,8 @@ impl Field<'_> {
         tx: i32,
         ty: i32,
     ) -> Option<Arc<CanopyPlane>> {
-        let key = TileKey { face, tx, ty };
+        let tile = TileKey { face, tx, ty };
+        let key = (book.level(), tile);
         if let Some(p) = self.canopy_planes.get(&key) {
             return p.clone();
         }
@@ -2531,8 +2751,9 @@ impl Field<'_> {
             // tile's record's whole plane is the field the planet's shard made on its finished ring, whole without the ground
             // tile — so a piece drawn before that tile lands reads it, not the coarser level's law (the descent's 128 m blocks).
             let shipped = self
-                .shipped_plane(key, book.side())
-                .filter(|p| p.finest() == 0);
+                .shipped_plane(tile, book.side())
+                .filter(|p| p.finest() == 0)
+                .filter(|_| book.level() == vd_terrain::fine::level::FineLevel::L2);
             self.canopy_planes.insert(key, shipped.clone());
             return shipped;
         }
@@ -2599,7 +2820,8 @@ impl Field<'_> {
         if let Some(plane) = self
             .artifact
             .plants()
-            .and_then(|b| b.get(&key))
+            .filter(|_| book.level() == vd_terrain::fine::level::FineLevel::L2)
+            .and_then(|b| b.get(&tile))
             .and_then(|t| t.whole.clone())
             .filter(|p| p.side() == side)
         {
@@ -2673,9 +2895,19 @@ impl Field<'_> {
             if s.canopy.insert(key, (mask, Arc::clone(&plane))).is_none() {
                 s.canopy_order.push_back(key);
             }
-            let kept = KEPT_CANOPY.max(book.len() + KEPT_CANOPY_MARGIN);
-            while s.canopy_order.len() > kept {
-                if let Some(old) = s.canopy_order.pop_front() {
+            // ★ (Ruling B399: each level's planes held to their own count — the 16 m book's tiles, the 128 m book's finished ones.)
+            let level = book.level();
+            let tiles = if level == vd_terrain::fine::level::FineLevel::L2 {
+                book.len()
+            } else {
+                book.keys().filter(|k| book.held_from(*k) == Some(0)).count()
+            };
+            let kept = KEPT_CANOPY.max(tiles + KEPT_CANOPY_MARGIN);
+            while s.canopy_order.iter().filter(|k| k.0 == level).count() > kept {
+                let Some(i) = s.canopy_order.iter().position(|k| k.0 == level) else {
+                    break;
+                };
+                if let Some(old) = s.canopy_order.remove(i) {
                     s.canopy.remove(&old);
                 }
             }
@@ -3018,7 +3250,7 @@ impl Field<'_> {
     /// ★ The 16 m tiles whose canopy planes this reader ahead found missing or built before a neighbour landed (ruling B379): a
     /// piece built on them is built again once they are made ([`planes_ready`]).
     #[must_use]
-    pub fn canopy_wait(&self) -> Vec<TileKey> {
+    pub fn canopy_wait(&self) -> Vec<PlaneKey> {
         self.canopy_wait.keys().copied().collect()
     }
 
@@ -3037,14 +3269,14 @@ impl Field<'_> {
         let s = book.side_shift();
         let (tx, ty) = ((x >> s) as i32, (y >> s) as i32);
         let _ = self.canopy_plane(book, face, tx, ty);
-        self.canopy_wait.get(&TileKey { face, tx, ty }) == Some(&true)
+        self.canopy_wait.get(&(book.level(), TileKey { face, tx, ty })) == Some(&true)
     }
 
     /// ★ THE BUILDER AHEAD'S STEP (ruling B379): the canopy plane of the 16 m tile `key` made — built, or waited for while another
     /// builder makes it — unless the store keeps it for the tile's held neighbours now; `false` while the tile is not held.
-    pub fn build_plane_ahead(&mut self, key: TileKey) -> bool {
+    pub fn build_plane_ahead(&mut self, (level, key): PlaneKey) -> bool {
         let artifact = self.artifact;
-        let Some(book) = artifact.finer() else {
+        let Some(book) = level_book(artifact, level) else {
             return false;
         };
         let ahead = std::mem::replace(&mut self.ahead, false);
@@ -3406,16 +3638,7 @@ impl Field<'_> {
         // ★ The crowns' kind at the column (B359: read at the nearest material texel it switched every 3.875 columns, the
         // shrubs' leafless bands stepped): the shrubs' code where they outweigh the trees, else the stand's group, as
         // [`Field::texel`] names it.
-        let code = if p[P_SHRUBS] > p[0] {
-            nodes
-                .iter()
-                .find_map(|&(_, n, _)| self.shrub_stand(n))
-                .map_or(SHRUB_CODE, |s| shrub_code(&s))
-        } else {
-            // ★ The two kinds by the nodes' weights ([`Field::stand_pair`]), as the texel names them.
-            let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
-            self.stand_pair(&nd).map_or(0.0, |p| p.code())
-        };
+        let code = self.column_code(nodes, p[0], p[P_SHRUBS]).unwrap_or(0.0);
         // ★ THE OUTCROP'S OWN LINE (ruling B363): a column at the 16 m law's own grid under one soil carries the law's soil
         // potential about its bare line ([`fine_potential_byte`]) and the code's top bit says so — the shader draws the rock inside
         // the line with a narrow edge, so a crest's or a knob's bare cells stand as the ground's own crisp shapes, never a texel's
@@ -3435,6 +3658,37 @@ impl Field<'_> {
             (code.round().clamp(0.0, f64::from(FINE_LINE_FLAG - 1)) as u8) | flag,
             255,
         ])
+    }
+
+    /// ★ THE CROWNS' KIND AT A PIECE COLUMN (B359; and at the far rungs, 2026-12-15 — the 2 500 km island's pale squares, MEASURED by
+    /// the canopy paint: the broad-leaved and the conifer stands' look switched along the material texels' 15 km squares, the kind
+    /// code read at the nearest texel): the shrubs' code where they outweigh the trees (`trees`, `shrubs` the column's shares), else
+    /// the stand's two kinds by the nodes' weights ([`Field::stand_pair`]), as the texel names them; `None` where no node names a
+    /// stand (no row held there).
+    pub fn column_code(&mut self, nodes: &[(f64, u32, f64)], trees: f64, shrubs: f64) -> Option<f64> {
+        if shrubs > trees {
+            return Some(
+                nodes
+                    .iter()
+                    .find_map(|&(_, n, _)| self.shrub_stand(n))
+                    .map_or(SHRUB_CODE, |s| shrub_code(&s)),
+            );
+        }
+        let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
+        self.stand_pair(&nd).map(|p| p.code())
+    }
+
+    /// ★ THE 128 m LEVEL'S PLANE AT A PIECE COLUMN (ruling B399, rungs 7–8): the cell `(x, y)` of `face` at the 128 m book's level
+    /// `k` (0 or 1: the column of a rung-7 or rung-8 piece) — its crowns' cover (the trees and the shrubs) and its bare rock, from
+    /// the tile's canopy plane made ahead from the finished tile (B379's machinery, the generator's law at each 128 m cell); `None`
+    /// where the plane is not made (the piece then waits for it), the tile is not held at its finest level, or nothing is held there.
+    pub fn l1_column(&mut self, face: Face, k: u32, (x, y): (i64, i64)) -> Option<(f64, f64)> {
+        if !canopy_on() || canopy_coarse() || !far_words_on() || !far_word_cells_on() || k > 1 {
+            return None;
+        }
+        let book: &FineBook = self.artifact.fine()?;
+        let (p, held) = self.square(book, face, k, (x, y))?;
+        (held > 0.0).then(|| ((p[0] + p[P_SHRUBS]).min(0.999), p[P_BARE]))
     }
 
     /// ★ THE CANOPY'S MEAN OVER A SQUARE `span` rung-0 cells wide centred on `(cu, cv)` of `face`: the plane's level whose
@@ -3494,11 +3748,11 @@ impl Field<'_> {
 }
 
 /// ★ The canopy word's code of a shrub texel (B321): past the trees' four groups' codes (1–4) — the crowns' table's shrub kind.
-pub const SHRUB_CODE: f64 = 5.0;
+pub const SHRUB_CODE: f64 = vd_terrain::plants::field::SHRUB_CODE;
 /// ★ The canopy word's code of a TALL shrubs' texel (B370): LPJ-GUESS's tall shrubs' 4 m² crowns (the low shrubs' code their 1 m²,
 /// `vd_terrain::forest::TALL_SHRUB_CROWN_M2`), so the term reads the law's own crown shape (`ladder_fade.wesl` `law_stretch`); the
 /// same crowns' table kind as the low shrubs.
-pub const TALL_SHRUB_CODE: f64 = 6.0;
+pub const TALL_SHRUB_CODE: f64 = vd_terrain::plants::field::TALL_SHRUB_CODE;
 
 /// ★ The canopy word's largest code: two kinds' codes, each at most the tall shrubs' (`StandPair::code`).
 pub const TWO_KINDS_MAX: f64 = TALL_SHRUB_CODE + 8.0 * TALL_SHRUB_CODE;
@@ -3506,19 +3760,13 @@ pub const TWO_KINDS_MAX: f64 = TALL_SHRUB_CODE + 8.0 * TALL_SHRUB_CODE;
 /// The canopy code of a shrub stand: the tall shrubs' where its crowns are LPJ-GUESS's tall ones, else the low shrubs'.
 #[must_use]
 pub fn shrub_code(stand: &vd_terrain::forest::Stand) -> f64 {
-    shrub_code_of(stand.crown_m.to_f64())
+    vd_terrain::plants::field::shrub_code(stand)
 }
 
 /// The canopy code of shrubs whose crowns are `crown_m` across ([`shrub_code`]).
+#[cfg(test)]
 fn shrub_code_of(crown_m: f64) -> f64 {
-    let area = std::f64::consts::PI * (crown_m / 2.0).powi(2);
-    let mid =
-        0.5 * (vd_terrain::forest::LOW_SHRUB_CROWN_M2 + vd_terrain::forest::TALL_SHRUB_CROWN_M2);
-    if area > mid {
-        TALL_SHRUB_CODE
-    } else {
-        SHRUB_CODE
-    }
+    vd_terrain::plants::field::shrub_code_of(crown_m)
 }
 
 /// ★ A node's alpine belt is sought up its relief in steps of this many metres (B319: a forest node's summits) …
@@ -4323,88 +4571,46 @@ impl<'a> Field<'a> {
             }
             let (c_trees, g_open, herbs) = (c / held, g_open / held, herbs / held);
             let c_shrubs = shrubs / held;
-            let c = (c_trees + c_shrubs).min(0.999);
             // ★ THE CROWNS' KINDS BY THE NODES' WEIGHTS ([`Field::stand_pair`]; the descent film, 2026-12-08: the first node holding
             // a stand named the texel's kind, so the term's look stepped along the node lattice).
-            let pair = self.stand_pair(&nd);
-            let stand = pair.map(|p| p.stand);
-            // Where no tree stand holds, the shrubs' own: the willows' where the wet ground holds most of them, else the pines'.
-            let shrub_stand = if stand.is_none() && c_shrubs > 0.0 {
-                nodes
-                    .iter()
-                    .find_map(|&(_, n, _)| self.shrub_stand(n))
-                    .map(|mut s| {
-                        if 2.0 * wet >= held {
-                            s.species = vd_terrain::forest::Species::Willow;
-                        }
-                        s
-                    })
-            } else {
-                None
-            };
-            let stand = stand.or(shrub_stand);
-            // The broad-leaved share of the crowns (the stands' by their weights; a shrub texel's willows whole).
-            let broad = match (shrub_stand, pair) {
-                (Some(s), _) => {
-                    if s.species == vd_terrain::forest::Species::Willow {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }
-                (None, Some(p)) => p.broad,
-                (None, None) => 1.0,
-            };
+            let pair = self.stand_pair(&nd).map(|p| PairWords {
+                first: p.first,
+                second: p.second,
+                share: p.share,
+                broad: p.broad,
+                trunk: p.trunk,
+            });
+            // The first node's shrub stand (its code for a shrub texel; its own kind where no tree stand holds).
+            let shrub = nodes
+                .iter()
+                .find_map(|&(_, n, _)| self.shrub_stand(n))
+                .map(|s| ShrubWords {
+                    code: shrub_code(&s),
+                    group: f64::from(species_group(s.species)) + 1.0,
+                    willow: s.species == vd_terrain::forest::Species::Willow,
+                    trunk: trunk_space(&s),
+                });
             // The open ground's plants: each node's own open form (BIOME1 at its row's air and today's α; a forest form's open
-            // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
-            let mut forms = [0.0; KINDS];
+            // ground its grass), by its weight.
             let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
-            // ★ THE HERBS UNDER THE CROWNS (B324, the bench's [`herb_light`]): the herbs on the whole floor at their light law's
-            // share, the litter under the crowns where they leave it; without it today's — the open green between the crowns,
-            // the litter the crowns' whole cover.
-            let (sward, litter, sward_green) = if herb_light().is_some() {
-                (herbs, c * (1.0 - herbs), herbs)
-            } else {
-                ((1.0 - c) * g_open, c, g_open)
-            };
+            let mut open = [0.0; LIFE_FORMS];
             for &(w, n, _) in nodes {
                 if let Some(f) = self.open_form(n) {
-                    forms[f] += w / total * sward;
+                    open[f] += w / total;
                 }
             }
-            forms[LIFE_FORMS] = broad * litter;
-            forms[LIFE_FORMS + 1] = (1.0 - broad) * litter;
-            forms[LIFE_FORMS + 2] = 0.0;
-            forms[CROWN_COVER] = c;
-            // (The broad channel: the heavier kind's share of the two where a second kind is named, the shader's blend of their
-            // looks; else the broad-leaved share.)
-            forms[CROWN_BROAD] = match pair {
-                Some(p) if p.second > 0 && c_shrubs <= c_trees => p.share,
-                _ => broad,
-            };
-            // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
-            // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
-            // ★ A SHRUB TEXEL (B321: the shrubs outweigh the trees): the code past the trees' groups (the crowns' table's own
-            // shrub kind, `try_trees::CROWN_KINDS`) and its shrubs' mean height in the trunk slot (the ground's term draws them over
-            // their own band, `ladder_fade.wesl`).
-            if c_shrubs > c_trees {
-                forms[FOREST_CHANCE] = nodes
-                    .iter()
-                    .find_map(|&(_, n, _)| self.shrub_stand(n))
-                    .map_or(SHRUB_CODE, |s| shrub_code(&s));
-                forms[TRUNK_SPACE] = shrub_h / shrubs.max(1.0e-12);
-            } else if let Some(p) = pair {
-                forms[FOREST_CHANCE] = p.code();
-                forms[TRUNK_SPACE] = p.trunk;
-            } else {
-                forms[FOREST_CHANCE] =
-                    stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
-                forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
-            }
-            forms[OPEN_GREEN] = sward_green;
-            forms[GRASS_SEASONS] = self
-                .grass_seasons(face, (cu, cv), &nd)
-                .map_or(0.0, f64::from);
+            let forms = canopy_forms(&CanopyWords {
+                c_trees,
+                c_shrubs,
+                g_open,
+                herbs,
+                shrub_h: shrub_h / shrubs.max(1.0e-12),
+                wet: 2.0 * wet >= held,
+                pair,
+                shrub,
+                open,
+                seasons: self.grass_seasons(face, (cu, cv), &nd),
+            });
             return Some((Some(forms), None));
         }
         let soil = soil_on();
@@ -4523,6 +4729,66 @@ fn no_shrub(square: Option<([f64; PARTS - 1], f64)>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ A FAR TEXEL'S WORDS FROM THE FOLD (ruling B398 step 4): trees 0.6 under beeches three times the firs' stems, the open ground
+    /// grass on every node — the crowns' cover, the two kinds' code (the beeches' 3 first, the firs' 1 second), the beeches' share
+    /// of the two, the herbs' sward as grass, the litter split by the broad share; shrubs outweighing the trees name the shrubs'
+    /// code and their height; no stand and no shrubs, no kind.
+    #[test]
+    fn a_far_texels_words_come_from_the_fold() {
+        let mut w = [0.0; 8];
+        w[3] = 300.0;
+        w[1] = 100.0;
+        let mut forms = [0.0; LIFE_FORMS];
+        forms[LifeForm::Grass as usize] = 1.0;
+        let far = vd_terrain::plants::far_canopy::Canopy {
+            trees: 0.6,
+            open: 0.2,
+            herbs: 0.3,
+            grass: 0.1,
+            shrubs: 0.0,
+            shrub_h: 0.0,
+            wet: 0.0,
+            stand: Some((w, 0.75, 1.8)),
+            shrub_code: None,
+            forms,
+            seasons: Some(0b110),
+        };
+        let f = far_canopy_forms(&far);
+        assert!((f[CROWN_COVER] - 0.6).abs() < 1e-12);
+        assert_eq!(f[FOREST_CHANCE], 3.0 + 8.0 * 1.0);
+        assert!((f[CROWN_BROAD] - 0.75).abs() < 1e-12);
+        assert!((f[TRUNK_SPACE] - 1.8).abs() < 1e-12);
+        assert_eq!(f[GRASS_SEASONS], 6.0);
+        if herb_light().is_some() {
+            assert!((f[LifeForm::Grass as usize] - 0.3).abs() < 1e-12);
+            assert!((f[OPEN_GREEN] - 0.3).abs() < 1e-12);
+            assert!((f[LIFE_FORMS] - 0.75 * 0.6 * 0.7).abs() < 1e-12);
+        }
+        let shrubby = vd_terrain::plants::far_canopy::Canopy {
+            trees: 0.1,
+            shrubs: 0.4,
+            shrub_h: 1.2,
+            stand: None,
+            shrub_code: Some(TALL_SHRUB_CODE),
+            ..far
+        };
+        let f = far_canopy_forms(&shrubby);
+        assert_eq!(f[FOREST_CHANCE], TALL_SHRUB_CODE);
+        assert!((f[TRUNK_SPACE] - 1.2).abs() < 1e-12);
+        assert_eq!(f[CROWN_BROAD], 0.0, "the pines' shrubs on dry ground");
+        let wet = far_canopy_forms(&vd_terrain::plants::far_canopy::Canopy {
+            wet: 0.6,
+            ..shrubby
+        });
+        assert_eq!(wet[CROWN_BROAD], 1.0, "the willows on the wet ground");
+        let bare = vd_terrain::plants::far_canopy::Canopy {
+            stand: None,
+            shrub_code: None,
+            ..far
+        };
+        assert_eq!(far_canopy_forms(&bare)[FOREST_CHANCE], 0.0);
+    }
 
     /// ★ The crowns' two kinds (the descent film's straight edges): the two heaviest groups by weight, the first's share of the
     /// two, one kind alone whole; the code the first in the low three bits and the second in the next three.
@@ -4716,14 +4982,17 @@ mod tests {
             tx: 0,
             ty: 0,
         };
-        assert!(planes_ready(realm, &cache, &[key]), "no 16 m book");
+        let l2 = |k: TileKey| (vd_terrain::fine::level::FineLevel::L2, k);
+        assert!(planes_ready(realm, &cache, &[l2(key)]), "no 16 m book");
         let mut book =
             FineBook::with_side(vd_terrain::fine::level::FineLevel::L2, 2, 3, 0).expect("a book");
         assert!(book.insert(key, vec![vec![400; 64], vec![400; 16], vec![400; 4]]));
         let cache = cache.with_finer(book);
-        assert!(!planes_ready(realm, &cache, &[key]), "held, no plane made");
+        assert!(!planes_ready(realm, &cache, &[l2(key)]), "held, no plane made");
         let other = TileKey { tx: 1, ..key };
-        assert!(planes_ready(realm, &cache, &[other]), "not held");
+        assert!(planes_ready(realm, &cache, &[l2(other)]), "not held");
+        // (Ruling B399: a 128 m plane with no 128 m book waits for nothing.)
+        assert!(planes_ready(realm, &cache, &[(vd_terrain::fine::level::FineLevel::L1, key)]));
         assert_eq!(
             Field::held_mask(cache.finer().expect("a book"), Face::PosX, 0, 0) & (1 << 4),
             1 << 4

@@ -58,15 +58,20 @@ struct Storm {
 // drift or the storms have moved it on — so the march and the shadow map read the parent field, the climate and the storms
 // in one fetch (each sample used to sum the parent's octaves itself: 20 of the march's 24 ms).
 struct CoverMap {
-    // The cap's centre (the eye's foot), its east and its north, unit vectors in the planet's frame.
+    // The cap's centre (the eye's foot), its east and its north, unit vectors in the planet's frame; the centre's w the bake's
+    // seconds since the map's wind epoch (clouds.rs `COVER_EPOCH`).
     centre: vec4<f32>,
     east: vec4<f32>,
     north: vec4<f32>,
-    // x: the cap's angular radius; y: the seconds since the bake; z: one once baked; w: the body's radius, metres.
+    // x: the cap's angular radius; y: the seconds since the map's wind epoch; z: one once baked; w: the body's radius, metres.
     reach: vec4<f32>,
 }
 @group(0) @binding(52) var cover_map_tex: texture_2d<f32>;
 @group(0) @binding(53) var<uniform> cover_map: CoverMap;
+// ★ THE MAP BEFORE THE LAST BAKE WHILE THE NEW ONE FADES IN (clouds.rs `COVER_FADE`): its texture and its statement as the
+// map's, its reach's z the old map's weight (nought: no fade, the binding then the current map's).
+@group(0) @binding(60) var cover_prev_tex: texture_2d<f32>;
+@group(0) @binding(61) var<uniform> cover_prev: CoverMap;
 // ★ THE CLOUDS' DRIFT (ruling B153): every scale of the field stands on the air and is carried by the climate's wind, and
 // decorrelates over its own eddy's turnover — two independent draws of the scale, each carried since its own birth, turned
 // into each other by `(cos θ, sin θ)` so the field's mean and spread hold at every instant (the clouds.rs side states them).
@@ -612,10 +617,15 @@ fn place_cover_over(position: vec3<f32>, footprint_m: f32) -> f32 {
 
 // ★ THE COVER MAP'S PLACE of the unit direction `n`: its uv and its share of the cap's radius (one at the rim).
 fn cover_map_uv(n: vec3<f32>) -> vec3<f32> {
-    let alpha = 2.0 * asin(min(0.5 * length(n - cover_map.centre.xyz), 1.0));
-    let t = vec2<f32>(dot(n, cover_map.east.xyz), dot(n, cover_map.north.xyz));
+    return map_uv(cover_map, n);
+}
+
+// The place of the unit direction `n` on the map stated by `m`.
+fn map_uv(m: CoverMap, n: vec3<f32>) -> vec3<f32> {
+    let alpha = 2.0 * asin(min(0.5 * length(n - m.centre.xyz), 1.0));
+    let t = vec2<f32>(dot(n, m.east.xyz), dot(n, m.north.xyz));
     let s = length(t);
-    let r = alpha / cover_map.reach.x;
+    let r = alpha / m.reach.x;
     let dir = select(vec2<f32>(0.0), t / s, s > 1.0e-12);
     return vec3<f32>(0.5 + 0.5 * r * dir, r);
 }
@@ -628,6 +638,21 @@ fn cover_map_inner() -> f32 {
 // ★ THE COVER AT A PLACE (ruling B153): the cover map's where the air at `position` stood when the map was baked (the wind
 // carries the cover between bakes), else the place's own; at its readings `here` ([`here_of`]).
 fn local_cover_at(position: vec3<f32>, here: Here) -> f32 {
+    let now = map_cover_at(position, here);
+    // ★ A CHANGE OF THE MAP FADES IN (clouds.rs `COVER_FADE`): while the old map's weight stands, the cover is the two maps'
+    // mix where the old one holds the place, so a cloud at its threshold thins or grows over the fade instead of switching.
+    let old_weight = cover_prev.reach.z;
+    if old_weight > 0.0 {
+        let source = map_uv(cover_prev, normalize(position - here.wind * cover_prev.reach.y));
+        if source.z < cover_map_inner() {
+            return mix(now, textureSampleLevel(cover_prev_tex, cover_sampler, source.xy, 0.0).x, old_weight);
+        }
+    }
+    return now;
+}
+
+// The cover at a place by the current map alone (the place's own past its rim).
+fn map_cover_at(position: vec3<f32>, here: Here) -> f32 {
     let inner = cover_map_inner();
     if here.map.z < inner {
         let source = cover_map_uv(normalize(position - here.wind * cover_map.reach.y));

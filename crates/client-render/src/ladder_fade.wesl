@@ -1948,7 +1948,10 @@ fn canopy_kinds(corner: vec2<f32>, place: vec2<f32>, page: u32, word: vec4<f32>)
             }
         }
     }
-    // Each distinct code's weight and its weighted share; the two heaviest.
+    // Each distinct code's weight and its weighted share; the two heaviest. ★ A TEXEL WITH NO STAND (code nought) HAS NO VOTE
+    // (2026-12-14, B233): its share of the crowns is its cover's, nought, already blended in the filtered cover — so the crowns
+    // beside it are their neighbours' kind, thinning with the cover, never a kind called none switched on the texels' midline.
+    // (Built while chasing the 3 000 km stair-steps, whose cause was another — the far design note §11; kept for its own reason.)
     var best = CanopyKinds(word.z, word.y, word.z, word.y, 0.0);
     var wa = 0.0;
     var wbest = 0.0;
@@ -1961,7 +1964,7 @@ fn canopy_kinds(corner: vec2<f32>, place: vec2<f32>, page: u32, word: vec4<f32>)
                 y = y + ws[j] * ys[j];
             }
         }
-        if w <= 0.0 {
+        if w <= 0.0 || codes[k] < 0.5 {
             continue;
         }
         y = y / w;
@@ -2015,12 +2018,28 @@ const GRASS_DRY_OVER_GREEN: vec3<f32> = vec3<f32>(3.8108, 1.9082, 2.4357);
 // `grass_law2.py`: 0.42, 0.58, 0.38, 0.59, 0.90, 0.28 — their mean), the part that turns to straw out of season.
 const GRASS_LEAFY_SHARE: f32 = 0.525;
 
-// The grass's green seasons' bits at the nearest texel (the sixth word's two last bytes).
-fn grass_bits(corner: vec2<f32>, spot: vec2<f32>, page: u32) -> u32 {
-    let s = (spot + 0.5) / MATERIAL_STEP + 1.0;
-    let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
-    let f = textureLoad(material_f, t, i32(page), 0);
-    return u32(round(f.b * 255.0)) + 256u * u32(round(f.a * 255.0));
+// ★ THE GREEN SHARE AT A PIXEL (2026-12-14, B233: no straight line between kinds of ground at any rung): each of the four texels
+// round it its own green share at the season ([`grass_green_at`] on its bits), bilinear between them — the straw grows in across
+// a texel, never along the texels' grid as the nearest texel's bits drew it. (Built while chasing the 3 000 km stair-steps, whose
+// cause was another — the far design note §11; kept for its own reason.) One with no season.
+fn grass_green_blend(corner: vec2<f32>, place: vec2<f32>, page: u32, season: f32, n: f32) -> f32 {
+    if n < 0.5 {
+        return 1.0;
+    }
+    let s = (place + 0.5) / MATERIAL_STEP + 1.0;
+    let x = s - 0.5;
+    let i0 = floor(x);
+    let f = x - i0;
+    var sum = 0.0;
+    for (var j = 0u; j < 4u; j++) {
+        let o = vec2<f32>(f32(j & 1u), f32(j >> 1u));
+        let w = select(1.0 - f.x, f.x, (j & 1u) == 1u) * select(1.0 - f.y, f.y, (j >> 1u) == 1u);
+        let tt = vec2<i32>(corner * MATERIAL_TEXELS + clamp(i0 + o, vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+        let word = textureLoad(material_f, tt, i32(page), 0);
+        let bits = u32(round(word.b * 255.0)) + 256u * u32(round(word.a * 255.0));
+        sum += w * grass_green_at(bits, season, n);
+    }
+    return sum;
 }
 
 // The green share at the season (as `tree_pass.wesl`'s `grass_green_at`): the bits at the place among `n` seasons, linear
@@ -2226,6 +2245,32 @@ fn unit_key(age: u32, bin: u32, salt: u32) -> u32 {
 // ★ THE FINE PLANTS WORD (B359, `vd_client::substance::MaterialMap::g`): the crowns' cover of the ground and the bare rock's
 // share at each piece column (the own level's grid), alpha one where written — read between the columns, unpremultiplied by
 // the written share and blended over the material words' own by it (no edge where the 16 m level stops being held).
+// ★ THE WORD'S BAND (the descent's wave, 2026-12-16; rulings B227, B233): the piece's whole share at the pixel (since 2026-12-17
+// over its whole territory, `detail_whole(d)` times its arrival — the detail map's own `w`), set by the fragment before it reads a
+// word; one elsewhere (its own words).
+var<private> plants_whole: f32 = 1.0;
+
+// ★ THE PLANTS WORD AS THE NEXT COARSER RUNG DRAWS IT (the descent's wave, 2026-12-16): the piece's words folded two by two — a
+// coarser cell is a pair of the piece's columns along each axis (a piece's 62 columns start at an even global column), and the
+// bilinear read at the pair's centre is their mean — read between the coarser cells' centres as the coarser piece reads its own.
+// Premultiplied by the written share like the plane itself. MEASURED before: the plane held one word a column with no band, so
+// every rung's edge was a step from its words to the coarser's — on the descent from 130 to 75 km the rung-8 ring's gully forests
+// (256 m columns) swept outward over rung 9's (512 m) smooth ones, the network "loaded like a wave".
+fn fine_plants_fold(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec4<f32> {
+    let u = (place - 0.5) * 0.5;
+    let i0 = floor(u);
+    let f = u - i0;
+    let rows = f32(DETAIL_SLOTS_ROW) * FINE_PLANTS_TEXELS;
+    var acc = vec4<f32>(0.0);
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let o = vec2<f32>(f32(k & 1u), f32(k >> 1u));
+        let p = 2.0 * (i0 + o) + 0.5;
+        let wt = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+        acc += wt * textureSampleLevel(material_g, detail_sampler, (corner * FINE_PLANTS_TEXELS + p + 1.5) / rows, page, 0.0);
+    }
+    return acc;
+}
+
 fn fine_plants(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
     let uv = (corner * FINE_PLANTS_TEXELS + place + 1.5) / (f32(DETAIL_SLOTS_ROW) * FINE_PLANTS_TEXELS);
     let g = textureSampleLevel(material_g, detail_sampler, uv, page, 0.0);
@@ -2240,7 +2285,20 @@ fn fine_plants(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
     if fl.a > 0.5 && (u32(round(fl.b * 255.0)) & FINE_LINE_FLAG) != 0u {
         bare = smoothstep(0.5 - FINE_LINE_EDGE, 0.5 + FINE_LINE_EDGE, bare);
     }
-    return vec3<f32>(g.r / max(held, 1.0e-4), bare, held);
+    let own = vec3<f32>(g.r / max(held, 1.0e-4), bare, held);
+    // ★ ACROSS THE PIECE'S FADE-OUT BAND (and over its arrival) the words go to the coarser rung's, as the detail map's normals do.
+    if plants_whole >= 1.0 || !plants_band_on() {
+        return own;
+    }
+    let c = fine_plants_fold(corner, place, page);
+    let c_held = clamp(c.a, 0.0, 1.0);
+    let coarse = vec3<f32>(c.r / max(c_held, 1.0e-4), c.g / max(c_held, 1.0e-4), c_held);
+    return mix(coarse, own, plants_whole);
+}
+
+// The band's control (the before: each piece its own words to its edge): the bench's switch `VD_SURFACE_PARTS_OFF=4096`.
+fn plants_band_on() -> bool {
+    return (u32(fade.surface.z) & 4096u) == 0u;
 }
 
 // The fine plants word's line flag (`vd_client::ecotone::FINE_LINE_FLAG`) and the line's edge in the byte's units either side
@@ -3041,6 +3099,31 @@ fn snow_line_at(sin_lat: f32, n_dot_pole: f32) -> f32 {
 fn whole(d: f32) -> f32 {
     let b = bands();
     return clamp((b.w - d) / (b.w - b.z), 0.0, 1.0);
+}
+
+// ★ THE DETAIL OVER THE PIECE'S WHOLE TERRITORY (2026-12-17, the owner on the descent film: "1:39-1:45 - the rung change still as
+// wave. Can we blend it? In general, would the blend work better for all far rungs?"): MEASURED on the film's frames (112 → 62
+// km) — a ring centred under the eye, widening with the descent; inside it a patch's fine detail doubles within 1.7 s of film
+// while its mean tone moves 1.5 levels. The rungs agree in content; each rung's whole sharpening was packed into its fade-out
+// band (±10 % of its switch distance), swept outward as a front. The detail map's finer half and the plants' words (the
+// appearance; the shape keeps its band) now hand over across the piece's whole territory: whole at its fade-in band's outer
+// edge (the finer rung gone, whose own words are this piece's finer half), nought at its fade-out band's outer edge (where the
+// coarser piece draws this piece's own words as its finer half), log-linear in the distance between — an octave of distance an
+// octave of detail, as a mip's level (the hand-over by the pixel's size, ruling B18 Q5). A rung with no finer neighbour (rung
+// 0, a bound with none) and the top rung keep the band's weight. Its price: the outer part of each territory draws its finer
+// half partly folded — detail of a pixel or less at the rungs' sizing (B124, B125). A BENCH'S SWITCH (`VD_DETAIL_TERRITORY=1`): on
+// the descent's pair the pictures stood 0.7 levels apart with the same ring — the front is the rungs' content (the 8/9 words'
+// seam), not the band's width; the default hands over across the band alone (`DETAIL_BAND`).
+fn detail_whole(d: f32) -> f32 {
+    let b = bands();
+    @if(DETAIL_BAND)
+    let territory = false;
+    @if(!DETAIL_BAND)
+    let territory = b.y > 0.0 && b.w < 1.0e29 && b.w > b.y;
+    if !territory {
+        return whole(d);
+    }
+    return clamp(log(b.w / max(d, 1.0)) / log(b.w / b.y), 0.0, 1.0);
 }
 
 // How far the rung has risen from under the finer one: zero below its fade-in band, one where
@@ -3931,10 +4014,12 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
     @if(DETAIL_MAP)
     let own = textureSampleLevel(detail_own, detail_sampler, own_uv, n_page, 0.0);
     @if(DETAIL_MAP && !RELIEF)
-    let w = whole(length(in.world_position.xyz)) * arrival(in.instance_index);
+    let w = detail_whole(length(in.world_position.xyz)) * arrival(in.instance_index);
     // A relief node's tag is its record (`relief.rs`), never an arrival stamp: its ground is whole.
     @if(DETAIL_MAP && RELIEF)
     let w = 1.0;
+    @if(DETAIL_MAP)
+    plants_whole = w;
     @if(DETAIL_MAP)
     let texel = mix(own, fine, w);
     @if(DETAIL_MAP)
@@ -4206,7 +4291,7 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
                 let sw = crown_table.far_off.w;
                 if sw > 0.5 {
                     let n_seasons = floor(sw / 1000.0);
-                    green_now = grass_green_at(grass_bits(wa.corner, wa.place, wa.page), sw - 1000.0 * n_seasons, n_seasons);
+                    green_now = grass_green_blend(wa.corner, wa.place, wa.page, sw - 1000.0 * n_seasons, n_seasons);
                 }
                 let straw = 1.0 + GRASS_LEAFY_SHARE * (GRASS_DRY_OVER_GREEN - 1.0) * (1.0 - green_now);
                 let blades = look.albedo * straw * look.cover;
@@ -4329,7 +4414,8 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
             }
         }
         @if(CANOPY_DEBUG)
-        canopy_dbg = vec3<f32>(code_a(shade.canopy.z) / 4.0, code_b(shade.canopy.z) / 4.0, clamp(shade.canopy.y, 0.0, 1.0));
+        // (2026-12-14: the heavier kind's code over six, the crowns' cover, the broad share.)
+        canopy_dbg = vec3<f32>(code_a(shade.canopy.z) / 6.0, clamp(shade.canopy.x, 0.0, 1.0), clamp(shade.canopy.y, 0.0, 1.0));
         // (The meshes' floor seen between them takes the seen floor's sky too: the handover's two sides agree.)
         if dropped <= 0.0 {
             let mu_e = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
@@ -4506,6 +4592,38 @@ fn piece_tint(s: DetailShade, w: u32) -> DetailShade {
         }
         let ground = (w >> 8u) & 3u;
         var tint = vec3<f32>(1.0);
+        // (Mode 3: the piece's face — +X red, −X green, +Y blue, −Y yellow, +Z cyan, −Z magenta.)
+        if ((w >> 10u) & 1u) == 1u {
+            let face = (w >> 21u) & 7u;
+            var faces = array<vec3<f32>, 6>(vec3<f32>(1.0, 0.2, 0.15), vec3<f32>(0.3, 1.0, 0.3), vec3<f32>(0.25, 0.45, 1.0),
+                                            vec3<f32>(1.0, 0.85, 0.15), vec3<f32>(0.2, 1.0, 1.0), vec3<f32>(1.0, 0.25, 1.0));
+            tint = faces[min(face, 5u)];
+            var o = s;
+            let luma = dot(s.paint, vec3<f32>(0.2126, 0.7152, 0.0722));
+            o.paint = mix(s.paint, tint * (0.15 + luma), 0.7);
+            return o;
+        }
+        // (Mode 2: the piece's rung — 10 and nearer untinted, 11 cyan, 12 magenta, 13 red, 14 blue, 15 yellow, 16 and up green.)
+        if ((w >> 14u) & 1u) == 1u {
+            let rung = (w >> 16u) & 31u;
+            if rung == 11u {
+                tint = vec3<f32>(0.2, 1.0, 1.0);
+            } else if rung == 12u {
+                tint = vec3<f32>(1.0, 0.25, 1.0);
+            } else if rung == 13u {
+                tint = vec3<f32>(1.0, 0.2, 0.15);
+            } else if rung == 14u {
+                tint = vec3<f32>(0.25, 0.45, 1.0);
+            } else if rung == 15u {
+                tint = vec3<f32>(1.0, 0.85, 0.15);
+            } else if rung >= 16u {
+                tint = vec3<f32>(0.3, 1.0, 0.3);
+            }
+            var o = s;
+            let luma = dot(s.paint, vec3<f32>(0.2126, 0.7152, 0.0722));
+            o.paint = select(s.paint, mix(s.paint, tint * (0.15 + luma), 0.7), any(tint != vec3<f32>(1.0)));
+            return o;
+        }
         if ground == 1u {
             tint = vec3<f32>(1.0, 0.85, 0.15);
         } else if ground == 2u {

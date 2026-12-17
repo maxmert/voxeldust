@@ -1514,6 +1514,22 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B398 (2026-12-14, "Yes, build it (Recommended)"): THE FAR RUNGS AS THE FOLD OF THE SOLVED GROUND — SL6 YES: the shard folds its
     solved ground per world version into one record per 8 km node (surface, wet share, the relief's shade, the materials) and one bit
     per 128 m tile, ~4–6 MB coded, disk-cached; read from rung 13 up; rung 12 over an unsolved tile reads the rows; every body.
+    ★ B399 (2026-12-15, "B" / "Yes, replace run-on (Recommended)"): THE FAR RUNGS' WORDS PER GEOMETRY CELL — SL6 YES: the planet's
+    shard computes each 128 m tile's far words at its far copy levels (the canopy law's parts, the bare rock by the soil law, the rock by
+    the outcrop rule; 41.9 KB a tile, store +2.3 GB, no tile solved again) and they cross in its far data IN PLACE OF THE RUN-ON CLASSES
+    (a tile −23 %); the client draws one word per geometry cell from rung 9, its own 128 m planes ahead at rungs 7–8; every body.
+    ★ B400 (2026-12-15, "(B) Kinds per column (Recommended)"): the 2 500 km island's pale squares MEASURED as the cover's kind chosen
+    per 15.5 km material texel (the pair of two heaviest kinds switching along the texel lattice) while the crowns stand per column —
+    EACH COLUMN'S OPEN PLANTS', LITTER'S AND SOIL'S SHARES SCALE THE FOUR TEXELS' KIND WEIGHTS BEFORE THE PAIR IS CHOSEN, against the
+    texels' own bilinear field; pairs at three heights; option (A), the far texels at the columns' resolution, measured if it fails.
+    MEASURED before the build: the squares are the CROWNS' KIND (broad-leaved beside conifers) a far column read at its nearest
+    texel — built as each far column's kind by its own nodes (`ecotone::Field::column_code`, `VD_FAR_COLUMN_KIND=0` the before).
+    ★ B401 (2026-12-17, the descent film: "the rung change still as wave. Can we blend it?" → "Shard folds 128 m (Recommended)"): the
+    blend over each rung's whole territory MEASURED no change (a bench switch, `VD_DETAIL_TERRITORY=1`); A FINISHED TILE'S FAR WORDS
+    FROM ITS OWN 128 m CELLS, folded to the far levels (the near rungs' law; a far-copy tile keeps its 512 m law; no new form) —
+    built, the home planet's 6 007 finished tiles rewritten.
+    ★ B402 (2026-12-17, "Commit all, document for the future fix"): one local commit; THE RUNG 8/9 WAVE OPEN — its carrier not the
+    detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next experiment).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

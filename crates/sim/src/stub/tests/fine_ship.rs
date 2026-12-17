@@ -9,7 +9,9 @@
 use super::*;
 use crate::stub::artifact_ship::ArtifactWants;
 use crate::stub::config::window_ttl_ticks;
-use crate::stub::fine_ship::{FINE_BYTES_PER_TICK, FineName, FineSource, FineTiles, NONE_HELD};
+use crate::stub::fine_ship::{
+    FAR_BYTES_PER_TICK, FINE_BYTES_PER_TICK, FineName, FineSource, FineTiles, NONE_HELD,
+};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use vd_wire::session_flow::{BulkAudience, ShardToGateway};
@@ -32,6 +34,8 @@ struct Stated {
     vanish: Arc<AtomicBool>,
     need0: Arc<AtomicU32>,
     held: Arc<Mutex<Vec<FineName>>>,
+    /// The far record's parts, where the provider holds one.
+    far: Option<Arc<[crate::io::Bytes]>>,
 }
 
 impl FineTiles for Stated {
@@ -88,9 +92,9 @@ impl FineTiles for Stated {
                 .collect(),
         )
     }
-    /// The stated provider folds no far lakes (ruling B116's list is the composition root's; its emit is registered owed).
+    /// The far record's parts, where the provider was given one.
     fn far_lakes(&self) -> Option<Arc<[crate::io::Bytes]>> {
-        None
+        self.far.clone()
     }
 }
 
@@ -346,6 +350,55 @@ fn a_gateways_views_are_answered_to_its_realm_cache_and_lapse_with_the_keep_aliv
     }
     assert!(rig.world.resource::<ArtifactWants>().2.is_empty());
     assert_eq!(NONE_HELD, u8::MAX);
+}
+
+/// ★ THE FAR RECORD IS PACED (ruling B116 part 2; B398's far ground; MEASURED 2026-12-14: 5.5 MB in one tick passed the transport's
+/// 4 MB retry buffer and never arrived): a record of ten parts, each a third of the pace, goes to a viewing gateway's cache for
+/// the realm three a tick, in order, every part once; a part larger than the pace still goes, alone in its tick.
+#[test]
+fn the_far_record_goes_to_a_gateway_paced_in_order() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let part = |k: u8, size: usize| {
+        let mut p = vec![0xFA, k];
+        p.resize(size, 0);
+        crate::io::bytes(p)
+    };
+    let mut parts: Vec<crate::io::Bytes> =
+        (0..10).map(|k| part(k, FAR_BYTES_PER_TICK / 3)).collect();
+    parts.push(part(10, 2 * FAR_BYTES_PER_TICK));
+    let stated = Stated {
+        far: Some(parts.into()),
+        ..Stated::default()
+    };
+    *rig.world.resource_mut::<FineSource>() = FineSource(Some(Box::new(stated)));
+    let cache = BulkAudience::Realm(config().realm);
+    let far_of = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<u8> {
+        bulks_to(sent, GATEWAY, &cache)
+            .into_iter()
+            .filter(|b| b[0] == 0xFA)
+            .map(|b| b[1])
+            .collect()
+    };
+    let mut got = Vec::new();
+    let mut per_tick = Vec::new();
+    let first = rig.tick(vec![want(Some(2_000.0))]);
+    let mut out = far_of(&first);
+    for _ in 0..8 {
+        per_tick.push(out.len());
+        got.extend(out);
+        out = far_of(&rig.tick(vec![]));
+    }
+    assert_eq!(
+        got,
+        (0..=10).collect::<Vec<u8>>(),
+        "every part once, in order"
+    );
+    assert_eq!(per_tick, vec![3, 3, 3, 1, 1, 0, 0, 0]);
+    assert_eq!(
+        rig.world.resource::<ArtifactWants>().2[&GATEWAY].far_next,
+        11
+    );
 }
 
 /// The work reads the realm's own store when the shard holds one.
