@@ -114,6 +114,21 @@ pub fn start_body(
             radius_m,
         ));
     }
+    // ★ THE BODY'S AIR (the weather design §18, W4.4; ruling B403): its medium from the told charter over the sea's sphere by
+    // the barometric law, with the climate's wind where the world holds it already (else armed again when it lands).
+    if let Some(radius_m) = look_r {
+        let sea_radius_m = radius_m + f64::from(told_sea_mm(charter, sea).unwrap_or(0)) / 1000.0;
+        let air = crate::air::AirFacts::of(charter, sea_radius_m);
+        let wind = boot.as_ref().and_then(ArtifactBoot::wind).cloned();
+        world.resource_mut::<vd_sim::stub::drive::RealmMedium>().0 =
+            air.map(|a| crate::air::medium_of(a, wind));
+        match air {
+            Some(a) => world.insert_resource(a),
+            None => {
+                world.remove_resource::<crate::air::AirFacts>();
+            }
+        }
+    }
     {
         let mut config = world.resource_mut::<vd_sim::stub::StubConfig>();
         config.surface = surface;
@@ -178,6 +193,14 @@ pub fn arm_sources(
     let Some(artifact) = boot.artifact() else {
         return;
     };
+    // ★ THE BODY'S AIR TAKES ITS CLIMATE'S WIND once it is held (W4.4; ruling B403).
+    if let (Some(air), Some(wind)) = (
+        world.get_resource::<crate::air::AirFacts>().copied(),
+        boot.wind(),
+    ) {
+        world.resource_mut::<vd_sim::stub::drive::RealmMedium>().0 =
+            Some(crate::air::medium_of(air, Some(Arc::clone(wind))));
+    }
     // ★ THE SHIP WAITS FOR THE FAR SHARES' FOLD (ruling B247 item 3) when it is the one thing owed: armed when it lands.
     if !boot.far_owed()
         && let Some(source) = crate::artifact_source::artifact_source_of(

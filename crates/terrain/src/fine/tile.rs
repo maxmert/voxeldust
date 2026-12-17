@@ -301,7 +301,11 @@ pub fn range_label(bytes: &[u8]) -> Option<(u8, u8)> {
         [form, lo, count, ..]
             if matches!(
                 *form,
-                RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM | WORDS_RANGE_FORM
+                RANGE_FORM
+                    | WATER_RANGE_FORM
+                    | RIVER_RANGE_FORM
+                    | RUNON_RANGE_FORM
+                    | WORDS_RANGE_FORM
             ) =>
         {
             Some((*lo, *count))
@@ -429,9 +433,12 @@ pub fn carries_far_words(bytes: &[u8]) -> bool {
 #[must_use]
 pub fn owes_far_words(bytes: &[u8]) -> bool {
     match bytes {
-        [WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM, lo, count, ..] => {
-            u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO
-        }
+        [
+            WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM,
+            lo,
+            count,
+            ..,
+        ] => u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO,
         _ => false,
     }
 }
@@ -1156,7 +1163,10 @@ pub fn with_far_words(range: &[u8], blocks: &dyn Fn(u32) -> Option<Vec<u8>>) -> 
     let [form, lo, count, ts, rest @ ..] = range else {
         return None;
     };
-    if !matches!(*form, WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM) {
+    if !matches!(
+        *form,
+        WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM
+    ) {
         return None;
     }
     let (lo, end) = (u32::from(*lo), u32::from(*lo) + u32::from(*count));
@@ -1189,14 +1199,14 @@ pub fn with_far_words(range: &[u8], blocks: &dyn Fn(u32) -> Option<Vec<u8>>) -> 
     Some(out)
 }
 
+/// A levels' record's range, its water levels and each level's far words' block ([`decode_water_range_words`]).
+pub type WaterRangeWords = (u32, u32, WaterLevels, Vec<Option<Vec<u8>>>);
+
 /// ★ A LEVELS' RECORD'S FAR WORDS' BLOCKS (ruling B399): each level's block at `[k − lo]` (`None` under [`RUNON_FOLD_LO`]) beside
 /// the record's water levels, as [`decode_water_range`] reads them. `None` where the record is not of [`WORDS_RANGE_FORM`] or ends
 /// early.
 #[must_use]
-pub fn decode_water_range_words(
-    bytes: &[u8],
-    level: FineLevel,
-) -> Option<(u32, u32, WaterLevels, Vec<Option<Vec<u8>>>)> {
+pub fn decode_water_range_words(bytes: &[u8], level: FineLevel) -> Option<WaterRangeWords> {
     let [WORDS_RANGE_FORM, _, count, _, rest @ ..] = bytes else {
         return None;
     };
@@ -1592,7 +1602,6 @@ mod tests {
         assert_eq!(encode_water_levels_runon(&levels, 5, &[], &huge), None);
     }
 
-
     /// ★ THE FAR WORDS' RECORD (ruling B399): a run-on levels' record made into the words' form carries each level's water as it
     /// stood and each far level's block in place of its fold — read back block by block, its water read as the water's records are,
     /// its list from level 0 kept (an empty slot for the water's form), its label the gateway's; a far level without a block, or a
@@ -1631,15 +1640,22 @@ mod tests {
             assert_eq!(back, decode_water_range(&range, L1).expect("decodes").2);
             assert_eq!(decode_water_range(&words, L1).map(|r| r.2), Some(back));
             for (k, b) in (lo..=n).zip(&blocks) {
-                assert_eq!(*b, (k >= RUNON_FOLD_LO).then(|| vec![k as u8; 3 + k as usize]));
+                assert_eq!(
+                    *b,
+                    (k >= RUNON_FOLD_LO).then(|| vec![k as u8; 3 + k as usize])
+                );
             }
             let list = if lo == 0 { links.clone() } else { Vec::new() };
             assert_eq!(decode_river_list(&words), Some(list));
             // The run-on reader reads no fold from it.
-            assert!(decode_water_range_runon(&words, L1).is_some_and(|r| r.3.iter().all(Option::is_none)));
+            assert!(
+                decode_water_range_runon(&words, L1)
+                    .is_some_and(|r| r.3.iter().all(Option::is_none))
+            );
         }
         // The water's form: an empty list slot from level 0.
-        let water = water_range_record(&encode_water_levels(&levels, 5).expect("codes"), 0, n + 1).expect("a range");
+        let water = water_range_record(&encode_water_levels(&levels, 5).expect("codes"), 0, n + 1)
+            .expect("a range");
         let words = with_far_words(&water, &block).expect("the words' form");
         assert_eq!(decode_river_list(&words), Some(Vec::new()));
         assert!(decode_water_range_words(&words, L1).is_some());

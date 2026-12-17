@@ -1973,8 +1973,15 @@ impl Drawn {
         }
         self.tag = tag;
         let riders = riders_retag_on().then_some(self.riders.iter().copied());
-        for entity in self.entity.into_iter().chain(self.twin).chain(riders.into_iter().flatten()) {
-            commands.entity(entity).insert(bevy::mesh::MeshTag::new(tag));
+        for entity in self
+            .entity
+            .into_iter()
+            .chain(self.twin)
+            .chain(riders.into_iter().flatten())
+        {
+            commands
+                .entity(entity)
+                .insert(bevy::mesh::MeshTag::new(tag));
         }
     }
 }
@@ -2398,6 +2405,9 @@ pub struct Terrain {
     /// the water in place of the air on every pixel whose ray starts under it.
     pub(crate) eye_water_depth_m: Option<f64>,
     pub(crate) sky_realm: Option<RealmId>,
+    /// ★ THE PICTURE'S OWN REALM this frame (the realm the eye stands in; WP4: the near rain falls only where it is the sky's
+    /// body — never inside a child realm such as a hull's cabin, SL3).
+    pub(crate) picture_realm: Option<RealmId>,
     /// ★ THE SEASON (rulings B155, B157): the sky body's season angle this frame (`read_season`), and its reader.
     pub(crate) season: Option<f64>,
     season_reader: vd_client::season::SeasonReader,
@@ -2612,6 +2622,7 @@ impl Terrain {
             sun_disk: None,
             eye_water_depth_m: None,
             sky_realm: None,
+            picture_realm: None,
             season: None,
             season_reader: vd_client::season::SeasonReader::default(),
             sun_tan_i: None,
@@ -4041,6 +4052,7 @@ pub(crate) fn sync_terrain(
     // the picture's own frame recomputes NOTHING: the wanted set of the last agreeing frame
     // stands, the band stays whole, and the next agreeing frame moves it.
     let picture_realm = snap.origin();
+    terrain.picture_realm = picture_realm;
     let eye_at_home_now = eye_at_home(own, &rendered_now, picture_realm);
     let eye_at_home_lead = rendered_lead
         .as_ref()
@@ -5458,8 +5470,7 @@ pub(crate) fn sync_terrain(
             // (B383's reading: the piece's state past the words' own flags.)
             let mut record = record;
             if crate::detail::piece_state_debug() {
-                record[3] |=
-                    crate::detail::piece_state_bits(
+                record[3] |= crate::detail::piece_state_bits(
                     map,
                     ready.geometry.incomplete(),
                     (key.rung, key.face.index()),

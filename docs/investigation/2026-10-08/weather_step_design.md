@@ -2097,3 +2097,144 @@ is C5's (the mean-preserving filter, CR2) and stands unbuilt, so no storm and no
 edited low the stand tool wrote stood at −0.9 hPa at the capture, not the −18 hPa it predicted: the tool held the season
 still while the shard carries each birth's season back along the year (about 23° over a 25-day growth) — the tool now
 carries it back at the told year's rate.
+
+## 18. WP4's build plan: rain and snow on screen, then the wind (2026-12-17, the owner: "Agree with the plan, please proceed")
+
+**Where the step stands.** WP1's substance (the turning planet, the almanac) and WP2 (the laws, the list, the shard, the lane,
+the census) are built (§17). WP3's clouds are built and on by default (B150–B162: the far look, the two-stream source, the
+drift by law, the base and tops by the boundary layer's laws, the season's cover and wind; B270–B272: the cost cut); its leftovers
+stay registered (the hold's bound and fade of a late list, WQ11; the low sheets and the layer's humidity with the parked two-layer
+climate, B173). The home planet is CALM BY LAW (B148): no storm lives on it, so its rain is the climate's own season rain.
+WP4 follows §7.1–7.3 in slices, each with renders at the same stands before and after, the frame's cost, and the status files.
+
+**THE LAWS, READ AT SOURCE** (a research pass, 2026-12-17; "verified" where the paper's own text was read, else marked):
+- **Where it rains — the raining share of the cloud cover.** About a quarter of warm single-layer maritime clouds rain (King,
+  Kummerow, van den Heever & Igel 2015, J. Atmos. Sci. 72, 4075–4090, CloudSat; verified, abstract) — a NAMED Earth
+  calibration, `RAINING_SHARE = 0.25`. Cross-check: it rains 11.0 ± 1.1 % of the time over 60° N–60° S (Trenberth & Zhang 2018,
+  BAMS 99, 289–298, hourly at 0.25°); on the home planet's cover (28–48 %) the share gives 7–12 % (ARITH). The rain stands
+  under the DENSEST quarter of the drawn clouds (the parent field's quantile inside the cover — the clouds the eye sees, the
+  same field the march and the shadows read) and keeps the climate's mean: the rate there `R = P / (RAINING_SHARE · cover)`, P
+  the place's season rain (the node's yearly rain × the record's season share — both already on the client; no new data).
+  Example: 3 mm/day under 40 % cover → 10 % of the ground raining at 1.25 mm/h.
+- **Rain or snow.** Jennings, Winchell, Livneh & Molotch 2018 (Nat. Commun. 9, 1148; verified): the snow probability
+  `p = 1/(1 + e^(α + βT + γRH))`, T in °C, RH in %, α = −10.04, β = 1.41, γ = 0.09 (the coefficients secondary, via Jennings &
+  Molotch 2019, HESS 23, 3765–3786; checked against the paper's table of thresholds by humidity) — the 50 % point 1.0 °C on
+  average. T the climate's surface air at the place's height by the season; RH the layer's (where the record holds none, its
+  named surface humidity, registered).
+- **The drops.** Marshall & Palmer 1948: `N(D) = N₀ e^(−ΛD)`, N₀ = 8 000 m⁻³ mm⁻¹, Λ = 4.1 R^−0.21 mm⁻¹ (R mm/h). Fall speed
+  Atlas, Srivastava & Sekhon 1973: `v = 9.65 − 10.3 e^(−0.6 D)` m/s (D mm, valid 0.5–5 mm; Gunn & Kinzer's sea-level air) — a
+  named Earth calibration; on another body the speed scales by Beard 1976's law with its gravity and air (owed when a second
+  body rains). The extinction (geometric optics, Q = 2): `σ = (π/2)·10⁻³ ∫ D² N dD = 0.365 R^0.63 km⁻¹` (ARITH), visibility
+  10.7 R^−0.63 km at 2 % contrast — Atlas 1953's measured 11.6 R^−0.63 (secondary) agrees.
+- **The flakes.** Gunn & Marshall 1958: N₀ = 3.8 × 10³ R^−0.87 m⁻³ mm⁻¹, Λ = 25.5 R^−0.48 cm⁻¹ (melted diameter and rate).
+  Fall speed Locatelli & Hobbs 1974 (J. Geophys. Res. 79, 2185–2197; verified, table 1): aggregates of unrimed dendrites
+  `v = 0.8 D^0.16` m/s (D the maximum dimension, mm, ~2–12 mm). Extinction Fujiyoshi et al. 1983: `σ = 3.912 S^0.66 km⁻¹`
+  (S mm/h water) — visibility in snow varies 3–10× with the crystals (Rasmussen et al. 1999), registered.
+- **The streak's length.** The eye's integration at daylight levels is ~20–30 ms (Bloch's critical duration at high photopic
+  levels, Webvision after Hart 1987; ~100 ms toward rod vision), and perceived smear grows only to ~40 ms (Burr 1980, Nature
+  284, 164–165) — the design's 0.1 s (§7.1, an estimate) is corrected to the adapted eye's own: 25 ms in daylight, rising toward
+  100 ms in the dark by the eye's adaptation level (B334's law), a NAMED calibration until Barlow 1958 is read at source.
+- **The renderers' practice** (Garg & Nayar 2006–07, Tariq 2007, Lagarde 2012, Tatarchuk 2006): near particles or streaks round
+  the camera, scrolling streak layers in the middle, fog far; none ties the far look to an extinction law — the second moment
+  above is the published quantity that joins the bands (§7.1's CR9).
+
+**THE SLICES.**
+1. **W4.1 — THE RAIN FIELD**: one function of place and time on the GPU beside the clouds' own (`clouds_media.wesl`): the rate
+   and phase above, from the cover map and the climate texture the march reads; the storms' rain joins it when a body has
+   storms (WM7). Its bench: maps of the raining places and rates by season on the home planet, the share against Trenberth's.
+2. **W4.2 — THE NEAR RAIN AND SNOW**: a pass after the reconstruction at the display size (as the stars, `points.rs`), drops and
+   flakes in a world-anchored wrapped volume round the eye drawn as streaks with analytic coverage, their count by the size law,
+   their fall by its speed, the streak by the relative wind (the eye's motion and the air's) over the eye's integration time,
+   lit by the sun and the sky through the drop's refraction (Garg & Nayar's mean), hidden by the scene's depth; none inside a
+   child realm the eye stands in (SL3; WQ14 (b)); a top-down depth map for roofs and overhangs owed with the built world.
+3. **W4.3 — THE FAR RAIN**: the precipitation medium under each raining cloud, from its base to the ground, in the cloud march
+   (§7.1), its extinction the second moment above, matched to the near band on the mean, the transmittance and the variance
+   (G-RAIN-R9).
+4. **W4.4 — THE WIND ON HULLS** (§7.3): the ambient a function of the child's position (the season's wind by place, the storms'
+   gradient wind, the density by height), the drag on the velocity relative to the air. ASKED at the slice: WQ13 (the felt air
+   under the sea's level: the barometric law, recommended).
+5. Then WP5 (lying snow, wet ground — the wet ground's steady state is built, B221; the live anomaly owed) and WP6 (the owner's
+   look at every weather stand).
+
+**THE GATES.** M-RAIN (the near pass's cost at walking speed and at 528 m/s, the frame's line), G-RAIN-R9 (the bands' hand-over by
+the eye's rule), the renders in rain and snow at stands chosen where the season rains (found from W4.1's map), the frame's cost.
+
+### 18.1 Built (2026-12-17): W4.1 the rain field and W4.2 the near rain, behind no switch but `VD_RAIN=0`
+
+- **THE SEASON'S RAIN WITHOUT NEW DATA.** The climate record's season cover is the convective law of that season's rain, cell by
+  cell (`sea_wind::covers`, `seasons::cover::convective_cover`), so `clouds_media.wesl`'s `season_rain_mm_h` reads the rain back by
+  the law's inverse (`P = e^((C − 0.245)/0.125)` mm/day; the byte's step 3 % of P; past the law's 0.8 ceiling the least, 85 mm/day —
+  registered). No row fold, no tile needed: the client holds the record whole.
+- **THE AIR UNDER THE CLOUDS** (`clouds.rs`'s `cloud_air`, binding 62): on the floor's grid the season's surface air at the sea's level
+  (the record's `season_t_k`, `vd_client::season::season_air`), the surface humidity (`rh`) and the texel's ground; the body's lapse
+  in the clouds' water statement (`light.y`, `climate::lapse_rate_k_m`). The snow's share by Jennings et al. at any height.
+- **`rain_at`** (`clouds_media.wesl`): the share of a place under rain — the parent field over the threshold the table gives for a
+  QUARTER of the climate's cover (King et al. 2015), so the rain stands inside the drawn clouds at every point — and its rate
+  `P/(0.25·C)`, the snow's share at the ground. The census (`rain_census`, logged with each season's air): the globe's raining share,
+  the rates' median and 90th percentile over the raining area, the snow's share. The bench's view 20 (`VD_CLOUDS_DEBUG=20`) colours
+  the ground by the rain on it.
+- **THE NEAR PASS** (`rain.wesl`, drawn in the clouds' composite pass after the clouds; `rain_law.wesl` the laws, one source with
+  the march). Each frame one thread (`clouds_march.wesl`'s `rain_here_now`) states the rain round the eye (`rain_at` at the eye's
+  footprint, its share times its rate), the snow's share at the eye's height, whether the eye stands under the clouds' base and in
+  the sky body's own realm over its water (never in a child realm's cabin, SL3, WQ14 (b); never under water), a drop's light
+  (Garg & Nayar's 0.94 of its environment's mean: the overcast's light from above — the star's flux the cloud passes as diffuse light
+  by the two-stream slab of the shadow map's column at the eye, and the clear sky's through the same slab — and the ground's below,
+  half and half), a flake's light (the snow's albedo, Warren 1982's 0.85, over the light from above and the ground), and each kind's
+  SHEETS: the drops of a kind move relative to the eye along one axis (the climate's wind at the eye less the eye's own motion on the
+  planet, with the kind's mean fall speed weighted as its streaks show), so they stand on coaxial cylinders round that axis through
+  the eye (Tatarchuk 2006's layers) and move only along it; the fall's scroll is carried frame to frame on the card. The fragment walks
+  up to 24 cylinders from 0.3 m, radii a quarter apart, cells fixed per layer (0.3 m along, across sized for one drop at 300 visible
+  drops a m³, a whole number round the ring, never under two pixels) — a change of rate changes WHICH drops stand, never where — each
+  drop's size from its kind's spectrum, its streak the axis's motion over the eye's integration time (25 ms, a named daylight
+  reading), its share of a pixel `min(D, p)/p · min(1, D/L)` (Garg & Nayar 2007), nearer than the scene only. Past the layer whose
+  cells reach two pixels the far rain's medium takes over (W4.3).
+- **REGISTERED with the slice** (each in DEFERRED's D-WEATHER-WP4): the fall speeds' Earth air (Beard 1976 per body owed); the eye's
+  integration rising toward 100 ms in the dark; a flake's bulk density 100 kg/m³ (Magono & Nakamura's law owed) and its flutter;
+  looking along the axis the sheets hold nothing (the drops coming straight at the eye); a faster eye's streaks cut at seven cells
+  (2.1 m); one fall speed a kind for the streaks' length; the drops' glints and the rainbow (the sun's beam through a drop) not drawn;
+  the surface layer's wind profile at the eye (the climate's lower-branch wind as it stands); the storms' rain (WM7) when a body has
+  storms; no roof's shelter yet (a top-down depth map with the built world).
+
+### 18.2 Measured (2026-12-17, sessions 106–109, the clouds' clock held at 1 035.6 s)
+
+- **THE CENSUS** (the home planet, the season at λ −83.3°): 7.2 % of the globe under rain (the design's expected 7–12 %; Trenberth &
+  Zhang's 11 % of the time is Earth's); where it rains the rate's median 1.05 mm/h, its 90th percentile 1.47 mm/h; 0.8 % of it snow;
+  the season's mean 1 mm/day (the home planet's land 423 mm/yr). A calm planet's light rain, by law.
+- **THE MAP FROM 3 000 km** (view 20): weather-sized patches, mostly over the sea, 0.1–1 mm/h, a heavier belt (1–2 mm/h) toward the
+  limb; the land in view nearly dry. The pixel's place found by `scratchpad/tools/pixel_place.py` (the camera's 45° view checked on
+  the limb), stands written by `stand_pose.py` (accounts 1960, 1961: 6 m over the sea at lat −16.70°, lon −54.34°, level and 20° up).
+- **AT THE STAND** (view 21, the near pass's inputs): raining at the eye, under the base, allowed. At the law's rate (~1 mm/h) the near
+  streaks are under a display level against the bright overcast and only show looking up into the rain (×20 frame differences); held
+  at 5 mm/h (`VD_RAIN_HOLD_MM_H=5`) they show as faint slanted streaks against the dark water and nearly none against the sky — a drop's
+  light is close to its surroundings' mean (Garg & Nayar), as rain reads in life.
+- **THREE CURES FROM THE STAND'S FRAMES:** (1) the sea's surface is drawn after the depth both passes read, so a falling ray ran on
+  through the planet — now the sea's level stops the far rain's walk and the near drops (`RainHere.eye`); (2) the far layers' drops kept
+  inside their cells stood in their cells' middles — a fine lattice over the sky; now a drop stands anywhere in its cell and the cells
+  either side are read where it is wide against them; (3) a sharp ring in the sky (the pair on and off at the pitched-up stand): the
+  far rain's twelve log steps ran to the shell's top while the rain stands only under the base, so a whole step left the layer at one
+  elevation — now the walk spans the eye's own rain layer (to the base over the eye); (4) the veil glowed brighter than the sunlit
+  cloud tops toward the star (one Henyey–Greenstein lobe at 0.87 spread the diffraction peak over tens of degrees): the far rain is
+  δ-scaled as the clouds' slab is — half the extinction (Q = 2's diffraction half, within λ/D ≈ 0.5 mrad of straight ahead, reaches the
+  eye from the scene's own pixel; van de Hulst 1957; Joseph, Wiscombe & Weinman 1976) and the geometric part's asymmetry 0.74. Every
+  loop bound in the near pass an integer held in its range (a NaN cast is undefined on the card).
+- **OPEN, REGISTERED:** the veil under widespread rain greys the horizon (physical: 1–2 mm/h over tens of km) but the far rain is lit
+  by an estimate of the light under the clouds, its brightness against the drawn clouds unjudged; the rain's share is the field's
+  (the cover map's texel), so it may fall from a drawn gap in the cloud overhead (the drawn shapes erode the cover below the field's
+  scale); a far place's higher base is cut at the eye's own; the frame's cost (M-RAIN) unmeasured — the headless frame times of
+  these runs too noisy to read.
+
+### 18.3 Built (2026-12-17, ruling B403): W4.4 the air in the physics, the wind on hulls
+
+- **THE MEDIUM** (`vd_core::law::Medium`, `MediumFn`): the air's density and wind at a point and instant of the realm's own frame,
+  opaque as the gravity field is; `vd_sim::stub::drive::RealmMedium` holds it, `Ambient::medium` carries it, and the drag reads the
+  hull's velocity RELATIVE TO THE AIR at the hull's true point (`medium_at`; the uniform density where a realm states none).
+- **THE BODY'S AIR** (`vd_bins::air`): built at the body's start from its told charter (`AirFacts::of`: `ρ₀ = p_s·μ/(R·T_s)` at the
+  sea's sphere, the charter's scale height) by THE BAROMETRIC LAW over and under the sea's level (B403; no cap), and armed again with
+  the climate record's year-mean wind (`wind_at`, between the cells' centres, in the body's own axes) when the world's wind lands
+  (`arm_sources`). Nothing crosses (M2a).
+- **WHAT IT DOES:** a built hull now flies in air — the test row (50 t, 12 m², Cd 0.82, 98 m/s² at full push) tops out near 900 m/s
+  at the sea's level and 1 600 m/s at 10 km; the air is negligible above ~50 km. The tools' eye states no drag facts (the walker's
+  and the suit's records parked, B146) and flies as before. Tests: the law's medium, the drag against a wind (a hull at rest pushed
+  downwind; one riding the wind spared), the barometric law over and under the sea, the wind's axes.
+- **REGISTERED:** the season's wind (the told season), the surface layer's profile and the wind aloft; the storms' winds (WM7);
+  the water's own drag and buoyancy (slice 11); HR5's coverage of the new code not run (B74: on the owner's word).

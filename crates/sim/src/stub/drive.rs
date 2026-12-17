@@ -118,8 +118,12 @@ pub struct Ambient {
     /// where it is told none, or the reading is past its bound.
     pub turn: Option<glam::DVec3>,
     /// How thick the medium is, in kilograms per cubic metre. Zero in space, which makes the drag term
-    /// below exactly zero without a special case.
+    /// below exactly zero without a special case. Read where the realm states no [`Ambient::medium`].
     pub density_kgpm3: f64,
+    /// ★ THE REALM'S MEDIUM (the weather design §18, W4.4; ruling B403): its air's density and wind at a point and an instant,
+    /// injected by the composition root once the realm knows what it is (a body's told charter, its climate's wind); in place
+    /// of the uniform density where present. `None` where the realm states none.
+    pub medium: Option<vd_core::law::MediumFn>,
     /// The instant the field is read at, seconds since the universe's epoch.
     pub now_s: f64,
 }
@@ -134,6 +138,7 @@ impl Ambient {
             }))),
             turn: None,
             density_kgpm3,
+            medium: None,
             now_s: 0.0,
         }
     }
@@ -233,11 +238,13 @@ pub fn advance_driven_at(
     // through a peer lookup). The push is an acceleration and the pull cancels mass (the movement
     // ruling: gravity never needed a child's mass); only DRAG needs what the child IS. So a child
     // whose facts are not here yet coasts and is pushed, and feels drag the tick its facts land.
-    let drag = facts.map_or(glam::DVec3::ZERO, |f| {
-        drag_accel(state.vel_mps, f, ambient.density_kgpm3)
-    });
     // ★ THE ONE LAW (B143): the field at the child's true point and the turning terms of my own told turn there.
     let at = place.centre + state.pos_m;
+    // ★ THE DRAG AGAINST THE AIR (W4.4; ruling B403): the hull's velocity relative to the air there, by the air's own density.
+    let air = medium_at(ambient, at);
+    let drag = facts.map_or(glam::DVec3::ZERO, |f| {
+        drag_accel(state.vel_mps - air.wind_mps, f, air.density_kgpm3)
+    });
     let pull = ambient
         .field
         .as_ref()
@@ -297,6 +304,22 @@ fn drag_accel(vel: glam::DVec3, facts: &BodyFacts, density: f64) -> glam::DVec3 
     let a = -vel.normalize_or_zero() * magnitude;
     if a.is_finite() { a } else { glam::DVec3::ZERO }
 }
+
+/// ★ THE AIR AT A POINT of the realm's frame: its stated medium there, or the uniform density and still air.
+fn medium_at(ambient: &Ambient, at: glam::DVec3) -> vd_core::law::Medium {
+    ambient.medium.as_ref().map_or(
+        vd_core::law::Medium {
+            density_kgpm3: ambient.density_kgpm3,
+            wind_mps: glam::DVec3::ZERO,
+        },
+        |m| m.at(at, ambient.now_s),
+    )
+}
+
+/// ★ THE REALM'S MEDIUM as the shard holds it (W4.4; ruling B403): injected by the composition root once the realm knows its
+/// air (a body's told charter) and again when its climate's wind lands; `None` until then.
+#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+pub struct RealmMedium(pub Option<vd_core::law::MediumFn>);
 
 /// The facing after one tick of spin. A zero spin returns the facing unchanged rather than building a
 /// rotation about an undefined axis.
@@ -1028,6 +1051,7 @@ mod tests {
             }))),
             turn,
             density_kgpm3: 0.0,
+            medium: None,
             now_s: 0.0,
         }
     }
@@ -1159,6 +1183,40 @@ mod tests {
         assert_eq!(
             after.vel_mps, moving.vel_mps,
             "a coasting ship in vacuum keeps its speed exactly"
+        );
+    }
+
+    /// ★ W4.4 (ruling B403): a hull at rest in a stated wind is pushed downwind by the air's own density there, and one
+    /// moving with the wind feels none; the medium's density stands in for the uniform one.
+    #[test]
+    fn the_medium_pushes_a_hull_at_rest_downwind_and_spares_one_moving_with_it() {
+        let wind = DVec3::new(10.0, 0.0, 0.0);
+        let windy = Ambient {
+            medium: Some(vd_core::law::MediumFn(std::sync::Arc::new(move |_, _| {
+                vd_core::law::Medium {
+                    density_kgpm3: 1.225,
+                    wind_mps: wind,
+                }
+            }))),
+            ..vacuum()
+        };
+        let after = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &windy, 1.0);
+        // ½·ρ·v²·Cd·A/m = ½·1.225·100·0.82·12/50 000 downwind.
+        let expected = 0.5 * 1.225 * 100.0 * 0.82 * 12.0 / 50_000.0;
+        assert!(
+            (after.vel_mps.x - expected).abs() < 1.0e-12,
+            "{:?}",
+            after.vel_mps
+        );
+        assert_eq!(after.vel_mps.y, 0.0);
+        let riding = DrivenState {
+            vel_mps: wind,
+            ..at_rest()
+        };
+        let carried = advance_driven(&riding, [0; 3], [0; 3], Some(&hull()), &windy, 1.0);
+        assert_eq!(
+            carried.vel_mps, wind,
+            "a hull moving with the air feels no drag"
         );
     }
 

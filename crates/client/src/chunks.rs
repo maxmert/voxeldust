@@ -5985,13 +5985,16 @@ mod tests {
             .0
             .push(ChunkReady::of(home, g));
         assert_eq!(lane.poll(8).len(), 1);
-        assert!(lane.canopy.get(&(home, key)).is_none());
+        assert!(!lane.canopy.contains_key(&(home, key)));
         assert!(!lane.waits_for_planes(home));
         crate::ecotone::note_plane_made();
         let changes = lane.changes_of(home);
         assert!(lane.poll(8).is_empty());
         assert_eq!(lane.changes_of(home), changes, "no piece waits");
-        lane.canopy.insert((home, key), vec![(vd_terrain::fine::level::FineLevel::L2, tile)]);
+        lane.canopy.insert(
+            (home, key),
+            vec![(vd_terrain::fine::level::FineLevel::L2, tile)],
+        );
         lane.release(home, key);
         assert_eq!(lane.canopy_waiting(home), 0);
     }

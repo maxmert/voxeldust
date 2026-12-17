@@ -39,6 +39,36 @@ impl std::fmt::Debug for FieldFn {
     }
 }
 
+/// ★ THE MEDIUM AT A POINT (the weather design §18, W4.4; ruling B403): how thick the air is there (kg/m³) and how it moves
+/// in the realm's own frame (m/s) — what a hull's drag reads, against its velocity relative to the air.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Medium {
+    /// The air's density, kg/m³ (nought in a vacuum).
+    pub density_kgpm3: f64,
+    /// The air's velocity in the realm's own frame, m/s (the wind).
+    pub wind_mps: DVec3,
+}
+
+/// ★ A REALM'S MEDIUM: a point in the realm's own frame and an instant give the [`Medium`] there — opaque, as [`FieldFn`] is:
+/// the composition root builds it from what the realm IS (its told charter's air, its own climate's wind), the integrators run
+/// it and never name how it was made. The realm's own (D-MOVE-1 M2a: nothing about the medium crosses).
+#[derive(Clone)]
+pub struct MediumFn(pub Arc<dyn Fn(DVec3, f64) -> Medium + Send + Sync>);
+
+impl MediumFn {
+    /// The medium at `at` and `secs`.
+    #[must_use]
+    pub fn at(&self, at: DVec3, secs: f64) -> Medium {
+        (self.0)(at, secs)
+    }
+}
+
+impl std::fmt::Debug for MediumFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediumFn(..)")
+    }
+}
+
 /// The pull of a point mass of standard gravitational parameter `gm` (m³/s²) at `r` from its centre: `−G·M·r̂/|r|²`.
 /// Nought at the centre itself (a point there has no direction to fall).
 #[must_use]
@@ -212,6 +242,19 @@ mod tests {
         let field = FieldFn(Arc::new(|at, _| point_mass_pull(GM_HOME, at)));
         assert_eq!(field.at(at, 3.0), g);
         assert_eq!(format!("{field:?}"), "FieldFn(..)");
+    }
+
+    #[test]
+    fn a_medium_answers_its_air_at_a_point() {
+        let medium = MediumFn(Arc::new(|at: DVec3, secs| Medium {
+            density_kgpm3: 1.2,
+            wind_mps: DVec3::new(at.x * 0.0 + secs, 0.0, 0.0),
+        }));
+        let m = medium.at(DVec3::new(1.0, 2.0, 3.0), 5.0);
+        assert_eq!(m.density_kgpm3, 1.2);
+        assert_eq!(m.wind_mps, DVec3::new(5.0, 0.0, 0.0));
+        assert_eq!(format!("{medium:?}"), "MediumFn(..)");
+        assert_eq!(Medium::default().density_kgpm3, 0.0);
     }
 
     #[test]

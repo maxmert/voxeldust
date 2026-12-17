@@ -511,7 +511,7 @@ step. In the mountains the same edge changes little.
    finer ground had not landed yet, not never asked — and every fine level (the 16 m tiles near the ground too) asked farther,
    its bytes unmeasured. KEPT on the owner's word (ruling B402: "Let latest fixes be there, don't revert").
 
-**WHAT IS LEFT, for the future fix.** None of the four changed the front, so its carrier is not the detail map's finer half, not
+**WHAT IS LEFT, for the future fix** (as written before session 105; its answer below). None of the four changed the front, so its carrier is not the detail map's finer half, not
 the plants' words and not the far words' law. Unmeasured candidates: (a) the relief itself — the 128 m level's drainage channels
 (0.5–1 km apart on the plain) are resolved by rung 8's own 256 m geometry and averaged away in the 512 m mean rung 9 stands on
 (the plain at rung 9 smooth even at a still eye, `hover103`/`hover104`), so the network is a 256 m feature that only rung 8's
@@ -524,6 +524,21 @@ the shade reads, B124's intent), or the relief's fade over rung 8's territory to
 shading, not the words). The measuring tools: the probe pictures (each recording's `probe/`), `scratchpad/tools/front_excess.sh`
 (the switching pixels' change against their neighbours'; 1.19–1.23 in every run so far — it did not separate the variants), the
 per-tile sudden-detail count `detail_steps2.sh`, the counter above.
+
+**SESSION 105'S ANSWER (2026-12-17, the hover at 103 km, `client-v22-rb53`, the clouds' clock held; `cmp105/full.jpg`,
+`cmp105/zoom.jpg` in the scratch folder).** The default against `VD_CANOPY=0` at the same pose: with the canopy law off THE PALE
+DENDRITIC NETWORK IS GONE — on rung 8's side and on the patches of rung 9 that drew it — and the plain shows only its relief's
+shade. So the network the front reveals is THE CANOPY LAW'S OWN PATTERN: bright open lines along every channel line with dark
+forest between them, each line 2–4 pixels wide at 103 km (some hundreds of metres), far wider than the streams that carry them —
+the channel lines' cells drawn open (the channels and their banks the river's ground, no tree on them, B228; the trees on the dry
+share of the finest water held, B306) at the resolution of the level that resolves the lines; where rung 9 stands on a far-copy
+tile (its 512 m law) the lines are not resolved and the ground reads as closed forest. CANDIDATE (c)'s "words" is therefore the
+carrier after all — not the far words' LAW (try 2) but the near words' channel lines, which no far fold holds. The `VD_CANOPY=0`
+control draws its own defect (blue-violet node squares: the control's stand-in, not the default's). The third run
+(`VD_DEBUG_FINE_OWN=1`) did not run (the disk under 8 GB at its start). THE FUTURE FIX, to measure and price first: (i) whether
+the open channel lines are lawful at their drawn width — the channel's own share of a cell (its width from the river list, Parker
+2007) against the share the plants' words give the cell; a 128 m cell with a 3 m stream is 2 % open, never whole — and (ii) the
+far fold of that share at every rung (the same view, only coarser: B227), so the lines fade in by the pixel, never by the rung.
 
 **THE CLIENT'S DISK.** A changed far-words row keeps the tile's input word, and a client's disk keeps a far record without the
 words' version: a client that cached these tiles before the pass keeps their old words until its tile cache is cleared (the

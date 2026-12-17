@@ -824,9 +824,7 @@ fn far_words_served() -> bool {
 fn far_words_range(range: &[u8], row: &[u8]) -> Option<Vec<u8>> {
     let (lo, blocks) = vd_terrain::plants::far_words::tile_blocks(row)?;
     vd_terrain::fine::tile::with_far_words(range, &|k| {
-        blocks
-            .get(k.checked_sub(lo)? as usize)
-            .map(|b| b.to_vec())
+        blocks.get(k.checked_sub(lo)? as usize).map(|b| b.to_vec())
     })
 }
 

@@ -1133,7 +1133,10 @@ pub fn planes_ready(realm: RealmId, artifact: &ArtifactCache, keys: &[PlaneKey])
 }
 
 /// A level's book of a realm's ground (ruling B399: the planes by level).
-fn level_book(artifact: &ArtifactCache, level: vd_terrain::fine::level::FineLevel) -> Option<&FineBook> {
+fn level_book(
+    artifact: &ArtifactCache,
+    level: vd_terrain::fine::level::FineLevel,
+) -> Option<&FineBook> {
     match level {
         vd_terrain::fine::level::FineLevel::L1 => artifact.fine().map(|b| &**b),
         vd_terrain::fine::level::FineLevel::L2 => artifact.finer().map(|b| &**b),
@@ -2900,7 +2903,9 @@ impl Field<'_> {
             let tiles = if level == vd_terrain::fine::level::FineLevel::L2 {
                 book.len()
             } else {
-                book.keys().filter(|k| book.held_from(*k) == Some(0)).count()
+                book.keys()
+                    .filter(|k| book.held_from(*k) == Some(0))
+                    .count()
             };
             let kept = KEPT_CANOPY.max(tiles + KEPT_CANOPY_MARGIN);
             while s.canopy_order.iter().filter(|k| k.0 == level).count() > kept {
@@ -3269,7 +3274,9 @@ impl Field<'_> {
         let s = book.side_shift();
         let (tx, ty) = ((x >> s) as i32, (y >> s) as i32);
         let _ = self.canopy_plane(book, face, tx, ty);
-        self.canopy_wait.get(&(book.level(), TileKey { face, tx, ty })) == Some(&true)
+        self.canopy_wait
+            .get(&(book.level(), TileKey { face, tx, ty }))
+            == Some(&true)
     }
 
     /// ★ THE BUILDER AHEAD'S STEP (ruling B379): the canopy plane of the 16 m tile `key` made — built, or waited for while another
@@ -3665,7 +3672,12 @@ impl Field<'_> {
     /// code read at the nearest texel): the shrubs' code where they outweigh the trees (`trees`, `shrubs` the column's shares), else
     /// the stand's two kinds by the nodes' weights ([`Field::stand_pair`]), as the texel names them; `None` where no node names a
     /// stand (no row held there).
-    pub fn column_code(&mut self, nodes: &[(f64, u32, f64)], trees: f64, shrubs: f64) -> Option<f64> {
+    pub fn column_code(
+        &mut self,
+        nodes: &[(f64, u32, f64)],
+        trees: f64,
+        shrubs: f64,
+    ) -> Option<f64> {
         if shrubs > trees {
             return Some(
                 nodes
@@ -4941,7 +4953,6 @@ mod tests {
         assert_eq!(deeper[2], 46.0);
         // Off the reach (a water bucket the air's row never reached): nothing.
         assert_eq!(read(&mut table, (1_100.0, 125.0), 46), None);
-        drop(read);
         assert_eq!(
             made,
             1 + 4 + 3,
@@ -4988,11 +4999,18 @@ mod tests {
             FineBook::with_side(vd_terrain::fine::level::FineLevel::L2, 2, 3, 0).expect("a book");
         assert!(book.insert(key, vec![vec![400; 64], vec![400; 16], vec![400; 4]]));
         let cache = cache.with_finer(book);
-        assert!(!planes_ready(realm, &cache, &[l2(key)]), "held, no plane made");
+        assert!(
+            !planes_ready(realm, &cache, &[l2(key)]),
+            "held, no plane made"
+        );
         let other = TileKey { tx: 1, ..key };
         assert!(planes_ready(realm, &cache, &[l2(other)]), "not held");
         // (Ruling B399: a 128 m plane with no 128 m book waits for nothing.)
-        assert!(planes_ready(realm, &cache, &[(vd_terrain::fine::level::FineLevel::L1, key)]));
+        assert!(planes_ready(
+            realm,
+            &cache,
+            &[(vd_terrain::fine::level::FineLevel::L1, key)]
+        ));
         assert_eq!(
             Field::held_mask(cache.finer().expect("a book"), Face::PosX, 0, 0) & (1 << 4),
             1 << 4

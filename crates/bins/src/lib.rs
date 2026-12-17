@@ -13,6 +13,7 @@
 
 // ★ THE AIR'S STANDS OVER A DRY SEA FLOOR (ruling B25; gate G-AIR-UNDER): the nearest deep, lit floor
 // and a stand's facing back toward the coast, read by the stand example and the gate alike.
+pub mod air;
 pub mod air_stand;
 // ★ AN ARTIFACT AS A PLAIN FILE, FOR THE BENCHES (ruling B10 item 2): one reader and one writer, so
 // the washboard bench's variant artifact is the shoreline bench's input.
@@ -1078,7 +1079,10 @@ pub fn home_body(universe_seed: u64) -> Option<vd_terrain::BodyDefinition> {
 /// construction — its charter from the system's subtree, its look radius from the system's boot rows — for the planet or moon
 /// `planet_seed` names; `None` where the system holds no such body or the ladder refuses it. A tool's path, never the game's.
 #[must_use]
-pub fn home_system_body(universe_seed: u64, planet_seed: u64) -> Option<vd_terrain::BodyDefinition> {
+pub fn home_system_body(
+    universe_seed: u64,
+    planet_seed: u64,
+) -> Option<vd_terrain::BodyDefinition> {
     let realm = vd_core::pose::RealmId::Planet(planet_seed);
     let held = std::collections::BTreeSet::from([vd_core::pose::RealmId::System(HOME_SYSTEM)]);
     let lineage = std::collections::BTreeSet::from([vd_core::worldgen::GALAXY]);

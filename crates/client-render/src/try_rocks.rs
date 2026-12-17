@@ -336,7 +336,6 @@ fn tile_clasts(
     let plants = cache.plants();
     let get = |tx: i32, ty: i32| {
         plants
-            .as_deref()
             .and_then(|b| {
                 b.get(&vd_terrain::fine::l1::TileKey {
                     face: face_id,

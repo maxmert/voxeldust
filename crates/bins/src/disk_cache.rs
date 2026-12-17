@@ -108,6 +108,9 @@ pub type FineTile = (u8, u8, u32, u32);
 /// A fine tile's record on its way, by realm and tile: its parts by index and the step a part last came.
 type Assembling = BTreeMap<(RealmId, FineTile), (Vec<Option<Vec<u8>>>, u64)>;
 
+/// A plants piece on its way: its parts by index, by realm, tile and piece.
+type PlantsJoining = BTreeMap<(RealmId, PlantsTile, u8), Vec<Option<Vec<u8>>>>;
+
 /// What the cache did, for the client's log.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CacheCounts {
@@ -160,7 +163,7 @@ pub struct DiskCache {
     climate_parts: BTreeMap<RealmId, Vec<Option<u64>>>,
     climate: BTreeMap<RealmId, u64>,
     /// A plants piece on its way, by realm, tile and piece: its parts by index.
-    plants_join: BTreeMap<(RealmId, PlantsTile, u8), Vec<Option<Vec<u8>>>>,
+    plants_join: PlantsJoining,
     /// What the stream carried of each 16 m tile's plants this run: its finest plane level and whether its standing trees.
     plants_held: BTreeMap<(RealmId, PlantsTile), (u8, bool)>,
     /// The plants' pieces to read, by realm, in order.

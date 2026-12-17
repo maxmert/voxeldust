@@ -155,6 +155,7 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(crate::stub::told::ToldPlacement::default());
     world.insert_resource(crate::stub::drive::FrameTurn::default());
     world.insert_resource(crate::stub::drive::RealmField::default());
+    world.insert_resource(crate::stub::drive::RealmMedium::default());
     world.insert_resource(crate::stub::almanac::Almanac::default());
     world.insert_resource(crate::stub::weather::WeatherSource::default());
     world.insert_resource(crate::stub::weather::WeatherList::default());

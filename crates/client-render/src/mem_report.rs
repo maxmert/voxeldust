@@ -62,7 +62,8 @@ fn report(
         return;
     }
     *last = now;
-    let mut by: std::collections::BTreeMap<String, (u64, u64, u64)> = std::collections::BTreeMap::new();
+    let mut by: std::collections::BTreeMap<String, (u64, u64, u64)> =
+        std::collections::BTreeMap::new();
     let mut largest: Vec<(u64, u64, String, String)> = Vec::new();
     let (mut n, mut cpu, mut gpu) = (0u64, 0u64, 0u64);
     for (id, image) in images.iter() {
@@ -82,14 +83,18 @@ fn report(
             c,
             format!(
                 "{}x{}x{} {:?} mips {}",
-                d.size.width, d.size.height, d.size.depth_or_array_layers, d.format, d.mip_level_count
+                d.size.width,
+                d.size.height,
+                d.size.depth_or_array_layers,
+                d.format,
+                d.mip_level_count
             ),
             server
                 .get_path(id)
                 .map_or_else(|| "made".to_owned(), |p| p.to_string()),
         ));
     }
-    largest.sort_by(|a, b| b.0.cmp(&a.0));
+    largest.sort_by_key(|b| std::cmp::Reverse(b.0));
     let mb = |b: u64| b as f64 / 1_048_576.0;
     tracing::info!(
         images = n,
@@ -98,7 +103,7 @@ fn report(
         "MEM images (the main world's copies and the GPU's size)"
     );
     let mut rows: Vec<_> = by.into_iter().collect();
-    rows.sort_by(|a, b| (b.1.1 + b.1.2).cmp(&(a.1.1 + a.1.2)));
+    rows.sort_by_key(|b| std::cmp::Reverse(b.1.1 + b.1.2));
     for (src, (k, c, g)) in rows.iter().take(12) {
         tracing::info!(source = %src, count = k, cpu_mb = mb(*c), gpu_mb = mb(*g), "MEM images by source");
     }
@@ -117,12 +122,17 @@ fn report(
                 let bytes = book
                     .values()
                     .map(|t| {
-                        let standing = t.standing.as_ref().map_or(0, |l| l.0.held().1 + l.1.held().1);
-                        let plane = |p: &Option<std::sync::Arc<vd_terrain::plants::field::Plane>>| {
-                            p.as_ref().map_or(0, |p| {
-                                p.levels.iter().map(Vec::len).sum::<usize>() * vd_terrain::plants::field::PLANE_BYTES
-                            })
-                        };
+                        let standing = t
+                            .standing
+                            .as_ref()
+                            .map_or(0, |l| l.0.held().1 + l.1.held().1);
+                        let plane =
+                            |p: &Option<std::sync::Arc<vd_terrain::plants::field::Plane>>| {
+                                p.as_ref().map_or(0, |p| {
+                                    p.levels.iter().map(Vec::len).sum::<usize>()
+                                        * vd_terrain::plants::field::PLANE_BYTES
+                                })
+                            };
                         let rocks = t.rocks.as_ref().map_or(0, |r| {
                             r.cover.len() + r.kind.len() + r.river.len() + 2 * r.dc_mm.len()
                         });
@@ -173,9 +183,13 @@ fn report(
         mn += 1;
         mcpu += b;
     }
-    tracing::info!(meshes = mn, cpu_mb = mb(mcpu), "MEM meshes (the main world's copies)");
+    tracing::info!(
+        meshes = mn,
+        cpu_mb = mb(mcpu),
+        "MEM meshes (the main world's copies)"
+    );
     let mut mrows: Vec<_> = mby.into_iter().collect();
-    mrows.sort_by(|a, b| b.1.1.cmp(&a.1.1));
+    mrows.sort_by_key(|b| std::cmp::Reverse(b.1.1));
     for (src, (k, b)) in mrows.iter().take(8) {
         tracing::info!(source = %src, count = k, cpu_mb = mb(*b), "MEM meshes by source");
     }

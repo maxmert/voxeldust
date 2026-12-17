@@ -3689,6 +3689,7 @@ type TheAir = (f64, Option<i64>);
 
 /// ★ THE TILED TREES (T1b): ask the workers for the tiles round the eye, take what they made, regroup the tiles whose trees
 /// changed their level, place every tile's frame against the eye.
+#[allow(clippy::too_many_arguments)] // the frame's inputs, each a different store of the client
 fn tiled_trees(
     (realm, body, cache, words, (rho, season)): (
         RealmId,

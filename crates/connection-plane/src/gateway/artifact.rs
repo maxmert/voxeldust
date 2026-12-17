@@ -259,6 +259,9 @@ pub(crate) type FineTile = (u8, u8, u32, u32);
 /// A 16 m tile's plants piece (B386–B391): its face, its index there and the piece's kind (a plane level, or the plants' `0xF0`).
 pub(crate) type PlantsPiece = (u8, u32, u32, u8);
 
+/// A set of 16 m tiles by their face and place (the standing trees' reach of a session's views).
+pub(crate) type TileSet = BTreeSet<(u8, u32, u32)>;
+
 /// One fine record assembling on the gateway: its level once its first part is here, and its parts so far.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct FineAssembling {
@@ -1109,8 +1112,7 @@ pub(crate) fn serve_artifacts(
         BTreeMap::new();
     // ★ The 16 m tiles each session's views stand within the standing trees' reach of (the plants' design §5), by the one call
     // the shard sends them by ([`vd_terrain::artifact::trees_within_of_head`]).
-    let mut trees_near: BTreeMap<(vd_core::SessionId, RealmId), BTreeSet<(u8, u32, u32)>> =
-        BTreeMap::new();
+    let mut trees_near: BTreeMap<(vd_core::SessionId, RealmId), TileSet> = BTreeMap::new();
     for (sid, session) in &sessions.by_session {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
@@ -1420,7 +1422,7 @@ pub(crate) fn serve_artifacts(
 /// one beat, passed the client link's 4 MB retry buffer — shed and served again every beat, never whole at the client).
 pub(crate) fn serve_plants(
     held: &[(FineTile, u8)],
-    (sent, near): (&mut BTreeMap<PlantsPiece, usize>, &BTreeSet<(u8, u32, u32)>),
+    (sent, near): (&mut BTreeMap<PlantsPiece, usize>, &TileSet),
     plants: &BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
     mut budget: usize,
     send: &mut dyn FnMut(&[u8]),

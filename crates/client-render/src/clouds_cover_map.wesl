@@ -4,7 +4,7 @@
 // bake (`clouds_media.wesl`'s `local_cover`; the wind read from the climate at each place, never from the map:
 // `climate_wind`). Texels past the cap's disc a texel are left at nought.
 
-import vd_client_render::clouds_media::{climate_wind, cover_map, place_cover_over};
+import vd_client_render::clouds_media::{climate_wind, cover_map, place_cover_over, rain_share_over};
 
 @group(0) @binding(55) var cover_map_out: texture_storage_2d<rgba16float, write>;
 
@@ -42,5 +42,11 @@ fn bake_cover_map(@builtin(global_invocation_id) id: vec3<u32>) {
         x = normalize(p + climate_wind(x) * s);
         x = normalize(p + climate_wind(x) * s);
     }
-    textureStore(cover_map_out, id.xy, vec4<f32>(place_cover_over(x * cover_map.reach.w, footprint_m), 0.0, 0.0, 0.0));
+    // (W4.3) the raining share beside the cover, in the second channel.
+    let place = x * cover_map.reach.w;
+    textureStore(
+        cover_map_out,
+        id.xy,
+        vec4<f32>(place_cover_over(place, footprint_m), rain_share_over(place, footprint_m), 0.0, 0.0),
+    );
 }

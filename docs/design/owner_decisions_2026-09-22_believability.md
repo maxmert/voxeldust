@@ -7091,3 +7091,14 @@ fine level never coarser than the piece's own, the mean levels asked farther).
 `56158181` (B399–B401, the descent film's three cures with the clouds' anchor, wind epoch and fade, the far words' 128 m fold, the
 detail map's own-level fallback, the territory blend as a bench switch, the diagnostics); THE RUNG 8/9 WAVE OPEN, written up in
 §17 with its measurements, the tools and the next experiment.
+
+## B403 — THE FELT AIR UNDER THE SEA'S LEVEL READS THE BAROMETRIC LAW (WQ13; 2026-12-17)
+
+**Context.** The weather step's WP4 (the weather design §18): rain and snow on screen built (W4.1 the rain field from the record's
+cover by the convective law's inverse, W4.2 the near drops and flakes, W4.3 the far rain's medium; renders at a raining sea stand,
+films sent). W4.4 the wind on hulls needs the air in the planet's physics first — no realm states a medium today, every child flies
+in a vacuum. WQ13 asked whether the drag under the sea's level reads the barometric law or holds the sea level's density (B26 holds
+every drawn term at its sea-level value).
+**Ruling** (the owner: **"Barometric law (Recommended)"**): (a) THE DRAG READS THE BAROMETRIC LAW all the way down (a hull 4 km down
+in a dry basin feels about 1.6 times the sea's air); B26's hold stays a rule of the LOOK only. W4.4 builds the medium (the air's
+density by height from the told charter) and the wind (the climate's season wind by place) in the planet's physics.

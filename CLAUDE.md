@@ -1531,6 +1531,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B402 (2026-12-17, "Commit all, document for the future fix" → "Also push. Let latest fixes be there, don't revert"): committed
     and pushed, every fix kept (the mean levels' wider ask too, its bytes owed a measurement); THE RUNG 8/9 WAVE OPEN — its carrier
     not the detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next step).
+    ★ B403 (2026-12-17, WQ13 "Barometric law (Recommended)"): THE FELT AIR UNDER THE SEA'S LEVEL READS THE BAROMETRIC LAW (the drag; B26's
+    hold stays a rule of the look); W4.4 builds the planet's medium (density by height from the told charter) and the wind on hulls.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

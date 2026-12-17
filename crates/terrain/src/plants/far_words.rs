@@ -118,7 +118,9 @@ fn blended_bare(p: f32, hill: f32, nodes: &[(f64, Option<f32>, f64)]) -> f64 {
         sum += wt * verdict;
         tot += wt;
     }
-    (sum / tot.max(1.0e-12)).clamp(0.0, 1.0)
+    // (The comparison written out: SL10 clause 4 refuses `f64::max`, undefined on +0.0 against −0.0.)
+    let tot = if tot > 1.0e-12 { tot } else { 1.0e-12 };
+    (sum / tot).clamp(0.0, 1.0)
 }
 
 /// A share as a byte.
@@ -213,7 +215,10 @@ pub fn tile_words(
             // ★ The canopy law over the cell's own routed run-on (a finished level), else its run-on classes (as
             // `far_canopy::tile_canopy` reads them).
             let classes: Vec<(f64, f64)> = match first.classes.map(|cl| cl[c]) {
-                _ if first.areas.is_some() => vec![(1.0, first.areas.map_or(1.0, |a| a[c]).max(1.0))],
+                _ if first.areas.is_some() => {
+                    let area = first.areas.map_or(1.0, |a| a[c]);
+                    vec![(1.0, if area > 1.0 { area } else { 1.0 })]
+                }
                 Some(counts) if counts.iter().sum::<u32>() > 0 => {
                     let total = f64::from(counts.iter().sum::<u32>());
                     counts
@@ -229,10 +234,11 @@ pub fn tile_words(
                 }
                 _ => vec![(1.0, 1.0)],
             };
-            let nodes: Vec<(f64, u32)> = crate::forest::nodes_around(lattice, key.face, rung, (i, j))
-                .iter()
-                .map(|&(n, wt)| (wt.to_f64(), n))
-                .collect();
+            let nodes: Vec<(f64, u32)> =
+                crate::forest::nodes_around(lattice, key.face, rung, (i, j))
+                    .iter()
+                    .map(|&(n, wt)| (wt.to_f64(), n))
+                    .collect();
             let z = f64::from(first.heights[c]) / 4.0;
             if let Some(p) = field.class_parts((z, dry), &classes, &nodes) {
                 sums[c][..BARE].copy_from_slice(&[
@@ -277,12 +283,16 @@ pub fn tile_words(
     // A window cell's potential and hillslope share; `(wx, wy)` in the window (the tile's cell `(cx, cy)` at `(cx + m, cy + m)`).
     let at_w = |wx: usize, wy: usize| -> Option<(f32, f32)> {
         let g = ground[wy * w + wx].as_ref()?;
-        let hill = f64::from(crate::soil::RIVER_WHOLE - g.river) / f64::from(crate::soil::RIVER_WHOLE);
+        let hill =
+            f64::from(crate::soil::RIVER_WHOLE - g.river) / f64::from(crate::soil::RIVER_WHOLE);
         let p = g.soil.map(|s| s.potential.to_f64() as f32)?;
         (!p.is_nan()).then_some((p, hill as f32))
     };
     let nodes = (side / per) as i32;
-    let node0 = (key.tx << (geom.ts - geom.shift), key.ty << (geom.ts - geom.shift));
+    let node0 = (
+        key.tx << (geom.ts - geom.shift),
+        key.ty << (geom.ts - geom.shift),
+    );
     // Every node of the tile and of the ring round it: its threshold over its own square.
     let mut thresholds: std::collections::BTreeMap<u32, f32> = std::collections::BTreeMap::new();
     for nb in -1..=nodes {
@@ -307,7 +317,14 @@ pub fn tile_words(
                 .collect();
             let t = threshold(cells, e * (per * per) as f64);
             // (The soil law's own bare cells — a potential at or under nought — are bare whatever the share.)
-            thresholds.insert(node, if t < f32::MIN_POSITIVE { f32::MIN_POSITIVE } else { t });
+            thresholds.insert(
+                node,
+                if t < f32::MIN_POSITIVE {
+                    f32::MIN_POSITIVE
+                } else {
+                    t
+                },
+            );
         }
     }
     for cy in 0..side {
@@ -320,11 +337,16 @@ pub fn tile_words(
                 continue;
             };
             let (i, j) = (base.0 + cx as i32, base.1 + cy as i32);
-            let four = crate::forest::nodes_around(lattice, key.face, rung, (i, j)).map(|(n, wt)| {
-                let t = thresholds.get(&n).copied();
-                let e = if t.is_some() { 0.0 } else { field.landslide_share(n).clamp(0.0, 1.0) };
-                (wt.to_f64(), t, e)
-            });
+            let four =
+                crate::forest::nodes_around(lattice, key.face, rung, (i, j)).map(|(n, wt)| {
+                    let t = thresholds.get(&n).copied();
+                    let e = if t.is_some() {
+                        0.0
+                    } else {
+                        field.landslide_share(n).clamp(0.0, 1.0)
+                    };
+                    (wt.to_f64(), t, e)
+                });
             sums[c][BARE] = blended_bare(p, hill, &four);
         }
     }
@@ -476,7 +498,12 @@ pub fn encode_tile(levels: &[Vec<Word>], copies: &WaterLevels) -> Option<Vec<u8>
     if (levels.len() != copies.heights.len()) | (levels.len() > usize::from(u8::MAX)) {
         return None;
     }
-    let mut out = vec![FAR_WORDS_FORM, FAR_WORDS_VERSION, WORDS_LO as u8, levels.len() as u8];
+    let mut out = vec![
+        FAR_WORDS_FORM,
+        FAR_WORDS_VERSION,
+        WORDS_LO as u8,
+        levels.len() as u8,
+    ];
     for ((words, h), wet) in levels.iter().zip(&copies.heights).zip(&copies.wet) {
         let side = level_side(h.len())?;
         let block = encode_level(words, &mask(h, wet), side)?;
@@ -522,9 +549,17 @@ mod tests {
         };
         for k in 0..n {
             let s = side >> k;
-            out.heights.push((0..s * s).map(|c| if c % 5 == 0 { MISSING } else { 4 * c as i32 }).collect());
+            out.heights.push(
+                (0..s * s)
+                    .map(|c| if c % 5 == 0 { MISSING } else { 4 * c as i32 })
+                    .collect(),
+            );
             out.level.push(vec![MISSING; s * s]);
-            out.wet.push((0..s * s).map(|c| if c % 7 == 0 { WET_FULL } else { 0 }).collect());
+            out.wet.push(
+                (0..s * s)
+                    .map(|c| if c % 7 == 0 { WET_FULL } else { 0 })
+                    .collect(),
+            );
         }
         out
     }
@@ -539,7 +574,10 @@ mod tests {
         let (p, hill) = (0.5f32, 0.8f32);
         let placing = Some(1.0f32);
         let not = Some(0.25f32);
-        assert_eq!(blended_bare(p, hill, &[(1.0, placing, 0.0)]), f64::from(hill));
+        assert_eq!(
+            blended_bare(p, hill, &[(1.0, placing, 0.0)]),
+            f64::from(hill)
+        );
         assert_eq!(blended_bare(p, hill, &[(1.0, not, 0.0)]), 0.0);
         let mut last = f64::from(hill);
         for k in 0..=8 {
@@ -549,7 +587,10 @@ mod tests {
             assert!(last - got <= f64::from(hill) / 8.0 + 1e-12);
             last = got;
         }
-        assert_eq!(blended_bare(p, hill, &[(0.5, None, 0.4), (0.5, not, 0.0)]), 0.2);
+        assert_eq!(
+            blended_bare(p, hill, &[(0.5, None, 0.4), (0.5, not, 0.0)]),
+            0.2
+        );
         assert_eq!(blended_bare(p, hill, &[]), 0.0);
     }
 
@@ -596,7 +637,14 @@ mod tests {
             let land = mask(h, wet);
             let back = decode_level(block, &land, side).expect("decodes");
             for (c, w) in back.iter().enumerate() {
-                assert_eq!(*w, if land[c] { [c as u8; PLANES] } else { [0; PLANES] });
+                assert_eq!(
+                    *w,
+                    if land[c] {
+                        [c as u8; PLANES]
+                    } else {
+                        [0; PLANES]
+                    }
+                );
             }
         }
         let mut other = row.clone();
@@ -619,9 +667,19 @@ mod tests {
         assert_eq!((w[TREES], w[BARE]), (128, 255));
         assert_eq!((w[ROCK], w[ROCK_SECOND], w[ROCK_SPLIT]), (10, 4, 191));
         cell[BARE + 1 + 3] = 0.0;
-        assert_eq!((word(&cell)[ROCK], word(&cell)[ROCK_SECOND], word(&cell)[ROCK_SPLIT]), (10, 0, 255));
+        assert_eq!(
+            (
+                word(&cell)[ROCK],
+                word(&cell)[ROCK_SECOND],
+                word(&cell)[ROCK_SPLIT]
+            ),
+            (10, 0, 255)
+        );
         assert_eq!(word(&[0.0; SUMS])[ROCK], 0);
-        assert_eq!(threshold(vec![(3.0, 1.0), (1.0, 1.0), (2.0, 1.0), (4.0, 1.0)], 2.0), 3.0);
+        assert_eq!(
+            threshold(vec![(3.0, 1.0), (1.0, 1.0), (2.0, 1.0), (4.0, 1.0)], 2.0),
+            3.0
+        );
         assert_eq!(threshold(vec![(1.0, 1.0)], 0.0), f32::NEG_INFINITY);
         assert_eq!(threshold(vec![(1.0, 1.0)], 5.0), f32::INFINITY);
     }

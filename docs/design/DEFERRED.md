@@ -13982,9 +13982,11 @@ wire minor 49, the floor 49), held by the client's book per level (`FineBook::wo
   handed over across the whole territory (`VD_DETAIL_TERRITORY=1`, kept as a switch), the far words as the 128 m law's fold (B401,
   kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (kept, B402;
   its added bytes unmeasured, owed).
-  NEXT: the carrier by removal at a still eye (`VD_CANOPY=0`, `VD_DEBUG_FINE_OWN=1`), then — if it is the relief (the 128 m
-  channels a 256 m feature rung 9's 512 m mean averages away) — the rung's shading from the 256 m level where held, or the relief's
-  fade toward its fold over rung 8's territory; priced with pairs. ALSO OWED: a version on the far record (a client's disk keeps old
+  THE CARRIER FOUND (session 105, the hover at 103 km): with `VD_CANOPY=0` the pale dendritic network is gone at both rungs — it is
+  THE CANOPY LAW'S OPEN LINES ALONG THE CHANNELS (hundreds of metres wide drawn, far wider than their streams), resolved only by the
+  level that holds the lines; a far-copy tile's 512 m law reads closed forest (§17's answer).
+  NEXT (to measure and price): the channel's own share of a cell (its width from the river list) against the open share the words
+  give it, and the far fold of that share at every rung (the lines fading in by the pixel, B227); pairs. ALSO OWED: a version on the far record (a client's disk keeps old
   far words under the same input word).
 - 🟥 **THE CROWNS' KINDS ON THE NODE LATTICE** (2026-12-16, the canopy paint on the descent): broad-leaved against conifer in blocks with
   straight stepped edges — the two heaviest groups by the nodes' bilinear weights (`Field::stand_pair`) switch where those sums cross;
@@ -14255,3 +14257,24 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   `OnceLock`) — so the client's network thread, which built them as tiles landed (slow steps to 629 ms), no longer does. AFTER: the
   planet's tick 5.6–20 ms mean, no incomplete picture in a run. OWED: the reasons' churn itself (finished tiles dropped and read
   back every few seconds at a still stand), the rare 49–136 ms ticks left, and the client's remaining slow core steps (22 a run).
+
+### D-WEATHER-WP4 🟨 RAIN AND SNOW ON SCREEN (the weather design §18, the owner: "Agree with the plan, please proceed", 2026-12-17)
+- BUILT: W4.1 the rain field (`clouds_media.wesl`'s `rain_at`: the season's rain read back from the record's cover by the convective
+  law's inverse, a quarter of the cover raining under the densest clouds, the snow's share by Jennings et al. 2018; the air under the
+  clouds on the floor's grid, binding 62; the census `rain_census`; the bench's view 20). W4.2 the near pass (`rain.wesl`,
+  `rain_law.wesl`, `clouds_march.wesl`'s `rain_here_now`; the bench's view 21 its inputs; `VD_RAIN_HOLD_MM_H` a held rate).
+  W4.3 the far rain's medium in the march (`far_rain`: from the near pass's last layer to the scene or the sea's surface, through
+  the rain's own layer under the base, δ-scaled; the raining share baked into the cover map's second channel). `VD_RAIN=0` turns
+  all of it off. No new data crosses. Renders at a raining sea stand (the design §18.2; films 2026-12-17).
+- BUILT (ruling B403, WQ13 (a)): W4.4 THE AIR IN THE PHYSICS — `vd_core::law::MediumFn`, `vd_sim::stub::drive::RealmMedium`, the
+  drag against the air's own velocity; `vd_bins::air` builds the body's air from its told charter by the barometric law (over and
+  under the sea's level, no cap) and its climate's year-mean wind (the design §18.3).
+- 🟥 OWED: WP5 (lying snow, wet ground, the rain's marks on water) and WP6. M-RAIN's cost (walking and 528 m/s) and G-RAIN-R9 (the
+  bands' hand-over) unmeasured; the air's season wind, its profile with height and the storms' winds; HR5 of the new code.
+- 🟧 REGISTERED interims (§18.1): Earth's air in the fall speeds (Beard 1976 per body); the eye's integration time fixed at 25 ms (its
+  rise in the dark); a flake's bulk density 100 kg/m³ and no flutter; no drop along the sheets' axis; streaks cut at seven cells; one
+  fall speed a kind for the streaks' length; no glints or rainbow; the climate's lower-branch wind at the eye (no surface profile);
+  no shelter under roofs (a top-down depth map with the built world); past the convective law's 0.8 ceiling the rain reads its least;
+  the storms' rain (WM7) not yet read; the drops' environment light an estimate (the cloud's two-stream slab, half sky half ground),
+  not the sky-light cube the ground reads; the raining share is the field's (the cover map's texel), so rain may fall from a drawn
+  gap in the clouds overhead; a far place's higher base cut at the eye's own; the far rain under the held rate stays the law's.

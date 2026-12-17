@@ -132,6 +132,29 @@ pub fn season_wind(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<
     )
 }
 
+/// ★ THE SURFACE AIR AT A SEASON'S STEP (WP4, the weather design §18: the rain's phase): each cell's surface air at the sea's
+/// level between the two seasons round the step, kelvin (the record's whole kelvin over its base); `None` for a record without
+/// the seasons' air.
+#[must_use]
+pub fn season_air(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f64>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.season_t_k.len() != seasons * n {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let base = vd_terrain::sea_wind::SEASON_T_BASE_K as f64;
+    Some(
+        (0..n)
+            .map(|c| {
+                base + f64::from(record.season_t_k[a * n + c]) * (1.0 - w)
+                    + f64::from(record.season_t_k[b * n + c]) * w
+            })
+            .collect(),
+    )
+}
+
 /// ★ THE ORBIT'S PROBE (ruling B155): the body's motion round its star is read across at least this many seconds of the
 /// universe's clock (tens of kilometres on the home planet's orbit, far past the placements' f64 rounding).
 pub const SEASON_PROBE_S: f64 = 1.0;
