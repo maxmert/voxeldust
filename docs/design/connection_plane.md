@@ -63,6 +63,13 @@ SnapshotDatagram := u8 kind=SNAPSHOT | u32_le sub_id | u32_le frame_id | u64_le 
 ```
 `sub_id` is **monotonically increasing per session, NEVER reused** (Attack-1.6 resolution): a 64-bit-effective space a session cannot exhaust. Plus the client drops any datagram whose `(sub_id, frame_id)` pair is not its current mapping, so a stale in-flight datagram is discarded, not miscomposited.
 
+★ ADDED (2026-12-17; ruling PH50; the physics track's step 1 plan §3.80; NOT A RULING): in the code
+(`vd_wire::channels::SnapshotDatagram`) `frame_id` is the shard's count of its frames, never the id of a reference
+frame, and `universe_tick` is the `celestial_tick` of this text. The count starts from 0 at each start of the shard's
+process, and a subscription can outlive a process. So a client orders two frames of one subscription by
+(`universe_tick`, `frame_id`), the tick first (`FrameOrder`). Two datagrams with the same pair are chunks of one frame,
+and both are applied (§6.3).
+
 ### 1.3 Prioritization, flow control, and BULK pacing (REVISED)
 
 - quinn stream priorities: CONTROL > EVENTS[*] > BULK[*]. INPUT and SNAPSHOT are datagrams (no stream FC).

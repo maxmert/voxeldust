@@ -38,6 +38,9 @@ pub fn gateway_view(
         exterior_moves_applied,
         exterior_moves_stale,
         exterior_moves_sessions_spliced,
+        player_heads_applied,
+        player_heads_idle,
+        former_holder_words_refused,
         frame_sub_desync,
         transfer_unroutable,
         transfer_control_parked,
@@ -170,6 +173,9 @@ pub fn gateway_view(
         exterior_moves_applied,
         exterior_moves_stale,
         exterior_moves_sessions_spliced,
+        player_heads_applied,
+        player_heads_idle,
+        former_holder_words_refused,
         frame_sub_desync,
         transfer_unroutable,
         transfer_control_parked,
@@ -331,6 +337,9 @@ mod tests {
             exterior_moves_applied: 401,
             exterior_moves_stale: 402,
             exterior_moves_sessions_spliced: 403,
+            player_heads_applied: 404,
+            player_heads_idle: 405,
+            former_holder_words_refused: 406,
             frame_sub_desync: 11,
             transfer_unroutable: 12,
             transfer_control_parked: 13,
@@ -471,6 +480,9 @@ mod tests {
         assert_eq!(view.exterior_moves_applied, 401);
         assert_eq!(view.exterior_moves_stale, 402);
         assert_eq!(view.exterior_moves_sessions_spliced, 403);
+        assert_eq!(view.player_heads_applied, 404);
+        assert_eq!(view.player_heads_idle, 405);
+        assert_eq!(view.former_holder_words_refused, 406);
         assert_eq!(view.frame_sub_desync, 11);
         assert_eq!(view.transfer_unroutable, 12);
         assert_eq!(view.transfer_control_parked, 13);

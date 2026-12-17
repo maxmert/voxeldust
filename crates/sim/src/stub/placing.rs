@@ -257,8 +257,8 @@ pub(crate) struct ApplySide<'a> {
     pub config: &'a StubConfig,
     pub clock: &'a ClockSample,
     pub self_node: NodeId,
-    /// Whether this shard holds its realm's lease: a re-home applies only then, as at its arrival.
-    pub realm_held: bool,
+    /// The fence of this shard's realm lease, where it holds one: a re-home applies only then, as at its arrival.
+    pub realm_held: Option<Fence>,
     pub regions: &'a mut RealmRegions,
     pub placements: &'a PlacementLedger,
     pub dots: &'a mut Dots,
@@ -307,12 +307,13 @@ pub(crate) fn decide_at_head(
                 waits,
             },
         ),
-        (Some(PlacingStep::ReHome(cmd)), true) => super::on_re_home(
+        (Some(PlacingStep::ReHome(cmd)), Some(realm_fence)) => super::on_re_home(
             cmd,
             side.config,
             side.regions,
             side.placements,
             side.self_node,
+            realm_fence,
             side.clock,
             side.dots,
             side.adopt,
@@ -322,6 +323,6 @@ pub(crate) fn decide_at_head(
             side.stats,
             side.outbox,
         ),
-        (Some(PlacingStep::ReHome(_)), false) => side.stats.re_home_without_realm += 1,
+        (Some(PlacingStep::ReHome(_)), None) => side.stats.re_home_without_realm += 1,
     }
 }

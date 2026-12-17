@@ -405,6 +405,17 @@ fn face(dot: &mut Dot, look: [f64; 2]) {
 }
 
 impl Dot {
+    /// ★ WHETHER THIS BODY HAS A CLIENT (F4, ruling PH50; the step 1 plan's §3.77 item 6). A re-home can land a player at a
+    /// shard that held nothing of it, before any gateway names the player's session there. Such a body stands with the
+    /// orchestrator in the gateway's place until the player's input slot joins it (`session::adopt_input_slot`). Until
+    /// then the shard says no word for it, and it asks for no crossing.
+    ///
+    /// **Example.** The galaxy's shard dies, and a player comes back to System 7, which runs on a new shard. For one tick
+    /// the body stands there with no client. Then the slot comes, and the player's stick reaches it.
+    pub(crate) fn has_client(&self, orchestrator: NodeId) -> bool {
+        self.gateway != orchestrator
+    }
+
     fn orient_from_angles(&mut self) {
         self.pose.orient = kinematics::orient_in_frame(self.up, self.yaw, self.pitch);
     }

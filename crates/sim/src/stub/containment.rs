@@ -87,6 +87,11 @@ pub struct CrossingState {
     /// `StubConfig::crossing_redrive_budget` the next ttl expiry takes the LOCAL exhaustion abort
     /// instead of another re-emit. Meaningful only while the latch is held.
     pub redrives_spent: u32,
+    /// ★ THE THING TURNED BACK (F4, ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST): the last scan found it in another
+    /// realm than the one that its request in flight names, so that request is not true any more. `redrive_stranded_crossings`
+    /// reads it at the request's expiry. It stays as the last scan wrote it while no scan asks about the thing (a child at
+    /// rest), and it is `false` where no request stands.
+    pub turned_back: bool,
 }
 
 /// The containment trigger's per-entity cooldown/latch state (task #135). One entry per evaluated
@@ -150,7 +155,8 @@ pub struct ContainmentProgress(pub BTreeMap<EntityId, RegionMembership>);
 /// request whose dest never resolves (no saga ever starts, so no terminal can ever arrive) is
 /// re-driven `crossing_redrive_budget` times at the `request_ttl_ticks` cadence and then aborted
 /// locally through the SAME pre-CAS clear ([`abort_crossing_latch`]), so an unhosted-dest graze can
-/// never suppress this entity's crossings forever. Lazily evicted when the subject leaves.
+/// never suppress this entity's crossings forever. ★ A request that is not true any more at its expiry is taken back there by
+/// that same clear (F4, G-TRUE-REQUEST). Lazily evicted when the subject leaves.
 #[derive(Resource, Debug, Default)]
 pub struct RequestInFlight(pub BTreeMap<EntityId, TransferId>);
 
@@ -171,7 +177,8 @@ impl RequestInFlight {
 /// THE ONE PRE-CAS CROSSING-ABORT LATCH CLEAR (Slice 3f-D + the D-WORLD-2 cure) — the body shared by
 /// the wire `CrossingAborted` consumer ([`on_crossing_aborted`], a saga that STARTED and aborted) and
 /// the SOURCE-LOCAL exhaustion abort ([`redrive_stranded_crossings`], a request that never started a
-/// saga because its dest never resolved). It clears the `RequestInFlight` latch, closes any source
+/// saga because its dest never resolved), ★ and a request that the source takes back there because its thing turned back
+/// (F4). It clears the `RequestInFlight` latch, closes any source
 /// hand-off hold (an abort is pre-CAS, so a hold from THIS transfer cannot exist — holds open at the
 /// post-CAS demote; the only hold this could find is a NEWER committed crossing's, and both callers
 /// gate against that: the wire path by the exact id match, the local path by holding the live latch),
@@ -179,7 +186,7 @@ impl RequestInFlight {
 /// wire abort arriving later is the counted `crossing_abort_stale` no-op, never a wrong-clear),
 /// drops the re-emit payload + the spent-re-drive count, and sets the containment cooldown to
 /// `cooldown`: `None` re-fires the re-home NEXT tick (the wire abort — the container still differs,
-/// audit-L1); `Some(now)` arms the EXISTING `should_rehome` `k_dwell` dwell (the exhaustion abort —
+/// audit-L1; ★ a request taken back); `Some(now)` arms the EXISTING `should_rehome` `k_dwell` dwell (the exhaustion abort —
 /// a dot PARKED inside an unresolved region must re-fire at a bounded cadence, never per-tick).
 /// `entry().or_default()` (not `if let`) so there is no uncoverable `None` region — a latched entity
 /// always has a `CrossingState`, but a default is harmless if absent. NOT a drop: dropping would
@@ -364,7 +371,10 @@ pub(crate) fn evaluate_realm_boundaries(
             dot.prev_offset,
             dot.authority.fence(),
             SubjectLane::ByKind {
-                session: Some(*session),
+                // ★ A BODY WITH NO CLIENT ASKS FOR NO CROSSING (F4; the step 1 plan's §3.78): no gateway has the key that
+                // it stands under, so the orchestrator could start nothing for it, and its latch would refuse the
+                // request of the player's own session. It asks in the tick when its input slot joins it.
+                session: dot.has_client(config.orchestrator).then_some(*session),
                 stay: None,
             },
             None,
@@ -1003,6 +1013,10 @@ fn evaluate_one_subject(
     // (`owning` was computed above the region scan — the derived hysteresis prior needs it.)
     // The post-commit cooldown from the per-entity CrossingState.
     let state = progress.entry(entity).or_default();
+    // ★ IS THE REQUEST THAT STANDS STILL TRUE (F4, G-TRUE-REQUEST)? The re-drive reads the answer at the request's expiry.
+    state.turned_back = state
+        .latched_crossing
+        .is_some_and(|latched| latched.to_realm != container_realm);
     let since_commit = state
         .last_commit_tick
         // `.min(u32::MAX)` before the cast: `saturating_sub` is u64, and a raw `as u32` truncation is
@@ -1142,9 +1156,9 @@ fn fan_out_crossing(
         DurabilityClass::Durable => {
             // A durable crossing subject is normally a session-owned dot (only the dot loop passes
             // `Some(session)`). But `durability_of` keys on the entity's KIND TAG, not the loop of origin:
-            // a Durable-TAGGED item in the held-transient set would reach this arm with `None`. DEGRADE,
-            // never panic (an unroutable crossing must not start a saga): count it and emit nothing. Gated
-            // BEFORE the latch insert so no orphan latch is left.
+            // a Durable-TAGGED item in the held-transient set would reach this arm with `None`, ★ and so does a
+            // body with no client (F4). DEGRADE, never panic (an unroutable crossing must not start a saga):
+            // count it and emit nothing. Gated BEFORE the latch insert so no orphan latch is left.
             let Some(session) = subject_session else {
                 stats.crossing_durable_no_session += 1;
                 return;
@@ -1291,9 +1305,20 @@ fn keep_kind_with_no_row(
 /// full destructive-abort window per re-drive with no terminal, so the dest is UNRESOLVABLE and the
 /// source takes the LOCAL pre-CAS abort ([`abort_crossing_latch`], the same body the wire
 /// `CrossingAborted` runs): latch cleared, attempt bumped, containment cooldown armed at the abort tick
-/// (the `k_dwell` dwell bounds a parked dweller's re-fire; a graze that already left simply continues —
-/// its container matches its owner again, so nothing re-fires). The entity stays simulated at the
+/// (the `k_dwell` dwell bounds a parked dweller's re-fire). The entity stays simulated at the
 /// source throughout — no saga ever started, so there is nothing to thaw beyond the latch itself.
+///
+/// ★ A REQUEST IS SAID AGAIN ONLY WHILE IT IS TRUE (F4, ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST). Where the
+/// source's own last scan found the thing in another realm than the one that the request names (it turned back, or it is in a
+/// third realm), the expiry takes the request back by that same local abort, with no dwell: a thing that goes out again asks
+/// in that very tick, under the next attempt. A thing whose flush left here keeps its request, because its hand-over is on
+/// its way. The source decides this at the expiry and not earlier: a healthy hand-over ends inside one life of its request,
+/// so no hand-over of this request lives then, and a thing asks at most once in each life.
+///
+/// **Example.** A player flies out of System 7 toward a galaxy whose shard is dead, turns round and stands in System 7
+/// again. Without this rule the shard said the old request again for 228 ticks; the galaxy's shard lived again in that
+/// time, a hand-over started for a player that stood in System 7, and the player's stick answered after 28 ticks in place
+/// of 3.
 /// `request_ttl_ticks == 0` (disarmed — unit rigs only since the D-WORLD-2 cure armed every launcher)
 /// → an early return before any iteration; the exhaustion arm sits behind the same ttl gate.
 /// Authority-gated exactly like `evaluate_realm_boundaries`. A BRANCHLESS shim over the
@@ -1317,6 +1342,8 @@ pub(crate) fn redrive_stranded_crossings(
     mut holds: ResMut<HandoffHolds>,
     // ★ The children, so the local abort frees the one that its crossing's flush held (§3.68 item 12).
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
+    // ★ The occupants, for the one question whether the flush of a thing's crossing left here (F4).
+    dots: Res<Dots>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
@@ -1345,8 +1372,10 @@ pub(crate) fn redrive_stranded_crossings(
     // `in_flight` and `progress` are DISTINCT resources — no aliasing — so the scan reads the held
     // latches while mutating each subject's `CrossingState` in one deterministic pass. Exhausted
     // latches are collected (in the same `BTreeMap` order) and aborted AFTER the pass — the abort
-    // removes from `in_flight`, which must not happen under its own iteration borrow.
+    // removes from `in_flight`, which must not happen under its own iteration borrow. ★ So are the
+    // requests that are not true any more, each with the realm that it names.
     let mut exhausted: Vec<EntityId> = Vec::new();
+    let mut taken_back: Vec<(EntityId, RealmId)> = Vec::new();
     for entity in in_flight.0.keys() {
         let state = progress
             .0
@@ -1384,7 +1413,19 @@ pub(crate) fn redrive_stranded_crossings(
                 .saturating_sub(last.0)
                 .min(u32::MAX as u64) as u32;
             if elapsed >= ttl {
-                if state.redrives_spent < config.crossing_redrive_budget {
+                // ★ The thing's hand-over is on its way where its flush left here: a child is held, an occupant hands over.
+                let handed_over = if lc.exterior {
+                    driven.is_held(RealmId::Ship(*entity))
+                } else {
+                    dots.0
+                        .get(&lc.session)
+                        .is_some_and(super::kinds::is_handed_over)
+                };
+                if state.turned_back & !handed_over {
+                    // ★ A REQUEST THAT IS NOT TRUE ANY MORE (F4, G-TRUE-REQUEST): never said again. Collected; taken
+                    // back after the pass.
+                    taken_back.push((*entity, lc.to_realm));
+                } else if state.redrives_spent < config.crossing_redrive_budget {
                     // The byte-identical request again, on the arm the latch was minted for: the SAME
                     // attempt (it bumps only on a post-abort re-latch) and the SAME parent provenance.
                     let flow = if lc.exterior {
@@ -1421,13 +1462,34 @@ pub(crate) fn redrive_stranded_crossings(
             }
         }
     }
+    for (entity, asked_for) in taken_back {
+        // ★ The one local abort, with no dwell: the thing is not where its request says, so nothing can ask again until it
+        // goes there. A copy of this request that is still on its way to the orchestrator names the older attempt, and
+        // the source refuses its flush while the thing is inside (the stale exit, `conversion.rs`).
+        abort_crossing_latch(
+            entity,
+            None,
+            &mut in_flight,
+            &mut progress,
+            &mut holds,
+            &mut driven,
+            &mut stats,
+        );
+        stats.crossings_taken_back += 1;
+        tracing::info!(
+            entity = entity.0,
+            from_realm = ?config.realm,
+            asked_for = ?asked_for,
+            "CROSSING TAKEN BACK: the thing is not in the realm that its request names — the request is not said again",
+        );
+    }
     for entity in exhausted {
         // The SOURCE-LOCAL pre-CAS abort (the D-WORLD-2 cure): the same clear the wire `CrossingAborted`
         // runs, minus the wire (no saga ever started — SL6: nothing new crosses a boundary here). The
         // cooldown arms at THIS tick, so a dot parked inside the unresolved region re-fires only past
-        // the existing `should_rehome` `k_dwell` dwell — the bounded sit-inside cadence — while a graze
-        // that already left continues unharmed (its container matches its owner again). WARN, never
+        // the existing `should_rehome` `k_dwell` dwell — the bounded sit-inside cadence. WARN, never
         // silent: this is a realm the cluster could not resolve for a whole `(budget+1)·ttl` window.
+        // ★ A graze that already left does not come here: its request was taken back above (F4).
         tracing::warn!(
             entity = entity.0,
             from_realm = ?config.realm,

@@ -43,6 +43,7 @@ The commits (★ UPDATED by PH41, PH43 and PH47: all of them are on the remote b
   cures (§3.59–§3.64);
 - ★ ADDED: the commit of PH50: slice 2's parts 2d (§3.65–§3.70), 2e (§3.71–§3.72), 2f (§3.73–§3.74) and 2g
   (§3.75–§3.76), committed and pushed on PH50's word.
+- ★ ADDED: that commit is `94af5bab`. The commit of PH51 holds F4 (§3.77–§3.80), committed and pushed on PH51's word.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -363,6 +364,15 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 - **Gates (to be written before the build):** the pin `d36_the_stick_of_a_rehomed_player_still_goes_to_the_dead_shard`
   turns round (the suit stops the player after the return); no saga stays; a late head of an older hand-over moves no
   stick; the gateway at 100 % coverage (HR5).
+- **★ BUILT AND RUN (2026-12-17, PH50; the step 1 plan's §3.77 to §3.80; NOT A RULING; COMMITTED AND PUSHED on
+  PH51's word).** One rule for
+  each thing that can cross: whoever a commit told where a thing went is told where its re-home took it. The player's
+  stick answers after 3 ticks in System 7, as before it left, and its hand-over ends 38 ticks after the death. The red
+  runs found four older faults. Three are cured with it: a late order to promote stopped the galaxy's shard with
+  everyone in it; a body with no client asked for a crossing; a crossing request was said again after the thing came
+  back inside. The fourth, a second lifecycle row of a hull, needs the owner's word (D-PHYS-1 (xxxx)).
+  ★ ADDED: the cells of a review found a fifth one, and it is cured too: a shard that starts again under its own number
+  showed a still picture for as long as its old process had run (§3.80).
 - **When:** after slice 2 (the track's recommendation). It also serves PH35's later topic, a player's durability in the
   shard, but it does not wait for it.
 - Example: a player flies from System 7 into the galaxy, and the galaxy's shard dies. System 7 gets the player back.
@@ -380,6 +390,20 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   it after F4.
 - Example: 10 000 crates rest on the home planet. Today the planet's shard visits each one twice a tick. With the cure
   it visits none of them until something changes.
+
+**F6. ★ ADDED: the open ends of a hand-over in an outage (D-PHYS-1 (rrrr)–(wwww), (yyyy); proposed, NOT A RULING).**
+- **Can it happen today?** YES, three of them RUN (the step 1 plan's §3.78 and §3.79). A player that logs out in an
+  outage leaves its hand-over open without end, and its body flies on with nobody at its stick. A shard that was only
+  cut off simulates a second copy of a player. A player that turns back in the tick after it asked still gets a
+  hand-over for 32 ticks. The others are read in the code.
+- **The cure (ideas, its design first; each seems to need no new data):** a hand-over whose player has no session ends
+  by itself after the commit; the directory's head goes to the former destination too, so that it ends its copy; a newer
+  fence of the player ends the older hand-over; the source answers a refused flush at once; the wait for the picture
+  asks about this player's session only.
+- **When:** before many players, after the merge of the new `perf` (the track's recommendation). It also serves PH35's
+  later topic, a player's durability in the shard.
+- Example: the galaxy's shard dies while a player flies into it, and the player logs out. With F6 the hand-over ends,
+  and System 7 releases the body.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -493,6 +517,13 @@ These are not the physics track's code. They are listed so that nothing is lost:
    later. §3.76 item 7 reads the conditions of PH47 and PH48 against the evidence, with each limit. ★ PH50 ("Then
    continue with the plan"): NEXT F4 (section 4.1; its design: the step 1 plan's §3.77), then one move onto the new
    `perf` (section 6), as the track recommends.
+   ★ F4 BUILT AND RUN (2026-12-17, PH50; the step 1 plan's §3.77 to §3.80; NOT A RULING; COMMITTED AND PUSHED on
+   PH51's word): a player that a
+   re-home brought back has its stick, and its hand-over ends. Found with it and cured: a late order to promote that
+   stopped a shard, two faults of the crossing request, and a still picture after a shard's restart. NEXT, the track's
+   recommendation: one move onto the new `perf`, then F5; F6 (section 4.1) before many players.
+   ★ PH51 ("Agree, proceed"): F4 committed and pushed. The move onto the new `perf` waits for its own word, and F5
+   starts now, because it needs no word and `perf` changes no file of it (its design first: the step 1 plan's §3.81).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -522,7 +553,8 @@ These are not the physics track's code. They are listed so that nothing is lost:
 - **Commits and pushes:** the commit of each build. ★ DONE up to PH47: §3.35's fix and F1 are in `75e3368f`, F1b and
   its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3 is
   in the commit of PH43 (`4afae407`), and PH43 pushed it. PH47 pushed `db8fc1f3` (PH44's build) and the commit of PH47.
-  ★ ADDED: PH50 pushed `2890088d` (2b and 2c) with its own commit of parts 2d, 2e, 2f and 2g.
+  ★ ADDED: PH50 pushed `2890088d` (2b and 2c) with its own commit of parts 2d, 2e, 2f and 2g (`94af5bab`). PH51 pushed
+  F4.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings

@@ -1306,7 +1306,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // never aborts: post-commit is forward-only. ✅ Slice 2a: the production `Timeout` PRODUCER
         // (`saga_runtime::scan_deadlines`, `now - since >= redrive_deadline_ticks`) now drives this in
         // production — a never-acked Demoting saga RE-DRIVES within one redrive window, never PARKS
-        // (the R1 cure for lost saga-acks). A starved DELIVERY watermark is a different wedge (owed, P3).
+        // (the R1 cure for lost saga-acks). A starved DELIVERY watermark is a different wedge (`Promoting`, below).
         (
             S::Demoting {
                 new_fence,
@@ -1345,7 +1345,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // never aborts. ✅ Slice 2a: `scan_deadlines` drives this in production (redrive_deadline_ticks).
         // ⚠️ a STARVED delivery watermark (the dest never latches `DeliveredToObservers`) is a DIFFERENT
         // wedge the producer cannot cure — re-driving Promote re-acks PromoteAck but cannot re-arm the
-        // standing watermark (owed, P3 — DEFERRED D-36); the producer cures lost saga-ACKS only.
+        // standing watermark; the producer cures lost saga-ACKS only. ★ After a RE-HOME the watermark moves to the
+        // target (F4, DEFERRED D-36): the gateway learns the target from the head that rides with each `ReHomeAdopt`.
         // ✅ D-37 Slice 2d: a RE-HOMED Promoting (`rehome_target = Some`) re-drives the DEDICATED ReHome
         // ADOPT to the LIVE `target`, NOT `A::Promote` to the confirmed-dead `ctx.dest` (which a re-home
         // fired BECAUSE of) — the SELF-SUFFICIENT orchestrator re-drive egress that stops the re-home adopt
@@ -1399,9 +1400,10 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // The re-home CAS won: the directory now names `target` at the bumped fence. Adopt the subject
         // there (the dedicated `ReHome` arm, NOT `Promote` — the target reconstructs state, no ghost to
         // flip) and enter `Promoting{target}`. The release gate (PromoteAcked AND DestDelivered) then
-        // drives `Releasing → Done` — NEVER Done-on-promote: a starved `DeliveredToObservers` watermark
-        // (no gateway sub to the fresh target until the client re-subscribes) parks here, the D-36 wedge
-        // the re-home cannot cure (it cures the AUTHORITY orphan; the client re-route is owed, D-37/D-36).
+        // drives `Releasing → Done` — NEVER Done-on-promote. ★ The player's client follows the re-home (F4; ruling
+        // PH50; the step 1 plan's §3.77; it ends D-36's wedge): the executor sends the gateway the directory's head of
+        // the player with each `ReHomeAdopt`, the gateway moves the route to `target` and waits for the picture there,
+        // so the delivery watermark comes from a living shard.
         (S::ReHoming { target, .. }, E::CasWon { new_fence }) => (
             S::Promoting {
                 new_fence,

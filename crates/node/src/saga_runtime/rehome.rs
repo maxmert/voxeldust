@@ -224,8 +224,9 @@ pub(crate) fn rehome_event_for(
         //
         // ⚠️ The liveness check is on `subject_owner` — the CURRENT directory owner — NOT `ctx.dest` (the
         // original, now-stale dest). After ONE re-home the directory names the LIVE target, so a later fire
-        // sees a LIVE owner ⇒ no re-home ⇒ the fence does NOT run away (the saga then merely re-drives /
-        // parks on the D-36 starved watermark, owed). Checking `ctx.dest` would re-home EVERY fire (it stays
+        // sees a LIVE owner ⇒ no re-home ⇒ the fence does NOT run away (the saga then merely re-drives until
+        // the target's ack and, for a player, its picture's delivery come; ★ D-36 CURED by F4: each re-drive tells the
+        // gateway where the player is). Checking `ctx.dest` would re-home EVERY fire (it stays
         // dead forever), bumping the fence past the journal-gated adopt into a FenceMismatch.
         SagaState::Promoting { .. } => {
             if liveness.is_confirmed_dead(subject_owner, now) {
@@ -388,8 +389,9 @@ pub(crate) fn process_rehome_starts(
             LiveSaga {
                 ctx,
                 state,
-                // No client egress in the re-home tail (the adopt is shard→shard); `dead_owner` is an
-                // inert provenance placeholder, never read while parked or in the Slice-4 adopt.
+                // Nothing reads this slot while the saga is parked, so `dead_owner` is an inert provenance
+                // placeholder. ★ THE ADOPT READS IT (F4, ruling PH50): a re-home sends its thing's head to the gateway
+                // of the session, so Slice 4 puts that gateway here before the saga leaves the park.
                 gateway: dead_owner,
                 since: now,
                 flushed_pose: None, // HR1: the dead owner's store is sealed; the adopt pose is owed Slice 4

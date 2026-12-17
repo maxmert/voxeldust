@@ -43,6 +43,15 @@
 //! orchestrator refuses a request older than its subject's head, so a holder's fence must be the head's fence. A player and
 //! a hull that a re-home brought back leave again, and a hull whose lease an older head lowered still leaves its parent.
 //!
+//! ★ F4's GATES (ADDED by ruling PH50; the step 1 plan's §3.77 item 10): the stick, the picture, the chain of realms and the
+//! hand-over of a thing that a re-home brought back (G-REHOME-STICK, G-REHOME-ENDS, G-REHOME-PICTURE, G-LATE-HEAD,
+//! G-REHOME-PARENT), with two readings: a shard that was only cut off, and a player that logs out in the outage.
+//! ★ G-TRUE-REQUEST (ADDED after a trace of those cells; §3.79): a thing that came back inside its realm before the dead
+//! shard lived again stays there, and its old request starts no hand-over. A reading beside it, THE QUICK TURN: a thing that
+//! turns back in the first ticks of its crossing.
+//! ★ G-NEW-SHARD (ADDED after a review of F4; §3.80): both shards die, and the player comes home to a new process of its home
+//! realm, on another computer or on the same one.
+//!
 //! ★ G-LOST-GRANT and G-LOOSE-DEAD-DEST d (ADDED with slice 2's part 2f; the step 1 plan's §3.73 item 9): a loose thing is
 //! never lost where the orchestrator's question comes before its grant, and none leaves toward a dead shard. Both cells
 //! read at each tick that some live shard has a copy of the thing, because T6 reads only that never two hold it.
@@ -63,12 +72,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use vd_connection_plane::gateway::{GatewaySessions, GatewayStats};
 use vd_core::built::{BlueprintId, BuiltBody, BuiltFacts};
 use vd_core::entity_kind::EntityKind;
 use vd_core::fence::Fence;
 use vd_core::geometry::{AoiConfig, Boundary, ContainmentBand, ParentCentre, RealmRegion};
 use vd_core::glam::{DQuat, DVec3};
-use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, UniverseTick};
+use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, TickId, UniverseTick};
 use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::{InputCmd, ScriptedClient};
@@ -80,11 +90,14 @@ use vd_sim::stub::StubStats;
 use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, SHARD,
-    armed_rows_life_ticks, crossing_requests_refused, entity_head_node, hand_over_census,
-    hand_over_sets, hull_crossing_cluster_durable_orch, hull_entity, hull_realm, live_sagas,
-    p1_client, p2_cluster_cohost, p2_cluster_planet_in_system, plant_regions,
-    plant_seed_neighbourhood_held, read_subject, realm_fence, saga_states,
+    SPARE, armed_crossing_redrive_budget, armed_request_ttl_ticks, armed_rows_life_ticks,
+    crossing_requests_refused, entity_head_node, hand_over_census, hand_over_sets,
+    hull_crossing_cluster_and, hull_crossing_cluster_durable_orch, hull_entity, hull_realm,
+    live_sagas, p1_client, p2_cluster_cohost, p2_cluster_planet_in_system,
+    p2_cluster_planet_in_system_and, plant_regions, plant_seed_neighbourhood_held, read_subject,
+    realm_fence, saga_states, start_shard,
 };
+use vd_wire::channels::SubId;
 use vd_wire::intershard::InterShardFlow;
 use vd_wire::seams::directory::{DirectoryKey, DirectoryReply, OwnerRecord};
 
@@ -345,7 +358,17 @@ fn boot_planet_cell_at(
     stick: &Stick,
     planet_at_m: DVec3,
 ) -> (Topology, SessionId, EntityId) {
-    let mut topo = p2_cluster_planet_in_system(fabric, 8);
+    let cluster = p2_cluster_planet_in_system(fabric, 8);
+    boot_planet_rig(cluster, fabric, stick, planet_at_m)
+}
+
+/// [`boot_planet_cell_at`] on the cluster `topo`, built before.
+fn boot_planet_rig(
+    mut topo: Topology,
+    fabric: &FaultFabric,
+    stick: &Stick,
+    planet_at_m: DVec3,
+) -> (Topology, SessionId, EntityId) {
     topo.add_node(Box::new(steered(fabric, stick, 0)));
     let warm = step_until(&mut topo, 200, |t| {
         let r = t.inspect_all();
@@ -524,7 +547,19 @@ fn boot_hull_cell_with_store(
     system_7_shell_m: f64,
     berth: bool,
 ) -> (Topology, MemStore, SessionId, EntityId) {
-    let (mut topo, store) = hull_crossing_cluster_durable_orch(fabric, 8);
+    let (cluster, store) = hull_crossing_cluster_durable_orch(fabric, 8);
+    let (topo, session, subject) = boot_hull_rig(cluster, fabric, stick, system_7_shell_m, berth);
+    (topo, store, session, subject)
+}
+
+/// [`boot_hull_cell`] on the cluster `topo`, built before.
+fn boot_hull_rig(
+    mut topo: Topology,
+    fabric: &FaultFabric,
+    stick: &Stick,
+    system_7_shell_m: f64,
+    berth: bool,
+) -> (Topology, SessionId, EntityId) {
     topo.add_node(Box::new(steered(fabric, stick, 0)));
     let hull = hull_realm();
     let warm = step_until(&mut topo, 400, |t| {
@@ -548,7 +583,7 @@ fn boot_hull_cell_with_store(
     plant_hull_rig(&mut topo, system_7_shell_m, berth);
     let (session, subject, _) = read_subject(&mut topo);
     wait_until_live(&mut topo, SHARD, session, subject);
-    (topo, store, session, subject)
+    (topo, session, subject)
 }
 
 /// The shards that hold the hull as a driven child now.
@@ -2860,19 +2895,40 @@ fn g_retired_a_hulls_and_its_pilots_late_steps_change_nothing() {
 // NEWER fence, so that shard's next request must state the newer fence. A thing flies out of System 7; the galaxy's shard
 // dies when the directory names it; the re-home brings the thing back; it flies on toward the dead galaxy; then the
 // galaxy's shard lives again:
-// (a) the re-home brings the thing back: System 7 holds it, and the directory names System 7. ★ CORRECTED after the first
-//     run: a hull's saga ends; a player's waits on without end (D-36, older than part 2d: the gateway still looks at the
-//     dead shard for the player's picture), so `Leaver::stays` states how many sagas stay;
+// (a) the re-home brings the thing back: System 7 holds it, and the directory names System 7. ★ CORRECTED by ruling PH50
+//     (F4; the plan's §3.77, G-REHOME-ENDS): its hand-over ends too, for a player as for a hull, at most 40 ticks after the
+//     death. Until F4 a player's hand-over waited on without end (D-36: the gateway still looked at the dead shard for the
+//     player's picture);
 // (b) toward the dead galaxy at least one request is refused as such. The check of the fence comes first, so the request
 //     passed it;
 // (c) the galaxy's shard lives again: the thing crosses into the galaxy and this hand-over ends;
 // (d) no request was refused as late or from a wrong sender; at each tick at most one live shard simulates the thing, and
 //     at most one parent states a hull's row;
-// (e) ★ ADDED after the first run: the saga that stays sends its re-home to System 7 again and again. For two lives of the
-//     rows more the thing stays in the galaxy at its fence, and System 7 places nothing: its row left, so the thing's own
-//     state and then the directory's head refuse each copy.
+// (e) ★ ADDED after the first run: for two lives of the rows more the thing stays in the galaxy at its fence, and System 7
+//     places nothing. ★ CORRECTED by PH50 (G-REHOME-ENDS): no copy of the re-home comes to System 7 any more, because no
+//     hand-over stays.
+//
+// ★ F4's GATES (ADDED by ruling PH50; the step 1 plan's §3.77 item 10), on the same rig:
+// - G-REHOME-STICK: the stick of a thing's player works after the return as before it left, on two pairs of realms. It
+//   takes the place of the pin of D-36;
+// - G-REHOME-PICTURE: the galaxy dies after its picture reached the client; the player's one picture is then its star
+//   system's again;
+// - G-LATE-HEAD: an older head, sent a second time, moves nothing;
+// - G-FORMER-HOLDER: a reading with the galaxy's shard only cut off;
+// - G-REHOME-PARENT: a hull's chain of realms names the parent that holds it;
+// - THE LOG-OUT: a reading that states a defect older than F4.
 
-/// ★ A THING THAT FLIES OUT OF SYSTEM 7 with its stick held outward, and what the gate reads of it at each tick.
+/// One side of a leaver's seam: its shard, the realm that the shard holds, and the name of that realm's book in the trace.
+#[derive(Clone, Copy)]
+struct Side {
+    node: NodeId,
+    realm: RealmId,
+    book: &'static str,
+}
+
+const PLANET_BOOK: &str = "the planet's book";
+
+/// ★ A THING THAT FLIES OUT OF ITS HOME REALM with its stick held outward, and what the gate reads of it at each tick.
 struct Leaver {
     fabric: FaultFabric,
     topo: Topology,
@@ -2881,11 +2937,28 @@ struct Leaver {
     /// The key under which the directory names its holder.
     key: DirectoryKey,
     thing: EntityId,
+    /// The realm that it leaves, and that a re-home brings it back to.
+    home: Side,
+    /// The realm that it enters, whose shard dies.
+    far: Side,
+    /// The shards of the rig.
+    shards: Vec<NodeId>,
     trace: Trace,
     /// The most live shards that simulated it at one tick.
     most: usize,
-    /// How many sagas stay live after its re-home: none for a hull, and one for a player until D-36 is cured.
-    stays: usize,
+}
+
+/// What a leaver's way out and its return read, in ticks.
+#[derive(Debug)]
+struct Returned {
+    /// From the start to the commit that names the far shard.
+    committed: Option<u64>,
+    /// The fence of that commit.
+    left_at: Option<Fence>,
+    /// From the death of the far shard until the home shard holds the thing and the directory names it.
+    back: Option<u64>,
+    /// From the death until its hand-over is at its end too.
+    ended: Option<u64>,
 }
 
 impl Leaver {
@@ -2893,10 +2966,10 @@ impl Leaver {
     fn until(&mut self, max: u64, over: impl Fn(&mut Leaver) -> bool) -> Option<u64> {
         for n in 1..=max {
             tick(&mut self.topo);
-            self.trace
-                .note_book(SYSTEM_7_BOOK, head_book(&mut self.topo, SHARD, SYSTEM));
-            self.trace
-                .note_book(GALAXY_BOOK, head_book(&mut self.topo, GALAXY, galaxy()));
+            for side in [self.home, self.far] {
+                self.trace
+                    .note_book(side.book, head_book(&mut self.topo, side.node, side.realm));
+            }
             let simulating = self
                 .live_shards()
                 .into_iter()
@@ -2912,14 +2985,15 @@ impl Leaver {
 
     fn live_shards(&self) -> Vec<NodeId> {
         let dead = self.topo.dead_nodes();
-        HULL_RIG_SHARDS
-            .into_iter()
+        self.shards
+            .iter()
+            .copied()
             .filter(|node| !dead.contains(node))
             .collect()
     }
 
-    /// Whether the thing is at `node`, its hand-over ended: the directory names `node`, `node` is the one live shard that
-    /// simulates it or carries it as a driven child, and only the sagas that stay are live.
+    /// Whether the thing is at `node`: the directory names `node`, and `node` is the one live shard that simulates it or
+    /// carries it as a driven child.
     fn is_at(&mut self, node: NodeId) -> bool {
         let carried = RealmId::Ship(self.thing);
         let holders: Vec<NodeId> = self
@@ -2933,26 +3007,55 @@ impl Leaver {
             })
             .collect();
         let named = head_of(&mut self.topo, self.key).map(|record| record.authority.node());
-        (holders == [node]) & (named == Some(node)) & (live_sagas(&mut self.topo) == self.stays)
+        (holders == [node]) & (named == Some(node))
     }
 
-    /// Fly out of System 7, let the galaxy's shard die at the commit, and wait for the re-home: (the ticks to the commit, the
-    /// head's fence then, the ticks to the return).
-    fn out_and_re_homed(&mut self) -> (Option<u64>, Option<Fence>, Option<u64>) {
+    /// Whether the thing is at `node` and no hand-over is open.
+    fn is_settled_at(&mut self, node: NodeId) -> bool {
+        let at_rest = live_sagas(&mut self.topo) == 0;
+        self.is_at(node) & at_rest
+    }
+
+    /// Fly out of the home realm until the directory names the far shard: the ticks, and the head's fence then.
+    fn fly_to_the_commit(&mut self) -> (Option<u64>, Option<Fence>) {
         let committed = self.until(1_200, |run| {
             saga_states(&mut run.topo)
                 .iter()
                 .any(|state| state.starts_with("Demoting"))
         });
         let left_at = head_of(&mut self.topo, self.key).map(|record| record.fence);
-        self.fabric.kill(GALAXY);
-        let back = self.until(1_500, |run| run.is_at(SHARD));
-        (committed, left_at, back)
+        (committed, left_at)
     }
 
-    /// The copies of a re-home that System 7 refused: (by its row, by the thing's own state, by the directory's head).
+    /// Wait for the re-home: the ticks until the thing is home, and until its hand-over ended too.
+    fn home_again(&mut self) -> (Option<u64>, Option<u64>) {
+        let home = self.home.node;
+        let back = self.until(1_500, |run| run.is_at(home));
+        let more = if live_sagas(&mut self.topo) == 0 {
+            Some(0)
+        } else {
+            self.until(200, |run| run.is_settled_at(home))
+        };
+        let ended = back.zip(more).map(|(back, more)| back + more);
+        (back, ended)
+    }
+
+    /// Fly out of the home realm, let the far shard die at the commit, and wait for the re-home.
+    fn out_and_re_homed(&mut self) -> Returned {
+        let (committed, left_at) = self.fly_to_the_commit();
+        self.fabric.kill(self.far.node);
+        let (back, ended) = self.home_again();
+        Returned {
+            committed,
+            left_at,
+            back,
+            ended,
+        }
+    }
+
+    /// The copies of a re-home that the home shard refused: (by its row, by the thing's own state, by the directory's head).
     fn re_homes_refused(&mut self) -> (u64, u64, u64) {
-        let read = stats(&mut self.topo, SHARD);
+        let read = stats(&mut self.topo, self.home.node);
         (
             read.re_home_redelivered,
             read.re_homes_late,
@@ -2966,6 +3069,73 @@ impl Leaver {
             .resource::<vd_node::saga_runtime::SagaRuntimeRes>()
             .crossing_dest_dead()
     }
+
+    /// The player's velocity on `node`, where `node` simulates it.
+    fn velocity_on(&mut self, node: NodeId) -> Option<DVec3> {
+        held(&mut self.topo, node, self.thing)
+            .filter(|h| h.simulates)
+            .map(|h| h.pose.vel)
+    }
+
+    /// Set the stick, and count the ticks until the player on `node` moves at `speed_mps` along `out`: at most 40.
+    fn stick_to(&mut self, value: i32, node: NodeId, out: DVec3, speed_mps: f64) -> Option<u64> {
+        self.stick.set(value);
+        self.until(40, |run| {
+            run.velocity_on(node).map(|vel| vel.dot(out)) == Some(speed_mps)
+        })
+    }
+
+    /// Wait until the player cruises outward at its home, read what its stick does there, and hold the stick outward again:
+    /// the direction of the way out, and the answer.
+    fn stick_at_home(&mut self) -> (DVec3, StickAnswer) {
+        let home = self.home.node;
+        let cruises = self.until(40, |run| {
+            run.velocity_on(home).map(DVec3::length) == Some(CRUISE_MPS)
+        });
+        assert!(
+            cruises.is_some(),
+            "the fixture: the player cruises at its home within 40 ticks",
+        );
+        let out = self
+            .velocity_on(home)
+            .expect("the home shard simulates the player")
+            / CRUISE_MPS;
+        let answer = self.stick_answers(home, out);
+        self.stick.set(1);
+        (out, answer)
+    }
+
+    /// ★ THE STICK'S ANSWER on `node` (G-REHOME-STICK): the ticks until a player that flies outward at the rig's cruise
+    /// stops when its stick is let go, and then until it flies inward at that cruise with its stick inward; with its speed
+    /// along `out` at the end of each part.
+    fn stick_answers(&mut self, node: NodeId, out: DVec3) -> StickAnswer {
+        let stops = self.stick_to(0, node, out, 0.0);
+        let still = self.velocity_on(node).map(|vel| vel.dot(out));
+        let turns = self.stick_to(-1, node, out, -CRUISE_MPS);
+        let inward = self.velocity_on(node).map(|vel| vel.dot(out));
+        StickAnswer {
+            stops,
+            still,
+            turns,
+            inward,
+        }
+    }
+}
+
+/// The rig's suit: its cruise, in metres a second.
+const CRUISE_MPS: f64 = 2.0;
+
+/// What a player's stick does, as [`Leaver::stick_answers`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StickAnswer {
+    /// The ticks from the released stick to the stop.
+    stops: Option<u64>,
+    /// The speed along the way out then.
+    still: Option<f64>,
+    /// The ticks from the stick inward to the cruise inward.
+    turns: Option<u64>,
+    /// The speed along the way out then.
+    inward: Option<f64>,
 }
 
 /// The directory's record of `key` now.
@@ -2976,10 +3146,43 @@ fn head_of(topo: &mut Topology, key: DirectoryKey) -> Option<OwnerRecord> {
         .head(key)
 }
 
-/// ★ G-REHOME-AGAIN for the thing that `boot` sends out of System 7: the claims (a) to (d) above. One function for all things.
+/// The client's session.
+fn session_of(topo: &mut Topology) -> SessionId {
+    with_client(topo, |client| client.session()).expect("the client is logged in")
+}
+
+/// What the gateway holds for the client's session: its open pictures (the shard, the subscription), and its chain of
+/// realms from the root.
+fn pictures_and_chain(topo: &mut Topology) -> (Vec<(NodeId, SubId)>, Vec<RealmId>) {
+    let session = session_of(topo);
+    let sessions = world_of(topo, GATEWAY).resource::<GatewaySessions>();
+    (sessions.open_subs_of(session), sessions.lineage_of(session))
+}
+
+/// The gateway's counters now.
+fn gateway_stats(topo: &mut Topology) -> GatewayStats {
+    *world_of(topo, GATEWAY).resource::<GatewayStats>()
+}
+
+/// The count of the newest frame that the client applied on `sub`.
+fn newest_frame_on(topo: &mut Topology, sub: SubId) -> Option<u64> {
+    with_client(topo, |client| {
+        client.view.last_frame.get(&sub).map(|frame| frame.frame_id)
+    })
+}
+
+/// The frames refused until now as older than the newest: (by the client, by the gateway).
+fn frames_refused(topo: &mut Topology) -> (u64, u64) {
+    (
+        with_client(topo, |client| client.view.stale_frames_dropped),
+        gateway_stats(topo).stale_frames_dropped,
+    )
+}
+
+/// ★ G-REHOME-AGAIN for the thing that `boot` sends out of System 7: the claims (a) to (e) above. One function for all things.
 fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
     let mut run = boot();
-    let (committed, left_at, back) = run.out_and_re_homed();
+    let way = run.out_and_re_homed();
     let back_at = head_of(&mut run.topo, run.key);
     let stayed = saga_states(&mut run.topo);
     let before = run.refused_toward_the_dead();
@@ -2987,10 +3190,11 @@ fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
     let toward_the_dead = run.refused_toward_the_dead() - before;
     let while_dead = crossing_requests_refused(&mut run.topo);
     // The shard that comes back keeps its own world, as a shard that was cut off does.
-    drop(run.fabric.reregister(GALAXY));
-    let again = run.until(1_200, |run| run.is_at(GALAXY));
+    let far = run.far.node;
+    drop(run.fabric.reregister(far));
+    let again = run.until(1_200, |run| run.is_settled_at(far));
     let refused = crossing_requests_refused(&mut run.topo);
-    // (e) the saga that stays sends its re-home on, past the life of System 7's rows.
+    // (e) past the life of System 7's rows.
     let in_the_galaxy = head_of(&mut run.topo, run.key);
     let copies = run.re_homes_refused();
     let _ = run.until(2 * u64::from(armed_rows_life_ticks()), |_| false);
@@ -3000,36 +3204,33 @@ fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
         copies_after.1 - copies.1,
         copies_after.2 - copies.2,
     );
-    let still = (run.is_at(GALAXY), head_of(&mut run.topo, run.key));
+    let still = (run.is_settled_at(far), head_of(&mut run.topo, run.key));
     println!(
-        "[{label}] reading: out after {committed:?} ticks at {left_at:?}; back after {back:?} ticks at {:?}, the sagas \
-         that stay {stayed:?}; {toward_the_dead} requests refused toward the dead galaxy; in the galaxy {again:?} ticks \
-         after its shard lives again, at {:?}; requests refused as late or from a wrong sender {refused:?}; at most {} \
-         live shards simulated it; copies of the re-home that System 7 refused by its row, by the state and by the head: \
-         {copies:?} until then, {refused_then:?} in two lives of the rows more",
+        "[{label}] reading: out after {:?} ticks at {:?}; back after {:?} ticks at {:?}, its hand-over at its end after \
+         {:?} ticks, the hand-overs open then {stayed:?}; {toward_the_dead} requests refused toward the dead galaxy; in \
+         the galaxy {again:?} ticks after its shard lives again, at {:?}; requests refused as late or from a wrong sender \
+         {refused:?}; at most {} live shards simulated it; copies of the re-home that System 7 refused by its row, by the \
+         state and by the head: {copies:?} until then, {refused_then:?} in two lives of the rows more",
+        way.committed,
+        way.left_at,
+        way.back,
         back_at.map(|record| record.fence),
+        way.ended,
         in_the_galaxy.map(|record| record.fence),
         run.most,
     );
     assert!(
-        committed.is_some(),
+        way.committed.is_some(),
         "[{label}] the fixture: the thing leaves System 7, and its saga passes the commit",
     );
     assert!(
-        back.is_some(),
+        way.back.is_some(),
         "[{label}] (a) the re-home brings the thing back to System 7: head {back_at:?}, sagas {stayed:?}",
     );
     assert!(
         toward_the_dead >= 1,
         "[{label}] (b) a request toward the dead galaxy passes the check of the fence; refused as late or from a wrong \
          sender: {while_dead:?}",
-    );
-    assert!(
-        again.is_some(),
-        "[{label}] (c) the thing leaves System 7 again when the galaxy's shard lives again: head {:?}, sagas {:?}, \
-         refused {refused:?}",
-        head_of(&mut run.topo, run.key),
-        saga_states(&mut run.topo),
     );
     assert_eq!(
         refused,
@@ -3042,7 +3243,7 @@ fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
         run.most
     );
     let parents = run.trace.row_authors(
-        &[SYSTEM_7_BOOK, GALAXY_BOOK],
+        &[run.home.book, run.far.book],
         FrameRef::ShipLocal { ship: run.thing },
     );
     println!("{}", parents.line(&format!("[{label}] (d) the parents")));
@@ -3051,23 +3252,55 @@ fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
         vec![],
         "[{label}] (d) at most one parent states the hull's row at each instant",
     );
+    // ★ G-REHOME-ENDS (PH50, F4): no hand-over stays, and no copy of the re-home comes after its end.
+    assert!(
+        way.ended.is_some_and(|ticks| ticks <= 40),
+        "[{label}] (a) G-REHOME-ENDS: the thing is back with its hand-over at its end at most 40 ticks after the death: \
+         {:?}, the hand-overs open {stayed:?}",
+        way.ended,
+    );
+    assert!(
+        again.is_some(),
+        "[{label}] (c) the thing leaves System 7 again when the galaxy's shard lives again: head {:?}, sagas {:?}, \
+         refused {refused:?}",
+        head_of(&mut run.topo, run.key),
+        saga_states(&mut run.topo),
+    );
     assert_eq!(
         still,
         (true, in_the_galaxy),
-        "[{label}] (e) the thing stays in the galaxy at its fence while its re-home comes to System 7 again",
+        "[{label}] (e) the thing stays in the galaxy at its fence, and no hand-over is open",
     );
     assert_eq!(
-        refused_then.2 > 0,
-        run.stays > 0,
-        "[{label}] (e) the directory's head refuses the copies of a re-home that stays, and only those: {refused_then:?}",
+        refused_then,
+        (0, 0, 0),
+        "[{label}] (e) G-REHOME-ENDS: no copy of the re-home comes to System 7 after the hand-over's end",
     );
 }
 
-/// A player that flies out of System 7 by its own stick.
+/// System 7's side of the hull rig, and the galaxy's.
+const FROM_SYSTEM_7: Side = Side {
+    node: SHARD,
+    realm: SYSTEM,
+    book: SYSTEM_7_BOOK,
+};
+const INTO_THE_GALAXY: Side = Side {
+    node: GALAXY,
+    realm: RealmId::Galaxy(GALAXY_SEED),
+    book: GALAXY_BOOK,
+};
+
+/// A player that flies out of System 7 into the galaxy by its own stick.
 fn a_player_leaves() -> Leaver {
-    let fabric = FaultFabric::new(0x0051_9318, 2);
+    a_player_leaves_system_7(0x0051_9318, &[])
+}
+
+/// [`a_player_leaves`] in a rig whose orchestrator sends its clock to the numbers `spares` too.
+fn a_player_leaves_system_7(seed: u64, spares: &[NodeId]) -> Leaver {
+    let fabric = FaultFabric::new(seed, 2);
     let stick = Stick::default();
-    let (topo, _session, player) = boot_hull_cell(&fabric, &stick, 20.0, false);
+    let (cluster, _store) = hull_crossing_cluster_and(&fabric, 8, spares);
+    let (topo, _session, player) = boot_hull_rig(cluster, &fabric, &stick, 20.0, false);
     stick.set(1);
     Leaver {
         fabric,
@@ -3075,9 +3308,46 @@ fn a_player_leaves() -> Leaver {
         stick,
         key: DirectoryKey::Entity(player),
         thing: player,
+        home: FROM_SYSTEM_7,
+        far: INTO_THE_GALAXY,
+        shards: HULL_RIG_SHARDS.to_vec(),
         trace: Trace::default(),
         most: 0,
-        stays: 1,
+    }
+}
+
+/// A player that flies out of its planet's realm into System 7 by its own stick (★ ADDED by PH50; HR4: a second pair of
+/// realms, with other shards and no real profile).
+fn a_player_leaves_its_planet() -> Leaver {
+    a_player_leaves_planet_7(0x0051_931D, &[])
+}
+
+/// [`a_player_leaves_its_planet`] in a rig whose orchestrator sends its clock to the numbers `spares` too.
+fn a_player_leaves_planet_7(seed: u64, spares: &[NodeId]) -> Leaver {
+    let fabric = FaultFabric::new(seed, 2);
+    let stick = Stick::default();
+    let cluster = p2_cluster_planet_in_system_and(&fabric, 8, spares);
+    let (topo, _session, player) = boot_planet_rig(cluster, &fabric, &stick, PLANET_AT_M);
+    stick.set(1);
+    Leaver {
+        fabric,
+        topo,
+        stick,
+        key: DirectoryKey::Entity(player),
+        thing: player,
+        home: Side {
+            node: SHARD,
+            realm: PLANET,
+            book: PLANET_BOOK,
+        },
+        far: Side {
+            node: DEST,
+            realm: SYSTEM,
+            book: SYSTEM_7_BOOK,
+        },
+        shards: vec![SHARD, DEST],
+        trace: Trace::default(),
+        most: 0,
     }
 }
 
@@ -3091,9 +3361,11 @@ fn a_hull_leaves() -> Leaver {
         stick,
         key: DirectoryKey::Ship(hull_entity()),
         thing: hull_entity(),
+        home: FROM_SYSTEM_7,
+        far: INTO_THE_GALAXY,
+        shards: HULL_RIG_SHARDS.to_vec(),
         trace: Trace::default(),
         most: 0,
-        stays: 0,
     }
 }
 
@@ -3122,38 +3394,1181 @@ fn g_rehome_again_a_hull_that_came_back_leaves_again() {
     a_rehomed_thing_leaves_again("G-REHOME-AGAIN, a hull", a_hull_leaves);
 }
 
-/// ★ D-36 AND D-37, THE PART THAT IS OWED, RUN (★ ADDED after G-REHOME-AGAIN's first run; the step 1 plan's §3.70 item 7). It
-/// states a defect, older than part 2d, so that its cure turns it round: after a re-home the gateway still sends the
-/// player's stick to the dead shard.
+/// ★ G-REHOME-STICK (ADDED by ruling PH50, F4; the step 1 plan's §3.77 item 10; it takes the place of the pin of D-36): the
+/// stick of a player that a re-home brought back answers as it did before the player left.
 ///
-/// Example: a player flies out of System 7 at 2 m/s, and the galaxy's shard dies at the commit. The re-home brings the
-/// player back to System 7 as an arrival, which holds its speed until its first stick there. The player lets the stick go.
-/// Its suit would stop it in 1 tick (40 m/s²), but each stick goes to the dead galaxy. So the hold never ends, and 60
-/// ticks later the player still flies on at 2 m/s.
-#[test]
-fn d36_the_stick_of_a_rehomed_player_still_goes_to_the_dead_shard() {
-    let mut run = a_player_leaves();
-    let (_, _, back) = run.out_and_re_homed();
-    assert!(back.is_some(), "the re-home brings the player back");
-    let speed = |run: &mut Leaver| {
-        held(&mut run.topo, SHARD, run.thing)
-            .expect("System 7 holds the player")
-            .pose
-            .vel
-            .length()
-    };
-    let at_the_return = speed(&mut run);
-    run.stick.set(0);
-    let _ = run.until(60, |_| false);
-    let after_the_release = speed(&mut run);
+/// Example: a player flies in System 7 at 2 m/s. It lets the stick go, and its suit stops it within 3 ticks. It flies on
+/// into the galaxy, the galaxy's shard dies, and the player is back in System 7. It lets the stick go: the suit stops it
+/// within the same count of ticks. Before F4 each stick went to the dead galaxy, and the player flew on at 2 m/s.
+fn a_rehomed_player_obeys_its_stick(label: &str, boot: fn() -> Leaver) {
+    let mut run = boot();
+    let home = run.home.node;
+    let (out, before) = run.stick_at_home();
+    let way = run.out_and_re_homed();
+    let at_the_return = run.velocity_on(home).map(|vel| vel.dot(out));
+    let after = run.stick_answers(home, out);
     println!(
-        "[D-36] reading: the player's speed at its return {at_the_return} m/s, and 60 ticks after it let the stick go \
-         {after_the_release} m/s",
+        "[{label}] reading: the stick before the player left {before:?}; out after {:?} ticks at {:?}, back after {:?} \
+         ticks at {at_the_return:?} m/s outward, its hand-over at its end after {:?} ticks; the stick after the return \
+         {after:?}; the gateway's heads of the player that moved a route {} and that moved nothing {}",
+        way.committed,
+        way.left_at,
+        way.back,
+        way.ended,
+        gateway_stats(&mut run.topo).player_heads_applied,
+        gateway_stats(&mut run.topo).player_heads_idle,
     );
     assert_eq!(
-        (at_the_return, after_the_release),
-        (2.0, 2.0),
-        "the stick does not reach the player yet (D-36); a cure makes the second speed 0",
+        (before.still, before.inward),
+        (Some(0.0), Some(-CRUISE_MPS)),
+        "[{label}] the fixture: the stick stops the player and turns it round before it leaves",
+    );
+    assert!(
+        (before.stops <= Some(3)) & (before.turns <= Some(3)),
+        "[{label}] the fixture: the stick's answer takes at most 3 ticks: {before:?}",
+    );
+    assert!(
+        way.back.is_some(),
+        "[{label}] the fixture: the re-home brings the player back: sagas {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        at_the_return,
+        Some(CRUISE_MPS),
+        "[{label}] the return keeps the player's speed",
+    );
+    assert_eq!(
+        after, before,
+        "[{label}] the stick answers after the return as it did before the player left",
+    );
+}
+
+#[test]
+fn g_rehome_stick_a_player_back_in_its_star_system_obeys_its_stick() {
+    a_rehomed_player_obeys_its_stick("G-REHOME-STICK, System 7", a_player_leaves);
+}
+
+#[test]
+fn g_rehome_stick_a_player_back_on_its_planet_obeys_its_stick() {
+    a_rehomed_player_obeys_its_stick("G-REHOME-STICK, the planet", a_player_leaves_its_planet);
+}
+
+/// ★ G-REHOME-PICTURE (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 1 and 10): the galaxy's shard dies AFTER its
+/// picture reached the client and BEFORE its word "promoted" reached the orchestrator. The hand-over then ends by itself,
+/// and before F4 the gateway closed the picture of System 7 at that end: no picture and no stick.
+///
+/// ★ CORRECTED after the first red run: the link closes at the promote, not at the commit. Until the promote the galaxy's
+/// shard still needs the directory's answer about the player, and it asks for it over that link.
+#[test]
+fn g_rehome_picture_a_player_that_saw_the_galaxy_sees_its_star_system_again() {
+    let label = "G-REHOME-PICTURE";
+    let mut run = a_player_leaves();
+    let home = run.home.node;
+    let (first_pictures, first_chain) = pictures_and_chain(&mut run.topo);
+    let (out, stick_before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    let (far, thing) = (run.far.node, run.thing);
+    let promoted = run.until(40, |run| simulates_on(&mut run.topo, far, thing));
+    // The galaxy's word "promoted" waits on its link; its picture goes to the gateway.
+    hold_link(&run.fabric, far, ORCH, true);
+    let seen = run.until(100, |run| {
+        let (pictures, _) = pictures_and_chain(&mut run.topo);
+        pictures
+            .iter()
+            .any(|(shard, sub)| (*shard == far) & newest_frame_on(&mut run.topo, *sub).is_some())
+    });
+    let (both, chain_out) = pictures_and_chain(&mut run.topo);
+    run.fabric.kill(far);
+    let (back, ended) = run.home_again();
+    for _ in 0..COPY_SETTLE_TICKS {
+        tick(&mut run.topo);
+    }
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let frame_then: Vec<Option<u64>> = first_pictures
+        .iter()
+        .map(|(_, sub)| newest_frame_on(&mut run.topo, *sub))
+        .collect();
+    let _ = run.until(10, |_| false);
+    let frame_later: Vec<Option<u64>> = first_pictures
+        .iter()
+        .map(|(_, sub)| newest_frame_on(&mut run.topo, *sub))
+        .collect();
+    let drawn = with_client(&mut run.topo, |client| {
+        client.view.poses.get(&thing).copied()
+    });
+    let now = now_on(&mut run.topo, home);
+    let stick_after = run.stick_answers(home, out);
+    println!(
+        "[{label}] reading: the pictures at the start {first_pictures:?} and the chain {first_chain:?}; out after \
+         {committed:?} ticks, promoted after {promoted:?} more; the galaxy's picture at the client after {seen:?} more, \
+         the pictures {both:?}, the chain {chain_out:?}; back after {back:?} ticks, the hand-over at its end after \
+         {ended:?}; then the pictures {pictures:?}, the chain {chain:?}; the newest frames {frame_then:?} and 10 ticks \
+         later {frame_later:?}; the client draws the player in {:?}, {:?} ticks old; the stick before {stick_before:?} \
+         and after {stick_after:?}; closes of the route's own picture refused: {}",
+        drawn.map(|pose| pose.frame),
+        drawn.map(|pose| now.0.saturating_sub(pose.universe_tick.0)),
+        gateway_stats(&mut run.topo).sub_close_refused_authority,
+    );
+    assert!(
+        seen.is_some(),
+        "[{label}] the fixture: the galaxy's picture reaches the client"
+    );
+    assert!(
+        back.is_some(),
+        "[{label}] the fixture: the re-home brings the player back: sagas {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        pictures, first_pictures,
+        "[{label}] the one open picture is System 7's, the same subscription as at the start",
+    );
+    let grown: Vec<Option<u64>> = frame_then
+        .iter()
+        .map(|frame| frame.map(|frame| frame + 10))
+        .collect();
+    assert_eq!(
+        frame_later, grown,
+        "[{label}] a frame of System 7 comes at each tick"
+    );
+    assert_eq!(
+        drawn.map(|pose| pose.frame),
+        Some(frame_of(SYSTEM)),
+        "[{label}] the client draws the player in System 7",
+    );
+    assert_eq!(
+        chain, first_chain,
+        "[{label}] the chain of realms is the one before the player left",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] the stick answers after the return as it did before the player left",
+    );
+    assert!(
+        ended.is_some_and(|ticks| ticks <= 40),
+        "[{label}] the hand-over ends at most 40 ticks after the death: {ended:?}",
+    );
+}
+
+/// ★ G-LATE-HEAD (ADDED by ruling PH50, F4; the step 1 plan's §3.77 item 10): the head that brought the player home comes a
+/// second time, when the player is in the galaxy again at a newer fence. It moves nothing.
+#[test]
+fn g_late_head_an_older_head_does_not_take_the_stick_away() {
+    let label = "G-LATE-HEAD";
+    let mut run = a_player_leaves();
+    let home = run.home.node;
+    let (out, stick_at_home) = run.stick_at_home();
+    let way = run.out_and_re_homed();
+    let at_home = head_of(&mut run.topo, run.key);
+    let far = run.far.node;
+    drop(run.fabric.reregister(far));
+    let again = run.until(1_200, |run| run.is_settled_at(far));
+    let in_the_galaxy = head_of(&mut run.topo, run.key);
+    let idle_before = gateway_stats(&mut run.topo).player_heads_idle;
+    run.fabric.send_again(&SentCopy {
+        from: ORCH,
+        to: GATEWAY,
+        class: MsgClass::Saga,
+        bytes: vd_sim::io::bytes(
+            postcard::to_allocvec(&InterShardFlow::DirectoryReply(DirectoryReply::Head {
+                key: run.key,
+                record: at_home,
+            }))
+            .expect("a head encodes"),
+        ),
+    });
+    let _ = run.until(COPY_SETTLE_TICKS as u64, |_| false);
+    let idle = gateway_stats(&mut run.topo).player_heads_idle - idle_before;
+    let answer = run.stick_answers(far, out);
+    println!(
+        "[{label}] reading: the stick at home {stick_at_home:?}; {way:?}; home at {:?}, in the galaxy again after \
+         {again:?} ticks at {:?}; after the late head the stick in the galaxy {answer:?}; heads that moved nothing \
+         +{idle}",
+        at_home.map(|record| record.fence),
+        in_the_galaxy.map(|record| record.fence),
+    );
+    assert!(
+        way.back.is_some() & way.ended.is_some() & again.is_some(),
+        "[{label}] the fixture (★ ADDED after the controls): the player comes back, that hand-over ends, and the player is \
+         in the galaxy again: {way:?}, {again:?}",
+    );
+    assert_eq!(
+        (
+            at_home.map(|record| (record.authority.node(), record.fence)),
+            in_the_galaxy.map(|record| (record.authority.node(), record.fence)),
+        ),
+        (Some((home, Fence(3))), Some((far, Fence(4)))),
+        "[{label}] the fixture: home at fence 3, then in the galaxy at fence 4",
+    );
+    assert_eq!(
+        (answer.still, answer.inward),
+        (Some(0.0), Some(-CRUISE_MPS)),
+        "[{label}] the stick still works in the galaxy: {answer:?}",
+    );
+    assert_eq!(
+        idle, 1,
+        "[{label}] the gateway counts the head that moved nothing"
+    );
+}
+
+/// What a cut-off of the far shard read, in ticks.
+#[derive(Debug)]
+struct CutOff {
+    /// From the start to the commit that names the far shard.
+    committed: Option<u64>,
+    /// From the commit to the order to promote.
+    ordered: Option<u64>,
+    /// From the cut until the home shard holds the player and the directory names it.
+    back: Option<u64>,
+}
+
+impl Leaver {
+    /// ★ THE FAR SHARD IS ONLY CUT OFF from the orchestrator, in both directions, at the order to promote (before it, that
+    /// shard has no answer of the directory about the player, so it refuses a late promote). The orchestrator takes it as
+    /// dead and gives the player back; the player then holds its stick at `stick`; and the links are good again after
+    /// [`CUT_OFF_TICKS`], so the promote that waited on them reaches the far shard.
+    fn cut_off(&mut self, stick: i32) -> CutOff {
+        let (committed, _) = self.fly_to_the_commit();
+        let (home, far, thing) = (self.home.node, self.far.node, self.thing);
+        let ordered = self.until(40, |run| {
+            saga_states(&mut run.topo)
+                .iter()
+                .any(|state| state.starts_with("Promoting"))
+        });
+        let cut_at = self.topo.tick();
+        self.fabric
+            .flap(ORCH, far, TickId(cut_at.0 + CUT_OFF_TICKS));
+        hold_link(&self.fabric, far, ORCH, true);
+        let back = self.until(CUT_OFF_TICKS, |run| {
+            let named = head_of(&mut run.topo, run.key).map(|record| record.authority.node());
+            (named == Some(home)) & simulates_on(&mut run.topo, home, thing)
+        });
+        self.stick.set(stick);
+        while self.topo.tick().0 < cut_at.0 + CUT_OFF_TICKS {
+            let _ = self.until(1, |_| false);
+        }
+        hold_link(&self.fabric, far, ORCH, false);
+        CutOff {
+            committed,
+            ordered,
+            back,
+        }
+    }
+
+    /// The shard that the gateway's route of the player names.
+    fn route(&mut self) -> Option<NodeId> {
+        let session = session_of(&mut self.topo);
+        world_of(&mut self.topo, GATEWAY)
+            .resource::<GatewaySessions>()
+            .home_shard_of(session)
+    }
+}
+
+/// How long the far shard is cut off in G-FORMER-HOLDER: longer than a re-home takes (35 ticks, RUN, §3.70 item 7), and
+/// then as long as the player needs to fly from its place of return back through System 7's edge (under 40 ticks at
+/// 2 m/s), with a margin.
+const CUT_OFF_TICKS: u64 = 120;
+
+/// ★ G-FORMER-HOLDER, THE READING (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 5, 9 and 10): the galaxy's shard
+/// was only cut off ([`Leaver::cut_off`]), and the player stays in System 7. What F4 cures: the galaxy's word "the player
+/// is here" then moves nothing at the gateway. What it does not cure, and the reading states: the galaxy simulates a
+/// second player, and for how long (the class of F1c).
+///
+/// ★ CORRECTED after the first green run of the other cells: the player lets its stick go for the long wait. Before, it
+/// held the stick inward for 500 ticks, flew through the whole of System 7 and left it on the other side.
+///
+/// ★ ADDED after the controls: the pictures, the chain of realms and the one refused word. Without them this cell passed
+/// with the gateway's rule off, because the old word changed the chain only, and the stick stayed right.
+#[test]
+fn g_former_holder_the_galaxys_late_word_does_not_move_the_player() {
+    let label = "G-FORMER-HOLDER";
+    let mut run = a_player_leaves();
+    let (first_pictures, first_chain) = pictures_and_chain(&mut run.topo);
+    let (home, far, thing) = (run.home.node, run.far.node, run.thing);
+    let (_, stick_before) = run.stick_at_home();
+    let cut = run.cut_off(-1);
+    let first_double = run.until(100, |run| {
+        simulates_on(&mut run.topo, far, thing) & simulates_on(&mut run.topo, home, thing)
+    });
+    run.stick.set(0);
+    let double_ended = first_double.and_then(|_| {
+        run.until(600, |run| {
+            !(simulates_on(&mut run.topo, far, thing) & simulates_on(&mut run.topo, home, thing))
+        })
+    });
+    let refused = gateway_stats(&mut run.topo).former_holder_words_refused;
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let route = run.route();
+    run.stick.set(1);
+    let outward = run.until(40, |run| {
+        run.velocity_on(home).map(DVec3::length) == Some(CRUISE_MPS)
+    });
+    let out = run
+        .velocity_on(home)
+        .map_or(DVec3::ZERO, |vel| vel / CRUISE_MPS);
+    let stick_after = run.stick_answers(home, out);
+    println!(
+        "[{label}] reading: {cut:?}, cut off for {CUT_OFF_TICKS} ticks; after the links are good again: two shards \
+         simulate the player first after {first_double:?} ticks, and not any more after {double_ended:?} more (at most {} \
+         at one tick); the words of a former holder refused {refused}; the route {route:?}, the pictures {pictures:?}, the \
+         chain {chain:?}; outward again after {outward:?} ticks; the stick before {stick_before:?} and after \
+         {stick_after:?}; the head {:?}; the sagas {:?}",
+        run.most,
+        head_of(&mut run.topo, run.key),
+        saga_states(&mut run.topo),
+    );
+    assert!(
+        cut.committed.is_some() & cut.ordered.is_some() & cut.back.is_some(),
+        "[{label}] the fixture: the player leaves, the galaxy's shard is ordered to promote it, the orchestrator takes \
+         that shard as dead, and the player is back in System 7: {cut:?}",
+    );
+    assert_eq!(
+        route,
+        Some(home),
+        "[{label}] the route names System 7's shard, the one that the directory names",
+    );
+    assert_eq!(
+        refused, 1,
+        "[{label}] the gateway refuses the galaxy's word, and counts it"
+    );
+    assert_eq!(
+        (pictures, chain),
+        (first_pictures, first_chain),
+        "[{label}] the pictures and the chain of realms are the ones before the player left",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] the stick answers in System 7 as it did before the player left",
+    );
+}
+
+/// ★ G-FORMER-HOLDER b (ADDED after the first red run of F4's gates; the step 1 plan's §3.78): the same cut-off, and then
+/// the player leaves System 7 again. The galaxy's shard still simulates the body of its late promote, at fence 2, and the
+/// player's next hand-over comes to it at fence 4. Before F4 that promote STOPPED the galaxy's shard, and with it
+/// everyone in the galaxy (an older fault: part 2b's state guard did not know a body owned at an older fence).
+///
+/// ★ ADDED after a review of F4 (§3.80): the client never draws the player at the place of that older body. The input slot
+/// finds a body that simulates, so the galaxy's shard can say "the player is here" before the promote. THE PREDICTION, written
+/// before the run: the place drawn moves by at most 0.5 m from one tick to the next (5 ticks at the cruise of 2 m/s), from
+/// the repair of the links until the second hand-over ended. The envelope of that hand-over reaches the old body before the
+/// slot does, and it gives the body the player's own place.
+/// ★ CORRECTED after the first run: the prediction also said that the old body stands tens of metres away, and the cell read
+/// it at the repair of the links, when the galaxy's shard held an empty slot (0.0 m). Now the cell reads the old body at each
+/// tick while the directory still names System 7, and it requires that the old body stands at least 1 m from the player. So
+/// a picture of the old body would be a step that the first claim refuses.
+#[test]
+fn g_former_holder_b_a_player_that_leaves_again_does_not_stop_the_galaxys_shard() {
+    let label = "G-FORMER-HOLDER b";
+    let mut run = a_player_leaves();
+    let (home, far, thing) = (run.home.node, run.far.node, run.thing);
+    let (out, _) = run.stick_at_home();
+    let cut = run.cut_off(1);
+    // System 7 stands at the galaxy's centre, so a distance along the way out reads the same in both realms.
+    let along = |pose: StampedPose| {
+        let place = pose.pos.delta_m(LatticePos::ORIGIN, pose.frame.tier());
+        place.dot(out)
+    };
+    // Each tick: the place drawn, and how far from it the older body stands while the directory names System 7.
+    let drawn_m = std::cell::RefCell::new(Vec::new());
+    let apart_m = std::cell::RefCell::new(Vec::new());
+    let again = run.until(600, |run| {
+        let named = head_of(&mut run.topo, run.key).map(|record| record.authority.node());
+        let drawn = run.drawn().map(along);
+        let old_body = held(&mut run.topo, far, thing)
+            .filter(|h| h.simulates & (named == Some(home)))
+            .map(|h| along(h.pose));
+        apart_m
+            .borrow_mut()
+            .extend(drawn.zip(old_body).map(|(drawn, old)| old - drawn));
+        drawn_m.borrow_mut().push(drawn);
+        let ended = live_sagas(&mut run.topo) == 0;
+        ended & (named == Some(far)) & simulates_on(&mut run.topo, far, thing)
+    });
+    let bodies = [home, far].map(|node| {
+        world_of(&mut run.topo, node)
+            .resource::<vd_sim::stub::Dots>()
+            .0
+            .values()
+            .filter(|dot| (dot.entity == thing) & dot.authority.simulates())
+            .count()
+    });
+    let route = run.route();
+    let head =
+        head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence));
+    let answer = run.stick_answers(far, out);
+    let drawn_m: Vec<f64> = drawn_m.into_inner().into_iter().flatten().collect();
+    let largest_step_m = drawn_m
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f64::max);
+    let apart_m = apart_m.into_inner();
+    let nearest_m = apart_m
+        .iter()
+        .map(|m| m.abs())
+        .fold(f64::INFINITY, f64::min);
+    println!(
+        "[{label}] reading: {cut:?}, cut off for {CUT_OFF_TICKS} ticks; in the galaxy again {again:?} ticks after the links \
+         are good, the head {head:?}, the route {route:?}; the bodies that simulate the player in System 7 and in the \
+         galaxy {bodies:?} (at most {} shards at one tick); the client drew the player from {:?} to {:?} m out, with a \
+         largest step of {largest_step_m} m from one tick to the next; the older body stood in {} ticks before the second \
+         commit, from {:?} to {:?} m ahead of the place drawn, {nearest_m} m at the nearest; the stick there {answer:?}",
+        run.most,
+        drawn_m.first(),
+        drawn_m.last(),
+        apart_m.len(),
+        apart_m.first(),
+        apart_m.last(),
+    );
+    assert!(
+        cut.committed.is_some() & cut.ordered.is_some() & cut.back.is_some(),
+        "[{label}] the fixture: the player leaves, the galaxy's shard is ordered to promote it, the orchestrator takes \
+         that shard as dead, and the player is back in System 7: {cut:?}",
+    );
+    assert!(
+        again.is_some(),
+        "[{label}] the player is in the galaxy again and its hand-over ended: head {head:?}, sagas {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        (head, route, bodies),
+        (Some((far, Fence(4))), Some(far), [0, 1]),
+        "[{label}] one body, in the galaxy, at the directory's fence, and the route names it",
+    );
+    assert_eq!(
+        (answer.still, answer.inward),
+        (Some(0.0), Some(-CRUISE_MPS)),
+        "[{label}] the stick works in the galaxy: {answer:?}",
+    );
+    assert!(
+        !apart_m.is_empty() & (nearest_m >= 1.0),
+        "[{label}] the fixture: the older body stands apart from the player: {nearest_m} m in {} ticks",
+        apart_m.len(),
+    );
+    assert!(
+        (largest_step_m > 0.0) & (largest_step_m <= 0.5),
+        "[{label}] the client draws the player on its own way out, never at the old body: {largest_step_m} m",
+    );
+}
+
+/// ★ G-REHOME-PARENT (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 1, 4 and 10): after a hull's re-home the
+/// orchestrator's note, the realm lifecycle's row and the chain of those aboard name the parent that holds the hull. Before
+/// F4 they named the dead galaxy.
+///
+/// ★ CORRECTED after the first red run: the gate reads EVERY row of the hull (a realm has one parent, so it has one row),
+/// and the chain from the galaxy down, because this rig states the galaxy as the top of each shard's own coordinate.
+#[test]
+fn g_rehome_parent_a_hulls_chain_names_the_parent_that_holds_it() {
+    let label = "G-REHOME-PARENT";
+    let mut run = a_hull_leaves();
+    let (_, chain_aboard) = pictures_and_chain(&mut run.topo);
+    let rows_aboard = hull_rows(&mut run.topo);
+    let way = run.out_and_re_homed();
+    for _ in 0..COPY_SETTLE_TICKS {
+        tick(&mut run.topo);
+    }
+    let (_, chain) = pictures_and_chain(&mut run.topo);
+    let rows = hull_rows(&mut run.topo);
+    let lifecycle =
+        world_of(&mut run.topo, ORCH).resource::<vd_node::rlm_runtime::RlmReconcilerRes>();
+    let counts = (
+        lifecycle.reparents_applied,
+        lifecycle.reparents_unresolved,
+        lifecycle.exterior_moves_told,
+    );
+    // The pilot turns the hull round: its push reaches the parent that holds the hull.
+    let fast = hull_on_the_way_out(&mut run.topo).map(|(_, out_mps)| out_mps);
+    run.stick.set(-1);
+    let pushed = run.until(60, |run| {
+        hull_on_the_way_out(&mut run.topo).map(|(_, out_mps)| out_mps) < fast
+    });
+    let from = hull_on_the_way_out(&mut run.topo).map(|(_, out_mps)| out_mps);
+    let _ = run.until(20, |_| false);
+    let to = hull_on_the_way_out(&mut run.topo).map(|(_, out_mps)| out_mps);
+    let braked = from.zip(to).map(|(from, to)| (from - to) / (20.0 * TICK_S));
+    println!(
+        "[{label}] reading: {way:?}; the pilot's chain aboard in System 7 {chain_aboard:?}, after the return {chain:?}; \
+         the lifecycle's rows of the hull {rows_aboard:?} aboard, {rows:?} after the return; (reparents applied, not \
+         resolved, gateways told) {counts:?}; the hull outward at {fast:?} m/s; the pilot's stick inward slows it after \
+         {pushed:?} ticks, at {braked:?} m/s²",
+    );
+    assert!(
+        way.ended.is_some(),
+        "[{label}] the fixture: the re-home brings the hull back, and its hand-over ends"
+    );
+    assert!(
+        braked.is_some_and(|rate| (rate - 2.0).abs() < 1.0e-3),
+        "[{label}] the pilot's push turns the hull at its engine's 2 m/s²: {braked:?}",
+    );
+    let under_system_7 = vec![RealmId::Galaxy(GALAXY_SEED), SYSTEM, hull_realm()];
+    assert_eq!(
+        chain, under_system_7,
+        "[{label}] the chain of the pilot is the galaxy, System 7, the hull",
+    );
+    assert_eq!(
+        rows,
+        vec![under_system_7],
+        "[{label}] the lifecycle holds one row of the hull, under System 7",
+    );
+}
+
+/// Every row that the realm lifecycle holds for the hull: the chain of realms of each, from its top.
+fn hull_rows(topo: &mut Topology) -> Vec<Vec<RealmId>> {
+    world_of(topo, ORCH)
+        .resource::<vd_node::rlm_runtime::RlmReconcilerRes>()
+        .ledger()
+        .iter()
+        .map(|(_, cell)| cell.coord.lineage_realms())
+        .filter(|chain| chain.last() == Some(&hull_realm()))
+        .collect()
+}
+
+// ── ★ G-NEW-SHARD (ADDED after a review of F4; ruling PH50; the step 1 plan's §3.80) ──────────────────────────────────
+//
+// In the cells above the home shard lives on, and the gateway still holds its picture. Here BOTH shards die at the commit,
+// and the home realm lives again on a new process that holds nothing of the player. So the body lands with no client, the
+// input slot joins it, and the new shard's own word opens the picture. Three ways ([`LivesAgain`]), on two pairs of realms.
+//
+// WHAT EACH WAY MUST READ (written before the first run; predicted: PASS on F4's code):
+// - the directory names the new process at fence 3, one body of the player stands there, and never two live shards simulate it;
+// - the slots that joined a landed body: 1 where the landing comes first, 0 where the slot comes first;
+// - one open picture: on another computer it is the new shard's, with another subscription than at the start; on the same
+//   computer it is the one of the start;
+// - a frame of it comes at each tick, the client draws the player in its home realm, and the chain of realms is the one
+//   before the player left;
+// - the stick answers as it did before the player left, and the hand-over ends.
+//
+// ★ CORRECTED after the first run: the two cells on the same computer FAILED. The new process counts its frames from 0, and
+// the client dropped each of them, because it had drawn frame 254 of the old process. Its picture stood still for 253 ticks
+// after the end of the hand-over. The fault is older than F4; the order of a subscription's frames cured it
+// (`vd_wire::channels::FrameOrder`). ★ ADDED with that cure, for each way:
+// - the client draws the player at home 3 ticks after the hand-over's end, as old as a picture always is; it refuses no frame.
+//
+// THE CONTROLS (predicted): with the join off, the two ways with the landing first FAIL (two bodies, and the stick reaches
+// the empty one). With the slot's word off, the way on another computer with the landing first FAILS (no picture opens, and
+// the hand-over stays). With the landing's word off, the way with the slot first FAILS in the same form. ★ RUN: each control
+// fails the predicted cells on both pairs of realms, and no other cell.
+
+/// How the home realm lives again after its shard died.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LivesAgain {
+    /// On another computer, 60 ticks (3 s) after the death: the re-home lands first, and then the slot comes.
+    AnotherComputer,
+    /// On another computer, 5 ticks after the death. The orchestrator's messages to the new shard wait on their link until
+    /// the player's slot is there, so the slot comes first.
+    AnotherComputerSlotFirst,
+    /// On the same computer, 60 ticks after the death: a new process with the number of the old one.
+    SameComputer,
+}
+
+impl Leaver {
+    /// ★ THE HOME REALM LIVES AGAIN on a new process with the number `new`. The process gets what its boot gives it: the
+    /// realm's config, the shard's kind and the realm's forest. It gets nothing else of the dead one.
+    ///
+    /// On another computer the dead shard's leases are freed first, as the lifecycle manager does for a shard that does not
+    /// run any more (`RlmReconcilerRes::reap_retired_heads`; that manager is inert in these rigs). Then the new shard asks
+    /// the directory for its realm by its own message.
+    fn home_lives_again(&mut self, new: NodeId) {
+        let old = self.home.node;
+        let (config, kind, forest) = {
+            let world = world_of(&mut self.topo, old);
+            let forest = std::mem::take(&mut *world.resource_mut::<vd_sim::stub::RealmRegions>());
+            (
+                world.resource::<vd_sim::stub::StubConfig>().clone(),
+                world.resource::<vd_sim::runtime::NodeIdentity>().kind,
+                forest,
+            )
+        };
+        if new != old {
+            let directory = &mut world_of(&mut self.topo, ORCH)
+                .resource_mut::<vd_node::orchestrator::DirectoryRes>()
+                .0;
+            let leases: Vec<(DirectoryKey, Fence)> = directory
+                .entries()
+                .filter(|(key, record)| {
+                    matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_))
+                        & (record.authority.node() == old)
+                })
+                .map(|(key, record)| (*key, record.fence))
+                .collect();
+            for (key, fence) in leases {
+                let _ = directory.revoke(key, fence);
+            }
+        }
+        start_shard(&mut self.topo, &self.fabric, new, kind, config);
+        *world_of(&mut self.topo, new).resource_mut::<vd_sim::stub::RealmRegions>() = forest;
+        self.home.node = new;
+        if !self.shards.contains(&new) {
+            self.shards.push(new);
+        }
+    }
+
+    /// The thing as the client draws it now.
+    fn drawn(&mut self) -> Option<StampedPose> {
+        let thing = self.thing;
+        with_client(&mut self.topo, |client| {
+            client.view.poses.get(&thing).copied()
+        })
+    }
+
+    /// How old the drawn thing is against the clock of `node`, in ticks.
+    fn drawn_age(&mut self, node: NodeId) -> Option<u64> {
+        let now = now_on(&mut self.topo, node);
+        self.drawn()
+            .map(|pose| now.0.saturating_sub(pose.universe_tick.0))
+    }
+
+    /// The bodies of the thing on `node`, of every authority.
+    fn bodies_on(&mut self, node: NodeId) -> usize {
+        world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::Dots>()
+            .0
+            .values()
+            .filter(|dot| dot.entity == self.thing)
+            .count()
+    }
+
+    /// Hold the orchestrator's messages to `new` from the grant of its realm until the player's slot is there: the records of
+    /// the player there then (`Some(None)`: a slot with no thing in it).
+    fn slot_before_the_landing(&mut self, new: NodeId) -> Option<Option<Vec<u8>>> {
+        let granted = self.until(40, |run| {
+            world_of(&mut run.topo, new)
+                .resource::<vd_sim::stub::RealmAuthority>()
+                .0
+                .is_some()
+        });
+        assert!(
+            granted.is_some(),
+            "the fixture: the new shard holds its realm"
+        );
+        hold_link(&self.fabric, ORCH, new, true);
+        let thing = self.thing;
+        let _ = self.until(200, |run| held(&mut run.topo, new, thing).is_some());
+        let there = held(&mut self.topo, new, thing).map(|h| h.records);
+        hold_link(&self.fabric, ORCH, new, false);
+        there
+    }
+}
+
+/// ★ G-NEW-SHARD for the player that `boot` sends out of its home realm: the claims above. One function for each way and each
+/// pair of realms.
+///
+/// Example: a player flies out of System 7 into the galaxy. One computer runs both shards, and it stops. Three seconds later
+/// System 7 runs on another computer. The player is back at the edge of System 7, sees it, and its stick works.
+fn a_player_comes_home_to_a_new_shard(label: &str, boot: fn() -> Leaver, lives: LivesAgain) {
+    let mut run = boot();
+    let (old, far) = (run.home.node, run.far.node);
+    let (first_pictures, first_chain) = pictures_and_chain(&mut run.topo);
+    let (out, stick_before) = run.stick_at_home();
+    let age_before = run.drawn_age(old);
+    let (committed, _) = run.fly_to_the_commit();
+    run.fabric.kill(far);
+    run.fabric.kill(old);
+    let (new, no_shard_ticks) = match lives {
+        LivesAgain::AnotherComputer => (SPARE, 60),
+        LivesAgain::AnotherComputerSlotFirst => (SPARE, 5),
+        LivesAgain::SameComputer => (old, 60),
+    };
+    let _ = run.until(no_shard_ticks, |_| false);
+    run.home_lives_again(new);
+    let slot_first = lives == LivesAgain::AnotherComputerSlotFirst;
+    let there = slot_first.then(|| run.slot_before_the_landing(new));
+    let (back, ended) = run.home_again();
+    let ended_at = now_on(&mut run.topo, new);
+    let seen = run.until(400, |run| {
+        run.drawn()
+            .is_some_and(|pose| pose.universe_tick >= ended_at)
+    });
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let newest = |run: &mut Leaver| -> Vec<Option<u64>> {
+        pictures
+            .iter()
+            .map(|(_, sub)| newest_frame_on(&mut run.topo, *sub))
+            .collect()
+    };
+    let frames_then = newest(&mut run);
+    let refused_then = frames_refused(&mut run.topo);
+    let _ = run.until(10, |_| false);
+    let frames_later = newest(&mut run);
+    let refused_later = frames_refused(&mut run.topo);
+    let refused = (
+        refused_later.0 - refused_then.0,
+        refused_later.1 - refused_then.1,
+    );
+    let drawn = run.drawn();
+    let age = run.drawn_age(new);
+    let head =
+        head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence));
+    let bodies = run.bodies_on(new);
+    let joined = stats(&mut run.topo, new).input_slots_joined;
+    let gateway = gateway_stats(&mut run.topo);
+    let stick_after = run.stick_answers(new, out);
+    println!(
+        "[{label}] reading: {lives:?}; the pictures at the start {first_pictures:?}; out after {committed:?} ticks; the \
+         player there before the landing {:?}; back {back:?} ticks after the new shard's start, the hand-over at its end \
+         after {ended:?}; the client draws it there {seen:?} ticks after that end; the head {head:?}; bodies there {bodies}, \
+         slots joined {joined}, at most {} live shards simulated the player; the pictures {pictures:?}, the chain {chain:?}; \
+         the newest frames {frames_then:?} and 10 ticks later {frames_later:?}, frames refused in them by the client and by \
+         the gateway {refused:?}; the client draws the player in {:?}, {age:?} ticks old, and {age_before:?} before it left; \
+         heads that moved the session {}, that moved nothing {}, words refused {}; the stick before {stick_before:?} and \
+         after {stick_after:?}; the sagas {:?}",
+        there
+            .as_ref()
+            .map(|there| there.as_ref().map(|records| records.is_some())),
+        run.most,
+        drawn.map(|pose| pose.frame),
+        gateway.player_heads_applied,
+        gateway.player_heads_idle,
+        gateway.former_holder_words_refused,
+        saga_states(&mut run.topo),
+    );
+    assert!(
+        committed.is_some() & (there.is_none() | (there == Some(Some(None)))),
+        "[{label}] the fixture: the player leaves; where the slot comes first, it holds no thing when the orchestrator's \
+         messages go on: {there:?}",
+    );
+    assert_eq!(
+        (head, bodies, joined),
+        (Some((new, Fence(3))), 1, u64::from(!slot_first)),
+        "[{label}] the directory names the new shard, one body stands there, and the slots that joined a landed body",
+    );
+    assert!(
+        back.is_some() & (run.most <= 1),
+        "[{label}] the player is back, and at most one live shard simulated it at a tick: {back:?}, {}",
+        run.most,
+    );
+    let shards: Vec<NodeId> = pictures.iter().map(|(shard, _)| *shard).collect();
+    assert_eq!(
+        (shards, pictures == first_pictures),
+        (vec![new], new == old),
+        "[{label}] one open picture, the new shard's; on the same computer it is the one of the start: {pictures:?}",
+    );
+    let grown: Vec<Option<u64>> = frames_then
+        .iter()
+        .map(|frame| frame.map(|frame| frame + 10))
+        .collect();
+    assert_eq!(
+        (frames_later, frames_then.iter().all(Option::is_some)),
+        (grown, true),
+        "[{label}] a frame of the new shard comes at each tick",
+    );
+    assert_eq!(
+        (drawn.map(|pose| pose.frame), chain),
+        (Some(frame_of(run.home.realm)), first_chain),
+        "[{label}] the client draws the player in its home realm, under the chain of realms from before",
+    );
+    assert_eq!(
+        (seen, age, refused),
+        (age_before, age_before, (0, 0)),
+        "[{label}] the client draws the player at home as soon as a frame can come, as fresh as before it left, and no \
+         frame is refused",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] the stick answers after the return as it did before the player left",
+    );
+    assert!(
+        ended.is_some(),
+        "[{label}] the hand-over ends: sagas {:?}",
+        saga_states(&mut run.topo),
+    );
+}
+
+/// The two pairs of realms of G-NEW-SHARD, with a spare computer.
+fn a_player_leaves_system_7_with_a_spare() -> Leaver {
+    a_player_leaves_system_7(0x0051_931E, &[SPARE])
+}
+
+/// See [`a_player_leaves_system_7_with_a_spare`].
+fn a_player_leaves_planet_7_with_a_spare() -> Leaver {
+    a_player_leaves_planet_7(0x0051_931F, &[SPARE])
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_star_system_on_another_computer() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, System 7 on another computer",
+        a_player_leaves_system_7_with_a_spare,
+        LivesAgain::AnotherComputer,
+    );
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_star_system_where_the_slot_comes_first() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, System 7 on another computer, the slot first",
+        a_player_leaves_system_7_with_a_spare,
+        LivesAgain::AnotherComputerSlotFirst,
+    );
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_star_system_on_the_same_computer() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, System 7 on the same computer",
+        a_player_leaves,
+        LivesAgain::SameComputer,
+    );
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_planet_on_another_computer() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, the planet on another computer",
+        a_player_leaves_planet_7_with_a_spare,
+        LivesAgain::AnotherComputer,
+    );
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_planet_where_the_slot_comes_first() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, the planet on another computer, the slot first",
+        a_player_leaves_planet_7_with_a_spare,
+        LivesAgain::AnotherComputerSlotFirst,
+    );
+}
+
+#[test]
+fn g_new_shard_a_player_comes_home_to_its_planet_on_the_same_computer() {
+    a_player_comes_home_to_a_new_shard(
+        "G-NEW-SHARD, the planet on the same computer",
+        a_player_leaves_its_planet,
+        LivesAgain::SameComputer,
+    );
+}
+
+/// ★ THE LOG-OUT IN THE OUTAGE (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 9 and 10): A READING THAT STATES A
+/// DEFECT older than F4 (D-23's form after the commit, and D-34), so that its cure turns it round.
+///
+/// Example: a player flies into the galaxy, and the galaxy's shard dies. The player sees a frozen picture and logs out. The
+/// re-home still brings its body home. Nobody tells System 7 that the player left, so the body stays there with no client,
+/// and the hand-over waits without end for a picture that nobody looks at.
+#[test]
+fn the_log_out_in_the_outage_leaves_the_hand_over_open_and_the_body_in_its_star_system() {
+    let label = "THE LOG-OUT";
+    let mut run = a_player_leaves();
+    let home = run.home.node;
+    let (committed, _) = run.fly_to_the_commit();
+    let far = run.far.node;
+    run.fabric.kill(far);
+    let _ = run.until(5, |_| false);
+    with_client(&mut run.topo, ScriptedClient::send_bye);
+    let back = run.until(1_500, |run| run.is_at(home));
+    let _ = run.until(600, |_| false);
+    let body = held(&mut run.topo, home, run.thing).map(|h| h.simulates);
+    let open = saga_states(&mut run.topo);
+    let sessions = world_of(&mut run.topo, GATEWAY)
+        .resource::<GatewaySessions>()
+        .len();
+    println!(
+        "[{label}] reading: out after {committed:?} ticks; the log-out 5 ticks after the death; back after {back:?} ticks; \
+         600 ticks later System 7's body of the player (does it simulate) {body:?}, the sessions at the gateway \
+         {sessions}, the hand-overs open {open:?}",
+    );
+    assert_eq!(
+        (body, sessions, open.len()),
+        (Some(true), 0, 1),
+        "[{label}] a defect older than F4: one body with no client and one open hand-over stay; a cure makes both go",
+    );
+}
+
+// ── ★ G-TRUE-REQUEST (ADDED by ruling PH50, F4, after a trace of G-FORMER-HOLDER; the step 1 plan's §3.79) ────────────
+//
+// A shard says a crossing request again while nobody answers it. A thing that a re-home brought back asks for the dead
+// galaxy; then it comes back inside its realm; then the galaxy's shard lives again. The old request is not true any more:
+// (a) the fixture: after its return the thing asked for the realm whose shard is dead, and it is inside its own realm's edge
+//     when that shard lives again;
+// (b) no hand-over opens in all the lives of a request;
+// (c) the directory names the home shard at the same fence at each tick, and a player's stick answers at once;
+// (d) the thing flies out again, and then it crosses: the request that is true goes.
+//
+// ★ CORRECTED after the first run on the cure: the fixture first asked that the old request still stands in (a). The cure
+// takes a hull's request back while the hull still flies in, because its scan measures the place that the hull reaches in the
+// request's life (the early start). So a hull has two cells: the dead shard lives again when that measured place is inside,
+// and when the hull itself is inside.
+
+/// The release edge of the rigs' realms stands 2 m outside their shells ([`walk_band`]): a thing is back in its realm when
+/// it is inside that edge.
+const RELEASE_M: f64 = 2.0;
+
+impl Leaver {
+    /// The thing's way out from its home realm's centre and its speed along it, in metres and metres a second, as the home
+    /// shard holds them; `None` while that shard does not hold it.
+    fn on_the_way_out(&mut self) -> Option<(f64, f64)> {
+        if matches!(self.key, DirectoryKey::Ship(_)) {
+            return hull_on_the_way_out(&mut self.topo);
+        }
+        let pose = held(&mut self.topo, self.home.node, self.thing)
+            .filter(|h| h.simulates)?
+            .pose;
+        let place = pose.pos.delta_m(LatticePos::ORIGIN, pose.frame.tier());
+        Some((place.length(), pose.vel.dot(place.normalize_or_zero())))
+    }
+
+    /// Set the stick that `pilot` gives for the thing's way out and its speed along it.
+    fn steer(&mut self, pilot: fn(f64, f64) -> i32) {
+        if let Some((out_m, out_mps)) = self.on_the_way_out() {
+            self.stick.set(pilot(out_m, out_mps));
+        }
+    }
+
+    /// The crossing request that stands at the home shard for the thing: the realm that it names, and its re-drives so far.
+    fn request_in_flight(&mut self) -> Option<(RealmId, u32)> {
+        let state = *world_of(&mut self.topo, self.home.node)
+            .resource::<vd_sim::stub::CrossingProgress>()
+            .0
+            .get(&self.thing)?;
+        state
+            .latched_crossing
+            .map(|request| (request.to_realm, state.redrives_spent))
+    }
+
+    /// Whether the thing is back inside the edge of its realm's shell of `shell_m`, by the place that its shard's scan
+    /// measures: a player's own place, and for a hull the place that it reaches in a request's life (the early start). With
+    /// `itself` the thing's own place is inside too.
+    fn is_back_inside(&mut self, shell_m: f64, itself: bool) -> bool {
+        let lead_s = match self.key {
+            DirectoryKey::Ship(_) => f64::from(armed_request_ttl_ticks()) * TICK_S,
+            _ => 0.0,
+        };
+        let edge_m = shell_m + RELEASE_M;
+        self.on_the_way_out().is_some_and(|(out_m, out_mps)| {
+            ((out_m + out_mps * lead_s).abs() < edge_m) & (!itself | (out_m.abs() < edge_m))
+        })
+    }
+}
+
+/// A player's stick back into its realm: inward until the player is inside the 20 m shell, then let go.
+fn fly_back_inside(out_m: f64, _out_mps: f64) -> i32 {
+    if out_m > 20.0 { -1 } else { 0 }
+}
+
+/// ★ G-TRUE-REQUEST for the thing that `boot` sends out of its home realm, a shell of `shell_m`: the claims (a) to (d)
+/// above. `pilot` brings it back inside and keeps it there; the dead shard lives again when the thing is back inside by the
+/// place that the scan measures, or with `itself` when its own place is inside too. One function for all things.
+///
+/// Example: the galaxy's shard dies when a player flies into it, and the player is back at the edge of System 7. The player
+/// turns round, flies 3 m into System 7 and stands there. Two seconds later the galaxy's shard lives again. Nothing happens
+/// to the player: its stick works at each moment.
+///
+/// Predicted on today's code: FAILED at (b) for each thing, because the home shard says the old request again within 57
+/// ticks after the galaxy lives. A player: the hand-over is open for about 32 ticks and ends by the abort; the player stays
+/// at fence 3, and its stick answers after about 25 to 35 ticks in place of 3. A hull: the directory names the galaxy at
+/// fence 4 while the hull is inside System 7, because a hull's flush does not read whether the hull left; then the galaxy
+/// gives it back at fence 5.
+fn a_thing_back_inside_stays(
+    label: &str,
+    boot: fn() -> Leaver,
+    shell_m: f64,
+    itself: bool,
+    pilot: fn(f64, f64) -> i32,
+) {
+    let mut run = boot();
+    let (home, far) = (run.home.node, run.far.node);
+    let is_player = matches!(run.key, DirectoryKey::Entity(_));
+    let way = run.out_and_re_homed();
+    let mut asked = run.request_in_flight().map(|(realm, _)| realm);
+    let mut turned = None;
+    for n in 1..=600 {
+        run.steer(pilot);
+        let _ = run.until(1, |_| false);
+        asked = asked.or(run.request_in_flight().map(|(realm, _)| realm));
+        if run.is_back_inside(shell_m, itself) {
+            turned = Some(n);
+            break;
+        }
+    }
+    let (request, place) = (run.request_in_flight(), run.on_the_way_out());
+    let at_home = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+    // The shard that comes back keeps its own world, as a shard that was cut off does.
+    drop(run.fabric.reregister(far));
+    let lives = armed_request_ttl_ticks() * (armed_crossing_redrive_budget() + 1);
+    let mut heads = vec![at_home];
+    let mut opened: Option<(u32, u32)> = None;
+    let mut states: Vec<String> = Vec::new();
+    // The player's stick from rest: the tick when it is pushed inward, and the ticks until the player flies at the cruise.
+    // It is pushed when a hand-over holds the player, or 40 ticks before the end.
+    let (mut pushed, mut answered): (Option<u32>, Option<u32>) = (None, None);
+    for n in 1..=lives {
+        match (pushed, answered) {
+            (Some(_), None) => run.stick.set(-1),
+            _ => run.steer(pilot),
+        }
+        let _ = run.until(1, |_| false);
+        let now = saga_states(&mut run.topo);
+        if !now.is_empty() {
+            let (first, count) = opened.unwrap_or((n, 0));
+            opened = Some((first, count + 1));
+            let names = now.iter().map(|state| {
+                state
+                    .split([' ', '{'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            states.extend(names);
+            states.dedup();
+        }
+        let head = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+        if heads.last() != Some(&head) {
+            heads.push(head);
+        }
+        let flies = run.velocity_on(home).map(DVec3::length) == Some(CRUISE_MPS);
+        answered = answered.or(pushed.filter(|_| flies).map(|from| n - from));
+        let held = now.iter().any(|state| state.starts_with("Freezing"));
+        pushed = pushed.or((is_player & (held | (n + 40 == lives))).then_some(n));
+    }
+    let stays = run.is_settled_at(home);
+    run.stick.set(1);
+    let again = run.until(1_200, |run| run.is_settled_at(far));
+    let then = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+    println!(
+        "[{label}] reading: {way:?}; back inside the edge after {turned:?} ticks at {place:?} (m, m/s outward), the request \
+         that stands then {request:?}; in {lives} ticks after the dead shard lives again: a hand-over opened (at the tick, \
+         for how many) {opened:?} with the states {states:?}, the heads {heads:?}; the stick pushed inward from rest at \
+         {pushed:?}, the ticks to the cruise {answered:?}; settled at home {stays}; then out again after {again:?} ticks \
+         at {then:?}",
+    );
+    assert!(
+        way.ended.is_some() & turned.is_some(),
+        "[{label}] (a) the fixture: the re-home brings the thing back, and it comes back inside: {way:?}, {turned:?}",
+    );
+    assert_eq!(
+        asked,
+        Some(run.far.realm),
+        "[{label}] (a) the fixture: after its return the thing asked for the realm whose shard is dead",
+    );
+    assert_eq!(
+        opened, None,
+        "[{label}] (b) the old request opens no hand-over: {states:?}",
+    );
+    assert_eq!(
+        (heads, stays),
+        (vec![Some((home, Fence(3)))], true),
+        "[{label}] (c) the thing stays at its home shard, at the fence of its return",
+    );
+    assert_eq!(
+        answered,
+        is_player.then_some(3),
+        "[{label}] (c) the player's stick answers after 3 ticks, as before it left",
+    );
+    assert_eq!(
+        (again.is_some(), then),
+        (true, Some((far, Fence(4)))),
+        "[{label}] (d) the thing flies out again and crosses: {again:?}",
+    );
+}
+
+#[test]
+fn g_true_request_a_player_back_in_its_star_system_stays_there() {
+    a_thing_back_inside_stays(
+        "G-TRUE-REQUEST, System 7",
+        a_player_leaves,
+        20.0,
+        true,
+        fly_back_inside,
+    );
+}
+
+#[test]
+fn g_true_request_a_player_back_on_its_planet_stays_there() {
+    a_thing_back_inside_stays(
+        "G-TRUE-REQUEST, the planet",
+        a_player_leaves_its_planet,
+        PLANET_SHELL_M,
+        true,
+        fly_back_inside,
+    );
+}
+
+#[test]
+fn g_true_request_a_hull_that_flies_back_in_stays_in_its_star_system() {
+    a_thing_back_inside_stays(
+        "G-TRUE-REQUEST, a hull on its way in",
+        a_hull_leaves,
+        60.0,
+        false,
+        fly_to_the_centre,
+    );
+}
+
+#[test]
+fn g_true_request_a_hull_back_in_its_star_system_stays_there() {
+    a_thing_back_inside_stays(
+        "G-TRUE-REQUEST, a hull inside",
+        a_hull_leaves,
+        60.0,
+        true,
+        fly_to_the_centre,
+    );
+}
+
+/// ★ THE QUICK TURN (ADDED by ruling PH50, F4; a reading of a limit that G-TRUE-REQUEST does not cure; the step 1 plan's
+/// §3.79): every shard lives, and the thing that `boot` sends out turns back in the tick after its shard asked for the
+/// crossing. `pilot` flies it back. The reading: the hand-overs, the directory's heads, and for a player the ticks that its
+/// stick stays dead.
+///
+/// Example: a player crosses the edge of System 7 by 5 cm and turns round at once. The galaxy's hand-over is on its way, so
+/// the gateway holds the stick until the hand-over ends by its abort.
+///
+/// Predicted. A player: one hand-over opens within 2 ticks, is open for about 30 ticks (the freeze waits 24) and ends by
+/// its abort; the head stays; the stick that is let go in the freeze stops the player after about 25 to 30 ticks. A hull: it
+/// goes to the galaxy and comes back, two hand-overs, because a hull's hand-over starts early and does not ask again.
+fn a_quick_turn(label: &str, boot: fn() -> Leaver, pilot: fn(f64, f64) -> i32) -> Vec<NodeId> {
+    let mut run = boot();
+    let home = run.home.node;
+    let is_player = matches!(run.key, DirectoryKey::Entity(_));
+    let asked = run.until(1_200, |run| run.request_in_flight().is_some());
+    let place = run.on_the_way_out();
+    let mut heads = vec![head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence))];
+    let mut open_at: Vec<u32> = Vec::new();
+    let (mut let_go, mut stopped): (Option<u32>, Option<u32>) = (None, None);
+    for n in 1..=400 {
+        match (is_player, let_go) {
+            (true, None) => run.stick.set(-1),
+            (true, Some(_)) => run.stick.set(0),
+            (false, _) => run.steer(pilot),
+        }
+        let _ = run.until(1, |_| false);
+        let now = saga_states(&mut run.topo);
+        open_at.extend((!now.is_empty()).then_some(n));
+        let head = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+        if heads.last() != Some(&head) {
+            heads.push(head);
+        }
+        let stands = run.velocity_on(home).map(DVec3::length) == Some(0.0);
+        stopped = stopped.or(let_go.filter(|_| stands).map(|from| n - from));
+        let frozen = now.iter().any(|state| state.starts_with("Freezing"));
+        let_go = let_go.or((is_player & frozen).then_some(n));
+    }
+    let settled = run.is_settled_at(home);
+    println!(
+        "[{label}] reading: asked after {asked:?} ticks at {place:?} (m, m/s outward); then a hand-over open at the ticks \
+         {:?} to {:?}, {} ticks in all; the heads {heads:?}; the stick let go at {let_go:?} stops the player after \
+         {stopped:?} ticks; settled at home {settled}",
+        open_at.first(),
+        open_at.last(),
+        open_at.len(),
+    );
+    assert!(
+        asked.is_some() & settled,
+        "[{label}] the thing asks, and it is at home with no hand-over open in the end: {asked:?}, {settled}",
+    );
+    heads.iter().flatten().map(|(node, _)| *node).collect()
+}
+
+#[test]
+fn the_quick_turn_of_a_player_ends_by_the_abort() {
+    let holders = a_quick_turn("THE QUICK TURN, a player", a_player_leaves, fly_back_inside);
+    assert_eq!(holders, [SHARD], "the player never leaves its star system");
+}
+
+#[test]
+fn the_quick_turn_of_a_hull_crosses_and_comes_back() {
+    let holders = a_quick_turn("THE QUICK TURN, a hull", a_hull_leaves, fly_to_the_centre);
+    assert_eq!(
+        holders.len(),
+        3,
+        "the hull leaves and comes back: {holders:?}"
     );
 }
 

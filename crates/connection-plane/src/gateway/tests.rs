@@ -1898,6 +1898,8 @@ fn a_crossing_overlap_holds_both_chains_and_derives_the_child_window_on_the_pare
     // registry are exactly what the gateway already held.
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // Occupants(System(7)) on SHARD == WindowId(1)
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let ready = rig.tick(vec![wire(
         DEST,
         MsgClass::Control,
@@ -2408,15 +2410,16 @@ fn garbage_wrong_classes_and_notices_are_counted_or_skipped() {
             &ClientControlMsg::Pong { nonce: 2 },
         ),
     ]);
-    // Entity heads carry no gateway obligation.
+    // ★ The head of a player that is not here moves nothing, and it is counted (F4).
     let _ = rig.tick(vec![wire(
         ORCH,
         MsgClass::Saga,
-        &DirectoryReply::Head {
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
             key: DirectoryKey::Entity(EntityId(9)),
             record: None,
-        },
+        }),
     )]);
+    assert_eq!(rig.stats().player_heads_idle, 1);
     // A Frame on the Control class is a peer bug, counted.
     let before = rig.stats().undecodable;
     let _ = rig.tick(vec![wire(
@@ -4080,6 +4083,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             next_sub: 0,
             // 5f-3d: a STATIC session (no dynamic home, no bootstrap window) — the byte-identical shape.
             home_shard: None,
+            holder_fence: Fence::GENESIS,
             home_rid: None,
             realm_feed_frame_id: 0,
             scene_sent: BTreeMap::new(),
@@ -4179,6 +4183,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             next_sub: 0,
             // 5f-3d: a STATIC session (no dynamic home, no bootstrap window) — the byte-identical shape.
             home_shard: None,
+            holder_fence: Fence::GENESIS,
             home_rid: None,
             realm_feed_frame_id: 0,
             scene_sent: BTreeMap::new(),
@@ -4447,6 +4452,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             next_sub: 0,
             // 5f-3d: a STATIC session (no dynamic home, no bootstrap window) — the byte-identical shape.
             home_shard: None,
+            holder_fence: Fence::GENESIS,
             home_rid: None,
             realm_feed_frame_id: 0,
             scene_sent: BTreeMap::new(),
@@ -4812,6 +4818,8 @@ fn subscription_ready_opens_the_dest_sub_and_repoints_authority() {
     // stays open (the two-sub overlap).
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // SubId(0) on SHARD
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let sent = rig.tick(vec![subscription_ready(DEST, sid)]);
     assert_eq!(
         decode_controls(&sent, CLIENT),
@@ -4857,6 +4865,8 @@ fn a_subscription_ready_naming_a_realm_moves_the_lineage() {
     // composer derives the new chain from this next pass and bumps the origin epoch (§2.7).
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let before = rig.world.resource::<GatewaySessions>().by_session[&sid]
         .lineage
         .clone();
@@ -4891,6 +4901,8 @@ fn a_subscription_ready_into_galaxy_space_now_records_the_galaxy_in_the_lineage(
     // would leave a player in a galaxy still labelled by the system they left.
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let before = rig.world.resource::<GatewaySessions>().by_session[&sid]
         .lineage
         .clone();
@@ -4941,8 +4953,9 @@ fn a_shard_roster_applies_fresh_rejects_stale_and_admits_for_dispatch() {
     let _ = rig.tick(vec![roster(vec![], 5)]);
     assert_eq!(rig.stats().shard_roster_stale, 1);
     assert_eq!(rig.stats().shard_rosters_applied, 1);
-    // DECISIVE: the recorded node's SubscriptionReady is heard (it is a shard by record), so the
-    // session opens a sub on it — a node outside roster+greetings would have been refused.
+    // DECISIVE: the recorded node's SubscriptionReady is heard (it is a shard by record): it reaches the rule of the
+    // route's own shard, which refuses it and counts it (★ F4: no commit gave the player to this node). A node outside
+    // roster+greetings would have been refused as an unknown sender, or read as a client.
     let _ = rig.tick(vec![wire(
         RECORDED,
         MsgClass::Control,
@@ -4953,11 +4966,17 @@ fn a_shard_roster_applies_fresh_rejects_stale_and_admits_for_dispatch() {
             realm_fence: Fence(5),
         },
     )]);
+    let stats = rig.stats();
     assert_eq!(
-        sub_for(&rig, sid, RECORDED).map(|e| e.sub),
-        Some(SubId(1)),
-        "the record-admitted shard's ready opened a sub"
+        (
+            stats.former_holder_words_refused,
+            stats.refused_unknown_sender,
+            stats.undecodable
+        ),
+        (1, 0, 0),
+        "the record-admitted shard's word is read as a shard's"
     );
+    assert_eq!(sub_for(&rig, sid, RECORDED), None, "and it opens nothing");
 }
 
 #[test]
@@ -4987,6 +5006,8 @@ fn a_duplicate_subscription_ready_is_an_idempotent_no_op() {
     // and emits nothing (the sub id is never re-allocated, A1 not re-emitted).
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let _ = rig.tick(vec![subscription_ready(DEST, sid)]);
     let sent = rig.tick(vec![subscription_ready(DEST, sid)]);
     assert_eq!(
@@ -5018,12 +5039,12 @@ fn release_subscribe_closes_the_source_sub_with_a_drain_grace() {
     // removes it. The dest sub (opened by SubscriptionReady) survives.
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
-    let _ = rig.tick(vec![subscription_ready(DEST, sid)]); // SubId(1) on DEST
-    // Drive the REAL saga order (Prepare → RequestCut → Freeze → Commit) before the release: the
+    // Drive the REAL saga order (Prepare → RequestCut → Freeze → Commit, then the dest's word) before the release: the
     // commit is what re-points the session's authority at DEST, so SHARD is genuinely no longer
     // the feeding node when its sub is released (the authority-sub invariant, task #175). A
     // release can never precede its commit — it IS the success teardown of the demote tail.
     let _ = cross_to(&mut rig, sid, XFER, DEST);
+    let _ = rig.tick(vec![subscription_ready(DEST, sid)]); // SubId(1) on DEST
     let sent = rig.tick(vec![saga_cmd(TransferControl::ReleaseSubscribe {
         transfer: XFER,
         session: sid,
@@ -5104,41 +5125,44 @@ fn a_straggler_source_frame_in_the_drain_grace_tick_is_still_routed() {
 
 #[test]
 fn abort_defensively_closes_an_opened_dest_sub() {
-    // apply_abort's defensive close (a sub on a shard != the source): drive a dest sub open
-    // (SubscriptionReady) WITH a live in-flight transfer, then abort — the dest sub is
-    // closed (SubscriptionClosing{1}) and swept, while the source sub stays.
+    // apply_abort's defensive close (a sub on a shard != the source): a dest whose sub is open WITH a live in-flight
+    // transfer, then abort — the dest sub is closed and swept, while the source sub stays.
+    // ★ The dest's word opens no sub before its commit (F4), so the open sub is the one of the shard that the player
+    // left: the player crossed SHARD → DEST, the picture of SHARD is still open, and a second hand-over goes back to
+    // SHARD and aborts.
     let mut rig = Rig::new();
-    let (sid, _) = rig.login();
-    let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
-        transfer: XFER,
-        session: sid,
-        dest: DEST,
-    })]);
+    let (sid, _) = rig.login(); // SubId(0) on SHARD
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let _ = rig.tick(vec![subscription_ready(DEST, sid)]); // SubId(1) on DEST
-    assert_eq!(sub_for(&rig, sid, DEST).map(|e| e.sub), Some(SubId(1)));
+    let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
+        transfer: XFER2,
+        session: sid,
+        dest: SHARD,
+    })]);
+    assert_eq!(sub_for(&rig, sid, SHARD).map(|e| e.sub), Some(SubId(0)));
     let sent = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
-        transfer: XFER,
+        transfer: XFER2,
         session: sid,
     })]);
     assert_eq!(
         decode_controls(&sent, CLIENT),
-        vec![ServerControlMsg::SubscriptionClosing { sub: SubId(1) }],
+        vec![ServerControlMsg::SubscriptionClosing { sub: SubId(0) }],
         "abort defensively closes the dest sub"
     );
     assert_eq!(
         acks_to_orch(&sent),
-        vec![TransferControlAck::Aborted { transfer: XFER }]
+        vec![TransferControlAck::Aborted { transfer: XFER2 }]
     );
     // The dest sub is swept next tick; the source sub stays open.
     let _ = rig.tick(vec![]);
     assert_eq!(
-        sub_for(&rig, sid, DEST),
+        sub_for(&rig, sid, SHARD),
         None,
         "dest sub closed + swept on abort"
     );
     assert_eq!(
-        sub_for(&rig, sid, SHARD).map(|e| e.sub),
-        Some(SubId(0)),
+        sub_for(&rig, sid, DEST).map(|e| e.sub),
+        Some(SubId(1)),
         "source sub stays"
     );
 }
@@ -5181,12 +5205,8 @@ fn abort_closes_only_its_own_dest_never_a_prior_transfers_live_sub() {
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // login sub SubId(0) on config.shard (SHARD)
 
-    // A first transfer opens the DEST sub (SubId(1)) — a live, non-login-shard sub.
-    let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
-        transfer: XFER,
-        session: sid,
-        dest: DEST,
-    })]);
+    // A first transfer opens the DEST sub (SubId(1)) — a live, non-login-shard sub (after its commit, F4).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     let _ = rig.tick(vec![subscription_ready(DEST, sid)]);
     assert_eq!(
         sub_for(&rig, sid, DEST).map(|e| e.sub),
@@ -5215,6 +5235,9 @@ fn abort_closes_only_its_own_dest_never_a_prior_transfers_live_sub() {
         vec![],
         "the unrelated abort closes no live sub"
     );
+    // …and it never tried: DEST is the player's own shard since the first commit, so the close primitive would refuse it
+    // and count it. The count of 0 is what keeps this test on the abort's own choice.
+    assert_eq!(rig.stats().sub_close_refused_authority, 0);
     assert_eq!(
         acks_to_orch(&sent),
         vec![TransferControlAck::Aborted { transfer: xfer2 }]
@@ -5533,6 +5556,7 @@ fn active_session() -> Session {
         next_sub: 0,
         // 5f-3d: a STATIC session (no dynamic home, no bootstrap window) — the byte-identical shape.
         home_shard: None,
+        holder_fence: Fence::GENESIS,
         home_rid: None,
         realm_feed_frame_id: 0,
         scene_sent: BTreeMap::new(),
@@ -8980,7 +9004,9 @@ fn a_prepare_admits_the_crossing_dest_so_its_subscription_ready_lands() {
         "the Prepare claimed the demand-spawned dest onto the RUNTIME routable roster"
     );
     // …and THAT is what makes its read-plane promote land: the dest sub opens and the client is told
-    // which sub now carries its avatar.
+    // which sub now carries its avatar. (The rest of the saga's order first, up to its commit: only the route's own
+    // shard speaks for the player, F4. The Prepare comes a second time and is acked from the journal.)
+    let _ = cross_to(&mut rig, sid, XFER, DYN_DEST);
     let ready = rig.tick(vec![subscription_ready(DYN_DEST, sid)]);
     assert_eq!(
         decode_controls(&ready, CLIENT),
@@ -10940,6 +10966,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             },
             next_sub: 1,
             home_shard: None,
+            holder_fence: Fence::GENESIS,
             home_rid: None,
             realm_feed_frame_id: 0,
             scene_sent: BTreeMap::new(),
@@ -14698,6 +14725,8 @@ fn the_avatar_is_named_for_the_eye_at_the_attach_and_at_a_crossing() {
     let (sid, _) = rig.login();
     let eye = |rig: &Rig| rig.world.resource::<GatewaySessions>().by_session[&sid].eye;
     assert!(eye(&rig).entity.is_some(), "the attach names the avatar");
+    // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
     {
         let mut sessions = rig.world.resource_mut::<GatewaySessions>();
         let session = sessions.by_session.get_mut(&sid).expect("the session");
@@ -14963,4 +14992,571 @@ fn a_drawn_realm_with_airs_weather_is_asked_kept_newest_and_relayed_once() {
         .phase = SessionPhase::AwaitingDirectory;
     assert!(wants(&beat(&mut sessions, &mut stats)).is_empty());
     assert!(sessions.weather.is_empty() && sessions.weather_sent.is_empty());
+}
+
+// ---- F4: a player's head moves its session to the shard that holds the player (ruling PH50; the step 1 plan's §3.77) ----
+
+/// The player that [`Rig::login`] attaches.
+const LOGIN_PLAYER: EntityId = EntityId(77);
+
+/// The directory's head of a player, as the orchestrator sends it to the player's gateway after a re-home.
+fn head_of_player(player: EntityId, record: Option<OwnerRecord>) -> Inbound {
+    wire(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key: DirectoryKey::Entity(player),
+            record,
+        }),
+    )
+}
+
+/// The head that says: `holder` holds `player` at `fence`.
+fn player_held_by(player: EntityId, holder: NodeId, fence: u64) -> Inbound {
+    head_of_player(
+        player,
+        Some(OwnerRecord {
+            authority: AuthorityRef::Shard(holder),
+            fence: Fence(fence),
+            lease_expires: UniverseTick(1_000),
+            in_transfer: None,
+        }),
+    )
+}
+
+/// The head that says: `holder` holds the login's player at `fence`.
+fn held_by(holder: NodeId, fence: u64) -> Inbound {
+    player_held_by(LOGIN_PLAYER, holder, fence)
+}
+
+/// The release of the hand-over [`XFER`]: the gateway closes the picture of `src`.
+fn release_of(session: SessionId, src: NodeId) -> Inbound {
+    saga_cmd(TransferControl::ReleaseSubscribe {
+        transfer: XFER,
+        session,
+        src,
+    })
+}
+
+/// What the gateway counted: (heads that moved a session, heads that moved nothing, words of a shard that is not the
+/// route's own).
+fn heads_and_words(rig: &Rig) -> (u64, u64, u64) {
+    let stats = rig.stats();
+    (
+        stats.player_heads_applied,
+        stats.player_heads_idle,
+        stats.former_holder_words_refused,
+    )
+}
+
+/// The pictures that stand open for the session: each shard with its subscription.
+fn open_pictures(rig: &Rig, session: SessionId) -> Vec<(NodeId, SubId)> {
+    rig.world
+        .resource::<GatewaySessions>()
+        .open_subs_of(session)
+}
+
+/// The chain of realms that the session stands under, from the root down.
+fn chain_of(rig: &Rig, session: SessionId) -> Vec<RealmId> {
+    rig.world.resource::<GatewaySessions>().lineage_of(session)
+}
+
+/// The sessions in the world by their player.
+fn players(rig: &Rig) -> BTreeMap<EntityId, SessionId> {
+    rig.world.resource::<GatewaySessions>().by_entity.clone()
+}
+
+/// What the client hears when its player stands in the picture `sub`.
+fn stands_in(sub: u32) -> [ServerControlMsg; 2] {
+    [
+        ServerControlMsg::AuthorityChanged {
+            entity: LOGIN_PLAYER,
+            sub: SubId(sub),
+        },
+        ServerControlMsg::OwnEntity {
+            entity: LOGIN_PLAYER,
+        },
+    ]
+}
+
+/// G-LATE-HEAD, the gateway's half. The player crossed into DEST at fence 2. A head of the login's time and a head at the
+/// crossing's own fence name the shard that the player left: both move nothing. The head of a re-home at fence 3 moves the
+/// stick back. Its copy moves nothing.
+///
+/// **Example.** A player came back to System 7 at fence 3 and flew into the galaxy again at fence 4. The orchestrator says
+/// "System 7, fence 3" once more, and the stick stays with the galaxy's shard.
+///
+/// THE PREDICTION, written before the run: after the crossing and after each of the four heads the route names DEST, DEST,
+/// DEST, SHARD, SHARD; (moved, moved nothing) reads (0, 0), (0, 1), (0, 2), (1, 2), (1, 3); the route keeps its own fence (the
+/// realm's, 1) and holds no cut.
+#[test]
+fn g_late_head_a_head_moves_the_stick_only_where_its_fence_is_newer() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let mut read = vec![(route_state(&rig, session), heads_and_words(&rig))];
+    for fence in [1, 2, 3, 3] {
+        let _ = rig.tick(vec![held_by(SHARD, fence)]);
+        read.push((route_state(&rig, session), heads_and_words(&rig)));
+    }
+    let route = |authority| RouteSnapshot {
+        authority,
+        fence: Fence(1),
+        cut: None,
+    };
+    assert_eq!(
+        read,
+        vec![
+            (route(DEST), (0, 0, 0)),
+            (route(DEST), (0, 1, 0)),
+            (route(DEST), (0, 2, 0)),
+            (route(SHARD), (1, 2, 0)),
+            (route(SHARD), (1, 3, 0)),
+        ]
+    );
+}
+
+/// G-REHOME-STICK and G-REHOME-PICTURE, the gateway's half: one head moves the WHOLE session. The player crossed into a realm
+/// whose shard the cluster started on demand, and saw its picture. That shard dies, and the head says that SHARD holds the
+/// player again.
+///
+/// THE PREDICTION, written before the run. In the head's own tick:
+/// - SHARD gets one input slot for the player, which resumes at the newest input that the gateway read (7);
+/// - the client hears three words: its player stands in picture 0 again (two words), and picture 1 closes; no new picture opens;
+/// - the chain of realms is the one before the crossing, and one picture stands open, SHARD's;
+/// - the dead shard has no claim on the roster.
+///
+/// After it: the next input goes to SHARD alone; the open hand-over waits for SHARD's picture, and SHARD's next frame ends the
+/// wait; the release that names SHARD as the source refuses to close the player's own picture, and the hand-over ends.
+#[test]
+fn g_rehome_stick_one_head_moves_the_whole_session_to_the_holder() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let at_home = chain_of(&rig, session);
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = rig.tick(vec![client_input(7)]);
+    assert_eq!(
+        (
+            open_pictures(&rig, session),
+            roster(&rig),
+            chain_of(&rig, session).last().copied()
+        ),
+        (
+            vec![(SHARD, SubId(0)), (DYN_DEST, SubId(1))],
+            BTreeMap::from([(DYN_DEST, 2)]),
+            Some(RealmId::System(8))
+        ),
+        "the player stands in the other realm and sees both"
+    );
+
+    let moved = rig.tick(vec![held_by(SHARD, 3)]);
+    assert_eq!(
+        (
+            open_slot_watermarks(&moved, SHARD),
+            open_slot_subjects(&moved, SHARD)
+        ),
+        (vec![7], vec![DirectoryKey::Entity(LOGIN_PLAYER)])
+    );
+    let mut heard = stands_in(0).to_vec();
+    heard.push(ServerControlMsg::SubscriptionClosing { sub: SubId(1) });
+    assert_eq!(decode_controls(&moved, CLIENT), heard);
+    assert_eq!(
+        (
+            chain_of(&rig, session),
+            open_pictures(&rig, session),
+            roster(&rig),
+            homed_on(&rig, session)
+        ),
+        (
+            at_home,
+            vec![(SHARD, SubId(0))],
+            BTreeMap::new(),
+            Some(SHARD)
+        )
+    );
+
+    let next = rig.tick(vec![client_input(8)]);
+    assert_eq!(
+        (
+            shard_input_seqs(&next, SHARD),
+            shard_input_seqs(&next, DYN_DEST),
+            acks_to_orch(&next)
+        ),
+        (vec![8], vec![], vec![]),
+        "the stick reaches the holder alone, and the hand-over still waits for the holder's picture"
+    );
+    let seen = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Snapshot,
+        &frame_msg(Fence(1), 1),
+    )]);
+    assert_eq!(
+        acks_to_orch(&seen),
+        vec![TransferControlAck::DeliveredToObservers { transfer: XFER }]
+    );
+    let released = rig.tick(vec![release_of(session, SHARD)]);
+    assert_eq!(
+        (
+            acks_to_orch(&released),
+            rig.stats().sub_close_refused_authority,
+            open_pictures(&rig, session),
+            transfer_in_flight(&rig, session)
+        ),
+        (
+            vec![TransferControlAck::Released { transfer: XFER }],
+            1,
+            vec![(SHARD, SubId(0))],
+            false
+        )
+    );
+}
+
+/// ★ G-NEW-SHARD at the gateway (ADDED after a review of F4; the step 1 plan's §3.80): a frame from before the player's move
+/// does not end the hand-over's wait for the picture.
+///
+/// **Example.** The player sees System 7's frame 254 and flies into the galaxy. Both shards die, and System 7's shard starts
+/// again under its own number. The player is back there. The hand-over ends when a frame of the new process went to the
+/// client, and not on frame 254 of the dead one.
+///
+/// THE PREDICTION, written before the run: with no rule for it, the word "the picture is seen" goes out in the head's own tick,
+/// because the gateway still holds frame 254 as delivered. With the rule, the head's tick and the tick after it say nothing,
+/// and SHARD's next frame ends the wait.
+#[test]
+fn a_frame_from_before_a_players_move_does_not_end_the_wait_for_its_picture() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Snapshot,
+        &frame_msg(Fence(1), 254),
+    )]);
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let moved = rig.tick(vec![held_by(SHARD, 3)]);
+    let waits = rig.tick(vec![]);
+    let seen = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Snapshot,
+        &frame_msg(Fence(1), 1),
+    )]);
+    assert_eq!(
+        (
+            acks_to_orch(&moved),
+            acks_to_orch(&waits),
+            acks_to_orch(&seen)
+        ),
+        (
+            vec![],
+            vec![],
+            vec![TransferControlAck::DeliveredToObservers { transfer: XFER }]
+        )
+    );
+}
+
+/// A head never touches a hand-over before its own commit, because that commit moves the route. A head that names no holder
+/// moves nothing either. When the hand-over aborts, the next head moves the route, with no hand-over open and with no picture
+/// of the holder open: the client hears nothing of a new place until the holder's own word opens its picture.
+///
+/// **Example.** A player is back in System 7 and leaves again at once. The re-home's head comes a second time while that
+/// second hand-over holds the stick at its cut: the cut stays, and no input is lost.
+///
+/// THE PREDICTION, written before the run: after the head with no record, after the head past the prepare and after the head
+/// past the cut the route and its cut are unchanged and (moved, moved nothing) reads (0, 1), (0, 2), (0, 3). After the abort the
+/// same head moves the route to DYN_DEST (1, 3), SHARD's picture closes, and the one claim on the roster is the player's home.
+/// The holder's word opens picture 1 and the player stands in it.
+#[test]
+fn a_head_keeps_out_of_a_hand_over_before_its_commit_and_acts_after_its_abort() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = rig.tick(vec![head_of_player(LOGIN_PLAYER, None)]);
+    let mut read = vec![(route_state(&rig, session), heads_and_words(&rig))];
+    let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
+        transfer: XFER,
+        session,
+        dest: DEST,
+    })]);
+    let _ = rig.tick(vec![held_by(DYN_DEST, 3)]);
+    read.push((route_state(&rig, session), heads_and_words(&rig)));
+    let _ = freeze_to_live_cut(&mut rig, session, 5);
+    let _ = rig.tick(vec![held_by(DYN_DEST, 3)]);
+    read.push((route_state(&rig, session), heads_and_words(&rig)));
+    let route = |cut| RouteSnapshot {
+        authority: SHARD,
+        fence: Fence(1),
+        cut,
+    };
+    let live_cut = Some(SeqCut {
+        marker_seq: 5,
+        dest: DEST,
+    });
+    assert_eq!(
+        read,
+        vec![
+            (route(None), (0, 1, 0)),
+            (route(None), (0, 2, 0)),
+            (route(live_cut), (0, 3, 0)),
+        ]
+    );
+
+    let _ = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
+        transfer: XFER,
+        session,
+    })]);
+    let moved = rig.tick(vec![held_by(DYN_DEST, 3)]);
+    assert_eq!(
+        (
+            route_state(&rig, session).authority,
+            heads_and_words(&rig),
+            open_slot_watermarks(&moved, DYN_DEST),
+            decode_controls(&moved, CLIENT),
+            open_pictures(&rig, session),
+            roster(&rig)
+        ),
+        (
+            DYN_DEST,
+            (1, 3, 0),
+            vec![5],
+            vec![ServerControlMsg::SubscriptionClosing { sub: SubId(0) }],
+            vec![],
+            BTreeMap::from([(DYN_DEST, 1)])
+        )
+    );
+    let opened = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let mut heard = vec![ServerControlMsg::SubscriptionOpened {
+        sub: SubId(1),
+        frame: FrameRef::SystemSpace { system_seed: 8 },
+    }];
+    heard.extend(stands_in(1));
+    assert_eq!(
+        (
+            decode_controls(&opened, CLIENT),
+            open_pictures(&rig, session),
+            heads_and_words(&rig)
+        ),
+        (heard, vec![(DYN_DEST, SubId(1))], (1, 3, 0))
+    );
+}
+
+/// The player does not stand in a picture that closes. The hand-over ended and closed SHARD's picture; then the player's shard
+/// dies and SHARD holds the player again. The holder's word opens its picture anew.
+///
+/// THE PREDICTION, written before the run: in the tick of the release and the head the client hears two closings (picture 0 of
+/// the release, picture 1 of the head) and nothing else; then SHARD's word opens picture 2 and the player stands in it.
+#[test]
+fn a_head_never_puts_the_player_in_a_picture_that_closes() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let _ = rig.tick(vec![subscription_ready(DEST, session)]);
+    let sent = rig.tick(vec![release_of(session, SHARD), held_by(SHARD, 3)]);
+    assert_eq!(
+        (
+            decode_controls(&sent, CLIENT),
+            open_pictures(&rig, session),
+            heads_and_words(&rig)
+        ),
+        (
+            vec![
+                ServerControlMsg::SubscriptionClosing { sub: SubId(0) },
+                ServerControlMsg::SubscriptionClosing { sub: SubId(1) },
+            ],
+            vec![],
+            (1, 0, 0)
+        )
+    );
+    let opened = rig.tick(vec![subscription_ready(SHARD, session)]);
+    let mut heard = vec![ServerControlMsg::SubscriptionOpened {
+        sub: SubId(2),
+        frame: FrameRef::SystemSpace { system_seed: 8 },
+    }];
+    heard.extend(stands_in(2));
+    assert_eq!(
+        (
+            decode_controls(&opened, CLIENT),
+            open_pictures(&rig, session)
+        ),
+        (heard, vec![(SHARD, SubId(2))])
+    );
+}
+
+/// The directory can give the player to the shard that the route names already. The input slot goes out again, the player
+/// stands in the same picture, and no picture closes.
+///
+/// THE PREDICTION, written before the run: one head moved; DEST gets one input slot; the client hears that its player stands in
+/// picture 1; both pictures stay open.
+#[test]
+fn a_head_that_names_the_routes_own_shard_closes_no_picture() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let _ = rig.tick(vec![subscription_ready(DEST, session)]);
+    let sent = rig.tick(vec![held_by(DEST, 3)]);
+    assert_eq!(
+        (
+            heads_and_words(&rig),
+            open_slot_subjects(&sent, DEST),
+            decode_controls(&sent, CLIENT),
+            open_pictures(&rig, session)
+        ),
+        (
+            (1, 0, 0),
+            vec![DirectoryKey::Entity(LOGIN_PLAYER)],
+            stands_in(1).to_vec(),
+            vec![(SHARD, SubId(0)), (DEST, SubId(1))]
+        )
+    );
+}
+
+/// G-FORMER-HOLDER, the gateway's half: only the route's own shard speaks for the player.
+///
+/// **Example.** The orchestrator took the galaxy's shard as dead, and the player is back in System 7. The galaxy's old word
+/// "the player is here" comes late: it opens no picture and moves nothing.
+///
+/// THE PREDICTION, written before the run: DEST's word before any commit, and its word after the head that gave the player back
+/// to SHARD, are refused and counted (1, then 2); the client hears nothing; the one picture is SHARD's; the chain of realms does
+/// not change.
+#[test]
+fn g_former_holder_a_word_that_is_not_the_routes_own_shards_moves_nothing() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let at_home = (chain_of(&rig, session), vec![(SHARD, SubId(0))]);
+    let before_a_commit = rig.tick(vec![subscription_ready(DEST, session)]);
+    let first = (
+        decode_controls(&before_a_commit, CLIENT),
+        heads_and_words(&rig),
+        (chain_of(&rig, session), open_pictures(&rig, session)),
+    );
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let _ = rig.tick(vec![held_by(SHARD, 3)]);
+    let after_the_head = rig.tick(vec![subscription_ready(DEST, session)]);
+    let second = (
+        decode_controls(&after_the_head, CLIENT),
+        heads_and_words(&rig),
+        (chain_of(&rig, session), open_pictures(&rig, session)),
+    );
+    assert_eq!(
+        (first, second),
+        (
+            (vec![], (0, 0, 1), at_home.clone()),
+            (vec![], (1, 0, 2), at_home)
+        )
+    );
+}
+
+/// The index finds a session by its player with no walk, and it holds exactly the sessions in the world: a crossing and a
+/// re-home leave it alone, a session's end takes its row, and a session that ends before its attach never had one.
+///
+/// THE PREDICTION, written before the run: {77}, {77, 78}, {77, 78}, {77, 78}, {78}, {78}, each player with its own session.
+#[test]
+fn the_index_of_players_holds_exactly_the_sessions_in_the_world() {
+    let bye = |client| wire(client, MsgClass::Control, &ClientControlMsg::Bye);
+    let mut rig = Rig::new();
+    assert_eq!(players(&rig), BTreeMap::new());
+    let (first, _) = rig.login();
+    let mut read = vec![players(&rig)];
+    let second = second_login(&mut rig, CLIENT2);
+    read.push(players(&rig));
+    let _ = cross_to(&mut rig, first, XFER, DEST);
+    read.push(players(&rig));
+    let _ = rig.tick(vec![held_by(SHARD, 3)]);
+    read.push(players(&rig));
+    let _ = rig.tick(vec![bye(CLIENT)]);
+    read.push(players(&rig));
+    let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
+    let pending = rig.world.resource::<GatewaySessions>().by_client[&CLIENT];
+    let _ = rig.tick(vec![bye(CLIENT)]);
+    read.push(players(&rig));
+    let one = BTreeMap::from([(LOGIN_PLAYER, first)]);
+    let other = BTreeMap::from([(EntityId(78), second)]);
+    let both = BTreeMap::from([(LOGIN_PLAYER, first), (EntityId(78), second)]);
+    assert_eq!(
+        read,
+        vec![one, both.clone(), both.clone(), both, other.clone(), other]
+    );
+    assert!(
+        !rig.world
+            .resource::<GatewaySessions>()
+            .by_session
+            .contains_key(&pending),
+        "the session that never attached is gone"
+    );
+}
+
+/// ★ ADDED after the review of F4 (the step 1 plan's §3.78). A row of the index whose session is not here moves nothing, and
+/// the gateway lives. No path leaves such a row today, because the end of a session takes its row. But three files hold that
+/// rule together, and a gateway that stops takes the picture of each of its players.
+///
+/// THE PREDICTION, written before the run: on the code before the change FAILED, the gateway stops at the head. After the
+/// change the head of that player reads (moved, moved nothing) = (0, 1), and then the login's own head moves its stick to
+/// DEST as before (1, 1).
+#[test]
+fn a_head_for_a_player_whose_session_is_gone_moves_nothing_and_the_gateway_lives() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let gone = EntityId(78);
+    rig.world
+        .resource_mut::<GatewaySessions>()
+        .by_entity
+        .insert(gone, SessionId(0xDEAD));
+    let _ = rig.tick(vec![player_held_by(gone, DEST, 3)]);
+    let at_the_first = heads_and_words(&rig);
+    let _ = rig.tick(vec![held_by(DEST, 3)]);
+    assert_eq!(
+        (
+            at_the_first,
+            heads_and_words(&rig),
+            route_state(&rig, session).authority
+        ),
+        ((0, 1, 0), (1, 1, 0), DEST)
+    );
+}
+
+/// The claims that keep a shard readable follow the player and its open hand-over, and they balance to nothing. Each shard
+/// here was started on demand, so only a claim lets the gateway read it.
+///
+/// THE PREDICTION, written before the run: after the crossing DYN_DEST holds two claims (the player's home, the open
+/// hand-over); after the head DYN_DEST2 holds both; after the release one; after the log-out none.
+#[test]
+fn a_head_moves_both_claims_of_the_session_and_they_balance() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let mut read = vec![roster(&rig)];
+    let _ = rig.tick(vec![held_by(DYN_DEST2, 3)]);
+    read.push(roster(&rig));
+    let _ = rig.tick(vec![release_of(session, SHARD)]);
+    read.push(roster(&rig));
+    let _ = rig.tick(vec![wire(
+        CLIENT,
+        MsgClass::Control,
+        &ClientControlMsg::Bye,
+    )]);
+    read.push(roster(&rig));
+    assert_eq!(
+        read,
+        vec![
+            BTreeMap::from([(DYN_DEST, 2)]),
+            BTreeMap::from([(DYN_DEST2, 2)]),
+            BTreeMap::from([(DYN_DEST2, 1)]),
+            BTreeMap::new(),
+        ]
+    );
+}
+
+/// The two readings that the crossing matrix asks of a gateway: a session that is not here has no picture and no chain, and a
+/// session before its attach has none either.
+#[test]
+fn a_session_with_no_place_yet_has_no_picture_and_no_chain() {
+    let mut rig = Rig::new();
+    let absent = SessionId(0xDEAD);
+    assert_eq!(
+        (open_pictures(&rig, absent), chain_of(&rig, absent)),
+        (vec![], vec![])
+    );
+    let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
+    let pending = rig.world.resource::<GatewaySessions>().by_client[&CLIENT];
+    assert_eq!(
+        (open_pictures(&rig, pending), chain_of(&rig, pending)),
+        (vec![], vec![])
+    );
 }

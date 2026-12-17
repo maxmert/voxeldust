@@ -158,6 +158,12 @@ pub struct GatewayView {
     pub exterior_moves_stale: u64,
     /// Session chains spliced by an applied statement — the sessions aboard the moved realm.
     pub exterior_moves_sessions_spliced: u64,
+    /// Heads of a player that moved its session's route (F4: a re-home gave the player a new holder).
+    pub player_heads_applied: u64,
+    /// Heads of a player that moved nothing (an older fence, no session here, a hand-over before its commit).
+    pub player_heads_idle: u64,
+    /// "The player is here" (`SubscriptionReady`) refused, because its sender is not the route's own shard.
+    pub former_holder_words_refused: u64,
     pub frame_sub_desync: u64,
     pub transfer_unroutable: u64,
     pub transfer_control_parked: u64,
@@ -775,6 +781,9 @@ mod tests {
                 exterior_moves_applied: 401,
                 exterior_moves_stale: 402,
                 exterior_moves_sessions_spliced: 403,
+                player_heads_applied: 404,
+                player_heads_idle: 405,
+                former_holder_words_refused: 406,
                 frame_sub_desync: 11,
                 transfer_unroutable: 12,
                 transfer_control_parked: 13,

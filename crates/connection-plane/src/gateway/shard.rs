@@ -9,13 +9,14 @@
 
 use super::routing::push_control;
 use super::{
-    GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, WindowRow, announce_own_entity,
-    fan_entity_removed, fan_out_of_interest, lineage_apply, on_window_relayed, on_window_row,
-    session_target, store_route,
+    GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase, WindowRow,
+    announce_own_entity, fan_entity_removed, fan_out_of_interest, lineage_apply, on_window_relayed,
+    on_window_row, session_target, store_route,
 };
-use vd_core::{Fence, NodeId, SessionId};
+use vd_core::pose::RealmId;
+use vd_core::{EntityId, Fence, NodeId, SessionId};
 use vd_sim::runtime::{ClockSample, OutboundBox};
-use vd_wire::channels::ServerControlMsg;
+use vd_wire::channels::{ServerControlMsg, SubId};
 use vd_wire::intershard::{InterShardFlow, ShardPresence};
 use vd_wire::session_flow::ShardToGateway;
 
@@ -62,6 +63,38 @@ pub(crate) fn on_shard_presence(
         }
         Ok(_) | Err(_) => stats.undecodable += 1,
     }
+}
+
+/// ★ THE PLAYER STANDS IN THE REALM THAT THIS PICTURE SHOWS (F4; ruling PH50; the step 1 plan's §3.77 item 5): one function for
+/// a picture that the holder's word just opened, and for one that is open already when a re-home brings the player back.
+/// - THE LINEAGE follows the avatar: the picture's FRAME names the realm (`CommitAuthority` names a node and a directory
+///   key, neither of which says which realm that is). The composer derives the new chain from this lineage next pass,
+///   bumps the origin epoch, and emits the swap level — ordered AFTER the `AuthorityChanged` below on the same reliable
+///   stream (§2.7).
+/// - THE EYE (ruling B88) is read again off this realm's frames.
+/// - THE READ-PLANE RE-POINT (FORK 0a) announces BOTH signals: a node-aware client re-points its render authority to `sub`
+///   via `AuthorityChanged`; a pure-renderer client (minor >= 2) already renders this entity latest-wins by EntityId and
+///   just re-confirms `OwnEntity` (idempotent). The client learns WHICH entity is its avatar, never WHICH node.
+///
+/// **Example.** A player flies from System 7 into the galaxy, sees the galaxy, and the galaxy's shard dies. The picture of
+/// System 7 is still open: the player stands in System 7 again, under the galaxy and then System 7.
+pub(crate) fn avatar_stands_in(
+    session: &mut Session,
+    entity: EntityId,
+    sub: SubId,
+    realm: RealmId,
+    outbox: &mut OutboundBox,
+) {
+    lineage_apply(&mut session.lineage, realm);
+    session.eye.entity = Some(entity);
+    session.eye.wanted = true;
+    announce_own_entity(
+        outbox,
+        session.client,
+        session.negotiated_minor,
+        entity,
+        sub,
+    );
 }
 
 /// Handle a shard control reply (attach/detach lifecycle), from shard `from`.
@@ -153,6 +186,8 @@ pub(crate) fn on_shard_control(
             // across the attach round-trip). The realm's entry is pruned with its last member, so a fully
             // attached mass login leaves the index empty. `None` (a static session) is the no-op arm.
             sessions.end_home_wait(session_id, home_rid);
+            // ★ The session is in the world: the directory's head of its player finds it (F4).
+            sessions.by_entity.insert(entity, session_id);
             // Open the login sub on the session's routing TARGET at the realm fence — the FIRST `open_sub`
             // caller (the transfer dest is the second, 1d.2b). `open_sub` pushes
             // SubscriptionOpened BEFORE publishing the SubTable (X1) and indexes the fan-out.
@@ -199,43 +234,24 @@ pub(crate) fn on_shard_control(
             if session.subs.contains_key(&from) {
                 return; // duplicate SubscriptionReady (at-least-once): idempotent no-op
             }
+            // ★ ONLY THE ROUTE'S OWN SHARD SPEAKS FOR THE PLAYER (F4; ruling PH50; the step 1 plan's §3.77 item 5). A shard
+            // becomes the holder only after this gateway's `Committed`, and a re-home's holder only after the directory
+            // gave it the player, so a lawful word comes from the shard that the route names. Example: the orchestrator
+            // took the galaxy's shard as dead and the player is back in System 7; the galaxy's old word comes late and
+            // moves nothing. Where the head of a re-home comes after the new holder's word, that word is refused here and
+            // the holder says it again when the input slot reaches it.
+            if from != session_target(session, config) {
+                stats.former_holder_words_refused += 1;
+                return;
+            }
             let sub = sessions
                 .open_sub(session_id, from, frame, realm_fence, outbox)
                 .expect("session present (held immutably just above this tick)");
-            // THE LINEAGE follows the avatar across a crossing. THIS is the phase that can move
-            // it: `SubscriptionReady` carries the destination FRAME, so the realm the player is
-            // now in is nameable here (`CommitAuthority` names a node and a directory key,
-            // neither of which says which realm that is). The composer derives the new chain from
-            // this lineage next pass, bumps the origin epoch, and emits the swap level — ordered
-            // AFTER the `AuthorityChanged` below on the same reliable stream (§2.7).
-            {
-                let realm = frame.realm();
-                // The session is a stated invariant, not a lookup that can fail: `open_sub` above
-                // just resolved it (this is the borrow-split re-fetch, nothing else).
-                let session = sessions
-                    .by_session
-                    .get_mut(&session_id)
-                    .expect("session present (held immutably just above this tick)");
-                lineage_apply(&mut session.lineage, realm);
-            }
             let session = sessions
                 .by_session
                 .get_mut(&session_id)
-                .expect("session present");
-            // ★ THE AVATAR AFTER A CROSSING (ruling B88): the eye is read again off the destination's frames.
-            session.eye.entity = Some(entity);
-            session.eye.wanted = true;
-            // The read-plane re-point at the dest promote (FORK 0a). Announce BOTH signals: a node-aware
-            // client re-points its render authority to `sub` via `AuthorityChanged`; a pure-renderer
-            // client (minor>=2) already renders this entity latest-wins by EntityId and just re-confirms
-            // `OwnEntity` (idempotent). The client learns WHICH entity is its avatar, never WHICH node.
-            announce_own_entity(
-                outbox,
-                session.client,
-                session.negotiated_minor,
-                entity,
-                sub,
-            );
+                .expect("session present (held immutably just above this tick)");
+            avatar_stands_in(session, entity, sub, frame.realm(), outbox);
         }
         ShardToGateway::RealmSceneDelta { .. } => {
             // ★TOMBSTONE (Slice C2, minor 19): the per-observer scene delta's PRODUCER is deleted

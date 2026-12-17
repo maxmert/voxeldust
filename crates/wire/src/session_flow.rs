@@ -97,6 +97,9 @@ pub enum GatewayToShard {
     /// the record the CAS moved). A non-`Entity` subject is a counted no-op (no adopt) — the
     /// extraction NEVER panics. The dest learns `new_fence` from its own directory HeadRead
     /// (pull-through, the single source of truth), so it is NOT carried here.
+    ///
+    /// ★ F4 (ruling PH50): the gateway sends it also to the shard that a re-home named, when the directory's head of the
+    /// player moves the route there. A player who lives on that shard already keeps its one body.
     OpenInputSlot {
         session: SessionId,
         fence: Fence,
@@ -253,6 +256,10 @@ pub enum ShardToGateway {
     /// dest at its grant-flip→`Adopted` (where `realm_fence`/`frame` are first legitimately
     /// owned), NOT a new `InterShardFlow` arm (HR1 — it rides this already-reviewed seam).
     /// `realm_fence` is the DEST realm fence (NOT the per-entity CAS `new_fence`).
+    ///
+    /// ★ Said at the saga's promote (1d.5b.3b, later than the flip named above), and since F4 (ruling PH50) also at the
+    /// landing of a re-home whose body has a client and at an input slot that meets a player who lives there already. The
+    /// gateway believes it only from the shard that its route names.
     SubscriptionReady {
         session: SessionId,
         entity: EntityId,

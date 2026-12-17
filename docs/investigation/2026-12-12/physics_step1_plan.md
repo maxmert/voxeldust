@@ -8404,6 +8404,519 @@ pushed (PH49, PH50). Registered: (pppp), (qqqq). Owed: HR5's coverage of 2b to 2
 session (the owner's word, B74). NEXT, the track's recommendation: F4, the stick of a player that a re-home brought
 back; then one move onto the new `perf` ((llll)).
 
+### 3.77 PH50: F4, the stick of a player that a re-home brought back (D-36, D-PHYS-1 (kkkk)): the design and the gates before the code (2026-12-17; ruling PH50; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH51's word)
+
+NOT A RULING. F4 is the physics plan's section 4.1. Each fact is read in the code and NOT RUN, unless it says RUN. F4
+needs no new field, no new arm and no new wire minor, so it has no SL6 question (item 8).
+
+**1. The fault.** A player flies from System 7 into the galaxy. The directory names the galaxy's shard as the holder,
+and then that shard dies. The orchestrator gives the player back to System 7 at the next fence (the re-home, D-37). RUN
+(§3.70 item 7): the player is back after 35 ticks, and then no key helps it. The suit stops a player in 1 tick when the
+stick is let go, but 60 ticks later this player still flies on at 2 m/s. The cause: at the commit the gateway learned
+that the galaxy's shard holds the player, and nobody tells it more. So it sends each stick to the dead shard.
+- The same cause holds the hand-over open without end, because the gateway waits for a picture from the dead shard. The
+  open hand-over sends the re-home again at each 8 ticks (RUN: 64 copies in 512 ticks). It is the one exception to
+  PH48's bound on each kept set.
+- ★ A SECOND FORM, NOT RUN. The galaxy's picture reached the client before the galaxy died, but the galaxy's word
+  "promoted" did not reach the orchestrator. The gateway then reports a picture at each tick, so the hand-over ends. At
+  its end the gateway closes the picture of System 7, because it takes the galaxy's shard as the holder. The player then
+  has no picture and no stick.
+- ★ A THIRD FORM, for a hull, NOT RUN (a fault of F1, §3.37 to §3.39). At each commit of a hull the orchestrator writes
+  a note: this child moved to this parent. The note always names the destination of the hand-over, also at the commit of
+  a re-home. So System 7 holds the hull, but the realm lifecycle keeps the hull under the galaxy, and the gateways tell
+  those aboard that the dead galaxy is the hull's parent.
+
+**2. One rule for each thing that can cross** (PH47). WHOEVER A COMMIT TOLD WHERE A THING WENT IS TOLD WHERE ITS RE-HOME
+TOOK IT.
+
+| Who is told at a commit | By what | At a re-home today | With F4 |
+|---|---|---|---|
+| the gateway of a player | `CommitAuthority` | nothing | the directory's head of the player |
+| the new holder, that the player's client comes | the input slot from the gateway | nothing | the same input slot |
+| the gateway, that the new holder shows the player | `SubscriptionReady` from the new holder | nothing | the same word |
+| the realm lifecycle, and the gateways of those aboard a hull | the note "this child moved to this parent" | the note names the dead destination | the note names the parent that holds the hull |
+| the hull's own shard | the head of the hull, which it reads by itself, and the lineage statement of the new parent | the same two | no change; a gate runs it |
+
+A loose thing has no re-home: its hand-over ends at its source ((oooo), the owner's word is owed).
+
+**3. Why the directory's head.** The directory is the only commit point, and each reader believes a head by its fence.
+The gateway reads the heads of its sessions and of the realms on the same lane today. F4 adds one key to them. Refused:
+- the gateway asks for the head when a shard does not answer: one question for each session at each beat, and a second
+  detector of deaths, in the gateway;
+- the new holder says to the gateway "I hold the player": a shard never makes itself the holder; the directory decides;
+- a second `CommitAuthority`: it names no destination, so it needs a new field (SL6);
+- a whole new hand-over: its source is dead and cannot take part.
+
+**4. The orchestrator.**
+- At the commit of a re-home, and at each re-drive of it, the orchestrator sends the head of the thing to the gateway of
+  the session too. The head is read from the directory at that moment, so a re-driven head is never old. A hull's
+  hand-over has no gateway, so it sends none.
+- The note of a hull's commit names the parent and the node that hold the hull after the event. One pure function gives
+  them: the re-home's target with the realm of the flushed pose where the commit is a re-home's, else the destination of
+  the hand-over.
+- No head goes out before the release. The lane keeps its order and sends a message again after a broken link, so the
+  gateway reads the head before the release of the same hand-over.
+
+**5. The gateway.**
+- It finds the session by the player's number with a new index: one row for each session in the world, written at the
+  attach, removed with the session. No walk.
+- It keeps one new fact on the session: the newest fence at which a commit or a head gave the player its shard. A head
+  acts only where its fence is newer. So a late head of an older hand-over moves nothing.
+- A head does nothing while a newer hand-over of the player stands before its own commit: that commit moves the route by
+  itself. If that hand-over aborts, the next re-driven head moves the route. So a head never touches a cut.
+- The move is ONE function, and the commit and the head both use it (HR3): send the input slot to the new holder, move
+  the route, keep the fence, claim the new shard, and name the shard that the player leaves.
+- The open hand-over then takes the new holder as its destination, so its wait for the picture reads a living shard and
+  the hand-over ends. The gateway closes the picture of the shard that the player leaves, where one is open.
+- Where the new holder's picture is open already (System 7 is the old source), the gateway points the avatar, the eye
+  and the chain of realms at it again. One function does it, and a new picture uses the same one.
+- ★ ONLY THE ROUTE'S OWN SHARD SPEAKS FOR THE PLAYER. The word "the player is here" (`SubscriptionReady`) from a shard
+  that is not the route's own moves nothing, and a counter counts it. Example: the galaxy's shard was only cut off; the
+  orchestrator took it as dead, and the player came back to System 7; then the link is good again, and the galaxy's old
+  word reaches the gateway. Today that word moves the avatar to the galaxy's old copy. A lawful word always comes from
+  the route's own shard, because a holder is promoted only after the gateway's `Committed`. The rule has no exemption
+  before the first commit: an older unit test that sends the word with no commit gets the commit first.
+- Three counters, each in the admin view: heads that moved a route, heads that moved nothing, and words of a former
+  holder that were refused.
+
+**6. The shard.**
+- The word "the player is here" gets one function. Beside the promote it gets two more callers: (a) each landing of a
+  re-home whose body has a client; (b) an input slot that meets a player who lives there already. Item 7 shows that each
+  of the two is needed.
+- THE JOIN. A shard that held nothing of the player lands it with no client, under a key made from the player's number.
+  The gateway's slot comes one tick later, under the key of the session. Today that slot makes a SECOND body for one
+  player. With F4 the slot first looks for the body with no client (one lookup) and takes it: the key of the session,
+  the gateway, the account, the session's fence and the number of the last stick. The row of the ghost book gets the new
+  key too.
+- So one player has at most one body in both orders of the messages.
+
+**7. The order of the messages.** T is the tick of the re-home's commit, for a player that comes back to System 7.
+
+| Tick | What happens |
+|---|---|
+| T | the orchestrator sends the re-home and the head to System 7, and the head to the gateway |
+| T + 1 | System 7 lands the player; the gateway moves the route, sends the slot, and reports the picture, because the picture of System 7 is open |
+| T + 2 | System 7 reads the slot and the first stick; the orchestrator sends the release |
+| T + 3 | the gateway does not close the picture of the player's own shard (the rule of a hand-over inside one node: one count and one warning), and it answers |
+| T + 4 | the hand-over is at its end |
+
+- The re-home comes after the slot. At the old source the kept body flips in place, and the slot changed nothing. At a
+  shard that held nothing, the slot made an empty body, the re-home lands on it, and (a) says the word.
+- The head to the gateway comes late. The word of (a) is refused, because the route still names the dead shard. The next
+  head comes at most 8 ticks later, the slot follows it, and (b) says the word.
+- ★ A window that stays (to register). In the second form of item 1 the orchestrator can send the release 2 ticks after
+  the re-home. If the orchestrator dies then, and the link to the gateway did not carry the head yet, the restart sends
+  only the release. The stick then stays dead until the next crossing.
+
+**8. The data, a crash, the cost.**
+- SL6. The gateway is not a realm (the clarification of SL2, 2026-08-24). The arm (`DirectoryReply::Head`), its sender,
+  its receiver and its lane exist. The head says which node holds the player, at which fence; the gateway learns the
+  same at each commit today. An older gateway ignores the head of a player.
+- A crash (PH35). The orchestrator: the open hand-over is in its durable store, and its next re-drive sends the re-home
+  and the heads again. The gateway: its sessions are in its memory only, as today. The new holder: the player is lost
+  with it, or the open hand-over brings the player home once more, at the next fence (the owner's later topic).
+- The cost (PH48). One re-home costs one message more at its commit and at each 8 ticks while it waits, one lookup, one
+  slot and one word. A session costs one row of the index. Nothing is added for each thing, and nothing in each tick.
+
+**9. What F4 does not cure.** Each item is older than F4 and read in the code. Each one gets its letter with the
+readings. The track proposes them as one later fix (F6), after F5.
+- THE LOG-OUT. A player that logs out after the commit and before the end of its hand-over leaves the hand-over open
+  without end (D-23's form after the commit). After a re-home its body stays in System 7 with no client (D-34). It can
+  happen at each crossing, and in an outage it is the likely act of a player.
+- OVERTAKEN. The next hand-over of the player starts at the gateway before the end of the one before it. The older one
+  then closes no picture, or it waits without end.
+- A destination that starts again under its own node number inside a hand-over never gets its input slot again.
+- A destination that was only cut off and that promotes late is a second holder (the class of F1c).
+- The wait for the picture asks whether the sessions of that shard got a frame, not whether this player's session did.
+  And it walks all sessions for each open hand-over at each tick.
+- The window of item 7.
+
+**10. The gates, each written before its run, with the prediction.**
+- G-REHOME-STICK (vd-tests, the shipped path, exact), on two pairs of realms (HR4): out of System 7 with the death of
+  the galaxy's shard, and out of the planet with the death of System 7's shard. The test counts the ticks from the
+  client's change of the stick to the player's change of speed: before the player leaves, and after it is back.
+  Required: the same count, and at most 3; the speed goes from 2.0 to 0.0 m/s; the stick inward then gives 2.0 m/s
+  inward after the same count. Today: FAILED, the speed stays 2.0 m/s (RUN for the first pair). It takes the place of
+  the pin of D-36.
+- G-REHOME-ENDS (vd-tests, exact): no hand-over stays. G-REHOME-AGAIN's count of the hand-overs that stay goes from 1 to
+  0 for a player, as for a hull, and its claim (e) reads no copy of the re-home. The exception in G-COUNT FOR EACH THING
+  goes away. Predicted: the player is back, with its hand-over at its end, at most 40 ticks after the death (35 ticks
+  today, with the hand-over open).
+- G-REHOME-PICTURE (vd-tests, exact): the second form of item 1. The test holds the galaxy's messages to the
+  orchestrator, waits for the galaxy's picture at the client, and then the galaxy's shard dies. Required after the
+  return: the one open picture is System 7's, frames come on it, the chain of realms is the galaxy and then System 7,
+  and the stick works as in G-REHOME-STICK. Today: FAILED, no picture is open on a living shard.
+- G-LATE-HEAD (vd-connection-plane, exact, and vd-tests on the shipped path): the player is back at fence 3, the
+  galaxy's shard lives again, and the player is in the galaxy at fence 4. Then a copy of the head at fence 3 comes to
+  the gateway. Required: the stick still works in the galaxy, and the count of heads that moved nothing rises by 1.
+- G-ONE-BODY (vd-sim, on both shard kinds, exact): (i) the landing, then the slot; (ii) the slot, its grant, then the
+  landing; (iii) the kept body flips, then the slot. Required: one body in each order, with the same place, speed,
+  records, fence, gateway and number of the last stick in (i) and (ii); the word is said once in (i), by the slot, once
+  in (ii), by the landing, and twice in (iii). Today: (i) has two bodies, and no order says the word.
+- G-FORMER-HOLDER (vd-connection-plane, exact; a reading in vd-tests): a word from a shard that is not the route's own
+  moves nothing after a commit, and it is counted. The reading: the galaxy's shard is only cut off until the player is
+  back in System 7. It also reads whether the galaxy then simulates a second player (item 9), and for how long.
+- G-REHOME-PARENT (vd-node, exact; vd-tests on the shipped path): after a hull's re-home the note names System 7 and its
+  node; the lifecycle's row of the hull stands under System 7; the chain of the pilot is the galaxy, System 7, the hull;
+  the pilot's push turns the hull at 2 m/s². Predicted today: the note, the row and the chain name the galaxy; the push
+  works.
+- THE LOG-OUT (vd-tests, a reading that states a defect): the player logs out in the outage. Predicted: one hand-over
+  stays open, and one body stays in System 7 with no client.
+- The unit gates: each arm of the gateway's code (HR5); the index holds exactly the sessions in the world after a login,
+  a crossing, a re-home and a log-out; the claims on the shards come back to 0; the orchestrator sends the head at the
+  commit and at each re-drive, and none for a hull.
+
+**11. The controls.** One at a time, each must FAIL a gate: the orchestrator's head off (G-REHOME-STICK); the check of
+the fence off (G-LATE-HEAD); the rule of the route's own shard off (G-FORMER-HOLDER); the join off (G-ONE-BODY (i)); the
+word of the landing off (G-ONE-BODY (ii)); the word of the slot off (G-ONE-BODY (i)); the hull's note as today
+(G-REHOME-PARENT).
+
+**12. The order of work.** The tests first, with their red runs on today's code. Then the orchestrator, the gateway and
+the shard in one step, because the gateway's slot makes a second body without the join. Then the controls, the targeted
+runs and the readings (§3.78). HR5's coverage run, the cluster gates and the window session stay owed (B74).
+
+### 3.78 PH50: F4, the stick of a player that a re-home brought back: the red runs, the build, its controls and the readings (2026-12-17; ruling PH50; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH51's word)
+
+The design, the gates and the predictions are in §3.77. Each reading here is RUN, in the debug build, unless it says
+otherwise. In each player's cell the player flies out at 2.0 m/s. "The stick 3 and 3" means: the player stops 3 ticks
+after the client lets the stick go, and it flies inward 3 ticks after the client pulls the stick.
+
+**1. The red runs, on the game's code before F4.**
+- G-REHOME-STICK and G-REHOME-ENDS, on both pairs of realms: FAILED as predicted. Before the player leaves, the stick is
+  3 and 3. The player is back 35 ticks after the death, it flies on at 2.0 m/s, and no key changes its speed. Its
+  hand-over stays open without end.
+- G-REHOME-PICTURE: FAILED as predicted. The one open picture is the dead galaxy's, the chain of realms names the
+  galaxy, and the client draws the player 18 ticks old. The player has no picture and no stick.
+- G-REHOME-PARENT: FAILED as predicted at the pilot's chain, which names the dead galaxy as the hull's parent.
+  ★ CORRECTED: the prediction said that the lifecycle's row names the galaxy. The hull has two rows, one under System 7
+  and one under the dead galaxy (item 2).
+- G-ONE-BODY: FAILED as predicted on a star system's shard (the test stops there). In the first order the player has two
+  bodies, and the stick reaches the empty one. No order says the word.
+- G-LATE-HEAD: FAILED, because nothing counted the late head yet. The three gates of the orchestrator: FAILED as
+  predicted.
+- G-FORMER-HOLDER: the galaxy's shard STOPPED (item 2). THE LOG-OUT: as predicted.
+
+**2. Four faults that these runs found. Each one is older than F4.**
+- ★ A LATE PROMOTE STOPPED THE GALAXY'S SHARD (the guard of part 2b, §3.61). The galaxy's shard is only cut off when a
+  player arrives at fence 2, so the player goes home at fence 3. Then the links are good again, and the order to promote
+  comes late: the galaxy now owns a second body of the player. The player flies into the galaxy again at fence 4. The
+  next order to promote finds a body that this shard owns at an older fence. The guard did not know that state, and the
+  shard stopped, and everyone in the galaxy lost it. 🟩 CURED: that body takes the new fence and the arriving records,
+  and it is the player's one body there (G-OLDER-BODY).
+- ★ A BODY WITH NO CLIENT ASKED FOR A CROSSING. After a re-home to a new shard the body stands for one tick with no
+  client. Where it leaves the realm in that tick, its shard asked under a key that no session has. The orchestrator can
+  start nothing for such a request, and the request kept the player's own one back for 228 ticks (11.4 s). 🟩 CURED: a
+  body with no client asks for no crossing. It asks in the tick when its input slot comes (G-NO-CLIENT).
+- ★ A HULL HAS TWO LIFECYCLE ROWS AFTER EACH ORDINARY CROSSING. The last keep-alive of the old parent comes one tick
+  after the commit and makes a row under the old path again. RUN over 1 600 ticks with three crossings of a hull: one
+  row at a commit, two rows one tick later, two rows at the end. NOT CURED, registered as (xxxx): the right cure refuses
+  a demand from a realm that is not the parent, and the owner's ruling of 2026-08-15 (item 11) keeps that check an
+  observer. F4's note moves every row of the hull, so one row stands after a re-home.
+- ★ AN OLD CROSSING REQUEST IS SAID AGAIN after the thing came back inside its realm. 🟩 CURED: §3.79.
+- ★ ADDED: the cells of a review found a fifth one, THE FROZEN PICTURE: a shard that starts again under its own number
+  shows a still picture. 🟩 CURED: §3.80.
+
+**3. The fixtures that were corrected** (★ CORRECTED; each one is a fault of a test, not of the game).
+- The first runs of the cells: the held link closes at the galaxy's promote, not at the commit; a player that was cut
+  off flies inward after its return, else it crosses again by itself; the coordinates of the hull's rig start at the
+  galaxy, so the chain after the return starts there too; the gate reads every row of the hull, not the first one.
+- G-FORMER-HOLDER lets the stick go for its wait of 600 ticks. With the stick of F4 the player flew out again in that
+  wait.
+- §3.77 item 5 named one older unit test that says "the player is here" with no commit before it. There are 11 of them.
+  Ten get the commit first, and each keeps its claim. The test of the roster keeps its word with no commit, and reads
+  that the gateway knows the sender as a shard, refuses the word and counts it (before: it opened a picture).
+
+**4. What was built.** No new field, no new arm, no new wire minor.
+1. THE ORCHESTRATOR sends the directory's head of the player to the gateway of its session with each re-home and with
+   each re-drive of it. The note of a hull's commit names the parent and the node that hold the hull after the commit.
+   The lifecycle's move takes every row of the hull and makes one of them.
+2. THE GATEWAY finds the session by the player's number (one new index, one row for each session in the world). The
+   commit and the head move the route by ONE function. A head acts only where its fence is newer, and it keeps out while
+   a newer hand-over stands before its commit. The open hand-over then waits for the picture of the new holder, the
+   picture of the dead shard closes, and the avatar, the eye and the chain of realms go to the holder's picture where
+   that one is open.
+3. ONLY THE ROUTE'S OWN SHARD SPEAKS FOR THE PLAYER: the word "the player is here" from another shard moves nothing, and
+   a counter counts it.
+4. THE SHARD says that word by one function at three places: a promote, a landing of a re-home whose body has a client,
+   and an input slot that meets a player who lives there. THE JOIN: the slot takes the body that landed with no client.
+
+**5. The gates that were ADDED to §3.77 item 10**, each written before its own run: G-OLDER-BODY, G-NO-CLIENT and the
+join at a player's own restarted shard (vd-sim, both shard kinds); one row of two, in both orders (vd-sim), and the move
+of every row (vd-node); G-FORMER-HOLDER b, in which the player flies into the cut-off galaxy again (vd-tests); nine unit
+gates of the gateway's arms; and G-TRUE-REQUEST (§3.79).
+
+**6. The green readings.**
+
+| Gate | With F4 | Before F4 |
+|---|---|---|
+| G-REHOME-STICK, out of System 7 and out of the planet | back after 35 ticks; then the stick is 3 and 3, as before the player left | no key acts |
+| G-REHOME-ENDS (at most 40 ticks) | a player's hand-over ends 38 ticks after the death, a hull's 36 | never for a player, 36 for a hull |
+| G-REHOME-AGAIN, a player | in the galaxy 47 ticks after its shard lives again, at fence 4; System 7 gets no copy of the re-home | 64 copies in two lives of the rows |
+| G-REHOME-AGAIN, a hull | in the galaxy after 40 ticks, at fence 4 | the same |
+| G-REHOME-PICTURE | back after 33 ticks; the one open picture is System 7's; 10 frames in 10 ticks; the client draws the player 3 ticks old; the chain is the galaxy, System 7; the stick 3 and 3 | no frame, no stick |
+| G-LATE-HEAD | in the galaxy again at fence 4; the late head of fence 3 moves nothing and is counted; the stick there 3 and 3 | the same stick, no count |
+| G-REHOME-PARENT | the pilot's chain is the galaxy, System 7, the hull; one row, under System 7; the pilot's push turns the hull at 2.0 m/s² | the chain and one of two rows name the dead galaxy |
+| G-FORMER-HOLDER | the galaxy's old word is refused once; the route, the picture and the chain stay with System 7; the stick 3 and 3 | the galaxy's shard stops |
+| G-FORMER-HOLDER b | in the galaxy again after 43 ticks, at fence 4; one body there; the stick 3 and 3 | the galaxy's shard stops |
+| G-ONE-BODY, both shard kinds | one body in each order, bit for bit the same; the word once, once and twice | two bodies in the first order; no word |
+| G-OLDER-BODY and G-NO-CLIENT, both shard kinds | PASS, the older body bit for bit as a new one | FAILED |
+
+- ★ THE SECOND HOLDER STAYS, as §3.77 item 9 said (RUN). The galaxy's shard is cut off for 120 ticks. One tick after the
+  links are good again, System 7 and the galaxy both simulate the player, and the second body is still there 600 ticks
+  later. It moves nothing at the gateway. It ends when the player flies into the galaxy again (G-FORMER-HOLDER b).
+  Registered as (uuuu), the class of F1c. ★ ADDED: the client never draws that second body (§3.80 item 7).
+- ★ THE LOG-OUT, the reading of an older defect, as predicted. The player logs out 5 ticks after the death. 600 ticks
+  later one body with no client flies on in System 7, the gateway holds no session, and one hand-over is open.
+  Registered as (rrrr).
+
+**7. The controls**: one build with fourteen switches, one part off in each run.
+
+| The part that is off | The gates that FAIL |
+|---|---|
+| the orchestrator's head of the player | its own gate; G-REHOME-STICK on both pairs, G-REHOME-AGAIN for a player, G-REHOME-PICTURE, G-LATE-HEAD, G-FORMER-HOLDER |
+| the gateway's check of the fence | G-LATE-HEAD at the gateway and on the shipped path |
+| the rule of the route's own shard | G-FORMER-HOLDER at the gateway and on the shipped path, one older gateway test |
+| the join | G-ONE-BODY, the join at a restarted shard, G-NO-CLIENT |
+| the word of the landing | G-ONE-BODY |
+| the word of the slot | G-ONE-BODY, G-OLDER-BODY, the join at a restarted shard |
+| the note of a hull's re-home | G-REHOME-PARENT at the orchestrator and on the shipped path |
+| the promote onto an older body | G-OLDER-BODY, G-FORMER-HOLDER b |
+| the move of every row | its own gate in vd-node, G-REHOME-PARENT |
+| a body with no client asks for no crossing | G-NO-CLIENT |
+| a head keeps out before a commit | its own gate at the gateway |
+| the new destination of the open hand-over | two gates at the gateway; G-REHOME-AGAIN for a player, G-LATE-HEAD, G-FORMER-HOLDER b |
+| the avatar in the holder's open picture | two gates at the gateway, G-REHOME-PICTURE |
+| the close of the picture that was left | three gates at the gateway, G-REHOME-PICTURE |
+
+- Each part that is off fails at least one gate. ★ Three predictions did not hold at first. With the head off,
+  G-LATE-HEAD passed, because that cell sends its late head itself. With the rule of the route's own shard off,
+  G-FORMER-HOLDER passed, because it did not read the count of the refused words. Both cells got that requirement, and
+  both FAIL now. With the new destination off, G-REHOME-PICTURE passes: there the gateway reported the picture before
+  the death, so nothing waits.
+
+**8. The data, a crash, the cost (PH35, PH48).** As designed (§3.77 item 8). No new data crosses. A crash of a machine
+loses nothing more than before. One re-home costs one message at its commit and one at each re-drive, one lookup, one
+slot and one word. A session costs one row of the index. Nothing is added for each thing or in each tick (§3.79 item 7
+states the cost of its own rule). ★ Three costs that the design did not state. The move of a hull's rows walks the
+lifecycle's rows, at a hull's commit only (older). The landing of a re-home searches the players of its shard, as before
+((qqqq)). A body with no client that stays outside its realm costs one count and one log line in each tick (only after a
+log-out, (rrrr)).
+
+**9. What this ends, and what is registered.** 🟩 CURED: (kkkk), which is D-36's wedge after a re-home; the second and
+the third form of §3.77 item 1; and three of the four faults of item 2. ★ For the hand-overs, PH48's bound on each kept
+set still has one exception, and it is older than F4: a hand-over whose player logs out after the commit stays open
+(rrrr). Registered in D-PHYS-1, NOT CURED, for one later fix (F6, the track's proposal):
+- (rrrr) the log-out; (ssss) the overtaken hand-over; (tttt) a destination that starts again under its own number gets
+  no input slot; (uuuu) the late second holder; (vvvv) the wait for the picture asks about the shard's sessions, not
+  about this player's, and it walks all sessions; (wwww) the window of §3.77 item 7;
+- (xxxx) the second lifecycle row of a hull; (yyyy) the limits of §3.79; (zzzz) the index holds one session for each
+  player: a note for P7, where a player can come back with a second session.
+
+### 3.79 PH50: F4, a crossing request is said again only while it is true (G-TRUE-REQUEST): the fault, the rule, the gates and the readings (2026-12-17; ruling PH50; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH51's word)
+
+Each fact is RUN, in the debug build, unless it says otherwise. One life of a request is 57 ticks (2.85 s).
+
+**1. The fault, older than F4.** A player flies out of System 7 toward a galaxy whose shard is dead. System 7's shard
+asks for the crossing, and the orchestrator refuses it. The player turns round and stands in System 7 again. The shard
+says that old request again at the end of each life, 3 times more (228 ticks, 11.4 s in all), and it never asks whether
+the player is still outside. Where the galaxy's shard lives again in that time, a hand-over starts for a player that
+stands in System 7. A trace of G-FORMER-HOLDER showed it. It needs no re-home: each thing that turned away from a realm
+whose shard comes up late has it.
+
+**2. The rule.** A REQUEST IS SAID AGAIN ONLY WHILE IT IS TRUE. At the end of a request's life the shard reads its own
+last scan. Where the thing is in another realm than the one that the request names, the shard takes the request back by
+the one local abort. A thing that goes out again asks in that very tick, under the next attempt.
+- Why at the end of a life and not at once: a healthy hand-over ends inside one life of its request, so no hand-over of
+  this request lives at that moment. And a thing asks at most once in each life, so a player that flies in and out at
+  the edge makes no storm of requests.
+- A thing whose flush left the shard keeps its request, because its hand-over is on its way.
+- The shard decides from what it holds. No new data, no arm and no word to the orchestrator (SL6). The rule names no
+  kind of thing or realm. A loose thing has no request that stands: it asks anew from each scan, so it cannot have the
+  fault (read in the code).
+
+**3. The gates, each written with its prediction before its run.**
+- At the shard (vd-sim, a player and a hull, on both shard kinds, exact), what the shard says at the end of a life: back
+  inside its realm, nothing, and out again it asks at once; in a third realm, nothing, and the next tick asks for the
+  right realm; still outside, the same request again; inside but with its flush gone, the same request again. And THE
+  EARLY START: a hull's request is about the place that the hull reaches in one life, so a hull that flies out still
+  asks before it is at the edge.
+- On the shipped path (vd-tests, exact): a thing that a re-home brought back asks for the dead realm, comes back inside,
+  and then the dead shard lives again. Required: no hand-over opens in 228 ticks, the directory names the home shard at
+  one fence, a player's stick answers after 3 ticks, and the thing that flies out again crosses. Four cells: a player of
+  System 7, a player of the planet, a hull on its way in, a hull inside.
+
+**4. The red runs and the green runs.** Each red run FAILED as predicted.
+
+| Cell | Before the cure | With the cure |
+|---|---|---|
+| a player, System 7 and the planet | a hand-over opens 58 ticks after the dead shard lives and is open for 32 ticks; the stick answers after 28 ticks | no hand-over; the stick answers after 3 ticks; out again, it crosses after 46 ticks |
+| a hull on its way in | a hand-over opens after 8 ticks: the hull goes to the galaxy at fence 4 and comes back at fence 5 | no hand-over; out again, it crosses after 128 ticks |
+| a hull inside | a hand-over opens after 30 ticks, and the hull goes and comes back the same way | no hand-over; out again, it crosses after 129 ticks |
+| the shard, both things and both kinds | the old request again in each of the four cases | as required in each case |
+
+- A second gain: a thing that turned into a third realm. Example: a player flies toward the dead galaxy, turns, and
+  flies into the home planet's realm. The old request kept it out of the planet's realm for up to 228 ticks, now for up
+  to 57 (the unit gate shows the new request; the ticks are read in the code).
+
+**5. One change of the design at the build.** The first design asked in each scan whether the thing's flush left. Now
+the scan writes only its own answer, and the question about the flush is asked at the end of the life. The scan does not
+visit a hull at rest, and so no tick pays a lookup. ★ CORRECTED in two tests: the unit gate's helper dropped the hold of
+a hull, and the hull's cell asked that the request still stands when the hull itself is inside. The shard takes that
+request back earlier, so a hull has two cells. The older test of a graze now requires that its request is taken back
+(`a_graze_continues_unharmed_and_its_request_is_taken_back`; before: said again 2 times, then given up).
+
+**6. The controls**, each with its prediction written before.
+- The rule off: both cases of the unit gate, the test of the graze and the four cells FAILED, as predicted.
+- The question about the flush off: the unit gate FAILED at that case, and every cell passed, as predicted.
+- The early start off: the gate of the early start and one older test FAILED, as predicted. ★ The prediction for the
+  cell of the hull on its way in did not hold: it passed. Without the early start the hull asks later and flies 23 m
+  farther out, and its last request ends when the hull itself is inside. So only the unit gate shows the early start.
+
+**7. The cost and a crash (PH35, PH48).** One comparison for each thing that the scan reads, in each tick; one lookup at
+the end of a request's life. A request lives in the memory of its shard with its thing, as before, so a crash loses
+nothing more. Each request that is taken back is counted (`crossings_taken_back`).
+
+**8. The limits, registered as (yyyy).**
+- ★ THE QUICK TURN (RUN, two readings, as predicted). Every shard lives, and a thing turns back in the tick after its
+  shard asked. A player that is 5 cm over the edge stays in System 7, but its hand-over is open for 32 ticks, and the
+  stick that it lets go in that time stops it after 28 ticks (1.4 s) in place of 3. A hull that asks 20 m before the
+  edge and turns back goes to the galaxy and comes back, two crossings. For a player that is the price of the check at
+  the flush (the owner's decision of 2026-08-12, `rehome_one_mechanism.md` §4v): one aborted hand-over in place of a
+  wrong landing. A source that answers a refused flush at once would end it earlier: an item of F6.
+- A copy of a request that waits on a cut link and comes after the thing turned back starts a hand-over as before (read
+  in the code, NOT RUN).
+
+**9. The runs of F4's final tree** (§3.78 and this section together).
+- vd-sim 877 PASS (13 readings ignored); vd-node 244 PASS (1 ignored); vd-connection-plane 303 PASS; vd-harness 101
+  PASS; vd-wire 110 and 7 PASS.
+- vd-tests, all 22 test programs: 166 PASS and 3 FAILED. The three are registered and older than F4: M4 (f), and in
+  `frame_conversion_e2e` `no_level_of_the_chain_can_place_itself_its_ancestors_or_a_sibling` and
+  `the_picture_does_not_compound_staleness_per_level_under_a_lossy_link`. The matrix of real crossings alone: 38 PASS
+  and M4 (f). One slow test was skipped, as in the earlier runs:
+  `the_linear_carry_chord_error_sizes_the_placement_skew_cap`.
+- The format is clean. Clippy with no warning allowed is clean on vd-sim, vd-node, vd-harness, vd-wire and vd-tests. On
+  vd-connection-plane and vd-bins it stops at three older places that F4 does not touch (`gateway/artifact.rs` twice,
+  `disk_cache.rs` once).
+- NOT RUN: HR5's coverage of 2b to 2g and of F4, the cluster gates, the window session (the owner's word, B74).
+- ★ CORRECTED: these runs are older than the changes of a review. The runs of the final tree: §3.80 item 11.
+
+### 3.80 PH50: F4 after a review: a home shard that starts again (G-NEW-SHARD), the frozen picture and the order of a subscription's frames (2026-12-17; ruling PH50; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH51's word)
+
+A second reader read F4's code, gates and records before the commit, and found five points. Each fact here is RUN, in
+the debug build, unless it says otherwise.
+
+**1. The five points.**
+- (1) No cell ran the shard's half of F4 on the shipped path. In each cell the home shard lived on, and the gateway
+  still held its picture. The cells of G-NEW-SHARD are ADDED (items 2 to 6). They found one more older fault, THE FROZEN
+  PICTURE. 🟩 CURED.
+- (2) F4's own code had an `expect`: the gateway would stop at a head whose player has a row in the index but no
+  session. No path leaves such a row today (read in the code), but three files hold that rule together, and a gateway
+  that stops takes the picture of each of its players. 🟩 CURED: such a head moves nothing and is counted. Its gate
+  FAILED before and PASSES.
+- (3) G-OLDER-BODY ran one order of the two promotes. The reverse order is ADDED, on both shard kinds, and it PASSES.
+- (4) Does the client ever draw the second body of (uuuu)? RUN: no (item 7).
+- (5) The runs and the records after all changes: items 8 to 11.
+
+**2. G-NEW-SHARD, the design, written before its first run.** Both shards die at the commit of a player's hand-over.
+Then the home realm lives again on a new process that holds nothing of the player. So the re-home lands a body with no
+client, the player's input slot joins it, and the word of the new shard opens the picture. Three ways, on two pairs of
+realms (System 7 and the galaxy; the planet and System 7):
+- ON ANOTHER COMPUTER, 60 ticks (3 s) after the death: the body lands first, and then the slot comes.
+- ON ANOTHER COMPUTER, THE SLOT FIRST, 5 ticks after the death: the orchestrator's messages to the new shard wait on
+  their link until the slot is there.
+- ON THE SAME COMPUTER, 60 ticks after the death: a new process with the number of the old one.
+Required, exact: the directory names the new process at fence 3; one body of the player stands there; never two live
+shards simulate the player; one picture is open, and a new frame of it comes at each tick; the client draws the player
+in its home realm, under the chain of realms from before; the stick answers as before; the hand-over ends.
+
+**3. The first run: 4 PASS, 2 FAILED.** The prediction said that all six pass, so it did not hold. On the same computer,
+on both pairs of realms, the newest frame at the client was number 254, and 10 ticks later still number 254. The next
+reading gave the cause: in 10 ticks the client refused 10 of 10 frames, and the gateway refused none. The client drew
+the player again 253 ticks (12.65 s) after the end of its hand-over. In the four other cells it took 3 ticks.
+
+**4. The fault, older than F4: THE FROZEN PICTURE.** A shard counts its frames from 0 at each start of its process. A
+picture can outlive a process: the gateway keeps the subscription of a shard that starts again under its own number. The
+client drops each frame whose number is smaller than the newest one that it drew
+(`vd_wire::channels::classify_snapshot`, the one gate of every client). So it dropped every frame of the new process
+until the new count passed the old one.
+- So the picture stands still for as long as the old process had run. Example: System 7's shard has run for one hour
+  when it dies during a player's hand-over, and the galaxy's shard dies too. System 7's shard starts again and the
+  player is back there, but the player sees a still picture for one hour.
+- No test showed the fault before, because no player came back to a process that had started again. Where no re-home
+  brings the player back, its body is lost with its shard (PH35's later topic), so that player has no picture of itself
+  at all.
+- A shard that the lifecycle manager starts gets a new number each time, so it does not have the fault (read in the
+  code). The shards of the fixed list have it.
+
+**5. The cure: THE ORDER OF A SUBSCRIPTION'S FRAMES** (`vd_wire::channels::FrameOrder`; the track's decision under
+PH30). The universe tick decides first, and then the shard's count. Both numbers stand in each frame today, so no new
+data crosses, and no wire minor changes. ★ This changes the one gate that every client shares, outside F4's own files.
+- The universe tick never goes back: after a restart the orchestrator's clock goes on with a jump forward, and a shard
+  refuses a lower tick (read in the code, `universe_clock.rs`).
+- In one life of a shard the verdict on each pair of frames is the same as before (a property test). Chunks of one frame
+  still count as one frame. A late frame of the old process is the older one.
+- The feed of the realms keeps its plain count, because one gateway counts it for the whole session. A session cannot
+  resume on another gateway today: the gateway refuses it. Where that is built, the count starts again there, and it
+  needs the same order.
+- Two limits. A new process whose first frame carries the same tick as the last frame of the old one is refused until
+  its next tick. And a frame from before the first clock sync of a process carries tick 0 and is refused. The next good
+  frame ends both.
+- ★ THE GATEWAY'S MARK had the same fault in a smaller form: the frames of the dead process counted as the picture that
+  the hand-over waits for, so the hand-over ended before a frame of the new process came. 🟩 CURED: the move of a session
+  drops the mark, so a frame from after the move ends the wait. Its gate FAILED before and PASSES.
+- ★ CORRECTED: one older test of the client sent frame 7 of a shard at tick 19 after its frame 6 at tick 60. No shard's
+  tick goes back, so that row now comes from a second shard. What the test requires is unchanged.
+
+**6. The readings with the cures: 6 of 6 PASS**, the same on both pairs of realms.
+
+| The way | The player is back, after the start of the new shard | The hand-over ends | The client draws the player there |
+|---|---|---|---|
+| on another computer | after 5 ticks | after 10 ticks | 3 ticks after that end |
+| on another computer, the slot first | after 2 ticks | after 6 ticks | 3 ticks after that end |
+| on the same computer | after 5 ticks | after 10 ticks (8 before the gateway's cure) | 3 ticks after that end (253 before the cure) |
+
+The picture is 3 ticks old, as before the player left, and no frame is refused. The stick answers after 3 and 3 ticks,
+as before. The client of the game has the same gate and its own unit test.
+
+**7. The second body is never drawn (point 4).** In G-FORMER-HOLDER b the galaxy still simulates a second body of the
+player when the player flies in again. The prediction: from one tick to the next the place drawn moves by at most 0.5 m.
+RUN: by 0.10 m, the player's own cruise. In 34 ticks before the second commit that body stands 12.3 m from the player,
+so a picture of it would be a step of 12 m. ★ CORRECTED: the first form of this reading took the second body at the
+repair of the links, when the galaxy's shard held an empty slot only. Now the cell reads it at each tick, and it
+requires a distance of 1 m or more.
+
+**8. The controls**: three parts of F4, one off in each run. Each one fails the predicted cells, and no other cell.
+
+| The part that is off | The cells that FAIL, on both pairs of realms |
+|---|---|
+| the join | the two ways with the landing first, on another computer and on the same one: two bodies, and no key acts |
+| the word of the slot | on another computer with the landing first: no picture opens, and the hand-over stays open |
+| the word of the landing | on another computer with the slot first: the same form |
+
+The red runs of items 1, 3 and 5 are the controls of the three cures. These three controls ran on the code with the
+cures. The seventeen of §3.78 and §3.79 ran before the changes of the review, and they were not repeated after them.
+
+**9. The data, a crash, the cost (PH35, PH48).** No new data and no new arm. A client compares two numbers for each
+frame in place of one. A crash of a machine loses nothing more than before.
+
+**10. What is not shown.**
+- The cells start the new shard inside the test's own program. A real restart of a process is owed to the cluster
+  session (the owner's word).
+- No cell of F4 has a player that leaves or boards a hull while a shard dies. No line of F4 names a kind of realm, but
+  that case is NOT RUN.
+
+**11. The runs of F4's final tree** (§3.78, §3.79 and this section together).
+- vd-sim 877 PASS (13 readings ignored); vd-node 244 PASS (1 ignored); vd-connection-plane 305 PASS; vd-harness 101
+  PASS; vd-wire 112 and 7 PASS; the modules of vd-client that take the frames 186 PASS; vd-client-harness 275 PASS.
+- vd-tests, all 22 test programs: 172 PASS and 3 FAILED, the three of §3.79 item 9, registered and older than F4. The
+  matrix of real crossings alone: 44 PASS and M4 (f). It ran once more after a change of three names in its file, with
+  the same result. The same slow test was skipped. After that only one comment of `channels.rs` changed.
+- The format is clean. Clippy with no warning allowed is clean on vd-wire, vd-sim, vd-node, vd-harness and vd-tests. In
+  vd-connection-plane (two places), vd-bins (one) and vd-client (three) it stops at older places of other tracks, in
+  files that F4 did not change. With that one lint allowed, vd-connection-plane and vd-bins are clean. One line of the
+  `shard` program (a count in its log) and the process tests of vd-bins compile, and they are NOT RUN.
+- NOT RUN: HR5's coverage of 2b to 2g and of F4, the cluster gates, the window session (the owner's word, B74).
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

@@ -1298,6 +1298,8 @@ fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
 }
 
 mod facing;
+/// ★ F4's GATES AT ONE SHARD (ruling PH50): G-ONE-BODY (the step 1 plan's §3.77 items 6 and 10).
+mod one_body;
 /// ★ S1.9 PART 3's REACH GATES: G-REACH-BOUND and G-REACH-STATED (the step 1 plan's §3.48 gates 2 and 3).
 mod reach;
 mod seam;

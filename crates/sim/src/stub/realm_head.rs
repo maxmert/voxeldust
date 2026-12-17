@@ -827,7 +827,7 @@ pub(crate) fn on_directory_reply(
         // realm guard mirrors Promote (the re-home target is committed by the orchestrator CAS so it
         // normally holds its realm; the guard is a counted degrade-never-panic no-op, never an unwrap).
         Ok(InterShardFlow::ReHome(cmd)) => {
-            let Some(_realm_fence) = authority.0 else {
+            let Some(realm_fence) = authority.0 else {
                 stats.re_home_without_realm += 1;
                 return;
             };
@@ -837,6 +837,7 @@ pub(crate) fn on_directory_reply(
                 regions,
                 placements,
                 identity.node_id,
+                realm_fence,
                 clock,
                 dots,
                 // ★ The stores a re-homed child lands in (F1; the step 1 plan's §3.37 item 3), as at the envelope.
@@ -896,7 +897,7 @@ pub(crate) fn on_directory_reply(
                 config: &*config,
                 clock,
                 self_node: identity.node_id,
-                realm_held: authority.0.is_some(),
+                realm_held: authority.0,
                 regions: &mut *regions,
                 placements,
                 dots: &mut *dots,
@@ -941,8 +942,17 @@ pub(crate) fn on_directory_reply(
             // through the identical adopt path. The adopt HeadRead pump then flips each grant and
             // `PendingCrossings` drains at the flip, completing a crossing the dropped-slot posture
             // stranded permanently (rehome_one_mechanism §4v fact 3).
-            if !had_lease && authority.0.is_some() {
-                drain_pending_input_slots(pending_slots, config, clock, dots, stats);
+            if let (false, Some(realm_fence)) = (had_lease, authority.0) {
+                drain_pending_input_slots(
+                    pending_slots,
+                    realm_fence,
+                    config,
+                    clock,
+                    dots,
+                    registration,
+                    stats,
+                    outbox,
+                );
             }
             // VU AoI S2a-2b — ALSO cache the node IFF this head is THIS shard's PARENT realm (the up-flow
             // target). Purely additive: `update_parent_node` no-ops for a non-parent realm, so the primary /

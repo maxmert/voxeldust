@@ -255,7 +255,8 @@ pub(crate) fn emit_frames(
     all_gateways.sort_unstable();
     all_gateways.dedup();
     // Every body of one tick shares one frame_id (the sibling-chunk rule: the client merges them and
-    // treats only a STRICTLY older frame_id as stale). The counter advances once per tick.
+    // treats only a STRICTLY older frame as stale: `vd_wire::channels::FrameOrder`, the universe tick first, because
+    // this counter starts again at 0 with the process). The counter advances once per tick.
     let frame_id = counter.0;
     counter.0 += 1;
     for (cell, recipients) in &plan.recipients {

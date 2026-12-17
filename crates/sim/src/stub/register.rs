@@ -572,6 +572,7 @@ fn process_inbound(
                     &mut mint,
                     &mut log,
                     &mut pending_slots,
+                    &mut registration,
                     &mut open_windows,
                     &mut artifact_wants,
                     &mut weather_wants,

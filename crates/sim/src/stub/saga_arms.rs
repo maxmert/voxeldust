@@ -12,8 +12,8 @@
 
 use super::{
     AppliedSteps, Dot, Dots, GhostColliderRegistration, GhostNeighbor, HandoffHolds, HoldRole,
-    RealmRegions, RequestInFlight, StubConfig, StubStats, crossing_target, flush_pose_for_dest,
-    open_hold, place_arriving_pose, push_session_reply,
+    RealmRegions, RequestInFlight, StubConfig, StubStats, clientless_key, crossing_target,
+    flush_pose_for_dest, open_hold, place_arriving_pose, say_the_player_is_here,
 };
 use crate::authority::{Authority, AuthorityCmd};
 use crate::io::{Durability, MsgClass};
@@ -31,7 +31,6 @@ use vd_wire::intershard::{
 };
 use vd_wire::seams::directory::DirectoryKey;
 use vd_wire::seams::transfer_control::TransferControlAck;
-use vd_wire::session_flow::ShardToGateway;
 
 /// The SOURCE self-fence machinery (1c.8/1d.4b): DEMOTE the local granted, non-departing holder of
 /// `entity` to a RETAINED Ghost (`Owned→Frozen→Ghost`) at `new_owner_fence` (the post-CAS owner
@@ -282,8 +281,9 @@ enum PromoteOutcome {
 /// generic body (HR5). Find the dest Ghost dot for the subject entity; if the crossing pose has not
 /// yet landed (`STUB_CROSSING_STEP` not journaled) DEFER (count, no flip — pose-before-promote);
 /// else flip Ghost→Owned at `cmd.new_fence` (infallible: the dest Ghost's GENESIS `source_fence` is
-/// strictly below the post-CAS fence), announce the dest sub, register the ghost-neighbor, and spawn
-/// the source ghost. A non-Entity subject or a missing dot is a counted no-op (`promote_no_dot`).
+/// strictly below the post-CAS fence; ★ a body that this shard owns at an older fence takes the new one), announce
+/// the dest sub, register the ghost-neighbor, and spawn the source ghost. A non-Entity subject or a missing dot is a
+/// counted no-op (`promote_no_dot`).
 #[allow(clippy::too_many_arguments)]
 fn promote_apply(
     cmd: PromoteCmd,
@@ -335,17 +335,23 @@ fn promote_apply(
         return PromoteOutcome::Deferred;
     }
     let session = *session;
-    // Ghost→Owned at the post-CAS fence. TWO cases, split by whether this is a SOURCE==DEST re-home (task
-    // #149) — a co-hosted-child crossing whose `head(Realm(dest))` resolved to THIS node:
+    // Ghost→Owned at the post-CAS fence. THREE cases:
     // - CROSS-NODE (`cmd.source != self_node`): the DEST's Ghost holds GENESIS `source_fence`, strictly < the
     //   CAS fence, so the standard strict-newer `AuthorityCmd::Promote` is infallible.
-    // - SOURCE==DEST (`cmd.source == self_node`): the ordered `Demote` already self-fenced THIS SAME dot to
+    // - SOURCE==DEST (`cmd.source == self_node`; task #149, a co-hosted-child crossing whose `head(Realm(dest))`
+    //   resolved to THIS node): the ordered `Demote` already self-fenced THIS SAME dot to
     //   `Ghost{source_fence: cmd.new_fence}` (the demote lands the CAS fence), so a strict-newer Promote at
     //   the SAME fence would `StaleFence`. The directory CAS committed THIS node as the owner at
     //   `cmd.new_fence`, so RE-OWN the dot at that exact fence directly (the route swap completing as the
-    //   idempotent no-op the source==dest saga is). This monomorphic 2-arm `if` keeps both paths covered
-    //   (HR5): the cross-node strict-newer promote AND the source==dest equal-fence re-own.
-    dot.authority = if cmd.source == self_node {
+    //   idempotent no-op the source==dest saga is).
+    // - ★ AN OLDER BODY (CORRECTED after a red run of F4 stopped the galaxy's shard here; the step 1 plan's §3.78): this
+    //   shard owns a body of the thing at a fence older than the commit's. The crossing has landed on that body, and the
+    //   directory names this shard at `cmd.new_fence`, so the body takes that fence directly, as in the case above.
+    //   Example: the galaxy's shard is cut off when a player arrives at fence 2, so the player goes back to System 7 at
+    //   fence 3. The held promote at fence 2 comes later, and the galaxy owns a body that the directory does not name.
+    //   Then the player flies into the galaxy again at fence 4: that body becomes the player's one body there.
+    // This monomorphic 2-arm `if` keeps each path covered (HR5): the strict-newer promote AND the direct re-own.
+    dot.authority = if (cmd.source == self_node) | dot.authority.simulates() {
         Authority::Owned {
             fence: cmd.new_fence,
         }
@@ -358,21 +364,11 @@ fn promote_apply(
                 "cross-node dest Ghost promotes at the post-CAS fence (strictly newer than GENESIS)",
             )
     };
-    let gateway = dot.gateway;
     let pose = dot.pose;
     stats.promotes_confirmed += 1;
-    // RELOCATED here from the adopt flip (1d.5b.3b): the dest read-sub is announced ONLY now, at
+    // RELOCATED here from the adopt flip (1d.5b.3b): a crossing announces the dest read-sub ONLY now, at
     // promote — so the client's render authority moves to the dest only after it is genuinely Owned.
-    push_session_reply(
-        outbox,
-        gateway,
-        &ShardToGateway::SubscriptionReady {
-            session,
-            entity,
-            frame: config.frame,
-            realm_fence,
-        },
-    );
+    say_the_player_is_here(session, dot, config, realm_fence, outbox);
     // The dest (owner) registers the source as a ghost-neighbor + spawns the source ghost; the ANCHOR is
     // THIS promote pose (= the crossed pose, the boundary the entity entered through), from which the dest
     // measures band membership + Despawns the ghost on band-exit (1d.5b.3c). Shared tail — see the fn doc.
@@ -481,6 +477,7 @@ pub(crate) fn on_re_home(
     regions: &mut RealmRegions,
     placements: &PlacementLedger,
     self_node: NodeId,
+    realm_fence: Fence,
     clock: &ClockSample,
     dots: &mut Dots,
     adopt: super::exterior::AdoptSide<'_>,
@@ -523,6 +520,7 @@ pub(crate) fn on_re_home(
         regions,
         placements,
         self_node,
+        realm_fence,
         clock.universe_tick,
         dots,
         adopt,
@@ -577,10 +575,10 @@ fn re_home_is_late(
 /// flip takes the bytes' state where they came (the saga's record, as the pose is) and keeps its own
 /// where only the pose came; a pose alone for a thing this target does not hold whole is refused
 /// (`re_home_without_state`), and bytes that do not restore it are refused (`re_home_state_refused`).
-/// A FRESH-restored dot is clientless (no session route — the client re-subscribes
-/// via the D-37/D-36 connection-plane path, owed): `AccountId(0)` + the orchestrator as an inert reply
-/// sentinel, `granted` so it simulates + emits frames, born `Owned` at `cmd.new_fence`; a FLIPPED dot
-/// keeps the client linkage it retained.
+/// A FRESH-restored dot has no client yet ([`Dot::has_client`]): `AccountId(0)`, with the orchestrator in the
+/// gateway's place, `granted` so it simulates + emits frames, born `Owned` at `cmd.new_fence`; ★ the player's
+/// input slot joins it (F4, `session::adopt_input_slot`). A FLIPPED dot keeps the client linkage it retained,
+/// ★ and the shard says to that client's gateway that the player is here (F4, [`say_the_player_is_here`]).
 ///
 /// Returns whether the entity is ACTUALLY HERE NOW. `false` means this shard refused the adopt and holds
 /// nothing — the caller must not journal it and must not ack it (see [`on_re_home`]). ★ A refusal strands the thing: the
@@ -592,6 +590,7 @@ fn re_home_apply(
     regions: &mut RealmRegions,
     placements: &PlacementLedger,
     self_node: NodeId,
+    realm_fence: Fence,
     tick: UniverseTick,
     dots: &mut Dots,
     adopt: super::exterior::AdoptSide<'_>,
@@ -611,6 +610,7 @@ fn re_home_apply(
             regions,
             placements,
             self_node,
+            realm_fence,
             dots,
             registration,
             stats,
@@ -663,6 +663,7 @@ fn re_home_occupant(
     regions: &RealmRegions,
     placements: &PlacementLedger,
     self_node: NodeId,
+    realm_fence: Fence,
     dots: &mut Dots,
     registration: &mut GhostColliderRegistration,
     stats: &mut StubStats,
@@ -757,17 +758,18 @@ fn re_home_occupant(
         }
         (None, Some(restored)) => {
             // Deterministic clientless session key (entity id ↦ session) so seed-replay stays byte-identical and
-            // the oracle held-set sees exactly one Owned dot for this entity.
-            let session = SessionId(entity.0);
+            // the oracle held-set sees exactly one Owned dot for this entity. ★ The player's input slot finds it by this
+            // key and gives it the session, the gateway and the account (F4).
+            let session = clientless_key(entity);
             let mut dot = Dot {
                 last_stick: None,
                 walk_stick: None,
                 // ★ NO THING BUILT (PH32 item 1, PH33): the slot holds no state; the bytes land on it below.
                 walker: None,
                 entity,
-                account: AccountId(0), // orphan: no client account until the session re-homes (D-37/D-36)
+                account: AccountId(0), // no client yet: the player's input slot brings the account (F4)
                 session_fence: Fence::GENESIS,
-                gateway: config.orchestrator, // inert reply sentinel — push_session_reply is never called here
+                gateway: config.orchestrator, // no client yet (`Dot::has_client`): no word goes to a gateway
                 granted: true,
                 input_active: false,
                 adopting: false,
@@ -842,6 +844,12 @@ fn re_home_occupant(
         registration,
         outbox,
     );
+    // ★ THE WORD OF THE LANDING (F4; the step 1 plan's §3.77 item 6): the client of a kept body, or of a body that the slot
+    // made before this landing, sees the player here. A body with no client says nothing: its slot says it.
+    let landed = &dots.0[&session];
+    if landed.has_client(config.orchestrator) {
+        say_the_player_is_here(session, landed, config, realm_fence, outbox);
+    }
     true
 }
 

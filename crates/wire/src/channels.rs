@@ -933,7 +933,8 @@ pub struct RealmSnap {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotDatagram {
     pub sub: SubId,
-    /// Monotonic per-sub frame counter (stale frames dropped).
+    /// The sending shard's count of its frames. It grows in one life of the shard's process and starts again at 0 in
+    /// the next one; [`FrameOrder`] orders the frames of a subscription (stale frames dropped).
     pub frame_id: u64,
     /// The SENDER's local sim tick (there is NO global sim tick).
     pub source_tick: TickId,
@@ -942,11 +943,36 @@ pub struct SnapshotDatagram {
     pub entities: Vec<EntitySnap>,
 }
 
+/// ★ THE PLACE OF A FRAME IN ITS SUBSCRIPTION: the universe tick first, then the shard's count (F4; ruling PH50; the step 1
+/// plan's §3.80). A shard counts its frames from 0 at each start of its process, and a subscription can outlive a process.
+/// The universe tick never goes back, in no life of a shard. In one life the tick never falls while the count grows, so the
+/// order there is the order of the count.
+///
+/// **Example.** System 7's shard dies after its frame 254, at tick 1 300, and starts again under its own number. Its first
+/// frame is frame 0 at tick 1 365. That frame is the newer one, so the client draws the player that came back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FrameOrder {
+    pub universe_tick: UniverseTick,
+    pub frame_id: u64,
+}
+
+impl SnapshotDatagram {
+    /// This frame's place in its subscription.
+    #[must_use]
+    pub fn order(&self) -> FrameOrder {
+        FrameOrder {
+            universe_tick: self.universe_tick,
+            frame_id: self.frame_id,
+        }
+    }
+}
+
 /// The per-subscription REALM-placement datagram (D-45(a) realm-unification FA-2a): the
 /// twin of [`SnapshotDatagram`] carrying a shard's authored placements for the RENDERABLE
 /// REALMS it parents (a moving planet/station/ship box), keyed by [`RealmId`] not
-/// [`EntityId`]. Shares [`SnapshotDatagram`]'s staleness discipline (`sub` + monotone
-/// `frame_id`, latest-wins, unreliable) and is partitioned by the SAME MTU budget. A shard
+/// [`EntityId`]. Shares [`SnapshotDatagram`]'s staleness discipline (latest-wins, unreliable; ★ its own order is the
+/// count alone, because one gateway counts it for a whole session, where the frames of a shard take
+/// [`FrameOrder`]) and is partitioned by the SAME MTU budget. A shard
 /// emits this ONLY when it parents ≥1 moving/renderable child, so at walk/static scale
 /// (every placement identity ⇒ no moving child) NOTHING is sent — zero bytes, byte-identical
 /// to the pre-plant wire. FA-2c wires the emit; this is the frozen SHAPE plant.
@@ -1107,32 +1133,34 @@ fn chunk_boundaries(sizes: &[usize], budget_bytes: usize, header: usize) -> Vec<
 }
 
 /// What a client does with one arriving [`SnapshotDatagram`], given the
-/// subscription it currently holds and the highest `frame_id` it has applied for
-/// that sub.
+/// subscription it currently holds and the newest frame it has applied for
+/// that sub ([`FrameOrder`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapshotVerdict {
-    /// Apply the frame's entities and advance the per-sub high-water to `frame_id`.
+    /// Apply the frame's entities and advance the per-sub high-water to this frame.
     Apply,
     /// Drop: the datagram targets a subscription the client does not hold (a stale
     /// in-flight frame after a re-subscribe).
     DropForeignSub,
-    /// Drop: a STRICTLY-older `frame_id` — a late straggler from a past tick.
+    /// Drop: a STRICTLY-older frame — a late straggler from a past tick.
     DropStale,
 }
 
 /// The strictly-older staleness predicate shared by every latest-wins frame gate (D-45(a) FA-2c): a
-/// `frame_id` STRICTLY below the per-feed `high_water` is a late straggler (stale); an EQUAL id is a
+/// frame STRICTLY below the per-feed `high_water` is a late straggler (stale); an EQUAL one is a
 /// sibling chunk of the CURRENT frame (a partitioned multi-datagram snapshot) and is NOT stale — each
 /// chunk self-contained, latest-wins. Extracted so the entity [`classify_snapshot`] and the realm-feed
 /// gate (`vd_client::RealmView`) share the ONE `<` comparison and can never drift (DRY; §6.3).
+/// `T` is the feed's own order: a [`FrameOrder`] for the frames of a shard, whose count starts again with its process; the
+/// plain count for the realm feed, which one gateway counts for the whole session.
 #[must_use]
-pub fn is_stale(high_water: Option<u64>, frame_id: u64) -> bool {
-    high_water.is_some_and(|hw| frame_id < hw)
+pub fn is_stale<T: Ord>(high_water: Option<T>, frame: T) -> bool {
+    high_water.is_some_and(|hw| frame < hw)
 }
 
 /// THE §6.3 snapshot staleness gate, shared by every snapshot consumer (the
 /// in-process `ScriptedClient` and the real client) so they cannot drift: a
-/// strictly-older `frame_id` is stale ([`is_stale`]), but an EQUAL `frame_id` is a sibling chunk
+/// strictly-older frame is stale ([`is_stale`] over [`FrameOrder`]), but an EQUAL one is a sibling chunk
 /// of the current tick (a partitioned multi-datagram snapshot) and is APPLIED —
 /// each chunk self-contained, latest-wins. A sub the client does not hold drops.
 ///
@@ -1144,14 +1172,14 @@ pub fn is_stale(high_water: Option<u64>, frame_id: u64) -> bool {
 #[must_use]
 pub fn classify_snapshot(
     held_subs: &std::collections::BTreeSet<SubId>,
-    high_water: Option<u64>,
+    high_water: Option<FrameOrder>,
     snap_sub: SubId,
-    snap_frame_id: u64,
+    snap_order: FrameOrder,
 ) -> SnapshotVerdict {
     if !held_subs.contains(&snap_sub) {
         return SnapshotVerdict::DropForeignSub;
     }
-    if is_stale(high_water, snap_frame_id) {
+    if is_stale(high_water, snap_order) {
         return SnapshotVerdict::DropStale;
     }
     SnapshotVerdict::Apply
@@ -1177,6 +1205,19 @@ mod tests {
         assert!(!is_stale(Some(5), 6));
     }
 
+    /// A frame at `tick` with the count `frame_id`.
+    fn order(tick: u64, frame_id: u64) -> FrameOrder {
+        FrameOrder {
+            universe_tick: UniverseTick(tick),
+            frame_id,
+        }
+    }
+
+    /// Frame `n` of one life of a shard's process: its tick and its count grow together.
+    fn frame(n: u64) -> FrameOrder {
+        order(1_000 + n, n)
+    }
+
     #[test]
     fn classify_snapshot_applies_siblings_and_drops_stale_or_foreign() {
         use std::collections::BTreeSet;
@@ -1186,48 +1227,103 @@ mod tests {
         let other: BTreeSet<SubId> = BTreeSet::from([SubId(9)]);
         // No sub held yet, or a set without this sub: foreign.
         assert_eq!(
-            classify_snapshot(&none, None, held, 5),
+            classify_snapshot(&none, None, held, frame(5)),
             SnapshotVerdict::DropForeignSub
         );
         assert_eq!(
-            classify_snapshot(&other, Some(5), held, 5),
+            classify_snapshot(&other, Some(frame(5)), held, frame(5)),
             SnapshotVerdict::DropForeignSub
         );
         // Held sub, no high-water yet: apply.
         assert_eq!(
-            classify_snapshot(&one, None, held, 5),
+            classify_snapshot(&one, None, held, frame(5)),
             SnapshotVerdict::Apply
         );
         // Newer frame: apply (advances the tick).
         assert_eq!(
-            classify_snapshot(&one, Some(5), held, 6),
+            classify_snapshot(&one, Some(frame(5)), held, frame(6)),
             SnapshotVerdict::Apply
         );
         // EQUAL frame: a sibling chunk of the current tick — apply (latest-wins).
         assert_eq!(
-            classify_snapshot(&one, Some(5), held, 5),
+            classify_snapshot(&one, Some(frame(5)), held, frame(5)),
             SnapshotVerdict::Apply
         );
         // Strictly older: stale.
         assert_eq!(
-            classify_snapshot(&one, Some(5), held, 4),
+            classify_snapshot(&one, Some(frame(5)), held, frame(4)),
             SnapshotVerdict::DropStale
         );
         // TWO held subs (the transfer overlap): a frame on EITHER is admitted.
         let two: BTreeSet<SubId> = BTreeSet::from([SubId(0), SubId(1)]);
         assert_eq!(
-            classify_snapshot(&two, None, SubId(0), 1),
+            classify_snapshot(&two, None, SubId(0), frame(1)),
             SnapshotVerdict::Apply
         );
         assert_eq!(
-            classify_snapshot(&two, None, SubId(1), 1),
+            classify_snapshot(&two, None, SubId(1), frame(1)),
             SnapshotVerdict::Apply
         );
         // A third sub not in the held set still drops.
         assert_eq!(
-            classify_snapshot(&two, None, SubId(2), 1),
+            classify_snapshot(&two, None, SubId(2), frame(1)),
             SnapshotVerdict::DropForeignSub
         );
+    }
+
+    /// ★ G-NEW-SHARD at the wire (F4; ruling PH50; the step 1 plan's §3.80): a shard that starts again under its own number
+    /// counts its frames from 0, and its frames are still the newer ones.
+    ///
+    /// Example: System 7's shard dies after frame 254 at tick 1 300. Its new process sends frame 0 at tick 1 365.
+    #[test]
+    fn a_frames_order_is_its_tick_first_and_then_its_count() {
+        let (last, first) = (order(1_300, 254), order(1_365, 0));
+        // (the newest frame applied, the frame that comes): whether it is stale.
+        let read = [
+            (last, first),
+            (first, last),
+            (first, order(1_301, 255)),
+            (order(1_365, 3), order(1_365, 2)),
+            (order(1_365, 3), order(1_365, 3)),
+            (order(1_365, 3), order(1_366, 4)),
+        ]
+        .map(|(newest, comes)| is_stale(Some(newest), comes));
+        assert_eq!(
+            read,
+            [false, true, true, true, false, false],
+            "the new life's first frame; a late frame of the old life, twice; at one tick the count decides, and an equal \
+             frame is a sibling chunk; the next frame"
+        );
+        let snap = SnapshotDatagram {
+            sub: SubId(1),
+            frame_id: 254,
+            source_tick: TickId(7),
+            universe_tick: UniverseTick(1_300),
+            entities: vec![],
+        };
+        assert_eq!(snap.order(), last);
+    }
+
+    proptest::proptest! {
+        /// In one life of a shard the order of two frames is the order of their counts, as it was before the tick joined it: the
+        /// tick never falls while the count grows, and the chunks of one frame share both.
+        #[test]
+        fn in_one_life_the_order_of_two_frames_is_the_order_of_their_counts(
+            tick in 0_u64..1 << 40,
+            count in 0_u64..1 << 40,
+            ticks_on in 0_u64..100,
+            frames_on in 0_u64..100,
+        ) {
+            let first = order(tick, count);
+            let later = order(tick + ticks_on * frames_on.min(1), count + frames_on);
+            proptest::prop_assert_eq!(
+                [is_stale(Some(first), later), is_stale(Some(later), first)],
+                [
+                    is_stale(Some(first.frame_id), later.frame_id),
+                    is_stale(Some(later.frame_id), first.frame_id)
+                ]
+            );
+        }
     }
 
     #[test]

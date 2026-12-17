@@ -10,8 +10,8 @@
 //! directory round-trip that makes a grant real (`realm_head`).
 
 use super::{
-    DiscardReason, Dot, Dots, EntityMint, InputLog, OpenWindows, StubConfig, StubStats,
-    apply_input, mint_entity, on_window_close, on_window_open,
+    DiscardReason, Dot, Dots, EntityMint, GhostColliderRegistration, InputLog, OpenWindows,
+    StubConfig, StubStats, apply_input, mint_entity, on_window_close, on_window_open,
 };
 use crate::authority::{Authority, AuthorityCmd};
 use crate::io::{Durability, MsgClass};
@@ -26,14 +26,14 @@ use vd_wire::intershard::InterShardFlow;
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp};
 use vd_wire::session_flow::{GatewayToShard, ShardToGateway};
 
-/// One transfer-destination input slot held until this shard's realm lease lands (Stage B2 — closes
-/// DEFERRED D-8's app-drop loss point). The gateway emits `OpenInputSlot` exactly ONCE (at
-/// `apply_commit`) and the saga is forward-only past the commit, so dropping the slot for a late
-/// lease stranded the adopt PERMANENTLY — the reproduced fence-7 strand (rehome_one_mechanism §4v,
-/// fact 3). Held here instead and drained the moment the lease is affirmed; the adopt HeadRead pump
-/// then flips the grant and `PendingCrossings` drains as usual.
+/// One transfer-destination input slot, as its gateway sent it. Where this shard's realm lease has not landed, it is held
+/// until then (Stage B2 — closes DEFERRED D-8's app-drop loss point). The gateway emits `OpenInputSlot` exactly ONCE for
+/// each move of the route (at `apply_commit`, ★ and since F4 at the directory's head of a re-home) and the saga is
+/// forward-only past the commit, so dropping the slot for a late lease stranded the adopt PERMANENTLY — the reproduced
+/// fence-7 strand (rehome_one_mechanism §4v, fact 3). Held here instead and drained the moment the lease is affirmed; the
+/// adopt HeadRead pump then flips the grant and `PendingCrossings` drains as usual.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PendingInputSlot {
+struct InputSlot {
     fence: Fence,
     account: AccountId,
     resume_from_seq: u64,
@@ -48,7 +48,7 @@ struct PendingInputSlot {
 /// restart (registered, D-PHYS-1). Example: a player crosses into the galaxy while the galaxy's shard waits for its
 /// lease; the slot waits with it, and the player is adopted when the lease comes.
 #[derive(Resource, Debug, Default)]
-pub struct PendingInputSlots(BTreeMap<SessionId, PendingInputSlot>);
+pub struct PendingInputSlots(BTreeMap<SessionId, InputSlot>);
 
 /// Read-only context for one gateway-message dispatch.
 pub(crate) struct GatewayMsgCtx<'a> {
@@ -127,6 +127,7 @@ pub(crate) fn on_gateway_msg(
     mint: &mut EntityMint,
     log: &mut InputLog,
     pending_slots: &mut PendingInputSlots,
+    registration: &mut GhostColliderRegistration,
     windows: &mut OpenWindows,
     wants: &mut crate::stub::artifact_ship::ArtifactWants,
     weather_wants: &mut crate::stub::weather::WeatherWants,
@@ -279,23 +280,22 @@ pub(crate) fn on_gateway_msg(
             // — it renders nowhere (no pose carried) until the saga `Promote` flips it in
             // `on_saga_promote` (1d.5b.3b; `apply_crossing` only STORES the pose) — and gets
             // no `SessionAttached` reply (the source still owns the client connection — R2).
-            let Some(_realm_fence) = ctx.realm_fence else {
+            // ★ A player that a re-home landed here already is not adopted again (F4): see `adopt_input_slot`.
+            let slot = InputSlot {
+                fence,
+                account,
+                resume_from_seq,
+                subject,
+                from,
+            };
+            let Some(realm_fence) = ctx.realm_fence else {
                 // No realm lease yet: BUFFER + count (Stage B2 — closes DEFERRED D-8's app-drop loss
                 // point, reproduced live as the fence-7 permanent strand, rehome_one_mechanism §4v
                 // fact 3). The gateway emits `OpenInputSlot` exactly once and the saga is forward-only
                 // past the commit, so this shard is the only party that can still complete the adopt:
                 // hold the slot, and `drain_pending_input_slots` replays it the moment the lease lands.
                 stats.input_slots_deferred += 1;
-                pending_slots.0.insert(
-                    session,
-                    PendingInputSlot {
-                        fence,
-                        account,
-                        resume_from_seq,
-                        subject,
-                        from,
-                    },
-                );
+                pending_slots.0.insert(session, slot);
                 tracing::warn!(
                     ?session,
                     ?subject,
@@ -305,15 +305,14 @@ pub(crate) fn on_gateway_msg(
             };
             adopt_input_slot(
                 session,
-                fence,
-                account,
-                resume_from_seq,
-                subject,
-                from,
+                slot,
+                realm_fence,
                 ctx.config,
                 ctx.clock,
                 dots,
+                registration,
                 stats,
+                outbox,
             );
         }
         GatewayToShard::WindowOpen {
@@ -380,23 +379,70 @@ pub(crate) fn on_gateway_msg(
     }
 }
 
+/// The session key of a body with no client ([`Dot::has_client`]): the thing's own number. The same messages give the
+/// same key at a replay, and one lookup finds the body when its client's slot comes.
+pub(crate) fn clientless_key(entity: EntityId) -> SessionId {
+    SessionId(entity.0)
+}
+
+/// ★ THE WORD "THE PLAYER IS HERE" (F4, ruling PH50; the step 1 plan's §3.77 item 6), to the gateway of the body's client:
+/// this shard holds the player, so the gateway opens this shard's picture for the client and points the avatar at it. The
+/// shard says it at a promote, at the landing of a re-home whose body has a client, and at an input slot that meets a
+/// player who lives here. The gateway believes it only from the shard that its route names, and a second word changes
+/// nothing there.
+pub(crate) fn say_the_player_is_here(
+    session: SessionId,
+    dot: &Dot,
+    config: &StubConfig,
+    realm_fence: Fence,
+    outbox: &mut OutboundBox,
+) {
+    push_session_reply(
+        outbox,
+        dot.gateway,
+        &ShardToGateway::SubscriptionReady {
+            session,
+            entity: dot.entity,
+            frame: config.frame,
+            realm_fence,
+        },
+    );
+}
+
 /// ADOPT a transfer-destination input slot — the body of `GatewayToShard::OpenInputSlot`, extracted so
 /// the lease-affirm drain replays a buffered slot through the IDENTICAL path (one adopt rule, two
 /// callers — Stage B2). Mints the adopt-Ghost dot, gates staleness, arms input from the owning
 /// gateway, seeds the resume watermark.
+///
+/// ★ ONE PLAYER HAS ONE BODY (F4, ruling PH50; the step 1 plan's §3.77 item 6). A re-home can land the player here before
+/// its slot comes, because the two come from two senders. Then the slot makes no body:
+/// - THE JOIN: the body with no client takes the slot's session, gateway, account, fence and the number of the last stick
+///   (`input_slots_joined`). One lookup finds it ([`clientless_key`]).
+/// - A player who lives here already is named to the gateway ([`say_the_player_is_here`]): that gateway has moved the
+///   route to this shard, and it waits for this word before it shows this shard's picture.
+///
+/// **Example.** The galaxy's shard dies, and a player comes back to System 7's new shard. One tick later the slot says that
+/// the sticks after number 64 come from this gateway. The body takes the player's session, the shard answers that the
+/// player is here, and stick 65 moves the player.
 #[allow(clippy::too_many_arguments)]
 fn adopt_input_slot(
     session: SessionId,
-    fence: Fence,
-    account: AccountId,
-    resume_from_seq: u64,
-    subject: DirectoryKey,
-    from: NodeId,
+    slot: InputSlot,
+    realm_fence: Fence,
     config: &StubConfig,
     clock: &ClockSample,
     dots: &mut Dots,
+    registration: &mut GhostColliderRegistration,
     stats: &mut StubStats,
+    outbox: &mut OutboundBox,
 ) {
+    let InputSlot {
+        fence,
+        account,
+        resume_from_seq,
+        subject,
+        from,
+    } = slot;
     // Extract the SUBJECT EntityId to ADOPT. A non-Entity subject (e.g. a Realm-subject
     // saga, which the FSM proptests drive through CommitAuthority) is a COUNTED no-op —
     // never an extraction panic: the dest only adopts an Entity transfer.
@@ -408,6 +454,26 @@ fn adopt_input_slot(
         );
         return;
     };
+    // ★ THE JOIN (F4; see the doc above).
+    let clientless = clientless_key(subject_entity);
+    let lands_first = dots
+        .0
+        .get(&clientless)
+        .is_some_and(|d| !d.has_client(config.orchestrator));
+    if lands_first {
+        let mut dot = dots.0.remove(&clientless).expect("just found");
+        dot.account = account;
+        dot.gateway = from;
+        dot.session_fence = fence;
+        dot.last_applied_seq = Some(resume_from_seq);
+        dots.0.insert(session, dot);
+        // The sweep finds the body of a kept copy by the body's key (`ghost::feed_source_ghosts`), so the row follows it. A
+        // body that came back to its own shard after a restart has no such row.
+        if let Some(copy) = registration.0.get_mut(&subject_entity) {
+            copy.session = session;
+        }
+        stats.input_slots_joined += 1;
+    }
     let dot = dots.0.entry(session).or_insert_with(|| Dot {
         last_stick: None,
         walk_stick: None,
@@ -473,18 +539,26 @@ fn adopt_input_slot(
             dot.session_fence = fence;
         }
     }
+    // ★ THE PLAYER LIVES HERE ALREADY (F4): its gateway moved the route here and waits for the word.
+    if dot.authority.simulates() & (dot.gateway == from) {
+        say_the_player_is_here(session, dot, config, realm_fence, outbox);
+    }
 }
 
 /// Drain every input slot buffered while the realm lease was absent, through the IDENTICAL adopt
 /// path (Stage B2). Called at the lease-affirm None→Some flip; the adopt HeadRead pump then flips
 /// each dot's grant, and `PendingCrossings` drains at that flip — completing a crossing that the
 /// dropped-slot posture stranded permanently (rehome_one_mechanism §4v fact 3).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_pending_input_slots(
     pending_slots: &mut PendingInputSlots,
+    realm_fence: Fence,
     config: &StubConfig,
     clock: &ClockSample,
     dots: &mut Dots,
+    registration: &mut GhostColliderRegistration,
     stats: &mut StubStats,
+    outbox: &mut OutboundBox,
 ) {
     for (session, slot) in std::mem::take(&mut pending_slots.0) {
         stats.input_slots_drained += 1;
@@ -495,15 +569,14 @@ pub(crate) fn drain_pending_input_slots(
         );
         adopt_input_slot(
             session,
-            slot.fence,
-            slot.account,
-            slot.resume_from_seq,
-            slot.subject,
-            slot.from,
+            slot,
+            realm_fence,
             config,
             clock,
             dots,
+            registration,
             stats,
+            outbox,
         );
     }
 }

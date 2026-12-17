@@ -45,6 +45,9 @@ pub const GATEWAY: NodeId = NodeId(2);
 pub const SHARD: NodeId = NodeId(3);
 /// The transfer DESTINATION shard (P2): a second stub in a distinct realm a player crosses INTO.
 pub const DEST: NodeId = NodeId(4);
+/// ★ A SPARE COMPUTER (F4's gates; ruling PH50): in a rig built for it, a shard starts under this number in the middle of the
+/// scenario ([`start_shard`]). The orchestrator sends its clock to the number from the start; nobody answers there before.
+pub const SPARE: NodeId = NodeId(10);
 
 /// The auth service's signing key for test-minted login tickets.
 pub const AUTH_SIGNING_KEY: [u8; 32] = [0x42; 32];
@@ -194,10 +197,20 @@ pub const FRAME_UNIVERSE_SEED: u64 = 0;
 /// frame-conversion arc.
 #[must_use]
 pub fn p2_cluster_planet_in_system(fabric: &FaultFabric, max_sessions: usize) -> Topology {
+    p2_cluster_planet_in_system_and(fabric, max_sessions, &[])
+}
+
+/// [`p2_cluster_planet_in_system`], with the numbers of the shards that start later (`spares`).
+#[must_use]
+pub fn p2_cluster_planet_in_system_and(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    spares: &[NodeId],
+) -> Topology {
     build_cluster(
         fabric,
         max_sessions,
-        vec![GATEWAY, SHARD, DEST],
+        [&[GATEWAY, SHARD, DEST], spares].concat(),
         vec![(SHARD, planet_stub_config()), (DEST, stub_config())],
         StaggerPlan::lockstep(),
         MemStore::new(),
@@ -537,6 +550,16 @@ pub fn hull_crossing_cluster_durable_orch(
     fabric: &FaultFabric,
     max_sessions: usize,
 ) -> (Topology, MemStore) {
+    hull_crossing_cluster_and(fabric, max_sessions, &[])
+}
+
+/// [`hull_crossing_cluster_durable_orch`], with the numbers of the shards that start later (`spares`).
+#[must_use]
+pub fn hull_crossing_cluster_and(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    spares: &[NodeId],
+) -> (Topology, MemStore) {
     let store = MemStore::new();
     let system = |seed: u64, mint: u64| StubConfig {
         realm: RealmId::System(seed),
@@ -565,7 +588,7 @@ pub fn hull_crossing_cluster_durable_orch(
     let topo = build_cluster_kinds(
         fabric,
         max_sessions,
-        vec![GATEWAY, SHARD, GALAXY, DEST, HULL_NODE],
+        [&[GATEWAY, SHARD, GALAXY, DEST, HULL_NODE], spares].concat(),
         vec![
             (
                 SHARD,
@@ -724,20 +747,55 @@ fn build_cluster_kinds(
     topo.add_node(Box::new(gateway));
 
     for (id, kind, cfg) in shards {
-        let mut shard = build_app(NodeConfig { node_id: id, kind }, fabric.register(id));
-        let (world, schedule) = shard.parts_mut();
-        register_clock_follower(world, schedule);
-        // ★ D10: one life for each shard of the rig, from its node id (no rig here builds a shard again).
-        register_stub_shard(
-            world,
-            schedule,
+        // ★ D10: one life for each shard of the rig, from its node id ([`start_shard`] draws another one).
+        topo.add_node(rig_shard(
+            fabric.register(id),
+            id,
+            kind,
             cfg,
-            vd_sim::stub::AdoptLife(RIG_LIFE ^ id.0),
-        );
-        topo.add_node(Box::new(shard));
+            RIG_LIFE ^ id.0,
+        ));
     }
 
     topo
+}
+
+/// One shard of a rig as a process that has just started: its transport, its number, its kind, its realm's config, and the
+/// life number of the process (D10).
+fn rig_shard(
+    transport: FabricTransport,
+    node_id: NodeId,
+    kind: NodeKind,
+    cfg: StubConfig,
+    life: u64,
+) -> Box<ShardNode<FabricTransport>> {
+    let mut shard = build_app(NodeConfig { node_id, kind }, transport);
+    let (world, schedule) = shard.parts_mut();
+    register_clock_follower(world, schedule);
+    register_stub_shard(world, schedule, cfg, vd_sim::stub::AdoptLife(life));
+    Box::new(shard)
+}
+
+/// ★ A SHARD THAT STARTS IN THE MIDDLE OF A SCENARIO (F4's gates; ruling PH50; the step 1 plan's §3.80): a new process with the
+/// number `id`, built as every shard of the rig. It remembers nothing: where the rig has the number already, the old
+/// process is gone with its memory, and the messages that nobody took come to the new one. Its life number is of this tick, so no
+/// life repeats (D10).
+///
+/// **Example.** The computer of System 7's shard stops. Another computer starts a shard for System 7, or the same computer
+/// comes back with the same number.
+pub fn start_shard(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    id: NodeId,
+    kind: NodeKind,
+    cfg: StubConfig,
+) {
+    let life = RIG_LIFE ^ id.0 ^ (topo.tick().0 << 16);
+    if topo.node_mut(id).is_some() {
+        topo.replace_node(rig_shard(fabric.reregister(id), id, kind, cfg, life));
+    } else {
+        topo.add_node(rig_shard(fabric.register(id), id, kind, cfg, life));
+    }
 }
 
 /// Build the canonical P1 cluster (orchestrator + gateway + ONE stub shard) onto a

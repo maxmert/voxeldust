@@ -2490,6 +2490,7 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
      branch, under the same name, forward from `7e3a06e7` with no rebase. Nothing merges into `perf` (PH7). It is one
      commit and not four, because part 2d opened a hole in the work tree (a crate whose grant was lost was LOST) and
      part 2f cured it: so no commit holds that hole. The commit's hash goes into the records of the next build.
+     ★ ADDED: it is `94af5bab`.
   2. ★ THE MARKERS: in the records of parts 2d to 2g, each "not committed" now reads "committed and pushed on PH50's
      word". In the records of parts 2b and 2c, each "committed locally on PH49's word" now reads "committed locally on
      PH49's word, pushed by PH50".
@@ -2507,3 +2508,59 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   orchestrator gives the player back to System 7. Today no key helps that player, because the gateway still sends the
   stick to the dead shard. With F4 the gateway sends the stick to System 7, and the suit stops the player when the
   player lets the stick go.
+- ★ PH50's BUILD, F4: THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (2026-12-17; the step 1 plan's §3.77 to §3.80;
+  each choice the track's decision under PH30; NOT A RULING; COMMITTED AND PUSHED on PH51's word). No new field and no
+  new arm, so no SL6 question.
+  1. THE RULE, for each thing that can cross (PH47): whoever a commit told where a thing went is told where its re-home
+     took it. At the re-home the orchestrator sends the gateway the directory's head of the player, a message that
+     exists today. The gateway then moves the player's stick and picture by the same step as at a crossing. A hull's
+     note names the parent that holds the hull, not the dead one.
+  2. THE GATES, with a player, a hull and two pairs of realms on the shipped path, FAILED before the build as predicted
+     and PASS with it. The player is back in System 7 after 35 ticks. It stops 3 ticks after its stick is let go, as
+     before it left, and its hand-over ends 38 ticks after the death (before: never). Each of the seventeen controls
+     fails a gate.
+  3. ★ FIVE OLDER FAULTS, four found by the red runs and one by the cells of a review. Four are CURED. (a) A LATE ORDER
+     TO PROMOTE STOPPED THE GALAXY'S SHARD, and everyone in the galaxy lost it: the shard was only cut off, the player
+     went home, the old order came late, and the player flew in again. The fault came with slice 2's guard (part 2b), so
+     it was in the pushed commit `94af5bab` until PH51 pushed F4. (b) A body with no client asked for a crossing under a
+     key that no session has, and it kept the player's own request back for 11.4 s. (c) A CROSSING REQUEST WAS SAID
+     AGAIN after the thing came back inside its realm; now a request is said again only while it is true. (d) NOT CURED:
+     a hull has two lifecycle rows after each ordinary crossing. The right cure refuses a demand from a realm that is
+     not the parent, and the ruling of 2026-08-15 (item 11) keeps that check an observer until the cloud, so it needs
+     the owner's word. (e) THE FROZEN PICTURE: a shard that starts again under its own number counts its frames from 0,
+     and each client dropped them for as long as the old process had run. Now the universe tick decides first, and then
+     the count. That changes the one gate of every client, outside F4's own files, with no new data (§3.80).
+  4. A CRASH AND THE COST (PH35, PH48). A crash of a machine loses nothing more than before. One re-home costs one
+     message more at its commit and one at each re-drive; a session costs one row in one index of the gateway. The rule
+     of (c) costs one comparison a tick for each thing that the scan reads. Nothing walks the things, the sessions or
+     the children in a tick that did not before.
+  5. THE LIMITS, registered (D-PHYS-1 (rrrr) to (zzzz)), each older than F4. The two that a player can meet: a player
+     that logs out in an outage leaves its hand-over open and its body flying, and a shard that was only cut off
+     simulates a second copy of a player until the player flies in again (the stick and the picture stay right). The
+     track proposes one later fix for them (F6 in the physics plan).
+  6. OWED: HR5's coverage of 2b to 2g and of F4, the cluster gates, the window session. Still open, each with its own
+     question: (oooo) and the data for (cccc). NEXT, the track's recommendation: one move onto the new `perf`.
+
+## PH51. COMMIT AND PUSH F4; PROCEED (2026-12-17)
+
+- The owner, after the track's report on F4 and its question (one commit of F4 and its push to the track's own branch,
+  with two things outside F4 that the question named): *"Agree, proceed"*
+  1. ★ COMMIT AND PUSH: F4 (the step 1 plan's §3.77 to §3.80), with this record, is COMMITTED in one commit and PUSHED
+     to the track's own branch, forward from `94af5bab` with no rebase. Nothing merges into `perf` (PH7). The commit
+     also holds the two things that the question named: the order of a subscription's frames in the shared wire crate
+     and in the game's client (§3.80), and a note in the connection plane's design. The commit's hash goes into the
+     records of the next build.
+  2. ★ THE MARKERS: in the records of F4, each "not committed" now reads "committed and pushed on PH51's word".
+  3. ★ PROCEED: the report named one move onto the new `perf` as its next recommendation, and it said that the track
+     asks for that move separately. So the word does not name the merge, and the merge waits for its own word. The track
+     reads "proceed" as the plan's next item that needs no word of its own: F5, the things at rest (the physics plan's
+     section 4.1; D-PHYS-1 (pppp) and (qq)). Its design and gates come first (the step 1 plan's §3.81), then the red
+     runs, then the build (PH-Q14). The new `perf` changes no file that F5 changes, so the order of the two does not
+     matter for the code.
+  4. What the word does not answer (the track's reading, NOT RULED): (oooo), the data for (cccc), the cure of (xxxx),
+     HR5's coverage of 2b to 2g and of F4, the cluster gates and the window session. Each one waits for its own word.
+- What stands: PH30, the conditions of PH23, PH35, PH42, PH47 and PH48, SL6 for each new message or field, no commit or
+  push without the owner's word, B74 (targeted tests only), PH-Q14.
+- Example: 10 000 crates rest on the home planet, and none of them moves. Today the planet's shard visits each crate
+  twice in each tick, and that takes 2.6 ms of the tick's 20 ms. With F5 a crate at rest costs nothing until something
+  changes near it.

@@ -161,6 +161,14 @@ impl TransferProgress {
     pub(crate) fn journal(&mut self, step: u32, ack: TransferControlAck) {
         self.applied.insert((self.transfer, step), ack);
     }
+
+    /// Whether this hand-over's `CommitAuthority` ran here: since then the route follows its destination (F4).
+    pub(crate) fn committed(&self) -> bool {
+        let commit = TransferControlAck::Committed {
+            transfer: self.transfer,
+        };
+        self.recorded(commit.step_id()).is_some()
+    }
 }
 
 /// The lock-free per-session hot state shared with the (future, threaded) 20 Hz
@@ -342,7 +350,18 @@ pub(crate) struct Session {
     /// that never resolved a dynamic home and never crossed stays `None` forever. D-34's COMPOSITED-SUBS
     /// clause remains OWED: this field names ONE node, whereas the source keeps its own read sub (and its
     /// ghost) until `ReleaseSubscribe` — see `TransferProgress::demoting_home`.
+    ///
+    /// ★ A re-home re-points it too (F4; `transfer::on_player_head`): the directory's head of the player names the
+    /// shard that holds it after the destination of its hand-over died.
     pub(crate) home_shard: Option<NodeId>,
+    /// ★ THE NEWEST FENCE AT WHICH A COMMIT OR A HEAD GAVE THE PLAYER ITS SHARD (F4; ruling PH50; the step 1 plan's §3.77
+    /// item 5): a head of the player moves the route only where its fence is newer (`transfer::on_player_head`), so a late
+    /// head of an older hand-over moves nothing. It is the fence of the player's own record, never the route's fence
+    /// (R-FENCE, D-25). `GENESIS` until the player's first crossing.
+    ///
+    /// **Example.** A player is back in System 7 at fence 3 and flies into the galaxy again at fence 4. A copy of the head
+    /// at fence 3 comes: its fence is older, and the stick stays with the galaxy's shard.
+    pub(crate) holder_fence: Fence,
     /// THE SKY THIS SESSION HOLDS (S11) — the generation the client last stated, whether it read the
     /// catalogue from its own disk cache or assembled it from the wire. `None` means it holds nothing,
     /// which is the safe default: an unknown client is SERVED the sky rather than denied it.
@@ -505,6 +524,10 @@ pub(crate) struct Session {
 pub struct GatewaySessions {
     pub(crate) by_session: BTreeMap<SessionId, Session>,
     pub(crate) by_client: BTreeMap<NodeId, SessionId>,
+    /// ★ THE SESSIONS IN THE WORLD BY THEIR PLAYER (F4; ruling PH50; the step 1 plan's §3.77 item 5): the directory's head of
+    /// a player names the player and no session, so this index finds the session without a walk. One row for each session
+    /// from its attach to its end.
+    pub(crate) by_entity: BTreeMap<EntityId, SessionId>,
     /// ★ THE SKY, CUT INTO WIRE PARTS ONCE (2026-08-29) — the generation it was cut for, and the cut.
     ///
     /// Cutting the catalogue encodes EVERY star to measure it, one heap allocation each, then copies
@@ -537,10 +560,12 @@ pub struct GatewaySessions {
     /// RLM 5f-4 / 5f-4e — there are now exactly THREE role kinds, each claiming ONE refcount:
     /// - the session's HOME shard — claimed at the login home resolve (`on_home_realm_head`) and re-claimed
     ///   for the new home at `CommitAuthority`; released at the session's exit
-    ///   ([`GatewaySessions::release_session_claims`]);
+    ///   ([`GatewaySessions::release_session_claims`]); ★ a head of the player that moves the route claims the
+    ///   new holder and releases the old one at once (F4: no client reads a dead shard);
     /// - an in-flight transfer's CROSSING DEST — claimed at `PrepareSubscribe`
     ///   ([`GatewaySessions::claim_crossing_dest`]), released at its terminal (`ReleaseSubscribe` /
-    ///   `AbortTransfer`), on a defensive Prepare replace, and at the session's exit;
+    ///   `AbortTransfer`), on a defensive Prepare replace, and at the session's exit; ★ such a head moves
+    ///   this claim to the new holder too, because the open hand-over now waits for the picture there;
     /// - a committed transfer's DEMOTING SOURCE home (`TransferProgress::demoting_home`) — the claim commit
     ///   DISPLACED but deliberately did NOT release, because the client's read sub on the source outlives the
     ///   commit by the whole demote grace. Released at the terminal that closes that sub, on a defensive
@@ -751,6 +776,31 @@ impl GatewaySessions {
         self.by_session.get(&session).and_then(|s| s.home_rid)
     }
 
+    /// The pictures that `session` holds open now: each shard that shows itself to it, with its subscription. One that
+    /// closes is not among them.
+    ///
+    /// Example: a player is back in System 7 after the galaxy's shard died, and it holds one picture: System 7's.
+    #[must_use]
+    pub fn open_subs_of(&self, session: SessionId) -> Vec<(NodeId, SubId)> {
+        self.by_session
+            .get(&session)
+            .into_iter()
+            .flat_map(|held| &held.subs)
+            .filter(|(_, record)| record.state == SubState::Active)
+            .map(|(shard, record)| (*shard, record.sub))
+            .collect()
+    }
+
+    /// The chain of realms that `session` stands under, from the root down to the realm it is in; empty before its attach
+    /// and for a session that is not here.
+    #[must_use]
+    pub fn lineage_of(&self, session: SessionId) -> Vec<RealmId> {
+        self.by_session
+            .get(&session)
+            .map(|held| held.lineage.clone())
+            .unwrap_or_default()
+    }
+
     /// D-3 / S4 — the local tick of the FRESHEST last-lease-round-trip confirmation (`Session::confirmed_at`)
     /// over sessions that carry a meaningful one: `Active` (re-armed on each affirming `Session`-head recheck
     /// reply) OR `SelfFenced` (FROZEN at the instant the proactive self-fence fired — the gateway's own
@@ -917,6 +967,17 @@ impl GatewaySessions {
             return; // already dispatchable from the frozen roster — never a spurious dynamic entry
         }
         self.claim_dynamic_shard(dest);
+    }
+
+    /// Apply one command's roster edits: the claims before the releases (see [`RosterEdits`]). ★ One function for an
+    /// ordered `TransferControl` command and for a player's head (F4).
+    pub(crate) fn apply_roster(&mut self, config: &GatewayConfig, roster: RosterEdits) {
+        for dest in roster.claim {
+            self.claim_crossing_dest(config, dest);
+        }
+        for node in roster.release {
+            self.release_dynamic_shard(node);
+        }
     }
 
     /// RLM 5f-4 — THE one session-exit roster release (HR3): drop EVERY runtime-roster claim `session`

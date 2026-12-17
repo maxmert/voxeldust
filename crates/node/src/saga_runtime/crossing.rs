@@ -126,6 +126,8 @@ pub(crate) fn emit_crossing(
 /// The orchestrator sends it after a hull's envelope (at the commit and at each re-send) and after each re-home; a
 /// player's envelope does not need it, because the player's dot is adopted only on its own grant from the head. No
 /// new data: the receiver gets the same reply when it asks. Monomorphic (HR5).
+/// ★ THE GATEWAY OF A PLAYER THAT A RE-HOME MOVED gets the same head (F4; the step 1 plan's §3.77), because the commit
+/// told it that the shard that then died holds the player.
 ///
 /// **Example.** System 7 hands a hull to the galaxy. The galaxy's shard gets the hull's envelope and, right after it,
 /// the hull's head, which names the galaxy's shard at the new fence, so the galaxy places the hull although it holds

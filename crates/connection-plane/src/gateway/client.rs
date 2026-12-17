@@ -161,6 +161,8 @@ pub(crate) fn on_client_control(
                     // BOTH modes (and its input is dropped anyway until `Active`). A dynamic session's
                     // route is retargeted through the sole `store_route` primitive at the home resolve.
                     home_shard: None,
+                    // No commit and no head moved the player yet (F4).
+                    holder_fence: Fence::GENESIS,
                     home_rid: None,
                     // The composed feed starts cold: the first fold bumps the epoch 0→1 and ships
                     // the first level; the counter and the baseline fill with it.
@@ -370,6 +372,10 @@ pub(crate) fn end_session_of(
     // where the dest is claimed twice and the source still holds one — drops every node to zero.
     sessions.end_home_wait(session_id, session.home_rid);
     sessions.release_session_claims(&session);
+    // ★ The player leaves the index with its session (F4); a session that never attached has no player.
+    if let Some(entity) = session.eye.entity {
+        sessions.by_entity.remove(&entity);
+    }
     // 5f-3d: the detach goes to the session's ROUTING TARGET — its dynamically resolved home shard
     // when it has one, else the static `config.shard` (the ONE `session_target` path, HR3).
     // RLM 5f-4 closes D-34's A1 (authority-following detach) HERE: `CommitAuthority` now re-points

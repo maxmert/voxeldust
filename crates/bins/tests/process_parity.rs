@@ -24,7 +24,7 @@ use vd_io_prod::runtime::TickPacer;
 use vd_io_prod::trust::ClusterTrust;
 use vd_sim::io::{Inbound, MsgClass, Transport};
 use vd_wire::channels::{
-    ClientControlMsg, EventMsg, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
+    ClientControlMsg, EventMsg, FrameOrder, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
     SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot,
 };
 use vd_wire::version::ProtoVersion;
@@ -53,7 +53,7 @@ struct ProcessClient {
     held_subs: BTreeSet<SubId>,
     own_entity: Option<EntityId>,
     poses: BTreeMap<EntityId, StampedPose>,
-    last_frame: Option<u64>,
+    last_frame: Option<FrameOrder>,
     next_seq: u64,
     tick: u64,
     /// How many REALM-lane datagrams arrived, each DECODED (a decode failure is a panic — a
@@ -317,9 +317,9 @@ impl ProcessClient {
         // THE shared §6.3 gate — the SAME vd_wire fn the production client and the
         // in-process ScriptedClient call (no third hand-inlined copy to drift), so
         // the real-binary parity gate is held to the very SSOT it validates.
-        match classify_snapshot(&self.held_subs, self.last_frame, snap.sub, snap.frame_id) {
+        match classify_snapshot(&self.held_subs, self.last_frame, snap.sub, snap.order()) {
             SnapshotVerdict::Apply => {
-                self.last_frame = Some(snap.frame_id);
+                self.last_frame = Some(snap.order());
                 for entity in snap.entities {
                     if self.own_entity == Some(entity.entity) && self.first_own_pose.is_none() {
                         self.first_own_pose = Some(entity.pose.pos);

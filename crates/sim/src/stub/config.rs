@@ -187,7 +187,8 @@ pub struct StubConfig {
     /// later crossing of the same entity mints a fresh id and fires), and the containment cooldown
     /// arms at the abort tick — so a dot PARKED inside an unresolved region re-fires at the bounded
     /// cadence of the EXISTING `should_rehome` `k_dwell` dwell plus the full ttl cycle, never a
-    /// per-tick storm, while a GRAZE (already outside) simply continues unharmed. DERIVED, never a
+    /// per-tick storm. ★ A GRAZE (already outside) spends no re-drive: its request is not true any more, and the first
+    /// expiry takes it back (F4, ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST). DERIVED, never a
     /// literal: [`crate::saga::derive_crossing_redrive_budget`] = `abort_deadline_ticks /
     /// redrive_deadline_ticks` (the saga's own patience ratio, `.max(1)`). Inert while
     /// `request_ttl_ticks == 0` (the exhaustion path sits behind the ttl arm).

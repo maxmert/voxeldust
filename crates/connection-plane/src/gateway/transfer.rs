@@ -1,8 +1,9 @@
 //! THE TRANSFER-CONTROL CONSUMER: seven phases, each separately acked and separately compensatable.
 //!
 //! Owns: the gateway's counterpart to the saga runtime — prepare, request-cut, freeze, commit, thaw,
-//! abort, release — the seq cut that partitions a session's input across the swap, and the standing
-//! per-observer delivery watermark that tells the saga when the destination is actually being seen.
+//! abort, release — the seq cut that partitions a session's input across the swap, the standing
+//! per-observer delivery watermark that tells the saga when the destination is actually being seen, and
+//! ★ the move of a session whose player a re-home gave to another shard (F4), by the commit's own move.
 //!
 //! Does NOT own: the commit decision. The directory CAS is the only commit point and it is somebody
 //! else's; every phase here applies an ordered command, acks it, and is safe to be handed the same
@@ -10,15 +11,16 @@
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, RosterEdits, SeqCut, Session, SessionPhase,
-    TransferProgress, push_control, push_to_shard, reply_ack, store_commit, store_cut,
+    SubState, TransferProgress, avatar_stands_in, push_control, push_to_shard, reply_ack,
+    session_target, store_commit, store_cut,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
-use vd_core::{Fence, NodeId, SessionId, TransferId};
+use vd_core::{EntityId, Fence, NodeId, SessionId, TransferId};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::ServerControlMsg;
-use vd_wire::seams::directory::DirectoryKey;
+use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 use vd_wire::seams::transfer_control::{
     PrepareReject, PrepareResult, TransferControl, TransferControlAck,
 };
@@ -256,12 +258,7 @@ pub(crate) fn on_transfer_control(
     // The `&mut Session` borrow has ended. RLM 5f-4: apply the runtime-roster edits FIRST — claims before
     // releases (see [`RosterEdits`]) — so a just-admitted dest is node-class-dispatchable for the REST of
     // this very tick's inbound batch, not only from the next tick.
-    for dest in roster.claim {
-        sessions.claim_crossing_dest(config, dest);
-    }
-    for node in roster.release {
-        sessions.release_dynamic_shard(node);
-    }
+    sessions.apply_roster(config, roster);
     // Then close the collected subs through the sole close primitive (Draining grace; the next-tick sweep
     // removes them). `close_sub` is idempotent and a no-op for a shard this session does not subscribe to.
     for shard in subs_to_close {
@@ -482,6 +479,8 @@ pub(crate) fn apply_freeze(
 /// are distinct realm leases; intra-shard (one realm lease) it correctly does NOT fire.
 /// `new_fence` stays threaded through wire+saga (the CAS linearization point); the gateway
 /// consumes it without installing it until the dest re-stamps its realm lease (1d/mesh).
+/// ★ F4 keeps it on the session beside the route (`Session::holder_fence`): only the rule of a player's head reads
+/// it ([`on_player_head`]).
 ///
 /// **RLM 5f-4e — closes D-34's A1 (authority-following detach); the composited-subs clause remains OWED.**
 /// Commit is where the session's ROUTING TARGET follows authority: `home_shard` is re-pointed to `dest`.
@@ -523,35 +522,8 @@ fn apply_commit(
         );
         return None;
     };
-    let _ = new_fence; // R-FENCE: carried-not-installed in 1c.4 (D-25); 1d/mesh installs on dest re-stamp
-    // (a) AUTHORITATIVE OpenInputSlot: the dest seeds last_applied_seq = marker_seq, so the
-    // drained resume batch (marker+1..) applies in order and a `seq <= marker` replay is
-    // rejected — closing the UnknownSession input-loss hole for the genuinely-distinct dest.
-    // 1c.8: it ALSO carries the transfer `subject` (forwarded verbatim from CommitAuthority) so
-    // the dest ADOPTS the transferred avatar (its Entity becomes the dot's id). `new_fence` is
-    // NOT carried — the dest learns it from its own directory HeadRead (pull-through).
-    push_to_shard(
-        outbox,
-        dest,
-        MsgClass::Control,
-        &GatewayToShard::OpenInputSlot {
-            session: session_id,
-            fence: session.fence,
-            account: session.account,
-            resume_from_seq: marker_seq,
-            subject,
-        },
-    );
-    // (b) THE swap: authority:=dest, fence carried, cut:=None (ONE atomic publish).
-    store_commit(&session.hot, dest);
-    // (b2) RLM 5f-4e — closes D-34's A1 (composited-subs clause OWED): the player is now HOMED on the dest,
-    // so the session's ROUTING TARGET
-    // ([`session_target`]) must follow authority. `Option::replace` does both halves in ONE branchless
-    // expression: point `home_shard` at `dest` and hand back the OLD home. Roster consequences:
-    // - CLAIM `dest` for the new HOME role. This is a SECOND claim on top of the Prepare-time crossing
-    //   claim (the refcount makes it idempotent-by-construction), and it is what keeps the dest routable
-    //   after `ReleaseSubscribe` releases the crossing one — without it a demand-spawned dest left the
-    //   roster the instant the demote tail landed and the player went blind again.
+    // (a) the input slot, (b) the swap, (b2) the home role: the ONE move ([`move_to_holder`]), which a player's head
+    // uses too (F4). It hands back the home that the session leaves:
     // - RLM 5f-4e: the OLD home's claim is **STASHED, NOT RELEASED HERE** (`TransferProgress::
     //   demoting_home`). Commit moves the WRITE authority, but the client's READ subscription on the
     //   SOURCE stays open for the whole demote grace (closed at `ReleaseSubscribe`, a later tick) and the
@@ -560,12 +532,9 @@ fn apply_commit(
     //   right after every crossing. The stash is handed back where the sub actually closes
     //   (`ReleaseSubscribe` / `AbortTransfer`), or at the session's exit if the client quits in the window,
     //   so a chain of crossings still accumulates no refcount per hop.
-    // Before this, `home_shard` was never re-pointed at commit (the open D-34 owe), so a post-crossing
-    // `Bye` detached at the SOURCE and leaked the dest's `SessionTable` entry.
-    roster.claim.push(dest);
-    // Two statements, not one expression: `home_shard` and `transfer` are disjoint fields but a single
-    // `progress.demoting_home = session.home_shard.replace(dest)` would borrow `session` twice.
-    let demoting_home = session.home_shard.replace(dest);
+    let demoting_home = move_to_holder(
+        session, session_id, dest, new_fence, marker_seq, subject, outbox, roster,
+    );
     // ONE `&mut` reach into the in-flight progress serves BOTH remaining steps (the stash write and the
     // buffer take), so the bound-check's unreachable-`None` shape is asserted exactly once.
     // The bound-check above guarantees `session.transfer` is Some (the in-flight transfer);
@@ -600,6 +569,131 @@ fn apply_commit(
         );
     }
     Some(TransferControlAck::Committed { transfer })
+}
+
+/// ★ THE ONE MOVE OF A SESSION TO THE SHARD THAT HOLDS ITS PLAYER (HR3; F4; ruling PH50; the step 1 plan's §3.77 item 5): the
+/// commit of a hand-over ([`apply_commit`]) and the head of a re-homed player ([`on_player_head`]) both use it.
+/// - (a) AUTHORITATIVE OpenInputSlot: the holder seeds `last_applied_seq` = `resume_from_seq` (the cut's marker at a
+///   commit), so the drained resume batch (marker+1..) applies in order and a `seq <= marker` replay is
+///   rejected — closing the UnknownSession input-loss hole for the genuinely-distinct dest.
+///   1c.8: it ALSO carries the transfer `subject` so the holder ADOPTS the transferred avatar (its Entity becomes
+///   the dot's id). `holder_fence` is NOT carried — the holder learns it from its own directory HeadRead (pull-through).
+/// - (b) THE swap: authority:=holder, the route's fence carried, cut:=None (ONE atomic publish). The session keeps
+///   `holder_fence`, the fence of the player's own record.
+/// - (b2) RLM 5f-4e — closes D-34's A1 (composited-subs clause OWED): the player is now HOMED on the holder, so the
+///   session's ROUTING TARGET ([`super::session_target`]) must follow authority. `Option::replace` points `home_shard` at the
+///   holder and hands back the OLD home, whose claim is the caller's to keep or to release. The holder is CLAIMED for
+///   the new HOME role. At a commit this is a SECOND claim on top of the Prepare-time crossing
+///   claim (the refcount makes it idempotent-by-construction), and it is what keeps the dest routable
+///   after `ReleaseSubscribe` releases the crossing one — without it a demand-spawned dest left the
+///   roster the instant the demote tail landed and the player went blind again. Before this, `home_shard` was never
+///   re-pointed at commit, so a post-crossing `Bye` detached at the SOURCE and leaked the dest's `SessionTable` entry.
+///
+/// **Example.** A player flies into the galaxy: the commit moves its stick to the galaxy's shard. The galaxy's shard dies
+/// and the player is back in System 7: the head moves the stick to System 7's shard by the same steps.
+#[allow(clippy::too_many_arguments)] // the slot's own facts, and the deferred roster carrier
+fn move_to_holder(
+    session: &mut Session,
+    session_id: SessionId,
+    holder: NodeId,
+    holder_fence: Fence,
+    resume_from_seq: u64,
+    subject: DirectoryKey,
+    outbox: &mut OutboundBox,
+    roster: &mut RosterEdits,
+) -> Option<NodeId> {
+    push_to_shard(
+        outbox,
+        holder,
+        MsgClass::Control,
+        &GatewayToShard::OpenInputSlot {
+            session: session_id,
+            fence: session.fence,
+            account: session.account,
+            resume_from_seq,
+            subject,
+        },
+    );
+    store_commit(&session.hot, holder);
+    session.holder_fence = holder_fence;
+    roster.claim.push(holder);
+    session.home_shard.replace(holder)
+}
+
+/// ★ THE DIRECTORY'S HEAD OF A PLAYER: WHERE A RE-HOME TOOK IT (F4; ruling PH50; the step 1 plan's §3.77 item 5; it ends D-36).
+/// The commit of a hand-over told this gateway which shard holds the player. When that shard dies, the directory gives the
+/// player to another shard, and the orchestrator sends this head at that commit and at each re-drive. The session follows
+/// it by the commit's own move ([`move_to_holder`]):
+/// - The head is believed on its fence: it acts only where its fence is newer than the fence of the last move. So a late
+///   head of an older hand-over moves nothing.
+/// - A newer hand-over that stands before its own commit keeps the route: its commit moves it, so a head never touches a
+///   cut. If that hand-over aborts, the next head moves the route.
+/// - The open hand-over takes the new holder as its destination, so its wait for the picture reads a living shard
+///   ([`recompute_delivery_watermarks`]) and the hand-over ends.
+/// - Where the holder's picture is open, the avatar stands in it again ([`avatar_stands_in`]); else the holder's own word
+///   opens it, when the input slot reaches the holder. The frames that the open picture delivered before this move do not
+///   count for the wait: the holder can be a new process with the number of the old one (★ ADDED, §3.80).
+/// - The picture of the shard that the player leaves closes, where one is open.
+///
+/// The inputs that went to the dead shard are lost with it; the input slot resumes at the newest input that this gateway
+/// read. No walk: the index finds the session by its player. Each head is counted, moved or not.
+///
+/// **Example.** A player flies from System 7 into the galaxy, the galaxy's shard dies, and the player is back in System 7 at
+/// fence 3. This head moves the stick to System 7's shard, and the player stops when its stick is let go.
+pub(crate) fn on_player_head(
+    entity: EntityId,
+    record: Option<OwnerRecord>,
+    config: &GatewayConfig,
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+    outbox: &mut OutboundBox,
+) {
+    let named = sessions.by_entity.get(&entity).copied();
+    let session = named.and_then(|id| sessions.by_session.get_mut(&id));
+    let (Some(session_id), Some(session), Some(record)) = (named, session, record) else {
+        stats.player_heads_idle += 1; // no session of the player is here, or no shard holds it
+        return;
+    };
+    let newer = session.holder_fence.is_stale_against(record.fence);
+    let before_a_commit = session.transfer.as_ref().is_some_and(|tp| !tp.committed());
+    if !newer | before_a_commit {
+        stats.player_heads_idle += 1;
+        return;
+    }
+    stats.player_heads_applied += 1;
+    let holder = record.authority.node();
+    let left = session_target(session, config);
+    let resume_from_seq = session.hot.last_input_seq.load(Ordering::Relaxed);
+    let mut roster = RosterEdits::default();
+    let home_left = move_to_holder(
+        session,
+        session_id,
+        holder,
+        record.fence,
+        resume_from_seq,
+        DirectoryKey::Entity(entity),
+        outbox,
+        &mut roster,
+    );
+    roster.release.push(home_left);
+    if let Some(progress) = session.transfer.as_mut() {
+        roster.claim.push(holder);
+        let dest_left = std::mem::replace(&mut progress.dest, holder);
+        roster.release.push(Some(dest_left));
+    }
+    let open = session
+        .subs
+        .get(&holder)
+        .filter(|record| record.state == SubState::Active)
+        .copied();
+    if let Some(picture) = open {
+        session.delivered.remove(&picture.sub);
+        avatar_stands_in(session, entity, picture.sub, picture.frame.realm(), outbox);
+    }
+    sessions.apply_roster(config, roster);
+    if left != holder {
+        sessions.close_sub(session_id, left, config, outbox, stats);
+    }
 }
 
 /// `ThawSource` (step 4): the `FreezeSource` compensator — input resumes to the source.

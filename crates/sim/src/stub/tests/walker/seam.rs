@@ -11,12 +11,12 @@ use vd_core::occupant::Records;
 use vd_core::tlv::TlvWriter;
 
 /// The universe tick of the first tick of every rig here.
-const T0: u64 = 100;
+pub(super) const T0: u64 = 100;
 /// The tick of the record in the gates: sixty ticks after the first, so every case is at its steady state.
-const N: u64 = T0 + 59;
+pub(super) const N: u64 = T0 + 59;
 
 /// A rig of `kind` on the home planet's field, its told turn, its level and its plain ground, at the game's step.
-fn home_rig(kind: NodeKind) -> Rig {
+pub(super) fn home_rig(kind: NodeKind) -> Rig {
     let mut rig = Rig::with_config_and_kind(
         StubConfig {
             login_suit: EVA_SUIT,
@@ -34,7 +34,11 @@ fn home_rig(kind: NodeKind) -> Rig {
 }
 
 /// One tick of `rig` at the universe tick `t`, its told row speaking at `t`, with `inbound`.
-fn tick_at(rig: &mut Rig, t: u64, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+pub(super) fn tick_at(
+    rig: &mut Rig,
+    t: u64,
+    inbound: Vec<Inbound>,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
     {
         let mut clock = rig.world.resource_mut::<ClockSample>();
         clock.universe_tick = UniverseTick(t);
@@ -52,7 +56,7 @@ fn tick_at(rig: &mut Rig, t: u64, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClas
 }
 
 /// A walker logs in at `start` on `rig`, facing the fixture's forward, and is granted.
-fn log_in(rig: &mut Rig, start: DVec3) {
+pub(super) fn log_in(rig: &mut Rig, start: DVec3) {
     let mut spawn = StampedPose::at_rest(config().frame, start, UniverseTick(T0));
     spawn.orient = kinematics::orient_in_frame(start.normalize(), 0.0, 0.0);
     let _ = rig.attach_request_with(SESSION, GATEWAY, Some(spawn));
@@ -60,12 +64,12 @@ fn log_in(rig: &mut Rig, start: DVec3) {
 }
 
 /// The input of the tick `t` on a source or a reference rig (its sequence number counts from the first tick).
-fn stick_at(t: u64, stick: [f32; 3]) -> Inbound {
+pub(super) fn stick_at(t: u64, stick: [f32; 3]) -> Inbound {
     input_msg(t - T0 + 1, Fence(1), stick, [0.0, 0.0])
 }
 
 /// The walker on `rig` (the session's dot).
-fn walker_on(rig: &Rig) -> Dot {
+pub(super) fn walker_on(rig: &Rig) -> Dot {
     rig.world.resource::<Dots>().0[&SESSION]
 }
 
@@ -103,7 +107,7 @@ fn held_steps(dot: &mut Dot, n: u64, k: u64, coming: bool) {
 
 /// Two walkers' states are equal, bit for bit: the place's cell and offset, the velocity, the facing, the up, whether the
 /// suit fires, and its switch.
-fn same_walker(a: &Dot, b: &Dot, label: &str) {
+pub(super) fn same_walker(a: &Dot, b: &Dot, label: &str) {
     assert_eq!(a.pose.pos.cell(), b.pose.pos.cell(), "{label}: the cell");
     assert_eq!(
         a.pose.pos.offset().to_array().map(f64::to_bits),
@@ -138,7 +142,7 @@ fn same_walker(a: &Dot, b: &Dot, label: &str) {
 }
 
 /// The place on the plain under the fixture's start (the walker's feet on the floor).
-fn on_the_floor() -> DVec3 {
+pub(super) fn on_the_floor() -> DVec3 {
     DVec3::X * floor_at(&Round::PLAIN, DVec3::X * HOME_LEVEL_M)
 }
 
@@ -160,7 +164,7 @@ fn cases() -> [(&'static str, DVec3, [f32; 3]); 2] {
 }
 
 /// A rig with a walker at `start` that moved by `stick` from the first tick to the tick `N`.
-fn moved_to_n(start: DVec3, stick: [f32; 3]) -> Rig {
+pub(super) fn moved_to_n(start: DVec3, stick: [f32; 3]) -> Rig {
     let mut rig = home_rig(planet_kind());
     log_in(&mut rig, start);
     for t in T0..=N {
@@ -976,7 +980,7 @@ fn standing_source(bits: &dyn Fn(u64) -> u32, fit: &dyn Fn(&mut Dot)) -> Rig {
 }
 
 /// The walker's records as the codec reads them.
-fn records_of(walker: &Walker) -> Records {
+pub(super) fn records_of(walker: &Walker) -> Records {
     Records {
         body: walker.body,
         suit: walker.suit,

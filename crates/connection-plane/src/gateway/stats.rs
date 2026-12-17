@@ -51,6 +51,15 @@ pub struct GatewayStats {
     pub exterior_moves_stale: u64,
     /// Session chains spliced by an applied statement — the sessions aboard the moved realm.
     pub exterior_moves_sessions_spliced: u64,
+    /// ★ F4 (ruling PH50): heads of a player that moved its session's route, because a re-home gave it a new holder.
+    /// Example: a player flies from System 7 into the galaxy, the galaxy's shard dies, and the player is back in System 7.
+    pub player_heads_applied: u64,
+    /// Heads of a player that moved nothing: no session of it here, no holder named, a fence that is not newer, or a
+    /// hand-over that stands before its own commit. A re-driven re-home sends its head again, so a few are lawful.
+    pub player_heads_idle: u64,
+    /// "The player is here" (`SubscriptionReady`) from a shard that is not the route's own: refused. Example: the galaxy's
+    /// shard was only cut off, and its old word comes after the player is back in System 7.
+    pub former_holder_words_refused: u64,
     /// A session in the `subscribed_shards` reverse index for `from` had NO matching
     /// `SubEntry` in its hot `SubTable` (an index/table desync — an invariant breach the
     /// `publish_subs` co-republish makes impossible by construction). Counted, never a silent

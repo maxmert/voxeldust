@@ -46,6 +46,9 @@ pub struct StubStats {
     /// `Entity` transfer, so a Realm/Session/Ship subject is a counted no-op (no extraction
     /// panic, no adopt). 0 in a healthy Entity-transfer run.
     pub input_slots_malformed: u64,
+    /// ★ `OpenInputSlot`s that took a player that a re-home landed here with no client (F4, ruling PH50; the step 1 plan's
+    /// §3.77 item 6, THE JOIN): the body goes under the session's key, so one player has one body.
+    pub input_slots_joined: u64,
     /// The `resume_from_seq` of the most recent HONORED `OpenInputSlot` — the watermark this
     /// shard last opened a transfer-dest input slot at. Observability latch (NOT a counter): it
     /// makes the gateway-EMITTED resume value visible to the cross-cut conservation gate (the
@@ -287,10 +290,16 @@ pub struct StubStats {
     /// crossing fires. `0` on every happy path and while `request_ttl_ticks == 0`; a non-zero value
     /// is a realm the cluster genuinely could not resolve for a whole `(budget+1)·ttl` window.
     pub crossings_exhausted: u64,
-    /// Slice 3e (robustness, goal-audit L4) — a Durable-TAGGED subject reached the durable crossing arm from
-    /// the held-transient loop (a kind/loop mismatch — e.g. a mis-tagged batch item) and so carried no
-    /// session: DEGRADED (counted, emitted nothing) instead of panicking. Must be `0` in a well-formed mesh;
-    /// a non-zero value flags a mis-tagged transient batch from a peer.
+    /// ★ F4 (ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST) — crossing requests TAKEN BACK at their expiry, because
+    /// they are not true any more: the shard's own scan finds the thing in another realm than the one that the request
+    /// names. Example: a player flies out toward a galaxy whose shard is dead, turns round and stands in System 7 again.
+    /// `0` where nothing turns back while it waits for an answer.
+    pub crossings_taken_back: u64,
+    /// Slice 3e (robustness, goal-audit L4) — a Durable-TAGGED subject reached the durable crossing arm with no
+    /// session: DEGRADED (counted, emitted nothing) instead of panicking. Two senders: the held-transient loop (a
+    /// kind/loop mismatch — e.g. a mis-tagged batch item from a peer), ★ and a body with no client that stands
+    /// outside its realm, once a tick until its input slot joins it (F4; the step 1 plan's §3.78). `0` in a
+    /// well-formed mesh with no re-home.
     pub crossing_durable_no_session: u64,
     /// Slice 3e — TRANSIENT geometric crossings REQUESTED: a transient committed across an `Authority`
     /// boundary and emitted a `TransientCrossingRequest` (the batched-grant path). `0` in prod through P3.

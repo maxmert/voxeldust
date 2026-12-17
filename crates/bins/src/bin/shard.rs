@@ -875,6 +875,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     suppressed_in_flight = st.crossings_suppressed_in_flight,
                     redriven = st.crossings_redriven,
                     exhausted = st.crossings_exhausted,
+                    taken_back = st.crossings_taken_back,
                     no_session = st.crossing_durable_no_session,
                     applied = st.crossings_applied,
                     book_miss = st.placement_book_miss,

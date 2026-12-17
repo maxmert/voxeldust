@@ -1,16 +1,17 @@
 //! THE DIRECTORY REPLIES: the session mint confirmed, and the realm heads the gateway routes on.
 //!
-//! Owns: the reply arms for the two obligations that ride this seam — the `Session` head that
-//! confirms or denies a mint and re-confirms a live lease, and the `Realm` head that resolves where
-//! a session's home is currently running.
+//! Owns: the reply arms for the three obligations that ride this seam — the `Session` head that
+//! confirms or denies a mint and re-confirms a live lease, the `Realm` head that resolves where
+//! a session's home is currently running, and ★ the `Entity` head that says where a re-home took a
+//! player (F4; `transfer::on_player_head` acts on it).
 //!
 //! Does NOT own: the directory's decision. A reply is believed on its fence, never on its
 //! plausibility; a stale or refused record leaves the gateway exactly where it was.
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, coord_lineage, demand_for_home,
-    home_placement, on_home_realm_head, push_control, push_directory, push_to_shard,
-    session_target,
+    home_placement, on_home_realm_head, on_player_head, push_control, push_directory,
+    push_to_shard, session_target,
 };
 use vd_core::TickId;
 use vd_core::pose::RealmId;
@@ -23,9 +24,10 @@ use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, Directo
 use vd_wire::session_flow::GatewayToShard;
 use vd_wire::version::ProtoVersion;
 
-/// Handle a directory reply. TWO gateway obligations ride this seam: the `Session` head confirms (or denies)
-/// the mint and re-confirms an Active lease (D-3), and — RLM 5f-3d — the `Realm` head names the node owning
-/// a pre-Active session's DYNAMIC HOME realm (5f-3c discarded this arm). Everything else (Entity/Ship heads,
+/// Handle a directory reply. THREE gateway obligations ride this seam: the `Session` head confirms (or denies)
+/// the mint and re-confirms an Active lease (D-3), — RLM 5f-3d — the `Realm` head names the node owning
+/// a pre-Active session's DYNAMIC HOME realm (5f-3c discarded this arm), and ★ the `Entity` head of a player names
+/// the shard that a re-home gave it to (F4; ruling PH50). Everything else (Ship heads,
 /// CAS outcomes, clock samples) carries no gateway obligation.
 pub(crate) fn on_directory_reply(
     reply: DirectoryReply,
@@ -58,7 +60,15 @@ pub(crate) fn on_directory_reply(
             on_home_realm_head(home_rid, record, sessions, stats, outbox);
             return;
         }
-        // Entity/Ship heads, CAS outcomes and clock samples carry no gateway obligation.
+        // ★ WHERE A RE-HOME TOOK A PLAYER (F4; ruling PH50): the orchestrator sends this head by itself.
+        DirectoryReply::Head {
+            key: DirectoryKey::Entity(entity),
+            record,
+        } => {
+            on_player_head(entity, record, config, sessions, stats, outbox);
+            return;
+        }
+        // Ship heads, CAS outcomes and clock samples carry no gateway obligation.
         _ => return,
     };
     let Some(session) = sessions.by_session.get_mut(&session_id) else {

@@ -8,8 +8,9 @@
 //! - ONE connection: every send targets the construction-time gateway `NodeId`, and
 //!   every received byte must come FROM it — any other peer is a hard panic (the
 //!   connection-target-constant P1 DoD assertion, structural + checked).
-//! - Stale frames are dropped by (sub, frame_id): a STRICTLY older frame_id is
-//!   stale, but sibling chunks of the SAME tick share one frame_id
+//! - Stale frames are dropped by their order in their sub ([`FrameOrder`]: the universe
+//!   tick, then the frame_id): a STRICTLY older frame is
+//!   stale, but sibling chunks of the SAME tick share one order
 //!   (connection_plane.md §6.3) and are all merged latest-wins, so a reordered
 //!   same-tick chunk is never lost.
 //! - Every sent input lands in the sent-log the INPUT-CONSERVATION oracle audits.
@@ -25,8 +26,8 @@ use vd_core::{EntityId, NodeId, SessionId, TickId};
 use vd_node::TickReport;
 use vd_sim::io::{Inbound, MsgClass, Transport};
 use vd_wire::channels::{
-    ClientControlMsg, InputDatagram, RealmSnapshotDatagram, ServerControlMsg, SnapshotDatagram,
-    SnapshotVerdict, SubId, classify_snapshot,
+    ClientControlMsg, FrameOrder, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
+    SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot,
 };
 use vd_wire::seams::tickets::LoginTicket;
 use vd_wire::version::ProtoVersion;
@@ -50,8 +51,8 @@ pub struct DeliveredWorldView {
     pub poses: BTreeMap<EntityId, StampedPose>,
     /// The entity this client renders authoritatively (from `AuthorityChanged`).
     pub own_entity: Option<EntityId>,
-    /// Highest frame id applied per sub (stale frames are dropped by data).
-    pub last_frame: BTreeMap<SubId, u64>,
+    /// The newest frame applied per sub (stale frames are dropped by data).
+    pub last_frame: BTreeMap<SubId, FrameOrder>,
     /// Frames that arrived below the high-water mark (counted, never applied).
     pub stale_frames_dropped: u64,
     /// How many entity rows each DELIVERED snapshot datagram carried — `rows -> how many datagrams`.
@@ -304,13 +305,14 @@ impl ScriptedClient {
             .on_snapshot(&self.held_subs, snap.clone());
 
         // THE §6.3 gate (shared with the real client via vd_wire, so they cannot
-        // drift): a strictly-older frame_id is stale; an EQUAL frame_id is a sibling
+        // drift): a strictly-older frame is stale; an EQUAL one is a sibling
         // chunk of the current tick and is applied — each chunk self-contained
         // latest-wins, so reordered same-tick chunks all land.
         let high_water = self.view.last_frame.get(&snap.sub).copied();
-        match classify_snapshot(&self.held_subs, high_water, snap.sub, snap.frame_id) {
+        let order = snap.order();
+        match classify_snapshot(&self.held_subs, high_water, snap.sub, order) {
             SnapshotVerdict::Apply => {
-                self.view.last_frame.insert(snap.sub, snap.frame_id);
+                self.view.last_frame.insert(snap.sub, order);
                 for entity in snap.entities {
                     self.view.poses.insert(entity.entity, entity.pose);
                 }

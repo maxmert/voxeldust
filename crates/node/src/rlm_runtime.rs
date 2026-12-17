@@ -253,7 +253,8 @@ impl RlmReconcilerRes {
     }
 
     /// ★ A CHILD MOVED HOUSE (the ruler switch, slice 4): an exterior crossing committed, `child` is
-    /// now `to_realm`'s child. Its demand cell is re-keyed under its new path (the coord the new
+    /// now `to_realm`'s child. ★ So is a hull that its re-home brought back (F4). Each of its demand cells goes
+    /// under its new path (the coord the new
     /// parent's own cell gives, plus the child's level) and its launch record rewritten, so a restart
     /// rehydrates it under its true parent and the old cell is not desired for ever. Counted rather
     /// than assumed when the new parent has no cell here or the child has no live node.
@@ -263,12 +264,12 @@ impl RlmReconcilerRes {
         to_realm: RealmId,
         dir: &DirectoryCore,
     ) -> Option<RealmCoord> {
-        let old = self.ledger.path_of_realm(child);
+        let tracked = self.ledger.coord_of_realm(child);
         let parent = self.ledger.coord_of_realm(to_realm);
         let node = dir
             .head(DirectoryKey::Realm(child))
             .map(|r| r.authority.node());
-        let (Some(old), Some(parent), Some(node)) = (old, parent, node) else {
+        let (Some(_), Some(parent), Some(node)) = (tracked, parent, node) else {
             self.reparents_unresolved += 1;
             tracing::warn!(
                 ?child,
@@ -278,7 +279,7 @@ impl RlmReconcilerRes {
             return None;
         };
         let coord = parent.child(vd_core::worldgen::level_of(child));
-        self.ledger.rekey(&old, &coord);
+        self.ledger.rekey(&coord);
         if let Err(e) = self.spawner.reparent_realm(node, &coord) {
             tracing::warn!(
                 ?child,
@@ -817,6 +818,84 @@ mod tests {
         rlm.reparent(hull, sys(43).lowered(), &dir);
         assert_eq!(rlm.reparents_unresolved, 1);
         assert!(rlm.ledger.get(new.path()).is_some());
+    }
+
+    /// ★ G-REHOME-PARENT, ONE ROW (F4; ruling PH50; the step 1 plan's §3.77 item 10 and §3.78; written before its run): a
+    /// move takes EVERY row of the child, because a realm has one parent. The old parent's last keep-alive can make a row
+    /// again under the old path after a move (found by F4's first red runs), so a hull that a re-home brings back can have
+    /// two rows. Required, exact, for a move to each of the two parents: one row, under the parent that the note names,
+    /// with the newest of each tick and no drain (one of the two rows does not drain).
+    ///
+    /// Example: a hull flies out of System 41 into System 42, and System 41's last keep-alive comes after the commit, so
+    /// the hull has a row under each star system. System 42's shard dies, and the hull is System 41's child again: one row,
+    /// under System 41.
+    ///
+    /// Predicted on today's code: FAILS at the first move (two rows stay).
+    #[test]
+    fn g_rehome_parent_a_move_takes_every_row_of_the_child() {
+        let hull = RealmId::Ship(vd_core::EntityId::pack(
+            vd_core::entity_kind::EntityKind::Ship,
+            1,
+            1,
+            0,
+        ));
+        for parent in [41, 42] {
+            let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), spawner());
+            let mut dir = DirectoryCore::new(DirectoryTuning::default());
+            let _ = dir.grant(
+                DirectoryKey::Realm(hull),
+                vd_wire::seams::directory::AuthorityRef::Shard(NodeId(1_007)),
+                Fence(1),
+                UniverseTick(1),
+            );
+            let level = vd_core::worldgen::level_of(hull);
+            let (under_41, under_42) = (sys(41).child(level), sys(42).child(level));
+            for (coord, verb, at) in [
+                (&sys(41), DemandVerb::SpinUp, 1),
+                (&sys(42), DemandVerb::SpinUp, 1),
+                (&under_41, DemandVerb::KeepAlive, 9),
+                (&under_41, DemandVerb::Empty, 3),
+                (&under_42, DemandVerb::KeepAlive, 5),
+                (&under_42, DemandVerb::Empty, 8),
+            ] {
+                rlm.ledger
+                    .record_demand(coord, verb, UniverseTick(at), Fence(at));
+            }
+            rlm.ledger.mark_spawned(&under_41, UniverseTick(2));
+            rlm.ledger.mark_spawned(&under_42, UniverseTick(4));
+            rlm.ledger.mark_reaped(under_41.path(), UniverseTick(7));
+            let mut drains = vd_sim::rlm::LedgerDelta::default();
+            drains
+                .set_draining
+                .insert(under_42.path().clone(), Some(UniverseTick(6)));
+            rlm.ledger.apply_delta(&drains);
+            let moved = rlm.reparent(hull, sys(parent).lowered(), &dir);
+            let rows: Vec<_> = rlm
+                .ledger
+                .iter()
+                .filter(|(_, cell)| cell.coord.lowered() == hull)
+                .map(|(path, cell)| (path.clone(), cell.clone()))
+                .collect();
+            let home = sys(parent).child(level);
+            assert_eq!(moved, Some(home.clone()));
+            assert_eq!(
+                rows,
+                vec![(
+                    home.path().clone(),
+                    vd_sim::rlm::LedgerCell {
+                        coord: home,
+                        last_demand_tick: UniverseTick(9),
+                        last_empty_tick: Some(UniverseTick(8)),
+                        spawn_watermark: UniverseTick(4),
+                        teardown_watermark: UniverseTick(7),
+                        draining_since: None,
+                        last_fence: Fence(9),
+                    }
+                )],
+                "one row, under System {parent}"
+            );
+            assert_eq!(rlm.reparents_applied, 1);
+        }
     }
 
     #[test]

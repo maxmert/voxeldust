@@ -13,7 +13,7 @@ use super::{
     SagaSnapshot, StoreKey, emit_crossing, emit_rehome, encode,
 };
 use std::collections::VecDeque;
-use vd_core::pose::StampedPose;
+use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{BatchId, EpochId, NodeId, TransferId, UniverseTick};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
@@ -208,6 +208,17 @@ pub(crate) fn run_to_quiescence(
                         dir,
                         outbox,
                     );
+                    // ★ THE GATEWAY IS TOLD WHERE THE RE-HOME TOOK THE PLAYER (F4; ruling PH50; the step 1 plan's §3.77
+                    // items 2 and 4): the commit told it that the dead shard holds the player, so the head tells it that
+                    // the target holds it now, at the commit of the re-home and at each re-drive. An exterior walk has no
+                    // gateway: its slot holds the source node.
+                    super::crossing::push_head_after(
+                        !ctx.exterior,
+                        gateway,
+                        ctx.subject,
+                        dir,
+                        outbox,
+                    );
                 }
                 // D-7: the batched `TransientGo` go-token IS the transient commit point (HR2 — the
                 // SAME `CasWon` feedback as the durable CAS, fanned out by `commit_action`, NEVER a
@@ -352,6 +363,29 @@ pub(crate) fn run_to_quiescence(
     (state, tombstone, rejected, batch_gos, cas_won)
 }
 
+/// ★ THE PARENT AND THE NODE THAT HOLD A HULL AFTER ITS COMMIT (F4; ruling PH50; the step 1 plan's §3.77 items 1 and 4): the
+/// target of a re-home with the realm of the flushed pose, where the commit is a re-home's; the destination of the
+/// hand-over, where it is the hand-over's own. `select_rehome_target` takes the target as the holder of that same realm.
+///
+/// **Example.** A hull flies from System 7 into the galaxy: the commit puts it under the galaxy. The galaxy's shard dies,
+/// and the re-home's commit puts the hull under System 7 again, on System 7's node.
+fn committed_home(
+    ctx: &SagaCtx,
+    state: &SagaState,
+    flush_pose: Option<StampedPose>,
+) -> (RealmId, NodeId) {
+    match (state, flush_pose) {
+        (
+            SagaState::Promoting {
+                rehome_target: Some(target),
+                ..
+            },
+            Some(pose),
+        ) => (pose.frame.realm(), *target),
+        _ => (ctx.to_realm, ctx.dest),
+    }
+}
+
 /// Apply one event to an existing saga, then run it to quiescence + persist the result. A
 /// stale event for an unknown/GC'd saga is an idempotent no-op (at-least-once delivery).
 pub(crate) fn deliver(
@@ -375,7 +409,8 @@ pub(crate) fn deliver(
     // The ruler switch, slice 4: an EXTERIOR's CAS win is the moment the child moved house — the
     // reconciler re-keys its cell and its launch record from this note. The win arrives either as
     // this step's own event (a wire CAS) or from inside the quiescence run (the in-process CAS —
-    // the shipped path, missed until the fifth flight measured it).
+    // the shipped path, missed until the fifth flight measured it). ★ The commit of its re-home is such a win too, and
+    // the note names the parent that holds the hull after it ([`committed_home`], F4).
     let won_outside = matches!(event, SagaEvent::CasWon { .. });
     let (state, actions) = saga::step(&ctx, live.state, event);
     let (final_state, tombstone, rejected, batch_gos, won_inside) = run_to_quiescence(
@@ -393,11 +428,10 @@ pub(crate) fn deliver(
     );
     let exterior_committed = ctx.exterior & (won_outside | won_inside);
     if exterior_committed && let DirectoryKey::Ship(entity) = ctx.subject {
-        runtime.pending_reparents.push((
-            vd_core::pose::RealmId::Ship(entity),
-            ctx.to_realm,
-            ctx.dest,
-        ));
+        let (parent, node) = committed_home(&ctx, &final_state, flush_pose);
+        runtime
+            .pending_reparents
+            .push((RealmId::Ship(entity), parent, node));
     }
     commit_result(
         runtime,

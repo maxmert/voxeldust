@@ -132,6 +132,16 @@ pub(crate) fn hand_over(dot: &mut Dot, holds: bool) -> Option<Vec<u8>> {
     })
 }
 
+/// ★ WHETHER THIS SHARD'S FLUSH HANDED THE OCCUPANT OVER (F4, ruling PH50; the step 1 plan's §3.79): yes from that flush
+/// ([`hand_over`]) until its crossing is not in flight here any more. An occupant whose own state has not landed was never
+/// flushed.
+///
+/// **Example.** A player's records left System 7 for the galaxy. The player's suit holds its speed, and its crossing request
+/// stays, although its path touches System 7's edge again.
+pub(crate) fn is_handed_over(dot: &Dot) -> bool {
+    dot.walker.as_ref().is_some_and(|walker| walker.hands_over)
+}
+
 /// ★ HOW FAR THE THING CAN GO IN THE NEXT WINDOW, BY ITS ROW (the physics track's S1.9 part 3; the step 1 plan's §3.48
 /// item 3): the reach that its own law stated at its last step here (an occupant's walker), or `None` where it states none
 /// (its own state has not landed, or it was not stepped since its login, its landing or its arrival). The copy at the seam

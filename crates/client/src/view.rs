@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use glam::DVec3;
 use vd_core::pose::{FrameRef, LatticePos};
 use vd_core::{EntityId, UniverseTick};
-use vd_wire::channels::{SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot};
+use vd_wire::channels::{FrameOrder, SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot};
 
 use crate::interp::{EntityTrack, RenderPose, census};
 
@@ -61,8 +61,8 @@ pub struct DeliveredView {
     /// across shards keeps arriving into the SAME track regardless of which sub carries it.
     tracks: BTreeMap<EntityId, EntityTrack>,
     /// Per-sub staleness high-water for the §6.3 gate — `held_subs` stays a SET (multi-realm
-    /// AoI), so a strictly-older `frame_id` on a given sub is still dropped per sub.
-    high_water: BTreeMap<SubId, u64>,
+    /// AoI), so a strictly-older frame on a given sub is still dropped per sub ([`FrameOrder`]).
+    high_water: BTreeMap<SubId, FrameOrder>,
     own_entity: Option<EntityId>,
     stale_frames_dropped: u64,
     /// FAULT count: delivered poses that carried a non-finite (NaN/Inf) component and had
@@ -126,7 +126,8 @@ impl DeliveredView {
         snap: SnapshotDatagram,
     ) -> SnapshotVerdict {
         let high_water = self.high_water.get(&snap.sub).copied();
-        let verdict = classify_snapshot(held_subs, high_water, snap.sub, snap.frame_id);
+        let order = snap.order();
+        let verdict = classify_snapshot(held_subs, high_water, snap.sub, order);
         // THE ONE-SPACE RULE, entity lane (crossing-render review, MAJOR finding): the space this
         // client stands in, read BEFORE the fold so the own row cannot re-anchor the filter that
         // judges its siblings within one datagram. During a crossing's grace window the old home
@@ -139,7 +140,7 @@ impl DeliveredView {
         let standing = self.own_location_frame();
         match verdict {
             SnapshotVerdict::Apply => {
-                self.high_water.insert(snap.sub, snap.frame_id);
+                self.high_water.insert(snap.sub, order);
                 for entity in snap.entities {
                     // THE RESURRECT GUARD (see `removed_at`): a row at or before the entity's
                     // removal is the straggler the reliable removal already superseded — refused,
@@ -471,6 +472,38 @@ mod tests {
         assert_eq!(
             view.world_pos(&rendered[&ent(1)]),
             DVec3::new(5.0, 0.0, 0.0)
+        );
+    }
+
+    /// ★ G-NEW-SHARD at the client (F4; ruling PH50; the step 1 plan's §3.80): a shard that starts again under its own
+    /// number counts its frames from 0, on the subscription that its old process had.
+    ///
+    /// Example: System 7's shard dies at its frame 254 and starts again. The player is back in System 7, and the client draws
+    /// it from the new process's first frame. A late frame of the old process changes nothing.
+    #[test]
+    fn the_picture_of_a_shard_that_starts_again_goes_on() {
+        let mut view = DeliveredView::default();
+        let held = s(SubId(0));
+        let drawn = |view: &DeliveredView, tick: f64| rpw(&view.render(tick)[&ent(1)]).x;
+        view.on_snapshot(&held, snap(SubId(0), 254, 1_300, vec![(ent(1), 1.0)]));
+        assert_eq!(
+            view.on_snapshot(&held, snap(SubId(0), 0, 1_365, vec![(ent(1), 5.0)])),
+            SnapshotVerdict::Apply,
+            "the first frame of the new process is the newer one",
+        );
+        assert_eq!(drawn(&view, 1_365.0), 5.0);
+        assert_eq!(
+            view.on_snapshot(&held, snap(SubId(0), 255, 1_301, vec![(ent(1), 9.0)])),
+            SnapshotVerdict::DropStale,
+            "a late frame of the old process is the older one",
+        );
+        assert_eq!(
+            view.on_snapshot(&held, snap(SubId(0), 1, 1_366, vec![(ent(1), 6.0)])),
+            SnapshotVerdict::Apply,
+        );
+        assert_eq!(
+            (drawn(&view, 1_366.0), view.stale_frames_dropped()),
+            (6.0, 1)
         );
     }
 
@@ -994,9 +1027,12 @@ mod tests {
         );
         // …and the guard PRUNES once the applied clock moves past the derived window: a removal
         // this stale protects against nothing (the row would be unusable to the interpolator),
-        // so an ancient stamp no longer blocks a fold.
+        // so an ancient stamp no longer blocks a fold. The old row comes from a second shard, on its own
+        // subscription (★ CORRECTED, the step 1 plan's §3.80: it came as the first shard's frame 7 at tick 19, after that
+        // shard's frame 6 at tick 60, and no shard's tick goes back).
         view.on_snapshot(&s(SubId(0)), snap(SubId(0), 6, 60, vec![(ent(2), 1.0)]));
-        view.on_snapshot(&s(SubId(0)), snap(SubId(0), 7, 19, vec![(ent(1), 9.5)]));
+        let both = BTreeSet::from([SubId(0), SubId(1)]);
+        view.on_snapshot(&both, snap(SubId(1), 1, 19, vec![(ent(1), 9.5)]));
         assert_eq!(
             view.render(60.0).len(),
             2,

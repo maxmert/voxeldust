@@ -330,28 +330,35 @@ impl DemandLedger {
             .spawn_watermark = tick;
     }
 
-    /// ★ A CELL MOVES HOUSE (the ruler switch, slice 4): the realm at `old` is now at `coord`. The
-    /// cell keeps every watermark; only its key and its coord change. A stale cell left under the old
-    /// path would be desired for ever (its head stays live) and never empty-confirmed (its `Empty`
-    /// reports arrive under the new path). No-op when there is no cell at `old`.
-    pub fn rekey(&mut self, old: &RealmPath, coord: &RealmCoord) {
-        if let Some(mut cell) = self.cells.remove(old) {
+    /// ★ A CELL MOVES HOUSE (the ruler switch, slice 4): the realm of `coord` is now at `coord`. ★ EVERY ROW OF THAT
+    /// REALM MOVES (F4; ruling PH50; the step 1 plan's §3.78): a hull can have two rows, because the last keep-alive of
+    /// its old parent makes a row under the old path again after the move. The rows become one ([`one_row`]) under the
+    /// new path. A stale row left under an old path would be desired for ever (its head stays live) and never
+    /// empty-confirmed (its `Empty` reports arrive under the new path). Nothing where the realm has no row. It walks the
+    /// live rows, at a hull's commit only.
+    ///
+    /// **Example.** A hull has a row under the galaxy and a row under System 7. The galaxy's shard dies and the re-home
+    /// brings the hull back: one row stays, under System 7.
+    pub fn rekey(&mut self, coord: &RealmCoord) {
+        let realm = coord.lowered();
+        let paths: Vec<RealmPath> = self
+            .cells
+            .iter()
+            .filter(|(_, cell)| cell.coord.lowered() == realm)
+            .map(|(path, _)| path.clone())
+            .collect();
+        let moved = paths
+            .iter()
+            .filter_map(|path| self.cells.remove(path))
+            .reduce(one_row);
+        if let Some(mut cell) = moved {
             cell.coord = coord.clone();
             self.cells.insert(coord.path().clone(), cell);
         }
     }
 
-    /// The path of the cell whose realm lowers to `realm`, if one exists — a LOOKUP over the live
+    /// The coord of the cell whose realm lowers to `realm`, if one exists — a LOOKUP over the live
     /// cells (a few hundred at most), never over the world.
-    #[must_use]
-    pub fn path_of_realm(&self, realm: vd_core::pose::RealmId) -> Option<RealmPath> {
-        self.cells
-            .iter()
-            .find(|(_, c)| c.coord.lowered() == realm)
-            .map(|(p, _)| p.clone())
-    }
-
-    /// The coord of the cell whose realm lowers to `realm`, if one exists.
     #[must_use]
     pub fn coord_of_realm(&self, realm: vd_core::pose::RealmId) -> Option<RealmCoord> {
         self.cells
@@ -395,14 +402,36 @@ fn latch_empty(cell: &mut LedgerCell, tick: UniverseTick) {
     cell.last_empty_tick = Some(cell.last_empty_tick.map_or(tick, |t| t.max(tick)));
 }
 
+/// The newest tick at which a cell heard anything: a demand or an `Empty`.
+fn last_seen(cell: &LedgerCell) -> UniverseTick {
+    cell.last_demand_tick
+        .max(cell.last_empty_tick.unwrap_or(UniverseTick(0)))
+}
+
 /// Keep the fence of the lexicographically-freshest `(tick, fence)` demand (audit only; order-independent
 /// so the ledger state is deterministic regardless of inbox order). Monomorphic.
 fn update_fence(cell: &mut LedgerCell, tick: UniverseTick, fence: Fence) {
-    let seen = cell
-        .last_demand_tick
-        .max(cell.last_empty_tick.unwrap_or(UniverseTick(0)));
-    if (tick, fence) >= (seen, cell.last_fence) {
+    if (tick, fence) >= (last_seen(cell), cell.last_fence) {
         cell.last_fence = fence;
+    }
+}
+
+/// ★ TWO ROWS OF ONE REALM AS ONE (F4; [`DemandLedger::rekey`]): each reading is the newer one of the two rows, as if
+/// each demand had come to one row. The row drains only where both rows drain, and then from the later start. The order
+/// of the rows does not matter. It keeps the coord of the first; the caller writes the new one.
+fn one_row(a: LedgerCell, b: LedgerCell) -> LedgerCell {
+    let (_, last_fence) = (last_seen(&a), a.last_fence).max((last_seen(&b), b.last_fence));
+    LedgerCell {
+        last_demand_tick: a.last_demand_tick.max(b.last_demand_tick),
+        last_empty_tick: a.last_empty_tick.max(b.last_empty_tick),
+        spawn_watermark: a.spawn_watermark.max(b.spawn_watermark),
+        teardown_watermark: a.teardown_watermark.max(b.teardown_watermark),
+        draining_since: a
+            .draining_since
+            .zip(b.draining_since)
+            .map(|(one, other)| one.max(other)),
+        last_fence,
+        coord: a.coord,
     }
 }
 
@@ -1076,16 +1105,64 @@ mod tests {
     fn rekeying_a_realm_the_ledger_never_tracked_creates_nothing() {
         let mut l = DemandLedger::default();
         l.record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(10), Fence(1));
-        l.rekey(sys(8).path(), &sys(9));
+        l.rekey(&sys(9));
         assert_eq!(l.len(), 1, "no cell was created for the untracked realm");
         assert!(
             l.get(sys(9).path()).is_none(),
             "nothing moved to the new key"
         );
-        assert!(l.get(sys(8).path()).is_none(), "the old key stays empty");
         assert!(
             l.get(sys(7).path()).is_some(),
             "the tracked cell is untouched"
+        );
+    }
+
+    /// ★ TWO ROWS OF ONE REALM BECOME ONE (ADDED by ruling PH50, F4; the step 1 plan's §3.78), and the order of the rows
+    /// does not matter. A row drains only where both rows drain, and then from the later start.
+    #[test]
+    fn two_rows_of_one_realm_become_one_in_both_orders() {
+        let row = |demand: u64, empty: Option<u64>, drains: Option<u64>, fence: u64| LedgerCell {
+            coord: sys(7),
+            last_demand_tick: UniverseTick(demand),
+            last_empty_tick: empty.map(UniverseTick),
+            spawn_watermark: UniverseTick(demand + 1),
+            teardown_watermark: UniverseTick(demand + 2),
+            draining_since: drains.map(UniverseTick),
+            last_fence: Fence(fence),
+        };
+        let both = |a: &LedgerCell, b: &LedgerCell| {
+            assert_eq!(
+                one_row(a.clone(), b.clone()),
+                one_row(b.clone(), a.clone()),
+                "the order of the two rows does not matter"
+            );
+            one_row(a.clone(), b.clone())
+        };
+        // Both rows drain: the later start. The fence is the one of the row that heard something last (the `Empty` at 8).
+        let older = row(5, Some(8), Some(6), 2);
+        let newer = row(7, None, Some(9), 1);
+        assert_eq!(
+            both(&older, &newer),
+            LedgerCell {
+                coord: sys(7),
+                last_demand_tick: UniverseTick(7),
+                last_empty_tick: Some(UniverseTick(8)),
+                spawn_watermark: UniverseTick(8),
+                teardown_watermark: UniverseTick(9),
+                draining_since: Some(UniverseTick(9)),
+                last_fence: Fence(2),
+            }
+        );
+        // One row does not drain: the realm does not drain.
+        assert_eq!(
+            both(&older, &row(7, None, None, 1)).draining_since,
+            None,
+            "a demanded row stops the drain"
+        );
+        // Both rows heard something at one tick: the greater fence.
+        assert_eq!(
+            both(&row(5, None, None, 4), &row(5, None, None, 3)).last_fence,
+            Fence(4)
         );
     }
 

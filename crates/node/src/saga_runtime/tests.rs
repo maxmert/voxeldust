@@ -6509,6 +6509,223 @@ fn g_head_push_e_a_player_s_crossing_brings_no_head() {
     );
 }
 
+// ── ★ WHO IS TOLD WHERE A RE-HOME TOOK A THING (F4; ruling PH50; the step 1 plan's §3.77) ──────────────────────────
+//
+// At a commit the gateway of a player learns the player's new holder, and a hull's commit leaves a note "this child moved
+// to this parent" for the realm lifecycle and for the gateways of those aboard. A re-home moves the thing once more, so the
+// same receivers are told again. Example: the galaxy's shard dies after a player's commit there. System 7 gets the player
+// back, and the player's gateway gets the directory's head of the player, which names System 7's shard.
+
+/// ★ G-REHOME-STICK, THE ORCHESTRATOR'S HALF (F4; ruling PH50; the step 1 plan's §3.77 items 4 and 10; written before its
+/// run). Required, exact: (a) at the re-home's commit the player's gateway gets the player's head and nothing else, and the
+/// head names the target at the new fence; (b) at the timeout that sends the re-home again, the gateway gets the head again;
+/// (c) the head is the one that the directory holds at that moment, never the one of the commit.
+///
+/// Example: the orchestrator gives a player back to System 7 at fence 2, and the gateway sends the player's stick to System
+/// 7's shard. In (c) the player went on into System 8 at fence 3 before the re-home's end: the next copy of the head names
+/// System 8's shard.
+///
+/// Predicted on today's code: FAILS at (a) (the gateway gets nothing).
+#[test]
+fn g_rehome_stick_the_gateway_gets_the_players_head_at_the_re_home_and_at_each_re_drive() {
+    let target = NodeId(9);
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        subject(),
+        AuthorityRef::Shard(DEST),
+        Fence(1),
+        UniverseTick(0),
+    );
+    inject_saga(
+        &mut runtime,
+        SagaState::Promoting {
+            new_fence: Fence(1),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: None,
+        },
+        UniverseTick(0),
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+    // (a) The re-home's commit.
+    let mut outbox = OutboundBox::default();
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(5),
+        XFER,
+        SagaEvent::ReHomeTo { target },
+    );
+    let head = dir.head(subject());
+    assert_eq!(
+        head.map(|record| (record.authority, record.fence)),
+        Some((AuthorityRef::Shard(target), Fence(2)))
+    );
+    assert_eq!(
+        flows_to_node(&outbox, GATEWAY),
+        vec![head_flow(subject(), head)],
+        "(a) the gateway gets the player's head at the re-home's commit"
+    );
+    // (b) The timeout sends the re-home again.
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(13),
+    );
+    assert_eq!(
+        flows_to_node(&outbox, GATEWAY),
+        vec![head_flow(subject(), head)],
+        "(b) the head again at the re-drive"
+    );
+    // (c) The player went on before the re-home's end.
+    let onward = AuthorityRef::Shard(NodeId(11));
+    let _ = dir.commit_cas(subject(), Fence(2), onward, UniverseTick(14));
+    let newer = dir.head(subject());
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(21),
+    );
+    assert_eq!(
+        (
+            newer.map(|record| (record.authority, record.fence)),
+            flows_to_node(&outbox, GATEWAY)
+        ),
+        (Some((onward, Fence(3))), vec![head_flow(subject(), newer)]),
+        "(c) the head that the directory holds now"
+    );
+}
+
+/// ★ G-REHOME-PARENT, THE ORCHESTRATOR'S HALF (F4; ruling PH50; the step 1 plan's §3.77 items 1, 4 and 10; written before
+/// its run): each commit of a hull's walk leaves one note, and the note names the parent and the node that hold the hull
+/// AFTER that commit. Required, exact: (a) the walk's own commit names the walk's destination; (b) the commit of its
+/// re-home names the realm of the flushed pose and the target; (c) the timeout that sends the re-home again leaves no note;
+/// (d) nothing goes to the slot where a player's walk holds its gateway (a hull's walk has no gateway; its old parent's
+/// node stands there).
+///
+/// Example: a hull flies out of System 7 toward System 8, and System 8's shard dies after the commit. The first note says
+/// "the hull is System 8's child"; the note of the re-home says "the hull is System 7's child, on System 7's shard", so
+/// the pilot's chain of realms names System 7 again.
+///
+/// Predicted on today's code: FAILS at (b) (the note names System 8 and its dead shard).
+#[test]
+fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() {
+    let hull = RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 1, 0));
+    let bytes = vec![0x02, 0x00, 0x11, 0x7f];
+    let target = NodeId(9);
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        hull_key(),
+        AuthorityRef::Shard(SOURCE),
+        Fence(1),
+        UniverseTick(0),
+    );
+    let (opened, _) = saga::start(&exterior_ctx());
+    runtime.sagas.insert(
+        XFER,
+        LiveSaga {
+            ctx: exterior_ctx(),
+            state: opened,
+            // The slot of a player's gateway; a hull's walk keeps its old parent's node there.
+            gateway: SOURCE,
+            since: UniverseTick(0),
+            flushed_pose: None,
+            flushed_state: Vec::new(),
+            dead_observed_since: None,
+            adopt: None,
+            opened: UniverseTick(0),
+        },
+    );
+    // (a) The old parent flushes the hull, and the walk commits.
+    stash_flush(&mut runtime, XFER, flushed_pose(), bytes.clone());
+    let mut outbox = OutboundBox::default();
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(1),
+        XFER,
+        SagaEvent::SourceFlushed { drained_seq: 0 },
+    );
+    let first = std::mem::take(&mut runtime.pending_reparents);
+    // (b) The old parent lets the hull go, the new parent's shard is dead, and the re-home commits.
+    let mut outbox = OutboundBox::default();
+    for event in [SagaEvent::DemoteAcked, SagaEvent::ReHomeTo { target }] {
+        outbox = OutboundBox::default();
+        deliver(
+            &mut runtime,
+            &mut dir,
+            &mut outbox,
+            EpochId(1),
+            UniverseTick(5),
+            XFER,
+            event,
+        );
+    }
+    let second = std::mem::take(&mut runtime.pending_reparents);
+    let re_homed = (
+        flows_to_node(&outbox, target),
+        flows_to_node(&outbox, SOURCE),
+    );
+    // (c) The timeout sends the re-home again.
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(13),
+    );
+    let re_driven = (
+        flows_to_node(&outbox, target),
+        flows_to_node(&outbox, SOURCE),
+    );
+    let steps = vec![
+        InterShardFlow::ReHome(ReHomeCmd {
+            transfer: XFER,
+            universe_epoch: EpochId(1),
+            subject: hull_key(),
+            new_fence: Fence(3),
+            step_id: RE_HOME_STEP,
+            state: ReHomeState::PoseAndState {
+                pose: flushed_pose(),
+                state: bytes,
+            },
+            source: SOURCE,
+        }),
+        head_flow(hull_key(), dir.head(hull_key())),
+    ];
+    assert_eq!(
+        first,
+        vec![(hull, TO_REALM, DEST)],
+        "(a) the walk's own commit: the hull is the destination's child"
+    );
+    assert_eq!(
+        second,
+        vec![(hull, FROM_REALM, target)],
+        "(b) the re-home's commit: the hull is the child of the realm that holds it"
+    );
+    assert_eq!(
+        runtime.pending_reparents,
+        vec![],
+        "(c) no note at a re-drive"
+    );
+    assert_eq!(
+        (re_homed, re_driven),
+        ((steps.clone(), vec![]), (steps, vec![])),
+        "(d) the re-home and its head go to the target, and nothing goes to the gateway's slot"
+    );
+}
+
 // ── ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-5 and G-LATE-6) ──────────────────────────────
 //
 // A copy of a step can come at any later time (the fabric delivers at least once, and a shard's outbox sends a

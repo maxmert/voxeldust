@@ -491,6 +491,32 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     F4 next, THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (its design and gates first, the step 1 plan's §3.77; no
     new field or arm); the word answers neither (oooo) nor the data for (cccc), asked each alone; HR5's coverage of
     2b–2g, the cluster gates, the window session and the merge of the new `perf` wait for their own words.
+    ★ PH50's BUILD, F4 (2026-12-17; the step 1 plan's §3.77–§3.80; NOT A RULING; COMMITTED AND PUSHED on PH51's word;
+    the commit of 2d–2g is `94af5bab`; no new field or arm): WHOEVER A COMMIT TOLD WHERE A THING WENT IS TOLD WHERE ITS
+    RE-HOME TOOK IT — the orchestrator sends the gateway the directory's head of the player at the re-home and at each
+    re-drive; the gateway moves the stick and the picture by the commit's own step (`move_to_holder`), believes a head
+    by its fence only, and hears "the player is here" from the route's own shard only; THE JOIN (the input slot takes
+    the body that landed with no client: one player, one body); a hull's note names the parent that holds it; D-36's
+    wedge after a re-home and
+    (kkkk) CURED: back after 35 ticks, the stick answers in 3 ticks, the hand-over ends after 38 (before: never); the
+    gates on two pairs of realms FAILED before and PASS, each of the 17 controls fails a gate; ★ FIVE OLDER FAULTS FOUND
+    BY THE RED RUNS AND A REVIEW'S CELLS: A LATE PROMOTE STOPPED THE GALAXY'S SHARD (part 2b's guard did not know a body
+    owned at an older fence; CURED, G-OLDER-BODY); a body with no client asked for a crossing (CURED, G-NO-CLIENT); AN
+    OLD CROSSING REQUEST WAS SAID AGAIN after the thing came back inside (CURED: A REQUEST IS SAID AGAIN ONLY WHILE IT
+    IS TRUE, G-TRUE-REQUEST, §3.79); THE FROZEN PICTURE (a shard that starts again under its own number counts its
+    frames from 0, and each client dropped them for as long as the old process had run; CURED: THE ORDER OF A
+    SUBSCRIPTION'S FRAMES, the universe tick first, then the count, `FrameOrder`, the one gate of every client, no new
+    data; G-NEW-SHARD, §3.80); a hull has two lifecycle rows after each ordinary crossing (NOT CURED, (xxxx): its cure
+    touches the ruling of 2026-08-15 item 11, the owner's word); the matrix 44 PASS and M4 (f) as registered; registered
+    D-PHYS-1 (rrrr)–(zzzz), among them a log-out in an outage (the hand-over stays open, the body flies on) and the late
+    second holder of a cut-off shard, proposed as one later fix, F6; owed: HR5's coverage, the cluster gates, the window
+    session; NEXT (the track's): one move onto the new `perf`.
+    ★ PH51 (2026-12-17, "Agree, proceed"): F4 COMMITTED in one commit and PUSHED to the track's own branch, forward from
+    `94af5bab` with no rebase, with the two things outside F4 that the question named (the order of a subscription's
+    frames in the shared wire crate and in the game's client; a note in the connection plane's design); each "not
+    committed" of F4 now reads "committed and pushed on PH51's word"; the merge of the new `perf` waits for its own word
+    (the report said that the track asks for it separately); PROCEED: F5 starts, THE THINGS AT REST (D-PHYS-1 (pppp) and
+    (qq)), its design and gates first (the step 1 plan's §3.81).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

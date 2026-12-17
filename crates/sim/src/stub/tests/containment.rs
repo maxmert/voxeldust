@@ -1778,11 +1778,13 @@ fn a_sit_inside_dweller_is_bounded_to_the_derived_refire_cycle() {
 }
 
 #[test]
-fn a_graze_continues_unharmed_after_the_exhaustion_abort() {
+fn a_graze_continues_unharmed_and_its_request_is_taken_back() {
     // D-WORLD-2 graze: the dot PASSES THROUGH the unresolvable region (the walk gate's live
-    // failure: a fly-in grazing an unhosted planet's 3.95 m SOI) and is long gone by exhaustion.
-    // The abort clears the latch; the container then MATCHES the owning realm, so nothing
-    // re-fires — the graze simply continues, and the entity's later crossings are free again.
+    // failure: a fly-in grazing an unhosted planet's 3.95 m SOI) and is long gone at the request's expiry.
+    // ★ CORRECTED by F4 (ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST; named before the run; its name was
+    // `a_graze_continues_unharmed_after_the_exhaustion_abort`). Before F4 the shard said the request again at 5 and at 8,
+    // and it gave it up at 11. Now the first expiry takes it back: the container MATCHES the owning realm, so nothing
+    // re-fires — the graze simply continues, and the entity's later crossings are free again from tick 5.
     let mut rig = Rig::with_config(config_with_ttl_and_budget(XTTL, XBUDGET));
     rig.grant_realm();
     plant_dock_regions(&mut rig);
@@ -1795,8 +1797,7 @@ fn a_graze_continues_unharmed_after_the_exhaustion_abort() {
     // The graze leaves: well past the child's destroy edge (r 1000 + outset), still inside OWN.
     move_dot(&mut rig, TRIG_SESSION, DVec3::new(5000.0, 0.0, 0.0));
 
-    // Through the re-drives (5, 8 — the scan re-emits the LATCHED payload regardless of where the
-    // dot now is) and the exhaustion (11), then a long quiet tail.
+    // Through the first expiry (5), then a long quiet tail.
     let mut rest: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();
     for t in 3..=30 {
         rig.set_local_tick(t);
@@ -1804,10 +1805,18 @@ fn a_graze_continues_unharmed_after_the_exhaustion_abort() {
     }
     assert_eq!(
         crossing_requests(&rest).len(),
-        XBUDGET as usize,
-        "only the budgeted re-drives — after the abort the departed graze NEVER re-fires",
+        0,
+        "the departed graze's request is not said again, and the graze NEVER re-fires",
     );
-    assert_eq!(rig.world.resource::<StubStats>().crossings_exhausted, 1);
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (
+            stats.crossings_taken_back,
+            stats.crossings_redriven,
+            stats.crossings_exhausted
+        ),
+        (1, 0, 0),
+    );
     assert_eq!(
         rig.world.resource::<RequestInFlight>().0.get(&entity),
         None,
@@ -1823,6 +1832,249 @@ fn a_graze_continues_unharmed_after_the_exhaustion_abort() {
         dot.authority.simulates(),
         "the graze continues unharmed — still owned and simulated at the source",
     );
+}
+
+// ===== ★ G-TRUE-REQUEST at the shard (ADDED by ruling PH50, F4; the step 1 plan's §3.79) =====
+
+/// A thing of the shard's realm on each durable lane of the scan, for G-TRUE-REQUEST.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asker {
+    /// An occupant: a player with its login suit.
+    Player,
+    /// A driven child of the realm: a hull.
+    Hull,
+}
+
+/// The places of G-TRUE-REQUEST, in metres from the realm's centre: the realm is a shell of 1 000 m in its parent, a hull is
+/// berthed 500 m below its centre, and a planet of 100 m stands 500 m above it.
+const IN_THE_REALM: DVec3 = DVec3::ZERO;
+const OUTSIDE: DVec3 = DVec3::new(5000.0, 0.0, 0.0);
+const IN_THE_PLANET: DVec3 = DVec3::new(0.0, 500.0, 0.0);
+const BERTH: DVec3 = DVec3::new(0.0, -500.0, 0.0);
+
+impl Asker {
+    fn entity(self) -> EntityId {
+        match self {
+            Asker::Player => EntityId::pack(EntityKind::Player, 10, 1, 47),
+            Asker::Hull => hull_child().1,
+        }
+    }
+
+    fn key(self) -> DirectoryKey {
+        match self {
+            Asker::Player => DirectoryKey::Entity(self.entity()),
+            Asker::Hull => DirectoryKey::Ship(self.entity()),
+        }
+    }
+
+    /// Put the thing at `place`; a hull flies there at `vel_mps`, and a player stands. A hull that its flush holds stays
+    /// held (★ CORRECTED after the first run on the cure: the helper puts a new hull in the book, which nothing held).
+    fn put(self, rig: &mut Rig, place: DVec3, vel_mps: DVec3) {
+        match self {
+            Asker::Player => move_dot(rig, TRIG_SESSION, place),
+            Asker::Hull => {
+                let held = self.is_held(rig);
+                drive_hull(rig, hull_child().0, place - BERTH, vel_mps);
+                if held {
+                    rig.world
+                        .resource_mut::<crate::stub::authored::MovingChildren>()
+                        .hold(hull_child().0);
+                }
+            }
+        }
+    }
+
+    /// Whether the shard holds the thing for a hand-over whose flush left.
+    fn is_held(self, rig: &Rig) -> bool {
+        match self {
+            Asker::Player => {
+                rig.world.resource::<Dots>().0[&TRIG_SESSION]
+                    .walker()
+                    .hands_over
+            }
+            Asker::Hull => rig
+                .world
+                .resource::<crate::stub::authored::MovingChildren>()
+                .is_held(hull_child().0),
+        }
+    }
+
+    /// The orchestrator's order to flush the thing's first crossing, the one that the shard asked for at tick 2.
+    fn flush_order(self) -> Inbound {
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::FlushSource(FlushSource {
+                transfer: crossing_transfer_id(self.key(), Fence(1), 0),
+                subject: self.key(),
+                step_id: FLUSH_SOURCE_STEP,
+                to_realm: PARENT_REALM,
+                to_parent: None,
+            }),
+        )
+    }
+}
+
+/// A shard of the kind `kind` with a request's life of 3 ticks and 2 re-drives, and `thing` in its realm.
+fn asker_rig(kind: NodeKind, thing: Asker) -> Rig {
+    let mut rig = Rig::with_config_and_kind(config_with_ttl_and_budget(XTTL, XBUDGET), kind);
+    rig.grant_realm();
+    let hull = hull_child().0;
+    *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+        root_region(),
+        region(PARENT_REALM, Some(ROOT_REALM), DVec3::ZERO, 100_000.0),
+        region(OWN_REALM, Some(PARENT_REALM), DVec3::ZERO, 1000.0),
+        region(hull, Some(OWN_REALM), BERTH, 20.0),
+        region(OTHER_REALM, Some(OWN_REALM), IN_THE_PLANET, 100.0),
+    ])
+    .with_own_realm(OWN_REALM);
+    match thing {
+        Asker::Player => {
+            insert_owned_dot(&mut rig, TRIG_SESSION, thing.entity(), IN_THE_REALM);
+        }
+        Asker::Hull => {
+            rig.world
+                .resource_mut::<ExteriorAuthority>()
+                .0
+                .insert(hull, Fence(1));
+        }
+    }
+    rig
+}
+
+/// The realms that the shard asked for at tick `t`, on both durable arms, each with its attempt.
+fn asks_at(rig: &mut Rig, t: u64, inbound: Vec<Inbound>) -> Vec<(RealmId, u32)> {
+    rig.set_local_tick(t);
+    let sent = rig.tick(inbound);
+    let occupants = crossing_requests(&sent)
+        .into_iter()
+        .map(|r| (r.to_realm, r.attempt));
+    let children = exterior_requests(&sent)
+        .into_iter()
+        .map(|r| (r.to_realm, r.attempt));
+    occupants.chain(children).collect()
+}
+
+/// What the shard asked for at the expiry of the first request (tick 5), in the tick after it, and at tick 7, when the thing
+/// is put outside again; then its requests taken back, said again and given up.
+type Answers = ([Vec<(RealmId, u32)>; 3], [u64; 3]);
+
+/// One run of G-TRUE-REQUEST: `thing` flies out of the realm of a shard of the kind `kind` and asks for the parent realm at
+/// tick 2; nobody answers. With `flushed`, the orchestrator's flush of that crossing comes at tick 3. From tick 4 the thing is
+/// at `place` with the speed `vel_mps`.
+fn run_asker(
+    kind: NodeKind,
+    thing: Asker,
+    flushed: bool,
+    (place, vel_mps): (DVec3, DVec3),
+) -> Answers {
+    let mut rig = asker_rig(kind, thing);
+    thing.put(&mut rig, OUTSIDE, DVec3::ZERO);
+    let first = asks_at(&mut rig, 2, vec![]);
+    assert_eq!(
+        first,
+        [(PARENT_REALM, 0)],
+        "{thing:?}: it asks as it leaves"
+    );
+    let order = flushed.then(|| thing.flush_order());
+    let third = asks_at(&mut rig, 3, order.into_iter().collect());
+    assert_eq!(third, [], "{thing:?}: one request while it waits");
+    assert_eq!(
+        thing.is_held(&rig),
+        flushed,
+        "{thing:?}: the flush holds it"
+    );
+    thing.put(&mut rig, place, vel_mps);
+    assert_eq!(asks_at(&mut rig, 4, vec![]), [], "{thing:?}: still waiting");
+    thing.put(&mut rig, place, vel_mps);
+    let at_expiry = asks_at(&mut rig, 5, vec![]);
+    thing.put(&mut rig, place, vel_mps);
+    let then = asks_at(&mut rig, 6, vec![]);
+    thing.put(&mut rig, OUTSIDE, DVec3::ZERO);
+    let outside = asks_at(&mut rig, 7, vec![]);
+    let stats = rig.world.resource::<StubStats>();
+    (
+        [at_expiry, then, outside],
+        [
+            stats.crossings_taken_back,
+            stats.crossings_redriven,
+            stats.crossings_exhausted,
+        ],
+    )
+}
+
+/// ★ G-TRUE-REQUEST at the shard: A REQUEST IS SAID AGAIN ONLY WHILE IT IS TRUE, for a player and for a hull, on two shard
+/// kinds (HR4). At the request's expiry:
+/// - a thing that is back inside its realm: the request is taken back, and nothing is said. When the thing goes out again,
+///   the shard asks in that very tick, with the next attempt;
+/// - a thing that is in a third realm: the request is taken back, and the next tick asks for the right realm;
+/// - a thing that is still outside: the same request again, as before;
+/// - a thing that is inside, but whose flush left here: the same request again, as before, because the hand-over is on its
+///   way.
+///
+/// Example: a player flies out of System 7 toward a galaxy whose shard is dead, turns round, and flies into the home
+/// planet's realm. Its old request does not keep it out of the planet for its whole life of 228 ticks (11.4 s).
+///
+/// Predicted on today's code: FAILED for the first two cases, for both things and on both kinds: the shard says the old
+/// request again at the expiry, and at the ticks 6 and 7 it says nothing. The two other cases PASS.
+#[test]
+fn g_true_request_a_request_is_said_again_only_while_it_is_true() {
+    let cases: [(&str, bool, DVec3, Answers); 4] = [
+        (
+            "back inside its realm",
+            false,
+            IN_THE_REALM,
+            ([vec![], vec![], vec![(PARENT_REALM, 1)]], [1, 0, 0]),
+        ),
+        (
+            "in a third realm",
+            false,
+            IN_THE_PLANET,
+            ([vec![], vec![(OTHER_REALM, 1)], vec![]], [1, 0, 0]),
+        ),
+        (
+            "still outside",
+            false,
+            OUTSIDE,
+            ([vec![(PARENT_REALM, 0)], vec![], vec![]], [0, 1, 0]),
+        ),
+        (
+            "inside, and its flush left",
+            true,
+            IN_THE_REALM,
+            ([vec![(PARENT_REALM, 0)], vec![], vec![]], [0, 1, 0]),
+        ),
+    ];
+    let mut seen = Vec::new();
+    let mut required = Vec::new();
+    for thing in [Asker::Player, Asker::Hull] {
+        for (case, flushed, place, answers) in &cases {
+            let at = (*place, DVec3::ZERO);
+            let on_a_star = run_asker(system_kind(), thing, *flushed, at);
+            let on_a_planet = run_asker(planet_kind(), thing, *flushed, at);
+            println!("[G-TRUE-REQUEST] {thing:?}, {case}: {on_a_star:?}");
+            assert_eq!(on_a_star, on_a_planet, "{thing:?}, {case}: G-IDENTICAL");
+            seen.push((thing, *case, on_a_star));
+            required.push((thing, *case, answers.clone()));
+        }
+    }
+    assert_eq!(seen, required);
+}
+
+/// ★ G-TRUE-REQUEST, THE EARLY START: a hull's request is about the place that the hull reaches in the request's life, so the
+/// expiry reads that same place. A hull 800 m from the realm's centre that flies out at 3 000 m/s is inside the realm's edge,
+/// and the place that it reaches in 3 ticks is 450 m farther, outside it: its request is true, and it is said again.
+///
+/// Predicted: PASS on today's code, and with the cure. A cure that reads the hull's own place fails here.
+#[test]
+fn g_true_request_a_hull_that_flies_out_still_asks_before_it_reaches_the_edge() {
+    let flies_out = (DVec3::new(800.0, 0.0, 0.0), DVec3::new(3000.0, 0.0, 0.0));
+    for kind in [system_kind(), planet_kind()] {
+        assert_eq!(
+            run_asker(kind, Asker::Hull, false, flies_out),
+            ([vec![(PARENT_REALM, 0)], vec![], vec![]], [0, 1, 0]),
+        );
+    }
 }
 
 #[test]

@@ -178,6 +178,9 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
   route attach / detach / initial-route off THAT field. Then the P3 swap is one populate-the-field change, never a
   call-site scatter (the scatter class that killed the old project). The `Bye` detach then targets the session's true
   current authority (+ any composited subs), never `config.shard`.
+- **★ The physics track's F4 (2026-12-17; the step 1 plan's §3.77 and §3.78):** the session's shard follows a re-home
+  too. The gateway takes it from the directory's head of the player, by the commit's own move. A log-out between the
+  commit and that head still goes to the dead shard (D-PHYS-1 (rrrr)).
 - **Pin (exists-to-be-flipped):** `gateway.rs` `Bye` `DetachSession` site + the session-creation site name the
   `config.shard` assumption + this entry. Flips 🟩 when a session that transferred A→B is `Bye`'d and B frees its
   `SessionTable` (a multi-shard Bye test: login A → transfer to B → Bye → assert B detached), AND login lands a session
@@ -228,6 +231,12 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
 - **★ RUN by the physics track (2026-12-17; D-PHYS-1 (kkkk)):** after a re-home the wedge costs the player the stick,
   not only the saga its end: the gateway still routes the stick to the dead shard. The pin, the numbers and the road of
   the cure (no new arm) are in that entry.
+- **★ CURED FOR A RE-HOME by the physics track's F4 (2026-12-17, PH50; the step 1 plan's §3.77 and §3.78; committed and
+  pushed on PH51's word):** the orchestrator sends the gateway the directory's head of the player at the re-home's
+  commit and at each re-drive. The gateway then sends the stick to the living shard and waits for that shard's picture,
+  so the hand-over ends (38 ticks after the death). What stays of this entry is a wait that no picture ends: after a
+  log-out (D-PHYS-1 (rrrr)), in an overtaken hand-over ((ssss)), and at a destination that starts again under its own
+  number ((tttt)).
 - **Source:** Slice-2a design `wf_9f22c70d` (finding #3); boundary-documented, not silently wedged.
 
 ### D-37 🟧 Permanent participant-kill recovery: ENTITY forward re-home LANDED (CELL 1 + CELL 2); CELL 3 standing re-home + Realm/Ship re-home owed (design wf_6efc70f1)
@@ -333,6 +342,8 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
     delivering frames, so `DeliveredToObservers` may starve and the saga parks in `Promoting` (never Done). The entity
     IS recovered (directory + held-set), so the cell end-state holds; the client-input re-route to the new target is
     the connection-plane refinement owed with the ResumeTicket adoption ([[D-36]]).
+    ★ CURED by the physics track's F4 (PH50; the step 1 plan's §3.78): the gateway learns the new holder from the
+    directory's head of the player, the stick goes there, and the saga ends.
   - **✅ The re-home ADOPT now has an orchestrator re-drive egress (Slice 2d, was holistic audit `wf_dd38151d` HIGH):**
     a re-homed `Promoting` carries `rehome_target: Some(target)`, so a `Promoting` Timeout re-drives `A::ReHomeAdopt →
     target` (the live target) NOT `A::Promote → ctx.dest` (the dead original dest); `scan_deadlines` drives it once the
@@ -3181,6 +3192,9 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
   STILL OWED: WEDGE-1's POST-COMMIT case (a `Bye` after commit drops the session+journal while the dest already owns
   — abort is wrong + there is no session to ack; needs gateway re-adoption, P3) + the keyed-map `TransferProgress`
   (the SIGNALS slice, once multiple correlation streams multiplex one session).
+- **★ RUN by the physics track's F4 (2026-12-17; D-PHYS-1 (rrrr)):** WEDGE-1 after the commit. A player logs out 5 ticks
+  after the galaxy's shard died. 600 ticks later its hand-over is still open, and its body flies on in System 7 with
+  nobody at its stick. NOT CURED: the track proposes it for one later fix (F6).
 - **When / proper:** the keyed map + WEDGE-1-post-commit at the SIGNALS slice / P3 (the producer + terminal-edge
   lock-clear handled the Slice-2a-scoped halves).
 - **Source:** whole-codebase audit `wwk1uh5k9` (RACE-1 / WEDGE-1, pinned; masked by D-1); Slice 2a `wf_9f22c70d`.
@@ -6533,6 +6547,10 @@ decide whether to re-send. That fingerprint IS S10 mechanism 2. The walk that fi
   tuning); the in-proc fixtures run the same derivation (`vd-tests::armed_request_ttl_ticks`, harness
   `armed_crossing_redrive`). Headline arc pinned sim-tier:
   `an_exhausted_latch_aborts_locally_and_the_next_crossing_fires`.
+- **★ CHANGED by the physics track's F4 (2026-12-17, PH50; the step 1 plan's §3.79):** a request is said again only
+  while it is true. A graze that already left spends no re-drive: the source takes its request back at the end of the
+  request's first life (57 ticks at the defaults, not 228). Its test is now
+  `a_graze_continues_unharmed_and_its_request_is_taken_back`.
 - **Still true:** every static gate flies the ±Z polar corridor and `world_roster` ASSERTS the
   I-AXIS / I-POLE / I-RADIAL margins — the corridor is the reason a graze is RARE, the cure is the reason
   it is now harmless (a graze self-heals in ≤ `(budget+1)·ttl` ≈ 228 ticks ≈ 4.6 s at 50 Hz). The human
@@ -14974,7 +14992,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (iiii) THE GATEWAY'S OWN MESSAGES are not in G-RETIRED (the step 1 plan's §3.59 D9).
   (jjjj) THE WIDER WINDOW OF (xxx): after W a late batch of an older stay can take a `Departing` copy's place for one
   round trip. No thing is lost or doubled.
-  (kkkk) ★ ADDED after a review (RUN, the step 1 plan's §3.70 item 7; OLDER than this track: D-36 and D-37's
+  (kkkk) 🟩 CURED BY F4 (PH50; the step 1 plan's §3.77 and §3.78; below). The text here is the fault before it.
+  ★ ADDED after a review (RUN, the step 1 plan's §3.70 item 7; OLDER than this track: D-36 and D-37's
   "starved-watermark park after re-home"): A PLAYER THAT A RE-HOME BROUGHT BACK HAS NO STICK. Example: a player flies
   from System 7 into the galaxy, the galaxy's shard dies during the hand-over, and System 7 gets the player back. The
   gateway still sends the stick to the dead shard: the player lets the stick go at 2 m/s, and 60 ticks later the speed
@@ -15010,7 +15029,7 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   FAILED.
   - 🟩 (vvv) and (mmm) CURED AS A WHOLE: G-COUNT PASSES for the first time. After 2 round trips of a crate and after 4,
     the shards hold no row of them, and the orchestrator holds no saga, no token and no store record of them. An
-    exception to "a bound on each kept set" stays: (kkkk)'s standing saga.
+    exception to "a bound on each kept set" stays: (kkkk)'s standing saga (★ CURED by F4; (rrrr)'s one stays).
   - THE INVARIANT: after each step of each orchestrator, in each scenario, the harness asserts that each token stands
     with its live hand-over, and each live one past its go with its token.
   ⬜ REGISTERED by 2e (read in the code, NOT RUN; NOT CURED):
@@ -15071,8 +15090,75 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   demote, the flush, the crossing, the promote, the re-home and the late checks name the thing. RUN: one demote takes
   1.0 to 1.3 µs beside 1 000 players. The release of a hull passes the table of the areas of interest once (read in the
   code, NOT MEASURED). The cure: an index by the thing in that book. WHEN: before one shard holds thousands of players.
+  ✅ F4 BUILT AND RUN, THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (2026-12-17, PH50; the step 1 plan's §3.77 to
+  §3.80; NOT A RULING; COMMITTED AND PUSHED on PH51's word): WHOEVER A COMMIT TOLD WHERE A THING WENT IS TOLD WHERE ITS
+  RE-HOME TOOK IT. No new field and no new arm. The red runs FAILED as predicted, and each of the seventeen controls
+  fails a gate; three of them also fail where the home realm lives again on a new process (G-NEW-SHARD, §3.80).
+  - 🟩 (kkkk) CURED, with D-36's wedge after a re-home: the directory's head of the player goes to its gateway. Example:
+    the galaxy's shard dies, the player is back in System 7 after 35 ticks, and it stops 3 ticks after its stick is let
+    go, as before it left. Its hand-over ends 38 ticks after the death. RUN on two pairs of realms.
+  - 🟩 Two more forms of the same fault, both RUN: a player that had seen the galaxy got no picture and no stick, and the
+    note of a hull's re-home named the dead galaxy as its parent (a fault of F1).
+  - ★ FOUND BY THE RED RUNS AND CURED, each older than F4. (1) A LATE PROMOTE STOPPED THE GALAXY'S SHARD, with everyone
+    in it: part 2b's guard did not know a body that the shard owns at an older fence (G-OLDER-BODY). (2) A body with no
+    client asked for a crossing under a key that no session has, and kept the player's own request back for 228 ticks
+    (G-NO-CLIENT). (3) AN OLD CROSSING REQUEST WAS SAID AGAIN after the thing came back inside its realm: a player got a
+    hand-over that nobody asked for, and a hull flew out and back (G-TRUE-REQUEST, §3.79).
+  - ★ ADDED, found by the cells of a review and CURED, older than F4: THE FROZEN PICTURE. A shard counts its frames from
+    0 at each start of its process, and a client drops a frame with a smaller number than the newest one it drew. So a
+    shard that starts again under its own number showed a still picture for as long as its old process had run. Now the
+    universe tick decides first, and then the count (`FrameOrder`, the one gate of every client; no new data;
+    G-NEW-SHARD, §3.80). A shard that the lifecycle manager starts gets a new number, so it does not have the fault. ⬜
+    OWED with the build of a resume on another gateway (refused today): the feed of the realms keeps its plain count,
+    which starts again there, so it needs the same order then.
+  ⬜ REGISTERED by F4 (the step 1 plan's §3.77 item 9, §3.78 item 9 and §3.79 item 8; each one older than F4; NOT CURED;
+  RUN only where it says so). The track proposes one later fix for them, F6 in the physics plan:
+  (rrrr) THE LOG-OUT AFTER THE COMMIT (RUN in an outage; D-23's WEDGE-1). A player logs out after the commit of its
+  hand-over and before its end. No session is left that can report the picture, so the hand-over stays open without end:
+  the one exception of the hand-overs to PH48's bound. In an outage the log-out goes to the dead shard, so the body that
+  the re-home lands in System 7 stays there with nobody at its stick. RUN: a log-out 5 ticks after the death, and 600
+  ticks later the body still flies on. Its frames go to a gateway that has no session for it. On a shard that held
+  nothing of the player before, they go to the orchestrator, and outside its realm that body costs one count and one log
+  line a tick. A log-out is the likely act of a player in an outage. WHEN: F6, before many players.
+  (ssss) THE OVERTAKEN HAND-OVER (read in the code, NOT RUN; D-23's RACE-1 after the commit): the next hand-over of a
+  player starts at the gateway before the end of the one before it. The older one then closes no picture, or it waits
+  without end.
+  (tttt) A DESTINATION THAT STARTS AGAIN UNDER ITS OWN NUMBER inside a hand-over never gets its input slot again,
+  because the gateway sends the slot once for each move of the route (read in the code, NOT RUN; the neighbour of
+  (ffff)).
+  (uuuu) THE LATE SECOND HOLDER (RUN). The galaxy's shard is only cut off, the orchestrator takes it as dead, and the
+  player is back in System 7. Then the links are good again and the held order to promote comes: the galaxy simulates a
+  second player, 600 ticks later still. The gateway refuses the galaxy's word, so the stick and the picture stay right.
+  It ends when the player flies into the galaxy again, and the client never draws it (RUN, §3.80 item 7). It is the
+  player's form of (ll) (F1c). An idea with no new data: the former destination gets the directory's head too, and ends
+  its copy.
+  (vvvv) THE WAIT FOR THE PICTURE ASKS THE WRONG QUESTION (read in the code, NOT RUN): a hand-over counts its picture as
+  delivered when every session that watches the destination's shard got a frame, not when this player's session did.
+  Example: 1 000 players stand in the galaxy when a player flies in: their frames count for it before its own picture is
+  open, and one other player with no frame yet holds it back. It also passes over all sessions for each open hand-over
+  at each tick. WHEN: before many players.
+  (wwww) A WINDOW OF THE STICK (read in the code, NOT RUN; §3.77 item 7): where the galaxy's picture reached the client
+  before the death, the release can leave the orchestrator 2 ticks after the re-home. If the orchestrator dies then, and
+  the link to the gateway did not carry the head yet, the restart sends only the release. The stick then stays dead
+  until the player's next crossing.
+  (xxxx) A HULL HAS TWO LIFECYCLE ROWS AFTER EACH ORDINARY CROSSING (RUN over 1 600 ticks with three crossings): one
+  tick after the commit the old parent's last keep-alive makes a row under the old path again. That row is desired for
+  ever, so the hull's realm never shuts down by its own emptiness. The facts for its cure: (a) the right rule refuses a
+  demand from a realm that is not the parent; that check exists and only counts, by the owner's ruling of 2026-08-15
+  (item 11: it refuses at the cloud), so the cure needs the owner's word; (b) a rule by the demand's stamp alone fails,
+  because the old parent demands until its demote comes; (c) the lifecycle takes a realm's FIRST row in the order of the
+  paths, so a hull that docks in a hull with two rows can get the stale path; (d) it finds the rows of a realm by a pass
+  over its ledger (at a hull's commit only). F4's note takes every row of the hull, so one row stands after a re-home.
+  (yyyy) THE LIMITS OF THE TRUE REQUEST (§3.79 item 8). THE QUICK TURN (RUN): a thing that turns back in the tick after
+  its shard asked still gets its hand-over. A player's one aborts after 32 ticks, and a stick that is let go in that
+  time stops it after 28 ticks; a hull goes to the galaxy and comes back. And a copy of a request that a cut link holds
+  starts a hand-over after the thing turned back (read in the code, NOT RUN). An idea with no new data: the source
+  answers a refused flush at once with the reject that exists.
+  (zzzz) THE GATEWAY'S INDEX OF PLAYERS AND P7: it holds one session for each player, and today each login makes a new
+  player. Where a player can come back with a second session, the end of the first one must not take the second one's
+  row.
   ⬜ STILL OPEN from 2c: (aaaa), the anchor after a real restart of the destination.
-  ⬜ NOT RUN: HR5's coverage of 2b to 2g, and the cluster gates (B74).
+  ⬜ NOT RUN: HR5's coverage of 2b to 2g and of F4, and the cluster gates (B74).
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
   (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
