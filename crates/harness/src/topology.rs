@@ -1167,6 +1167,8 @@ mod tests {
                 // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                 handoff_hold_ttl_ticks: armed_hold_ticks(),
             },
+            // ★ D10: one life for each rig shard, from its node id (no rig here builds a shard again).
+            vd_sim::stub::AdoptLife(0x5eed_0000_0000_0000 ^ B.0),
         );
         topo.add_node(Box::new(shard));
 
@@ -1294,6 +1296,7 @@ mod tests {
                     anchor_fence: vd_core::Fence(7),
                     status: vd_sim::stub::TransientStatus::Arriving {
                         batch: vd_core::TransferId(1),
+                        adopt: 1,
                     },
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
@@ -1470,6 +1473,9 @@ mod tests {
     /// reacting to a REAL envelope: the go-token lands, the dest promotes `Arriving→Held`, and the
     /// single-transient-holder oracle passes. The `saga_runtime` rig SIMULATES the dest ack; only a
     /// topology-level run proves the whole choreography self-drives.
+    ///
+    /// ★ D10 (ruling PH48): the dest now acknowledges its copy with `CopyAdopted` and its adopt id; the
+    /// orchestrator gives the saga `BatchAdopted` from it while the saga waits in `AwaitAdopt`.
     #[test]
     fn a_transient_crossing_composes_end_to_end_dest_owns_and_go_token_recorded() {
         use vd_core::entity_kind::EntityKind;
@@ -1564,6 +1570,8 @@ mod tests {
                     // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                     handoff_hold_ttl_ticks: armed_hold_ticks(),
                 },
+                // ★ D10: one life for each rig shard, from its node id (no rig here builds a shard again).
+                vd_sim::stub::AdoptLife(0x5eed_0000_0000_0000 ^ id.0),
             );
             shard
         };
@@ -1642,7 +1650,8 @@ mod tests {
         }
 
         // Step long enough for the FULL choreography: rising-edge → TransientCrossingRequest → grant +
-        // saga-start (THE fix) → source flips + ships the batch envelope → dest adopts (BatchAdopted) →
+        // saga-start (THE fix) → source flips + ships the batch envelope → dest adopts (★ D10: its
+        // `CopyAdopted` acknowledgement, which the saga takes as `BatchAdopted`) →
         // AwaitRelease/Promote/Complete round-trips → dest promotes Arriving→Held → source retires.
         for _ in 0..40 {
             topo.step();

@@ -739,4 +739,51 @@ pub struct StubStats {
     pub weather_statements_sent: u64,
     /// THE WEATHER'S LANE — systems outside their body's grids, left out of a statement (a defect, never clipped).
     pub weather_rows_refused: u64,
+    /// ★ SLICE 2's D1, THE STATE GUARDS (ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): a player's crossing
+    /// (step 8) with no row here whose dot this shard owns at the crossing's fence or a newer one, or holds at a newer
+    /// fence (the player left again). It is acknowledged only, and the dot is never moved back. `0` in a run with no
+    /// late copy.
+    pub crossings_late: u64,
+    /// ★ D1: a Promote (step 10) with no row here whose dot is owned at the Promote's fence or a newer one, or held at
+    /// a newer fence: acknowledged only (no flip and no panic).
+    pub promotes_late: u64,
+    /// ★ D1: a Demote (step 9) whose thing this shard owns at the Demote's fence or a newer one (it came back), or holds
+    /// at a newer fence: acknowledged only (no demote and no panic; the crossing latch and the hold stay as they are).
+    pub demotes_late: u64,
+    /// ★ D1: a re-home (step 16) with no row here whose thing this shard holds at the re-home's fence or a newer one:
+    /// acknowledged only.
+    pub re_homes_late: u64,
+    /// ★ D1: a hull's envelope with no row here whose hull this realm holds as its child at the envelope's fence or a
+    /// newer one: acknowledged only, and the hull is never moved back.
+    pub exterior_envelopes_late: u64,
+    /// ★ D1: items of a loose batch that this shard holds already — in a counted tier, at rest, in an `Arriving` copy
+    /// of another hand-over, or in the stay that this batch began. They are never adopted again; the batch is still
+    /// acknowledged.
+    pub transient_items_already_here: u64,
+    /// ★ D10 (ruling PH48; wire minor 53): the loose hand-over's old promote (`TransientDrop`, no adopt id) received.
+    /// This build no longer sends it, so it does nothing here: counted only (a shard of an older build in the
+    /// cluster, D-31).
+    pub transient_old_promotes: u64,
+    /// ★ D10 (the step 1 plan's §3.62 item 9): `Arriving` copies removed by the discard of one copy — a late copy of a
+    /// batch that no live hand-over can promote. Never a loss: the thing is held where its hand-over put it.
+    pub transient_late_copies_discarded: u64,
+    /// ★ D10 (§3.62 item 2): a promote that found only a copy of its batch with another adopt id here (an `Arriving`
+    /// copy or a kept batch). It sends no proof; the re-drive gives the newer id to the saga.
+    pub transient_promote_other_copy: u64,
+    /// ★ D5 (ruling PH47; wire minor 52; §3.62 item 7): re-solicits that shipped the batch again with the thing.
+    pub transient_re_solicits_reshipped: u64,
+    /// ★ D5: re-solicits that shipped the batch with no item — this source does not hold the thing in that hand-over,
+    /// or its conversion refused (rule E-1). ★ CORRECTED by R1 (§3.64): rule E-1 only for a copy that no batch carried
+    /// yet (`Crossing`); a refused copy that the hand-over shipped is `transient_re_solicits_refused`.
+    pub transient_re_solicits_empty: u64,
+    /// ★ D5: re-solicits received while this shard holds no lease on its realm: nothing ships (registered: the saga
+    /// waits until the lease returns or the source dies).
+    pub transient_re_solicits_no_lease: u64,
+    /// ★ RULE R1 (the track's decision under PH30; the step 1 plan's §3.64): re-solicits whose conversion refused a
+    /// thing that the hand-over shipped before (`Held` with the batch as its outbound, or `Departing` of the batch).
+    /// Nothing ships, and the copy stays as it is: a copy of the thing can wait at the destination, so taking the thing
+    /// back here could make two holders. The saga asks again at its next timeout. ★ REGISTERED (D-PHYS-1 (bbbb); read
+    /// in the code, NOT RUN): where the destination moved away from the frozen pose, or the pose lies inside this realm
+    /// again, the refusal lasts while this source lives, and the thing is stranded here (its end: a design item of 2d).
+    pub transient_re_solicits_refused: u64,
 }

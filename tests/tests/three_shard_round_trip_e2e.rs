@@ -391,6 +391,7 @@ fn three_shard_round_trip_flips_the_holder_through_the_full_chain_both_ways() {
 // reads every shard's held things, and each cell asserts at most one holder at each tick.
 
 /// One leg of ONE thing: the waypoint, and the shard that must hold the thing alone when the leg ends.
+#[derive(Clone, Copy)]
 struct OneLeg {
     offset: f64,
     expect_holder: NodeId,
@@ -458,6 +459,18 @@ fn drive_one_thing(topo: &mut Topology, subject: EntityId, legs: &[OneLeg]) -> O
         end_holders: Vec::new(),
         leg_hits: Vec::new(),
     };
+    drive_legs(topo, subject, legs, &mut reading);
+    reading
+}
+
+/// Drive the thing `subject`, which a shard of the rig holds, through `legs` (★ split out of [`drive_one_thing`] for
+/// slice 2's census, which drives the same thing again after a rest). It adds to `reading`.
+fn drive_legs(
+    topo: &mut Topology,
+    subject: EntityId,
+    legs: &[OneLeg],
+    reading: &mut OneThingReading,
+) {
     for leg in legs {
         let off = DVec3::new(leg.offset, 0.0, 0.0);
         let mut ended = false;
@@ -483,13 +496,19 @@ fn drive_one_thing(topo: &mut Topology, subject: EntityId, legs: &[OneLeg]) -> O
         }
     }
     reading.end_holders = holders_of(&topo.inspect_all(), subject);
-    reading
 }
 
 /// Boot C-6c's rig (System 7, the galaxy, System 8) and plant each shard's neighbourhood, as the round trip does.
 fn boot_round_trip_rig(fabric: &FaultFabric) -> Topology {
     let mut topo = p3_galaxy_cluster(fabric, 8);
-    let ready = step_until(&mut topo, 40, |t| {
+    ready_round_trip_rig(&mut topo);
+    topo
+}
+
+/// Step C-6c's rig until each shard holds its realm, then plant each shard's neighbourhood (★ split out of
+/// [`boot_round_trip_rig`] for slice 2's census, which builds the rig with the orchestrator's store kept).
+fn ready_round_trip_rig(topo: &mut Topology) {
+    let ready = step_until(topo, 40, |t| {
         let r = t.inspect_all();
         let holds = |node: NodeId, realm| {
             report(&r, node)
@@ -502,10 +521,9 @@ fn boot_round_trip_rig(fabric: &FaultFabric) -> Topology {
             && holds(DEST, dest_stub_config().realm)
     });
     assert!(ready, "all three shards grant their realms before the legs");
-    plant_seed_neighbourhood(&mut topo, SHARD, UNIVERSE_SEED, stub_config().realm);
-    plant_seed_neighbourhood(&mut topo, GALAXY, UNIVERSE_SEED, galaxy_stub_config().realm);
-    plant_seed_neighbourhood(&mut topo, DEST, UNIVERSE_SEED, dest_stub_config().realm);
-    topo
+    plant_seed_neighbourhood(topo, SHARD, UNIVERSE_SEED, stub_config().realm);
+    plant_seed_neighbourhood(topo, GALAXY, UNIVERSE_SEED, galaxy_stub_config().realm);
+    plant_seed_neighbourhood(topo, DEST, UNIVERSE_SEED, dest_stub_config().realm);
 }
 
 /// Print a cell's reading, its realms' fences and each shard's journal hits, then assert every leg and one holder at
@@ -639,5 +657,117 @@ fn r2_one_thing_through_the_chain_keeps_one_holder_at_each_leg() {
     let subject = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 0x0A12, 0);
     let reading = drive_one_thing(&mut topo, subject, &legs);
     report_and_assert(&mut topo, "[R2]", &reading, &legs);
+    let _ = fabric;
+}
+
+// ── ★ G-COUNT, THE CENSUS (slice 2; the step 1 plan's §3.59 item 2) ────────────────────────────────────────────────
+//
+// ONE crate goes out of System 7 into the galaxy and back, N and then 2N times, by the real path; after each set it
+// rests in System 7. The cell reads the exact size of each set that a hand-over leaves behind (the census), and the
+// hand-over counters and the store's records across ticks at rest. It asserts the cure's result: at rest, nothing of
+// an ended hand-over is kept, and nothing moves. Prediction for the code before slice 2 (written before its run): the
+// journals hold 3 rows a round trip at System 7 and 3 at the galaxy (6N and then 12N), the orchestrator holds 2N and
+// then 4N go-tokens with as many store records, and every other set is empty; at rest nothing moves. So the cell
+// FAILS on the rows and the tokens.
+
+/// The ticks of each rest: past the row's life W (the design's 256 ticks) with a margin. ★ The build reads W from the
+/// transfer tuning.
+const CENSUS_REST_TICKS: u64 = 300;
+/// The ticks at rest across which the cell reads the hand-over counters and the store's records.
+const CENSUS_QUIET_TICKS: u64 = 50;
+/// The round trips of the first set (N); the second set adds N more.
+const CENSUS_ROUND_TRIPS: usize = 2;
+
+/// Hold `subject` at `offset` for `ticks` ticks (its scripted place, as each leg holds it): a crate at rest.
+fn rest_at(topo: &mut Topology, subject: EntityId, offset: f64, ticks: u64) {
+    let off = DVec3::new(offset, 0.0, 0.0);
+    for _ in 0..ticks {
+        for n in SHARDS {
+            set_transient_offset_on(topo, n, subject, off);
+        }
+        topo.step();
+    }
+}
+
+/// ★ G-COUNT on a loose thing (slice 2's census; §3.59 items 2 and 4).
+#[test]
+fn g_count_a_crate_at_rest_after_round_trips_leaves_no_row_token_or_record() {
+    let fabric = FaultFabric::new(0x0006_C0C1, 2);
+    let (mut topo, store) = vd_tests::p3_galaxy_cluster_durable_orch(&fabric, 8);
+    ready_round_trip_rig(&mut topo);
+    let gap = walk_gap_offset_m();
+    let round_trip = [
+        OneLeg {
+            offset: gap,
+            expect_holder: GALAXY,
+            label: "out: System 7 → galaxy",
+        },
+        OneLeg {
+            offset: 0.0,
+            expect_holder: SHARD,
+            label: "back: galaxy → System 7",
+        },
+    ];
+    let set: Vec<OneLeg> = round_trip
+        .iter()
+        .copied()
+        .cycle()
+        .take(2 * CENSUS_ROUND_TRIPS)
+        .collect();
+    let subject = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 0x0C01, 0);
+
+    let mut reading = drive_one_thing(&mut topo, subject, &set);
+    rest_at(&mut topo, subject, 0.0, CENSUS_REST_TICKS);
+    let after_n = vd_tests::hand_over_census(&mut topo, &SHARDS, &store);
+    drive_legs(&mut topo, subject, &set, &mut reading);
+    rest_at(&mut topo, subject, 0.0, CENSUS_REST_TICKS);
+    let after_2n = vd_tests::hand_over_census(&mut topo, &SHARDS, &store);
+    let counters_before = vd_tests::hand_over_counters(&mut topo, &SHARDS);
+    let records_before = vd_node::saga_runtime::hand_over_records(&store);
+    rest_at(&mut topo, subject, 0.0, CENSUS_QUIET_TICKS);
+    let counters_after = vd_tests::hand_over_counters(&mut topo, &SHARDS);
+    let records_after = vd_node::saga_runtime::hand_over_records(&store);
+
+    println!("[G-COUNT] legs: {:?}", reading.legs);
+    println!("[G-COUNT] the census after {CENSUS_ROUND_TRIPS} round trips and a rest: {after_n:?}");
+    println!(
+        "[G-COUNT] the census after {} round trips and a rest: {after_2n:?}",
+        2 * CENSUS_ROUND_TRIPS
+    );
+    println!(
+        "[G-COUNT] across {CENSUS_QUIET_TICKS} ticks at rest: the counters {} ({counters_before:?} → \
+         {counters_after:?}); the store's saga and token records {records_before:?} → {records_after:?}",
+        if counters_before == counters_after {
+            "did not move"
+        } else {
+            "MOVED"
+        },
+    );
+    assert_eq!(
+        reading.legs.iter().filter(|(_, ended)| *ended).count(),
+        4 * CENSUS_ROUND_TRIPS,
+        "every leg's holder flips: {:?}",
+        reading.legs
+    );
+    let nought = vd_tests::HandOverCensus {
+        rows: vec![0; 3],
+        kept: vec![0; 3],
+        waiting: vec![0; 3],
+        arriving: vec![0; 3],
+        departing: vec![0; 3],
+        pending_crossings: vec![0; 3],
+        ..vd_tests::HandOverCensus::default()
+    };
+    assert_eq!(
+        (after_n, after_2n),
+        (nought.clone(), nought),
+        "at rest, no shard keeps a row or a copy of an ended hand-over, and the orchestrator keeps no saga, token or \
+         store record of one"
+    );
+    assert_eq!(
+        (counters_after, records_after),
+        (counters_before, records_before),
+        "at rest, no hand-over counter moves and the store's records do not change"
+    );
     let _ = fabric;
 }

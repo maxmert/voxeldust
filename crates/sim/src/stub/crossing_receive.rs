@@ -85,6 +85,20 @@ impl AppliedSteps {
     pub fn is_applied(&self, transfer: TransferId, step_id: u32) -> bool {
         self.0.contains(&(transfer, step_id))
     }
+
+    /// ★ How many rows the journal holds (slice 2's census, G-COUNT; the step 1 plan's §3.59). Example: after a
+    /// crate's round trip out of System 7 and back, System 7 holds the rows of its release and of the return's
+    /// batch and promote.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// ★ Whether the journal holds no row (slice 2's census).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// One entity-state crossing held until its dot is adopted (1d.1). The `StubCrossing`, emitted by
@@ -112,6 +126,22 @@ struct PendingCrossing {
 /// healthy run.
 #[derive(Resource, Debug, Default)]
 pub struct PendingCrossings(BTreeMap<EntityId, PendingCrossing>);
+
+impl PendingCrossings {
+    /// ★ How many crossings wait for their dot's adopt (slice 2's census, G-COUNT; the step 1 plan's §3.59).
+    /// Example: a player's crossing into the galaxy waits here until the galaxy's adopt grant for the player
+    /// flips.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// ★ Whether no crossing waits (slice 2's census).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 /// DEST side of the 1d.1 crossing: adopt the crossed entity STATE (the pose, and since S1.9 part 2
 /// the thing's own state from its bytes). Consumes only `StubCrossing` (other payload kinds are a counted no-op).
@@ -346,6 +376,13 @@ pub(crate) fn crossing_target(dot: &Dot, entity: EntityId) -> bool {
 /// crossing below the dot's recorded authority fence is a stale leftover (counted, dropped, NOT
 /// acked). Otherwise consult-before-effect via the 1d.0 journal (FirstApply ⇒ land the occupant's own
 /// state from its bytes, then sanitize + store the pose; redelivery ⇒ re-ack only), then ack the step either way.
+///
+/// ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): a crossing with no row here
+/// whose dot this shard already owns at the crossing's fence or a newer one, or holds at a newer fence, is late
+/// ([`crate::authority::Authority::step_is_late`]). It is acknowledged only (`crossings_late`), with no new row: the
+/// dot is never moved back to the crossing's pose, so the handler gives the same result with its row and without it.
+/// Example: a player promoted in the galaxy; a copy of its crossing comes again after the galaxy's row left; the player
+/// stays where it walked.
 #[allow(clippy::too_many_arguments)]
 fn apply_crossing(
     dot: &mut Dot,
@@ -370,7 +407,12 @@ fn apply_crossing(
         );
         return;
     }
-    if applied.journal_step(transfer, step_id) == StepOutcome::FirstApply {
+    if applied.is_applied(transfer, step_id) {
+        // A redelivery: the journal holds the step, so it is acknowledged again below and applied no second time.
+    } else if dot.authority.step_is_late(fence) {
+        stats.crossings_late += 1;
+    } else {
+        let _ = applied.journal_step(transfer, step_id);
         // Never trust the network: sanitize to finite at this ingress before storing. The crossing
         // STORES the pose but the dot STAYS Ghost — the `Ghost→Owned` promote RELOCATED to
         // `on_saga_promote` (1d.5b.3b) so the demote-before-promote ordering is STRICT (the dest

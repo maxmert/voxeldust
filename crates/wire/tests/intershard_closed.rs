@@ -272,6 +272,32 @@ fn every_arm() -> Vec<InterShardFlow> {
             transfer_id: TransferId(10),
             step_id: vd_wire::intershard::TRANSIENT_RELEASE_STEP,
         }),
+        // ★ D10 arms (minor 53, ruling PH48): the copy's acknowledgement with its adopt id, and the promote's proof
+        // with each outcome — sealed so the new inner variants ride the surface gate + the roundtrip/classification.
+        // A minted adopt id roundtrips at its full width; 0 is the query's "no id".
+        InterShardFlow::TransferAck(TransferAck::CopyAdopted {
+            transfer_id: TransferId(10),
+            step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
+            adopt: 0x5eed_0000_0000_0001,
+        }),
+        InterShardFlow::TransferAck(TransferAck::PromoteProof {
+            transfer_id: TransferId(10),
+            step_id: vd_wire::intershard::TRANSIENT_DROP_STEP,
+            adopt: 0x5eed_0000_0000_0001,
+            outcome: vd_wire::intershard::CopyOutcome::Promoted,
+        }),
+        InterShardFlow::TransferAck(TransferAck::PromoteProof {
+            transfer_id: TransferId(10),
+            step_id: vd_wire::intershard::TRANSIENT_DROP_STEP,
+            adopt: 7,
+            outcome: vd_wire::intershard::CopyOutcome::Ended,
+        }),
+        InterShardFlow::TransferAck(TransferAck::PromoteProof {
+            transfer_id: TransferId(10),
+            step_id: vd_wire::intershard::TRANSIENT_DROP_STEP,
+            adopt: 0,
+            outcome: vd_wire::intershard::CopyOutcome::NoCopy,
+        }),
         // 1d.5b arms: the saga-pushed ordered demote/promote commands (SIDE-EFFECTING,
         // TransferStep-keyed by DEMOTE_STEP/PROMOTE_STEP).
         InterShardFlow::Demote(vd_wire::intershard::DemoteCmd {
@@ -636,6 +662,28 @@ fn every_arm() -> Vec<InterShardFlow> {
                 spin: [0, 0, 24_204_182],
             }),
         }),
+        // ★ Minor 52 (D5, ruling PH47): the re-solicit names its thing and the hand-over's destination.
+        InterShardFlow::TransientReSolicit(vd_wire::intershard::TransientReSolicit {
+            transfer: TransferId(0x39 << 120 | 12),
+            step_id: vd_wire::intershard::RE_SOLICIT_STEP,
+            subject: DirectoryKey::Entity(eid(EntityKind::Debris)),
+            dest: NodeId(2),
+            to_realm: RealmId::Planet(2),
+            dst_realm_fence: Fence(6),
+        }),
+        // ★ Minor 53 (D10, ruling PH48): the promote and the discard of one copy, each naming its adopt id.
+        InterShardFlow::TransientPromote(vd_wire::intershard::TransientCopy {
+            transfer: TransferId(0x39 << 120 | 12),
+            step_id: vd_wire::intershard::TRANSIENT_DROP_STEP,
+            fence: Fence(6),
+            adopt: 0x5eed_0000_0000_0001,
+        }),
+        InterShardFlow::TransientDiscardCopy(vd_wire::intershard::TransientCopy {
+            transfer: TransferId(0x39 << 120 | 12),
+            step_id: vd_wire::intershard::TRANSIENT_DISCARD_STEP,
+            fence: Fence::GENESIS,
+            adopt: 0x5eed_0000_0000_0001,
+        }),
     ]
 }
 
@@ -713,7 +761,10 @@ fn arm_tripwire(flow: &InterShardFlow) {
         | InterShardFlow::PeerLocated(_)
         | InterShardFlow::ReachStated(_)
         | InterShardFlow::ChildFelt(_)
-        | InterShardFlow::PlacementTold(_) => {}
+        | InterShardFlow::PlacementTold(_)
+        | InterShardFlow::TransientReSolicit(_)
+        | InterShardFlow::TransientPromote(_)
+        | InterShardFlow::TransientDiscardCopy(_) => {}
     }
 }
 
@@ -838,7 +889,19 @@ fn transfer_ack_tripwire(a: &TransferAck) {
         | TransferAck::Accepted { .. }
         | TransferAck::Rejected { .. }
         | TransferAck::BatchAdopted { .. }
-        | TransferAck::DropApplied { .. } => {}
+        | TransferAck::DropApplied { .. }
+        | TransferAck::CopyAdopted { .. }
+        | TransferAck::PromoteProof { .. } => {}
+    }
+}
+
+/// ★ D10 (minor 53): the promote's proof byte is a nested enum too — a new outcome must take its place here.
+#[allow(dead_code)]
+fn copy_outcome_tripwire(o: &vd_wire::intershard::CopyOutcome) {
+    match o {
+        vd_wire::intershard::CopyOutcome::Promoted
+        | vd_wire::intershard::CopyOutcome::Ended
+        | vd_wire::intershard::CopyOutcome::NoCopy => {}
     }
 }
 
@@ -908,6 +971,10 @@ fn every_arm_encodes_its_declared_discriminant_index() {
             InterShardFlow::ChildFelt(_) => 44,
             // The star system's physics (minor 42) holds 45 forever.
             InterShardFlow::PlacementTold(_) => 45,
+            // ★ D5 (minor 52) holds 46; D10 (minor 53) holds 47 and 48.
+            InterShardFlow::TransientReSolicit(_) => 46,
+            InterShardFlow::TransientPromote(_) => 47,
+            InterShardFlow::TransientDiscardCopy(_) => 48,
         }
     }
     // Every fixture's real leading byte matches its declared index (all indices < 128, so the
@@ -920,9 +987,9 @@ fn every_arm_encodes_its_declared_discriminant_index() {
     }
     // …and the fixture set spans the WHOLE contiguous index space, so a missing fixture (or a
     // gap postcard would assign past a deleted arm) cannot pass vacuously.
-    assert_eq!(seen.len(), 46);
+    assert_eq!(seen.len(), 49);
     assert_eq!(seen.first().copied(), Some(0));
-    assert_eq!(seen.last().copied(), Some(45));
+    assert_eq!(seen.last().copied(), Some(48));
 }
 
 /// THE TOMBSTONE GOLDEN SET — the discriminants no producer may ever fill again, stated as data.
@@ -994,7 +1061,10 @@ fn the_tombstoned_discriminants_are_exactly_this_golden_set() {
             | InterShardFlow::ShardRoster(_)
             | InterShardFlow::ChildLive(_)
             | InterShardFlow::WindowRelay(_)
-            | InterShardFlow::RealmInterest(_) => false,
+            | InterShardFlow::RealmInterest(_)
+            | InterShardFlow::TransientReSolicit(_)
+            | InterShardFlow::TransientPromote(_)
+            | InterShardFlow::TransientDiscardCopy(_) => false,
         }
     }
     let mut reserved: Vec<u8> = every_arm()

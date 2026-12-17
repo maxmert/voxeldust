@@ -39,6 +39,8 @@ use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, OwnerRecord};
 /// The canonical P1 node ids (one orchestrator, one gateway, one stub shard;
 /// clients from 100 upward).
 pub const ORCH: NodeId = NodeId(1);
+/// ★ D10: the base of each rig shard's life draw (one life for each shard, from its node id).
+pub const RIG_LIFE: u64 = 0x5eed_0000_0000_0000;
 pub const GATEWAY: NodeId = NodeId(2);
 pub const SHARD: NodeId = NodeId(3);
 /// The transfer DESTINATION shard (P2): a second stub in a distinct realm a player crosses INTO.
@@ -703,7 +705,13 @@ fn build_cluster_kinds(
         let mut shard = build_app(NodeConfig { node_id: id, kind }, fabric.register(id));
         let (world, schedule) = shard.parts_mut();
         register_clock_follower(world, schedule);
-        register_stub_shard(world, schedule, cfg);
+        // ★ D10: one life for each shard of the rig, from its node id (no rig here builds a shard again).
+        register_stub_shard(
+            world,
+            schedule,
+            cfg,
+            vd_sim::stub::AdoptLife(RIG_LIFE ^ id.0),
+        );
         topo.add_node(Box::new(shard));
     }
 
@@ -816,6 +824,147 @@ pub fn p3_galaxy_cluster(fabric: &FaultFabric, max_sessions: usize) -> Topology 
         MemStore::new(), // a fresh (genesis) store — this cluster is not rebuilt
         default_directory_tuning(),
     )
+}
+
+/// ★ C-6c's GALAXY cluster with the orchestrator's store RETAINED (slice 2's census, G-COUNT; the step 1 plan's
+/// §3.59): identical to [`p3_galaxy_cluster`], and the returned handle lets the census count the store's saga and
+/// token records.
+#[must_use]
+pub fn p3_galaxy_cluster_durable_orch(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+) -> (Topology, MemStore) {
+    let store = MemStore::new();
+    let topo = build_cluster(
+        fabric,
+        max_sessions,
+        vec![GATEWAY, SHARD, GALAXY, DEST],
+        vec![
+            (SHARD, stub_config()),
+            (GALAXY, galaxy_stub_config()),
+            (DEST, dest_stub_config()),
+        ],
+        StaggerPlan::lockstep(),
+        store.clone(),
+        default_directory_tuning(),
+    );
+    (topo, store)
+}
+
+/// ★ THE HAND-OVER CENSUS (slice 2's G-COUNT; the step 1 plan's §3.59): the exact size of each set that a hand-over
+/// leaves behind, at each shard and at the orchestrator. At rest, after the limit, each one is nought. Example: a crate
+/// goes out of System 7 into the galaxy and back; when it rests in System 7 again, no shard keeps a row, a kept id or
+/// a copy in a hand-over tier for it, and the orchestrator keeps no saga, token or store record for its two batches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandOverCensus {
+    /// Each shard's step journal rows, in the order of the shards asked for.
+    pub rows: Vec<usize>,
+    /// Each shard's kept ids: batches with no adopted thing that it acknowledges at each tick.
+    pub kept: Vec<usize>,
+    /// Each shard's batches with no thing that wait for the next emit.
+    pub waiting: Vec<usize>,
+    /// Each shard's `Arriving` copies.
+    pub arriving: Vec<usize>,
+    /// Each shard's `Departing` copies.
+    pub departing: Vec<usize>,
+    /// Each shard's crossings that wait for their dot's adopt.
+    pub pending_crossings: Vec<usize>,
+    /// The orchestrator's live sagas.
+    pub live_sagas: usize,
+    /// The orchestrator's go-tokens in its RAM.
+    pub tokens: usize,
+    /// The store's saga snapshots.
+    pub saga_records: usize,
+    /// The store's go-token records.
+    pub token_records: usize,
+}
+
+/// ★ Read the hand-over census of `shards` and of the orchestrator whose store is `store` (slice 2's G-COUNT).
+#[must_use]
+pub fn hand_over_census(
+    topo: &mut Topology,
+    shards: &[NodeId],
+    store: &MemStore,
+) -> HandOverCensus {
+    let mut census = HandOverCensus::default();
+    for n in shards {
+        let (rows, kept, waiting, arriving, departing, pending) = with_node(topo, *n, |s| {
+            let w = s.world_mut();
+            let owned = w.resource::<vd_sim::stub::OwnedTransients>();
+            let tier = |arriving: bool| {
+                owned
+                    .0
+                    .values()
+                    .filter(|t| match t.status {
+                        vd_sim::stub::TransientStatus::Arriving { .. } => arriving,
+                        vd_sim::stub::TransientStatus::Departing { .. } => !arriving,
+                        _ => false,
+                    })
+                    .count()
+            };
+            (
+                w.resource::<vd_sim::stub::AppliedSteps>().len(),
+                owned.2.kept(),
+                owned.2.waiting(),
+                tier(true),
+                tier(false),
+                w.resource::<vd_sim::stub::PendingCrossings>().len(),
+            )
+        });
+        census.rows.push(rows);
+        census.kept.push(kept);
+        census.waiting.push(waiting);
+        census.arriving.push(arriving);
+        census.departing.push(departing);
+        census.pending_crossings.push(pending);
+    }
+    let (live, tokens) = with_orchestrator(topo, |orch| {
+        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
+        (rt.live(), rt.batch_goes().len())
+    });
+    census.live_sagas = live;
+    census.tokens = tokens;
+    let (sagas, token_records) = vd_node::saga_runtime::hand_over_records(store);
+    census.saga_records = sagas;
+    census.token_records = token_records;
+    census
+}
+
+/// ★ THE HAND-OVER COUNTERS (slice 2's G-COUNT): each shard's counters that a step of a hand-over moves (a request,
+/// a grant, a batch, an adopt, an acknowledgement again, a release, a promote, a re-solicit), then the orchestrator's
+/// grants and token writes. At rest none of them moves.
+#[must_use]
+pub fn hand_over_counters(topo: &mut Topology, shards: &[NodeId]) -> Vec<u64> {
+    let mut counters = Vec::new();
+    for n in shards {
+        let s = shard_stats(topo, *n);
+        counters.extend([
+            s.transient_crossings_requested,
+            s.transient_grants_applied,
+            s.transient_grant_noop,
+            s.transient_grant_other_stay,
+            s.transients_emitted,
+            s.transient_batches_with_no_thing,
+            s.transients_adopted,
+            s.transients_adopt_redelivered,
+            s.transient_batches_kept,
+            s.batch_adopts_redriven,
+            s.transients_handed_off,
+            s.transient_release_noop,
+            s.transients_promoted,
+            s.transient_drop_noop,
+            s.re_solicits_received,
+            s.crossings_requested,
+            s.crossings_applied,
+            s.crossings_redriven,
+        ]);
+    }
+    let (granted, writes) = with_orchestrator(topo, |orch| {
+        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
+        (rt.transient_crossings_granted(), rt.batch_go_writes())
+    });
+    counters.extend([granted, writes]);
+    counters
 }
 
 /// Borrow a topology node downcast to its concrete `ShardNode<FabricTransport>` so scenario code
@@ -2462,12 +2611,14 @@ pub fn run_orch_kill_transient(seed: u64, durable: bool) -> OrchKillOutcome {
     );
     // KILL-9: `crash` (not `kill`) is the restart-able death — the orchestrator's in-process inbound is
     // cleared (RAM lost), but the at-least-once ledger HOLDS the in-flight shard acks (e.g. a dest
-    // `BatchAdopted` sent while it is down) for redelivery once it is back; `kill` is permanent death
+    // copy's acknowledgement, `CopyAdopted` since D10, sent while it is down) for redelivery once it is
+    // back; `kill` is permanent death
     // (bounces + DROPS those acks, which the producer-less `AwaitAdopt` phase could never re-solicit).
     // The World itself dies at `replace_node` below — `crash` + rehydrated `replace_node` = kill-9+restart.
     fabric.crash(ORCH);
     // OUTAGE: a few ticks down — the orchestrator is skipped; the dest adopts off the source's envelope
-    // and acks `BatchAdopted`, which the fabric HOLDS (blocked on the crashed orchestrator, rescheduled).
+    // and acknowledges its copy (`CopyAdopted`, D10), which the fabric HOLDS (blocked on the crashed
+    // orchestrator, rescheduled).
     // Conservation holds even here (the dead orchestrator is excluded; the dest's `Arriving` is uncounted).
     for _ in 0..4 {
         topo.step();
@@ -2653,6 +2804,130 @@ pub fn run_orch_kill_empty_batch(seed: u64) -> (OrchKillOutcome, usize, u64) {
         },
         live,
         stale_exits,
+    )
+}
+
+/// ★ G-END-AGAIN-KILL's driver (limit (d)'s cure, E-3 again, end to end; a review of 2c; the track's decision under
+/// PH30; the step 1 plan's §3.64; written before its run).
+///
+/// 1. As [`run_orch_kill_empty_batch`] steps 1 and 3, with the orchestrator alive: the source's emit refuses the thing
+///    as a stale exit, so the batch ships with no item (E-1), and the destination keeps it (E-3).
+/// 2. The saga runs to its promote, which ends the destination's keep. At the first tick at which the keep has ended,
+///    the orchestrator is KILLED, so the proof "ended" toward it is dropped.
+/// 3. The orchestrator is rebuilt from its retained store: the saga waits in `AwaitPromote` with no id (the id lives in
+///    RAM only). The re-drive runs for at most 1 000 ticks, with the conservation check at each tick.
+///
+/// Returns the outcome (its recovered states are the states before the kill, then after the rebuild), the count of
+/// live sagas at the end, and the counts (the destination's keeps, the source's re-solicits that shipped no item).
+#[must_use]
+pub fn run_orch_kill_after_an_empty_keep_ended(seed: u64) -> (OrchKillOutcome, usize, (u64, u64)) {
+    let fabric = FaultFabric::new(seed, 2);
+    let (mut topo, store) = p2_cluster_durable_orch(&fabric, 8);
+    fault_step_until(&mut topo, 80, |t| {
+        let r = t.inspect_all();
+        fault_report(&r, SHARD)
+            .held_realms
+            .iter()
+            .any(|(realm, _)| *realm == RealmId::System(7))
+            && fault_report(&r, DEST)
+                .held_realms
+                .iter()
+                .any(|(realm, _)| *realm == RealmId::System(8))
+    });
+    let src_fence = realm_fence(&mut topo, RealmId::System(7));
+    let dst_fence = realm_fence(&mut topo, RealmId::System(8));
+    plant_crossing_boundaries(
+        &mut topo,
+        vec![
+            crossing_region(CROSSING_ROOT_REALM, None, 1.0e9),
+            crossing_region(stub_config().realm, Some(CROSSING_ROOT_REALM), 100_000.0),
+        ],
+    );
+    let debris = EntityId::pack(EntityKind::Debris, SHARD.0 as u32, 1, 0);
+    let batch = TransferId(1);
+    trigger_transfer(
+        &mut topo,
+        SagaCtx {
+            exterior: false,
+            transfer: batch,
+            session: SessionId(0),
+            subject: DirectoryKey::Realm(RealmId::System(8)),
+            expected_fence: dst_fence,
+            source: SHARD,
+            dest: DEST,
+            class: DurabilityClass::Transient,
+            needs_provision: false,
+            from_realm: RealmId::System(7),
+            to_realm: RealmId::System(8),
+            to_parent: None,
+        },
+    );
+    fault_step_until(&mut topo, 60, |t| {
+        saga_states(t).iter().any(|s| s.starts_with("BatchHandoff"))
+    });
+    seed_transient_crossing_in_frame(
+        &mut topo,
+        debris,
+        batch,
+        src_fence,
+        dst_fence,
+        vd_core::glam::DVec3::ZERO,
+        stub_config().frame,
+    );
+    let kept_at_dest = |t: &mut Topology| {
+        with_node(t, DEST, |s| {
+            s.world_mut()
+                .resource::<vd_sim::stub::OwnedTransients>()
+                .2
+                .kept()
+        })
+    };
+    fault_step_until(&mut topo, 200, |t| kept_at_dest(t) == 1);
+    fault_step_until(&mut topo, 400, |t| kept_at_dest(t) == 0);
+    let mut recovered_states = saga_states(&mut topo);
+    fabric.kill(ORCH);
+    for _ in 0..4 {
+        topo.step();
+        let tick = topo.tick();
+        let dead = topo.dead_nodes();
+        let reports = topo.inspect_all();
+        verify_transient_conservation_tick_excluding(&reports, &dead, tick)
+            .expect("no transient COUNTED-held by two LIVE shards while the orchestrator is dead");
+    }
+    rebuild_orchestrator(&mut topo, &fabric, store.clone());
+    recovered_states.extend(saga_states(&mut topo));
+    for _ in 0..1_000 {
+        topo.step();
+        let tick = topo.tick();
+        let dead = topo.dead_nodes();
+        let reports = topo.inspect_all();
+        verify_transient_conservation_tick_excluding(&reports, &dead, tick)
+            .expect("no transient COUNTED-held by two LIVE shards at any tick of the re-drive");
+        if live_sagas(&mut topo) == 0 {
+            break;
+        }
+    }
+    let live = live_sagas(&mut topo);
+    let kept = with_node(&mut topo, DEST, |s| {
+        s.world_mut()
+            .resource::<vd_sim::stub::StubStats>()
+            .transient_batches_kept
+    });
+    let re_solicits_empty = with_node(&mut topo, SHARD, |s| {
+        s.world_mut()
+            .resource::<vd_sim::stub::StubStats>()
+            .transient_re_solicits_empty
+    });
+    let dead = topo.dead_nodes();
+    (
+        OrchKillOutcome {
+            topo,
+            subject: debris,
+            dead,
+            recovered_states,
+        },
+        live,
+        (kept, re_solicits_empty),
     )
 }
 

@@ -2231,8 +2231,8 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: a battle at a station sends 1 000 pieces of debris across the station's edge each second. With the cure,
   each crossing of a piece has its own id, so no piece is doubled or lost. The limit's aim: the records of finished
   crossings go, so the servers' memory does not grow for as long as the battle lasts.
-- ★ PH46's BUILD, SLICE 1 (2026-12-16; the step 1 plan's §3.58; each choice the track's decision under PH30; NOT A
-  RULING; COMMITTED AND PUSHED on PH47's word):
+- ★ PH46's BUILD, SLICE 1 (2026-12-16; the step 1 plan's §3.58; each choice the track's decision under PH30;
+  NOT A RULING; COMMITTED AND PUSHED on PH47's word):
   1. THE CURE AS DESIGNED (§3.56 items 1–5): the request's `stay`, `GENESIS_STAY` and `transient_batch_id`, wire minor
      51 (the floor 49); the source refuses another stay's grant. With the cure alone M10 and R1 PASS.
   2. A RED CELL OF THE CURE ITSELF (RUN): R2 and C-6c FAILED at leg 3. An emit refused its thing (the destination did
@@ -2269,10 +2269,15 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
      records of the next build.
   2. ★ SL6 YES, ON FOUR CONDITIONS: the orchestrator's re-solicit of a hand-over that waits gets a new arm. The arm
      carries the thing's key and the hand-over's own destination (wire minor 52; the floor stays 49; the three steps
-     that share today's arm keep their bytes). The four conditions:
-     - ROBUST: no thing is lost or doubled when a message is lost, late or sent again, or when a machine crashes;
+     that share today's arm keep their bytes). The four conditions (★ CORRECTED after the push: the owner's words are
+     "robust", "scalable", "going along with the ground rules and laws" and "generic and support everything that can
+     cross"; each gloss below is the track's reading, NOT RULED; slice 2 takes them as its acceptance criteria, and the
+     pushed slice 1 does not meet them yet):
+     - ROBUST: no thing is lost or doubled when a message is lost, late or sent again, or when a machine crashes
+       (★ CORRECTED after the push: a hand-over loses or doubles no thing beyond what a crash of the shard that holds
+       the thing loses today, PH35 and D-PHYS-1 (cc); a loose thing lives in its shard's RAM);
      - SCALABLE: no cost grows with the count of things, sagas or children (no walk over them, SL9), and each ledger
-       has a bound;
+       has a bound (★ CORRECTED after the push: the bound on the destination's batch row is an SL6 ask first);
      - LAWFUL: the hard rules and the standing laws hold (HR1–HR6, SL1–SL10);
      - GENERIC: the end supports everything that can cross (a player, a hull, a loose thing and every kind in the
        table of kinds), and it names no kind of thing or realm (PH1, HR2, HR3).
@@ -2287,3 +2292,98 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   before it asks again. Today that hand-over waits without end. With the new arm, the orchestrator asks System 7
   again and names the crate and the galaxy. System 7 finds the crate by its key, with no walk over its other things,
   and the hand-over ends. A hand-over of a hull or of a player that waits must end by the same rules.
+
+## PH48. THE LIMIT ON THE ROWS, WITH THE ADOPT'S OWN ID; DURABLE AND SCALABLE (2026-12-16)
+
+- The owner, after the report on slice 2's red runs (the step 1 plan's §3.59 item 2a) with its question on D10, and
+  after the track's answer to the owner's question *"'the limit on the rows' what is it about?"*: *"Ok, agree with
+  the recommendation. Please make sure that we're durable and scalable with that approach. Proceed with th
+  eimplementations"*.
+  1. ★ CHOICE (a), THE TRACK'S RECOMMENDATION: THE LIMIT ON THE ROWS (D3) WITH THE ADOPT'S OWN ID (D10). Each shard
+     drops the rows of a hand-over W ticks after the last step of that hand-over at the shard (proposed W = 256
+     ticks, about 5 s at 50 Hz), and each adopt of a batch gets its own id, so a late copy of an ended hand-over
+     never makes a second holder (G-LATE-7). The answer before the word (calculated from PH46's measured 53 bytes
+     a row and 63 bytes a go-token, NOT MEASURED as a whole): today no row and no go-token ever leaves, so at
+     1 000 hand-overs a second the rows grow by about 570 MB an hour in the shards' RAM (about 14 GB a day) and
+     the go-tokens by about 230 MB an hour at the orchestrator; with D3 a shard keeps about W ticks of rows (about
+     15 000 rows, about 0.8 MB, at 1 000 hand-overs a second), and D4 removes a go-token at its saga's end. The
+     choices refused: (b) no limit on the destination's rows of steps 11 and 12, (c) the limit with the late
+     double accepted.
+  2. ★ SL6 YES FOR D10's DATA: the adopt's id (8 bytes) on four messages — the destination's acknowledgement, the
+     orchestrator's promote, the promote's proof (with one byte that says whether a copy of that id was promoted)
+     and the discard of one copy — as four new arms, so no shared shape changes. Wire minor 53, after D5's arm
+     takes 52 as PH47 named it; the floor stays 49 (as for minors 50 and 51: no shard link negotiates a minor).
+  3. THE CONDITION, DURABLE AND SCALABLE. The track's reading (NOT RULED), taken as the acceptance criteria of
+     slice 2 beside PH47's four:
+     - DURABLE: a crash of any machine loses or doubles no thing beyond what PH35 accepts (a loose thing lives in
+       the RAM of the shard that holds it); an adopt id never repeats across the lives of a shard; a restart of
+       the orchestrator re-learns each live hand-over from its store and from the shards' own messages;
+     - SCALABLE: no pass in a tick walks the things, the rows, the sagas or the children (SL9); each kept set has
+       a bound that does not grow with time; each build states its cost for each thing and each tick at a realm's
+       count, and measures it where it adds a per-tick path (PH35).
+  4. "Proceed with the implementations": slice 2's build starts in the order of the step 1 plan's §3.60 (its
+     design and gates are written before its code; 2b first). Not a commit word.
+- What stands: PH30, the conditions of PH23, PH35 and PH47, SL6 for each other new message or field, no commit or
+  push without the owner's word, B74 (targeted tests only), PH-Q14.
+- Example: a crate drifts from System 7 into the galaxy and later on into System 8. One hour after that, System 7
+  boots again, and its outbox sends the crate's old batch to the galaxy again; a delayed copy of the old promote
+  comes after it. The galaxy's rows of that hand-over are gone (the limit). The late batch makes an `Arriving` copy
+  with a new adopt id. The late promote names the old id, so it promotes nothing. The galaxy's next acknowledgement
+  names the new id; the orchestrator holds no saga for that hand-over, so it sends the discard of that one copy,
+  and the galaxy removes it. The crate stays in System 8 only.
+- ★ PH48's BUILD, PARTS 2b AND 2c (2026-12-16; the step 1 plan's §3.60–§3.63; each choice the track's decision under
+  PH30; NOT A RULING; COMMITTED LOCALLY on PH49's word):
+  1. 2b (§3.61): D1, the state guard (one rule, `Authority::step_is_late`: a late step changes nothing, and it is
+     counted and acknowledged); D2a, a loose saga is in the store before its grant leaves; D2b, the promote alone
+     (`PromoteAlone`: with a dead source the orchestrator promotes the destination's copy by itself). No wire change.
+  2. 2c (§3.62–§3.63): D10's adopt ids on the four arms of minor 53 (each shard's life draws its own number at its
+     boot; an id is never 0), D5's re-solicit (minor 52), the destination's answer to a promote by the thing's state
+     ("promoted", "ended" or "no copy"), the query of a rebuilt saga (the id 0), the request that proves a lost
+     promote, the discard of one copy, and an index by stay (no walk at a promote or a discard).
+  3. RUN: the red runs FAILED as predicted (vd-sim 5, vd-node 6). On the rules each gate PASS, except G-LATE-8 and
+     G-COUNT, red for D3 (2d) and D4 (2e) as predicted. Four tests FAILED as written and were ★ CORRECTED (defects of
+     the tests: two acknowledgements from the wrong node, a ledger with no head book, a written instant). (www), the
+     late double, is CURED (G-LATE-7 PASS).
+  4. FOUND AT THE BUILD AND CURED, E-3 AGAIN (§3.63 item 5): a batch with no item whose keep ended while the
+     orchestrator was down made its rebuilt saga re-solicit without end. Such a batch is now kept again with a new
+     id (G-END-AGAIN PASS on both shard kinds; its control FAILED as predicted). ★ CORRECTED by a review (§3.64): the
+     first form could keep the batch again beside a waiting copy of the thing, and the discard of that copy then
+     removed the thing; the guard of item 7 cures it.
+  5. Registered (D-PHYS-1 (yyy) and (zzz)): §3.62's limits 11.1–11.5, a self-fenced destination, two ids in turn
+     after D3, and the self-fence's over-count of losses.
+  6. NEXT: 2d, D3 (the limit on the rows), its red test first. Owed: HR5's coverage of 2b and 2c, the cluster gates.
+  7. ★ ADDED, A REVIEW OF 2c (the step 1 plan's §3.64; NOT A RULING; COMMITTED LOCALLY on PH49's word): (1) THE GUARD,
+     one batch, one id at one shard (a batch that comes again sends the id of its waiting copy, keeps nothing where a
+     copy of it is held, and only else is kept again); (2) RULE R1 (at a re-solicit, a refused conversion of a thing
+     that the hand-over shipped ships nothing; rule E-1 only for a thing that no batch carried); (3) HR4: the
+     destination's gates and G-EXIT-3's source part on a star system's and a planet's shard kind; (4) E-3 again end to
+     end through a real loss of the orchestrator (G-END-AGAIN-KILL PASS); (5) four record claims ★ CORRECTED (a sum of
+     two runs, an old format check, two halves called one run, one fence in a rig). Each red FAILED as predicted before
+     its cure, and each control FAILED. Registered (read in the code, NOT RUN): (aaaa), the anchor after a real restart
+     (a predicted red of the harness's standing check), and (bbbb), R1's wait, which can strand a thing at its source
+     (where the destination moved away from its frozen place); the end of that wait is a design item of 2d. Example: a
+     crate's re-ship waits in the galaxy as (B, a1), and System 7's shard restarts, so B comes again with no item. The
+     galaxy sends a1 again and keeps nothing, so the saga promotes the crate.
+
+## PH49. COMMIT AND PROCEED (2026-12-17)
+
+- The owner, after the track's report on PH48's build (parts 2b and 2c) and the review of 2c (§3.64), and its question
+  (commit 2b and 2c with the review's cures locally, and run HR5's coverage on the changed crates): *"Commit and
+  proceed"*
+  1. ★ COMMIT: PH48's build, parts 2b and 2c (the step 1 plan's §3.61–§3.63), with the review's cures (§3.64), is
+     COMMITTED LOCALLY in one commit. G-LATE-8 and G-COUNT stay red for 2d and 2e, as predicted; (aaaa) and (bbbb) stay
+     registered. The track reads no push in the word: the commit stays on this machine until the owner's word on a push
+     (as PH45).
+  2. ★ THE MARKERS: in the records of PH48's build, each "not committed" now reads "committed locally on PH49's word".
+     The commit's hash goes into the records of the next build.
+  3. HR5's COVERAGE STAYS OWED. The track's reading (NOT RULED): the word names no coverage run, so the track starts
+     none (B74). The track asks again when slice 2 has its next substantial part.
+  4. ★ PROCEED: the track reads "proceed" as the start of the item that its report named: 2d, D3 (the limit on the
+     rows). Its design and gates come first (the step 1 plan's §3.65), with the three items that §3.64 put on 2d's list:
+     limit 11.1, limit (b), and the end of R1's wait ((bbbb)). Then its red test (G-LATE-8 and the rows of G-COUNT),
+     then its build.
+- What stands: PH30, the conditions of PH23, PH35, PH47 and PH48, SL6 for each other new message or field, no commit or
+  push without the owner's word, B74 (targeted tests only), PH-Q14.
+- Example: a crate drifts out of System 7 into the galaxy. Today the galaxy keeps the rows of that hand-over for ever.
+  With 2d, the galaxy drops them W ticks after its last step of that hand-over. A late copy of the old batch then gets a
+  new adopt id, so it never makes a second crate.

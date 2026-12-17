@@ -94,6 +94,25 @@ pub(crate) fn emit_rehome(
     }
 }
 
+/// Whether the DEST is the holder-of-record of a loose hand-over's batch in this phase, so its fate decides
+/// and a dead source brings no resolution (the caller's `defer_to_dest`). Total over the phases, so a new
+/// phase must be classified here. Monomorphic (HR5).
+/// - `AwaitAdopt`: only once the dest's `BatchAdopted` is latched (CA-1 S3/S4, below).
+/// - ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61) `PromoteAlone`: always. The saga
+///   resolved the dead source once and promotes the dest alone; a dead source there gives a timeout (the
+///   promote again), never a second resolution. Example: System 7 died after the galaxy adopted its crate; each
+///   later deadline sends the galaxy the promote again until the galaxy proves it, or until the galaxy dies.
+/// - The other phases: never (the source's death resolves them).
+pub(crate) fn dest_holds_the_batch(phase: BatchHandoffPhase, dest_adopted: bool) -> bool {
+    match phase {
+        BatchHandoffPhase::AwaitAdopt => dest_adopted,
+        BatchHandoffPhase::PromoteAlone => true,
+        BatchHandoffPhase::AwaitRelease
+        | BatchHandoffPhase::AwaitPromote
+        | BatchHandoffPhase::AwaitComplete => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // the dead-aware decision needs the full saga + liveness + roster context
 pub(crate) fn rehome_event_for(
     state: &SagaState,
@@ -132,7 +151,9 @@ pub(crate) fn rehome_event_for(
             // (admin-visible via `dest_unreachable_resolutions`). The source-death resolutions
             // (discard-if-never-adopted / self-promote-if-post-adopt) apply only when the dest is NOT the
             // holder — i.e. `!defer_to_dest`.
-            let defer_to_dest = matches!(phase, BatchHandoffPhase::AwaitAdopt) && dest_adopted;
+            // ★ D2b (slice 2; the step 1 plan's §3.61): `PromoteAlone` defers to the dest too
+            // (`dest_holds_the_batch`), so the dead-source resolution counts once.
+            let defer_to_dest = dest_holds_the_batch(*phase, dest_adopted);
             if liveness.is_confirmed_dead(ctx.source, now) && !defer_to_dest {
                 // Keyed by ctx.source so a dest-dead-then-source-dead cause-switch re-anchors (does NOT
                 // measure the source's restart-race budget from the dest's stale first-dead observation).
@@ -367,7 +388,7 @@ pub(crate) fn process_rehome_starts(
                 flushed_pose: None, // HR1: the dead owner's store is sealed; the adopt pose is owed Slice 4
                 flushed_state: Vec::new(),
                 dead_observed_since: None,
-                dest_adopted: false,
+                adopt: None,
                 opened: now,
             },
         );
@@ -384,6 +405,7 @@ pub(crate) fn process_rehome_starts(
             now,
             None,
             &[],
+            0,
         );
         commit_result(
             runtime,

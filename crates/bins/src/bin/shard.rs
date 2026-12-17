@@ -369,6 +369,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
+    // ★ D10 (ruling PH48; the step 1 plan's §3.60 item 2.1): this life's draw, from the operating system's own random
+    // source, before the shard adopts anything; its adopt ids never repeat an earlier life's. A boot that cannot draw
+    // refuses to boot (no default number).
+    let life = vd_sim::stub::AdoptLife(
+        vd_sim::io::Entropy::draw_u64(&mut vd_io_prod::entropy::OsEntropy).ok_or(
+            "the operating system's random source gave no draw for this life's adopt ids — refusing to boot",
+        )?,
+    );
     register_stub_shard(
         world,
         schedule,
@@ -431,6 +439,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // The P7 durable PER-REALM store fills this map, whose contents are realm-local by construction.
             spawn_poses: std::collections::BTreeMap::new(),
         },
+        life,
     );
 
     // ★ WHAT THIS REALM IS (D-MOVE-2). A built hull states its own mass, its own area, its own drag and

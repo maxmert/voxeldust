@@ -124,7 +124,7 @@ pub(crate) fn step_loose_things(
         bound: u64::from(crate::stub::placement_window_ticks(&config)),
         need: vd_core::law::rest_steps(dt_s),
     };
-    let OwnedTransients(moving, still, _) = &mut *owned;
+    let OwnedTransients(moving, still, _, _) = &mut *owned;
     // 1. THE WAKE (item 6).
     for (entity, mut thing) in still.wake_over(standing.changed_now()) {
         thing.pose.universe_tick = UniverseTick(now.0.saturating_sub(1));

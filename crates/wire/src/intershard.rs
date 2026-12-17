@@ -647,6 +647,27 @@ pub enum InterShardFlow {
     /// carrier (the next tick restates it whole); its first consumer is the turning frame's terms (B137 Q1). APPENDED
     /// (discriminant 45, mesh minor 42).
     PlacementTold(PlacementTold),
+    /// ★ THE RE-SOLICIT NAMES ITS THING (D5; ruling PH47, the SL6 yes; wire minor 52; the step 1 plan's §3.59 D5 and
+    /// §3.62 item 7): orchestrator → a loose hand-over's SOURCE. "Ship this hand-over's batch again, for this thing, to
+    /// this destination." The source finds the thing by its key (no walk over its things, SL9): a thing that it holds in
+    /// that hand-over ships again; else the batch ships with no item, so the hand-over ends by its normal steps. It
+    /// names no kind of thing and no realm's kind. Side-effecting, ack-free (the batch is the answer), keyed by
+    /// `(transfer, RE_SOLICIT_STEP)`; re-driven by the saga. Example: the galaxy restarted after it adopted a crate
+    /// from System 7, and the promote finds no copy there; the orchestrator asks System 7 again, naming the crate and
+    /// the galaxy, and System 7 ships the crate's batch again. APPENDED (discriminant 46).
+    TransientReSolicit(TransientReSolicit),
+    /// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48, the SL6 yes; wire minor 53; the step 1 plan's §3.60 item 2 and
+    /// §3.62): orchestrator → a loose hand-over's DESTINATION. It names the adopt id of the `Arriving` copy that it
+    /// promotes (0: a query, which promotes nothing). The destination answers from the thing's state with
+    /// [`TransferAck::PromoteProof`]. Replaces [`InterShardFlow::TransientDrop`] (no longer sent). Side-effecting,
+    /// keyed by `(transfer, TRANSIENT_DROP_STEP)`; re-driven by the saga. APPENDED (discriminant 47).
+    TransientPromote(TransientCopy),
+    /// ★ THE DISCARD OF ONE COPY (D10 and D2; ruling PH48; wire minor 53): orchestrator → a node that acknowledged a
+    /// copy that no live hand-over can promote (its hand-over ended, its hand-over is proven, or the node is not the
+    /// hand-over's destination). The node removes the `Arriving` copy of that adopt id, ends the kept batch of that id,
+    /// and counts each removed copy as a late copy, never as a loss. Side-effecting, keyed by
+    /// `(transfer, TRANSIENT_DISCARD_STEP)`; re-driven by the copy's next acknowledgement. APPENDED (discriminant 48).
+    TransientDiscardCopy(TransientCopy),
 }
 
 /// The payload of [`InterShardFlow::PlacementTold`]. Example: the home system's shard tells the home planet's shard its
@@ -1158,6 +1179,23 @@ impl InterShardFlow {
             InterShardFlow::ReachStated(_) => EffectClass::FireAndForget,
             // Slice 4 (R-20): a stated fact, commands nothing.
             InterShardFlow::ChildFelt(_) => EffectClass::FireAndForget,
+            // ★ D5 (minor 52): the re-solicit commands the source to ship a batch again — side-effecting, keyed like
+            // the other steps of the loose hand-over.
+            InterShardFlow::TransientReSolicit(r) => EffectClass::SideEffecting {
+                idempotency: IdempotencyKey::TransferStep {
+                    transfer: r.transfer,
+                    step_id: r.step_id,
+                },
+            },
+            // ★ D10 (minor 53): the promote and the discard of one copy move one copy's tier — side-effecting.
+            InterShardFlow::TransientPromote(c) | InterShardFlow::TransientDiscardCopy(c) => {
+                EffectClass::SideEffecting {
+                    idempotency: IdempotencyKey::TransferStep {
+                        transfer: c.transfer,
+                        step_id: c.step_id,
+                    },
+                }
+            }
         }
     }
 
@@ -1310,6 +1348,12 @@ impl InterShardFlow {
             InterShardFlow::ReachStated(_) => FlowDurabilityClass::ProducerLessReliable,
             // Slice 4 (R-20): stated once on a change, then silence — retained and replayed.
             InterShardFlow::ChildFelt(_) => FlowDurabilityClass::ProducerLessReliable,
+            // ★ D5 and D10 (minors 52 and 53): orchestrator-EMITTED, each re-driven — the re-solicit by the saga's next
+            // "no copy", the promote by the saga's timeout, the discard of one copy by the copy's next acknowledgement —
+            // so the RAM retry suffices; none grows the producer-less outbox set.
+            InterShardFlow::TransientReSolicit(_)
+            | InterShardFlow::TransientPromote(_)
+            | InterShardFlow::TransientDiscardCopy(_) => FlowDurabilityClass::ReDriven,
         }
     }
 }
@@ -1838,6 +1882,47 @@ pub struct TransientHandoff {
     pub fence: Fence,
 }
 
+/// ★ THE RE-SOLICIT'S SHAPE (D5; ruling PH47; wire minor 52): the saga's id and step, the thing's key, and the
+/// hand-over's destination as the grant named it (the node, the realm and the realm's fence). The fields after `step_id`
+/// are what a [`TransientCrossingGrant`] gives the source, so the source ships the batch again exactly as it shipped it
+/// first. Example: `{ transfer: B, step_id: 18, subject: the crate, dest: the galaxy's node, to_realm: the galaxy,
+/// dst_realm_fence: the galaxy's lease fence at the grant }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransientReSolicit {
+    pub transfer: TransferId,
+    pub step_id: u32,
+    pub subject: DirectoryKey,
+    pub dest: NodeId,
+    pub to_realm: RealmId,
+    pub dst_realm_fence: Fence,
+}
+
+/// ★ ONE COPY OF A LOOSE HAND-OVER (D10; ruling PH48; wire minor 53): the shape of the promote and of the discard of one
+/// copy. `transfer` is the batch's id, `step_id` the step that the arm names, `fence` the batch's commit fence (the
+/// promote anchors the promoted copy to it), and `adopt` the adopt id of the copy (the destination's own id for one
+/// application of the batch in one life; never 0). An `adopt` of 0 names no copy: the promote of a saga that holds no id
+/// (a query), which promotes nothing and ends nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransientCopy {
+    pub transfer: TransferId,
+    pub step_id: u32,
+    pub fence: Fence,
+    pub adopt: u64,
+}
+
+/// ★ WHAT A PROMOTE FOUND (D10; ruling PH48; wire minor 53; the step 1 plan's §3.62 item 2): the one byte of a
+/// [`TransferAck::PromoteProof`]. APPEND-only (postcard is positional).
+/// - `Promoted`: the hand-over ended at this shard with the thing here — the promote turned the copy of its id into a
+///   held one now, or the shard holds a copy whose stay this hand-over began (a fact about the past, true for any id).
+/// - `Ended`: the promote ended the kept batch of its id (a hand-over that moved no thing).
+/// - `NoCopy`: the shard holds nothing of this hand-over (no `Arriving` copy, no kept batch, no copy of its stay).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopyOutcome {
+    Promoted,
+    Ended,
+    NoCopy,
+}
+
 /// SHARD → ORCHESTRATOR (Slice 3c spatial transfer-trigger): a DURABLE entity crossed a realm boundary;
 /// the orchestrator resolves the dest for `to_realm` and starts the durable transfer saga. Carries NO
 /// `TransferId` — the orchestrator MINTS it on start — so `effect_class` keys idempotency on
@@ -2175,6 +2260,24 @@ pub enum TransferAck {
         transfer_id: TransferId,
         step_id: u32,
     },
+    /// ★ DEST → orch (phase [`TRANSIENT_BATCH_STEP`]; D10, ruling PH48, wire minor 53): the destination holds a copy of
+    /// the batch under the adopt id `adopt` (an `Arriving` copy, or a kept batch that moved no thing). Replaces
+    /// [`TransferAck::BatchAdopted`] (no longer sent). The re-drive sends it at each tick for each copy that waits.
+    /// APPENDED.
+    CopyAdopted {
+        transfer_id: TransferId,
+        step_id: u32,
+        adopt: u64,
+    },
+    /// ★ DEST → orch (phase [`TRANSIENT_DROP_STEP`]; D10, ruling PH48, wire minor 53): the answer to a
+    /// [`InterShardFlow::TransientPromote`] of the adopt id `adopt`, from the thing's state ([`CopyOutcome`]). Replaces
+    /// the promote's [`TransferAck::DropApplied`] (no longer sent for step 12). APPENDED.
+    PromoteProof {
+        transfer_id: TransferId,
+        step_id: u32,
+        adopt: u64,
+        outcome: CopyOutcome,
+    },
 }
 
 impl TransferAck {
@@ -2186,7 +2289,9 @@ impl TransferAck {
             | TransferAck::Accepted { transfer_id, .. }
             | TransferAck::Rejected { transfer_id, .. }
             | TransferAck::BatchAdopted { transfer_id, .. }
-            | TransferAck::DropApplied { transfer_id, .. } => *transfer_id,
+            | TransferAck::DropApplied { transfer_id, .. }
+            | TransferAck::CopyAdopted { transfer_id, .. }
+            | TransferAck::PromoteProof { transfer_id, .. } => *transfer_id,
         }
     }
 
@@ -2198,7 +2303,9 @@ impl TransferAck {
             | TransferAck::Accepted { step_id, .. }
             | TransferAck::Rejected { step_id, .. }
             | TransferAck::BatchAdopted { step_id, .. }
-            | TransferAck::DropApplied { step_id, .. } => *step_id,
+            | TransferAck::DropApplied { step_id, .. }
+            | TransferAck::CopyAdopted { step_id, .. }
+            | TransferAck::PromoteProof { step_id, .. } => *step_id,
         }
     }
 }

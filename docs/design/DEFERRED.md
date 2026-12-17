@@ -14842,6 +14842,72 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Example: 1 000 hand-overs a second on shards that hold 10 000 moving things each give about 30 million reads a
   second. The cure: an index from a batch's id to its things, kept at the emit and the adopt; with slice 2's load
   design.
+  ⬜ REGISTERED by slice 2's red runs (the step 1 plan's §3.59 item 2a; RUN, each FAILED as predicted; older than
+  PH46; NOT CURED): (qqq) A LATE COPY OF A STEP STOPS A SHARD: a Demote that comes again after the player came back
+  at a newer fence panics the shard (G-LATE-4, `saga_arms.rs:89`; no dropped row is needed), and a Promote that comes
+  again with only the crossing's row panics it (G-LATE-3, `saga_arms.rs:322`). (rrr) A LATE COPY AFTER ITS ROW: a
+  late batch puts an `Arriving` copy in place of a held thing, so the thing leaves the counted set (G-LATE-1); a late
+  crossing moves an owned player back to the crossing's pose (G-LATE-2). (sss) THE GRANT LEAVES BEFORE ITS SAGA'S
+  STORE RECORD: an orchestrator that stops in that tick leaves a grant with no saga (G-LATE-6, G-LATE-6b). (ttt) THE
+  ORCHESTRATOR'S OWN PROMOTE AT A DEAD SOURCE ENDS ITS SAGA IN THE SAME STEP (G-LATE-9), so a discard of the ended
+  hand-over could overtake the promote. (uuu) A CROSSING WITH NO DOT WAITS FOR EVER in `PendingCrossings` (G-LATE-8).
+  (vvv) THE ROWS AND THE GO-TOKENS NEVER SHRINK: 6 rows and 2 tokens with their store records a round trip of a
+  crate (G-COUNT). Their cures: slice 2's D1, D2a, D2b, D3 and D4 (2b and 2c).
+  ⬜ REGISTERED by slice 2's review (RUN, FAILED as predicted; NOT CURED): (www) THE LATE DOUBLE: past the rows' life,
+  or after a restart of the destination, a late batch and a late promote of one old hand-over make a second holder
+  (G-LATE-7). No local state tells it from a first hand-over. Its cure, D10 (the adopt's own id on the
+  acknowledgement, the promote, the promote's proof and the discard), is new data: an SL6 question to the owner.
+  ⬜ REGISTERED by slice 2's design (read in the code, NOT RUN; not asked): (xxx) THE LIMIT OF D1: a late batch of an
+  OLDER stay that comes while the thing leaves in a newer hand-over takes the `Departing` copy's place for one round
+  trip. No thing is lost or doubled, but D2's discard counts a loss that is not one, and an abandon of the newer
+  hand-over then counts none.
+  ✅ SLICE 2, PART 2c BUILT AND RUN (2026-12-16, PH48; the step 1 plan's §3.62–§3.63; NOT A RULING; COMMITTED LOCALLY on
+  PH49's word): D10's adopt ids (wire minor 53) and D5's re-solicit (minor 52) with the rules of §3.62. (www) CURED:
+  G-LATE-7 PASS. G-EXIT-1 to G-EXIT-4, G-LATE-5, G-LATE-10, G-LATE-11, G-WRONG-NODE, G-ADOPT-ID, G-INDEX-DEST and
+  G-END-AGAIN PASS. G-LATE-8 ((uuu)) and G-COUNT ((vvv)) stay red for D3 (2d) and D4 (2e), as predicted. ★ ADDED by a
+  review of 2c (§3.64): the guard (one batch, one id at one shard; G-ONE-ID), rule R1 (a refused re-ship never takes
+  back a thing that the hand-over shipped; the tier table's case 4 and G-EXIT-3's source part ★ CORRECTED), the
+  destination's gates on both shard kinds (HR4), and E-3 again end to end (G-END-AGAIN-KILL). Each red FAILED as
+  predicted before its cure, and each control FAILED.
+  ⬜ REGISTERED by 2c's design (read in the code; NOT CURED): (yyy) THE LIMITS OF D10 (§3.62 item 11). D1's refusal
+  can lose a quick return of a thing past the row's life (11.1). A re-ship brings a thing back at its `Departing`
+  pose, so its motion since the release is lost with a destination's crash (11.2; RUN by G-EXIT-3's source part). A
+  thing destroyed at a destination whose proof was lost could come back by a re-ship (11.3; no destroy exists
+  today). A source with no realm lease answers no re-solicit (11.4). A shard of an older build stalls a loose
+  hand-over at its promote (11.5, with D-31's floor for mixed builds).
+  ⬜ REGISTERED by 2c's build (§3.63 item 6; read in the code, NOT RUN; NOT CURED): (zzz) A SELF-FENCED DESTINATION
+  keeps its rows and drops its copies, so a re-ship of a batch with an item sends nothing, and the saga re-solicits
+  until a node of the hand-over dies or D3 drops the row (not reachable before a realm moves to another shard, P8
+  and P10). TWO IDS IN TURN at one shard after D3 drops a batch's row (a design item of 2d: keep the row while a kept
+  batch or an `Arriving` copy of the batch lives). THE SELF-FENCE'S LOSS COUNT can count a thing that a later re-ship
+  brings back (an over-count, never a second holder). Limit (d), a batch with no item whose keep ended while the
+  orchestrator was down (its saga re-solicited without end), is CURED by E-3 again (§3.63 item 5; G-END-AGAIN PASS on
+  both shard kinds, its control FAILED as predicted). ★ CORRECTED by a review (§3.64): the first form of E-3 again
+  could keep a batch with no item under a second id beside the thing's only waiting copy, and the saga's promote of
+  that id then let the discard remove the copy (counted as a late copy, not as a loss). Its guard CURES it (G-ONE-ID
+  PASS on both kinds, its controls FAILED). The two halves of E-3 again first ran with hand-fed messages; the whole
+  loop through a real orchestrator restart ran only after the review (G-END-AGAIN-KILL PASS, its control FAILED).
+  ⬜ REGISTERED by a review of 2c (§3.64 item 7; read in the code; NOT RUN; NOT CURED): (aaaa) THE ANCHOR AFTER A
+  REAL RESTART OF THE DESTINATION, A PREDICTED RED of the harness's standing check. A new life holds its realm at a
+  newer fence than the saga's. The promote of a re-shipped copy anchors it at the saga's older fence. No rule of the
+  game reads the anchor today, but the quiescent check (`verify_transient_authority_held`: the anchor must be a live
+  lease's fence and a go-token's fence) will FAIL with an anchor mismatch in a test that restarts a real destination
+  and lets the re-ship land. Each gate's rig grants the second life the same fence, so no gate reaches it.
+  (bbbb) RULE R1'S WAIT CAN BE A STRAND. The re-ship converts the frozen pose of a `Departing` copy at the head book's
+  instant of now, with the exit and entry re-checks. Downward into a child that moves (a planet on its orbit, a flying
+  hull), the entry re-check refuses while the child stays away from the frozen pose (a hull that flies on: for ever).
+  Upward, the exit re-check refuses where the source's own region holds the frozen pose (the law moves a
+  `Held { Some(B) }` copy, so a thing can come back inside before its release). R1 then ships nothing at each
+  re-solicit: the thing stays `Departing` at its source (no realm draws, moves or counts it), and its saga
+  (three messages a timeout period) and go-token never end. It needs a destination that lost its copy after its
+  acknowledgement (a restart or a self-fence). R1 stays (a strand is less bad than a second holder). ITS END IS A
+  DESIGN ITEM OF 2d, beside 11.1 and (b); the candidates (NOT RULED, NOT BUILT): the re-ship of a frozen copy ships
+  without the two re-checks, so the destination's own scan decides (no new data); or the retire carries the proof's
+  outcome, so "ended" gives the copy back to its source (an SL6 ask). The abandon is not an end (it drops the copy as a
+  counted loss). Also NOT RUN as one run: the second holder that R1 stops (a refused re-ship between two re-solicits
+  with a real source and destination) and the guard's loss route (a source's restart between two re-solicits); each
+  half is a unit gate (the tier table and G-ONE-ID), and only E-3 again ran end to end.
+  ⬜ NOT RUN: HR5's coverage of 2b and 2c, and the cluster gates (B74).
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
   (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the

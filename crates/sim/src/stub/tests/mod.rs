@@ -22,6 +22,8 @@
 // Test NAMES are unchanged, so every `cargo test <name>` filter still selects what it always did.
 // The PATHS gain one level (`stub::tests::<subject>::<name>`); the six doc citations that named a
 // full path are updated with this change.
+/// ★ D10's GATES AT ONE SHARD (ruling PH48; the step 1 plan's §3.62 item 12): G-ADOPT-ID, G-LATE-10 and G-EXIT-3's two parts.
+mod adopt;
 /// RLM Step 2, the demand-driven realm lifecycle (banner 11218): the hysteresis state machine that decides SpinUp/KeepAlive/drop per observer, the scalar primitives the demand fold reduces to (live and predictive distance, the cross-observer union, seed-lineage coord recovery, the counted coord-less ship exclusion), the evaluate_realm_aoi fold end to end through the rig, the downward interest byte of the look horizon (fail-closed admission, down-proxy, rising/beat/falling edges, self-proxy exclusion), the SL7 occupied-child liveness bit as a demand input, and the whole loop's latches, G-IDENTICAL spin-up, recheck cadence, parent/child directory head-reads, node caches, and the ChildLive bit shipped upward with its hand-off hold budget.
 mod aoi_demand;
 mod artifact_ship;
@@ -40,6 +42,8 @@ mod handoff;
 mod interest;
 /// ★ PH33's GATES: a thing crosses as its own bytes, no shard builds a thing, the re-home restores it, a kind with no row is refused.
 mod kinds;
+/// ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-1 to G-LATE-4): the thing's own state answers a step whose row is gone.
+mod late;
 /// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
 mod loose;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
@@ -96,12 +100,12 @@ use vd_core::worldgen::level_of;
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
 use vd_wire::channels::{InputDatagram, RealmShape, RealmSnap, SnapshotDatagram, SubId};
 use vd_wire::intershard::{
-    CrossingAborted, CrossingRequest, DemandVerb, DemoteCmd, FlushSource, GhostFlow,
+    CopyOutcome, CrossingAborted, CrossingRequest, DemandVerb, DemoteCmd, FlushSource, GhostFlow,
     InterShardFlow, PROMOTE_STEP, PromoteCmd, RE_HOME_STEP, ReHomeCmd, ReHomeState, RealmDemand,
     TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP, TRANSIENT_BATCH_STEP, TRANSIENT_COMPLETE_STEP,
     TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP, TransferAck,
-    TransferEnvelope, TransientCrossingGrant, TransientCrossingRequest, TransientHandoff,
-    TransientItem, TransitionPayload, crossing_transfer_id,
+    TransferEnvelope, TransientCopy, TransientCrossingGrant, TransientCrossingRequest,
+    TransientHandoff, TransientItem, TransitionPayload, crossing_transfer_id,
 };
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, DirectoryReply};
 use vd_wire::seams::transfer_control::TransferControlAck;
@@ -115,6 +119,25 @@ use vd_physics::motion::{Motion, kepler_motion_fns, motion_fns};
 use vd_wire::intershard::{DEMOTE_STEP, FLUSH_SOURCE_STEP, RE_SOLICIT_STEP, STUB_CROSSING_STEP};
 
 const SHARD: NodeId = NodeId(10);
+/// ★ D10: the life's draw of the test rig's shard (a rig that builds the shard again states another).
+const RIG_LIFE: crate::stub::AdoptLife = crate::stub::AdoptLife(0x5eed_0000_0000_0000);
+
+/// ★ D10: the `n`-th adopt id that the rig's shard mints in its life (the life's draw plus the count; the rig's draw
+/// is far from the wrap, so no id is skipped). Example: the first batch that a rig's galaxy adopts takes
+/// `rig_adopt(1)`.
+fn rig_adopt(n: u64) -> u64 {
+    RIG_LIFE.0.wrapping_add(n)
+}
+
+/// ★ D10: the adopt id of `batch`'s copies that wait in `owned` as `Arriving`. The adopt gives an `Arriving` copy its
+/// batch as its stay, so the index of stays finds the copy (no walk). Example: the id that the galaxy's promote of
+/// the crate's batch names.
+fn waiting_id(owned: &OwnedTransients, batch: TransferId) -> u64 {
+    owned
+        .with_stay(batch)
+        .find_map(|entity| arriving_id(owned, entity, batch))
+        .expect("a copy of the batch waits here as Arriving")
+}
 const GATEWAY: NodeId = NodeId(20);
 const ORCH: NodeId = NodeId(30);
 const SESSION: SessionId = SessionId(0xAA);
@@ -225,6 +248,13 @@ impl Rig {
     /// As [`with_config`](Self::with_config) but with an explicit [`NodeKind`] — the RLM Step-5a
     /// capability-inertness gate parameterizes the shard's carried profile over this.
     fn with_config_and_kind(cfg: StubConfig, kind: NodeKind) -> Rig {
+        Rig::with_life(cfg, kind, RIG_LIFE)
+    }
+
+    /// ★ D10: as [`with_config_and_kind`](Self::with_config_and_kind), with the life's draw stated. A test builds the
+    /// shard again (a restart: a new World, its book and its rows empty) with a new draw. Example: the galaxy's shard
+    /// restarts after its adopt of a crate's batch, and its next adopt of that batch takes an id of the new life.
+    fn with_life(cfg: StubConfig, kind: NodeKind, life: crate::stub::AdoptLife) -> Rig {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(OutboundBox::default());
@@ -242,7 +272,8 @@ impl Rig {
             synced: true,
         });
         let mut schedule = crate::schedule::tick_schedule();
-        register_stub_shard(&mut world, &mut schedule, cfg);
+        // ★ D10: the rig's life (a rig that builds a shard again states a new one, `with_life`).
+        register_stub_shard(&mut world, &mut schedule, cfg, life);
         Rig { world, schedule }
     }
 

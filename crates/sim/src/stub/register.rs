@@ -32,7 +32,17 @@ use vd_wire::intershard::InterShardFlow;
 /// Called EXPLICITLY by the shard bin (RLM Step 5a: for a `NodeKind::Shard(profile)`; was
 /// `NodeKind::StubShard` pre-5a) — never by feature code, and NEVER gated on the node kind (the
 /// carried `ShardProfile` is capability-inert at P1–P3, proven byte-identical by the 5a inertness gate).
-pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: StubConfig) {
+///
+/// ★ `life` is this life's draw (D10; ruling PH48; the step 1 plan's §3.60 item 2.1): the seed of the ids that this
+/// life gives its adopts of loose batches. An argument, so no caller can leave it out: production draws it from the
+/// operating system's own random source at each boot; a rig states it, and a rig that builds a shard again gives it a
+/// new number.
+pub fn register_stub_shard(
+    world: &mut World,
+    schedule: &mut Schedule,
+    config: StubConfig,
+    life: crate::stub::AdoptLife,
+) {
     // Slice 3e — FAIL-LOUD boundary-tuning validation at boot (mirroring the tick-pair guard): a
     // zero dwell/pad/cell would silently disable anti-flap or divide the cell rebase. The registry is
     // EMPTY in prod (the trigger is inert), but the tuning is validated regardless so a misconfigured
@@ -96,7 +106,8 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(PendingCrossings::default());
     world.insert_resource(PendingInputSlots::default());
     world.insert_resource(GhostColliderRegistration::default());
-    world.insert_resource(OwnedTransients::default());
+    // ★ D10: the loose book of this life, with this life's adopt ids.
+    world.insert_resource(OwnedTransients::for_life(life));
     // ★ S1.8: the law's small book of loose things (their rest clocks, the last pass's steps).
     world.insert_resource(crate::stub::loose::LooseLaw::default());
     // task #135 — the CONTAINMENT trigger state. `RealmRegions` defaults EMPTY, so

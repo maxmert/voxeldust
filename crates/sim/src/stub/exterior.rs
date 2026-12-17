@@ -226,8 +226,16 @@ pub(crate) fn adopt_exterior(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    let first = applied.journal_step(transfer, step_id) == super::StepOutcome::FirstApply;
-    if first {
+    if applied.is_applied(transfer, step_id) {
+        // A redelivery: the journal holds the step, so it is acknowledged again below and adopted no second time.
+    } else if side.exterior.holds_at_or_past(RealmId::Ship(entity), fence) {
+        // ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): an envelope with no row
+        // here whose hull this realm holds as its child at the envelope's fence or a newer one is late. It is
+        // acknowledged only, with no new row, and the hull is never moved back. Example: the galaxy adopted the hull at
+        // fence 7; a copy of that envelope comes after the galaxy's row left; the hull flies on where it is.
+        stats.exterior_envelopes_late += 1;
+    } else {
+        let _ = applied.journal_step(transfer, step_id);
         let adopted = adopt_child(
             fence,
             entity,

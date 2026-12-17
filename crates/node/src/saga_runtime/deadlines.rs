@@ -15,7 +15,7 @@ use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_sim::saga::{SagaEvent, SagaState, SagaTuning};
-use vd_wire::intershard::{InterShardFlow, TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP};
+use vd_wire::intershard::{InterShardFlow, TRANSIENT_RELEASE_STEP};
 use vd_wire::seams::directory::DirectoryKey;
 
 /// The deadline a saga's CURRENT phase fires its `Timeout` at (Slice 2a). Pre-freeze/freeze/aborting
@@ -138,7 +138,7 @@ pub(crate) fn scan_deadlines(
                 &req,
                 subject_owner,
                 pose_realm_owner,
-                live.dest_adopted,
+                live.adopt.is_some(),
             );
             due.push((*transfer, event));
         }
@@ -206,18 +206,18 @@ pub(crate) fn scan_deadlines(
 }
 
 /// Map a `DropApplied` proof-of-apply ack to the [`SagaState::BatchHandoff`] event its `step_id` proves
-/// (D-7d). Total over the only three steps `DropApplied` carries — RELEASE (the SOURCE went
-/// `Held→Departing`), DROP (the DEST promoted `Arriving→Held`), else COMPLETE (the SOURCE retired its
-/// retained `Departing` copy) — each emitted by exactly ONE producer, so all three arms are reachable
-/// and the `else` is the COMPLETE case, NOT an unexpected-step catch-all (HR5). The egress that used to
+/// (D-7d). Total over the two steps a SOURCE's `DropApplied` carries — RELEASE (the SOURCE went
+/// `Held→Departing`), else COMPLETE (the SOURCE retired its retained `Departing` copy) — each emitted by
+/// exactly ONE producer, so both arms are reachable and the `else` is the COMPLETE case, NOT an
+/// unexpected-step catch-all (HR5). ★ D10 (ruling PH48; wire minor 53; the step 1 plan's §3.62 item 6.5): the
+/// destination's promote is proven by `TransferAck::PromoteProof`, and the old `DropApplied` of the promote's step
+/// is counted by the inbox's own arm before this map, so its arm is gone from here. The egress that used to
 /// live in the old `handle_drop_applied`/`handle_batch_adopted` is now in the saga's `Emit*` executors
 /// (the saga owns the choreography — so a stranded handoff is visible to `scan_deadlines`).
 #[must_use]
 pub(crate) fn drop_applied_event(step_id: u32) -> SagaEvent {
     if step_id == TRANSIENT_RELEASE_STEP {
         SagaEvent::SourceDropApplied
-    } else if step_id == TRANSIENT_DROP_STEP {
-        SagaEvent::DestDropApplied
     } else {
         SagaEvent::SourceRetired
     }

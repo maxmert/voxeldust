@@ -418,6 +418,14 @@ pub enum BatchHandoffPhase {
     /// Awaiting the source's `SourceRetired` (the new D-7d ack): it dropped the retained `Departing`
     /// copy — the choreography is complete and the saga may tombstone.
     AwaitComplete,
+    /// ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): the source is dead after the adopt, so
+    /// the orchestrator promotes the destination alone and waits here for the destination's proof (`DestDropApplied`).
+    /// A timeout sends the promote again; a dead destination ends the saga with the abandon, as in every phase. The
+    /// saga stays live until the promote acts, so an acknowledgement that the destination sent before the promote
+    /// came meets a live saga and never brings a discard. Appended last, so a stored saga reads the older phases
+    /// unchanged. Example: System 7 dies after the galaxy adopted its crate; the saga promotes the galaxy's copy and
+    /// waits for the galaxy's proof.
+    PromoteAlone,
 }
 
 /// The saga's phase. Serializable: the two durable checkpoints persist it.
@@ -592,6 +600,9 @@ pub enum SagaEvent {
     /// adopted, so self-promote it from the go-token (zero loss). Terminal on first fire. Distinct from
     /// [`SourceUnreachablePreAdopt`] (the producer emits this ONLY for a post-adopt phase; a stale one
     /// reaching `AwaitAdopt` falls through the terminal-absorb no-op catch-all).
+    /// ★ CORRECTED by D2b (slice 2; the step 1 plan's §3.61): no longer terminal from `AwaitRelease` or
+    /// `AwaitPromote` — the saga sends the promote and waits in `BatchHandoffPhase::PromoteAlone` for the proof. The
+    /// producer emits it once (`PromoteAlone` is not a post-adopt phase it resolves); a stale one there is a no-op.
     SourceUnreachable,
     /// R-6d3c — the SOURCE is confirmed unreachable while the saga is in `BatchHandoff::AwaitAdopt`
     /// (PRE-adopt: the dest never received the batch). Distinct from [`SourceUnreachable`] (post-adopt,
@@ -614,6 +625,12 @@ pub enum SagaEvent {
     ReHomeTo {
         target: NodeId,
     },
+    /// ★ D10 with D5 (rulings PH47 and PH48; wire minors 52 and 53; the step 1 plan's §3.62 item 6.4): the
+    /// destination's proof says that it holds nothing of the hand-over — no copy in any tier and no kept batch —
+    /// for the saga's own adopt id (0 for the query). In `AwaitPromote` the saga sends D5's re-solicit to its source;
+    /// in `PromoteAlone` (the source is dead) no shard holds the thing, and the saga ends with a counted loss. A
+    /// stale one in any other state is the terminal-absorb no-op.
+    DestHoldsNoCopy,
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -688,7 +705,8 @@ pub enum SagaAction {
     /// D-7d — tell the DEST to PROMOTE the batch (`Arriving→Held`, re-anchored to the go-token `fence`).
     /// Target `SagaCtx.dest` + step `TRANSIENT_DROP_STEP`. Emitted on `AwaitRelease+SourceDropApplied`
     /// (the source is uncounted first) OR DIRECTLY on a dead-source resolution (the go-token is the SOLE
-    /// authority — legitimate with the source dead). Re-emitted on a `Timeout` in `AwaitPromote`.
+    /// authority — legitimate with the source dead). Re-emitted on a `Timeout` in `AwaitPromote`, and (★ D2b) in
+    /// `PromoteAlone`, where the saga waits for the proof after a dead-source resolution.
     EmitTransientPromote {
         fence: Fence,
     },
@@ -743,6 +761,14 @@ pub enum SagaAction {
     ClearTransferLock,
     /// The saga reached a terminal state; the wrapper may GC after tombstoning.
     Tombstone,
+    /// ★ D5's RE-SOLICIT (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7): ask the SOURCE to ship the
+    /// hand-over's batch again to its destination, as the grant named it (the node, the realm and the realm's
+    /// `fence`, the go-token's fence). Emitted on `AwaitPromote+DestHoldsNoCopy`. The source acts by its state (it
+    /// journals no step), so a re-emit is harmless: the destination's row of the batch step refuses a second copy in
+    /// one life.
+    EmitTransientReSolicit {
+        fence: Fence,
+    },
 }
 
 /// The class-appropriate commit action (HR2 fan-out on ONE FSM): Durable subjects
@@ -1060,21 +1086,73 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::Timeout,
         ) => (state, vec![A::EmitReleaseComplete { fence: new_fence }]),
-        // D-7d / R-6d3c DEAD-RESOLUTION (terminal on FIRST fire — straight to Done, NEVER back to
-        // BatchHandoff, structurally avoiding the D-37 forever-bounce). SOURCE dead, POST-ADOPT phase
-        // (AwaitRelease/AwaitPromote/AwaitComplete): the dest provably holds the batch and the go-token is
-        // the SOLE promote authority → self-promote the dest (zero loss). R-6d3c narrowed this from the
-        // former phase-WILDCARD (which mis-self-promoted an empty dest in AwaitAdopt — the D-6 #1 residual).
+        // D-7d / R-6d3c DEAD-RESOLUTION. SOURCE dead, POST-ADOPT phase: the dest provably holds the batch and
+        // the go-token is the SOLE promote authority → self-promote the dest (zero loss). R-6d3c narrowed this
+        // from the former phase-WILDCARD (which mis-self-promoted an empty dest in AwaitAdopt — the D-6 #1
+        // residual).
+        // ★ CORRECTED by D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): the resolution no
+        // longer tombstones at once. From `AwaitRelease` or `AwaitPromote` the saga sends the promote and waits in
+        // `PromoteAlone` for the destination's proof; the producer then gives timeouts only (never a second
+        // dead-source event), so the resolution counts once and the D-37 forever-bounce stays impossible. From
+        // `AwaitComplete` the promote is already proven and the dead source holds the only other copy, so the saga
+        // ends at once and sends nothing.
         (
             S::BatchHandoff {
-                phase: P::AwaitRelease | P::AwaitPromote | P::AwaitComplete,
+                phase: P::AwaitRelease | P::AwaitPromote,
                 new_fence,
             },
             E::SourceUnreachable,
         ) => (
-            S::Done { new_fence },
-            vec![A::EmitTransientPromote { fence: new_fence }, A::Tombstone],
+            S::BatchHandoff {
+                phase: P::PromoteAlone,
+                new_fence,
+            },
+            vec![A::EmitTransientPromote { fence: new_fence }],
         ),
+        (
+            S::BatchHandoff {
+                phase: P::AwaitComplete,
+                new_fence,
+            },
+            E::SourceUnreachable,
+        ) => (S::Done { new_fence }, vec![A::Tombstone]),
+        // ★ D2b: the promote alone waits for its proof. A timeout sends the promote again (idempotent at the
+        // destination, which journals the step); the proof ends the saga with no egress (the source is dead, so
+        // no `ReleaseComplete`).
+        (
+            S::BatchHandoff {
+                phase: P::PromoteAlone,
+                new_fence,
+            },
+            E::Timeout,
+        ) => (state, vec![A::EmitTransientPromote { fence: new_fence }]),
+        (
+            S::BatchHandoff {
+                phase: P::PromoteAlone,
+                new_fence,
+            },
+            E::DestDropApplied,
+        ) => (S::Done { new_fence }, vec![A::Tombstone]),
+        // ★ D10 with D5 (rulings PH47 and PH48; the step 1 plan's §3.62 item 6.4): the destination holds nothing of
+        // the hand-over (it restarted after its adopt, before the promote). In `AwaitPromote` the source still holds
+        // the thing, so the saga asks it to ship the batch again and waits in its phase: the destination adopts the
+        // new copy with a new id, its acknowledgement gives the saga that id, and the next timeout's promote names it.
+        // In `PromoteAlone` the source is dead, so no shard holds the thing: the saga ends (the runtime counts the
+        // loss before the delivery).
+        (
+            S::BatchHandoff {
+                phase: P::AwaitPromote,
+                new_fence,
+            },
+            E::DestHoldsNoCopy,
+        ) => (state, vec![A::EmitTransientReSolicit { fence: new_fence }]),
+        (
+            S::BatchHandoff {
+                phase: P::PromoteAlone,
+                new_fence,
+            },
+            E::DestHoldsNoCopy,
+        ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // SOURCE dead, PRE-ADOPT (`AwaitAdopt`, entered on `CasWon` with no egress, exited only by
         // `BatchAdopted`): the dest NEVER received the batch → NEVER self-promote an empty dest. Resolve
         // as an ACCOUNTED loss: tell the dest to DISCARD any late-replayed `Arriving` copy + poison its
@@ -1763,14 +1841,18 @@ mod tests {
         // A dead SOURCE splits BY PHASE (R-6d3c): a POST-ADOPT phase self-promotes the dest from the
         // go-token (zero loss, `SourceUnreachable`); PRE-adopt `AwaitAdopt` discards-to-dest + counts the
         // loss (`SourceUnreachablePreAdopt`) — NEVER self-promotes an empty dest.
+        // ★ CORRECTED by D2b (slice 2; ruling PH48; the step 1 plan's §3.61): the dead source's resolution after the
+        // adopt no longer ends at once. Before the promote's proof it promotes the dest alone and waits in
+        // `PromoteAlone`; after the proof (`AwaitComplete`) it ends at once with no egress.
         let c = ctx_class(false, DurabilityClass::Transient);
         let nf = Fence(5).next();
-        // DEST-dead abandon: every phase (unchanged wildcard arm).
+        // DEST-dead abandon: every phase (unchanged wildcard arm; ★ D2b adds `PromoteAlone`).
         for phase in [
             BatchHandoffPhase::AwaitAdopt,
             BatchHandoffPhase::AwaitRelease,
             BatchHandoffPhase::AwaitPromote,
             BatchHandoffPhase::AwaitComplete,
+            BatchHandoffPhase::PromoteAlone,
         ] {
             let st = SagaState::BatchHandoff {
                 phase,
@@ -1788,11 +1870,11 @@ mod tests {
                 "dead dest → abandon the source copy as accounted loss, then Done"
             );
         }
-        // SOURCE-dead POST-ADOPT: self-promote the dest from the go-token.
+        // SOURCE-dead POST-ADOPT, before the promote's proof: self-promote the dest from the go-token and wait
+        // for its proof (★ CORRECTED by D2b: it went to Done with a tombstone).
         for phase in [
             BatchHandoffPhase::AwaitRelease,
             BatchHandoffPhase::AwaitPromote,
-            BatchHandoffPhase::AwaitComplete,
         ] {
             let st = SagaState::BatchHandoff {
                 phase,
@@ -1801,15 +1883,29 @@ mod tests {
             assert_eq!(
                 step(&c, st, SagaEvent::SourceUnreachable),
                 (
-                    SagaState::Done { new_fence: nf },
-                    vec![
-                        SagaAction::EmitTransientPromote { fence: nf },
-                        SagaAction::Tombstone
-                    ]
+                    SagaState::BatchHandoff {
+                        phase: BatchHandoffPhase::PromoteAlone,
+                        new_fence: nf,
+                    },
+                    vec![SagaAction::EmitTransientPromote { fence: nf }]
                 ),
-                "dead source POST-adopt → self-promote the dest from the go-token, then Done"
+                "dead source POST-adopt → self-promote the dest from the go-token, then wait for its proof"
             );
         }
+        // SOURCE-dead after the promote's proof (`AwaitComplete`): the dest holds the batch and the dead source holds
+        // the only other copy, so the saga ends at once and sends nothing (★ CORRECTED by D2b: it sent the promote).
+        let await_complete = SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::AwaitComplete,
+            new_fence: nf,
+        };
+        assert_eq!(
+            step(&c, await_complete, SagaEvent::SourceUnreachable),
+            (
+                SagaState::Done { new_fence: nf },
+                vec![SagaAction::Tombstone]
+            ),
+            "dead source after the promote's proof → Done, no promote again"
+        );
         // SOURCE-dead PRE-ADOPT (AwaitAdopt): discard-to-dest + count the loss, then Done.
         let await_adopt = SagaState::BatchHandoff {
             phase: BatchHandoffPhase::AwaitAdopt,
@@ -1826,6 +1922,105 @@ mod tests {
                 ]
             ),
             "dead source PRE-adopt → discard-to-dest + count the loss (NEVER self-promote an empty dest)"
+        );
+    }
+
+    /// ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): the promote alone waits for the
+    /// destination's proof. A timeout sends the promote again; the proof ends the saga with no egress (the source is
+    /// dead); a dead destination abandons (the list in the test above); every other event changes nothing, a stale
+    /// dead-source event among them, so the resolution counts once. Example: System 7 died after the galaxy adopted
+    /// its crate; the saga sends the galaxy the promote until the galaxy proves it.
+    #[test]
+    fn promote_alone_waits_for_the_destinations_proof() {
+        let c = ctx_class(false, DurabilityClass::Transient);
+        let nf = Fence(5).next();
+        let st = SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::PromoteAlone,
+            new_fence: nf,
+        };
+        assert_eq!(
+            step(&c, st, SagaEvent::Timeout),
+            (st, vec![SagaAction::EmitTransientPromote { fence: nf }]),
+            "a timeout sends the promote again"
+        );
+        assert_eq!(
+            step(&c, st, SagaEvent::DestDropApplied),
+            (
+                SagaState::Done { new_fence: nf },
+                vec![SagaAction::Tombstone]
+            ),
+            "the destination's proof ends the saga with no egress"
+        );
+        let unchanged: Vec<(SagaState, Vec<SagaAction>)> = [
+            SagaEvent::SourceUnreachable,
+            SagaEvent::SourceUnreachablePreAdopt,
+            SagaEvent::BatchAdopted,
+            SagaEvent::SourceDropApplied,
+            SagaEvent::SourceRetired,
+        ]
+        .into_iter()
+        .map(|event| step(&c, st, event))
+        .collect();
+        assert_eq!(
+            unchanged,
+            vec![(st, vec![]); 5],
+            "every other event in PromoteAlone changes nothing"
+        );
+    }
+
+    /// ★ D10 with D5 (rulings PH47 and PH48; the step 1 plan's §3.62 item 6.4; ★ ADDED with 2c's rules, written
+    /// before its run): the destination holds no copy of the hand-over. In `AwaitPromote` the saga asks its source to
+    /// ship the batch again and keeps its phase; in `PromoteAlone` (the source is dead) it ends; in every other phase
+    /// the event changes nothing. Example: the galaxy restarted after it adopted a crate and before the crate's promote;
+    /// the saga asks System 7 for the crate's batch again. Predicted: PASS.
+    #[test]
+    fn a_destination_with_no_copy_gets_the_batch_again_or_ends_the_promote_alone() {
+        let c = ctx_class(false, DurabilityClass::Transient);
+        let nf = Fence(5).next();
+        let at = |phase| SagaState::BatchHandoff {
+            phase,
+            new_fence: nf,
+        };
+        assert_eq!(
+            step(
+                &c,
+                at(BatchHandoffPhase::AwaitPromote),
+                SagaEvent::DestHoldsNoCopy
+            ),
+            (
+                at(BatchHandoffPhase::AwaitPromote),
+                vec![SagaAction::EmitTransientReSolicit { fence: nf }]
+            ),
+            "the promote that found no copy asks the source for the batch again"
+        );
+        assert_eq!(
+            step(
+                &c,
+                at(BatchHandoffPhase::PromoteAlone),
+                SagaEvent::DestHoldsNoCopy
+            ),
+            (
+                SagaState::Done { new_fence: nf },
+                vec![SagaAction::Tombstone]
+            ),
+            "with a dead source, no copy ends the saga"
+        );
+        let others = [
+            BatchHandoffPhase::AwaitAdopt,
+            BatchHandoffPhase::AwaitRelease,
+            BatchHandoffPhase::AwaitComplete,
+        ];
+        let unchanged: Vec<(SagaState, Vec<SagaAction>)> = others
+            .into_iter()
+            .map(|phase| step(&c, at(phase), SagaEvent::DestHoldsNoCopy))
+            .collect();
+        assert_eq!(
+            unchanged,
+            others
+                .into_iter()
+                .map(|phase| (at(phase), vec![]))
+                .collect::<Vec<_>>(),
+            "in every other phase the event changes nothing"
         );
     }
 
@@ -3253,6 +3448,11 @@ mod tests {
                         phase: BatchHandoffPhase::AwaitComplete,
                         ..
                     } => SagaEvent::SourceRetired,
+                    // ★ D2b: the promote alone ends at the destination's proof.
+                    SagaState::BatchHandoff {
+                        phase: BatchHandoffPhase::PromoteAlone,
+                        ..
+                    } => SagaEvent::DestDropApplied,
                     // The pose-before-promote gate needs BOTH conditions: feed the flush first
                     // (stays Freezing), then the freeze advances to the commit.
                     SagaState::Freezing { flushed: false, .. } => {

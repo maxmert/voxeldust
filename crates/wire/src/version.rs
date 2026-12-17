@@ -442,7 +442,22 @@ pub const PROTO_MAJOR: u16 = 1;
 /// crossed). The orchestrator mints the batch's id from it (`transient_batch_id`), so two hand-overs of one thing never
 /// share an id (D-PHYS-1 (jjj)). Mesh-only — no shard link negotiates a minor (the note at minor 3) and no client sees it
 /// — so the floor does not move, as when the `to_parent` field was appended to this same request.
-pub const PROTO_MINOR: u16 = 51;
+/// **52** — THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47: "Please commit and push. I
+/// agree with your recommendation while it's robust, scalable and going along with the ground rules and laws. Also it
+/// should be generic and support everything that can cross", the word on the track's question for the re-solicit's new
+/// arm): `InterShardFlow::TransientReSolicit` (disc 46), APPENDED — the orchestrator asks a loose hand-over's source to
+/// ship the hand-over's batch again, naming the saga's id, the thing's key and the hand-over's destination (the node,
+/// the realm and the realm's fence) as the grant named them, so the source finds the thing by its key with no walk.
+/// Mesh-only — no shard link negotiates a minor (the note at minor 3) and no client sees it — so the floor does not move.
+/// **53** — EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48: "Ok,
+/// agree with the recommendation. Please make sure that we're durable and scalable with that approach. Proceed with th
+/// eimplementations", the word on choice (a), the adopt's id on four messages): `TransferAck::CopyAdopted` and
+/// `TransferAck::PromoteProof` (its outcome one byte, `CopyOutcome`), APPENDED, and `InterShardFlow::TransientPromote`
+/// (disc 47) and `InterShardFlow::TransientDiscardCopy` (disc 48), which share one shape (`TransientCopy`), APPENDED —
+/// each names the adopt id of one copy (8 bytes), so a late copy of an ended hand-over never makes a second holder
+/// (D-PHYS-1 (jjj)'s late double, G-LATE-7). `BatchAdopted`, the promote's `DropApplied` and `TransientDrop` stay
+/// readable and are no longer sent. Mesh-only, so the floor does not move.
+pub const PROTO_MINOR: u16 = 53;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -719,8 +734,10 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 51,
-            "minor 51 is EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46): TransientCrossingRequest carries stay after to_parent, the batch's id minted from it, mesh-only, the floor unmoved; \
+            PROTO_MINOR, 53,
+            "minor 53 is EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48): CopyAdopted and PromoteProof on TransferAck, TransientPromote (disc 47) and TransientDiscardCopy (disc 48) on InterShardFlow, each with the copy's adopt id, appended, mesh-only, the floor unmoved; \
+             minor 52 is THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47): TransientReSolicit (disc 46) on InterShardFlow with the thing's key and the hand-over's destination, appended, mesh-only, the floor unmoved; \
+             minor 51 is EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46): TransientCrossingRequest carries stay after to_parent, the batch's id minted from it, mesh-only, the floor unmoved; \
              minor 50 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
              minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
              minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
@@ -864,7 +881,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.51");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.53");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

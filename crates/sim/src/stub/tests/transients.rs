@@ -55,7 +55,8 @@ fn transient_status_is_held_excludes_arriving_and_departing() {
     );
     assert!(
         !TransientStatus::Arriving {
-            batch: TransferId(1)
+            batch: TransferId(1),
+            adopt: 1,
         }
         .is_held()
     );
@@ -193,6 +194,7 @@ fn readvance_advances_held_transients_and_skips_the_uncounted_tiers() {
                 anchor_fence: Fence(1),
                 status: TransientStatus::Arriving {
                     batch: TransferId(1),
+                    adopt: 1,
                 },
                 prev_offset: LatticePos::ORIGIN,
                 stay: vd_wire::intershard::GENESIS_STAY,
@@ -451,7 +453,8 @@ fn adopt_transient_batch_adopts_arriving_acks_and_dedups() {
         state: vec![],
     }];
 
-    // FIRST delivery: adopt as Arriving (uncounted) anchored to the dst fence + ack BatchAdopted.
+    // FIRST delivery: adopt as Arriving (uncounted) anchored to the dst fence + ack CopyAdopted (★ D10: the new
+    // arm names the adopt id).
     // The pose is in the dest realm's OWN frame, so the receiver conversion's verbatim arm runs.
     adopt_transient_batch(
         batch,
@@ -466,7 +469,11 @@ fn adopt_transient_batch_adopts_arriving_acks_and_dedups() {
         &mut stats,
         &mut outbox,
     );
-    assert_eq!(owned.0[&entity].status, TransientStatus::Arriving { batch });
+    // ★ D10: the copy keeps the first id of a book with the default life's draw (0), so the id 1.
+    assert_eq!(
+        owned.0[&entity].status,
+        TransientStatus::Arriving { batch, adopt: 1 }
+    );
     assert_eq!(owned.0[&entity].anchor_fence, Fence(5));
     assert_eq!(stats.transients_adopted, 1);
     assert_eq!(stats.transient_arrivals_unplaceable, 0);
@@ -475,9 +482,10 @@ fn adopt_transient_batch_adopts_arriving_acks_and_dedups() {
         decode_flows(&mut outbox),
         vec![(
             ORCH,
-            InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+            InterShardFlow::TransferAck(TransferAck::CopyAdopted {
                 transfer_id: batch,
                 step_id: TRANSIENT_BATCH_STEP,
+                adopt: 1,
             })
         )]
     );
@@ -552,9 +560,11 @@ fn adopt_transient_batch_refuses_an_unplaceable_item_counted_still_acks() {
         decode_flows(&mut outbox),
         vec![(
             ORCH,
-            InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+            // ★ D10 (rule E-3): the batch that adopted no item is kept under a new id, the book's first.
+            InterShardFlow::TransferAck(TransferAck::CopyAdopted {
                 transfer_id: batch,
                 step_id: TRANSIENT_BATCH_STEP,
+                adopt: 1,
             })
         )],
         "the batch still acks — the refusal is per-item, the choreography completes"
@@ -599,12 +609,26 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
     owned
         .0
         .insert(held_settled, mk(TransientStatus::Held { outbound: None }));
-    owned
-        .0
-        .insert(arriving_this, mk(TransientStatus::Arriving { batch: this }));
+    // ★ D10: an `Arriving` copy keeps its adopt id, and its stay is its batch (the adopt sets both).
+    owned.0.insert(
+        arriving_this,
+        Transient {
+            stay: this,
+            ..mk(TransientStatus::Arriving {
+                batch: this,
+                adopt: 1,
+            })
+        },
+    );
     owned.0.insert(
         arriving_other,
-        mk(TransientStatus::Arriving { batch: other }),
+        Transient {
+            stay: other,
+            ..mk(TransientStatus::Arriving {
+                batch: other,
+                adopt: 2,
+            })
+        },
     );
     owned.0.insert(
         crossing,
@@ -667,11 +691,12 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
     assert_eq!(decode_flows(&mut outbox).len(), 1, "re-acked exactly once");
 
     // PROMOTE (DEST): `Arriving{this}` → `Held{None}` re-anchored to the commit fence;
-    // `Arriving{other}` untouched; ack `DropApplied`(DROP_STEP).
-    let promote = TransientHandoff {
+    // `Arriving{other}` untouched; ★ D10: the promote names the copy's adopt id, and its proof answers.
+    let promote = TransientCopy {
         transfer: this,
         step_id: TRANSIENT_DROP_STEP,
         fence: Fence(5),
+        adopt: 1,
     };
     on_transient_promote(
         promote,
@@ -693,7 +718,10 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
     );
     assert_eq!(
         owned.0[&arriving_other].status,
-        TransientStatus::Arriving { batch: other },
+        TransientStatus::Arriving {
+            batch: other,
+            adopt: 2
+        },
         "another batch's Arriving is untouched"
     );
     assert!(
@@ -705,9 +733,11 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
         decode_flows(&mut outbox),
         vec![(
             ORCH,
-            InterShardFlow::TransferAck(TransferAck::DropApplied {
+            InterShardFlow::TransferAck(TransferAck::PromoteProof {
                 transfer_id: this,
                 step_id: TRANSIENT_DROP_STEP,
+                adopt: 1,
+                outcome: CopyOutcome::Promoted,
             })
         )]
     );
@@ -722,7 +752,21 @@ fn transient_release_promote_complete_lifecycle_and_dedup() {
     );
     assert_eq!(stats.transient_drop_noop, 1);
     assert_eq!(stats.transients_promoted, 1, "not re-promoted");
-    assert_eq!(decode_flows(&mut outbox).len(), 1, "re-acked exactly once");
+    // ★ ADDED with D10's rules (§3.62 item 2.3): the answer reads the state — the held copy's stay is this batch, so
+    // the promote that came again proves "promoted" once more.
+    assert_eq!(
+        decode_flows(&mut outbox),
+        vec![(
+            ORCH,
+            InterShardFlow::TransferAck(TransferAck::PromoteProof {
+                transfer_id: this,
+                step_id: TRANSIENT_DROP_STEP,
+                adopt: 1,
+                outcome: CopyOutcome::Promoted,
+            })
+        )],
+        "re-acked exactly once, with the held copy's proof"
+    );
 
     // COMPLETE (SOURCE): retire THIS batch's `Departing` copy (held_this); a `Departing` for
     // ANOTHER batch (departing_other) is untouched; D-7d: ALWAYS ack DropApplied(COMPLETE_STEP) —
@@ -865,7 +909,8 @@ fn transient_status_is_in_handover_excludes_only_settled_held() {
     );
     assert!(
         TransientStatus::Arriving {
-            batch: TransferId(1)
+            batch: TransferId(1),
+            adopt: 1,
         }
         .is_in_handover()
     );
@@ -909,7 +954,7 @@ fn self_fence_buckets_handover_loss_per_kind_and_excludes_resident_and_corrupt()
     );
     owned.0.insert(
         EntityId::pack(EntityKind::Debris, 1, 3, 0),
-        mk(TransientStatus::Arriving { batch: t }),
+        mk(TransientStatus::Arriving { batch: t, adopt: 1 }),
     );
     owned.0.insert(
         EntityId::pack(EntityKind::Debris, 1, 4, 0),
@@ -1060,15 +1105,27 @@ fn on_transient_discard_removes_arriving_poisons_adopt_and_is_idempotent() {
     let arr_other = EntityId::pack(EntityKind::Debris, 1, 2, 0);
     let resident = EntityId::pack(EntityKind::Debris, 1, 3, 0);
     let dep_this = EntityId::pack(EntityKind::Debris, 1, 4, 0);
-    owned
-        .0
-        .insert(arr_this, mk(TransientStatus::Arriving { batch: this }));
-    owned
-        .0
-        .insert(corrupt, mk(TransientStatus::Arriving { batch: this }));
-    owned
-        .0
-        .insert(arr_other, mk(TransientStatus::Arriving { batch: other }));
+    owned.0.insert(
+        arr_this,
+        mk(TransientStatus::Arriving {
+            batch: this,
+            adopt: 1,
+        }),
+    );
+    owned.0.insert(
+        corrupt,
+        mk(TransientStatus::Arriving {
+            batch: this,
+            adopt: 1,
+        }),
+    );
+    owned.0.insert(
+        arr_other,
+        mk(TransientStatus::Arriving {
+            batch: other,
+            adopt: 2,
+        }),
+    );
     owned
         .0
         .insert(resident, mk(TransientStatus::Held { outbound: None }));
@@ -1186,7 +1243,7 @@ fn transient_discard_flows_through_the_inbound_dispatch() {
         Transient {
             pose: transient_pose(),
             anchor_fence: Fence(1),
-            status: TransientStatus::Arriving { batch },
+            status: TransientStatus::Arriving { batch, adopt: 1 },
             prev_offset: LatticePos::ORIGIN,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1227,25 +1284,29 @@ fn redrive_pending_adoptions_re_emits_one_ack_per_distinct_arriving_batch() {
     rig.grant_realm();
     let batch = TransferId(0xB7);
     let other = TransferId(0xB8); // 0xB7 < 0xB8 → deterministic BTreeSet emit order
-    let arriving = |b| Transient {
+    // ★ D10: each copy keeps its adopt id; one batch has one id at one shard, so the dedup is by (batch, id).
+    let arriving = |b, adopt| Transient {
         pose: transient_pose(),
         anchor_fence: Fence(1),
-        status: TransientStatus::Arriving { batch: b },
+        status: TransientStatus::Arriving { batch: b, adopt },
         prev_offset: LatticePos::ORIGIN,
         stay: vd_wire::intershard::GENESIS_STAY,
     };
     {
         let mut owned = rig.world.resource_mut::<OwnedTransients>();
-        owned
-            .0
-            .insert(EntityId::pack(EntityKind::Debris, 1, 7, 0), arriving(batch));
+        owned.0.insert(
+            EntityId::pack(EntityKind::Debris, 1, 7, 0),
+            arriving(batch, 1),
+        );
         // Second item, SAME batch → still ONE ack for `batch` (distinct-batch dedup).
-        owned
-            .0
-            .insert(EntityId::pack(EntityKind::Debris, 1, 7, 1), arriving(batch));
-        owned
-            .0
-            .insert(EntityId::pack(EntityKind::Debris, 1, 7, 2), arriving(other));
+        owned.0.insert(
+            EntityId::pack(EntityKind::Debris, 1, 7, 1),
+            arriving(batch, 1),
+        );
+        owned.0.insert(
+            EntityId::pack(EntityKind::Debris, 1, 7, 2),
+            arriving(other, 2),
+        );
         // A SETTLED resident (Held) is NOT re-driven — the `if let Arriving` false arm.
         owned.0.insert(
             EntityId::pack(EntityKind::Debris, 1, 7, 3),
@@ -1259,19 +1320,20 @@ fn redrive_pending_adoptions_re_emits_one_ack_per_distinct_arriving_batch() {
         );
     }
     let sent = rig.tick(vec![]);
-    let ack = |t| {
-        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+    let ack = |t, adopt| {
+        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::CopyAdopted {
             transfer_id: t,
             step_id: TRANSIENT_BATCH_STEP,
+            adopt,
         }))
         .expect("encode")
     };
-    // Exactly ONE ack per DISTINCT batch, in ascending BTreeSet order.
+    // Exactly ONE ack per DISTINCT (batch, id), in ascending BTreeSet order.
     assert_eq!(
         sent,
         vec![
-            (ORCH, MsgClass::Saga, ack(batch)),
-            (ORCH, MsgClass::Saga, ack(other)),
+            (ORCH, MsgClass::Saga, ack(batch, 1)),
+            (ORCH, MsgClass::Saga, ack(other, 2)),
         ]
     );
     assert_eq!(rig.world.resource::<StubStats>().batch_adopts_redriven, 2);
@@ -1327,8 +1389,9 @@ fn re_solicit_batch_is_a_counted_noop_at_the_source() {
 fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
     // Covers the inbound DISPATCH into the transient handlers (the direct-call tests above cover
     // the handlers themselves): on_directory_reply → on_transfer_envelope's `TransientBatch` arm
-    // (adopt + ack) AND on_directory_reply's `TransientDrop` arm (promote). The DEST adopts a
-    // batch, acks BatchAdopted, then promotes Arriving→Held on the drop.
+    // (adopt + ack) AND on_directory_reply's `TransientPromote` arm (promote). The DEST adopts a
+    // batch, acks CopyAdopted, then promotes Arriving→Held on the promote. ★ D10 (ruling PH48; the step 1
+    // plan's §3.62 item 6.5): the old promote arm (`TransientDrop`) is counted and does nothing.
     let mut rig = Rig::new();
     rig.grant_realm(); // authority.0 = Some(Fence(1))
     let debris = EntityId::pack(EntityKind::Debris, 1, 7, 0);
@@ -1358,10 +1421,14 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
         MsgClass::Saga,
         &InterShardFlow::Transfer(env),
     )]);
-    // Adopted as the uncounted Arriving tier, anchored to the envelope's dst realm fence.
+    // Adopted as the uncounted Arriving tier, anchored to the envelope's dst realm fence. ★ D10: the copy keeps the
+    // first id of the rig's life.
     assert_eq!(
         rig.world.resource::<OwnedTransients>().0[&debris].status,
-        TransientStatus::Arriving { batch }
+        TransientStatus::Arriving {
+            batch,
+            adopt: rig_adopt(1)
+        }
     );
     assert_eq!(
         rig.world.resource::<OwnedTransients>().0[&debris].anchor_fence,
@@ -1373,21 +1440,22 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
     // item is now `Arriving`) — the liveness re-drive. Both are byte-identical; the orchestrator absorbs
     // the duplicate (idempotent). Order is adopt-ack THEN re-drive (chain order).
     let expected_ack =
-        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::CopyAdopted {
             transfer_id: batch,
             step_id: TRANSIENT_BATCH_STEP,
+            adopt: rig_adopt(1),
         }))
         .expect("encode");
     assert_eq!(
         sent,
         vec![
             (ORCH, MsgClass::Saga, expected_ack.clone()),
-            (ORCH, MsgClass::Saga, expected_ack),
+            (ORCH, MsgClass::Saga, expected_ack.clone()),
         ]
     );
 
-    // The TransientDrop dispatch arm PROMOTES the Arriving item → Held + acks DropApplied(DROP).
-    let promote = TransientHandoff {
+    // ★ D10: the old promote arm (`TransientDrop`, no id) is counted and changes nothing: no promote, no egress.
+    let old_promote = TransientHandoff {
         transfer: batch,
         step_id: TRANSIENT_DROP_STEP,
         fence: Fence(1),
@@ -1395,7 +1463,41 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
     let sent = rig.tick(vec![wire_msg(
         ORCH,
         MsgClass::Saga,
-        &InterShardFlow::TransientDrop(promote),
+        &InterShardFlow::TransientDrop(old_promote),
+    )]);
+    assert_eq!(
+        (
+            rig.world.resource::<OwnedTransients>().0[&debris].status,
+            rig.world.resource::<StubStats>().transient_old_promotes,
+            rig.world.resource::<StubStats>().transients_promoted,
+        ),
+        (
+            TransientStatus::Arriving {
+                batch,
+                adopt: rig_adopt(1)
+            },
+            1,
+            0
+        ),
+        "the old promote arm is counted and inert"
+    );
+    assert_eq!(
+        sent,
+        vec![(ORCH, MsgClass::Saga, expected_ack.clone())],
+        "only the tick's re-drive of the waiting copy"
+    );
+
+    // The TransientPromote dispatch arm PROMOTES the Arriving item → Held + acks PromoteProof.
+    let promote = TransientCopy {
+        transfer: batch,
+        step_id: TRANSIENT_DROP_STEP,
+        fence: Fence(1),
+        adopt: rig_adopt(1),
+    };
+    let sent = rig.tick(vec![wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::TransientPromote(promote),
     )]);
     assert_eq!(
         rig.world.resource::<OwnedTransients>().0[&debris].status,
@@ -1403,9 +1505,11 @@ fn transient_batch_and_drop_flow_through_the_inbound_dispatch() {
     );
     assert_eq!(rig.world.resource::<StubStats>().transients_promoted, 1);
     let promote_ack =
-        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::DropApplied {
+        postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::PromoteProof {
             transfer_id: batch,
             step_id: TRANSIENT_DROP_STEP,
+            adopt: rig_adopt(1),
+            outcome: CopyOutcome::Promoted,
         }))
         .expect("encode");
     assert_eq!(sent, vec![(ORCH, MsgClass::Saga, promote_ack)]);
@@ -1858,13 +1962,26 @@ fn end_ack_run(kind: NodeKind) -> Vec<Vec<InterShardFlow>> {
     vec![
         acks_to_orch(&rig.tick(vec![batch(empty, vec![])])),
         acks_to_orch(&rig.tick(vec![])),
-        acks_to_orch(&rig.tick(vec![order(InterShardFlow::TransientDrop(handoff(
-            empty,
-            TRANSIENT_DROP_STEP,
-        )))])),
+        acks_to_orch(&rig.tick(vec![order(InterShardFlow::TransientPromote(
+            TransientCopy {
+                transfer: empty,
+                step_id: TRANSIENT_DROP_STEP,
+                fence: Fence(1),
+                adopt: rig_adopt(1),
+            },
+        ))])),
         acks_to_orch(&rig.tick(vec![])),
         acks_to_orch(&rig.tick(vec![batch(empty, vec![])])),
-        acks_to_orch(&rig.tick(vec![])),
+        // ★ CORRECTED with E-3 again (§3.63): the late copy is kept again with the rig's second id, so the
+        // orchestrator's answer (no live saga) is the discard of that copy.
+        acks_to_orch(&rig.tick(vec![order(InterShardFlow::TransientDiscardCopy(
+            TransientCopy {
+                transfer: empty,
+                step_id: TRANSIENT_DISCARD_STEP,
+                fence: Fence::GENESIS,
+                adopt: rig_adopt(2),
+            },
+        ))])),
         acks_to_orch(&rig.tick(vec![batch(refused, vec![misframed])])),
         acks_to_orch(&rig.tick(vec![])),
         acks_to_orch(
@@ -1882,31 +1999,45 @@ fn end_ack_run(kind: NodeKind) -> Vec<Vec<InterShardFlow>> {
 /// batch whose things wait as `Arriving`; a late copy of a batch that ended gets one acknowledgement and starts
 /// nothing. On both shard kinds, with equal readings (HR4). PREDICTED on the tree before E-3: FAILED (one
 /// acknowledgement at the apply, and none after).
+///
+/// ★ CORRECTED by D10 (ruling PH48; the step 1 plan's §3.62 item 8): each acknowledgement names the kept batch's
+/// adopt id (the rig's first and second ids), the promote names that id, and a late copy of a batch that ended gets
+/// no acknowledgement (a kept batch that ended needs none) and starts nothing.
+///
+/// ★ CORRECTED AGAIN by E-3 again (the track's decision under PH30; the step 1 plan's §3.63): a late copy of a batch
+/// with no item, whose kept id ended, is kept again with a new id (the rig's second) and acknowledged, and the
+/// orchestrator's discard of that copy ends it at the next tick. The refused batch takes the rig's third id.
 #[test]
 fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_shard_kinds() {
     let system = end_ack_run(system_kind());
     let planet = end_ack_run(planet_kind());
-    let adopted = |transfer| {
-        InterShardFlow::TransferAck(TransferAck::BatchAdopted {
+    let (empty, refused) = (TransferId(0xE1), TransferId(0xE2));
+    let adopted_as = |transfer, n| {
+        InterShardFlow::TransferAck(TransferAck::CopyAdopted {
             transfer_id: transfer,
             step_id: TRANSIENT_BATCH_STEP,
+            adopt: rig_adopt(n),
         })
     };
-    let (empty, refused) = (TransferId(0xE1), TransferId(0xE2));
+    let adopted = |transfer| adopted_as(transfer, 1 + 2 * u64::from(transfer == refused));
     assert_eq!(
         system,
         vec![
             // The apply: the adopt's acknowledgement, then the tick's re-drive of the kept batch.
             vec![adopted(empty), adopted(empty)],
             vec![adopted(empty)],
-            // The promote ends the keep: its own acknowledgement only.
-            vec![InterShardFlow::TransferAck(TransferAck::DropApplied {
+            // The promote ends the keep: its own acknowledgement only. ★ CORRECTED by D10's rules (§3.62 item 2.2):
+            // its proof says "ended" (the batch that moved no thing ended here), not "promoted".
+            vec![InterShardFlow::TransferAck(TransferAck::PromoteProof {
                 transfer_id: empty,
                 step_id: TRANSIENT_DROP_STEP,
+                adopt: rig_adopt(1),
+                outcome: CopyOutcome::Ended,
             })],
             vec![],
-            // A late copy: one acknowledgement, and the batch is not kept again.
-            vec![adopted(empty)],
+            // ★ CORRECTED AGAIN by E-3 again: the late copy is kept again with the second id and acknowledged; the
+            // discard of that copy ends it, and nothing goes out.
+            vec![adopted_as(empty, 2), adopted_as(empty, 2)],
             vec![],
             vec![adopted(refused), adopted(refused)],
             vec![adopted(refused)],
@@ -1915,6 +2046,123 @@ fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_
             vec![],
         ],
         "E-3: a batch that adopts no thing is acknowledged at each tick until its promote or its discard",
+    );
+    assert_eq!(
+        system, planet,
+        "G-IDENTICAL: both shard kinds read the same"
+    );
+}
+
+/// G-END-AGAIN's run, six ticks on one destination: an empty batch from System 8 and the promote of its id; the query
+/// (the promote with the id 0); the batch again; the promote of the new id; an empty tick. Returns the flows toward
+/// the orchestrator at each tick and the counts (batches kept, batches delivered again).
+fn end_again_run(kind: NodeKind) -> (Vec<Vec<InterShardFlow>>, (u64, u64)) {
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    let empty = TransferId(0xE1);
+    let batch = || {
+        wire_msg(
+            NodeId(50),
+            MsgClass::Saga,
+            &InterShardFlow::Transfer(TransferEnvelope {
+                transfer_id: empty,
+                universe_epoch: vd_core::EpochId(1),
+                schema_version: TRANSFER_SCHEMA_VERSION,
+                fence: Fence(1),
+                step_id: TRANSIENT_BATCH_STEP,
+                class: DurabilityClass::Transient,
+                payload: TransitionPayload::TransientBatch {
+                    from_realm: RealmId::System(8),
+                    to_realm: config().realm,
+                    src_realm_fence: Fence(1),
+                    dst_realm_fence: Fence(1),
+                    source_tick: vd_core::TickId(1),
+                    items: vec![],
+                },
+            }),
+        )
+    };
+    let promote = |adopt| {
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientPromote(TransientCopy {
+                transfer: empty,
+                step_id: TRANSIENT_DROP_STEP,
+                fence: Fence(1),
+                adopt,
+            }),
+        )
+    };
+    let flows = vec![
+        acks_to_orch(&rig.tick(vec![batch()])),
+        acks_to_orch(&rig.tick(vec![promote(rig_adopt(1))])),
+        acks_to_orch(&rig.tick(vec![promote(0)])),
+        acks_to_orch(&rig.tick(vec![batch()])),
+        acks_to_orch(&rig.tick(vec![promote(rig_adopt(2))])),
+        acks_to_orch(&rig.tick(vec![])),
+    ];
+    let stats = rig.world.resource::<StubStats>();
+    (
+        flows,
+        (
+            stats.transient_batches_kept,
+            stats.transients_adopt_redelivered,
+        ),
+    )
+}
+
+/// ★ G-END-AGAIN, THE DESTINATION'S PART (limit (d) of 2c's rules and its cure, E-3 again; the track's decision under
+/// PH30; the step 1 plan's §3.63; ★ ADDED, written before its run). A hand-over B from System 8 moves no thing (its
+/// batch holds no item). The destination keeps B with the rig's first id, and B's promote ends the keep. The
+/// orchestrator loses that proof (it restarts), so its saga asks again with the query. Required, all exact, tick by
+/// tick, on both shard kinds with equal readings (HR4):
+/// 1. The batch: two acknowledgements of the first id (the adopt's, then the tick's re-drive).
+/// 2. The promote of the first id: its proof "ended", and nothing more.
+/// 3. The query (the id 0): its proof "no copy" (the keep ended, and no copy of B is here).
+/// 4. The batch again (System 8's re-ship after the re-solicit): two acknowledgements of the rig's second id.
+/// 5. The promote of the second id: its proof "ended".
+/// 6. An empty tick: nothing (no keep of B stays).
+/// 7. Two keeps and one batch delivered again are counted.
+///
+/// Predicted: PASS (the cure is built before this run). The control, the cure off (`keep_again` gives no id): FAILS
+/// at item 4, because nothing goes out (the row of the batch's step refuses the batch, and no keep names it), so the
+/// saga would re-solicit without end.
+#[test]
+fn g_end_again_a_batch_with_no_item_whose_end_was_lost_is_kept_again_with_a_new_id_on_both_shard_kinds()
+ {
+    let system = end_again_run(system_kind());
+    let planet = end_again_run(planet_kind());
+    let empty = TransferId(0xE1);
+    let adopted = |n| {
+        InterShardFlow::TransferAck(TransferAck::CopyAdopted {
+            transfer_id: empty,
+            step_id: TRANSIENT_BATCH_STEP,
+            adopt: rig_adopt(n),
+        })
+    };
+    let proof = |adopt, outcome| {
+        InterShardFlow::TransferAck(TransferAck::PromoteProof {
+            transfer_id: empty,
+            step_id: TRANSIENT_DROP_STEP,
+            adopt,
+            outcome,
+        })
+    };
+    assert_eq!(
+        system,
+        (
+            vec![
+                vec![adopted(1), adopted(1)],
+                vec![proof(rig_adopt(1), CopyOutcome::Ended)],
+                vec![proof(0, CopyOutcome::NoCopy)],
+                vec![adopted(2), adopted(2)],
+                vec![proof(rig_adopt(2), CopyOutcome::Ended)],
+                vec![],
+            ],
+            (2, 1),
+        ),
+        "E-3 again: the batch with no item is kept again with a new id after its keep ended",
     );
     assert_eq!(
         system, planet,

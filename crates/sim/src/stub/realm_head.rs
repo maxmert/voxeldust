@@ -17,8 +17,9 @@ use super::{
     drain_pending_crossing, drain_pending_input_slots, flip_grant, on_crossing_aborted,
     on_flush_source, on_re_home, on_realm_interest, on_release_complete, on_saga_demote,
     on_saga_promote, on_transfer_envelope, on_transient_abandon, on_transient_crossing_grant,
-    on_transient_discard, on_transient_promote, on_transient_release, on_window_relay,
-    push_entity_removed, push_session_reply, self_fence_drop_transients,
+    on_transient_discard, on_transient_discard_copy, on_transient_promote, on_transient_re_solicit,
+    on_transient_release, on_window_relay, push_entity_removed, push_session_reply,
+    self_fence_drop_transients,
 };
 use crate::io::MsgClass;
 use crate::runtime::{ClockSample, NodeIdentity, OutboundBox};
@@ -61,6 +62,19 @@ pub struct CoHostedAuthority(pub BTreeMap<RealmId, Fence>);
 /// `Realm(System 7)`. The hull, meanwhile, reads `Ship(hull)` to learn who its parent is.
 #[derive(Resource, Debug, Default)]
 pub struct ExteriorAuthority(pub BTreeMap<RealmId, Fence>);
+
+impl ExteriorAuthority {
+    /// ★ Whether this realm holds `child`'s exterior lease at `fence` or a newer one (slice 2's D1, the state guards;
+    /// the step 1 plan's §3.59 item 3 and §3.61). A hand-over's step at `fence` for that hull then comes late: the
+    /// hull's envelope, its re-home and its demote acknowledge only. A lookup, never a walk of the children (SL9).
+    ///
+    /// Example: the galaxy holds the hull at fence 9 after the hull came back from System 7. A late copy of the
+    /// envelope at fence 7, which first brought the hull here, is late, and the hull is not moved back.
+    #[must_use]
+    pub fn holds_at_or_past(&self, child: RealmId, fence: Fence) -> bool {
+        self.0.get(&child).is_some_and(|held| *held >= fence)
+    }
+}
 
 /// D-3 Slice 5 — the `local_tick` of the last realm-head ROUND-TRIP confirmation (the reply at which
 /// the directory affirmed this shard still owns its realm). The partition detector for the proactive
@@ -675,8 +689,14 @@ pub(crate) fn on_directory_reply(
             on_transient_release(rel, owned_transients, applied, stats, config, outbox);
             return;
         }
-        Ok(InterShardFlow::TransientDrop(promote)) => {
+        // ★ D10 (ruling PH48; wire minor 53): the promote of one copy names its adopt id and gets its proof.
+        Ok(InterShardFlow::TransientPromote(promote)) => {
             on_transient_promote(promote, owned_transients, applied, stats, config, outbox);
+            return;
+        }
+        // ★ D10: the old promote names no copy, and this build never sends it: counted, never acted on.
+        Ok(InterShardFlow::TransientDrop(_)) => {
+            stats.transient_old_promotes += 1;
             return;
         }
         Ok(InterShardFlow::ReleaseComplete(rc)) => {
@@ -695,6 +715,26 @@ pub(crate) fn on_directory_reply(
         // (no ack: the resolving saga is already terminal, exactly like TransientAbandon).
         Ok(InterShardFlow::TransientDiscard(discard)) => {
             on_transient_discard(discard, owned_transients, applied, stats);
+            return;
+        }
+        // ★ D10 (ruling PH48; wire minor 53): the discard of one late copy, named by its adopt id (no ack).
+        Ok(InterShardFlow::TransientDiscardCopy(copy)) => {
+            on_transient_discard_copy(copy, owned_transients, applied, stats);
+            return;
+        }
+        // ★ D5 (ruling PH47; wire minor 52): SOURCE — ship a hand-over's batch again to its destination.
+        Ok(InterShardFlow::TransientReSolicit(re_solicit)) => {
+            on_transient_re_solicit(
+                re_solicit,
+                authority.0,
+                config,
+                clock,
+                regions,
+                placements,
+                owned_transients,
+                stats,
+                outbox,
+            );
             return;
         }
         // SOURCE: the saga-pushed ordered Demote (1d.5b.1) — Owned→Frozen→Ghost + DemoteAck. Slice 3e:

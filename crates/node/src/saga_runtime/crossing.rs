@@ -272,7 +272,7 @@ pub(crate) fn handle_transient_crossing_request(
             // adopt onto a LIVE `AwaitAdopt` saga instead of the silent None early-return (the exact
             // symptom: `orch.batch_goes == []`, the dest stuck `Arriving`). This is the HR2/HR3 twin of
             // the durable `handle_crossing_request` (build ctx → `start_transfer`), differing ONLY in
-            // `class: Transient` + the inert session/subject/gateway.
+            // `class: Transient` + the inert session/gateway (★ D10: the subject is the thing's own key).
             //
             // NO DOUBLE-EMIT: the source emits its batch on the GRANT (the `Held→Crossing` flip in
             // `on_transient_crossing_grant`), NOT on the orchestrator-local go-token (`IssueTransientGo`
@@ -286,9 +286,11 @@ pub(crate) fn handle_transient_crossing_request(
                     transfer: batch,
                     // INERT — the transient short-path never reads `ctx.session` (no gateway route-swap).
                     session: SessionId::NONE,
-                    // INERT provenance — a transient never enters the directory (`locks_directory_key`
-                    // is false), so `subject` is never a CAS/lock key.
-                    subject: DirectoryKey::Realm(req.to_realm),
+                    // ★ THE THING'S OWN KEY (D10 and D5; ruling PH48; the step 1 plan's §3.62 item 1.4; it was the
+                    // destination realm's key, never read): the re-solicit names the thing by it, and a request
+                    // proves the promote by it (item 5). Still never a CAS/lock key — a transient never enters the
+                    // directory (`locks_directory_key` is false), and the dead-node resolutions read no subject.
+                    subject: req.subject,
                     // The dest realm-lease fence the batched go-token commits at.
                     expected_fence: rec.fence,
                     // The transport-origin connection = the source shard.

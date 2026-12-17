@@ -75,7 +75,15 @@ pub(crate) struct LiveSaga {
     /// derives `false` on rehydrate — safe, because the liveness tracker is EMPTY on rehydrate (the D-6
     /// freeze), so no discard can fire until fresh notices re-accrue, and the dest's per-tick `BatchAdopted`
     /// re-drive re-establishes the latch long before then.
-    pub(crate) dest_adopted: bool,
+    ///
+    /// ★ THE ADOPT ID IN PLACE OF THE FLAG (D10; ruling PH48; wire minor 53; the step 1 plan's §3.60 item 2.4 and
+    /// §3.62 item 6.1): the adopt id of the newest acknowledgement ([`TransferAck::CopyAdopted`]) from the saga's
+    /// destination; `None` while no acknowledgement came in this life of the orchestrator (the flag's `false`). The
+    /// promote names it (0 with none: the query). RAM-ONLY, as the flag was: a restarted orchestrator learns it again
+    /// from the destination's re-drive, or asks with the query.
+    ///
+    /// [`TransferAck::CopyAdopted`]: vd_wire::intershard::TransferAck::CopyAdopted
+    pub(crate) adopt: Option<u64>,
     /// The universe tick this saga was INSERTED — the age anchor for the arrival shield's leak bound.
     /// Deliberately NOT [`LiveSaga::since`], which `scan_deadlines` re-arms to `now` on every re-drive:
     /// anchoring the cap there would refresh the shield forever on exactly the wedged saga the cap exists
@@ -134,7 +142,9 @@ pub(crate) fn arrival_dest(live: &LiveSaga) -> Option<RealmId> {
 }
 
 /// A pending create-on-trigger. Enqueued by [`SagaRuntimeRes::start_transfer`] and processed
-/// next tick (a stub-shard boundary-crossing request wires the real trigger at Slice 1d).
+/// next tick (a stub-shard boundary-crossing request wires the real trigger at Slice 1d). ★ D2a (slice 2; the step 1
+/// plan's §3.61): a loose start that a request queued in the orchestrator's inbox starts in that same tick, so its saga
+/// is stored before its grant leaves.
 pub(crate) struct PendingStart {
     pub(crate) ctx: SagaCtx,
     pub(crate) gateway: NodeId,
@@ -320,6 +330,19 @@ pub struct SagaRuntimeRes {
     /// Slice 3f-C: transient `TransientCrossingRequest`s whose dest `Realm` head was UNRESOLVED — no grant
     /// emitted (the source re-requests; the grant is idempotent, so a later-resolving realm still grants).
     pub(crate) transient_dest_unresolved: u64,
+    /// ★ D10 (ruling PH48; wire minor 53): the loose hand-over's old acknowledgements received — `BatchAdopted` and
+    /// the promote's `DropApplied` (step 12), which name no copy. This build no longer sends them, so they move no
+    /// saga: counted only (a shard of an older build in the cluster, D-31).
+    pub(crate) transient_old_acks: u64,
+    /// ★ D10's promote exit (ruling PH48; the step 1 plan's §3.62 item 6.4): the loose hand-overs that ended with a
+    /// counted loss in `PromoteAlone` — the source is dead, and the destination's proof says it holds no copy (it
+    /// restarted after its adopt), so no shard holds the thing. Example: System 7 dies after the galaxy adopted its
+    /// crate, and the galaxy restarts before the promote; the crate is lost and counted here.
+    pub(crate) transient_promote_alone_lost: u64,
+    /// ★ D10's proof rules (the step 1 plan's §3.62 item 6.4): the promote's proofs that moved no saga — an older id's
+    /// "no copy", a proof after the saga moved on (a promote sent again before the first proof came), a proof from a
+    /// node that is not the saga's destination, or a proof for no live saga. Counted only.
+    pub(crate) transient_other_proofs: u64,
     /// Slice 3f-D (Mechanism Y): crossing-origin durable-abort replies pending a source ack, keyed by the
     /// aborted `TransferId`. DURABLE (persisted via `StoreKey::AbortReply` + rehydrated) — the whole point is
     /// crash-durability of the latch-clear obligation, so an orchestrator restart between the abort and the

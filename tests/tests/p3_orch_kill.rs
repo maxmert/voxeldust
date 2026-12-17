@@ -17,8 +17,9 @@
 //! crash-phase sweep + the cut-warmup cell ride this same machinery and are owed next (DEFERRED.md D-6).
 
 use vd_tests::{
-    DEST, EndState, SHARD, assert_end_state, assert_transient_end_state, run_orch_kill_durable,
-    run_orch_kill_empty_batch, run_orch_kill_transient,
+    DEST, EndState, SHARD, assert_end_state, assert_transient_end_state,
+    run_orch_kill_after_an_empty_keep_ended, run_orch_kill_durable, run_orch_kill_empty_batch,
+    run_orch_kill_transient,
 };
 
 // ---- TRANSIENT class -------------------------------------------------------------------------------
@@ -70,6 +71,47 @@ fn g_end_kill_a_hand_over_that_moves_no_thing_ends_after_the_orchestrators_kill(
     assert_eq!(
         live, 0,
         "the hand-over that moved no thing ended after the rebuild"
+    );
+    assert_transient_end_state(
+        &mut out.topo,
+        out.subject,
+        &out.dead,
+        EndState::BatchCommittedAt { node: SHARD },
+    );
+}
+
+/// ★ G-END-AGAIN-KILL (limit (d)'s cure, E-3 again, end to end; a review of 2c; the track's decision under PH30; the
+/// step 1 plan's §3.64; ★ ADDED, written before its run). A loose thing's hand-over moves no thing: the source's emit
+/// refuses it as a stale exit, so the batch ships with no item (E-1). The destination keeps the batch, and the saga
+/// runs to its promote, which ends the keep. The orchestrator is killed at once, so the proof "ended" is dropped. The
+/// rebuilt orchestrator re-hydrates the saga in `AwaitPromote` with no id: its query finds no copy, it re-solicits the
+/// source, the source ships the batch with no item again, and the destination keeps it again with a new id (E-3
+/// again), which the saga promotes. Required, with the conservation check at each tick:
+/// 1. Anti-vacuity: the saga waits in `AwaitPromote` at the kill, and the rebuilt orchestrator re-hydrates it there.
+/// 2. No saga is live within 1 000 ticks of the rebuild.
+/// 3. The destination kept the batch twice, and the source shipped a re-solicit's batch with no item at least once.
+/// 4. The thing is held at the source alone.
+///
+/// Predicted: PASS. The control (E-3 again off: `keep_again` gives no id): FAILS at items 2 and 3 (the saga re-solicits
+/// without end, so one saga stays live, and the destination keeps the batch once).
+#[test]
+fn g_end_again_kill_a_hand_over_that_moves_no_thing_ends_after_its_proof_is_lost_with_the_orchestrator()
+ {
+    let (mut out, live, (kept, re_solicits_empty)) =
+        run_orch_kill_after_an_empty_keep_ended(0xD6_5E41);
+    assert_eq!(
+        out.recovered_states
+            .iter()
+            .filter(|s| s.contains("AwaitPromote"))
+            .count(),
+        2,
+        "anti-vacuity: the saga waits for its proof at the kill and after the rebuild: {:?}",
+        out.recovered_states,
+    );
+    assert_eq!(
+        (live, kept, re_solicits_empty >= 1),
+        (0, 2, true),
+        "the hand-over ends: no live saga, two keeps, a re-solicit's batch with no item"
     );
     assert_transient_end_state(
         &mut out.topo,

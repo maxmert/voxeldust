@@ -30,12 +30,13 @@ use vd_sim::io::{ShedReason, Transport};
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
 use vd_sim::saga::BatchHandoffPhase;
 use vd_sim::saga::{self, AbortReason, LivenessTuning, SagaCtx, SagaEvent, SagaState, SagaTuning};
+use vd_wire::intershard::CopyOutcome;
 use vd_wire::intershard::TRANSIENT_COMPLETE_STEP;
 use vd_wire::intershard::{
     CrossingRequest, DEMOTE_STEP, DemoteCmd, FLUSH_SOURCE_STEP, InterShardFlow, PROMOTE_STEP,
     PromoteCmd, RE_HOME_STEP, RE_SOLICIT_STEP, ReHomeCmd, ReHomeState, STUB_CROSSING_STEP,
     TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP,
-    TRANSIENT_RELEASE_STEP, TransferAck, TransferEnvelope, TransientCrossingGrant,
+    TRANSIENT_RELEASE_STEP, TransferAck, TransferEnvelope, TransientCopy, TransientCrossingGrant,
     TransientCrossingRequest, TransientHandoff, TransitionPayload, crossing_transfer_id,
     namespaced_transfer_id,
 };
@@ -165,6 +166,42 @@ fn flow_inbound(flow: &InterShardFlow) -> Inbound {
         class: MsgClass::Saga,
         bytes: postcard::to_allocvec(flow).expect("encode").into(),
     }
+}
+
+/// ★ D10's sender's rule (the step 1 plan's §3.62 item 6.2): the wire form of a shard→orchestrator `InterShardFlow`
+/// that the node `from` sent. Example: System 8's acknowledgement of its copy, as the orchestrator's inbox holds it.
+fn inbound_from(from: NodeId, flow: &InterShardFlow) -> Inbound {
+    Inbound::Wire {
+        from,
+        class: MsgClass::Saga,
+        bytes: postcard::to_allocvec(flow).expect("encode").into(),
+    }
+}
+
+/// ★ D10 (ruling PH48; wire minor 53): the adopt id that the rig's destination names in its acknowledgements (the
+/// first id of a shard's life whose draw is the test rig's).
+const DEST_ADOPT: u64 = 0x5eed_0000_0000_0001;
+
+/// ★ D10: the promote of one copy that the orchestrator sends to a loose hand-over's destination. Example: the promote
+/// of the galaxy's copy of a crate, by the id that the galaxy acknowledged.
+fn promote_copy(transfer: TransferId, fence: Fence, adopt: u64) -> InterShardFlow {
+    InterShardFlow::TransientPromote(TransientCopy {
+        transfer,
+        step_id: TRANSIENT_DROP_STEP,
+        fence,
+        adopt,
+    })
+}
+
+/// ★ D10: the discard of one copy that the orchestrator sends to the node that acknowledged it. It carries the genesis
+/// fence: no live saga names a token fence, and the destination reads no fence from a discard.
+fn discard_copy(transfer: TransferId, adopt: u64) -> InterShardFlow {
+    InterShardFlow::TransientDiscardCopy(TransientCopy {
+        transfer,
+        step_id: TRANSIENT_DISCARD_STEP,
+        fence: Fence::GENESIS,
+        adopt,
+    })
 }
 
 /// A `TransientHandoff` egress the orchestrator emits (the target asserts it against `flow_inbound`).
@@ -450,25 +487,100 @@ impl Rig {
         self.settle();
     }
 
-    /// The DEST acks `BatchAdopted` (D-7) — it now holds the batch as `Arriving`. Drives the
-    /// orchestrator's D-7b adopt-before-drop `TransientRelease` egress to the source.
+    /// The DEST acks `CopyAdopted` (D-7; ★ D10: the new arm names the copy's adopt id, [`DEST_ADOPT`]) — it now holds
+    /// the batch as `Arriving`. Drives the orchestrator's D-7b adopt-before-drop `TransientRelease` egress to the
+    /// source.
     fn batch_adopted(&mut self, transfer: TransferId) {
         self.dest
             .send(
                 ORCH,
                 MsgClass::Saga,
                 vd_sim::io::bytes(
-                    postcard::to_allocvec(&InterShardFlow::TransferAck(
-                        TransferAck::BatchAdopted {
-                            transfer_id: transfer,
-                            step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
-                        },
-                    ))
+                    postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::CopyAdopted {
+                        transfer_id: transfer,
+                        step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
+                        adopt: DEST_ADOPT,
+                    }))
                     .expect("encode"),
                 ),
             )
             .expect("sent");
         self.settle();
+    }
+
+    /// ★ D10: the acknowledgement of the copy `adopt` of `transfer`, from the DEST (`from_dest`) or from the SOURCE.
+    /// Example: System 8 acknowledges the copy that its restart adopted again, or System 7's node sends an
+    /// acknowledgement that no saga expects from it.
+    fn copy_adopted_by(&mut self, from_dest: bool, transfer: TransferId, adopt: u64) {
+        let peer = if from_dest {
+            &mut self.dest
+        } else {
+            &mut self.source
+        };
+        peer.send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::CopyAdopted {
+                    transfer_id: transfer,
+                    step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
+                    adopt,
+                }))
+                .expect("encode"),
+            ),
+        )
+        .expect("sent");
+        self.settle();
+    }
+
+    /// ★ D10: the SOURCE's `DropApplied` of `step_id` for the hand-over `transfer` (the release's proof, or the retire's).
+    fn drop_applied_of(&mut self, transfer: TransferId, step_id: u32) {
+        self.source
+            .send(
+                ORCH,
+                MsgClass::Saga,
+                vd_sim::io::bytes(
+                    postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::DropApplied {
+                        transfer_id: transfer,
+                        step_id,
+                    }))
+                    .expect("encode"),
+                ),
+            )
+            .expect("sent");
+        self.settle();
+    }
+
+    /// ★ D10: a loose thing's request from the DEST (`from_dest`) or from the SOURCE. Example: System 8's crate asks to
+    /// cross back to System 7.
+    fn transient_crossing_request_by(&mut self, from_dest: bool, req: TransientCrossingRequest) {
+        let peer = if from_dest {
+            &mut self.dest
+        } else {
+            &mut self.source
+        };
+        peer.send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::TransientCrossingRequest(req))
+                    .expect("encode"),
+            ),
+        )
+        .expect("sent");
+        self.settle();
+    }
+
+    /// ★ D10: the adopt id that the live saga of `transfer` holds (`None` before an acknowledgement, and after a restart
+    /// of the orchestrator).
+    fn adopt_of(&mut self, transfer: TransferId) -> Option<u64> {
+        self.orch
+            .world_mut()
+            .resource::<SagaRuntimeRes>()
+            .sagas
+            .get(&transfer)
+            .expect("saga live")
+            .adopt
     }
 
     /// A shard's `DropApplied` proof-of-apply (D-7b): `TRANSIENT_RELEASE_STEP` = the source
@@ -801,7 +913,7 @@ fn early_delivery_in_demoting_is_carried_into_promoting_and_never_lost() {
                 flushed_pose: None,
                 flushed_state: Vec::new(),
                 dead_observed_since: None,
-                dest_adopted: false,
+                adopt: None,
                 opened: UniverseTick(0),
             },
         );
@@ -1006,15 +1118,12 @@ fn transient_subject_commits_via_the_go_token_not_a_cas() {
         "the dest is NOT promoted until the source releases (no both-held window)"
     );
 
-    // PHASE 2 — the source's DropApplied(RELEASE) → the orchestrator PROMOTES the DEST only.
+    // PHASE 2 — the source's DropApplied(RELEASE) → the orchestrator PROMOTES the DEST only. ★ D10: the promote
+    // names the id that the destination acknowledged.
     rig.drop_applied(TRANSIENT_RELEASE_STEP);
     assert_eq!(
         rig.drain_dest(),
-        vec![flow_inbound(&handoff(
-            InterShardFlow::TransientDrop,
-            TRANSIENT_DROP_STEP,
-            Fence(9)
-        ))],
+        vec![flow_inbound(&promote_copy(XFER, Fence(9), DEST_ADOPT))],
         "the dest is told to PROMOTE (Arriving→Held) only after the source released"
     );
     assert!(
@@ -1022,9 +1131,9 @@ fn transient_subject_commits_via_the_go_token_not_a_cas() {
         "no source egress on the promote step"
     );
 
-    // PHASE 3 — the dest's DropApplied(DROP, promote-confirm) → the orchestrator tells the SOURCE
+    // PHASE 3 — the dest's PromoteProof (promote-confirm; ★ D10) → the orchestrator tells the SOURCE
     // to retire the retained Departing copy (ReleaseComplete).
-    rig.drop_applied(TRANSIENT_DROP_STEP);
+    dest_promote_applied(&mut rig, XFER);
     assert_eq!(
         rig.drain_source(),
         vec![flow_inbound(&handoff(
@@ -1062,16 +1171,25 @@ fn transient_subject_commits_via_the_go_token_not_a_cas() {
 
 #[test]
 fn a_transient_handoff_ack_with_no_go_token_is_a_loud_noop() {
-    // D-7d defensive: a `BatchAdopted` OR a `DropApplied` for a batch with NO LIVE saga (a
+    // D-7d defensive: a `CopyAdopted` OR a `DropApplied` for a batch with NO LIVE saga (a
     // stray/duplicate, or a batch that never started / already tombstoned) emits NOTHING — a no-op,
     // never a silent drop and never a panic. Covers `deliver`'s early-return on an absent saga
     // (`runtime.sagas.get_mut` → `None`), the same idempotency that absorbs a redelivered ack after
     // the BatchHandoff tail tombstoned.
+    //
+    // ★ CORRECTED by D10's rules (ruling PH48; the step 1 plan's §3.62 item 6.2): an acknowledgement with no live
+    // saga now gets the discard of that one copy, sent to the node that acknowledged it (D2: the hand-over ended),
+    // and no promote. Example: the galaxy acknowledges a late copy of a crate's batch after the crate's saga ended;
+    // the orchestrator answers with the discard of that copy.
     let mut rig = Rig::new();
     let _ = (rig.drain_source(), rig.drain_dest());
     rig.batch_adopted(XFER); // no prior trigger → no live saga for XFER
     assert!(rig.drain_source().is_empty(), "no saga ⇒ no release");
-    assert!(rig.drain_dest().is_empty(), "no saga ⇒ no promote");
+    assert_eq!(
+        rig.drain_dest(),
+        vec![flow_inbound(&discard_copy(XFER, DEST_ADOPT))],
+        "no saga ⇒ no promote, and the discard of the acknowledged copy"
+    );
     rig.drop_applied(TRANSIENT_RELEASE_STEP); // also no saga → deliver early-returns (None arm)
     assert!(
         rig.drain_source().is_empty(),
@@ -2295,7 +2413,7 @@ fn active_transfers_reports_the_live_triple_and_is_empty_when_idle() {
             flushed_pose: None,
             flushed_state: Vec::new(),
             dead_observed_since: None,
-            dest_adopted: false,
+            adopt: None,
             opened: UniverseTick(0),
         },
     );
@@ -2319,7 +2437,7 @@ fn live_in(state: SagaState, class: vd_core::entity_kind::DurabilityClass) -> Li
         flushed_pose: None,
         flushed_state: Vec::new(),
         dead_observed_since: None,
-        dest_adopted: false,
+        adopt: None,
         opened: UniverseTick(0),
     }
 }
@@ -2429,7 +2547,7 @@ fn arriving_dest_realms_excludes_a_parked_rehome_saga() {
             flushed_pose: None,
             flushed_state: Vec::new(),
             dead_observed_since: None,
-            dest_adopted: false,
+            adopt: None,
             opened: UniverseTick(0),
         },
     );
@@ -2580,7 +2698,7 @@ fn inject_saga(runtime: &mut SagaRuntimeRes, state: SagaState, since: UniverseTi
             flushed_pose: None,
             flushed_state: Vec::new(),
             dead_observed_since: None,
-            dest_adopted: false,
+            adopt: None,
             opened: UniverseTick(0),
         },
     );
@@ -3361,17 +3479,17 @@ fn scan_deadlines_resolves_a_batch_handoff_with_a_dead_participant() {
         EpochId(1),
         UniverseTick(8 + saga::DEFAULT_ABORT_DEADLINE_TICKS),
     );
+    // ★ CORRECTED by D2b (slice 2; ruling PH48; the step 1 plan's §3.61): the resolution promotes the dest alone and
+    // keeps the saga live in `PromoteAlone` until the dest's proof (before D2b it tombstoned the saga at once).
     assert_eq!(
         runtime.live(),
-        0,
-        "the dead-source resolution tombstoned the saga"
+        1,
+        "the dead-source resolution keeps the saga live until the promote's proof"
     );
+    // ★ D10: the injected saga holds no adopt id, so its promote is the query (id 0; §3.62 item 4).
+    let self_promote = promote_copy(XFER, Fence(2), 0);
     assert!(
-        flows_to_node(&outbox, DEST).contains(&InterShardFlow::TransientDrop(TransientHandoff {
-            transfer: XFER,
-            step_id: TRANSIENT_DROP_STEP,
-            fence: Fence(2),
-        })),
+        flows_to_node(&outbox, DEST).contains(&self_promote),
         "self-promote to the dest: {:?}",
         outbox.0
     );
@@ -3382,6 +3500,30 @@ fn scan_deadlines_resolves_a_batch_handoff_with_a_dead_participant() {
         0,
         "a POST-adopt source death is a zero-loss self-promote, NOT a counted loss"
     );
+    // ★ ADDED by D2b: the next deadline (the redrive deadline, 8 ticks) sends the promote again and counts no
+    // second resolution; the dest's proof then ends the saga.
+    let after = UniverseTick(8 + saga::DEFAULT_ABORT_DEADLINE_TICKS + 8);
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), after);
+    assert_eq!(
+        (
+            flows_to_node(&outbox, DEST).contains(&self_promote),
+            runtime.source_unreachable_resolutions(),
+            runtime.live(),
+        ),
+        (true, 1, 1),
+        "(the promote again, the dead-source resolutions, the live sagas) at the next deadline"
+    );
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        after,
+        XFER,
+        SagaEvent::DestDropApplied,
+    );
+    assert_eq!(runtime.live(), 0, "the dest's proof ends the saga");
 
     // DEST dead → abandon the source copy — but the DESTRUCTIVE abandon (irreversible accounted loss)
     // is gated behind the LARGE abort budget from the FIRST confirmed-dead observation (the CSCALE-1
@@ -3564,7 +3706,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         "a post-adopt phase resolves as a zero-loss self-promote, NOT a PreAdopt discard"
     );
 
-    // (v) CA-1 S3/S4 OVER-DISCARD SAFETY: source DEAD, PAST budget, AwaitAdopt, `dest_adopted = true`,
+    // (v) CA-1 S3/S4 OVER-DISCARD SAFETY: source DEAD, PAST budget, AwaitAdopt, an adopt id latched,
     // and the dest is ALIVE (not confirmed dead) → `defer_to_dest` skips the source resolution and,
     // since the dest is alive, falls to the neutral re-drive → Timeout, NOT the discard. The batch the
     // dest actually holds is never over-discarded; the same-tick drain advances the phase off the
@@ -3587,11 +3729,99 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     assert_eq!(
         ev,
         SagaEvent::Timeout,
-        "dest_adopted + live dest suppresses the pre-adopt discard (defer to the dest, re-drive)"
+        "a latched adopt id + live dest suppresses the pre-adopt discard (defer to the dest, re-drive)"
     );
     assert_eq!(
         dos, None,
         "deferring to a live dest clears the moot source budget anchor"
+    );
+}
+
+/// ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): in `PromoteAlone` the dest holds the batch,
+/// so a dead source past its budget gives a timeout (the promote again), never a second resolution; a dead dest past
+/// its budget gives the abandon. `dest_holds_the_batch` classifies every phase. Example: System 7 died after the
+/// galaxy adopted its crate and the saga promotes the galaxy alone; each later deadline only sends the promote again.
+#[test]
+fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
+    let tuning = SagaTuning::default();
+    let c = ctx(DurabilityClass::Transient, Fence(1));
+    let promote_alone = SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::PromoteAlone,
+        new_fence: Fence(2),
+    };
+    let empty = ShardProfile::build(CapRequest::default()).expect("empty profile");
+    let roster: BTreeMap<NodeId, ShardProfile> = [(NodeId(9), empty)].into_iter().collect();
+    let req = CapRequest::default();
+    let mut liveness = LivenessTracker::new(LivenessTuning::default()); // n = 1
+    liveness.record_unreachable(SOURCE, UniverseTick(0));
+    let mut dos = Some((SOURCE, UniverseTick(0)));
+    let ev = rehome_event_for(
+        &promote_alone,
+        &c,
+        &liveness,
+        &mut dos,
+        &tuning,
+        UniverseTick(24),
+        &roster,
+        &req,
+        DEST,
+        Some(NodeId(9)),
+        false,
+    );
+    assert_eq!(
+        (ev, dos),
+        (SagaEvent::Timeout, None),
+        "a dead source past its budget in PromoteAlone: a timeout, and the moot source anchor cleared"
+    );
+    liveness.record_unreachable(DEST, UniverseTick(30));
+    let mut dos = None;
+    let first = rehome_event_for(
+        &promote_alone,
+        &c,
+        &liveness,
+        &mut dos,
+        &tuning,
+        UniverseTick(30),
+        &roster,
+        &req,
+        DEST,
+        Some(NodeId(9)),
+        false,
+    );
+    let past = rehome_event_for(
+        &promote_alone,
+        &c,
+        &liveness,
+        &mut dos,
+        &tuning,
+        UniverseTick(54),
+        &roster,
+        &req,
+        DEST,
+        Some(NodeId(9)),
+        false,
+    );
+    assert_eq!(
+        (first, past),
+        (SagaEvent::Timeout, SagaEvent::DestUnreachable),
+        "a dead dest in PromoteAlone: a timeout within its budget, the abandon past it"
+    );
+    let held: Vec<bool> = [
+        BatchHandoffPhase::AwaitAdopt,
+        BatchHandoffPhase::AwaitRelease,
+        BatchHandoffPhase::AwaitPromote,
+        BatchHandoffPhase::AwaitComplete,
+        BatchHandoffPhase::PromoteAlone,
+    ]
+    .into_iter()
+    .flat_map(|phase| [false, true].map(|adopted| dest_holds_the_batch(phase, adopted)))
+    .collect();
+    assert_eq!(
+        held,
+        vec![
+            false, true, false, false, false, false, false, false, true, true
+        ],
+        "the dest holds the batch in AwaitAdopt once adopted, and always in PromoteAlone"
     );
 }
 
@@ -3800,7 +4030,7 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
 
 #[test]
 fn latch_adopted_from_inbox_latches_only_a_present_sagas_batch_adopted() {
-    // CA-1 S3/S4 — the pre-scan latch pass sets `dest_adopted` ONLY for a `BatchAdopted` (in a Saga-class
+    // CA-1 S3/S4 — the pre-scan latch pass sets the adopt id ONLY for a `CopyAdopted` (in a Saga-class
     // Wire) whose transfer names a LIVE saga. Covers every branch: a non-Saga inbound is skipped; a
     // Saga-class non-`BatchAdopted` arm is skipped; a `BatchAdopted` for an ABSENT saga is a no-op; a
     // `BatchAdopted` for the PRESENT XFER saga latches it.
@@ -3813,11 +4043,17 @@ fn latch_adopted_from_inbox_latches_only_a_present_sagas_batch_adopted() {
         },
         UniverseTick(0),
     );
-    let batch_adopted = |t| {
-        flow_inbound(&InterShardFlow::TransferAck(TransferAck::BatchAdopted {
-            transfer_id: t,
-            step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
-        }))
+    // ★ CORRECTED by D10's sender's rule (§3.62 item 6.2): the acknowledgements come from a named node; only the
+    // saga's destination's sets the id (they came from the orchestrator's own id before, which no saga names).
+    let batch_adopted = |from, t, adopt| {
+        inbound_from(
+            from,
+            &InterShardFlow::TransferAck(TransferAck::CopyAdopted {
+                transfer_id: t,
+                step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
+                adopt,
+            }),
+        )
     };
     let inbox = InboundBox(vec![
         // (1-false) a non-Saga-Wire inbound → skipped.
@@ -3829,14 +4065,17 @@ fn latch_adopted_from_inbox_latches_only_a_present_sagas_batch_adopted() {
         // (2-false) a Saga-class Wire that is NOT a BatchAdopted → skipped.
         demote_wire(Fence(2)),
         // (3-false) a BatchAdopted for an ABSENT saga → no-op (no such saga).
-        batch_adopted(TransferId(999)),
-        // (all-true) a BatchAdopted for the PRESENT XFER saga → latch it.
-        batch_adopted(XFER),
+        batch_adopted(DEST, TransferId(999), DEST_ADOPT),
+        // ★ (4-false) a BatchAdopted for the PRESENT saga from a node that is not its destination → no latch.
+        batch_adopted(SOURCE, XFER, DEST_ADOPT_AGAIN),
+        // (all-true) a BatchAdopted for the PRESENT XFER saga from its destination → latch it.
+        batch_adopted(DEST, XFER, DEST_ADOPT),
     ]);
     latch_adopted_from_inbox(&mut runtime, &inbox);
-    assert!(
-        runtime.sagas.get(&XFER).expect("saga present").dest_adopted,
-        "the present saga's dest_adopted latched from its BatchAdopted"
+    assert_eq!(
+        runtime.sagas.get(&XFER).expect("saga present").adopt,
+        Some(DEST_ADOPT),
+        "the present saga's adopt id latched from its CopyAdopted"
     );
 }
 
@@ -3882,19 +4121,22 @@ fn pre_scan_latch_suppresses_the_await_adopt_over_discard_on_the_maturity_tick()
         EpochId(1),
         anchor,
     );
-    let inbox = InboundBox(vec![flow_inbound(&InterShardFlow::TransferAck(
-        TransferAck::BatchAdopted {
+    // ★ CORRECTED by D10's sender's rule (§3.62 item 6.2): the racing acknowledgement comes from the saga's destination.
+    let inbox = InboundBox(vec![inbound_from(
+        DEST,
+        &InterShardFlow::TransferAck(TransferAck::CopyAdopted {
             transfer_id: XFER,
             step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
-        },
-    ))]);
+            adopt: DEST_ADOPT,
+        }),
+    )]);
     latch_adopted_from_inbox(&mut runtime, &inbox); // the pre-scan pass drive_sagas runs FIRST
     let mut outbox = OutboundBox::default();
     scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), maturity);
     assert_eq!(
         runtime.live(),
         1,
-        "the racing BatchAdopted latched dest_adopted → the discard is suppressed, the saga survives"
+        "the racing CopyAdopted latched the adopt id → the discard is suppressed, the saga survives"
     );
     assert_eq!(runtime.batch_lost_source_crash(), 0, "NO over-discard");
     assert!(
@@ -3955,11 +4197,7 @@ fn pre_scan_latch_suppresses_the_await_adopt_over_discard_on_the_maturity_tick()
     // routes the adopted-then-dead dest to the budget-gated `DestUnreachable` abandon + tombstone.
     let mut runtime = mk();
     runtime.liveness.record_unreachable(DEST, UniverseTick(8)); // the dest is ALSO confirmed dead
-    runtime
-        .sagas
-        .get_mut(&XFER)
-        .expect("saga present")
-        .dest_adopted = true; // it had adopted before dying
+    runtime.sagas.get_mut(&XFER).expect("saga present").adopt = Some(DEST_ADOPT); // it had adopted before dying
     let mut dir = mk_dir();
     scan_deadlines(
         &mut runtime,
@@ -4651,7 +4889,7 @@ fn inject_saga_id(
             flushed_pose: None,
             flushed_state: Vec::new(),
             dead_observed_since: None,
-            dest_adopted: false,
+            adopt: None,
             opened: UniverseTick(0),
         },
     );
@@ -5647,5 +5885,700 @@ fn g_hull_rehome_d_no_exterior_crossing_starts_toward_a_dead_destination_until_i
             rig.count(SagaRuntimeRes::exterior_crossings_started),
         ),
         (1, 1)
+    );
+}
+
+// ── ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-5 and G-LATE-6) ──────────────────────────────
+//
+// A copy of a step can come at any later time (the fabric delivers at least once, and a shard's outbox sends a
+// `Retained` frame again at its next boot). These tests assert the cure's result, so each one fails on the code
+// before slice 2. Example: a crate left the galaxy for System 8 an hour ago, and a late batch from System 7 makes an
+// `Arriving` crate in the galaxy.
+
+/// ★ G-LATE-5 (D2): the orchestrator answers an acknowledgement of a hand-over that has no live saga (it ended, or
+/// this orchestrator never started it) with the existing discard to the node that sent it, so the destination
+/// removes a copy that a late batch made and ends its kept id. The discard carries the genesis fence: no live saga
+/// names a token fence, and the destination reads no fence from a discard. ★ CORRECTED by D10 (ruling PH48; the step
+/// 1 plan's §3.60 item 2.3 and §3.62 item 6.2): the answer is the discard of the acknowledged copy (its adopt id),
+/// never the old discard of the whole batch.
+#[test]
+fn g_late_5_an_acknowledgement_of_an_ended_hand_over_is_answered_with_its_discard() {
+    let mut rig = Rig::new();
+    let _ = (rig.drain_source(), rig.drain_dest());
+    rig.batch_adopted(XFER); // no live saga for XFER
+    assert_eq!(
+        rig.drain_dest(),
+        vec![flow_inbound(&discard_copy(XFER, DEST_ADOPT))],
+        "the destination that acknowledged an ended hand-over gets the discard of that copy"
+    );
+    assert!(
+        rig.drain_source().is_empty(),
+        "nothing goes to a source that no saga names"
+    );
+    assert_eq!(rig.live(), 0, "the answer starts no saga");
+}
+
+/// ★ G-LATE-6 (D2a, D2's condition): the orchestrator stores a loose thing's saga and its go-token in the tick that
+/// sends its grant (persist-before-effect), so "no live saga" always means "the hand-over ended". Example: the
+/// orchestrator crashes in the tick that grants a crate's crossing out of System 7; at its next boot it reads the
+/// crate's saga from its store, so the crate's first acknowledgement drives that saga and never brings a discard.
+#[test]
+fn g_late_6_a_loose_things_saga_is_stored_in_the_tick_that_sends_its_grant() {
+    let mut rig = Rig::new();
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    let _ = rig.drain_source(); // discard the LeaseGrant reply (seeding artifact)
+    rig.transient_crossing_request(transient_req(Fence(2))); // ONE tick: the grant leaves at its end
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    let grants = rig.drain_source().len();
+    let saga_stored = rig.store.get(&StoreKey::Saga(batch).bytes()).is_some();
+    let token_stored = rig
+        .store
+        .get(&StoreKey::BatchGo(BatchId(batch)).bytes())
+        .is_some();
+    let live = rig.live();
+    assert_eq!(
+        (grants, saga_stored, token_stored, live),
+        (1, true, true, 1),
+        "the grant, the saga's store record, its token's store record and the live saga come in one tick"
+    );
+    // The census reader counts the same two records by their families.
+    assert_eq!(hand_over_records(&rig.store), (1, 1));
+}
+
+/// The DEST's proof that it applied a loose thing's promote for `batch`. ★ D10: the new arm (`PromoteProof`) names the
+/// promoted copy's adopt id ([`DEST_ADOPT`]) and its outcome.
+fn dest_promote_applied(rig: &mut Rig, batch: TransferId) {
+    dest_proves(rig, batch, DEST_ADOPT, CopyOutcome::Promoted);
+}
+
+/// ★ D10: the DEST's proof of a promote of (`batch`, `adopt`) with `outcome`.
+fn dest_proves(rig: &mut Rig, batch: TransferId, adopt: u64, outcome: CopyOutcome) {
+    rig.dest
+        .send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::PromoteProof {
+                    transfer_id: batch,
+                    step_id: TRANSIENT_DROP_STEP,
+                    adopt,
+                    outcome,
+                }))
+                .expect("encode"),
+            ),
+        )
+        .expect("sent");
+    rig.settle();
+}
+
+/// ★ G-LATE-6b (D2a across a kill; the advisor's gate after the 2a runs): the orchestrator dies in the tick that sent
+/// a crate's grant and comes back from its store. The crate's first acknowledgement then drives the stored saga (the
+/// release to the source) and never brings a discard. Example: the orchestrator crashes as it grants a crate's
+/// crossing out of System 7; the galaxy adopts the crate's batch; the rebuilt orchestrator releases System 7's copy.
+#[test]
+fn g_late_6b_a_grant_whose_orchestrator_died_in_its_tick_still_has_its_saga() {
+    let mut rig = Rig::new();
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    let _ = rig.drain_source(); // discard the LeaseGrant reply (seeding artifact)
+    rig.transient_crossing_request(transient_req(Fence(2))); // ONE tick: the grant leaves at its end
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    let _ = (rig.drain_source(), rig.drain_dest());
+    rig.rebuild(); // the orchestrator dies after that tick and comes back from its store
+    rig.batch_adopted(batch);
+    let release = flow_inbound(&InterShardFlow::TransientRelease(TransientHandoff {
+        transfer: batch,
+        step_id: TRANSIENT_RELEASE_STEP,
+        fence: realm_fence,
+    }));
+    // ★ CORRECTED by D10: the discard that D2 would send is the discard of the acknowledged copy.
+    let discard = flow_inbound(&discard_copy(batch, DEST_ADOPT));
+    let to_source = rig.drain_source();
+    let to_dest = rig.drain_dest();
+    assert_eq!(
+        (to_source.contains(&release), to_dest.contains(&discard)),
+        (true, false),
+        "the rebuilt orchestrator releases the source's copy and sends the destination no discard: to the source \
+         {to_source:?}, to the destination {to_dest:?}"
+    );
+}
+
+/// ★ G-LATE-9 (D2's condition at a dead source; the advisor's hole 1 after the 2a runs): a dead source's
+/// self-promote keeps the saga live until the destination confirms the promote. So an acknowledgement that the
+/// destination sent before the promote reached it never brings a discard, and a discard can never overtake the
+/// promote. Example: System 7 dies after the galaxy adopted its crate; the orchestrator promotes the galaxy's copy;
+/// the galaxy's acknowledgement of the batch, sent one tick before the promote came, reaches the orchestrator after
+/// it; the crate must stay in the galaxy.
+#[test]
+fn g_late_9_a_dead_sources_self_promote_ends_its_saga_only_at_the_promotes_proof() {
+    let mut rig = Rig::new();
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    let _ = rig.drain_source();
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    rig.settle(); // the saga starts (AwaitAdopt)
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    rig.batch_adopted(batch); // AwaitRelease: the release goes to the source, which never answers
+    // The pin (green today): the release's bytes that G-LATE-6b expects, so 6b turns green for the right reason.
+    let release = flow_inbound(&InterShardFlow::TransientRelease(TransientHandoff {
+        transfer: batch,
+        step_id: TRANSIENT_RELEASE_STEP,
+        fence: realm_fence,
+    }));
+    assert!(
+        rig.drain_source().contains(&release),
+        "the destination's first acknowledgement releases the source's copy"
+    );
+    let _ = rig.drain_dest();
+    // ★ D10: the self-promote names the id that the destination acknowledged.
+    let promote = flow_inbound(&promote_copy(batch, realm_fence, DEST_ADOPT));
+    let mut promoted = false;
+    for _ in 0..64 {
+        let now = rig.orch.world_mut().resource::<ClockSample>().universe_tick;
+        rig.orch
+            .world_mut()
+            .resource_mut::<SagaRuntimeRes>()
+            .liveness
+            .record_unreachable(SOURCE, now);
+        rig.settle();
+        if rig.drain_dest().contains(&promote) {
+            promoted = true;
+            break;
+        }
+    }
+    let live_after_promote = rig.live();
+    rig.batch_adopted(batch); // the destination's acknowledgement, sent before the promote reached it
+    // ★ CORRECTED by D10: the discard that D2 would send is the discard of the acknowledged copy.
+    let discard = flow_inbound(&discard_copy(batch, DEST_ADOPT));
+    let discarded = rig.drain_dest().contains(&discard);
+    assert_eq!(
+        (promoted, live_after_promote, discarded),
+        (true, 1, false),
+        "(the self-promote went to the destination, live sagas after it, a discard after the late acknowledgement)"
+    );
+    dest_promote_applied(&mut rig, batch);
+    assert_eq!(rig.live(), 0, "the promote's proof ends the saga");
+}
+
+/// ★ D10: the id of the copy that System 8 adopts after its restart (the first id of another life).
+const DEST_ADOPT_AGAIN: u64 = 0x7777_0000_0000_0001;
+
+/// ★ D10: a crate's loose hand-over from System 7 (SOURCE) to System 8 (DEST, its realm fence 4) that waits for its
+/// promote's proof: System 8 acknowledged its copy ([`DEST_ADOPT`]), System 7 released its own, and the promote went
+/// to System 8. Returns the hand-over's id and the realm fence, with the peers' queues drained.
+fn loose_saga_awaiting_its_promote(rig: &mut Rig) -> (TransferId, Fence) {
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    let _ = rig.drain_source();
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    rig.settle(); // the saga starts (AwaitAdopt)
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    rig.batch_adopted(batch);
+    rig.drop_applied_of(batch, TRANSIENT_RELEASE_STEP);
+    assert_eq!(
+        (rig.saga_state(batch), rig.drain_dest()),
+        (
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitPromote,
+                new_fence: realm_fence,
+            },
+            vec![flow_inbound(&promote_copy(batch, realm_fence, DEST_ADOPT))]
+        ),
+        "the saga waits for its promote's proof"
+    );
+    let _ = rig.drain_source();
+    (batch, realm_fence)
+}
+
+/// ★ D10: settles of the orchestrator until `flow` reaches the DEST (at most 64); whether it came. The re-drive of a
+/// saga's step waits for its deadline.
+fn settle_until_dest_gets(rig: &mut Rig, flow: &InterShardFlow) -> bool {
+    let wanted = flow_inbound(flow);
+    for _ in 0..64 {
+        rig.settle();
+        if rig.drain_dest().contains(&wanted) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ★ D10: the retire of the source's copy that a loose saga sends when its promote is proven.
+fn retire_of(batch: TransferId, realm_fence: Fence) -> Inbound {
+    flow_inbound(&InterShardFlow::ReleaseComplete(TransientHandoff {
+        transfer: batch,
+        step_id: TRANSIENT_RELEASE_STEP,
+        fence: realm_fence,
+    }))
+}
+
+/// The state that a loose saga takes when its promote is proven.
+fn await_complete(realm_fence: Fence) -> SagaState {
+    SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::AwaitComplete,
+        new_fence: realm_fence,
+    }
+}
+
+/// ★ G-EXIT-1, THE ORCHESTRATOR'S PART (D10's promote exit, case 1; ruling PH48; the step 1 plan's §3.62 items 4, 6.4
+/// and 12; written before the run). The orchestrator dies after it sent the promote of a crate's copy to System 8, and
+/// it comes back from its store: the saga reads `AwaitPromote` with no adopt id (the id lived in RAM). Required, all
+/// exact:
+/// 1. The rebuilt saga holds no id, and its promote (the re-drive) is the query: it names the id 0.
+/// 2. System 8's proof of the query, "promoted" (its copy is held, so the hand-over ended there), moves the saga to
+///    `AwaitComplete`, and the retire goes to System 7.
+///
+/// Predicted with the arms and today's rules: PASS (today each proof of the destination moves the saga on). A gate that
+/// the rules must keep.
+#[test]
+fn g_exit_1_a_rebuilt_saga_queries_its_destination_and_takes_its_proof() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    rig.rebuild();
+    let queried = settle_until_dest_gets(&mut rig, &promote_copy(batch, realm_fence, 0));
+    let adopt = rig.adopt_of(batch);
+    dest_proves(&mut rig, batch, 0, CopyOutcome::Promoted);
+    assert_eq!(
+        (
+            queried,
+            adopt,
+            rig.saga_state(batch),
+            rig.drain_source().contains(&retire_of(batch, realm_fence))
+        ),
+        (true, None, await_complete(realm_fence), true),
+        "(the query went, the rebuilt saga's id, its state after the proof, the retire went)"
+    );
+}
+
+/// ★ G-EXIT-3, THE ORCHESTRATOR'S PART (D10's promote exit, case 3, and D5's re-solicit; rulings PH48 and PH47; the step
+/// 1 plan's §3.62 items 6.4, 7 and 12; written before the run). System 8 restarted after its adopt, so its proof of the
+/// crate's promote says "no copy". Required, all exact:
+/// 1. The saga stays in `AwaitPromote`, and the re-solicit goes to System 7 with the hand-over's id, its step 18, the
+///    thing's key, the destination node, its realm and the realm's fence, as the grant named them.
+/// 2. System 8 adopts the batch that System 7 ships again (a new id a2): its acknowledgement sets the saga's id, and
+///    the next promote names a2.
+/// 3. The proof (a2, "promoted") moves the saga to `AwaitComplete`, and the retire goes to System 7.
+///
+/// Item 4 (the same proof in `PromoteAlone`) is the next test. Predicted with the arms and today's rules: FAILS at item
+/// 1 (the proof of "no copy" moves the saga to `AwaitComplete`, and no re-solicit goes).
+#[test]
+fn g_exit_3_a_proof_of_no_copy_brings_the_re_solicit_and_the_new_copy_is_promoted() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::NoCopy);
+    let re_solicit = flow_inbound(&InterShardFlow::TransientReSolicit(
+        vd_wire::intershard::TransientReSolicit {
+            transfer: batch,
+            step_id: RE_SOLICIT_STEP,
+            subject: subject(),
+            dest: DEST,
+            to_realm: TO_REALM,
+            dst_realm_fence: realm_fence,
+        },
+    ));
+    assert_eq!(
+        (rig.saga_state(batch), rig.drain_source()),
+        (
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitPromote,
+                new_fence: realm_fence,
+            },
+            vec![re_solicit]
+        ),
+        "the saga waits, and the re-solicit goes to the source"
+    );
+    rig.copy_adopted_by(true, batch, DEST_ADOPT_AGAIN);
+    let adopt = rig.adopt_of(batch);
+    let promoted_again = settle_until_dest_gets(
+        &mut rig,
+        &promote_copy(batch, realm_fence, DEST_ADOPT_AGAIN),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT_AGAIN, CopyOutcome::Promoted);
+    assert_eq!(
+        (
+            adopt,
+            promoted_again,
+            rig.saga_state(batch),
+            rig.drain_source().contains(&retire_of(batch, realm_fence))
+        ),
+        (
+            Some(DEST_ADOPT_AGAIN),
+            true,
+            await_complete(realm_fence),
+            true
+        ),
+        "(the saga's id, the promote of the new copy went, the state after its proof, the retire went)"
+    );
+}
+
+/// ★ G-EXIT-3, ITEM 4 (D10's promote exit in `PromoteAlone`; ruling PH48; the step 1 plan's §3.62 items 6.4 and 12;
+/// written before the run). System 7 dies after it released the crate, so the saga promotes System 8's copy by itself
+/// (`PromoteAlone`); System 8 restarted after its adopt, so its proof says "no copy". No shard holds the crate.
+/// Required, all exact: the saga ends, and one loss is counted (`transient_promote_alone_lost`).
+///
+/// Predicted with the arms and today's rules: FAILS at the count (the proof ends the saga as a proven promote, and no
+/// loss is counted).
+#[test]
+fn g_exit_3_in_promote_alone_a_proof_of_no_copy_ends_the_saga_with_one_counted_loss() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    let alone = SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::PromoteAlone,
+        new_fence: realm_fence,
+    };
+    let mut reached = false;
+    for _ in 0..64 {
+        let now = rig.orch.world_mut().resource::<ClockSample>().universe_tick;
+        rig.orch
+            .world_mut()
+            .resource_mut::<SagaRuntimeRes>()
+            .liveness
+            .record_unreachable(SOURCE, now);
+        rig.settle();
+        if rig.saga_state(batch) == alone {
+            reached = true;
+            break;
+        }
+    }
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::NoCopy);
+    assert_eq!(
+        (
+            reached,
+            rig.live(),
+            rig.count(|r| r.transient_promote_alone_lost)
+        ),
+        (true, 0, 1),
+        "(the saga promoted alone, live sagas after the proof, the losses counted)"
+    );
+}
+
+/// ★ G-END-AGAIN, THE ORCHESTRATOR'S PART (limit (d) of 2c's rules and its cure, E-3 again; the track's decision under
+/// PH30; the step 1 plan's §3.63; ★ ADDED, written before its run). A crate's hand-over moves no thing (the crate came
+/// to rest between its request and its grant), so System 8 keeps the batch with no item. Its promote ends the keep,
+/// and the orchestrator dies before the proof "ended" comes; it comes back from its store with no id. Required, all
+/// exact:
+/// 1. The rebuilt saga's promote is the query (the id 0). System 8's proof of the query says "no copy": the saga stays
+///    in `AwaitPromote`, and the re-solicit goes to System 7.
+/// 2. System 8 keeps the batch that System 7 ships again (E-3 again: a new id a2). Its acknowledgement sets the saga's
+///    id, and the next promote names a2.
+/// 3. The proof (a2, "ended") moves the saga to `AwaitComplete`, and the retire goes to System 7.
+///
+/// Predicted: PASS (the orchestrator's rules of 2c; the cure acts at System 8, in vd-sim's G-END-AGAIN).
+#[test]
+fn g_end_again_a_rebuilt_saga_whose_keep_ended_unseen_re_solicits_and_ends_by_the_new_id() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    rig.rebuild();
+    let queried = settle_until_dest_gets(&mut rig, &promote_copy(batch, realm_fence, 0));
+    let _ = rig.drain_source();
+    dest_proves(&mut rig, batch, 0, CopyOutcome::NoCopy);
+    let re_solicit = flow_inbound(&InterShardFlow::TransientReSolicit(
+        vd_wire::intershard::TransientReSolicit {
+            transfer: batch,
+            step_id: RE_SOLICIT_STEP,
+            subject: subject(),
+            dest: DEST,
+            to_realm: TO_REALM,
+            dst_realm_fence: realm_fence,
+        },
+    ));
+    let after_query = (queried, rig.saga_state(batch), rig.drain_source());
+    rig.copy_adopted_by(true, batch, DEST_ADOPT_AGAIN);
+    let adopt = rig.adopt_of(batch);
+    let promoted_again = settle_until_dest_gets(
+        &mut rig,
+        &promote_copy(batch, realm_fence, DEST_ADOPT_AGAIN),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT_AGAIN, CopyOutcome::Ended);
+    assert_eq!(
+        (
+            after_query,
+            adopt,
+            promoted_again,
+            rig.saga_state(batch),
+            rig.drain_source().contains(&retire_of(batch, realm_fence))
+        ),
+        (
+            (
+                true,
+                SagaState::BatchHandoff {
+                    phase: BatchHandoffPhase::AwaitPromote,
+                    new_fence: realm_fence,
+                },
+                vec![re_solicit]
+            ),
+            Some(DEST_ADOPT_AGAIN),
+            true,
+            await_complete(realm_fence),
+            true
+        ),
+        "(after the query's proof, the saga's id, the promote of a2 went, the state after its proof, the retire went)"
+    );
+}
+
+/// ★ G-EXIT-4 (the request proves the promote; ruling PH48; the step 1 plan's §3.62 items 5 and 12; written before the
+/// run). System 8 promoted the crate, and its proof was lost; the crate flies on and asks to cross back to System 7.
+/// Its request comes from System 8's node, for the saga's thing, from the saga's destination realm, with the saga's
+/// id as its stay. Required, all exact:
+/// 1. Four other requests change no saga: one from System 7's node, one for another thing, one with another stay and
+///    one from another realm (each before System 7's realm has a head, so none starts a hand-over).
+/// 2. The true request moves the saga to `AwaitComplete`, the retire goes to System 7, and the grant of the new
+///    hand-over goes to System 8.
+///
+/// Predicted with the arms and today's rules: FAILS at item 2 (the saga stays in `AwaitPromote`).
+#[test]
+fn g_exit_4_the_destinations_request_for_the_thing_proves_the_promote() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    let back = TransientCrossingRequest {
+        subject: subject(),
+        from_realm: TO_REALM,
+        to_realm: FROM_REALM,
+        src_realm_fence: realm_fence,
+        to_parent: None,
+        stay: batch,
+    };
+    let another_thing = DirectoryKey::Entity(EntityId::pack(EntityKind::Debris, 1, 7, 4));
+    let controls = [
+        (false, back),
+        (
+            true,
+            TransientCrossingRequest {
+                subject: another_thing,
+                ..back
+            },
+        ),
+        (
+            true,
+            TransientCrossingRequest {
+                stay: TransferId(0x5151),
+                ..back
+            },
+        ),
+        (
+            true,
+            TransientCrossingRequest {
+                from_realm: RealmId::System(9),
+                ..back
+            },
+        ),
+    ];
+    let mut states = Vec::new();
+    for (from_dest, req) in controls {
+        rig.transient_crossing_request_by(from_dest, req);
+        states.push(rig.saga_state(batch));
+    }
+    let waits = SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::AwaitPromote,
+        new_fence: realm_fence,
+    };
+    assert_eq!(
+        (states, rig.drain_source(), rig.drain_dest()),
+        (vec![waits; 4], vec![], vec![]),
+        "the other requests change no saga and send nothing"
+    );
+    let back_fence = Fence(6);
+    rig.grant_key(
+        DirectoryKey::Realm(FROM_REALM),
+        AuthorityRef::Shard(SOURCE),
+        back_fence,
+    );
+    let _ = (rig.drain_source(), rig.drain_dest());
+    rig.transient_crossing_request_by(true, back);
+    let grant = grant_wire(TransientCrossingGrant {
+        subject: subject(),
+        dest: SOURCE,
+        to_realm: FROM_REALM,
+        dst_realm_fence: back_fence,
+        batch: transient_batch_id(subject(), TO_REALM, realm_fence, batch),
+        to_parent: None,
+    });
+    assert_eq!(
+        (
+            rig.saga_state(batch),
+            rig.drain_source().contains(&retire_of(batch, realm_fence)),
+            rig.drain_dest().contains(&grant)
+        ),
+        (await_complete(realm_fence), true, true),
+        "(the saga's state, the retire went, the new hand-over's grant went)"
+    );
+}
+
+/// ★ G-LATE-11 (the saga follows the newest id; ruling PH48; the step 1 plan's §3.60 item 4 and §3.62 item 6; written
+/// before the run). The saga holds a1 ([`DEST_ADOPT`]) and sent its promote. System 8 then acknowledges a2 (its restart
+/// adopted the batch again) and proves a1 with "no copy". Required, all exact:
+/// 1. The saga stays in `AwaitPromote` with the id a2, no re-solicit goes (the proof is not of the saga's own id), and
+///    its next promote (the re-drive) names a2.
+/// 2. The proof (a2, "promoted") moves it to `AwaitComplete`, and the retire goes to System 7.
+///
+/// Predicted with the arms and today's rules: FAILS at item 1 (the proof of a1 moves the saga on).
+#[test]
+fn g_late_11_the_saga_follows_the_newest_id_of_its_destination() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    rig.copy_adopted_by(true, batch, DEST_ADOPT_AGAIN);
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::NoCopy);
+    assert_eq!(
+        (
+            rig.saga_state(batch),
+            rig.adopt_of(batch),
+            rig.drain_source()
+        ),
+        (
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitPromote,
+                new_fence: realm_fence,
+            },
+            Some(DEST_ADOPT_AGAIN),
+            vec![]
+        ),
+        "the saga waits with the newest id, and no re-solicit goes"
+    );
+    let promoted_again = settle_until_dest_gets(
+        &mut rig,
+        &promote_copy(batch, realm_fence, DEST_ADOPT_AGAIN),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT_AGAIN, CopyOutcome::Promoted);
+    assert_eq!(
+        (
+            promoted_again,
+            rig.saga_state(batch),
+            rig.drain_source().contains(&retire_of(batch, realm_fence))
+        ),
+        (true, await_complete(realm_fence), true),
+        "(the promote of a2 went, the state after its proof, the retire went)"
+    );
+}
+
+/// ★ G-WRONG-NODE (the sender's check; ruling PH48; the step 1 plan's §3.60 items 2a.5 and 4 and §3.62 item 6.2;
+/// written before the run). A crate's saga waits in `AwaitAdopt` for System 8 (DEST). An acknowledgement of a copy of
+/// its batch comes from System 7's node (SOURCE), which is not the saga's destination. Required, all exact: the saga
+/// stays in `AwaitAdopt` with no id, System 7's node gets only the discard of that copy (no release), and System 8
+/// gets nothing.
+///
+/// Predicted with the arms and today's rules: FAILS (the saga takes the acknowledgement and sends the release).
+#[test]
+fn g_wrong_node_an_acknowledgement_from_another_node_gets_its_discard_and_moves_no_saga() {
+    let mut rig = Rig::new();
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    let _ = rig.drain_source();
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    rig.settle(); // the saga starts (AwaitAdopt)
+    let batch = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    let _ = (rig.drain_source(), rig.drain_dest());
+    rig.copy_adopted_by(false, batch, DEST_ADOPT_AGAIN);
+    assert_eq!(
+        (
+            rig.saga_state(batch),
+            rig.adopt_of(batch),
+            rig.drain_source(),
+            rig.drain_dest()
+        ),
+        (
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitAdopt,
+                new_fence: realm_fence,
+            },
+            None,
+            vec![flow_inbound(&discard_copy(batch, DEST_ADOPT_AGAIN))],
+            vec![]
+        ),
+        "(the saga's state, its id, to System 7's node, to System 8's node)"
+    );
+}
+
+/// ★ D10: the SOURCE's proof of a promote of (`batch`, `adopt`) with `outcome` — a proof from a node that is not the
+/// saga's destination. Example: System 7's node sends a proof that only System 8 may send.
+fn source_proves(rig: &mut Rig, batch: TransferId, adopt: u64, outcome: CopyOutcome) {
+    rig.source
+        .send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::PromoteProof {
+                    transfer_id: batch,
+                    step_id: TRANSIENT_DROP_STEP,
+                    adopt,
+                    outcome,
+                }))
+                .expect("encode"),
+            ),
+        )
+        .expect("sent");
+    rig.settle();
+}
+
+/// ★ THE OTHER PROOFS (D10's proof rules; ruling PH48; the step 1 plan's §3.62 item 6.4; ★ ADDED with 2c's rules,
+/// written before its run). A crate's saga waits for System 8's proof of its promote (its id [`DEST_ADOPT`]).
+/// Required, all exact, in order:
+/// 1. "promoted" from System 7's node (not the destination): the saga stays in `AwaitPromote`; one other proof.
+/// 2. "no copy" from System 8 for an older id: the saga stays; two other proofs; no re-solicit goes to System 7.
+/// 3. "promoted" from System 8 for its own id: the saga moves to `AwaitComplete`, and the retire goes to System 7;
+///    still two other proofs.
+/// 4. The same proof again (a promote sent again before the first proof came): the saga stays in `AwaitComplete`;
+///    three other proofs.
+///
+/// Predicted: PASS.
+#[test]
+fn the_other_proofs_move_no_saga_and_are_counted() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    let waiting = SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::AwaitPromote,
+        new_fence: realm_fence,
+    };
+    source_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::Promoted);
+    let after_1 = (
+        rig.saga_state(batch),
+        rig.count(|r| r.transient_other_proofs),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT ^ 0xFF, CopyOutcome::NoCopy);
+    let after_2 = (
+        rig.saga_state(batch),
+        rig.count(|r| r.transient_other_proofs),
+        rig.drain_source(),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::Promoted);
+    let after_3 = (
+        rig.saga_state(batch),
+        rig.count(|r| r.transient_other_proofs),
+        rig.drain_source().contains(&retire_of(batch, realm_fence)),
+    );
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::Promoted);
+    let after_4 = (
+        rig.saga_state(batch),
+        rig.count(|r| r.transient_other_proofs),
+    );
+    assert_eq!(
+        (after_1, after_2, after_3, after_4),
+        (
+            (waiting, 1),
+            (waiting, 2, vec![]),
+            (await_complete(realm_fence), 2, true),
+            (await_complete(realm_fence), 3),
+        ),
+        "(after the source's proof, after an older id's no copy, after the destination's proof, after it again)"
     );
 }

@@ -404,14 +404,46 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     minor 52), so a live source ends a waiting saga (★ ANSWERED BY PH47); NEXT slice 2 (the limit, (lll)'s end, the
     re-grant echo).
     ★ PH47 (2026-12-16, "Please commit and push. I agree with your recommendation while it's robust, scalable and going
-    along with the ground rules and laws. Also it should be generic and support everything that can cross"): PH45's
-    WORK AND PH46's SLICE 1 COMMITTED in one commit and PUSHED with PH44's build (`db8fc1f3`), forward from `4afae407`
-    with no rebase; ★ SL6 YES for the re-solicit's new arm (the thing's key and the hand-over's own destination; wire
-    minor 52, the floor 49) ON FOUR CONDITIONS: robust (no thing lost or doubled), scalable (no walk over things, sagas
-    or children; a bound on each ledger), lawful (the hard rules and the standing laws), generic (everything that can
-    cross; no kind of thing or realm named); the track's reading, NOT RULED: the generic condition binds slice 2 as a
-    whole (the limit and the ends act on every crossing, durable and loose, through the one machinery); NEXT slice 2's
-    design and gates first (the step 1 plan's §3.59).
+    along with the ground rules and laws. Also it should be generic and support everything that can cross"): PH45's WORK
+    AND PH46's SLICE 1 COMMITTED in one commit and PUSHED with PH44's build (`db8fc1f3`), forward from `4afae407` with
+    no rebase; ★ SL6 YES for the re-solicit's new arm (the thing's key and the hand-over's own destination; wire minor
+    52, the floor 49) ON FOUR CONDITIONS: robust (no thing lost or doubled), scalable (no walk over things, sagas or
+    children; a bound on each ledger), lawful (the hard rules and the standing laws), generic (everything that can
+    cross; no kind of thing or realm named) (★ CORRECTED after the push: the glosses are the track's reading, NOT RULED,
+    and slice 2's acceptance criteria, not met by slice 1; robust means no loss or double beyond what a crash of the
+    holding shard loses today, PH35; the batch row's bound is an SL6 ask first); the track's reading, NOT RULED: the
+    generic condition binds slice 2 as a whole (the limit and the ends act on every crossing, durable and loose, through
+    the one machinery); NEXT slice 2's design and gates first (the step 1 plan's §3.59).
+    ★ PH48 (2026-12-16, "Ok, agree with the recommendation. Please make sure that we're durable and scalable with that
+    approach. Proceed with th eimplementations"): CHOICE (a) — THE LIMIT ON THE ROWS (D3: a shard drops a hand-over's
+    rows W ticks after its last step there) WITH THE ADOPT'S OWN ID (D10: each adopt of a batch gets an id that never
+    repeats across the shard's lives, so a late copy never makes a second holder, G-LATE-7); ★ SL6 YES for D10's data
+    (the id, 8 bytes, on four new arms: the acknowledgement, the promote, the promote's proof with one byte of its
+    outcome, the discard of one copy; wire minor 53, after D5's 52; the floor 49); THE CONDITION durable and scalable
+    (the track's reading, NOT RULED: no loss or double beyond PH35's, no id repeated across lives, no pass over things,
+    rows, sagas or children, a bound on each kept set, each cost stated); slice 2's build proceeds by the step 1 plan's
+    §3.60, 2b first; not a commit word. ★ PH48's BUILD, 2b AND 2c (the step 1 plan's §3.61–§3.63; NOT A RULING;
+    COMMITTED LOCALLY on PH49's word): 2b — D1 the state guard (`Authority::step_is_late`), D2a the saga stored before
+    its grant, D2b the promote alone (`PromoteAlone`); 2c — D10's ids on minor 53's four arms (a life's draw at each
+    shard's boot, never 0), D5's re-solicit (minor 52), the promote answered by the thing's state ("promoted", "ended",
+    "no copy"), the query (id 0), the request that proves a lost promote, the discard of one copy, an index by stay;
+    (www) CURED (G-LATE-7 PASS); E-3 AGAIN, found at the build: a batch with no item whose keep ended unseen is kept
+    again with a new id (else its rebuilt saga re-solicited without end; G-END-AGAIN PASS, its control FAILED); vd-sim
+    837 PASS and G-LATE-8 red, vd-node 228 PASS, then both G-END-AGAIN gates PASS; vd-harness 98, vd-wire 117, vd-tests
+    as before; G-LATE-8 and G-COUNT red for 2d and 2e as predicted; registered D-PHYS-1 (yyy), (zzz); owed: HR5's
+    coverage, the cluster gates; NEXT 2d (D3), its red test first. ★ AFTER A REVIEW OF 2c (§3.64; COMMITTED LOCALLY on
+    PH49's word): THE GUARD — one batch, one id at one shard (E-3 again's first form kept a batch with no item beside
+    the thing's waiting copy, so the discard of that copy removed the thing; G-ONE-ID); RULE R1 — a refused re-ship of a
+    thing that the hand-over shipped ships nothing (E-1 took it back, a second holder beside a late copy); the
+    destination's gates on both shard kinds (HR4); E-3 again end to end through an orchestrator kill (G-END-AGAIN-KILL);
+    each red FAILED before its cure, each control FAILED; vd-sim 839 PASS and G-LATE-8 red, vd-node 229 PASS in one run;
+    registered (aaaa) the anchor after a real restart (a predicted red of the harness's check), (bbbb) R1's wait can
+    strand a thing where its destination moved away (read in the code; its end a 2d design item).
+    ★ PH49 (2026-12-17, "Commit and proceed"): PH48's BUILD (2b and 2c with the review's cures, the step 1 plan's
+    §3.61–§3.64) COMMITTED LOCALLY in one commit, not pushed (the word names no push); each "not committed" of PH48's
+    build now reads "committed locally on PH49's word"; HR5's coverage stays owed (the word names no coverage run, B74);
+    NEXT 2d (D3, the limit on the rows): its design and gates first (the step 1 plan's §3.65, with limit 11.1, limit (b)
+    and the end of R1's wait, (bbbb)), then its red test.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

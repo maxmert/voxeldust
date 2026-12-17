@@ -156,21 +156,60 @@ impl LooseRig {
         );
     }
 
-    /// The orchestrator's drop at `now`: the batch's arrivals are promoted to held.
+    /// The orchestrator's promote at `now`: the batch's arrivals are promoted to held. ★ D10: the promote names the
+    /// adopt id of the batch's waiting copies.
     fn promote(&mut self, now: u64, batch: TransferId) {
-        let drop = TransientHandoff {
+        let promote = TransientCopy {
             transfer: batch,
             step_id: TRANSIENT_DROP_STEP,
             fence: Fence(1),
+            adopt: waiting_id(self.rig.world.resource::<OwnedTransients>(), batch),
         };
         let _ = self.tick_with(
             now,
             vec![wire_msg(
                 ORCH,
                 MsgClass::Saga,
-                &InterShardFlow::TransientDrop(drop),
+                &InterShardFlow::TransientPromote(promote),
             )],
         );
+    }
+
+    /// ★ D10: the orchestrator's promote at `now` that names the copy `adopt` of `batch` and the fence `fence` (a query
+    /// names 0); what the tick sent to the orchestrator.
+    fn promote_named(
+        &mut self,
+        now: u64,
+        batch: TransferId,
+        adopt: u64,
+        fence: Fence,
+    ) -> Vec<InterShardFlow> {
+        let promote = TransientCopy {
+            transfer: batch,
+            step_id: TRANSIENT_DROP_STEP,
+            fence,
+            adopt,
+        };
+        let sent = self.tick_with(
+            now,
+            vec![wire_msg(
+                ORCH,
+                MsgClass::Saga,
+                &InterShardFlow::TransientPromote(promote),
+            )],
+        );
+        flows_to(&sent, ORCH)
+    }
+
+    /// ★ D10: the copy of `entity` from the part of the book that holds it: whether it rests, its tier, its stay and its
+    /// anchor fence.
+    fn copy_reading(&self, entity: EntityId) -> (bool, TransientStatus, TransferId, Fence) {
+        let owned = self.rig.world.resource::<OwnedTransients>();
+        let (at_rest, thing) = match owned.0.get(&entity) {
+            Some(moving) => (false, moving),
+            None => (true, owned.still().get(&entity).expect("the rig holds it")),
+        };
+        (at_rest, thing.status, thing.stay, thing.anchor_fence)
     }
 
     /// One tick of the shard at `now` with `inbound`; everything it sent.
@@ -891,7 +930,13 @@ fn stay_stamp_run(kind: NodeKind) -> Vec<StaySeen> {
     // ITEM 1: the adopt records the batch's id as the stay; the promote keeps it.
     rig.deliver_batch(GRANT_TICK + 1, batch, entity, carried);
     let arriving = rig.rig.world.resource::<OwnedTransients>().0[&entity];
-    assert_eq!(arriving.status, TransientStatus::Arriving { batch });
+    assert_eq!(
+        arriving.status,
+        TransientStatus::Arriving {
+            batch,
+            adopt: rig_adopt(1)
+        }
+    );
     assert_eq!(arriving.stay, batch, "the adopt records the batch's id");
     let mut seen = vec![stay_seen(&rig, entity, GRANT_TICK + 1)];
     rig.promote(GRANT_TICK + 2, batch);
@@ -1146,4 +1191,286 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
     still.rest(debris(4), thing(5.0), vec![]);
     still.clear();
     assert_eq!((still.len(), still.patches_of(&debris(4))), (0, None));
+}
+
+/// ★ D10: ticks of the shard from `now` until `entity` rests (the book's second part holds it); the tick of its rest.
+fn rest_from(rig: &mut LooseRig, entity: EntityId, mut now: u64) -> u64 {
+    let start = now;
+    while rig.still_pose(entity).is_none() {
+        now += 1;
+        assert!(now < start + 2_000, "it rests");
+        let _ = rig.tick(now);
+    }
+    now
+}
+
+/// One reading of G-EXIT-1 and G-EXIT-2 at the destination: the promote's id, whether the row of the promote's step was
+/// kept, the crate's copy (whether it rests, its tier, its stay, its anchor fence) and what the tick sent to the
+/// orchestrator.
+type ExitSeen = (
+    u64,
+    bool,
+    (bool, TransientStatus, TransferId, Fence),
+    Vec<InterShardFlow>,
+);
+
+/// Four promotes of the hand-over `batch`, each at its own tick with the fence 7: the query (id 0) and the copy's id
+/// `adopt`, each with the row of the promote's step and then without any row (the rows dropped just before).
+fn four_promotes(
+    rig: &mut LooseRig,
+    now: &mut u64,
+    entity: EntityId,
+    batch: TransferId,
+    adopt: u64,
+) -> Vec<ExitSeen> {
+    let mut seen = Vec::new();
+    for (id, row) in [(0, true), (adopt, true), (0, false), (adopt, false)] {
+        if !row {
+            rig.rig.world.insert_resource(AppliedSteps::default());
+        }
+        *now += 1;
+        let flows = rig.promote_named(*now, batch, id, Fence(7));
+        seen.push((id, row, rig.copy_reading(entity), flows));
+    }
+    seen
+}
+
+/// ★ ONE RUN OF G-EXIT-1 AND G-EXIT-2 AT THE DESTINATION on one shard kind: the crate's hand-over B from System 8 into
+/// the home planet's realm, 2 m over the equator's floor; the promote of (B, a) acts and its proof is lost (the run
+/// drops it); then four promotes while the crate falls, and four again at rest.
+fn exit_run(kind: NodeKind) -> (u64, TransferId, Vec<ExitSeen>) {
+    use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
+    let entity = debris(1);
+    let mut rig = LooseRig::home(kind);
+    let batch = transient_batch_id(
+        DirectoryKey::Entity(entity),
+        RealmId::System(8),
+        Fence(1),
+        GENESIS_STAY,
+    );
+    let carried = StampedPose::at_rest(
+        config().frame,
+        DVec3::X * (HOME_LEVEL_M + 2.0),
+        UniverseTick(GRANT_TICK),
+    );
+    rig.deliver_batch(GRANT_TICK + 1, batch, entity, carried);
+    let adopt = waiting_id(rig.rig.world.resource::<OwnedTransients>(), batch);
+    let _ = rig.promote_named(GRANT_TICK + 2, batch, adopt, Fence(1));
+    let mut now = GRANT_TICK + 2;
+    let mut seen = four_promotes(&mut rig, &mut now, entity, batch, adopt);
+    now = rest_from(&mut rig, entity, now);
+    seen.extend(four_promotes(&mut rig, &mut now, entity, batch, adopt));
+    (adopt, batch, seen)
+}
+
+/// ★ G-EXIT-1 AND G-EXIT-2, THE DESTINATION'S PART (D10's promote exit; ruling PH48; the step 1 plan's §3.62 item 12,
+/// cases 1 and 2; written before the run), and their G-IDENTICAL. The home planet's realm promoted the crate from
+/// System 8 in hand-over B (its copy's id a, its anchor fence 1), and the proof was lost. A promote comes again: the
+/// query of an orchestrator built again (id 0, case 1) or the promote of a again (case 2), each while the crate falls
+/// and again at rest, each with the row of the promote's step and without it, each with the fence 7. Required, all
+/// exact: each proof is (its id, "promoted"), and the crate's copy does not change (held, its stay B, its anchor fence
+/// 1); four readings while it falls and four at rest. A star system's shard and a planet's shard give the same readings,
+/// bit for bit (HR4).
+///
+/// Predicted with the arms and today's rules: PASS (each promote proves "promoted", and no `Arriving` copy is there to
+/// change). A gate that the rules must keep.
+#[test]
+fn g_exit_1_and_2_a_promote_that_comes_again_proves_the_held_copy_on_both_shard_kinds() {
+    let runs: Vec<_> = [system_kind(), planet_kind()]
+        .into_iter()
+        .map(exit_run)
+        .collect();
+    let (adopt, batch, _) = runs[0].clone();
+    let held = TransientStatus::Held { outbound: None };
+    let required: Vec<ExitSeen> = [false, true]
+        .into_iter()
+        .flat_map(|at_rest| {
+            [(0, true), (adopt, true), (0, false), (adopt, false)].map(|(id, row)| {
+                (
+                    id,
+                    row,
+                    (at_rest, held, batch, Fence(1)),
+                    vec![InterShardFlow::TransferAck(TransferAck::PromoteProof {
+                        transfer_id: batch,
+                        step_id: TRANSIENT_DROP_STEP,
+                        adopt: id,
+                        outcome: CopyOutcome::Promoted,
+                    })],
+                )
+            })
+        })
+        .collect();
+    assert_eq!(runs[0].2, required, "the star system's shard");
+    assert_eq!(runs[0], runs[1], "the same readings on both shard kinds");
+}
+
+/// ★ ONE RUN OF G-INDEX-DEST on one shard kind (the steps of the gate below).
+fn index_run(kind: NodeKind) {
+    use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
+    let mut rig = LooseRig::home(kind);
+    let from_system_8 = |n: u32| {
+        transient_batch_id(
+            DirectoryKey::Entity(debris(n)),
+            RealmId::System(8),
+            Fence(1),
+            GENESIS_STAY,
+        )
+    };
+    let over = |up: DVec3, stamp: u64| {
+        StampedPose::at_rest(
+            config().frame,
+            up * (HOME_LEVEL_M + 2.0),
+            UniverseTick(stamp),
+        )
+    };
+    let check = |rig: &LooseRig, step: &str, stay: TransferId, holders: Vec<EntityId>| {
+        let owned = rig.rig.world.resource::<OwnedTransients>();
+        assert_eq!(
+            (
+                owned.stay_index_is_exact(),
+                owned.with_stay(stay).collect::<Vec<_>>()
+            ),
+            (true, holders),
+            "{step}"
+        );
+    };
+    // 1. Crate 1's adopt in hand-over B, 2 m over patch 1.
+    let b = from_system_8(1);
+    rig.deliver_batch(GRANT_TICK + 1, b, debris(1), over(DVec3::X, GRANT_TICK));
+    check(&rig, "the adopt", b, vec![debris(1)]);
+    // 2. Its promote.
+    rig.promote(GRANT_TICK + 2, b);
+    check(&rig, "the promote", b, vec![debris(1)]);
+    // 3. Its rest.
+    let mut now = rest_from(&mut rig, debris(1), GRANT_TICK + 2);
+    check(&rig, "the rest", b, vec![debris(1)]);
+    // 4. Its wake: its patch drops 2 m.
+    rig.ball.drop_patch(1, 2.0);
+    now += 1;
+    let _ = rig.tick(now);
+    assert_eq!(rig.still_pose(debris(1)), None, "the wake moved it");
+    check(&rig, "the wake", b, vec![debris(1)]);
+    // 5. Its rest again.
+    now = rest_from(&mut rig, debris(1), now);
+    check(&rig, "the rest again", b, vec![debris(1)]);
+    // 6. Rule E-2: its own grant at rest; it takes the grant's id B′.
+    let b_prime = transient_batch_id(DirectoryKey::Entity(debris(1)), config().realm, Fence(1), b);
+    let grant = TransientCrossingGrant {
+        subject: DirectoryKey::Entity(debris(1)),
+        dest: DEST_NODE,
+        to_realm: RealmId::System(8),
+        dst_realm_fence: Fence(2),
+        batch: b_prime,
+        to_parent: None,
+    };
+    now += 1;
+    let _ = rig.tick_with(
+        now,
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientCrossingGrant(grant),
+        )],
+    );
+    check(&rig, "rule E-2, the old stay", b, vec![]);
+    check(&rig, "rule E-2, the new stay", b_prime, vec![debris(1)]);
+    // 7. Its departure in B2: a wake, its release and its retire.
+    rig.ball.drop_patch(1, 2.0);
+    now += 1;
+    let _ = rig.tick(now);
+    let b2 = TransferId(0xB2);
+    rig.rig
+        .world
+        .resource_mut::<OwnedTransients>()
+        .0
+        .get_mut(&debris(1))
+        .expect("the wake moved it")
+        .status = TransientStatus::Held { outbound: Some(b2) };
+    let handoff = |step_id| TransientHandoff {
+        transfer: b2,
+        step_id,
+        fence: Fence(1),
+    };
+    now += 1;
+    let _ = rig.tick_with(
+        now,
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientRelease(handoff(TRANSIENT_RELEASE_STEP)),
+        )],
+    );
+    check(&rig, "the release", b_prime, vec![debris(1)]);
+    now += 1;
+    let _ = rig.tick_with(
+        now,
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::ReleaseComplete(handoff(TRANSIENT_COMPLETE_STEP)),
+        )],
+    );
+    check(&rig, "the retire", b_prime, vec![]);
+    // 8. Crate 2's copy in B3, 2 m over patch 2, and the old discard of it.
+    let b3 = from_system_8(2);
+    now += 1;
+    rig.deliver_batch(now, b3, debris(2), over(DVec3::Y, now - 1));
+    check(&rig, "crate 2's adopt", b3, vec![debris(2)]);
+    let discard = TransientHandoff {
+        transfer: b3,
+        step_id: TRANSIENT_DISCARD_STEP,
+        fence: Fence::GENESIS,
+    };
+    now += 1;
+    let _ = rig.tick_with(
+        now,
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::TransientDiscard(discard),
+        )],
+    );
+    check(&rig, "the old discard", b3, vec![]);
+    // 9. Crate 3's copy in B4, 2 m over patch 3, and the realm's self-fence.
+    let b4 = from_system_8(3);
+    now += 1;
+    rig.deliver_batch(now, b4, debris(3), over(DVec3::Z, now - 1));
+    check(&rig, "crate 3's adopt", b4, vec![debris(3)]);
+    let revoked = DirectoryReply::Head {
+        key: DirectoryKey::Realm(config().realm),
+        record: None,
+    };
+    now += 1;
+    let _ = rig.tick_with(
+        now,
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::DirectoryReply(revoked),
+        )],
+    );
+    check(&rig, "the self-fence", b4, vec![]);
+    assert_eq!(rig.counts(), (0, 0), "the self-fence dropped every copy");
+}
+
+/// ★ G-INDEX-DEST (a part of D8's G-INDEX; ruling PH48; the step 1 plan's §3.62 items 3 and 12; written before the
+/// run). A gate of a new property, so it has no red run. On the home planet's realm, after each handler of one run,
+/// the index by stay holds exactly the pairs (stay, thing) of the shard's copies, moving and at rest, and each lookup by
+/// a stay names exactly the crates that hold it:
+/// 1. crate 1's adopt in hand-over B (from System 8);
+/// 2. its promote;
+/// 3. its rest;
+/// 4. its wake (its patch drops 2 m);
+/// 5. its rest again;
+/// 6. rule E-2: its own grant at rest gives it the grant's id B′ (B holds no crate after it);
+/// 7. its departure in B2 (a wake, its release and its retire);
+/// 8. crate 2's copy in B3 and the old discard of it;
+/// 9. crate 3's copy in B4 and the realm's self-fence.
+///
+/// On both shard kinds. Predicted: PASS.
+#[test]
+fn g_index_dest_the_index_by_stay_holds_exactly_the_copies_after_each_handler() {
+    for kind in [system_kind(), planet_kind()] {
+        index_run(kind);
+    }
 }

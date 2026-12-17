@@ -124,6 +124,19 @@ pub fn directory_store_key(key: &DirectoryKey) -> Vec<u8> {
     StoreKey::Directory(*key).bytes()
 }
 
+/// ★ THE HAND-OVER RECORDS IN A STORE (slice 2's census, G-COUNT and G-LATE-6; the step 1 plan's §3.59): how many
+/// committed saga snapshots and go-token records the store holds. Public so a gate counts the two families by the
+/// SAME prefixes the rehydrate scans (one encoder, [`StoreKey::bytes`]). Example: after a crate's round trip out of
+/// System 7 and back, no saga is live, so the store holds no saga snapshot; it holds one token record for each
+/// batch until slice 2's limit removes them.
+#[must_use]
+pub fn hand_over_records(store: &dyn Store) -> (usize, usize) {
+    (
+        store.scan(&[StoreKey::SAGA]).len(),
+        store.scan(&[StoreKey::BATCH_GO]).len(),
+    )
+}
+
 /// The durable snapshot of one live saga (D-6) — exactly the serializable [`LiveSaga`] fields, persisted
 /// at `commit_result`'s write-back (the SINGLE point that knows the true QUIESCENT `final_state`: since
 /// `IssueCommitCas` is a same-tick DIRECT call, `CommittingCas` is never a quiescent phase, so anchoring
@@ -252,7 +265,7 @@ pub(crate) fn rehydrate(
                 // D-3: NOT persisted — a rehydrated saga re-accrues its abort budget from scratch (so a
                 // restart never fires an immediate irreversible abandon; the RAM tracker is also empty).
                 dead_observed_since: None,
-                dest_adopted: false,
+                adopt: None,
                 // The recovered clock IS this restart's `now`, so a rehydrated arrival starts its shield
                 // budget fresh here rather than at the `0` that would expire it on the first sweep.
                 opened: ceiling,

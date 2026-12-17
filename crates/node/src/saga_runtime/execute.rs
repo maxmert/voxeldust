@@ -22,7 +22,8 @@ use vd_sim::saga::{self, AbortReason, SagaAction, SagaCtx, SagaEvent, SagaState}
 use vd_wire::intershard::{
     DEMOTE_STEP, DemoteCmd, FLUSH_SOURCE_STEP, FlushSource, InterShardFlow, PROMOTE_STEP,
     PromoteCmd, RE_SOLICIT_STEP, TRANSIENT_ABANDON_STEP, TRANSIENT_DISCARD_STEP,
-    TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP, TransientHandoff,
+    TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP, TransientCopy, TransientHandoff,
+    TransientReSolicit,
 };
 use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryKey};
 use vd_wire::seams::transfer_control::TransferControlAck;
@@ -65,6 +66,9 @@ pub(crate) fn ack_to_event(ack: TransferControlAck) -> SagaEvent {
 ///
 /// `flush_pose` is the saga's stashed source pose (`Some` once `SourceFlushed` arrived); the
 /// `EmitCrossing` arm reads it. `epoch` stamps the emitted crossing envelope.
+///
+/// ★ `adopt` is the adopt id that a loose hand-over's promote names (D10; ruling PH48; wire minor 53): the saga's
+/// newest one ([`super::LiveSaga::adopt`]), or 0 with none (the query, the step 1 plan's §3.62 item 4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_to_quiescence(
     ctx: &SagaCtx,
@@ -77,6 +81,7 @@ pub(crate) fn run_to_quiescence(
     now: UniverseTick,
     flush_pose: Option<StampedPose>,
     flush_state: &[u8],
+    adopt: u64,
 ) -> (
     SagaState,
     bool,
@@ -238,14 +243,16 @@ pub(crate) fn run_to_quiescence(
                         }),
                     );
                 }
+                // ★ D10 (ruling PH48; wire minor 53): the promote of one copy, named by its adopt id.
                 SagaAction::EmitTransientPromote { fence } => {
                     outbox.push_flow(
                         ctx.dest,
                         MsgClass::Saga,
-                        &InterShardFlow::TransientDrop(TransientHandoff {
+                        &InterShardFlow::TransientPromote(TransientCopy {
                             transfer: ctx.transfer,
                             step_id: TRANSIENT_DROP_STEP,
                             fence,
+                            adopt,
                         }),
                     );
                 }
@@ -307,6 +314,24 @@ pub(crate) fn run_to_quiescence(
                         }),
                     );
                 }
+                // ★ D5's RE-SOLICIT (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7): pure egress to
+                // ctx.source with the thing's key (the saga's subject) and the hand-over's destination as the grant
+                // named it — the node, the realm and the realm's fence (the go-token's `fence`). The source finds the
+                // thing by its key and ships the batch again, or ships it with no item (rule E-1's form).
+                SagaAction::EmitTransientReSolicit { fence } => {
+                    outbox.push_flow(
+                        ctx.source,
+                        MsgClass::Saga,
+                        &InterShardFlow::TransientReSolicit(TransientReSolicit {
+                            transfer: ctx.transfer,
+                            step_id: RE_SOLICIT_STEP,
+                            subject: ctx.subject,
+                            dest: ctx.dest,
+                            to_realm: ctx.to_realm,
+                            dst_realm_fence: fence,
+                        }),
+                    );
+                }
                 // D-6: durability is REAL now — `commit_result` stages the QUIESCENT saga snapshot at
                 // EVERY transition (this checkpoint's `Send`/`EmitCrossing` effect included), and the
                 // end-of-tick `Store::commit()` barrier flushes it BEFORE the node's flush phase sends
@@ -354,6 +379,8 @@ pub(crate) fn deliver(
     let gateway = live.gateway;
     let flush_pose = live.flushed_pose; // Copy; the EmitCrossing executor reads it
     let flush_state = live.flushed_state.clone();
+    // ★ D10: the promote names the saga's newest adopt id, or 0 (the query).
+    let adopt = live.adopt.unwrap_or(0);
     // The ruler switch, slice 4: an EXTERIOR's CAS win is the moment the child moved house — the
     // reconciler re-keys its cell and its launch record from this note. The win arrives either as
     // this step's own event (a wire CAS) or from inside the quiescence run (the in-process CAS —
@@ -371,6 +398,7 @@ pub(crate) fn deliver(
         now,
         flush_pose,
         &flush_state,
+        adopt,
     );
     let exterior_committed = ctx.exterior & (won_outside | won_inside);
     if exterior_committed && let DirectoryKey::Ship(entity) = ctx.subject {

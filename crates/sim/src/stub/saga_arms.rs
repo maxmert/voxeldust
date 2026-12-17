@@ -23,7 +23,7 @@ use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::BTreeMap;
 use vd_core::kinematics::{self};
 use vd_core::placement::PlacementLedger;
-use vd_core::pose::StampedPose;
+use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId, UniverseTick};
 use vd_wire::intershard::{
     DemoteCmd, FlushSource, GhostFlow, InterShardFlow, PROMOTE_STEP, PromoteCmd, RE_HOME_STEP,
@@ -50,6 +50,13 @@ use vd_wire::session_flow::ShardToGateway;
 /// there is NO two-holder window (a brief ZERO-Owned handoff gap instead, excused mid-flight by the
 /// 1d.5b.3d per-tick oracle). The retained source Ghost is a live collider fed by the dest (the
 /// `GhostFlow` feed, 1d.5b.3b) and torn down on band-exit (1d.5b.3c).
+///
+/// ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): a Demote keeps no row, so a
+/// copy of it can come after the thing came back to this shard at the Demote's fence or a newer one, or after it left
+/// again at a newer one ([`Authority::step_is_late`]). Such a Demote is a counted no-op (`demotes_late`): no demote and
+/// no panic. Returns whether the Demote came late, so the caller leaves the crossing latch and the hold as they are.
+/// Example: a player leaves System 7 at fence 2 and comes back at fence 3; a copy of the first Demote at fence 2 comes
+/// after that, and the player stays owned in System 7.
 fn self_fence_foreign_entity(
     dots: &mut BTreeMap<SessionId, Dot>,
     entity: EntityId,
@@ -57,22 +64,26 @@ fn self_fence_foreign_entity(
     transfer: TransferId,
     at_tick: TickId,
     stats: &mut StubStats,
-) {
+) -> bool {
     let Some(session) = dots
         .iter()
         .find(|(_, d)| foreign_takeover_target(d, entity))
         .map(|(session, _)| *session)
     else {
-        return; // no matching dot: never held here — a clean no-op
+        return false; // no matching dot: never held here — a clean no-op
     };
     let dot = dots
         .get_mut(&session)
         .expect("foreign_takeover_target just matched this session");
+    if dot.authority.step_is_late(new_owner_fence) {
+        stats.demotes_late += 1;
+        return true;
+    }
     // Idempotency WITHOUT relying on IllegalTransition as control flow: only an Owned source
     // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm).
     if !dot.authority.simulates() {
         stats.self_fence_skipped += 1;
-        return;
+        return false;
     }
     // Owned → Frozen (always legal) → Ghost (the foreign CAS fence is strictly newer than the
     // source's own grant fence — the directory CAS is fence-monotone). An Err here is a real
@@ -93,6 +104,7 @@ fn self_fence_foreign_entity(
     // KEEP the dot (no remove) and KEEP `granted` == true — it survives as the retained Ghost, holding
     // the pose it last had under this shard's authority. That dot IS the subject's pose truth across the
     // hand-off (FG-2), which is why the hand-off hold stores no pose of its own.
+    false
 }
 
 /// SOURCE consumer of the saga-pushed ordered `Demote` (1d.5b.1, D-2): the binding fence-enforced
@@ -116,10 +128,19 @@ pub(crate) fn on_saga_demote(
     outbox: &mut OutboundBox,
 ) {
     // The ruler switch, slice 2: a `Ship` subject is a driven child's EXTERIOR — released, latch cleared.
+    // ★ D1 (slice 2; the step 1 plan's §3.61): a Demote whose hull this realm holds at the Demote's fence or a newer one
+    // (the hull came back) is late: it releases nothing and clears no latch.
     if let DirectoryKey::Ship(entity) = cmd.subject {
-        crate::stub::exterior::release_exterior(entity, config, release, stats);
-        if in_flight.0.remove(&entity).is_some() {
-            stats.crossing_latches_cleared += 1;
+        if release
+            .exterior
+            .holds_at_or_past(RealmId::Ship(entity), cmd.new_owner_fence)
+        {
+            stats.demotes_late += 1;
+        } else {
+            crate::stub::exterior::release_exterior(entity, config, release, stats);
+            if in_flight.0.remove(&entity).is_some() {
+                stats.crossing_latches_cleared += 1;
+            }
         }
         outbox.push_flow(
             config.orchestrator,
@@ -132,7 +153,7 @@ pub(crate) fn on_saga_demote(
     }
     match cmd.subject.transfer_subject_entity() {
         Some(entity) => {
-            self_fence_foreign_entity(
+            let late = self_fence_foreign_entity(
                 &mut dots.0,
                 entity,
                 cmd.new_owner_fence,
@@ -140,22 +161,25 @@ pub(crate) fn on_saga_demote(
                 clock.local_tick,
                 stats,
             );
-            // Slice 3e: the durable COMMIT terminal at the source — POSITIVELY clear the crossing
-            // latch (the triggered durable crossing committed; the entity may trigger again). A latch
-            // present-and-removed increments the cleared counter; an absent latch is a clean no-op.
-            if in_flight.0.remove(&entity).is_some() {
-                stats.crossing_latches_cleared += 1;
+            // ★ D1 (slice 2): a late Demote leaves the latch of the thing's newer crossing and its hold as they are.
+            if !late {
+                // Slice 3e: the durable COMMIT terminal at the source — POSITIVELY clear the crossing
+                // latch (the triggered durable crossing committed; the entity may trigger again). A latch
+                // present-and-removed increments the cleared counter; an absent latch is a clean no-op.
+                if in_flight.0.remove(&entity).is_some() {
+                    stats.crossing_latches_cleared += 1;
+                }
+                // THIS TICK is where the shard used to go silent: the demote it just applied is what stops it
+                // relaying the occupant to its parent and what empties its own occupant set. Open a hold so it
+                // keeps doing both until the take-over lands (`GhostFlow::Spawn`) or the budget runs out.
+                open_hold(
+                    holds,
+                    (entity, HoldRole::Source),
+                    cmd.new_owner_fence,
+                    clock.local_tick,
+                    config.handoff_hold_ttl_ticks,
+                );
             }
-            // THIS TICK is where the shard used to go silent: the demote it just applied is what stops it
-            // relaying the occupant to its parent and what empties its own occupant set. Open a hold so it
-            // keeps doing both until the take-over lands (`GhostFlow::Spawn`) or the budget runs out.
-            open_hold(
-                holds,
-                (entity, HoldRole::Source),
-                cmd.new_owner_fence,
-                clock.local_tick,
-                config.handoff_hold_ttl_ticks,
-            );
         }
         None => stats.saga_demote_no_entity += 1,
     }
@@ -249,6 +273,9 @@ enum PromoteOutcome {
     Deferred,
     /// No granted crossing-target dot for the subject yet — NOT journaled; re-drivable (the adopt may still land).
     NoDot,
+    /// ★ D1 (slice 2; the step 1 plan's §3.61): the Promote comes late — its dot is owned at its fence or a newer one,
+    /// or held at a newer fence ([`Authority::step_is_late`]). NOT journaled (no new row); acknowledged only.
+    Late,
 }
 
 /// The DEST promote effect (1d.5b.3b), monomorphic so every branch is covered ONCE here, not in a
@@ -282,6 +309,14 @@ fn promote_apply(
         );
         return PromoteOutcome::NoDot;
     };
+    // ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): a Promote with no row here
+    // that meets its dot owned at the Promote's fence or a newer one, or held at a newer fence, never flips and never
+    // stops the shard. Example: a player promoted in the galaxy; a copy of the Promote comes after the galaxy's row
+    // left; the galaxy only acknowledges it.
+    if dot.authority.step_is_late(cmd.new_fence) {
+        stats.promotes_late += 1;
+        return PromoteOutcome::Late;
+    }
     if !applied.is_applied(cmd.transfer, STUB_CROSSING_STEP) {
         // The crossing pose has not landed yet — flipping now would emit a poseless origin frame. DEFER.
         // ⚠️ RECOVERY (DEFERRED.md D-6 #1, the durable entity-STATE crossing as a producer-less phase):
@@ -463,6 +498,8 @@ pub(crate) fn on_re_home(
     // would journal an adopt that then refused.
     if applied.is_applied(transfer, RE_HOME_STEP) {
         stats.re_home_redelivered += 1;
+    } else if re_home_is_late(cmd.subject, cmd.new_fence, dots, adopt.exterior) {
+        stats.re_homes_late += 1;
     } else if re_home_apply(
         cmd,
         config,
@@ -485,6 +522,28 @@ pub(crate) fn on_re_home(
         MsgClass::Saga,
         &InterShardFlow::SagaAck(TransferControlAck::PromoteAck { transfer }),
     );
+}
+
+/// ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): whether a re-home with no
+/// row here comes late — this shard holds its thing at the re-home's fence or a newer one, as a dot
+/// ([`Authority::step_is_late`]) or as a child's exterior lease (`ExteriorAuthority::holds_at_or_past`). The caller
+/// then acknowledges it only (`re_homes_late`), with no new row. A subject that names no thing is never late.
+/// Monomorphic (HR5). Example: the galaxy re-homed a player to System 7 at fence 4; a copy of the re-home comes after
+/// System 7's row left; the player, owned there at fence 4, is not placed again.
+fn re_home_is_late(
+    subject: DirectoryKey,
+    fence: Fence,
+    dots: &Dots,
+    exterior: &super::realm_head::ExteriorAuthority,
+) -> bool {
+    match subject {
+        DirectoryKey::Entity(entity) => dots
+            .0
+            .values()
+            .any(|d| (d.entity == entity) & d.authority.step_is_late(fence)),
+        DirectoryKey::Ship(entity) => exterior.holds_at_or_past(RealmId::Ship(entity), fence),
+        DirectoryKey::Session(_) | DirectoryKey::Realm(_) => false,
+    }
 }
 
 /// The D-37 re-home effect (monomorphic so every branch is covered ONCE here — HR5). DIVERGES from

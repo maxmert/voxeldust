@@ -95,6 +95,24 @@ impl Authority {
         matches!(self, Authority::Owned { .. })
     }
 
+    /// ★ Whether a hand-over's step that carries `step_fence` comes LATE to this copy (slice 2's D1, the state guards;
+    /// ruling PH48; the step 1 plan's §3.59 item 3 and §3.61). The step is late where the copy is owned at the step's
+    /// fence or a newer one (that hand-over, or a later one, promoted the thing here already), or where the copy holds
+    /// a newer fence in any state (the thing left again after that hand-over). The directory's fences only grow, so
+    /// the first copy of a step never meets such a copy. A ghost or a frozen copy at the step's own fence is not late:
+    /// a hand-over whose source is its destination demotes its copy to that fence before the step comes.
+    ///
+    /// Example: a player is promoted in the galaxy at fence 2, then flies on into System 8, and the galaxy keeps a
+    /// ghost at fence 3. A late copy of the promote at fence 2 meets that ghost: the step is late, and the galaxy only
+    /// acknowledges it.
+    #[must_use]
+    pub fn step_is_late(&self, step_fence: Fence) -> bool {
+        match self {
+            Authority::Owned { fence } => *fence >= step_fence,
+            Authority::Ghost { .. } | Authority::Frozen { .. } => self.fence() > step_fence,
+        }
+    }
+
     /// Apply a command. Total: every refusal is a typed error, never a panic and
     /// never a silent drop.
     pub fn apply(self, cmd: AuthorityCmd) -> Result<Authority, AuthorityError> {
@@ -212,6 +230,34 @@ mod tests {
             })
             .expect("promote");
         assert_eq!(owned, Authority::Owned { fence: Fence(6) });
+    }
+
+    /// ★ D1's late step (slice 2): an owned copy at the step's fence or a newer one, and a ghost or a frozen copy at a
+    /// newer fence, meet a late step; a ghost or a frozen copy at the step's own fence or an older one do not.
+    #[test]
+    fn a_step_is_late_where_the_copy_is_owned_at_its_fence_or_holds_a_newer_one() {
+        let owned = Authority::Owned { fence: Fence(5) };
+        let ghost = Authority::Ghost {
+            source_fence: Fence(5),
+            since_tick: TickId(1),
+        };
+        let frozen = Authority::Frozen {
+            transfer: T,
+            fence: Fence(5),
+        };
+        assert_eq!(
+            [
+                owned.step_is_late(Fence(4)),
+                owned.step_is_late(Fence(5)),
+                owned.step_is_late(Fence(6)),
+                ghost.step_is_late(Fence(4)),
+                ghost.step_is_late(Fence(5)),
+                ghost.step_is_late(Fence(6)),
+                frozen.step_is_late(Fence(4)),
+                frozen.step_is_late(Fence(5)),
+            ],
+            [true, true, false, true, false, false, true, false]
+        );
     }
 
     #[test]
