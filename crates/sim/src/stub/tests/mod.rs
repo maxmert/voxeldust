@@ -29,6 +29,9 @@ mod aoi_demand;
 mod artifact_ship;
 /// The realm lease and session admission, merged per reader 1's recommendation: boot requests the lease until granted, a foreign grant is refused, a lost lease self-fences, the holder re-reads and renews realm and entity leases on cadence, logout revokes at the recorded fence; then how a session's dot is admitted — spawn-pose resolution and the two-phase attach handshake through the directory, races, wrong-realm routing, idempotent re-attach.
 mod authority;
+/// ★ SLICE 2's PART 2g, THE ACCEPTANCE AT ONE SHARD (the step 1 plan's §3.75): G-INDEX, G-SAME-MESSAGES, G-BURST a and the
+/// timing readings c1, c2 and c4.
+mod burst;
 /// The CONTAINMENT re-home trigger section (banner 6655, running to 11217): the shell/box region forest fixtures, the ancestor chain a shard folds over its own roster, the child index proving it decides what a full scan decides without touching every child (SL9); then the deepest-container scan (rootless forest, dense crowd, first-class Station/Area and co-hosted realms, banner 9143), the shape- and motion-agnostic G-IDENTICAL fixtures, and the crossing lifecycle (banner 9817: D-38 discharge, ledger eviction, cell-carry shape, grant/abort demuxes, ttl re-drive, exhaustion backoff, demote terminal, dock/undock, boot validation).
 mod containment;
 /// ★ S1.9 PART 3: the copy at the seam follows the thing's own motion (the step 1 plan's §3.48 gates 4–7 and 9).
@@ -51,6 +54,9 @@ mod movement;
 /// The ONE WRITER: a parent authoring its direct children's placements and every SL1 conversion built on it.
 mod pilot;
 mod placement;
+/// ★ SLICE 2's PART 2d: the head decides a step that places a thing (the step 1 plan's §3.65 item 2; G-PLACE-HULL,
+/// G-PLACE-REHOME, G-PLACE-STALE).
+mod placing;
 /// The placement-carry derivation (how far a shard may extrapolate a moving placement) and the pose-stamp invariant, plus the RLM 5f RG-1 reactive greeting: a shard announces itself to every booked peer after a silence interval, suppressed per-peer by inbound contact, identical across shard kinds.
 mod presence;
 mod regions_roster;
@@ -142,6 +148,13 @@ const GATEWAY: NodeId = NodeId(20);
 const ORCH: NodeId = NodeId(30);
 const SESSION: SessionId = SessionId(0xAA);
 
+/// ★ Slice 2's part 2d: W, the rows' life in the gates that run a wait to its end: the value that the launchers derive at
+/// the defaults (32 re-drive periods of 8 ticks).
+const WAIT_TICKS: u32 = 256;
+
+/// ★ Slice 2's part 2d: the local tick when the step of such a gate comes.
+const COMES_AT: u64 = 10;
+
 /// HR5 — install a TRACE-level SINK subscriber once per test binary, so every tracing macro's
 /// lazy field closure EVALUATES on the paths the tests drive. Without a subscriber, tracing
 /// short-circuits at the callsite and the field expressions (the Stage-A log points' whole
@@ -184,6 +197,8 @@ fn config() -> StubConfig {
         surface: None,
         request_ttl_ticks: 0,
         crossing_redrive_budget: 0,
+        // ★ Slice 2's part 2d: the rows' life disarmed in the unit rigs (a placing step waits for its head).
+        rows_life_ticks: 0,
         handoff_hold_ttl_ticks: 0,
         own_coord: StubConfig::root_coord(RealmId::System(7)),
         boot_ticks_p99: 0,
@@ -283,14 +298,31 @@ impl Rig {
         self.world.resource_mut::<ClockSample>().local_tick = vd_core::TickId(tick);
     }
 
-    /// Run one tick with the given inbound; returns everything sent.
+    /// Run one tick with the given inbound; returns everything sent. ★ After it the indexes of the book of loose things
+    /// are exact (slice 2's part 2g; the step 1 plan's §3.75 item 5): each tick of each rig asserts it.
     fn tick(&mut self, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+        let sent = self.tick_with_no_check(inbound);
+        self.assert_the_book_is_exact();
+        sent
+    }
+
+    /// [`tick`](Self::tick) with no check of the book: for G-INDEX alone, whose instrument holds copies that no index
+    /// knows (`MovingThings::plant_behind_the_index`).
+    fn tick_with_no_check(&mut self, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
         self.world.resource_mut::<InboundBox>().0 = inbound;
         self.schedule.run(&mut self.world);
         std::mem::take(&mut self.world.resource_mut::<OutboundBox>().0)
             .into_iter()
             .map(|(to, class, bytes, _)| (to, class, bytes.to_vec()))
             .collect()
+    }
+
+    /// Each index of the book of loose things holds exactly the entries of its copies.
+    fn assert_the_book_is_exact(&self) {
+        assert!(
+            self.world.resource::<OwnedTransients>().indexes_are_exact(),
+            "a change of a loose thing's copy left an index of the book behind"
+        );
     }
 
     /// Like [`tick`](Self::tick) but PRESERVES each frame's [`Durability`] — for the R-6d marker
@@ -301,6 +333,7 @@ impl Rig {
     ) -> Vec<(NodeId, MsgClass, InterShardFlow, Durability)> {
         self.world.resource_mut::<InboundBox>().0 = inbound;
         self.schedule.run(&mut self.world);
+        self.assert_the_book_is_exact();
         std::mem::take(&mut self.world.resource_mut::<OutboundBox>().0)
             .into_iter()
             .filter_map(|(to, class, bytes, dur)| {
@@ -392,6 +425,20 @@ fn system_kind() -> NodeKind {
 /// See [`system_kind`].
 fn planet_kind() -> NodeKind {
     NodeKind::Shard(crate::capability::profiles::planet().expect("planet profile"))
+}
+
+/// ★ Slice 2's part 2d: a shard of the kind `kind` that holds its realm and states the rows' life W ([`WAIT_TICKS`]).
+/// [`config`] states none (0, disarmed).
+fn rig_with_rows_life(kind: NodeKind) -> Rig {
+    let mut rig = Rig::with_config_and_kind(
+        StubConfig {
+            rows_life_ticks: WAIT_TICKS,
+            ..config()
+        },
+        kind,
+    );
+    rig.grant_realm();
+    rig
 }
 
 fn wire_msg<T: serde::Serialize>(from: NodeId, class: MsgClass, msg: &T) -> Inbound {
@@ -833,6 +880,34 @@ fn re_home_msg(new_fence: Fence, source: NodeId, subject: DirectoryKey) -> Inbou
             source,
         }),
     )
+}
+
+/// The directory's head of `key`, as the orchestrator sends it: `node` holds it at `fence`. ★ Slice 2's part 2d (ruling
+/// PH49; the step 1 plan's §3.65 item 2): the orchestrator sends it right after a hull's envelope and right after a
+/// re-home, and such a step waits for it where this shard holds no row and no state guard of the step.
+fn head(key: DirectoryKey, node: NodeId, fence: Fence) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key,
+            record: Some(vd_wire::seams::directory::OwnerRecord {
+                authority: AuthorityRef::Shard(node),
+                fence,
+                lease_expires: UniverseTick(1_000),
+                in_transfer: None,
+            }),
+        }),
+    )
+}
+
+/// ★ Slice 2's part 2d: [`re_home_msg`] as the orchestrator sends it at the directory's commit: the re-home, then its
+/// subject's head, which names this shard at the re-home's fence.
+fn re_home_and_head(new_fence: Fence, source: NodeId, subject: DirectoryKey) -> Vec<Inbound> {
+    vec![
+        re_home_msg(new_fence, source, subject),
+        head(subject, SHARD, new_fence),
+    ]
 }
 
 /// The `ShardToGateway` Control replies this shard sent to `GATEWAY` this tick (value-compare).

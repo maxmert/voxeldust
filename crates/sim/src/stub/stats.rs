@@ -62,6 +62,8 @@ pub struct StubStats {
     pub crossings_buffered: u64,
     /// Crossings DROPPED for a fence below the dot's recorded authority fence (fence rule 1 — a
     /// stale leftover from a superseded transfer). 0 in a healthy single-transfer run.
+    /// ★ Slice 2's part 2d (the step 1 plan's §3.68 item 4): also a crossing refused because a newer one waits for the
+    /// dot, and a waiting crossing that gave its place to a newer one.
     pub crossings_stale: u64,
     /// ★ Crossings REFUSED because this shard cannot read the occupant's records (S1.9 part 2; the step 1 plan's §3.31
     /// item 4: no kind, over the kind's cap, a blob that does not parse or lacks a record, a required tag this binary
@@ -207,8 +209,9 @@ pub struct StubStats {
     /// lawful hand-off — the source flushes through `flush_pose_for_dest`, so the pose arrives in
     /// the dest realm's own frame or a direct child's.
     pub transient_arrivals_unplaceable: u64,
-    /// DEST: `TransientBatch` REDELIVERIES (already-journaled `(transfer, TRANSIENT_BATCH_STEP)`) — a
-    /// counted re-ack-only no-op (at-least-once). 0 in a healthy single-delivery run.
+    /// DEST: `TransientBatch` REDELIVERIES — the batch is here already, by its row (`(transfer,
+    /// TRANSIENT_BATCH_STEP)`) or, where its row left, by a copy that waits or the kept batch (★ slice 2's part 2d) —
+    /// a counted re-ack-only no-op (at-least-once). 0 in a healthy single-delivery run.
     pub transients_adopt_redelivered: u64,
     /// DEST: `Arriving→Held` PROMOTIONS on a `TransientDrop` (D-7b: the transient twin of Ghost→Owned,
     /// reachable only after the source released). The headline transient-promote counter.
@@ -232,7 +235,7 @@ pub struct StubStats {
     /// visibility / partition signal; `0` on the happy path and inert (`self_fence_grace_ticks == 0`).
     pub realm_self_fenced_lapsed: u64,
     /// HANDOVER-attributable LOSS per kind (D-7b.3): on a realm self-fence, ONLY transients in a
-    /// handover status (`is_in_handover()` — emitted/Departing/Crossing source items + Arriving dest
+    /// hand-over (`TransientStatus::hand_over` — emitted/Departing/Crossing source items + Arriving dest
     /// items) are an in-flight transfer LOSS bucketed here; a settled `Held{outbound:None}` dropped on
     /// eviction is a resident-eviction event, OUT of transfer-budget scope. The `verify_transient_
     /// loss_budget` gate compares this per-kind count to the kind's `LossBudget` — so a mixed-kind
@@ -256,9 +259,10 @@ pub struct StubStats {
     /// the adopt evidence to the orchestrator's `dest_adopted` latch so a transiently-lost single ack never
     /// strands the batch. `> 0` whenever a batch sits `Arriving` for more than the initial adopt tick.
     pub batch_adopts_redriven: u64,
-    /// CA-1 S3 — SOURCE: `ReSolicitBatch` liveness probes RECEIVED (a counted NO-OP — the probe's signal is
-    /// its SEND outcome at the orchestrator, not this handler; a LIVE source simply acknowledges receipt by
-    /// existing). Ops visibility that the AwaitAdopt probe reached a live source.
+    /// CA-1 S3 — SOURCE: `ReSolicitBatch` liveness probes RECEIVED (a counted NO-OP — the probe's signal was
+    /// its SEND outcome at the orchestrator, not this handler). ★ A TOMBSTONE since slice 2's part 2f: nothing sends the
+    /// probe, so this counts 0 in a cluster of one build. The question that took its place has its own counters
+    /// (`transient_re_solicits_*`).
     pub re_solicits_received: u64,
     /// Slice 3e — DURABLE geometric crossings REQUESTED: `evaluate_realm_boundaries` committed a durable
     /// entity across an `Authority` boundary and emitted ONE `CrossingRequest` (latched in
@@ -756,6 +760,10 @@ pub struct StubStats {
     /// ★ D1: a hull's envelope with no row here whose hull this realm holds as its child at the envelope's fence or a
     /// newer one: acknowledged only, and the hull is never moved back.
     pub exterior_envelopes_late: u64,
+    /// ★ A LATE FLUSH (slice 2's part 2d; the step 1 plan's §3.68 item 12): a flush of a thing that this shard holds,
+    /// whose hand-over is not the one in flight here (a late copy, or a source that restarted and lost its latch). The
+    /// thing's place goes out, and nothing holds the thing: its own push still moves it. `0` in a run with no late copy.
+    pub flushes_late: u64,
     /// ★ D1: items of a loose batch that this shard holds already — in a counted tier, at rest, in an `Arriving` copy
     /// of another hand-over, or in the stay that this batch began. They are never adopted again; the batch is still
     /// acknowledged.
@@ -774,7 +782,9 @@ pub struct StubStats {
     pub transient_re_solicits_reshipped: u64,
     /// ★ D5: re-solicits that shipped the batch with no item — this source does not hold the thing in that hand-over,
     /// or its conversion refused (rule E-1). ★ CORRECTED by R1 (§3.64): rule E-1 only for a copy that no batch carried
-    /// yet (`Crossing`); a refused copy that the hand-over shipped is `transient_re_solicits_refused`.
+    /// yet (`Crossing`); a refused copy that the hand-over shipped is `transient_re_solicits_refused`. ★ RULE R2 (slice
+    /// 2's part 2f; §3.73 item 3): such a batch spends its id — a free thing whose own stay gives that id takes it as
+    /// its stay, so its next hand-over has its own id.
     pub transient_re_solicits_empty: u64,
     /// ★ D5: re-solicits received while this shard holds no lease on its realm: nothing ships (registered: the saga
     /// waits until the lease returns or the source dies).
@@ -782,8 +792,25 @@ pub struct StubStats {
     /// ★ RULE R1 (the track's decision under PH30; the step 1 plan's §3.64): re-solicits whose conversion refused a
     /// thing that the hand-over shipped before (`Held` with the batch as its outbound, or `Departing` of the batch).
     /// Nothing ships, and the copy stays as it is: a copy of the thing can wait at the destination, so taking the thing
-    /// back here could make two holders. The saga asks again at its next timeout. ★ REGISTERED (D-PHYS-1 (bbbb); read
-    /// in the code, NOT RUN): where the destination moved away from the frozen pose, or the pose lies inside this realm
-    /// again, the refusal lasts while this source lives, and the thing is stranded here (its end: a design item of 2d).
+    /// back here could make two holders. The saga asks again at its next timeout. ★ CORRECTED by slice 2's part 2d (the
+    /// step 1 plan's §3.65 item 6; it ends (bbbb)'s strand): the conversion of such a thing has no exit or entry
+    /// re-check, so a refusal is left only where this shard has no head book (its clock is not in sync), and it ends
+    /// with the sync.
     pub transient_re_solicits_refused: u64,
+    /// ★ SLICE 2's PART 2d, THE HEAD DECIDES A STEP THAT PLACES A THING (ruling PH49; the step 1 plan's §3.65 item 2): a
+    /// hull's envelope or a re-home with no row here and no state guard, refused by its subject's head — a head at a
+    /// newer fence, a head that names another node at the step's fence, or no record. No row and no acknowledgement:
+    /// the thing moved on, and a copy of its step came late. Example: a copy of a hull's envelope into System 7 at
+    /// fence 7 comes after the hull left for the galaxy at fence 9; the head names the galaxy, and System 7 refuses it.
+    pub placing_steps_refused: u64,
+    /// ★ 2d (§3.65 item 2): placing steps that waited W ticks for their subject's head and left. A live saga sends its
+    /// step again.
+    pub placing_steps_waited_out: u64,
+    /// ★ 2d, LIMIT 11.1 (§3.65 item 3): loose batches not applied because an item met an `Arriving` copy of its thing
+    /// in another hand-over. No row, no copy and no acknowledgement: the late copy's discard comes, and the batch's
+    /// next delivery lands.
+    pub transient_items_waited: u64,
+    /// ★ 2d, D3 (§3.68 item 4): crossings that waited W ticks for their dot's adopt (`PendingCrossings`) and left. A live
+    /// saga sends its crossing again.
+    pub crossings_waited_out: u64,
 }

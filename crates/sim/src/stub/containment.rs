@@ -154,6 +154,20 @@ pub struct ContainmentProgress(pub BTreeMap<EntityId, RegionMembership>);
 #[derive(Resource, Debug, Default)]
 pub struct RequestInFlight(pub BTreeMap<EntityId, TransferId>);
 
+impl RequestInFlight {
+    /// ★ WHETHER `transfer` IS THE CROSSING OF `entity` IN FLIGHT HERE (slice 2's part 2d; ruling PH49; the step 1 plan's
+    /// §3.68 item 12): the one test of the hold's rule. A HAND-OVER'S HOLD LASTS WHILE ITS CROSSING IS IN FLIGHT HERE: a
+    /// flush holds its thing only where this answers yes, a kept flush is tried again only while it does, and an abort
+    /// ends the hold only where it does.
+    ///
+    /// **Example.** A hull left the galaxy for System 7 and came back. The galaxy's latch names no crossing of the hull, so
+    /// a late copy of that hand-over's flush holds nothing, and the hull answers its pilot.
+    #[must_use]
+    pub(crate) fn names(&self, entity: EntityId, transfer: TransferId) -> bool {
+        self.0.get(&entity) == Some(&transfer)
+    }
+}
+
 /// THE ONE PRE-CAS CROSSING-ABORT LATCH CLEAR (Slice 3f-D + the D-WORLD-2 cure) — the body shared by
 /// the wire `CrossingAborted` consumer ([`on_crossing_aborted`], a saga that STARTED and aborted) and
 /// the SOURCE-LOCAL exhaustion abort ([`redrive_stranded_crossings`], a request that never started a
@@ -170,16 +184,23 @@ pub struct RequestInFlight(pub BTreeMap<EntityId, TransferId>);
 /// `entry().or_default()` (not `if let`) so there is no uncoverable `None` region — a latched entity
 /// always has a `CrossingState`, but a default is harmless if absent. NOT a drop: dropping would
 /// reset the attempt to 0 → id aliasing. Monomorphic, straight-line (HR5).
+///
+/// ★ IT FREES THE CHILD THAT THE CROSSING'S FLUSH HELD (slice 2's part 2d; the step 1 plan's §3.68 item 12): the latch goes,
+/// and the hold goes with it, at both aborts. A thing that is no child of this realm is not in the book, and nothing
+/// changes there; a walker's hold reads the latch itself (`stub::walker`). Example: the orchestrator is down, and the
+/// galaxy gives a hull's crossing up after its budget: the pilot has the engine again.
 fn abort_crossing_latch(
     entity: EntityId,
     cooldown: Option<TickId>,
     in_flight: &mut RequestInFlight,
     progress: &mut CrossingProgress,
     holds: &mut HandoffHolds,
+    driven: &mut crate::stub::authored::MovingChildren,
     stats: &mut StubStats,
 ) {
     close_hold(holds, (entity, HoldRole::Source));
     in_flight.0.remove(&entity);
+    driven.free(RealmId::Ship(entity));
     let st = progress.0.entry(entity).or_default();
     st.crossing_attempt = st.crossing_attempt.saturating_add(1);
     st.latched_crossing = None;
@@ -200,6 +221,10 @@ fn abort_crossing_latch(
 /// relocate the strand). On the id-match clear it also RE-ARMS: reset ONLY the dwell (so a still-in-band
 /// entity re-requests without physically re-crossing — audit-L1) + BUMP the attempt (so the re-latch mints a
 /// FRESH id — H2). Monomorphic.
+///
+/// ★ AN ABORT FREES ONLY THE CHILD OF ITS OWN CROSSING (slice 2's part 2d; the step 1 plan's §3.68 item 12; before it each
+/// abort of a hull freed it): the free is in the shared abort body, under the exact id. Example: a copy of an older abort
+/// comes after the flush of the hull's new crossing: the hull coasts on, so the place that went out stays true.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_crossing_aborted(
     abort: CrossingAborted,
@@ -218,13 +243,9 @@ pub(crate) fn on_crossing_aborted(
         MsgClass::Saga,
         &InterShardFlow::CrossingAbortedAck(abort),
     );
-    // The ruler switch, slice 2: an aborted EXTERIOR crossing thaws the child the flush froze — it is
-    // this realm's to drive again — and clears its latch like any subject's.
+    // The ruler switch, slice 2: an exterior's key names its entity, and its latch clears like any subject's.
     let entity = match abort.subject {
-        DirectoryKey::Ship(entity) => {
-            driven.free(RealmId::Ship(entity));
-            entity
-        }
+        DirectoryKey::Ship(entity) => entity,
         other => {
             let Some(entity) = other.transfer_subject_entity() else {
                 stats.crossing_abort_no_entity += 1;
@@ -233,13 +254,12 @@ pub(crate) fn on_crossing_aborted(
             entity
         }
     };
-    // Clear ONLY on an exact id match (`== Some(&abort.transfer)`) — equality over the value so the
-    // false arm is a covered no-op, not an uncoverable `matches!` region (HR5(d)). The clear itself
+    // Clear ONLY on an exact id match ([`RequestInFlight::names`]). The clear itself
     // is THE shared pre-CAS abort body ([`abort_crossing_latch`] — hold close under the match, latch
-    // clear, attempt bump). `cooldown: None` (audit-L1): the container still differs from the owner
+    // clear, the child freed, attempt bump). `cooldown: None` (audit-L1): the container still differs from the owner
     // (the entity did not move), so `should_rehome` re-fires NEXT tick with a fresh id.
-    if in_flight.0.get(&entity) == Some(&abort.transfer) {
-        abort_crossing_latch(entity, None, in_flight, progress, holds, stats);
+    if in_flight.names(entity, abort.transfer) {
+        abort_crossing_latch(entity, None, in_flight, progress, holds, driven, stats);
     } else {
         stats.crossing_abort_stale += 1;
     }
@@ -289,9 +309,9 @@ pub(crate) fn evaluate_realm_boundaries(
         .0
         .values()
         .map(|d| d.entity)
-        .chain(owned_transients.0.keys().copied())
+        .chain(owned_transients.0.walk().map(|(e, _)| *e))
         // ★ EVERY LOOSE THING AT REST (S1.8): it keeps its per-entity state while it rests, as a hull does.
-        .chain(owned_transients.still().iter().map(|(e, _)| *e))
+        .chain(owned_transients.still().walk().map(|(e, _)| *e))
         // ★ EVERY HELD CHILD (S1.5): a child at rest keeps its per-child state while it rests.
         .chain(driven.held().filter_map(DirectoryKey::exterior_entity))
         .collect();
@@ -361,10 +381,10 @@ pub(crate) fn evaluate_realm_boundaries(
     // shard's `src_realm_fence`, so the helper's `subject_fence` argument is the realm fence.
     for (entity, t) in owned_transients
         .0
-        .iter_mut()
+        .walk_motions()
         .filter(|(_, t)| t.status.is_held())
     {
-        let pose = t.pose;
+        let pose = *t.pose;
         // A HELD TRANSIENT reads the book at ITS OWN stamp (row 18 of the instant table): the realm's
         // law steps it AFTER this scan (★ S1.8, `stub::loose`), so its stamp is the previously authored
         // instant — inside the window by construction (the `+1` in `placement_window_ticks`). A thing AT
@@ -381,9 +401,9 @@ pub(crate) fn evaluate_realm_boundaries(
         let eval = evaluate_one_subject(
             &ctx,
             book,
-            *entity,
+            entity,
             &pose,
-            t.prev_offset,
+            *t.prev_offset,
             realm_fence,
             // A transient carries no session (its batch handoff emits no session-bearing command); it
             // dispatches to the Transient arm, which never reads this. Slice 3f. ★ It carries its STAY, the
@@ -399,7 +419,7 @@ pub(crate) fn evaluate_realm_boundaries(
             &mut stats,
             &mut outbox,
         );
-        t.prev_offset = eval.prev_offset;
+        *t.prev_offset = eval.prev_offset;
     }
     // ★ THE THIRD LANE — MY DRIVEN CHILDREN (the ruler switch, slice 1; owner 2026-09-02). A hull is a
     // realm the parent authors, and until now it was only an OBJECT the scan measured against, never a
@@ -1295,6 +1315,8 @@ pub(crate) fn redrive_stranded_crossings(
     mut in_flight: ResMut<RequestInFlight>,
     mut progress: ResMut<CrossingProgress>,
     mut holds: ResMut<HandoffHolds>,
+    // ★ The children, so the local abort frees the one that its crossing's flush held (§3.68 item 12).
+    mut driven: ResMut<crate::stub::authored::MovingChildren>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
@@ -1420,6 +1442,7 @@ pub(crate) fn redrive_stranded_crossings(
             &mut in_flight,
             &mut progress,
             &mut holds,
+            &mut driven,
             &mut stats,
         );
         stats.crossings_exhausted += 1;

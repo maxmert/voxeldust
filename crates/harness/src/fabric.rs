@@ -146,6 +146,23 @@ pub struct FabricStats {
     pub receiver_buffer_full: u64,
 }
 
+/// ★ A MESSAGE THAT A SENDER SENT, KEPT FOR A SCENARIO (the physics track's slice 2, part 2d; G-RETIRED): its sender, its
+/// receiver, its class and its bytes.
+///
+/// **Example.** A player's hand-over from System 7 into the galaxy sends its request, its flush and its batch. A scenario
+/// keeps them, and sends one of them again five seconds after the hand-over ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentCopy {
+    /// The node that sent it.
+    pub from: NodeId,
+    /// The node it was sent to.
+    pub to: NodeId,
+    /// Its class.
+    pub class: MsgClass,
+    /// Its bytes, as they were sent.
+    pub bytes: Bytes,
+}
+
 #[derive(Debug)]
 struct FabricInner {
     endpoints: BTreeMap<NodeId, NodeEndpoint>,
@@ -161,6 +178,9 @@ struct FabricInner {
     next_global_seq: u64,
     retry_delay_ticks: u64,
     stats: FabricStats,
+    /// The messages kept for a scenario, in the order of their sends, with the one class that is kept. `None`: no
+    /// scenario keeps them (the default).
+    kept: Option<(MsgClass, Vec<SentCopy>)>,
 }
 
 /// The fabric: cloneable handle (one shared instance per topology).
@@ -184,6 +204,7 @@ impl FaultFabric {
                 next_global_seq: 0,
                 retry_delay_ticks: retry_delay_ticks.max(1),
                 stats: FabricStats::default(),
+                kept: None,
             })),
         }
     }
@@ -330,6 +351,32 @@ impl FaultFabric {
         self.lock().stats
     }
 
+    /// ★ KEEP A COPY OF EACH MESSAGE OF `class` THAT A NODE SENDS FROM NOW ON, in the order of the sends, until
+    /// [`take_sent`](Self::take_sent) (G-RETIRED). It changes no delivery.
+    pub fn keep_sent(&self, class: MsgClass) {
+        self.lock().kept = Some((class, Vec::new()));
+    }
+
+    /// The copies kept since [`keep_sent`](Self::keep_sent), and the end of the keeping.
+    #[must_use]
+    pub fn take_sent(&self) -> Vec<SentCopy> {
+        self.lock()
+            .kept
+            .take()
+            .map(|(_, copies)| copies)
+            .unwrap_or_default()
+    }
+
+    /// ★ SEND A KEPT MESSAGE AGAIN, as a new send from the same sender: the link's policy, the delivery and the count of
+    /// the sends are the ordinary ones, so conservation holds (G-RETIRED: a late copy of a step).
+    ///
+    /// # Panics
+    /// When the copy's sender was never registered on this fabric.
+    pub fn send_again(&self, copy: &SentCopy) -> MsgId {
+        self.lock()
+            .accept(copy.from, copy.to, copy.class, copy.bytes.clone())
+    }
+
     /// Advance the fabric one tick: release due attempts (policy-faulted,
     /// deterministically), schedule redeliveries for overdue unacked messages.
     /// Returns the number of deliveries released into inbound queues this tick.
@@ -370,6 +417,43 @@ impl FaultFabric {
 }
 
 impl FabricInner {
+    /// Take one send into the at-least-once ledger and queue its first delivery attempt: a node's own send, and a kept
+    /// message sent again.
+    fn accept(&mut self, from: NodeId, to: NodeId, class: MsgClass, bytes: Bytes) -> MsgId {
+        let endpoint = self
+            .endpoints
+            .get_mut(&from)
+            .expect("registered endpoint present");
+        let msg_id = MsgId(endpoint.next_msg_id);
+        endpoint.next_msg_id += 1;
+        let global_seq = self.next_global_seq;
+        self.next_global_seq += 1;
+        if let Some((kept, copies)) = &mut self.kept
+            && *kept == class
+        {
+            copies.push(SentCopy {
+                from,
+                to,
+                class,
+                bytes: bytes.clone(),
+            });
+        }
+        let msg = Tracked {
+            from,
+            to,
+            class,
+            bytes,
+            msg_id,
+            global_seq,
+            kind: TrackedKind::Wire,
+        };
+        self.stats.accepted += 1;
+        self.unacked.insert(global_seq, msg.clone());
+        let now = self.now;
+        self.schedule_attempt(msg, now);
+        msg_id
+    }
+
     /// Queue one delivery attempt, applying delay policy.
     fn schedule_attempt(&mut self, msg: Tracked, now: TickId) {
         let policy = self
@@ -532,28 +616,7 @@ impl Transport for FabricTransport {
             inner.stats.send_rejected += 1;
             return Err(SendError::QueueFull(bytes));
         }
-        let endpoint = inner
-            .endpoints
-            .get_mut(&self.local)
-            .expect("registered endpoint present");
-        let msg_id = MsgId(endpoint.next_msg_id);
-        endpoint.next_msg_id += 1;
-        let global_seq = inner.next_global_seq;
-        inner.next_global_seq += 1;
-        let msg = Tracked {
-            from: self.local,
-            to,
-            class,
-            bytes,
-            msg_id,
-            global_seq,
-            kind: TrackedKind::Wire,
-        };
-        inner.stats.accepted += 1;
-        inner.unacked.insert(global_seq, msg.clone());
-        let now = inner.now;
-        inner.schedule_attempt(msg, now);
-        Ok(msg_id)
+        Ok(inner.accept(self.local, to, class, bytes))
     }
 
     fn drain_inbound(&mut self) -> Vec<Inbound> {
@@ -678,6 +741,65 @@ mod tests {
         // no ghost retry of something already final.
         assert_eq!(fabric.pump(TickId(3)), 0);
         assert!(b.drain_inbound().is_empty());
+    }
+
+    /// ★ A KEPT MESSAGE SENT AGAIN (the physics track's slice 2, part 2d; G-RETIRED's harness): only the messages of the
+    /// kept class are kept, in their order, until they are taken; a kept one sent again arrives as its sender's own
+    /// message, and every send is counted.
+    #[test]
+    fn a_kept_message_is_sent_again_as_its_senders_own() {
+        let (fabric, mut a, mut b) = perfect_pair();
+        let wire = |from: NodeId, class: MsgClass, byte: u8| Inbound::Wire {
+            from,
+            class,
+            bytes: vec![byte].into(),
+        };
+        // Nothing is kept before a scenario asks for it, and nothing after the copies are taken.
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(fabric.take_sent(), vec![]);
+        fabric.keep_sent(MsgClass::Saga);
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        a.send(B, MsgClass::Control, vec![3].into())
+            .expect("accepted");
+        b.send(A, MsgClass::Saga, vec![4].into()).expect("accepted");
+        let kept = fabric.take_sent();
+        a.send(B, MsgClass::Saga, vec![5].into()).expect("accepted");
+        assert_eq!(fabric.take_sent(), vec![]);
+        assert_eq!(
+            kept,
+            vec![
+                SentCopy {
+                    from: A,
+                    to: B,
+                    class: MsgClass::Saga,
+                    bytes: vec![2].into()
+                },
+                SentCopy {
+                    from: B,
+                    to: A,
+                    class: MsgClass::Saga,
+                    bytes: vec![4].into()
+                },
+            ],
+            "the two messages of the kept class, in the order of their sends"
+        );
+
+        fabric.pump(TickId(1));
+        assert_eq!(b.drain_inbound().len(), 4);
+        assert_eq!(a.drain_inbound(), vec![wire(B, MsgClass::Saga, 4)]);
+        fabric.ack_survivor(A);
+        fabric.ack_survivor(B);
+
+        // The first kept message again: B gets it from A, and the counts of the sends and the acknowledgements agree.
+        let again = fabric.send_again(&kept[0]);
+        fabric.pump(TickId(2));
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 2)]);
+        fabric.ack_survivor(B);
+        assert_eq!(
+            (again, fabric.stats().accepted, fabric.stats().acked),
+            (MsgId(4), 6, 6)
+        );
+        assert!(fabric.conservation_holds());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! the step's two instants, the floor contact on the realm's ground, rest by law), the wake of a thing at rest over a
 //! changed patch, and the rest clock's small book ([`LooseLaw`]).
 //!
-//! Does NOT own: the book of loose things (`OwnedTransients`, the crossing's two-part book) or the step itself (the hull's
+//! Does NOT own: the book of loose things (`stub::loose_book`, the crossing's) or the step itself (the hull's
 //! step, `drive::advance_driven_between`, called with no push, no turn and no facts). It names no kind of thing (PH1,
 //! B143): a debris, a projectile, a dropped block and a rocket fall by the same code. A rocket's guidance is its push,
 //! which comes with P11 as what the rocket DOES.
@@ -19,7 +19,7 @@ use crate::stub::drive::{
     Ambient, Gap, Place, advance_driven_between, rests_at_end, step_instants,
 };
 use crate::stub::stand::{Ground, PointFloor, Standing};
-use crate::stub::{OwnedTransients, StubConfig, StubStats, Transient, TransientStatus};
+use crate::stub::{CopyMotion, OwnedTransients, StubConfig, StubStats, TransientStatus};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::BTreeMap;
 use vd_core::glam::DVec3;
@@ -133,21 +133,21 @@ pub(crate) fn step_loose_things(
     }
     // 2. THE STEP (items 1–4).
     let (mut counts, mut stepped, mut rested) = (BTreeMap::new(), 0_u64, Vec::new());
-    for (&entity, thing) in moving.iter_mut().filter(|(_, t)| t.status.is_held()) {
+    let held = moving.walk_motions().filter(|(_, t)| t.status.is_held());
+    for (entity, mut thing) in held {
         let count = law.slow_steps.get(&entity).copied().unwrap_or(0);
-        let done = step_one(thing, count, now, &realm, &mut stats);
+        let done = step_one(&mut thing, count, now, &realm, &mut stats);
         stepped += done.steps;
         match done.rests_on {
-            Some(patches) => rested.push((entity, *thing, patches)),
+            Some(patches) => rested.push((entity, patches)),
             None => {
                 counts.insert(entity, done.count);
             }
         }
     }
     // 3. REST (items 4 and 5): the thing leaves the moving map for the book's second part.
-    for (entity, thing, patches) in rested {
-        let _ = moving.remove(&entity);
-        still.rest(entity, thing, patches);
+    for (entity, patches) in rested {
+        owned.rest(entity, patches);
     }
     counts.retain(|_, count| *count > 0);
     law.slow_steps = counts;
@@ -156,7 +156,7 @@ pub(crate) fn step_loose_things(
 
 /// ★ ONE THING'S PASS (items 2–4): its gap by the ordinary step, the rest clock at each step's end, and where it rests.
 fn step_one(
-    thing: &mut Transient,
+    thing: &mut CopyMotion<'_>,
     count: u32,
     now: UniverseTick,
     realm: &LooseRealm<'_>,

@@ -73,6 +73,16 @@ fn re_home_with(subject: EntityId, fence: Fence, state: ReHomeState) -> Inbound 
     )
 }
 
+/// ★ Slice 2's part 2d: [`re_home_with`] as the orchestrator sends it at the directory's commit: the re-home, then its
+/// subject's head, which names this shard at the re-home's fence. Each re-home of these gates that reaches its landing
+/// is CORRECTED to it (the step 1 plan's §3.65 item 7, predicted before the run).
+fn re_home_with_head(subject: EntityId, fence: Fence, state: ReHomeState) -> Vec<Inbound> {
+    vec![
+        re_home_with(subject, fence, state),
+        head(DirectoryKey::Entity(subject), SHARD, fence),
+    ]
+}
+
 /// The re-home's bytes and pose: the crossing's pose, and `records` written for the tests' subject.
 fn pose_and(records: Records) -> ReHomeState {
     ReHomeState::PoseAndState {
@@ -352,11 +362,11 @@ fn g_rehome_restore_a_a_fresh_target_lands_the_thing_from_its_bytes_on_two_shard
         .map(|kind| {
             let mut rig = Rig::with_config_and_kind(config(), kind);
             rig.grant_realm();
-            let sent = rig.tick(vec![re_home_with(
+            let sent = rig.tick(re_home_with_head(
                 SUBJECT,
                 Fence(2),
                 pose_and(switched_on()),
-            )]);
+            ));
             let dot = rig.world.resource::<Dots>().0[&SessionId(SUBJECT.0)];
             let stats = rig.world.resource::<StubStats>();
             (
@@ -387,11 +397,11 @@ fn g_rehome_restore_a_a_fresh_target_lands_the_thing_from_its_bytes_on_two_shard
     held.grant_realm();
     insert_owned_dot(&mut held, SESSION, SUBJECT, DVec3::new(3.0, 0.0, 0.0));
     let _ = held.tick(vec![demote_msg(SUBJECT, Fence(2))]);
-    let _ = held.tick(vec![re_home_with(
+    let _ = held.tick(re_home_with_head(
         SUBJECT,
         Fence(3),
         ReHomeState::PoseOnly(crossing_pose()),
-    )]);
+    ));
     assert_eq!(
         exact(&dot_on(&held)),
         restored[0].2,
@@ -407,23 +417,25 @@ fn g_rehome_restore_a_a_fresh_target_lands_the_thing_from_its_bytes_on_two_shard
 fn g_rehome_restore_b_c_a_pose_alone_or_unreadable_bytes_build_nothing() {
     let mut rig = Rig::new();
     rig.grant_realm();
-    let pose_only = || re_home_with(SUBJECT, Fence(2), ReHomeState::PoseOnly(crossing_pose()));
-    let first = rig.tick(vec![pose_only()]);
-    let again = rig.tick(vec![pose_only()]);
+    let pose_only = || re_home_with_head(SUBJECT, Fence(2), ReHomeState::PoseOnly(crossing_pose()));
+    let first = rig.tick(pose_only());
+    let again = rig.tick(pose_only());
     let block = EntityId::pack(EntityKind::DroppedBlock, 1, 2, 3);
     let hull = EntityId::pack(EntityKind::Ship, 1, 2, 4);
-    let unreadable = rig.tick(vec![re_home_with(
+    let unreadable = rig.tick(re_home_with_head(
         SUBJECT,
         Fence(2),
         ReHomeState::PoseAndState {
             pose: crossing_pose(),
             state: vec![1, 2, 3],
         },
-    )]);
-    let no_row = rig.tick(vec![
-        re_home_with(block, Fence(2), pose_and(switched_on())),
-        re_home_with(hull, Fence(2), pose_and(switched_on())),
-    ]);
+    ));
+    let no_row = rig.tick(
+        [block, hull]
+            .into_iter()
+            .flat_map(|thing| re_home_with_head(thing, Fence(2), pose_and(switched_on())))
+            .collect(),
+    );
     let stats = rig.world.resource::<StubStats>();
     assert_eq!(
         (
@@ -454,17 +466,17 @@ fn g_rehome_restore_d_a_held_thing_flips_with_the_bytes_or_its_own_state_never_w
     };
     let own = crate::stub::walker::Walker::login(&config()).records();
     let mut d1 = ghost();
-    let sent1 = d1.tick(vec![re_home_with(
+    let sent1 = d1.tick(re_home_with_head(
         SUBJECT,
         Fence(3),
         pose_and(switched_on()),
-    )]);
+    ));
     let mut d2 = ghost();
-    let sent2 = d2.tick(vec![re_home_with(
+    let sent2 = d2.tick(re_home_with_head(
         SUBJECT,
         Fence(3),
         ReHomeState::PoseOnly(crossing_pose()),
-    )]);
+    ));
     let flipped = |rig: &Rig, sent: &[(NodeId, MsgClass, Vec<u8>)]| {
         let dot = dot_on(rig);
         (
@@ -485,11 +497,11 @@ fn g_rehome_restore_d_a_held_thing_flips_with_the_bytes_or_its_own_state_never_w
     );
     let mut d3 = slot_on(NodeKind::StubShard);
     let slot = dot_on(&d3);
-    let sent3 = d3.tick(vec![re_home_with(
+    let sent3 = d3.tick(re_home_with_head(
         SUBJECT,
         Fence(3),
         ReHomeState::PoseOnly(crossing_pose()),
-    )]);
+    ));
     let stats3 = d3.world.resource::<StubStats>();
     assert_eq!(
         (
@@ -502,11 +514,11 @@ fn g_rehome_restore_d_a_held_thing_flips_with_the_bytes_or_its_own_state_never_w
         "(d3) a held slot with no state and a pose alone: refused, counted, unchanged"
     );
     let mut d4 = slot_on(NodeKind::StubShard);
-    let sent4 = d4.tick(vec![re_home_with(
+    let sent4 = d4.tick(re_home_with_head(
         SUBJECT,
         Fence(3),
         pose_and(switched_on()),
-    )]);
+    ));
     assert_eq!(
         flipped(&d4, &sent4),
         (Some(stepped_arrival_of(switched_on())), owned, true, 1),
@@ -735,6 +747,21 @@ fn hull_re_home(transfer: u128, entity: EntityId, fence: Fence, state: ReHomeSta
     )
 }
 
+/// ★ Slice 2's part 2d: [`hull_re_home`] as the orchestrator sends it at the directory's commit: the re-home, then the
+/// `Ship` key's head, which names this shard at the re-home's fence. The gates e, f and g are CORRECTED to it (the step
+/// 1 plan's §3.65 item 7, predicted before the run).
+fn hull_re_home_with_head(
+    transfer: u128,
+    entity: EntityId,
+    fence: Fence,
+    state: ReHomeState,
+) -> Vec<Inbound> {
+    vec![
+        hull_re_home(transfer, entity, fence, state),
+        head(DirectoryKey::Ship(entity), SHARD, fence),
+    ]
+}
+
 /// The hull's flushed pose, in this realm's own frame (an upward hand-off ships it verbatim in the old parent's frame): 300
 /// m out along x at 100 m/s along x, turned 0.6 rad about y, stamped two ticks before the rigs' tick (100).
 fn hull_pose() -> StampedPose {
@@ -889,10 +916,10 @@ fn g_hull_rehome_e_a_hulls_re_home_lands_it_from_its_exterior_bytes_on_two_shard
             pose: hull_pose(),
             state: hull_bytes(hull),
         };
-        let first = rig.tick(vec![hull_re_home(7, entity, Fence(9), state())]);
+        let first = rig.tick(hull_re_home_with_head(7, entity, Fence(9), state()));
         let landed = hull_landing(&rig, hull, &first);
         let rows = berth_rows(&rig);
-        let again = rig.tick(vec![hull_re_home(7, entity, Fence(9), state())]);
+        let again = rig.tick(hull_re_home_with_head(7, entity, Fence(9), state()));
         (
             landed,
             hull_landing(&rig, hull, &again),
@@ -967,24 +994,24 @@ fn g_hull_rehome_f_a_re_home_with_no_bytes_bad_bytes_or_no_child_row_lands_nothi
         pose: hull_pose(),
         state: bytes,
     };
-    let no_row = rig.tick(vec![hull_re_home(
+    let no_row = rig.tick(hull_re_home_with_head(
         8,
         player,
         Fence(9),
         with_bytes(hull_bytes(hull)),
-    )]);
-    let pose_only = rig.tick(vec![hull_re_home(
+    ));
+    let pose_only = rig.tick(hull_re_home_with_head(
         7,
         entity,
         Fence(9),
         ReHomeState::PoseOnly(hull_pose()),
-    )]);
-    let unreadable = rig.tick(vec![hull_re_home(
+    ));
+    let unreadable = rig.tick(hull_re_home_with_head(
         7,
         entity,
         Fence(9),
         with_bytes(vec![1, 2, 3]),
-    )]);
+    ));
     let refused = (
         re_home_acks(&no_row, 8),
         re_home_acks(&pose_only, 7),
@@ -1006,12 +1033,12 @@ fn g_hull_rehome_f_a_re_home_with_no_bytes_bad_bytes_or_no_child_row_lands_nothi
         (0, 0, 0, 0, None, false, 0),
         "nothing lands, nothing is acked and no berth row is written"
     );
-    let good = rig.tick(vec![hull_re_home(
+    let good = rig.tick(hull_re_home_with_head(
         7,
         entity,
         Fence(9),
         with_bytes(hull_bytes(hull)),
-    )]);
+    ));
     let stats = rig.world.resource::<StubStats>();
     assert_eq!(
         (
@@ -1062,7 +1089,7 @@ fn g_hull_rehome_g_a_re_home_whose_pose_this_realm_cannot_place_lands_nothing() 
         frame: FrameRef::PlanetCentered { planet_seed: 999 },
         ..hull_pose()
     };
-    let sent = rig.tick(vec![hull_re_home(
+    let sent = rig.tick(hull_re_home_with_head(
         7,
         entity,
         Fence(9),
@@ -1070,7 +1097,7 @@ fn g_hull_rehome_g_a_re_home_whose_pose_this_realm_cannot_place_lands_nothing() 
             pose: foreign,
             state: hull_bytes(hull),
         },
-    )]);
+    ));
     let stats = rig.world.resource::<StubStats>();
     assert_eq!(
         (

@@ -884,41 +884,99 @@ fn self_fence_drops_held_transients_on_realm_revoke() {
     assert!(rig.world.resource::<RealmAuthority>().0.is_none());
 }
 
-#[test]
-fn transient_status_is_in_handover_excludes_only_settled_held() {
-    // D-7b.3: every tier EXCEPT a settled `Held{outbound: None}` is a handover loss if dropped.
-    assert!(
-        !TransientStatus::Held { outbound: None }.is_in_handover(),
-        "a settled Held is a resident eviction, not a handover loss"
-    );
-    assert!(
-        TransientStatus::Held {
-            outbound: Some(TransferId(1))
-        }
-        .is_in_handover()
-    );
-    assert!(
+/// One status of each tier of the hand-over `batch`, then the settled one (no hand-over).
+fn one_of_each_tier(batch: TransferId) -> [TransientStatus; 5] {
+    [
         TransientStatus::Crossing {
             dest: DEST_NODE,
             to_realm: RealmId::System(8),
             dst_realm_fence: Fence(2),
-            batch: TransferId(1),
+            batch,
             to_parent: None,
-        }
-        .is_in_handover()
+        },
+        TransientStatus::Held {
+            outbound: Some(batch),
+        },
+        TransientStatus::Departing { batch },
+        TransientStatus::Arriving { batch, adopt: 1 },
+        TransientStatus::Held { outbound: None },
+    ]
+}
+
+/// ★ CORRECTED by slice 2's part 2g (the step 1 plan's §3.75 item 2): `is_in_handover` gave only a yes or no; the one
+/// reading now names the copy's place and its hand-over.
+#[test]
+fn a_status_names_its_hand_over_and_only_a_settled_one_names_none() {
+    // D-7b.3: every tier EXCEPT a settled `Held{outbound: None}` is a handover loss if dropped (a settled Held is a
+    // resident eviction).
+    let batch = TransferId(1);
+    assert_eq!(
+        one_of_each_tier(batch).map(|status| status.hand_over()),
+        [
+            Some((HandOverTier::Crossing, batch)),
+            Some((HandOverTier::Outbound, batch)),
+            Some((HandOverTier::Departing, batch)),
+            Some((HandOverTier::Arriving, batch)),
+            None,
+        ]
     );
-    assert!(
-        TransientStatus::Arriving {
-            batch: TransferId(1),
-            adopt: 1,
-        }
-        .is_in_handover()
+}
+
+/// ★ Slice 2's part 2g: the emit reads only a copy that waits to leave; each other tier gives it nothing.
+#[test]
+fn the_emit_reads_only_a_copy_that_waits_to_leave() {
+    let batch = TransferId(1);
+    let entity = EntityId::pack(EntityKind::Debris, 1, 1, 0);
+    let read = one_of_each_tier(batch).map(|status| {
+        let pose = transient_pose();
+        let copy = Transient {
+            pose,
+            anchor_fence: Fence(1),
+            status,
+            prev_offset: pose.pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
+        };
+        crate::stub::transient::leaving(entity, &copy)
+            .map(|item| (item.entity, item.pose, item.batch, item.to))
+    });
+    let to = EmptyBatch {
+        dest: DEST_NODE,
+        to_realm: RealmId::System(8),
+        dst_realm_fence: Fence(2),
+    };
+    assert_eq!(
+        read,
+        [
+            Some((entity, transient_pose(), batch, to)),
+            None,
+            None,
+            None,
+            None
+        ]
     );
-    assert!(
-        TransientStatus::Departing {
-            batch: TransferId(1)
-        }
-        .is_in_handover()
+}
+
+/// ★ Slice 2's part 2g: a change of a tier, a change of a stay and a rest of a thing that this shard does not hold change
+/// nothing, and the indexes stay exact.
+#[test]
+fn a_change_of_a_copy_that_is_not_here_changes_nothing() {
+    let absent = EntityId::pack(EntityKind::Debris, 1, 1, 0);
+    let batch = TransferId(1);
+    let mut owned = OwnedTransients::default();
+    owned
+        .0
+        .set_status(absent, TransientStatus::Departing { batch });
+    owned.0.restay(absent, batch);
+    owned.rest(absent, vec![1]);
+    assert_eq!(
+        (
+            owned.0.is_empty(),
+            owned.still().is_empty(),
+            owned.0.in_hand_overs().count(),
+            owned.with_stay(batch).count(),
+            owned.indexes_are_exact()
+        ),
+        (true, true, 0, 0, true)
     );
 }
 
@@ -1823,9 +1881,7 @@ fn end_grant_run(kind: NodeKind) -> EndGrantSeen {
     rig.world
         .resource_mut::<OwnedTransients>()
         .0
-        .get_mut(&crossing)
-        .expect("the crossing crate is held")
-        .status = TransientStatus::Departing { batch: own };
+        .set_status(crossing, TransientStatus::Departing { batch: own });
     seen.push(flows_to(&rig.tick(vec![grant(crossing, own)]), DEST_NODE));
     let owned = rig.world.resource::<OwnedTransients>();
     let settled_now = owned.0[&settled];
@@ -2125,7 +2181,7 @@ fn end_again_run(kind: NodeKind) -> (Vec<Vec<InterShardFlow>>, (u64, u64)) {
 /// 6. An empty tick: nothing (no keep of B stays).
 /// 7. Two keeps and one batch delivered again are counted.
 ///
-/// Predicted: PASS (the cure is built before this run). The control, the cure off (`keep_again` gives no id): FAILS
+/// Predicted: PASS (the cure is built before this run). The control, the cure off (`keep_again`, the second part of `is_kept` since part 2d, gives no id): FAILS
 /// at item 4, because nothing goes out (the row of the batch's step refuses the batch, and no keep names it), so the
 /// saga would re-solicit without end.
 #[test]

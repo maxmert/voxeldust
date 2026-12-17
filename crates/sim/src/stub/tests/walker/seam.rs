@@ -346,6 +346,9 @@ fn g_seam_gap_3_the_source_ships_the_walkers_state_after_its_step_at_the_flushs_
             let _ = tick_at(&mut rig, t, vec![stick_at(t, stick)]);
         }
         let before = walker_on(&rig);
+        // ★ CORRECTED by slice 2's part 2d (the step 1 plan's §3.68 item 12, named before the run): the walker's crossing
+        // is in flight here, as it always is on the shipped path. Only the flush of that crossing starts the hold.
+        super::super::crossing::plant_crossing_in_flight(&mut rig, before.entity);
         let sent = tick_at(
             &mut rig,
             N,
@@ -1286,7 +1289,8 @@ struct ReHomed {
 /// ★ A RE-HOME AGAINST A CROSSING (PH33's rows f and g; the step 1 plan's §3.34). Walker A walks on by `stick` with no
 /// crossing. Walker B is the same walker on a source rig: it ships its record and its bytes at N (the real flush). Target
 /// R takes the re-home with them at `at`. Target C takes the input slot at N − 2, the head at N − 1, the crossing at
-/// N + 1 and the promote at `at` (no stick). Every rig is a shard of `kind` on the home planet.
+/// N + 1 and the promote at `at` (no stick). Every rig is a shard of `kind` on the home planet. ★ CORRECTED by slice 2's
+/// part 2d (the step 1 plan's §3.65 item 7): the re-home brings the head that its commit sends.
 fn re_home_against_crossing(kind: NodeKind, start: DVec3, stick: [f32; 3], at: u64) -> ReHomed {
     let (mut a, mut b) = (home_rig(kind), home_rig(kind));
     let (mut r, mut c) = (home_rig(kind), home_rig(kind));
@@ -1331,19 +1335,22 @@ fn re_home_against_crossing(kind: NodeKind, start: DVec3, stick: [f32; 3], at: u
         let _ = tick_at(&mut c, t, crossing);
         let re_home = if t == at {
             let (pose, state) = shipment();
-            vec![wire_msg(
-                ORCH,
-                MsgClass::Saga,
-                &InterShardFlow::ReHome(ReHomeCmd {
-                    transfer: TransferId(7),
-                    universe_epoch: vd_core::EpochId(1),
-                    subject: DirectoryKey::Entity(SUBJECT),
-                    new_fence: Fence(2),
-                    step_id: RE_HOME_STEP,
-                    state: ReHomeState::PoseAndState { pose, state },
-                    source: NodeId(99),
-                }),
-            )]
+            vec![
+                wire_msg(
+                    ORCH,
+                    MsgClass::Saga,
+                    &InterShardFlow::ReHome(ReHomeCmd {
+                        transfer: TransferId(7),
+                        universe_epoch: vd_core::EpochId(1),
+                        subject: DirectoryKey::Entity(SUBJECT),
+                        new_fence: Fence(2),
+                        step_id: RE_HOME_STEP,
+                        state: ReHomeState::PoseAndState { pose, state },
+                        source: NodeId(99),
+                    }),
+                ),
+                head(DirectoryKey::Entity(SUBJECT), SHARD, Fence(2)),
+            ]
         } else {
             vec![]
         };

@@ -144,7 +144,7 @@ pub(crate) fn arrival_dest(live: &LiveSaga) -> Option<RealmId> {
 /// A pending create-on-trigger. Enqueued by [`SagaRuntimeRes::start_transfer`] and processed
 /// next tick (a stub-shard boundary-crossing request wires the real trigger at Slice 1d). ★ D2a (slice 2; the step 1
 /// plan's §3.61): a loose start that a request queued in the orchestrator's inbox starts in that same tick, so its saga
-/// is stored before its grant leaves.
+/// is stored before its grant leaves. ★ Part 2f (§3.73 item 4): it waits in [`SagaRuntimeRes::loose_starts`], by its id.
 pub(crate) struct PendingStart {
     pub(crate) ctx: SagaCtx,
     pub(crate) gateway: NodeId,
@@ -195,6 +195,12 @@ pub(crate) struct PendingAbortReply {
 pub struct SagaRuntimeRes {
     pub(crate) sagas: BTreeMap<TransferId, LiveSaga>,
     pub(crate) pending: Vec<PendingStart>,
+    /// ★ THIS TICK'S LOOSE STARTS (slice 2's part 2f; the step 1 plan's §3.73 item 4): the hand-overs of loose things
+    /// that this tick's requests started, by their ids. `process_loose_starts` drains it at the end of the same tick
+    /// (D2a), so it is empty between ticks. It is a map, so a second request of one id in that tick finds the first
+    /// one's destination with one lookup and no walk. Example: two requests of one crate come in one tick, the first
+    /// one toward System 7 and the second one toward System 8; both grants name System 7.
+    pub(crate) loose_starts: BTreeMap<TransferId, PendingStart>,
     /// D-37 Slice 3: standing re-homes the reaper detected THIS sweep, drained the same tick by
     /// [`process_rehome_starts`]. RAM-only (a within-barrier hand-off): see [`PendingReHome`] for why
     /// no WAL family is needed (the locked record + armed saga are the durable artifacts; the reaper
@@ -225,16 +231,16 @@ pub struct SagaRuntimeRes {
     /// `BatchAdopted`/`DropApplied` handlers read it to drive the D-7b structural drop-before-promote
     /// (release the source, gate the dest promote, then ReleaseComplete the source). The
     /// `TRANSIENT-AUTHORITY-HELD` oracle cross-checks every Held transient's set
-    /// anchor against a committed go-token here — a transient is NEVER a directory `OwnerRecord`
-    /// (burst-isolation: a 1000-debris burst writes ZERO directory rows). ⚠️ IN-MEMORY (durability
-    /// owed D-6). ⚠️ SAME UNBOUNDED-LEDGER CLASS as `rejected` (audit ROB-1) but NOT yet bounded:
-    /// one `(Fence, NodeId, NodeId)` entry per batch EVER committed accumulates for orchestrator
-    /// uptime (worst case = total batches committed since start) — UNLIKE `rejected`, this cannot be
-    /// a cap-and-shed ring because the `TRANSIENT-AUTHORITY-HELD` oracle needs the live record while
-    /// any item is Held. The proper GC fires at the shard's terminal retire (`on_release_complete`),
-    /// gated on the drop-completion signal D-7d co-designs (owed D-7d, NOT a timeout). Until then do
-    /// not run a long-lived burst soak without monitoring orchestrator RSS. `or_insert` idempotent:
-    /// a Slice-2a re-driven go-token re-records the SAME (batch → fence) without duplication.
+    /// anchor against a committed go-token — a transient is NEVER a directory `OwnerRecord`
+    /// (burst-isolation: a 1000-debris burst writes ZERO directory rows). Stored in the tick that sends
+    /// the grant (D-6, D2a).
+    ///
+    /// ★ BOUNDED (D4, slice 2's part 2e; the step 1 plan's §3.71): a token lives exactly as long as its
+    /// saga. `commit_result` removes it in the step that removes the saga, and its store record in the same
+    /// write; a boot loads a token only with its live saga. So the ledger holds the hand-overs in flight and
+    /// never the ended ones, and the oracle reads the harness's own list of every token it saw. Example: a
+    /// crate goes out of System 7 and comes back; at rest this map is empty. `or_insert` idempotent: a
+    /// Slice-2a re-driven go-token re-records the SAME (batch → fence) without duplication.
     pub(crate) batch_goes: BTreeMap<BatchId, (Fence, NodeId, NodeId)>,
     /// THE G-TIER observable (D-7c): a MONOTONIC count of go-token WRITES (incremented once per
     /// emitted `BatchGo`, BEFORE the idempotent `or_insert`). `batch_goes.len()` alone is FALSE-GREEN
@@ -242,7 +248,8 @@ pub struct SagaRuntimeRes {
     /// same-key writes to one entry, so a per-item-write regression would leave `len` at 1 yet inflate
     /// THIS counter to N. The G-TIER gate asserts `batch_go_writes == distinct-batch-count` (== 1 for a
     /// 1000-item single batch). The metric is forward-compatible with [[D-6]]'s durable WAL: one
-    /// in-memory write per batch is exactly one fsync per batch.
+    /// in-memory write per batch is exactly one fsync per batch. It counts within one life: a restart
+    /// starts it at the number of live tokens (★ D4, §3.71).
     pub(crate) batch_go_writes: u64,
     /// D-3 the dead-vs-slow discriminator (CSCALE-1 cure): evidence-gated + clearable (was the insert-only
     /// `dead_participants` set). Fed by the `Inbound::NodeUnreachable` arm (`record_unreachable`) + cleared
@@ -267,8 +274,9 @@ pub struct SagaRuntimeRes {
     /// D-6 — durable writes STAGED this tick by `commit_result` (saga snapshots + go-tokens, encoded at
     /// the monomorphic call site), drained to the [`StoreRes`] + group-committed ONCE at the end of
     /// `drive_sagas` (the ~1-fsync/tick barrier). `Some(bytes)` = put, `None` = delete (a tombstoned
-    /// saga). Held on the runtime (not threaded through `commit_result`) so the persist stays a
-    /// straight-line push; the single drain+commit is the only place that touches the store for sagas.
+    /// saga and its go-token; at a boot, a token with no live saga). Held on the runtime (not threaded
+    /// through `commit_result`) so the persist stays a straight-line push; the single drain+commit is the
+    /// only place that touches the store for sagas.
     pub(crate) pending_writes: Vec<(Vec<u8>, Option<Bytes>)>,
     /// D-3 anti-vacuity observable: total `NodeUnreachable` notices fed to the liveness tracker. A
     /// CSCALE-1 flap cell asserts this is `> 0` (the blip was genuinely observed — the path the OLD
@@ -317,15 +325,23 @@ pub struct SagaRuntimeRes {
     pub(crate) crossing_unresolved: u64,
     /// ★ F1 (the step 1 plan's §3.37 item 4): durable and exterior crossing requests whose destination realm's owner
     /// is latched dead (`LivenessTracker::is_latched_dead`). No saga starts toward a dead shard; the source re-drives
-    /// the same request, as for a destination with no head.
+    /// the same request, as for a destination with no head. ★ A LOOSE THING'S REQUEST TOO (slice 2's part 2f; §3.73
+    /// item 5): no grant goes out and no saga starts, and a live hand-over toward a dead shard gets no second grant.
     pub(crate) crossing_dest_dead: u64,
+    /// ★ THE LATE REQUEST (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 5): durable and exterior crossing
+    /// requests at a fence older than their subject's head. The thing moved on after the request, so no saga starts.
+    /// Example: a copy of a player's first request out of System 7, at fence 1, comes after the player went into the
+    /// galaxy and came back; the head names System 7 at fence 3, and the request starts nothing. ★ The sender of a
+    /// hull's late request gets the hull's head (§3.70 item 8): its lease can be older than the head.
+    pub(crate) crossing_request_late: u64,
     /// Slice 3f-B: durable `CrossingRequest`s whose SUBJECT had no directory `OwnerRecord` at all (the
     /// entity's authority already moved / was revoked between the source's latch and this resolve). No
     /// owner to reply to ⇒ a counted drop.
     pub(crate) crossing_subject_gone: u64,
     /// Slice 3f-C: transient `TransientCrossingRequest`s whose dest `Realm` head RESOLVED, so a
     /// `TransientCrossingGrant` was emitted back to the transport-origin. A redelivered request re-grants
-    /// the SAME deterministic `batch` id (idempotent at the source), so this counts grants EMITTED.
+    /// the SAME deterministic `batch` id (idempotent at the source), so this counts grants EMITTED. ★ Each grant of a
+    /// live hand-over is that hand-over's own grant again (the echo; slice 2's part 2f; §3.73 item 4).
     pub(crate) transient_crossings_granted: u64,
     /// Slice 3f-C: transient `TransientCrossingRequest`s whose dest `Realm` head was UNRESOLVED — no grant
     /// emitted (the source re-requests; the grant is idempotent, so a later-resolving realm still grants).
@@ -518,14 +534,33 @@ impl SagaRuntimeRes {
             .collect()
     }
 
-    /// The committed batched-transient go-tokens — the `(BatchId, commit_fence)` ground truth the
-    /// `TRANSIENT-AUTHORITY-HELD` oracle cross-checks every Held transient against (D-7). In
-    /// deterministic `BatchId` order (BTreeMap). Orchestrator-only state (a shard never holds it).
+    /// The batched-transient go-tokens that STAND now, one for each live loose hand-over past its go-decision
+    /// (★ D4, the step 1 plan's §3.71) — `(BatchId, commit_fence)`. The harness adds them to its own list after
+    /// each step, and the `TRANSIENT-AUTHORITY-HELD` oracle cross-checks every Held transient against that list
+    /// (D-7). In deterministic `BatchId` order (BTreeMap). Orchestrator-only state (a shard never holds it).
     #[must_use]
     pub fn batch_goes(&self) -> Vec<(BatchId, Fence)> {
         self.batch_goes
             .iter()
             .map(|(batch, (fence, _src, _dst))| (*batch, *fence))
+            .collect()
+    }
+
+    /// ★ THE LIVE LOOSE HAND-OVERS PAST THEIR GO-DECISION (slice 2's part 2e; D4; the step 1 plan's §3.71), each as the
+    /// token that it must have: its id and the fence of its commit, in the order of the ids. The harness compares them
+    /// with [`batch_goes`](Self::batch_goes) after each step: no token without its live hand-over, and no such hand-over
+    /// without its token. A player's or a hull's hand-over commits in the directory and has no token.
+    ///
+    /// Example: a crate is between System 7 and the galaxy, so this list holds its hand-over. When the galaxy holds the
+    /// crate and System 7 retired its copy, the list is empty.
+    #[must_use]
+    pub fn decided_batches(&self) -> Vec<(BatchId, Fence)> {
+        self.sagas
+            .iter()
+            .filter_map(|(transfer, live)| match live.state {
+                SagaState::BatchHandoff { new_fence, .. } => Some((BatchId(*transfer), new_fence)),
+                _ => None,
+            })
             .collect()
     }
 
@@ -631,6 +666,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn crossing_dest_dead(&self) -> u64 {
         self.crossing_dest_dead
+    }
+
+    /// ★ Slice 2's part 2d (the step 1 plan's §3.68 item 5): crossing requests refused because their subject's head is
+    /// newer than their fence: late copies of finished crossings.
+    #[must_use]
+    pub fn crossing_request_late(&self) -> u64 {
+        self.crossing_request_late
     }
 
     /// Slice 3f-B — durable `CrossingRequest`s whose subject had no directory owner (authority already

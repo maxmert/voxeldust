@@ -48,6 +48,9 @@ use vd_wire::seams::transfer_control::{
     PrepareReject, PrepareResult, SpatialReject, TransferControl,
 };
 
+/// ★ SLICE 2's PART 2g (the step 1 plan's §3.75): G-STORE-COUNT, and the timing reading of the deadline scan.
+mod burst;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -274,9 +277,15 @@ fn init_test_tracing() {
 
 impl Rig {
     fn new() -> Rig {
+        let store = MemStore::new();
+        Rig::on_store(store.clone(), Box::new(store))
+    }
+
+    /// As [`new`](Self::new), with the orchestrator's store stated: `written` writes into the log of `store`. Example:
+    /// G-STORE-COUNT's store, which counts each operation.
+    fn on_store(store: MemStore, written: Box<dyn Store + Send + Sync>) -> Rig {
         init_test_tracing();
         let hub = MemHub::new();
-        let store = MemStore::new();
         let mut orch = build_app(
             NodeConfig {
                 node_id: ORCH,
@@ -291,7 +300,7 @@ impl Rig {
             world,
             schedule,
             &orch_config(),
-            Box::new(store.clone()),
+            written,
             test_spawner(),
             // RLM inert in these D-6 crash/recover rigs — no recovered launches.
             crate::rlm_runtime::LaunchSeed::new(),
@@ -3268,6 +3277,7 @@ fn rehome_adopt_is_a_loud_no_op_for_a_non_entity_subject_or_missing_pose() {
         Some(flushed_pose()),
         &[],
         EpochId(1),
+        &DirectoryCore::new(DirectoryTuning::default()),
         &mut outbox,
     );
     assert!(
@@ -3918,6 +3928,54 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     assert_eq!(dos, None, "the resolution clears the budget");
 }
 
+/// ★ G-ADOPT-RESOLICIT, THE ORCHESTRATOR'S PART (limit 11.1; ruling PH49; the step 1 plan's §3.65 items 3 and 7;
+/// written before its run): a loose hand-over that waits in `AwaitAdopt`, with a live source, reaches its first timeout.
+/// Required, exact: the orchestrator sends its source D5's re-solicit — the thing's key, the destination node, its realm
+/// and the realm's fence (the go-token's) — and nothing else; the saga stays live.
+///
+/// Predicted on today's code: FAILS (it sends the old probe `ReSolicitBatch`, which a live source answers with nothing).
+#[test]
+fn g_adopt_resolicit_the_await_adopt_timeout_asks_the_source_to_ship_again() {
+    let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // redrive=8, abort=24
+    let mut dir = DirectoryCore::new(DirectoryTuning {
+        lease_ttl_ticks: 10_000,
+        ..DirectoryTuning::default()
+    });
+    inject_saga(
+        &mut runtime,
+        SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::AwaitAdopt,
+            new_fence: Fence(2),
+        },
+        UniverseTick(0),
+    );
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(8),
+    );
+    assert_eq!(
+        (runtime.live(), flows_to_node(&outbox, SOURCE)),
+        (
+            1,
+            vec![InterShardFlow::TransientReSolicit(
+                vd_wire::intershard::TransientReSolicit {
+                    transfer: XFER,
+                    step_id: RE_SOLICIT_STEP,
+                    subject: subject(),
+                    dest: DEST,
+                    to_realm: TO_REALM,
+                    dst_realm_fence: Fence(2),
+                }
+            )]
+        ),
+        "the AwaitAdopt timeout asks the source to ship the batch again"
+    );
+}
+
 #[test]
 fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it() {
     // R-6d3c end-to-end producer (M2 — the scan_deadlines counter arm the `_ => {}` wildcard would
@@ -3943,6 +4001,8 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
     // First due scan (tick 8): source confirmed dead but the restart-race budget has not elapsed → the
     // (AwaitAdopt, Timeout) re-drive, which CA-1 S3 makes emit the `ReSolicitBatch` liveness PROBE to the
     // SOURCE (the egress that makes `is_confirmed_dead(source)` reachable — proves the FSM arm + executor).
+    // ★ CORRECTED by slice 2's part 2d (ruling PH49; the step 1 plan's §3.65 item 3): the re-drive sends D5's
+    // re-solicit in place of the probe; its send outcome still tells a dead source.
     let mut outbox = OutboundBox::default();
     scan_deadlines(
         &mut runtime,
@@ -3958,14 +4018,17 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
     );
     assert_eq!(runtime.batch_lost_source_crash(), 0);
     assert!(
-        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::ReSolicitBatch(
-            TransientHandoff {
+        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::TransientReSolicit(
+            vd_wire::intershard::TransientReSolicit {
                 transfer: XFER,
                 step_id: RE_SOLICIT_STEP,
-                fence: Fence(2),
+                subject: subject(),
+                dest: DEST,
+                to_realm: TO_REALM,
+                dst_realm_fence: Fence(2),
             }
         )),
-        "AwaitAdopt Timeout emits the source liveness probe: {:?}",
+        "AwaitAdopt Timeout emits D5's re-solicit to the source (★ CORRECTED by part 2d): {:?}",
         outbox.0
     );
 
@@ -4145,14 +4208,17 @@ fn pre_scan_latch_suppresses_the_await_adopt_over_discard_on_the_maturity_tick()
         outbox.0
     );
     assert!(
-        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::ReSolicitBatch(
-            TransientHandoff {
+        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::TransientReSolicit(
+            vd_wire::intershard::TransientReSolicit {
                 transfer: XFER,
                 step_id: RE_SOLICIT_STEP,
-                fence: Fence(2),
+                subject: subject(),
+                dest: DEST,
+                to_realm: TO_REALM,
+                dst_realm_fence: Fence(2),
             }
         )),
-        "the suppressed tick still re-drives the source probe: {:?}",
+        "the suppressed tick still re-drives the source's re-solicit (★ CORRECTED by part 2d): {:?}",
         outbox.0
     );
 
@@ -4411,6 +4477,8 @@ fn the_rejection_ledger_is_bounded_with_a_counted_drop() {
 #[test]
 fn emit_crossing_builds_for_an_entity_subject_and_skips_otherwise() {
     let c = ctx(DurabilityClass::Durable, Fence(1));
+    // ★ Slice 2's part 2d: the emitters read the directory for the head; an occupant's crossing pushes none.
+    let dir = DirectoryCore::new(DirectoryTuning::default());
 
     // Entity subject + a flushed pose → the crossing is pushed to the DEST, stamped with the
     // given fence, STUB_CROSSING_STEP, and an empty (1d.1) state blob.
@@ -4421,6 +4489,7 @@ fn emit_crossing_builds_for_an_entity_subject_and_skips_otherwise() {
         Some(flushed_pose()),
         &[],
         EpochId(1),
+        &dir,
         &mut outbox,
     );
     assert_eq!(
@@ -4453,7 +4522,7 @@ fn emit_crossing_builds_for_an_entity_subject_and_skips_otherwise() {
     // No stashed pose → no-op (the gate makes this unreachable for an Entity subject, but the
     // helper is total — this covers the missing-pose None arm).
     let mut no_pose = OutboundBox::default();
-    emit_crossing(&c, Fence(2), None, &[], EpochId(1), &mut no_pose);
+    emit_crossing(&c, Fence(2), None, &[], EpochId(1), &dir, &mut no_pose);
     assert!(no_pose.0.is_empty(), "no pose → no crossing");
 
     // Non-Entity subject (the Realm-subject FSM proptests) → no-op.
@@ -4469,6 +4538,7 @@ fn emit_crossing_builds_for_an_entity_subject_and_skips_otherwise() {
         Some(flushed_pose()),
         &[],
         EpochId(1),
+        &dir,
         &mut realm_out,
     );
     assert!(
@@ -4858,6 +4928,267 @@ fn g_stay_mint_one_saga_for_each_stay_of_one_thing() {
         .collect();
     assert_eq!(batches, vec![first, first, second]);
     assert_eq!(rig.count(SagaRuntimeRes::transient_crossings_granted), 3);
+}
+
+// ── ★ ONE ID, ONE DESTINATION, AND NO LOOSE HAND-OVER TOWARD A DEAD SHARD (slice 2's part 2f; the step 1 plan's §3.73) ──
+
+/// A shard that is neither the source nor the destination of the crate's first hand-over.
+const THIRD: NodeId = NodeId(5);
+/// The realm that [`THIRD`] runs: the galaxy.
+const THIRD_REALM: RealmId = RealmId::Galaxy(0);
+
+/// The grant of the crate's hand-over `batch` toward `to_realm` on the node `dest` at the realm's fence, with the parent
+/// that the hand-over's first request named.
+fn grant_toward(
+    batch: TransferId,
+    dest: NodeId,
+    to_realm: RealmId,
+    dst_realm_fence: Fence,
+    to_parent: Option<RealmId>,
+) -> InterShardFlow {
+    InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
+        subject: subject(),
+        dest,
+        to_realm,
+        dst_realm_fence,
+        batch,
+        to_parent,
+    })
+}
+
+/// The crate's request of the stay `stay` toward the realm `to_realm` at the fence of the source realm's lease.
+fn request_toward(to_realm: RealmId, stay: TransferId) -> TransientCrossingRequest {
+    TransientCrossingRequest {
+        to_realm,
+        to_parent: None,
+        ..transient_req_in_stay(Fence(2), stay)
+    }
+}
+
+/// The messages that the source got since its last drain.
+fn source_gets(rig: &mut Rig) -> Vec<InterShardFlow> {
+    decoded(&rig.drain_source())
+}
+
+/// ★ G-ECHO (D6; D-PHYS-1 (kkk); rulings PH46 to PH48; the step 1 plan's §3.73 items 4 and 9; written before its run): a
+/// live hand-over answers each request of its id with its own destination. A crate asks to leave System 7 toward System 8
+/// in one stay (the hand-over B). Required, all exact:
+/// - (c) two requests of B in one tick, the second toward the galaxy: both grants name System 8's shard, System 8 and its
+///   realm's fence, and the parent that the first request named;
+/// - (a) a request of B toward the galaxy while B lives: the same grant;
+/// - (b) System 8 now runs on another shard at a newer fence: the same grant (B waits for the first shard, and its stored
+///   go-token holds the first fence);
+/// - (d) a request of B toward a realm with no head: the same grant;
+/// - one hand-over lives, and its go-token's fence is the grants' fence.
+/// - (e) the control: a request of the crate's next stay toward the galaxy names the galaxy's own shard and fence, and
+///   starts a second hand-over.
+///
+/// Example: a crate flies out of System 7 toward a planet's realm and asks. It drifts on and asks again, now toward the
+/// galaxy, in the same stay. Both grants name the planet's shard, for which the hand-over waits.
+///
+/// Predicted on today's code: (a) to (d) FAIL (each second grant names the newest request's realm and its shard of now;
+/// at (d) no grant goes out); (e) PASSES.
+#[test]
+fn g_echo_a_live_hand_over_answers_each_request_of_its_id_with_its_own_destination() {
+    let mut rig = Rig::new();
+    let realm_fence = Fence(4);
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        realm_fence,
+    );
+    rig.grant_key(
+        DirectoryKey::Realm(THIRD_REALM),
+        AuthorityRef::Shard(THIRD),
+        Fence(6),
+    );
+    let _ = rig.drain_source(); // the leases' own answers
+    let b = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    let next = transient_batch_id(subject(), FROM_REALM, Fence(2), b);
+    let own = grant_toward(b, DEST, TO_REALM, realm_fence, Some(FROM_REALM));
+
+    // (c) Two requests of one stay in one tick of the orchestrator.
+    for req in [
+        transient_req(Fence(2)),
+        request_toward(THIRD_REALM, GENESIS_STAY),
+    ] {
+        rig.source
+            .send(
+                ORCH,
+                MsgClass::Saga,
+                vd_sim::io::bytes(
+                    postcard::to_allocvec(&InterShardFlow::TransientCrossingRequest(req))
+                        .expect("encode"),
+                ),
+            )
+            .expect("sent");
+    }
+    rig.settle();
+    let in_one_tick = source_gets(&mut rig);
+    // (a) Toward the galaxy while B lives.
+    rig.transient_crossing_request(request_toward(THIRD_REALM, GENESIS_STAY));
+    let toward_the_galaxy = source_gets(&mut rig);
+    // (b) System 8 runs on another shard now.
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(THIRD),
+        Fence(9),
+    );
+    let _ = rig.drain_source(); // the lease's own answer
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let after_the_realm_moved = source_gets(&mut rig);
+    // (d) Toward a realm with no head.
+    rig.transient_crossing_request(request_toward(RealmId::System(99), GENESIS_STAY));
+    let toward_no_head = source_gets(&mut rig);
+    assert_eq!(
+        (
+            in_one_tick,
+            toward_the_galaxy,
+            after_the_realm_moved,
+            toward_no_head
+        ),
+        (
+            vec![own.clone(), own.clone()],
+            vec![own.clone()],
+            vec![own.clone()],
+            vec![own]
+        ),
+        "(c, a, b, d): each grant of B names B's own destination"
+    );
+    let tokens = |rig: &mut Rig| {
+        rig.orch
+            .world_mut()
+            .resource::<SagaRuntimeRes>()
+            .batch_goes()
+    };
+    assert_eq!(
+        (rig.live(), tokens(&mut rig)),
+        (1, vec![(BatchId(b), realm_fence)]),
+        "one hand-over, and its go-token holds the grants' fence"
+    );
+
+    // (e) The next stay is another hand-over, and it reads the directory of now.
+    rig.transient_crossing_request(request_toward(THIRD_REALM, b));
+    assert_eq!(
+        (source_gets(&mut rig), rig.live()),
+        (
+            vec![grant_toward(next, THIRD, THIRD_REALM, Fence(6), None)],
+            2
+        ),
+        "the control: the next stay's hand-over gets its own destination"
+    );
+}
+
+/// What a loose request leaves behind it: the messages to the source, the live hand-overs, and the counts (requests toward
+/// a dead shard, grants, requests toward a realm with no head).
+type LooseRequestReading = (Vec<InterShardFlow>, usize, (u64, u64, u64));
+
+/// The reading after a request, since the source's last drain.
+fn loose_request_reading(rig: &mut Rig) -> LooseRequestReading {
+    (
+        source_gets(rig),
+        rig.live(),
+        (
+            rig.count(SagaRuntimeRes::crossing_dest_dead),
+            rig.count(SagaRuntimeRes::transient_crossings_granted),
+            rig.count(SagaRuntimeRes::transient_dest_unresolved),
+        ),
+    )
+}
+
+/// ★ G-LOOSE-DEAD-DEST a (the twin of G-HULL-REHOME c for a loose thing; rulings PH35, PH47 and PH48; the step 1 plan's
+/// §3.73 items 5 and 9; written before its run): no loose hand-over starts toward a latched-dead shard. Required, all
+/// exact: the request gets no grant, starts no hand-over, writes no go-token, and one request toward a dead shard is
+/// counted; after the shard speaks again, the same request gets its grant and starts the hand-over.
+///
+/// Example: a crate flies out of System 7 toward System 8 while System 8's shard is dead. The crate flies on in System 7.
+/// When System 8's shard renews its lease, the crate's next request crosses.
+///
+/// Predicted on today's code: FAILS (a grant and a hand-over toward the dead shard).
+#[test]
+fn g_loose_dead_dest_a_no_loose_hand_over_starts_toward_a_dead_shard_until_it_speaks() {
+    let mut rig = Rig::new();
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    let _ = rig.drain_source(); // the lease's own answer
+    latch_dead(&mut rig, DEST);
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let dead = loose_request_reading(&mut rig);
+    let writes = rig.count(SagaRuntimeRes::batch_go_writes);
+    assert_eq!(
+        (dead, writes),
+        ((vec![], 0, (1, 0, 0)), 0),
+        "a dead destination: no grant, no hand-over, no go-token"
+    );
+    dest_speaks(&mut rig);
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let b = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    assert_eq!(
+        loose_request_reading(&mut rig),
+        (
+            vec![grant_toward(b, DEST, TO_REALM, Fence(5), Some(FROM_REALM))],
+            1,
+            (1, 1, 0)
+        ),
+        "the shard speaks again: the same request crosses"
+    );
+}
+
+/// ★ G-LOOSE-DEAD-DEST b and c (the step 1 plan's §3.73 items 5 and 9; written before its run): a live loose hand-over
+/// whose own destination is latched dead gets no second grant, also where its realm already runs on another shard. A
+/// second grant could only bring the thing into a hand-over that ends by the abandon. Required, all exact: no message to
+/// the source, the one hand-over still lives, and one more request toward a dead shard is counted; after the first shard
+/// speaks again, the same request gets the hand-over's own grant.
+///
+/// Example: System 7 lost the grant of a crate's hand-over toward System 8, and System 8's shard dies. The crate asks
+/// again and gets nothing, so it stays free in System 7.
+///
+/// Predicted on today's code: FAILS (b: the same grant again; c: a grant that names the new shard).
+#[test]
+fn g_loose_dead_dest_b_a_live_hand_over_toward_a_dead_shard_gets_no_second_grant() {
+    let mut rig = Rig::new();
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    let _ = rig.drain_source(); // the lease's own answer
+    let b = transient_batch_id(subject(), FROM_REALM, Fence(2), GENESIS_STAY);
+    let own = grant_toward(b, DEST, TO_REALM, Fence(5), Some(FROM_REALM));
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let first = loose_request_reading(&mut rig);
+    latch_dead(&mut rig, DEST);
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let after_the_death = loose_request_reading(&mut rig);
+    // c: the realm runs on another shard now; the hand-over still waits for the dead one.
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(THIRD),
+        Fence(9),
+    );
+    let _ = rig.drain_source(); // the lease's own answer
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    let after_the_realm_moved = loose_request_reading(&mut rig);
+    assert_eq!(
+        (first, after_the_death, after_the_realm_moved),
+        (
+            (vec![own.clone()], 1, (0, 1, 0)),
+            (vec![], 1, (1, 1, 0)),
+            (vec![], 1, (2, 1, 0)),
+        ),
+        "(the first grant; b, the shard is dead; c, its realm runs elsewhere)"
+    );
+    dest_speaks(&mut rig);
+    let _ = rig.drain_source();
+    rig.transient_crossing_request(transient_req(Fence(2)));
+    assert_eq!(
+        loose_request_reading(&mut rig),
+        (vec![own], 1, (2, 2, 0)),
+        "the first shard speaks again: the hand-over's own grant"
+    );
 }
 
 // ───────────────────────── Slice 3f-D: durable crossing-abort core (Mechanism Y) ─────────────────────
@@ -5888,6 +6219,296 @@ fn g_hull_rehome_d_no_exterior_crossing_starts_toward_a_dead_destination_until_i
     );
 }
 
+// ── ★ THE HEAD RIGHT AFTER THE STEP (slice 2's part 2d; the step 1 plan's §3.65 item 2 rule 1, G-HEAD-PUSH) ───────────
+//
+// A step that places a thing (a hull's envelope, a re-home) can reach a receiver that holds no row of it. There the head
+// of the thing's key decides the step. So the orchestrator sends that head right after the step, on the same lane, and
+// the head comes in the step's own delivery. Example: System 7 hands a hull to the galaxy. The galaxy's shard gets the
+// envelope and, right after it, the hull's head, which names the galaxy's shard at the new fence.
+
+/// The head of `key` on the wire, as the orchestrator's directory answers it.
+fn head_flow(
+    key: DirectoryKey,
+    record: Option<vd_wire::seams::directory::OwnerRecord>,
+) -> InterShardFlow {
+    InterShardFlow::DirectoryReply(vd_wire::seams::directory::DirectoryReply::Head { key, record })
+}
+
+/// The envelope of `entity` that the orchestrator builds from the flushed pose and bytes (the epoch is the rigs' own).
+fn envelope_of(
+    entity: EntityId,
+    transfer: TransferId,
+    fence: Fence,
+    state: Vec<u8>,
+) -> InterShardFlow {
+    InterShardFlow::Transfer(TransferEnvelope {
+        transfer_id: transfer,
+        universe_epoch: EpochId(1),
+        schema_version: TRANSFER_SCHEMA_VERSION,
+        fence,
+        step_id: STUB_CROSSING_STEP,
+        class: DurabilityClass::Durable,
+        payload: TransitionPayload::StubCrossing {
+            entity,
+            from_realm: FROM_REALM,
+            to_realm: TO_REALM,
+            pose: flushed_pose(),
+            state,
+        },
+    })
+}
+
+/// A new orchestrator's saga book and directory, with the default tuning (the re-drive at 8 ticks, the abort at 24).
+fn saga_book() -> (SagaRuntimeRes, DirectoryCore) {
+    (
+        SagaRuntimeRes::with_tuning(SagaTuning::default()),
+        DirectoryCore::new(DirectoryTuning {
+            lease_ttl_ticks: 10_000,
+            ..DirectoryTuning::default()
+        }),
+    )
+}
+
+/// ★ G-HEAD-PUSH a and b (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 2 rule 1; written before its
+/// run): a hull's envelope brings the hull's head. Required, exact: (a) at the commit, through the whole path, the
+/// destination gets the envelope and then the head, which names the destination at the new fence; (b) when the promote's
+/// timeout sends the envelope again, the destination gets the envelope, the head and the promote, in that order.
+///
+/// Example: System 7 hands a hull to the galaxy. The galaxy's shard gets the hull's envelope and, in the same delivery,
+/// the hull's head, so it can place the hull although it holds no row of the hand-over.
+///
+/// Predicted on today's code: FAILS at (a) (the destination gets the envelope alone).
+#[test]
+fn g_head_push_a_hull_s_envelope_brings_the_hull_s_head() {
+    let bytes = vec![0x02, 0x00, 0x11, 0x7f];
+    let hull = EntityId::pack(EntityKind::Ship, 1, 1, 0);
+    // (a) The commit, through the whole path.
+    let mut rig = Rig::new();
+    rig.grant_key(hull_key(), AuthorityRef::Shard(SOURCE), Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    let _ = (rig.drain_source(), rig.drain_dest(), rig.drain_gateway());
+    rig.exterior_request(exterior_req(Fence(1)), false);
+    rig.settle();
+    let latched = crossing_transfer_id(hull_key(), Fence(1), 0);
+    rig.source
+        .send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::TransferAck(TransferAck::SourceFlushed {
+                    transfer_id: latched,
+                    step_id: FLUSH_SOURCE_STEP,
+                    pose: flushed_pose(),
+                    drained_seq: 0,
+                    state: bytes.clone(),
+                }))
+                .expect("encode"),
+            ),
+        )
+        .expect("sent");
+    rig.settle();
+    let head = rig
+        .orch
+        .world_mut()
+        .resource::<DirectoryRes>()
+        .0
+        .head(hull_key());
+    let new_fence = head.expect("the hull's exterior is recorded").fence;
+    assert_eq!(
+        decoded(&rig.drain_dest()),
+        vec![
+            envelope_of(hull, latched, new_fence, bytes.clone()),
+            head_flow(hull_key(), head)
+        ],
+        "(a) the envelope, then the hull's head"
+    );
+    // (b) The promote's timeout sends the envelope again.
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        hull_key(),
+        AuthorityRef::Shard(DEST),
+        Fence(2),
+        UniverseTick(0),
+    );
+    runtime.sagas.insert(
+        XFER,
+        LiveSaga {
+            ctx: exterior_ctx(),
+            state: SagaState::Promoting {
+                new_fence: Fence(2),
+                promote_acked: false,
+                dest_delivered: true,
+                rehome_target: None,
+            },
+            gateway: GATEWAY,
+            since: UniverseTick(0),
+            flushed_pose: None,
+            flushed_state: Vec::new(),
+            dead_observed_since: None,
+            adopt: None,
+            opened: UniverseTick(0),
+        },
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), bytes.clone());
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(8),
+    );
+    assert_eq!(
+        flows_to_node(&outbox, DEST),
+        vec![
+            envelope_of(hull, XFER, Fence(2), bytes),
+            head_flow(hull_key(), dir.head(hull_key())),
+            InterShardFlow::Promote(PromoteCmd {
+                transfer: XFER,
+                subject: hull_key(),
+                new_fence: Fence(2),
+                step_id: PROMOTE_STEP,
+                source: SOURCE,
+            }),
+        ],
+        "(b) the envelope, the hull's head, then the promote"
+    );
+}
+
+/// ★ G-HEAD-PUSH c and d (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 2 rule 1; written before its
+/// run): a re-home brings the head of its thing, whatever the thing is. Required, exact: (c) at the re-home's commit the
+/// target gets the re-home and then the head, which names the target at the new fence; (d) at the timeout that sends
+/// the re-home again, the target gets the re-home and the head again.
+///
+/// Example: the galaxy's shard dies after a player's crossing commits there. The orchestrator re-homes the player to
+/// System 7. System 7's shard gets the re-home and, in the same delivery, the player's head, which names System 7's
+/// shard.
+///
+/// Predicted on today's code: FAILS at (c) (the target gets the re-home alone).
+#[test]
+fn g_head_push_a_re_home_brings_the_head_of_its_thing() {
+    let target = NodeId(9);
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        subject(),
+        AuthorityRef::Shard(DEST),
+        Fence(1),
+        UniverseTick(0),
+    );
+    inject_saga(
+        &mut runtime,
+        SagaState::Promoting {
+            new_fence: Fence(1),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: None,
+        },
+        UniverseTick(0),
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+    let re_home = InterShardFlow::ReHome(ReHomeCmd {
+        transfer: XFER,
+        universe_epoch: EpochId(1),
+        subject: subject(),
+        new_fence: Fence(2),
+        step_id: RE_HOME_STEP,
+        state: ReHomeState::PoseOnly(flushed_pose()),
+        source: SOURCE,
+    });
+    // (c) The re-home's commit.
+    let mut outbox = OutboundBox::default();
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(5),
+        XFER,
+        SagaEvent::ReHomeTo { target },
+    );
+    let head = dir.head(subject());
+    assert_eq!(
+        head.map(|record| (record.authority, record.fence)),
+        Some((AuthorityRef::Shard(target), Fence(2)))
+    );
+    assert_eq!(
+        flows_to_node(&outbox, target),
+        vec![re_home.clone(), head_flow(subject(), head)],
+        "(c) the re-home, then the thing's head"
+    );
+    // (d) The timeout sends the re-home again.
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(13),
+    );
+    assert_eq!(
+        flows_to_node(&outbox, target),
+        vec![re_home, head_flow(subject(), head)],
+        "(d) the re-home again, then the thing's head again"
+    );
+}
+
+/// ★ G-HEAD-PUSH e (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 2 rule 1; written before its run): a
+/// player's crossing brings no head. Its grant at the destination is already the head's decision, so the rule adds
+/// nothing there. Required, exact: when the promote's timeout sends a player's envelope again, the destination gets the
+/// envelope and the promote, and no head.
+///
+/// Example: a player walks from System 7 into System 8 and the promote is lost. System 8's shard gets the player's
+/// envelope and the promote again, as before slice 2's part 2d.
+///
+/// Predicted on today's code: PASSES (no head is sent), and after the build too.
+#[test]
+fn g_head_push_e_a_player_s_crossing_brings_no_head() {
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        subject(),
+        AuthorityRef::Shard(DEST),
+        Fence(2),
+        UniverseTick(0),
+    );
+    inject_saga(
+        &mut runtime,
+        SagaState::Promoting {
+            new_fence: Fence(2),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: None,
+        },
+        UniverseTick(0),
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(8),
+    );
+    assert_eq!(
+        flows_to_node(&outbox, DEST),
+        vec![
+            envelope_of(subject_eid(), XFER, Fence(2), Vec::new()),
+            InterShardFlow::Promote(PromoteCmd {
+                transfer: XFER,
+                subject: subject(),
+                new_fence: Fence(2),
+                step_id: PROMOTE_STEP,
+                source: SOURCE,
+            }),
+        ],
+        "the envelope and the promote, and no head"
+    );
+}
+
 // ── ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-5 and G-LATE-6) ──────────────────────────────
 //
 // A copy of a step can come at any later time (the fabric delivers at least once, and a shard's outbox sends a
@@ -6580,5 +7201,378 @@ fn the_other_proofs_move_no_saga_and_are_counted() {
             (await_complete(realm_fence), 3),
         ),
         "(after the source's proof, after an older id's no copy, after the destination's proof, after it again)"
+    );
+}
+
+// ── ★ THE LATE DURABLE REQUEST (slice 2's part 2d; the step 1 plan's §3.68 item 5, G-LATE-REQUEST) ─────────────────────
+//
+// A crossing request carries the fence at which its source holds the thing. Each commit raises that fence at the
+// directory. So a request at a fence older than the thing's head is a copy of a request of a crossing that ended.
+
+/// What G-LATE-REQUEST reads after one request: (live sagas, the occupant's and the exterior crossings started, the late
+/// requests counted, the messages sent to the source, the destination and the gateway).
+type RequestReading = (usize, u64, u64, usize);
+
+/// The [`RequestReading`] of `rig` now.
+fn request_reading(rig: &mut Rig) -> RequestReading {
+    let sent = rig.drain_source().len() + rig.drain_dest().len() + rig.drain_gateway().len();
+    (
+        rig.live(),
+        rig.count(SagaRuntimeRes::crossings_started)
+            + rig.count(SagaRuntimeRes::exterior_crossings_started),
+        rig.count(SagaRuntimeRes::crossing_request_late),
+        sent,
+    )
+}
+
+/// G-LATE-REQUEST's rig: the destination realm's head, the player's session head, and the subject `key` first at fence 1 on
+/// the source and then at `fence` on `holder` (its crossing ended). Its earlier messages are read off.
+fn rig_after_a_crossing(key: DirectoryKey, holder: NodeId, fence: Fence) -> Rig {
+    let mut rig = Rig::new();
+    rig.grant_key(key, AuthorityRef::Shard(SOURCE), Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    rig.grant_key(
+        DirectoryKey::Session(CROSSING_SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(3),
+    );
+    rig.grant_key(key, AuthorityRef::Shard(holder), fence);
+    let _ = request_reading(&mut rig);
+    rig
+}
+
+/// ★ G-LATE-REQUEST (ruling PH49; the step 1 plan's §3.68 items 5 and 10; written before its run). A late copy of a
+/// crossing's request, at fence 1, comes to the orchestrator after that crossing ended:
+/// - (a) a player's, and the player is in the destination realm now (its head at fence 2 on the destination);
+/// - (b) a player's, and the player came back (its head at fence 3 on the source);
+/// - (c) a hull's, from the shard that holds the hull again (its head at fence 3 on the source).
+///
+/// Required, all exact: no saga starts, the request is counted once as late, and nothing is sent. Then in (b) and (c)
+/// the holder's own request, at the head's fence 3, starts one saga.
+///
+/// ★ CORRECTED after a review of 2d (the step 1 plan's §3.70 item 8; written before its run): in (c) exactly one message
+/// goes out, the hull's head (the source at fence 3) to the source that sent the request. A parent that holds its hull at
+/// an older fence gets the true one with it; without it each of its requests is late, and the hull cannot leave. In (a)
+/// and (b), a player's, still nothing is sent: a head never changes the fence of a player that its shard holds.
+///
+/// Example: a player goes from System 7 into the galaxy and comes back. A late copy of the first request comes. The
+/// orchestrator must not send the player into the galaxy again: the galaxy still holds the first crossing's rows, so it
+/// would acknowledge the crossing and place nothing, and no shard would hold the player.
+///
+/// Predicted on today's code: FAILS in each case (a saga starts with the old id).
+#[test]
+fn g_late_request_a_request_older_than_its_subject_s_head_starts_nothing() {
+    let late = (0, 0, 1, 0);
+    let mut in_the_destination = rig_after_a_crossing(subject(), DEST, Fence(2));
+    in_the_destination.crossing_request(crossing_req(Fence(1)));
+    in_the_destination.settle();
+    let mut came_back = rig_after_a_crossing(subject(), SOURCE, Fence(3));
+    came_back.crossing_request(crossing_req(Fence(1)));
+    came_back.settle();
+    let mut hull_came_back = rig_after_a_crossing(hull_key(), SOURCE, Fence(3));
+    hull_came_back.exterior_request(exterior_req(Fence(1)), false);
+    hull_came_back.settle();
+    let answered = decoded(&hull_came_back.drain_source());
+    assert_eq!(
+        [
+            ("a", request_reading(&mut in_the_destination)),
+            ("b", request_reading(&mut came_back)),
+            ("c", request_reading(&mut hull_came_back)),
+        ],
+        [("a", late), ("b", late), ("c", late)],
+        "a late request starts no saga and is counted; nothing is sent but the hull's head, read before this"
+    );
+    let the_head = hull_came_back
+        .orch
+        .world_mut()
+        .resource::<DirectoryRes>()
+        .0
+        .head(hull_key());
+    assert_eq!(
+        the_head.map(|record| (record.authority, record.fence)),
+        Some((AuthorityRef::Shard(SOURCE), Fence(3))),
+        "the fixture: the directory names the source at fence 3"
+    );
+    assert_eq!(
+        answered,
+        vec![head_flow(hull_key(), the_head)],
+        "the holder of a hull gets the hull's head with the refusal"
+    );
+    came_back.crossing_request(crossing_req(Fence(3)));
+    came_back.settle();
+    hull_came_back.exterior_request(exterior_req(Fence(3)), false);
+    hull_came_back.settle();
+    assert_eq!(
+        [&mut came_back, &mut hull_came_back].map(|rig| (
+            rig.live(),
+            rig.count(SagaRuntimeRes::crossings_started)
+                + rig.count(SagaRuntimeRes::exterior_crossings_started),
+            rig.count(SagaRuntimeRes::crossing_request_late),
+        )),
+        [(1, 1, 1); 2],
+        "the holder's own request starts its crossing"
+    );
+}
+
+// ── ★ THE GO-TOKENS' BOUND (slice 2's part 2e, D4; rulings PH46 and PH48; the step 1 plan's §3.71) ────────────────────
+//
+// A go-token is the orchestrator's stored word that a loose hand-over may go. It stands while its hand-over is live, and
+// it leaves with it. Each prediction below was written before its run.
+
+/// Every event of the saga, in the order of [`SagaEvent`]. A new event joins this list, so the table of
+/// `g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end` reads it.
+fn every_saga_event() -> Vec<SagaEvent> {
+    vec![
+        SagaEvent::ProvisionReady,
+        SagaEvent::ProvisionFailed,
+        SagaEvent::Prepared(PrepareResult::Ready),
+        SagaEvent::CutConfirmed { marker_seq: 1 },
+        SagaEvent::SourceFrozen { drained_seq: 1 },
+        SagaEvent::SourceFlushed { drained_seq: 1 },
+        SagaEvent::CasWon {
+            new_fence: Fence(9),
+        },
+        SagaEvent::CasLost { current: Fence(9) },
+        SagaEvent::RouteSwapped,
+        SagaEvent::DemoteAcked,
+        SagaEvent::PromoteAcked,
+        SagaEvent::DestDelivered,
+        SagaEvent::Released,
+        SagaEvent::SourceThawed,
+        SagaEvent::DestAborted,
+        SagaEvent::BatchAdopted,
+        SagaEvent::SourceDropApplied,
+        SagaEvent::DestDropApplied,
+        SagaEvent::SourceRetired,
+        SagaEvent::SourceUnreachable,
+        SagaEvent::SourceUnreachablePreAdopt,
+        SagaEvent::DestUnreachable,
+        SagaEvent::Timeout,
+        SagaEvent::Cancel,
+        SagaEvent::ReHomeTo { target: DEST },
+        SagaEvent::DestHoldsNoCopy,
+    ]
+}
+
+/// How many deletes of `key` the runtime staged for the tick's one write.
+fn staged_deletes(runtime: &SagaRuntimeRes, key: &StoreKey) -> usize {
+    let key = key.bytes();
+    runtime
+        .pending_writes
+        .iter()
+        .filter(|(k, v)| (*k == key) & v.is_none())
+        .count()
+}
+
+/// What an orchestrator holds of its sagas after a step: the live sagas, the go-tokens that stand, the tokens that its
+/// live loose hand-overs must have, and the staged deletes of XFER's saga record and of its token record.
+type TokenReading = (
+    usize,
+    Vec<(BatchId, Fence)>,
+    Vec<(BatchId, Fence)>,
+    usize,
+    usize,
+);
+
+fn token_reading(runtime: &SagaRuntimeRes) -> TokenReading {
+    (
+        runtime.live(),
+        runtime.batch_goes(),
+        runtime.decided_batches(),
+        staged_deletes(runtime, &StoreKey::Saga(XFER)),
+        staged_deletes(runtime, &StoreKey::BatchGo(BatchId(XFER))),
+    )
+}
+
+/// ★ G-TOKEN-END (D4): a go-token leaves with its hand-over, at each end of it. The table gives each of the five phases
+/// of a loose hand-over every event of the saga. Required at each pair, exact: an end removes the saga and its token and
+/// stages one delete of each record; no other pair removes or deletes either. The ends are the ten below and no other.
+/// And the end of a player's hand-over, which has no token, stages the saga's delete and no token's.
+///
+/// Example: the galaxy proves that it promoted a crate out of System 7, and System 7 retired its copy. The orchestrator
+/// then holds no saga and no token of that crossing.
+///
+/// Predicted on today's code: FAILS at the first end (`AwaitAdopt`, the source dead before the adopt): the token stays.
+#[test]
+fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
+    use BatchHandoffPhase as P;
+    use SagaEvent as E;
+    let new_fence = Fence(9);
+    let token = (BatchId(XFER), new_fence);
+    let ends = [
+        (P::AwaitAdopt, E::SourceUnreachablePreAdopt),
+        (P::AwaitAdopt, E::DestUnreachable),
+        (P::AwaitRelease, E::DestUnreachable),
+        (P::AwaitPromote, E::DestUnreachable),
+        (P::AwaitComplete, E::SourceRetired),
+        (P::AwaitComplete, E::SourceUnreachable),
+        (P::AwaitComplete, E::DestUnreachable),
+        (P::PromoteAlone, E::DestDropApplied),
+        (P::PromoteAlone, E::DestUnreachable),
+        (P::PromoteAlone, E::DestHoldsNoCopy),
+    ];
+    let mut seen = 0;
+    for phase in [
+        P::AwaitAdopt,
+        P::AwaitRelease,
+        P::AwaitPromote,
+        P::AwaitComplete,
+        P::PromoteAlone,
+    ] {
+        for event in every_saga_event() {
+            // The go-decision by the shipped start, then the phase under test.
+            let (mut runtime, mut dir) = saga_book();
+            let mut outbox = OutboundBox::default();
+            runtime.loose_starts.insert(
+                XFER,
+                PendingStart {
+                    ctx: transient_ctx(new_fence),
+                    gateway: GATEWAY,
+                },
+            );
+            process_loose_starts(
+                &mut runtime,
+                &mut dir,
+                &mut outbox,
+                EpochId(1),
+                UniverseTick(100),
+            );
+            runtime
+                .sagas
+                .get_mut(&XFER)
+                .expect("the saga started")
+                .state = SagaState::BatchHandoff { phase, new_fence };
+            runtime.pending_writes.clear();
+            deliver(
+                &mut runtime,
+                &mut dir,
+                &mut outbox,
+                EpochId(1),
+                UniverseTick(101),
+                XFER,
+                event,
+            );
+            let expected = if ends.contains(&(phase, event)) {
+                seen += 1;
+                (0, vec![], vec![], 1, 1)
+            } else {
+                (1, vec![token], vec![token], 0, 0)
+            };
+            assert_eq!(
+                (phase, event, token_reading(&runtime)),
+                (phase, event, expected),
+                "(the phase, the event, (live sagas, tokens, tokens due, the saga's delete, the token's delete))"
+            );
+        }
+    }
+    assert_eq!(seen, ends.len(), "the table met each of the ten ends once");
+
+    // A player's hand-over has no token, live or ended.
+    let (mut runtime, mut dir) = saga_book();
+    let mut outbox = OutboundBox::default();
+    inject_saga(
+        &mut runtime,
+        SagaState::Releasing {
+            new_fence: Fence(2),
+        },
+        UniverseTick(100),
+    );
+    let live = token_reading(&runtime);
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(101),
+        XFER,
+        SagaEvent::Released,
+    );
+    assert_eq!(
+        (live, token_reading(&runtime)),
+        ((1, vec![], vec![], 0, 0), (0, vec![], vec![], 1, 0)),
+        "(a player's live hand-over, its end)"
+    );
+}
+
+/// What an orchestrator and its store hold of the loose hand-overs: the go-tokens that stand, the write counter, and the
+/// store's saga and token records.
+fn token_books(rig: &mut Rig) -> (Vec<(BatchId, Fence)>, u64, (usize, usize)) {
+    let records = hand_over_records(&rig.store);
+    let runtime = rig.orch.world_mut().resource::<SagaRuntimeRes>();
+    (runtime.batch_goes(), runtime.batch_go_writes(), records)
+}
+
+/// ★ G-TOKEN-RESTART (D4): a go-token stands in the store while its hand-over is live, through a kill of the
+/// orchestrator, and its record leaves the store with the hand-over. Required, exact:
+/// 1. In the middle of a crate's hand-over: one token, one write counted, one saga record and one token record.
+/// 2. After a kill and a boot: the same.
+/// 3. After the hand-over's last step: no token, one write counted in this life, no record.
+/// 4. After a second kill, at rest: no token, no write counted in this life, no record.
+///
+/// Example: the orchestrator dies while a crate is between System 7 and System 8. It comes back with the crate's
+/// hand-over and its token, ends it, and keeps nothing of it.
+///
+/// Predicted on today's code: FAILS at 3 (one token and one token record stay).
+#[test]
+fn g_token_restart_a_token_stands_in_the_store_until_its_hand_over_ends() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    let in_the_middle = token_books(&mut rig);
+    rig.rebuild();
+    let after_the_kill = token_books(&mut rig);
+    rig.batch_adopted(batch); // System 8 acknowledges its copy again: the saga knows its id again
+    dest_promote_applied(&mut rig, batch);
+    rig.drop_applied_of(batch, TRANSIENT_COMPLETE_STEP);
+    let ended = (rig.live(), token_books(&mut rig));
+    rig.rebuild();
+    let after_a_kill_at_rest = token_books(&mut rig);
+    let middle = (vec![(BatchId(batch), realm_fence)], 1, (1, 1));
+    assert_eq!(
+        (in_the_middle, after_the_kill, ended, after_a_kill_at_rest),
+        (
+            middle.clone(),
+            middle,
+            (0, (vec![], 1, (0, 0))),
+            (vec![], 0, (0, 0))
+        ),
+        "(in the middle, after a kill there, (live sagas, the books) at the end, after a kill at rest)"
+    );
+}
+
+/// ★ G-TOKEN-OLD-STORE (D4): a store that an older program left holds the token of an ended hand-over. The boot loads
+/// the live hand-over's token only, and the first tick's write removes the old record. Required, exact: at the boot one
+/// token, one write counted, and the store's records as they were (one saga, two tokens); after one tick one record of
+/// each.
+///
+/// Example: the orchestrator ran for a week on the older program, and its store holds a token for each crate that ever
+/// crossed. After one boot of this program it holds the tokens of the crates in flight only.
+///
+/// Predicted on today's code: FAILS at the boot (two tokens, two writes counted).
+#[test]
+fn g_token_old_store_a_token_with_no_live_hand_over_leaves_at_the_boot() {
+    let mut rig = Rig::new();
+    let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
+    let old = GoTokenSnapshot {
+        batch: BatchId(TransferId(0x01D)),
+        fence: Fence(3),
+        source: SOURCE,
+        dest: DEST,
+    };
+    rig.store
+        .put(&StoreKey::BatchGo(old.batch).bytes(), &encode(&old));
+    rig.store.commit();
+    rig.rebuild();
+    let at_the_boot = token_books(&mut rig);
+    rig.settle();
+    let after_a_tick = token_books(&mut rig);
+    let live = vec![(BatchId(batch), realm_fence)];
+    assert_eq!(
+        (at_the_boot, after_a_tick),
+        ((live.clone(), 1, (1, 2)), (live, 1, (1, 1))),
+        "(at the boot, after one tick), each (the tokens, the writes counted, (saga records, token records))"
     );
 }

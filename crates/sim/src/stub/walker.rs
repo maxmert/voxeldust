@@ -66,7 +66,8 @@ pub struct Walker {
     /// first run: the walker was born before its planet's body started); an arrival never waits.
     pub waits: bool,
     /// ★ WHETHER THIS SHARD HANDS IT OVER (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): set when this
-    /// shard ships its record to the destination (the flush). While its crossing stays in flight its own push holds its
+    /// shard ships its record to the destination (the flush) for the crossing in flight here (★ slice 2's part 2d, the
+    /// step 1 plan's §3.68 item 12: a late flush sets nothing). While its crossing stays in flight its own push holds its
     /// speed ([`Intent::Hold`]); a commit or an abort ends the flight, and its next step here clears this.
     pub hands_over: bool,
     /// ★ WHETHER IT ARRIVED AND STATED NO STICK HERE YET (the hold rule): from its arrival until the first stick this

@@ -19,9 +19,9 @@
 //! `config` dials + derived budgets · `stats` the honesty counters · `dot` the occupant and its
 //! input · `session` the gateway lane · `realm_head` the directory round-trip · `greeting` a
 //! demand-spawned shard making itself reachable · `regions` the containment forest · `placement`
-//! the one placement writer · `containment` the crossing scan · `handoff` the hold ledger ·
-//! `saga_arms` demote/promote/re-home · `crossing_receive` the destination adopt · `conversion`
-//! the boundary pose conversion · `ghost` the retained ghost · `transient` the batch lane ·
+//! the one placement writer · `placing` the steps that wait for their head · `containment` the crossing scan ·
+//! `handoff` the hold ledger · `saga_arms` demote/promote/re-home · `crossing_receive` the destination adopt ·
+//! `conversion` the boundary pose conversion · `ghost` the retained ghost · `transient` the batch lane ·
 //! `frames` the client snapshot · `window` the window lane · `relay` the sealed up-relay ·
 //! `aoi` area of interest · `register` the world build and inbound dispatch.
 //!
@@ -49,8 +49,11 @@ mod handoff;
 pub mod interest;
 mod kinds;
 pub mod lineage;
+mod lives;
 pub mod loose;
+mod loose_book;
 mod placement;
+mod placing;
 pub mod reach;
 mod realm_head;
 mod regions;
@@ -79,7 +82,9 @@ pub(crate) use frames::*;
 pub use ghost::*;
 pub use greeting::*;
 pub use handoff::*;
+pub use loose_book::*;
 pub use placement::*;
+pub use placing::PlacingSteps;
 pub use realm_head::*;
 pub use regions::*;
 pub use register::*;
@@ -87,5 +92,5 @@ pub use relay::*;
 pub(crate) use saga_arms::*;
 pub use session::*;
 pub use stats::*;
-pub use transient::*;
+pub(crate) use transient::*;
 pub use window::*;

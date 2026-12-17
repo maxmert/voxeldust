@@ -184,6 +184,15 @@ const SL1_FENCED_MODULES: &[&str] = &[
     "crates/sim/src/stub/exterior.rs",
     "crates/sim/src/stub/saga_arms.rs",
     "crates/sim/src/stub/transient.rs",
+    // ★ ADDED with slice 2's part 2d (the step 1 plan's §3.67 item 4), before its run: the steps that wait for their
+    // subject's head before they place a thing
+    "crates/sim/src/stub/placing.rs",
+    // ★ ADDED with slice 2's part 2d-2 (the step 1 plan's §3.68 item 2), before its run: the life of a hand-over's rows
+    // and of the steps that wait
+    "crates/sim/src/stub/lives.rs",
+    // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, which
+    // held its place in `transient.rs` before
+    "crates/sim/src/stub/loose_book.rs",
 ];
 
 fn sl1_offending_lines(source: &str) -> Vec<(usize, String)> {
@@ -256,6 +265,15 @@ const LAW_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with S1.9 part 3 (the step 1 plan's §3.48 gate 11), before its run: the copy at the seam, whose edge reads
     // the thing's reach through its row of the table of kinds (`stub::kinds::stated_reach_m`), never the law
     "crates/sim/src/stub/ghost.rs",
+    // ★ ADDED with slice 2's part 2d (the step 1 plan's §3.67 item 4), before its run: the steps that wait for their
+    // subject's head before they place a thing
+    "crates/sim/src/stub/placing.rs",
+    // ★ ADDED with slice 2's part 2d-2 (the step 1 plan's §3.68 item 2), before its run: the life of a hand-over's rows
+    // and of the steps that wait
+    "crates/sim/src/stub/lives.rs",
+    // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, which
+    // held its place in `transient.rs` before
+    "crates/sim/src/stub/loose_book.rs",
 ];
 
 /// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
@@ -433,6 +451,15 @@ const KIND_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with S1.9 part 3 (the step 1 plan's §3.48 gate 11), before its run: the copy at the seam asks the table of
     // kinds for a thing's reach (`stub::kinds::stated_reach_m`)
     "crates/sim/src/stub/ghost.rs",
+    // ★ ADDED with slice 2's part 2d (the step 1 plan's §3.67 item 4), before its run: the steps that wait for their
+    // subject's head keep a thing's bytes as they came and never read them
+    "crates/sim/src/stub/placing.rs",
+    // ★ ADDED with slice 2's part 2d-2 (the step 1 plan's §3.68 item 2), before its run: the life of a hand-over's rows
+    // and of the steps that wait, by their keys only
+    "crates/sim/src/stub/lives.rs",
+    // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, by their
+    // ids only
+    "crates/sim/src/stub/loose_book.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the
@@ -534,6 +561,161 @@ fn hr2_the_crossing_modules_cannot_name_a_kind_or_a_things_own_state() {
         "HR2 VIOLATION (PH33): a crossing module names a kind or a thing's own state. The crossing does not know what it \
          carries; it asks the table of kinds (`stub::kinds`)."
     );
+}
+
+/// ★ THE NO-WALK FENCE (slice 2's part 2g: D8's rest and D-PHYS-1 (ppp); rulings PH46 to PH48; the step 1 plan's §3.75 item
+/// 3; written before its first run). A shard keeps its loose things in one book (`stub::loose_book`), whose maps are
+/// private. A pass over every copy has one name to read (`walk`) and one to change a motion (`walk_motions`). THESE ARE THE
+/// ONLY MODULES THAT MAY MAKE SUCH A PASS, each with its reason, and no step of a hand-over is one of them: a step finds
+/// its copies by the book's indexes, so its cost follows the things that cross, never the things that the shard holds. The
+/// list must not rot: each named module makes a pass.
+///
+/// The harness and the tests read the book whole; they are instruments, so this fence does not read them.
+///
+/// **Example.** One shell of 10 000 leaves System 7. Its release reads the index and finds that one shell. A release
+/// that asks each of the 10 000 "are you in this hand-over?" is the defect that this fence refuses.
+const MAY_WALK_THE_BOOK: &[(&str, &str)] = &[
+    (
+        "crates/sim/src/stub/loose.rs",
+        "the realm's one law moves each held thing one step; it reads no thing at rest",
+    ),
+    (
+        "crates/sim/src/stub/containment.rs",
+        "the scan tests the new place of each held thing; its list of the things that live here reads the things at \
+         rest too (registered: D-PHYS-1 (pppp))",
+    ),
+    (
+        "crates/sim/src/stub/aoi.rs",
+        "each held thing is an observer of the realms around it, the things at rest too (registered: D-PHYS-1 (qq))",
+    ),
+];
+
+/// The book itself, which defines the passes and names them in its text.
+const THE_BOOK: &str = "crates/sim/src/stub/loose_book.rs";
+
+/// The sources that this fence reads: each crate that builds a shard's systems.
+const WALK_FENCED_SOURCES: &[&str] = &["crates/sim/src", "crates/node/src", "crates/bins/src"];
+
+/// The names of a pass over every copy of the book: the two passes, and the exactness check of its indexes (a full walk, for a
+/// test and for the harness only).
+const WALK_NAMES: &[&str] = &["walk", "walk_motions", "indexes_are_exact"];
+
+/// Whether `line` calls or names a pass over every copy: one of [`WALK_NAMES`] as a whole identifier, after a dot or after
+/// a path's double colon.
+fn walks_the_book(line: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    WALK_NAMES.iter().any(|word| {
+        line.match_indices(word).any(|(at, _)| {
+            let after = line[at + word.len()..].chars().next();
+            (line[..at].ends_with('.') | line[..at].ends_with("::")) & !after.is_some_and(ident)
+        })
+    })
+}
+
+fn walking_lines(source: &str) -> Vec<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| walks_the_book(line))
+        .map(|(i, line)| (i + 1, line.trim().to_owned()))
+        .collect()
+}
+
+/// Every production source file under `dir`: each `.rs` file that is neither `tests.rs` nor in a `tests` folder.
+fn production_sources(dir: &std::path::Path) -> BTreeSet<std::path::PathBuf> {
+    let mut found = BTreeSet::new();
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| {
+        panic!(
+            "the fence reads {}, which is unreadable: {e}",
+            dir.display()
+        )
+    }) {
+        let path = entry.expect("a readable folder entry").path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if path.is_dir() && name != "tests" {
+            found.extend(production_sources(&path));
+        } else if name.ends_with(".rs") && name != "tests.rs" {
+            found.insert(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn hr2_no_step_of_a_hand_over_walks_the_book_of_loose_things() {
+    // The control first: the scanner must catch each planted pass, or nothing below means anything.
+    for planted in [
+        "    for (entity, t) in owned.0.walk() {\n",
+        "        .walk()\n",
+        "    let left = owned.still().walk().filter(|(_, t)| t.stay == batch);\n",
+        "    for (entity, t) in moving.walk_motions() {\n",
+        "    let all = Some(&owned.0).into_iter().flat_map(MovingThings::walk);\n",
+        "    if owned.indexes_are_exact() {\n",
+    ] {
+        assert_eq!(
+            walking_lines(planted),
+            vec![(1, planted.trim().to_owned())],
+            "the no-walk fence is blind to a planted pass: {planted}"
+        );
+    }
+    for lawful in [
+        "    let left: Vec<EntityId> = owned.0.in_tier(HandOverTier::Outbound, batch).collect();\n",
+        "        .every_in_tier(HandOverTier::Crossing)\n",
+        "    for entity in owned.0.in_hand_overs() {\n",
+        "use crate::stub::walker::step_walkers;\n",
+        "    let pace = dot.walker_pace.walking();\n",
+        "// one lookup by the thing's id; no walk over the things\n",
+        "    pub fn walk(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {\n",
+    ] {
+        assert!(
+            walking_lines(lawful).is_empty(),
+            "the no-walk fence refuses a lawful line: {lawful}"
+        );
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the tests crate sits in the workspace root");
+    // Each production module that makes a pass, with its lines.
+    let mut walking: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in WALK_FENCED_SOURCES
+        .iter()
+        .flat_map(|dir| production_sources(&root.join(dir)))
+    {
+        let module = path
+            .strip_prefix(root)
+            .expect("a source of the workspace")
+            .display()
+            .to_string();
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("the no-walk fence reads {module}, which is unreadable: {e}")
+        });
+        let lines = walking_lines(&source);
+        if !lines.is_empty() && module != THE_BOOK {
+            let named = lines.into_iter().map(|(n, line)| format!("{n}: {line}"));
+            walking.insert(module, named.collect());
+        }
+    }
+    let allowed: BTreeSet<&str> = MAY_WALK_THE_BOOK.iter().map(|(m, _)| *m).collect();
+    let refused: BTreeMap<&String, &Vec<String>> = walking
+        .iter()
+        .filter(|(module, _)| !allowed.contains(module.as_str()))
+        .collect();
+    assert_eq!(
+        refused,
+        BTreeMap::new(),
+        "HR2 VIOLATION (PH48): a module outside MAY_WALK_THE_BOOK reads every loose thing of the shard. A step of a \
+         hand-over finds its copies by the book's indexes. If this module has a stated reason for a pass over every \
+         thing at each tick, add it to the list with that reason."
+    );
+    for (module, reason) in MAY_WALK_THE_BOOK {
+        assert!(
+            walking.contains_key(*module),
+            "MAY_WALK_THE_BOOK names {module} ({reason}), but the module makes no pass"
+        );
+    }
 }
 
 #[test]

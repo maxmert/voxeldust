@@ -20,7 +20,8 @@
 //! - R-6d3c (D-6 #1 NEVER-restart closure): `TransientDiscard` (orch→dest discard-poison — the source
 //!   died in `BatchHandoff::AwaitAdopt` pre-adopt, so a late-replayed `Arriving` copy is removed + its
 //!   adopt poisoned; reuses `TransientHandoff`).
-//! - CA-1 S3: `ReSolicitBatch` (orch→source AwaitAdopt liveness probe; reuses `TransientHandoff`).
+//! - CA-1 S3: `ReSolicitBatch` (orch→source AwaitAdopt liveness probe; reuses `TransientHandoff`). ★ A tombstone
+//!   since slice 2's part 2f: `TransientReSolicit` (minor 52) took its place, and nothing sends it.
 //! - Slice 3c (spatial transfer-trigger, INERT — planted here, consumer routes land later): `CrossingRequest`
 //!   / `TransientCrossingRequest` (shard→orch: a durable/transient entity crossed a realm boundary — key
 //!   idempotency on the subject/src-realm `Fence`, NO batch id at emit; ★ minor 51, PH46: the transient request
@@ -117,11 +118,11 @@ pub const RE_HOME_STEP: u32 = 16;
 /// orphan). Journaled idempotent by `(transfer, TRANSIENT_DISCARD_STEP)`. Disjoint from 0–6 route-swap +
 /// 7–16 state/transient/rehome steps (asserted in tests); `RE_SOLICIT_STEP` = 18 follows.
 pub const TRANSIENT_DISCARD_STEP: u32 = 17;
-/// CA-1 S3 (the over-discard DETECTION trigger): the orchestrator→SOURCE `ReSolicitBatch` liveness probe
-/// emitted every `BatchHandoff::AwaitAdopt` Timeout. It carries no state — its sole purpose is to give the
-/// AwaitAdopt phase an orch→source egress so a DEAD source's send FAILS (`NodeUnreachable`) and
-/// `is_confirmed_dead(source)` becomes reachable (the `SourceUnreachablePreAdopt` discard was inert
-/// without it). A LIVE source handles it as a counted no-op. 18 is the next free id.
+/// The orchestrator→SOURCE question of a hand-over ([`InterShardFlow::TransientReSolicit`], minor 52): it goes out at
+/// each `BatchHandoff::AwaitAdopt` Timeout, and where the destination holds no copy. A DEAD source's send FAILS
+/// (`NodeUnreachable`), so `is_confirmed_dead(source)` becomes reachable (the `SourceUnreachablePreAdopt` discard was
+/// inert without a send to the source); a LIVE source ships the hand-over's batch again. ★ CORRECTED by slice 2's part
+/// 2f: the step was the one of CA-1 S3's probe `ReSolicitBatch`, a tombstone now. 18 is the next free id.
 pub const RE_SOLICIT_STEP: u32 = 18;
 
 /// The control-plane schema version stamped on a [`TransferEnvelope`] (postcard, additive under
@@ -183,7 +184,9 @@ pub enum InterShardFlow {
     /// Orchestrator → DEST shard: the TRANSIENT PROMOTE (D-7b NARROWED from the D-7a broadcast) — the
     /// dest flips its `Arriving` batch items to authoritative `Held`. Reachable ONLY after the source's
     /// `DropApplied`, so the source is already uncounted: the holder set is never `{S,D}`. Side-effecting,
-    /// ack-driven by `(transfer, TRANSIENT_DROP_STEP)` (the dest's promote-confirm `DropApplied`).
+    /// ack-driven by `(transfer, TRANSIENT_DROP_STEP)` (the dest's promote-confirm `DropApplied`). ★ NOT SENT SINCE
+    /// MINOR 53 (D10): [`InterShardFlow::TransientPromote`] names the copy that it promotes. A received one is counted
+    /// at the shard (`transient_old_promotes`), never acted on. The discriminant is reserved forever.
     TransientDrop(TransientHandoff),
     /// Orchestrator → SOURCE shard: phase 3 — retire the retained `Departing` copy after the dest's
     /// promote-confirm (a dest-crash before this lets the promote re-drive against the still-extant
@@ -215,17 +218,15 @@ pub enum InterShardFlow {
     /// terminal egress, its lost-delivery residual is covered by the CA-1/L5 re-solicit (DEFERRED.md),
     /// NOT by a re-driver. APPENDED (preserves every existing postcard discriminant).
     TransientDiscard(TransientHandoff),
-    /// Orchestrator → SOURCE shard (CA-1 S3): the AwaitAdopt liveness PROBE. Emitted every
-    /// `BatchHandoff::AwaitAdopt` Timeout (the phase's FIRST orch→source egress — before this, AwaitAdopt
-    /// was silent, so `is_confirmed_dead(source)` was unreachable and the pre-adopt discard was inert). A
-    /// DEAD source ⇒ the send fails ⇒ `NodeUnreachable` ⇒ confirm-dead ⇒ (past budget, `!dest_adopted`) the
-    /// `SourceUnreachablePreAdopt` discard fires; a LIVE source handles it as a COUNTED NO-OP (no re-emit —
-    /// its regular lease-renewal inbound is what clears stale unreachable evidence). Carries no state; reuses
-    /// [`TransientHandoff`] (shares the shape + one classification arm with the transient handoff commands,
-    /// DRY). Side-effecting, ack-FREE (the probe's signal is the SEND outcome, not a reply); idempotent by
-    /// `(transfer, RE_SOLICIT_STEP)`. Classified [`FlowDurabilityClass::ReDriven`]: orchestrator-EMITTED and
-    /// re-driven by `scan_deadlines` on every AwaitAdopt Timeout (it does NOT grow the producer-less outbox
-    /// set / trip the push-`Ephemeral` debug_assert). APPENDED (preserves every existing postcard discriminant).
+    /// ★TOMBSTONE (slice 2's part 2f; the step 1 plan's §3.73 item 6; no new minor) — CA-1 S3's AwaitAdopt liveness
+    /// PROBE, orchestrator → SOURCE shard. Nothing produces it since part 2d: at each `BatchHandoff::AwaitAdopt`
+    /// Timeout the orchestrator sends [`InterShardFlow::TransientReSolicit`] (minor 52, ruling PH47) in its place.
+    /// The new message does all that the probe did: a DEAD source ⇒ the send fails ⇒ `NodeUnreachable` ⇒
+    /// confirm-dead ⇒ (past budget, `!dest_adopted`) the `SourceUnreachablePreAdopt` discard fires. And it does
+    /// more: it names the thing, so a LIVE source ships the hand-over's batch again. The probe named no thing, so a
+    /// live source could only count it. The variant and its shape REMAIN because postcard discriminants are
+    /// positional and may never be renumbered; discriminant 16 is reserved forever; a received one is counted at the
+    /// shard (`re_solicits_received`), never acted on. Both classifications are frozen with the arm. Do not revive.
     ReSolicitBatch(TransientHandoff),
     /// SHARD → orchestrator (Slice 3c, spatial transfer-trigger): a DURABLE entity crossed a realm boundary;
     /// the orchestrator resolves the dest for `to_realm` and STARTS the durable transfer saga (the route-swap
@@ -1041,8 +1042,8 @@ impl InterShardFlow {
             | InterShardFlow::ReleaseComplete(h)
             | InterShardFlow::TransientAbandon(h)
             | InterShardFlow::TransientDiscard(h)
-            // CA-1 S3: the AwaitAdopt liveness probe joins the group unchanged — correlated by
-            // `(transfer, RE_SOLICIT_STEP)`, delivered reliably (its send-outcome IS the signal).
+            // ★TOMBSTONE (slice 2's part 2f) — CA-1 S3's probe, frozen in this group with the arm: it was correlated
+            // by `(transfer, RE_SOLICIT_STEP)`. Nothing sends it; `TransientReSolicit` took its place.
             | InterShardFlow::ReSolicitBatch(h) => EffectClass::SideEffecting {
                 idempotency: IdempotencyKey::TransferStep {
                     transfer: h.transfer,
@@ -1250,8 +1251,8 @@ impl InterShardFlow {
             // R-6d3c: the orchestrator-EMITTED discard-poison — NOT producer-less (it does not grow the
             // outbox set); a FIRE-ONCE terminal egress, its lost-delivery residual is CA-1/L5-gated.
             | InterShardFlow::TransientDiscard(_)
-            // CA-1 S3: the orchestrator-EMITTED AwaitAdopt probe — re-driven by scan_deadlines every
-            // Timeout, so the RAM retry suffices (a lost probe is re-emitted next Timeout); NOT producer-less.
+            // ★TOMBSTONE (slice 2's part 2f) — CA-1 S3's probe, its class frozen with the arm: it was re-driven by
+            // scan_deadlines every Timeout. Nothing sends it; `TransientReSolicit` took its place.
             | InterShardFlow::ReSolicitBatch(_)
             // Slice 3c spatial transfer-trigger: the crossing requests are re-EMITTED by the source's ongoing
             // boundary detection (the entity is still over the boundary next tick), and the grant/aborted are

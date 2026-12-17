@@ -2885,6 +2885,9 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
     }
     rig.set_local_tick(2);
     let _ = rig.tick(vec![]);
+    // ★ CORRECTED by slice 2's part 2d (the step 1 plan's §3.68 item 12, named before the run): the hull's crossing is in
+    // flight here, as it always is on the shipped path. Only the flush of that crossing holds the hull.
+    super::crossing::plant_crossing_named(&mut rig, entity, TransferId(41));
     // OUT: the destination is my parent, whose placement I never name — the pose ships in MY frame.
     let sent = rig.tick(vec![wire_msg(
         ORCH,
@@ -3015,7 +3018,12 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
             },
         })
     };
-    let sent = rig.tick(vec![wire_msg(ORCH, MsgClass::Saga, &envelope(51))]);
+    // ★ CORRECTED by slice 2's part 2d (the step 1 plan's §3.65 item 7, predicted before the run): the envelope brings the
+    // head that its commit sends.
+    let sent = rig.tick(vec![
+        wire_msg(ORCH, MsgClass::Saga, &envelope(51)),
+        head(DirectoryKey::Ship(entity), SHARD, Fence(7)),
+    ]);
     // Adopted: on my roster, driven at the re-advanced pose, leased at the crossing's fence.
     let regions = rig.world.resource::<RealmRegions>();
     let adopted = regions
@@ -3237,26 +3245,30 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
         let owed = rig.world.resource::<crate::stub::lineage::LineageOwed>();
         assert_eq!(owed.0.iter().copied().collect::<Vec<_>>(), vec![other]);
     }
-    // An exterior for a realm that is not mine, or with an unreadable blob, is refused and counted.
-    let sent = rig.tick(vec![wire_msg(
-        ORCH,
-        MsgClass::Saga,
-        &InterShardFlow::Transfer(TransferEnvelope {
-            transfer_id: TransferId(53),
-            universe_epoch: vd_core::EpochId(1),
-            schema_version: vd_wire::intershard::TRANSFER_SCHEMA_VERSION,
-            fence: Fence(9),
-            step_id: STUB_CROSSING_STEP,
-            class: vd_core::entity_kind::DurabilityClass::Durable,
-            payload: TransitionPayload::StubCrossing {
-                entity,
-                from_realm: PARENT_REALM,
-                to_realm: OWN_REALM,
-                pose,
-                state: vec![1, 2, 3],
-            },
-        }),
-    )]);
+    // An exterior for a realm that is not mine, or with an unreadable blob, is refused and counted. ★ CORRECTED by slice
+    // 2's part 2d: it brings the head that its commit sends (its bytes are read when its head applies it).
+    let sent = rig.tick(vec![
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::Transfer(TransferEnvelope {
+                transfer_id: TransferId(53),
+                universe_epoch: vd_core::EpochId(1),
+                schema_version: vd_wire::intershard::TRANSFER_SCHEMA_VERSION,
+                fence: Fence(9),
+                step_id: STUB_CROSSING_STEP,
+                class: vd_core::entity_kind::DurabilityClass::Durable,
+                payload: TransitionPayload::StubCrossing {
+                    entity,
+                    from_realm: PARENT_REALM,
+                    to_realm: OWN_REALM,
+                    pose,
+                    state: vec![1, 2, 3],
+                },
+            }),
+        ),
+        head(DirectoryKey::Ship(entity), SHARD, Fence(9)),
+    ]);
     assert_eq!(
         rig.world.resource::<StubStats>().exterior_arrival_refused,
         1
@@ -3978,7 +3990,7 @@ fn a_flush_the_ephemeris_cannot_place_ships_nothing_and_is_counted() {
 fn a_realm_with_no_store_still_adopts_the_hull_and_simply_keeps_no_berth_row() {
     // Every test rig and every seeded-only shard runs without a store. The adoption must land all
     // the same — on the roster, driven, leased — and the durable berth row is the one thing that
-    // does not happen.
+    // does not happen. ★ CORRECTED by slice 2's part 2d: the envelope brings the head that its commit sends.
     let (hull, entity) = hull_child();
     let mut rig = Rig::new();
     rig.grant_realm();
@@ -3999,25 +4011,28 @@ fn a_realm_with_no_store_still_adopts_the_hull_and_simply_keeps_no_berth_row() {
         orient: DQuat::IDENTITY,
         universe_tick: UniverseTick(100),
     };
-    let _ = rig.tick(vec![wire_msg(
-        ORCH,
-        MsgClass::Saga,
-        &InterShardFlow::Transfer(TransferEnvelope {
-            transfer_id: TransferId(71),
-            universe_epoch: vd_core::EpochId(1),
-            schema_version: vd_wire::intershard::TRANSFER_SCHEMA_VERSION,
-            fence: Fence(7),
-            step_id: STUB_CROSSING_STEP,
-            class: vd_core::entity_kind::DurabilityClass::Durable,
-            payload: TransitionPayload::StubCrossing {
-                entity,
-                from_realm: PARENT_REALM,
-                to_realm: OWN_REALM,
-                pose,
-                state: blob.encode(),
-            },
-        }),
-    )]);
+    let _ = rig.tick(vec![
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::Transfer(TransferEnvelope {
+                transfer_id: TransferId(71),
+                universe_epoch: vd_core::EpochId(1),
+                schema_version: vd_wire::intershard::TRANSFER_SCHEMA_VERSION,
+                fence: Fence(7),
+                step_id: STUB_CROSSING_STEP,
+                class: vd_core::entity_kind::DurabilityClass::Durable,
+                payload: TransitionPayload::StubCrossing {
+                    entity,
+                    from_realm: PARENT_REALM,
+                    to_realm: OWN_REALM,
+                    pose,
+                    state: blob.encode(),
+                },
+            }),
+        ),
+        head(DirectoryKey::Ship(entity), SHARD, Fence(7)),
+    ]);
     assert_eq!(rig.world.resource::<StubStats>().exterior_adopted, 1);
     assert!(
         rig.world

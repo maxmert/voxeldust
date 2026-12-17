@@ -1580,8 +1580,12 @@ pub fn common_env(trust_dir: &str, p: &DevClusterParams) -> Vec<(&'static str, S
 /// [`vd_sim::saga::derive_crossing_redrive_budget`]). The static launcher feeds the default budget
 /// ([`common_env`]); a DEMAND orchestrator feeds its LIVE budget into its spawn anchors, so the two
 /// launch modes cannot disagree with the saga tuning they actually run.
+///
+/// ★ AND THE ROWS' LIFE W (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 5.3 and §3.68 item 1): how long
+/// a shard keeps a hand-over's rows, and how long a placing step waits for its head and a crossing for its dot,
+/// `32 · redrive` ([`vd_sim::saga::derive_rows_life_ticks`]), from the same deadlines.
 #[must_use]
-pub fn crossing_redrive_env(saga: &vd_sim::saga::SagaTuning) -> [(&'static str, String); 2] {
+pub fn crossing_redrive_env(saga: &vd_sim::saga::SagaTuning) -> [(&'static str, String); 3] {
     [
         (
             "VD_CROSSING_TTL_TICKS",
@@ -1590,6 +1594,11 @@ pub fn crossing_redrive_env(saga: &vd_sim::saga::SagaTuning) -> [(&'static str, 
         (
             "VD_CROSSING_REDRIVE_BUDGET",
             vd_sim::saga::derive_crossing_redrive_budget(saga).to_string(),
+        ),
+        // ★ Slice 2's part 2d (the step 1 plan's §3.65 item 5.3): the rows' life W from the same saga deadlines.
+        (
+            "VD_ROWS_LIFE_TICKS",
+            vd_sim::saga::derive_rows_life_ticks(saga).to_string(),
         ),
     ]
 }
@@ -5263,6 +5272,11 @@ mod incarnation_tests {
                 (
                     "VD_CROSSING_REDRIVE_BUDGET",
                     vd_sim::saga::derive_crossing_redrive_budget(&saga).to_string(),
+                ),
+                // ★ ADDED by slice 2's part 2d: the rows' life W rides the same env.
+                (
+                    "VD_ROWS_LIFE_TICKS",
+                    vd_sim::saga::derive_rows_life_ticks(&saga).to_string(),
                 ),
             ],
         );

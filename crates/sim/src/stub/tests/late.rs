@@ -79,11 +79,7 @@ fn g_late_1_a_batch_again_after_its_row_leaves_the_held_thing_alone() {
         &mut stats,
         &mut outbox,
     );
-    let arriving = owned
-        .0
-        .values()
-        .filter(|t| matches!(t.status, TransientStatus::Arriving { .. }))
-        .count();
+    let arriving = owned.0.every_in_tier(HandOverTier::Arriving).count();
     assert_eq!(
         (
             owned.0[&entity].status,
@@ -215,7 +211,7 @@ fn g_late_3_a_promote_again_after_its_row_does_not_stop_the_shard() {
 
 /// G-LATE-4: a Demote (step 9, which keeps no row) comes again after the player left and came back to this
 /// shard at a newer fence. The shard does not stop; the dot stays owned at the newer fence; the Demote is
-/// acknowledged.
+/// acknowledged. ★ CORRECTED by slice 2's part 2d: the re-home brings the head that its commit sends.
 #[test]
 fn g_late_4_a_demote_again_after_the_player_came_back_does_not_stop_the_shard() {
     let mut rig = Rig::new();
@@ -224,11 +220,11 @@ fn g_late_4_a_demote_again_after_the_player_came_back_does_not_stop_the_shard() 
     insert_owned_dot(&mut rig, SESSION, SUBJECT, DVec3::new(3.0, 0.0, 0.0));
     // The player leaves (the Demote at Fence(2)), then comes back (a re-home here at Fence(3)).
     let _ = rig.tick(vec![demote_msg(SUBJECT, Fence(2))]);
-    let _ = rig.tick(vec![re_home_msg(
+    let _ = rig.tick(re_home_and_head(
         Fence(3),
         SHARD,
         DirectoryKey::Entity(SUBJECT),
-    )]);
+    ));
     let back = Authority::Owned { fence: Fence(3) };
     assert_eq!(
         rig.world.resource::<Dots>().0[&SESSION].authority,
@@ -316,7 +312,7 @@ fn hull_rig() -> (Rig, RealmId, EntityId) {
 }
 
 /// The hull's exterior bytes: its region row and no spin.
-fn hull_bytes(hull: RealmId) -> Vec<u8> {
+pub(super) fn hull_bytes(hull: RealmId) -> Vec<u8> {
     vd_wire::intershard::ExteriorState {
         region: region(hull, None, DVec3::ZERO, 20.0),
         spin: DVec3::ZERO,
@@ -325,12 +321,17 @@ fn hull_bytes(hull: RealmId) -> Vec<u8> {
 }
 
 /// The hull's place in [`OWN_REALM`]'s frame where an envelope or a re-home brings it: `x_m` along x, at rest.
-fn hull_pose(x_m: f64) -> StampedPose {
+pub(super) fn hull_pose(x_m: f64) -> StampedPose {
     StampedPose::at_rest(config().frame, DVec3::new(x_m, 0.0, 0.0), UniverseTick(98))
 }
 
 /// The envelope of a hand-over `transfer` that brings the hull into [`OWN_REALM`] at `fence`, `x_m` along x.
-fn hull_envelope(entity: EntityId, transfer: TransferId, fence: Fence, x_m: f64) -> Inbound {
+pub(super) fn hull_envelope(
+    entity: EntityId,
+    transfer: TransferId,
+    fence: Fence,
+    x_m: f64,
+) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -367,7 +368,7 @@ fn hull_demote(entity: EntityId, transfer: TransferId, fence: Fence) -> Inbound 
 }
 
 /// The place where the realm holds the hull now, in metres along x of its own frame.
-fn hull_x_m(rig: &Rig, hull: RealmId) -> f64 {
+pub(super) fn hull_x_m(rig: &Rig, hull: RealmId) -> f64 {
     rig.world
         .resource::<RealmRegions>()
         .direct_child(OWN_REALM, hull)
@@ -383,12 +384,21 @@ fn hull_x_m(rig: &Rig, hull: RealmId) -> f64 {
 /// first envelope at fence 7 after the realm's rows left. Neither moves the hull: the late Demote releases nothing (before
 /// D1 it released the hull that came back, and no realm held it), and the late envelope does not adopt it again at its
 /// old place. Both are acknowledged. Example: a cargo hull flies from the galaxy into System 7, out and back in.
+/// ★ CORRECTED by slice 2's part 2d: each envelope that lands the hull brings the head that its commit sends. The late
+/// envelope needs none: D1 answers it before the wait.
 #[test]
 fn g_d1_hull_a_late_demote_and_a_late_envelope_leave_the_hull_where_it_is() {
     let (mut rig, hull, entity) = hull_rig();
-    let _ = rig.tick(vec![hull_envelope(entity, TransferId(51), Fence(7), 300.0)]);
+    let named = |fence: Fence| head(DirectoryKey::Ship(entity), SHARD, fence);
+    let _ = rig.tick(vec![
+        hull_envelope(entity, TransferId(51), Fence(7), 300.0),
+        named(Fence(7)),
+    ]);
     let _ = rig.tick(vec![hull_demote(entity, TransferId(52), Fence(8))]);
-    let _ = rig.tick(vec![hull_envelope(entity, TransferId(53), Fence(9), 500.0)]);
+    let _ = rig.tick(vec![
+        hull_envelope(entity, TransferId(53), Fence(9), 500.0),
+        named(Fence(9)),
+    ]);
     let back = hull_x_m(&rig, hull);
     let stats = rig.world.resource::<StubStats>().clone();
     assert_eq!(
@@ -451,6 +461,8 @@ fn g_d1_hull_a_late_demote_and_a_late_envelope_leave_the_hull_where_it_is() {
 /// its row left, to a shard that holds its thing at the re-home's fence: a player owned there, and a hull held as this
 /// realm's child. It is acknowledged only: the player is not landed again, and the hull is not adopted again at the
 /// re-home's place. Example: the galaxy's shard died, and System 7 took back a player and a hull at fence 3 and 7.
+/// ★ CORRECTED by slice 2's part 2d: the player's first re-home and the hull's envelope bring the head that their
+/// commits send. The late re-homes need none: D1 answers them before the wait.
 #[test]
 fn g_d1_rehome_a_late_re_home_lands_nothing_again() {
     // The player: it leaves (fence 2) and the re-home brings it back (fence 3); then the row leaves and a copy comes.
@@ -459,11 +471,11 @@ fn g_d1_rehome_a_late_re_home_lands_nothing_again() {
     rig.set_local_tick(5);
     insert_owned_dot(&mut rig, SESSION, SUBJECT, DVec3::new(3.0, 0.0, 0.0));
     let _ = rig.tick(vec![demote_msg(SUBJECT, Fence(2))]);
-    let _ = rig.tick(vec![re_home_msg(
+    let _ = rig.tick(re_home_and_head(
         Fence(3),
         SHARD,
         DirectoryKey::Entity(SUBJECT),
-    )]);
+    ));
     rig.world.insert_resource(AppliedSteps::default());
     let sent = rig.tick(vec![re_home_msg(
         Fence(3),
@@ -489,7 +501,10 @@ fn g_d1_rehome_a_late_re_home_lands_nothing_again() {
 
     // The hull: held as this realm's child at fence 7; a re-home at fence 7 with its bytes comes with no row here.
     let (mut rig, hull, entity) = hull_rig();
-    let _ = rig.tick(vec![hull_envelope(entity, TransferId(51), Fence(7), 300.0)]);
+    let _ = rig.tick(vec![
+        hull_envelope(entity, TransferId(51), Fence(7), 300.0),
+        head(DirectoryKey::Ship(entity), SHARD, Fence(7)),
+    ]);
     let held = hull_x_m(&rig, hull);
     let sent = rig.tick(vec![wire_msg(
         ORCH,
@@ -654,9 +669,12 @@ fn g_late_7_a_late_batch_and_a_late_promote_never_hold_a_thing_that_left() {
         &mut outbox,
     );
     // B2: the crate leaves (the emit marks it sent; the release; the retire after the next realm's promote).
-    owned.0.get_mut(&entity).expect("held here").status = TransientStatus::Held {
-        outbound: Some(next),
-    };
+    owned.0.set_status(
+        entity,
+        TransientStatus::Held {
+            outbound: Some(next),
+        },
+    );
     on_transient_release(
         TransientHandoff {
             transfer: next,
@@ -765,9 +783,43 @@ fn g_late_7_a_late_batch_and_a_late_promote_never_hold_a_thing_that_left() {
     );
 }
 
-/// The row's life that D3 proposes (§3.59: 256 ticks, about 5 s at 50 Hz). The build reads it from the transfer
-/// tuning.
-const W_PROPOSED: u64 = 256;
+/// What G-LATE-8 reads of one shard: the first local tick after which no crossing waits (`None`: one still waits after
+/// tick 400), and the counts (buffered, refused as older, waited out).
+type WaitingCrossing = (Option<u64>, (u64, u64, u64));
+
+/// The player's crossing of the hand-over `transfer` at `fence`.
+fn players_crossing((transfer, fence): (TransferId, Fence)) -> Inbound {
+    crossing_msg(transfer, fence, crossing_pose())
+}
+
+/// The player's newer crossing in G-LATE-8: the hand-over 7 at fence 2.
+const NEWER: (TransferId, Fence) = (TransferId(7), Fence(2));
+
+/// The player's older crossing in G-LATE-8: the hand-over 6 at fence 1.
+const OLDER: (TransferId, Fence) = (TransferId(6), Fence(1));
+
+/// G-LATE-8's run on the shard kind `kind`: the newer crossing comes at the local tick 10, the shard has no dot for the
+/// player, the crossing `then` (or none) comes at tick 100, and the shard ticks on to tick 400.
+fn waiting_crossing_run(kind: NodeKind, then: Option<(TransferId, Fence)>) -> WaitingCrossing {
+    let mut rig = rig_with_rows_life(kind);
+    rig.set_local_tick(COMES_AT);
+    let _ = rig.tick(vec![players_crossing(NEWER)]);
+    let gone = (COMES_AT + 1..=400).find(|tick| {
+        rig.set_local_tick(*tick);
+        let comes = then.filter(|_| *tick == 100).map(players_crossing);
+        let _ = rig.tick(comes.into_iter().collect());
+        rig.world.resource::<PendingCrossings>().is_empty()
+    });
+    let stats = rig.world.resource::<StubStats>();
+    (
+        gone,
+        (
+            stats.crossings_buffered,
+            stats.crossings_stale,
+            stats.crossings_waited_out,
+        ),
+    )
+}
 
 /// ★ G-LATE-8 (the durable twin of a late copy; added after the 2a runs on a review's finding): a player's crossing
 /// (step 8) comes to a shard that has no dot for the player (the player left, or never came). The shard buffers it
@@ -775,18 +827,334 @@ const W_PROPOSED: u64 = 256;
 /// sent again by its saga, so the wait needs no longer life than a row. Example: a player crossed from System 7 into
 /// the galaxy and on into System 8; a late copy of the first crossing comes to the galaxy; the galaxy must not keep
 /// it after W ticks.
+///
+/// ★ CORRECTED before its run on the rows' life (the step 1 plan's §3.68 items 4 and 10): its rig stated no W (0,
+/// disarmed) and its local tick did not move, so it could not pass after the build. The rig now states W = 256 and
+/// moves the local tick; the crossing comes at tick 10. Required, all exact, on a star system's and a planet's shard
+/// kind (HR4):
+/// - (a) with nothing more: it waits after tick 265 and is gone after tick 266, counted once as waited out;
+/// - (b) the same crossing again at tick 100 keeps the wait and its start: gone after tick 266, buffered once;
+/// - (c) an older crossing at tick 100 does not take its place: refused, counted; gone after tick 266;
+/// - (d) a newer crossing at tick 100 takes its place (the one that waited is counted as refused, as a placing step
+///   is), and its own wait starts: gone after tick 356, two buffered.
+///
+/// Predicted on today's code: each FAILS (no crossing ever leaves; the older one takes the place and is not counted).
 #[test]
 fn g_late_8_a_crossing_with_no_dot_does_not_wait_for_ever() {
-    let mut rig = Rig::new();
-    rig.grant_realm();
-    let _ = rig.tick(vec![crossing_msg(TransferId(7), Fence(2), crossing_pose())]);
-    let waiting = rig.world.resource::<PendingCrossings>().len();
-    for _ in 0..=W_PROPOSED {
-        let _ = rig.tick(vec![]);
+    for kind in [system_kind(), planet_kind()] {
+        assert_eq!(
+            [
+                ("a", waiting_crossing_run(kind, None)),
+                ("b", waiting_crossing_run(kind, Some(NEWER))),
+                ("c", waiting_crossing_run(kind, Some(OLDER))),
+                (
+                    "d",
+                    waiting_crossing_run(kind, Some((TransferId(8), Fence(3))))
+                ),
+            ],
+            [
+                ("a", (Some(266), (1, 0, 1))),
+                ("b", (Some(266), (1, 0, 1))),
+                ("c", (Some(266), (1, 1, 1))),
+                ("d", (Some(356), (2, 1, 1))),
+            ],
+            "{kind:?}: (the first tick with no waiting crossing, (buffered, refused as older, waited out))"
+        );
     }
+}
+
+/// G-LATE-8's landing run on the shard kind `kind`: the newer crossing comes at tick 10, the older one at tick 20; then
+/// the player's input slot opens, and the player's head names this shard at the newer crossing's fence. Returns whether
+/// the shard acknowledged the newer crossing and the older one, and how many crossings it applied.
+fn landing_after_an_older_crossing(kind: NodeKind) -> (bool, bool, u64) {
+    let mut rig = rig_with_rows_life(kind);
+    let mut sent = Vec::new();
+    for (tick, comes) in [
+        (COMES_AT, players_crossing(NEWER)),
+        (20, players_crossing(OLDER)),
+        (21, open_input_slot(SESSION, GATEWAY, 5)),
+        (22, adopted_head(NEWER.1)),
+    ] {
+        rig.set_local_tick(tick);
+        sent.extend(rig.tick(vec![comes]));
+    }
+    (
+        acked(&sent, NEWER.0),
+        acked(&sent, OLDER.0),
+        rig.world.resource::<StubStats>().crossings_applied,
+    )
+}
+
+/// ★ G-LATE-8, THE LANDING (the step 1 plan's §3.68 item 4; written before its run): a late copy of an older crossing never
+/// takes the place of the newer crossing that waits. Required, exact, on a star system's and a planet's shard kind
+/// (HR4): the player lands by the newer crossing, which is acknowledged; the older one is not; one crossing applied.
+///
+/// Example: a player went from System 7 into the galaxy and back, and leaves System 7 again. The galaxy holds the new
+/// crossing until the player's head comes, and a late copy of the first crossing comes in that time. The player must
+/// land in the galaxy where the new crossing says.
+///
+/// Predicted on today's code: FAILS (the older crossing takes the place, and the adopt then refuses it as stale, so no
+/// crossing lands until the saga sends its crossing again).
+#[test]
+fn g_late_8_an_older_crossing_never_takes_the_place_of_a_waiting_newer_one() {
     assert_eq!(
-        (waiting, rig.world.resource::<PendingCrossings>().len()),
-        (1, 0),
-        "(the crossings that wait after the late copy, and W ticks later)"
+        [
+            landing_after_an_older_crossing(system_kind()),
+            landing_after_an_older_crossing(planet_kind())
+        ],
+        [(true, false, 1); 2],
+        "(the newer crossing acknowledged, the older one acknowledged, the crossings applied)"
     );
+}
+
+/// G-LATE-FLUSH's hull (slice 2's part 2d; the step 1 plan's §3.68 item 12): a realm holds it, and its pilot pushes it at
+/// each tick.
+struct PushedHull {
+    rig: Rig,
+    hull: RealmId,
+    entity: EntityId,
+}
+
+impl PushedHull {
+    /// The hull at its berth, at rest, in a realm of the shard kind `kind` with the config `cfg`.
+    fn new(kind: NodeKind, cfg: StubConfig) -> PushedHull {
+        let entity = EntityId::pack(EntityKind::Ship, 1, 1, 0);
+        let hull = RealmId::Ship(entity);
+        let mut rig = Rig::with_config_and_kind(cfg, kind);
+        rig.grant_realm();
+        super::containment::plant_escape_regions_with_hull(&mut rig, hull);
+        rig.world
+            .resource_mut::<ExteriorAuthority>()
+            .0
+            .insert(hull, Fence(5));
+        super::containment::drive_hull(&mut rig, hull, DVec3::ZERO, DVec3::ZERO);
+        let mut pushed = PushedHull { rig, hull, entity };
+        pushed.tick(vec![]);
+        pushed
+    }
+
+    /// One tick: the clocks move on, the pilot states a push of 10 m/s² along x, and `inbound` comes.
+    fn tick(&mut self, inbound: Vec<Inbound>) {
+        let mut clock = self.rig.world.resource_mut::<ClockSample>();
+        clock.local_tick.0 += 1;
+        clock.universe_tick.0 += 1;
+        let now = clock.universe_tick;
+        let mut book = self
+            .rig
+            .world
+            .resource_mut::<crate::stub::authored::MovingChildren>();
+        let held = book
+            .integrator_mut()
+            .0
+            .get_mut(&self.hull)
+            .expect("the realm holds the hull awake");
+        held.drive = ([10_000_000, 0, 0], [0; 3]);
+        held.drive_at = (Fence::GENESIS, now);
+        let _ = self.rig.tick(inbound);
+    }
+
+    /// The hull's speed along x, m/s.
+    fn speed_mps(&self) -> f64 {
+        self.rig
+            .world
+            .resource::<crate::stub::authored::MovingChildren>()
+            .motion_of(self.hull)
+            .expect("the realm holds the hull")
+            .vel_mps()
+            .x
+    }
+
+    /// Whether the hull answers its pilot: the push of one more tick changes its speed.
+    fn answers(&mut self) -> bool {
+        let before = self.speed_mps();
+        self.tick(vec![]);
+        self.speed_mps() != before
+    }
+
+    /// The hull stands 4 km outside its realm's edge, and the realm asks for its crossing: the hand-over in flight.
+    fn leaves(&mut self) -> TransferId {
+        super::containment::drive_hull(
+            &mut self.rig,
+            self.hull,
+            DVec3::new(4500.0, 0.0, 0.0),
+            DVec3::ZERO,
+        );
+        self.tick(vec![]);
+        *self
+            .rig
+            .world
+            .resource::<RequestInFlight>()
+            .0
+            .get(&self.entity)
+            .expect("the realm asked for the hull's crossing")
+    }
+
+    /// The flush of the hull for the hand-over `transfer` comes.
+    fn flushed(&mut self, transfer: TransferId) {
+        let flush = InterShardFlow::FlushSource(FlushSource {
+            transfer,
+            subject: DirectoryKey::Ship(self.entity),
+            step_id: FLUSH_SOURCE_STEP,
+            to_realm: PARENT_REALM,
+            to_parent: None,
+        });
+        self.tick(vec![wire_msg(ORCH, MsgClass::Saga, &flush)]);
+    }
+
+    /// The abort of the hull's hand-over `transfer` comes.
+    fn aborted(&mut self, transfer: TransferId) {
+        let abort = InterShardFlow::CrossingAborted(CrossingAborted {
+            subject: DirectoryKey::Ship(self.entity),
+            transfer,
+        });
+        self.tick(vec![wire_msg(ORCH, MsgClass::Saga, &abort)]);
+    }
+
+    fn stats(&self) -> &StubStats {
+        self.rig.world.resource::<StubStats>()
+    }
+}
+
+/// An older hand-over of the hull: it ended before the test starts.
+const ENDED: TransferId = TransferId(40);
+
+/// ★ G-LATE-FLUSH (a) (slice 2's part 2d; the step 1 plan's §3.68 items 10 and 12): a realm holds a hull that crosses
+/// nowhere, and a copy of an older hand-over's flush comes. The hull still answers its pilot; its place goes out, as for
+/// each flush; the late flush is counted. Both shard kinds (HR4).
+///
+/// Example: a hull flew from the galaxy into System 7 and back into the galaxy. A copy of the galaxy's first flush comes
+/// one minute later. The pilot pushes the stick, and the hull must answer.
+///
+/// Predicted on the code before item 12: FAILS (the flush holds the hull, and nothing ends that hold).
+#[test]
+fn g_late_flush_a_a_flush_of_an_ended_hand_over_leaves_the_hulls_engine_on() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut hull = PushedHull::new(kind, config());
+        let before = hull.answers();
+        hull.flushed(ENDED);
+        let after = hull.answers();
+        assert_eq!(
+            (
+                before,
+                after,
+                hull.stats().exterior_flushed,
+                hull.stats().flushes_late
+            ),
+            (true, true, 1, 1),
+            "{kind:?}: (the hull answers before the flush, and after it, the places sent, the late flushes)"
+        );
+    }
+}
+
+/// ★ G-LATE-FLUSH (b): the flush of the crossing in flight holds the hull, as before item 12: the place that went out stays
+/// true, because the hull coasts. Both shard kinds (HR4). Predicted on the code before item 12: PASSES.
+#[test]
+fn g_late_flush_b_the_flush_of_the_crossing_in_flight_holds_the_hull() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut hull = PushedHull::new(kind, config());
+        let crossing = hull.leaves();
+        let before = hull.answers();
+        hull.flushed(crossing);
+        let after = hull.answers();
+        assert_eq!(
+            (
+                before,
+                after,
+                hull.stats().exterior_flushed,
+                hull.stats().flushes_late
+            ),
+            (true, false, 1, 0),
+            "{kind:?}: (the hull answers before the flush, and after it, the places sent, the late flushes)"
+        );
+    }
+}
+
+/// ★ G-LATE-FLUSH (c): an abort ends the hold of its own hand-over only. A copy of an older abort frees nothing: the place
+/// of the crossing in flight went out, and the hull must coast until that crossing ends. The abort of the crossing in
+/// flight frees the hull. Both shard kinds (HR4).
+///
+/// Predicted on the code before item 12: FAILS (each abort of the hull frees it, also the older one).
+#[test]
+fn g_late_flush_c_only_the_abort_of_the_crossing_in_flight_frees_the_hull() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut hull = PushedHull::new(kind, config());
+        let crossing = hull.leaves();
+        hull.flushed(crossing);
+        hull.aborted(ENDED);
+        let after_the_older = hull.answers();
+        hull.aborted(crossing);
+        let after_its_own = hull.answers();
+        assert_eq!(
+            (after_the_older, after_its_own),
+            (false, true),
+            "{kind:?}: the hull answers after (the abort of an ended hand-over, the abort of its crossing in flight)"
+        );
+    }
+}
+
+/// ★ G-LATE-FLUSH (d): the source's own abort (its request was sent again as often as its budget allows, and no answer
+/// came) frees the hull, as the orchestrator's abort does. Both shard kinds (HR4).
+///
+/// Example: the orchestrator dies after it asked the galaxy for a hull's place. The galaxy gives the crossing up after its
+/// budget, and the pilot must have the engine again.
+///
+/// Predicted on the code before item 12: FAILS (the crossing's latch goes, and the hull stays held).
+#[test]
+fn g_late_flush_d_the_sources_own_abort_frees_the_hull() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut hull = PushedHull::new(kind, config_with_ttl_and_budget(XTTL, XBUDGET));
+        let crossing = hull.leaves();
+        hull.flushed(crossing);
+        let held = !hull.answers();
+        // The whole budget: the first send and each re-drive, one ttl each, and two ticks to spare.
+        for _ in 0..(XTTL * (XBUDGET + 1) + 2) {
+            hull.tick(vec![]);
+        }
+        let gave_up = hull.stats().crossings_exhausted;
+        let after = hull.answers();
+        assert_eq!(
+            (held, gave_up, after),
+            (true, 1, true),
+            "{kind:?}: (the flush held the hull, the crossings the source gave up, the hull answers)"
+        );
+    }
+}
+
+/// ★ G-LATE-FLUSH (e): the one rule for a player too: a copy of an older flush that comes while a newer crossing of the
+/// player is in flight starts no hold; the newer crossing's own flush does. Both shard kinds (HR4).
+///
+/// Example: a player walked from System 7 into the galaxy and back, and leaves System 7 again. A copy of the first
+/// crossing's flush comes between the new request and its flush. The player's suit must still push in these ticks.
+///
+/// Predicted on the code before item 12: FAILS (a player's hold reads any crossing of the player in flight).
+#[test]
+fn g_late_flush_e_a_players_hold_starts_with_its_own_crossings_flush_only() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut rig = Rig::with_config_and_kind(config(), kind);
+        rig.grant_realm();
+        let _ = rig.attach();
+        let entity = rig.world.resource::<Dots>().0[&SESSION].entity;
+        // The player's newer crossing, the hand-over 7, is in flight; the older one is the hand-over 6.
+        super::crossing::plant_crossing_in_flight(&mut rig, entity);
+        let mut holds_after = |transfer: TransferId| {
+            let flush = InterShardFlow::FlushSource(FlushSource {
+                transfer,
+                subject: DirectoryKey::Entity(entity),
+                step_id: FLUSH_SOURCE_STEP,
+                to_realm: ROOT_REALM,
+                to_parent: None,
+            });
+            let _ = rig.tick(vec![wire_msg(ORCH, MsgClass::Saga, &flush)]);
+            let _ = rig.tick(vec![]);
+            rig.world.resource::<Dots>().0[&SESSION].walker().hands_over
+        };
+        let after_the_older = holds_after(TransferId(6));
+        let after_its_own = holds_after(TransferId(7));
+        let late = rig.world.resource::<StubStats>().flushes_late;
+        assert_eq!(
+            (after_the_older, after_its_own, late),
+            (false, true, 1),
+            "{kind:?}: the player is held after (an ended hand-over's flush, its crossing's flush); the late flushes"
+        );
+    }
 }

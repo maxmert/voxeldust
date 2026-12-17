@@ -40,7 +40,8 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
         ),
         "an adopt that refused must not claim it landed: {sent:?}"
     );
-    // (2) The re-home reconstruction refusal — the same one rule, at the second ingress.
+    // (2) The re-home reconstruction refusal — the same one rule, at the second ingress. ★ CORRECTED by slice 2's part
+    // 2d: the re-home brings the head that its commit sends (it waits for it before it is read).
     let mut rig = Rig::new();
     rig.grant_realm();
     let cmd = InterShardFlow::ReHome(ReHomeCmd {
@@ -52,7 +53,10 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
         state: ReHomeState::PoseOnly(foreign),
         source: NodeId(99),
     });
-    let _ = rig.tick(vec![wire_msg(ORCH, MsgClass::Saga, &cmd)]);
+    let _ = rig.tick(vec![
+        wire_msg(ORCH, MsgClass::Saga, &cmd),
+        head(DirectoryKey::Entity(SUBJECT), SHARD, Fence(2)),
+    ]);
     assert_eq!(rig.world.resource::<StubStats>().arrivals_unplaceable, 1);
     assert_eq!(rig.world.resource::<StubStats>().re_home_adopted, 0);
     // (3) The flush for an entity nobody here holds: nothing ships, loudly.
@@ -385,11 +389,16 @@ fn flush_source_ships_the_held_dots_pose() {
 /// state with the re-emit payload (the stranded-crossing re-drive expects both), its timer armed
 /// at this tick so the re-drive stays quiet through a short test.
 pub(super) fn plant_crossing_in_flight(rig: &mut Rig, entity: EntityId) {
+    plant_crossing_named(rig, entity, TransferId(7));
+}
+
+/// [`plant_crossing_in_flight`] under the id `transfer`.
+pub(super) fn plant_crossing_named(rig: &mut Rig, entity: EntityId, transfer: TransferId) {
     let now = rig.world.resource::<ClockSample>().local_tick;
     rig.world
         .resource_mut::<RequestInFlight>()
         .0
-        .insert(entity, TransferId(7));
+        .insert(entity, transfer);
     rig.world.resource_mut::<CrossingProgress>().0.insert(
         entity,
         CrossingState {

@@ -42,8 +42,11 @@ struct PendingInputSlot {
 }
 
 /// Input slots buffered awaiting the realm lease, keyed by session (Stage B2). Holds ≤(concurrent
-/// inbound transfers) entries transiently; an entry whose lease never lands shares
-/// [`PendingCrossings`]' retention posture (owed with the journal-retention slice, D-22).
+/// inbound transfers) entries transiently. ★ A SLOT KEEPS NO LIFE (slice 2's part 2d; the step 1 plan's §3.68 item 6):
+/// the gateway sends it ONCE, so a slot that left after W ticks would strand a live adopt for ever, where a waiting
+/// crossing is sent again by its saga ([`PendingCrossings`]). An entry whose lease never lands stays until the shard's
+/// restart (registered, D-PHYS-1). Example: a player crosses into the galaxy while the galaxy's shard waits for its
+/// lease; the slot waits with it, and the player is adopted when the lease comes.
 #[derive(Resource, Debug, Default)]
 pub struct PendingInputSlots(BTreeMap<SessionId, PendingInputSlot>);
 

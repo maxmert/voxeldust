@@ -569,6 +569,7 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
         boundary: vd_core::geometry::BoundaryTuning::DEFAULT,
         request_ttl_ticks: 0,
         crossing_redrive_budget: 0,
+        rows_life_ticks: 0,
         handoff_hold_ttl_ticks: 0,
         own_coord: vd_sim::stub::StubConfig::root_coord(realm),
         spawn_poses: BTreeMap::new(),

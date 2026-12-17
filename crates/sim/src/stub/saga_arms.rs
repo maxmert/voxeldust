@@ -466,6 +466,14 @@ fn register_and_spawn_source_ghost(
 /// orchestrator was told the entity had landed here, committed it, and the source let go — of an entity
 /// that this shard had refused and that therefore existed nowhere at all. Journaling was worse still,
 /// because it made the refusal STICK: the redelivery read `AlreadyApplied` and acked a second time.
+///
+/// ★ A RE-HOME WITH NO ROW AND NO STATE GUARD WAITS FOR ITS HEAD (slice 2's part 2d; ruling PH49; the step 1 plan's
+/// §3.65 item 2): it goes into the book of waiting steps (`stub::placing`) under its subject's key, with no row and no
+/// acknowledgement, and the head that the orchestrator sends right after it decides it. The head that names this shard
+/// at the re-home's fence brings it back here with `waits.decided` set, and it applies. Example: a re-home lands a
+/// player in System 7 at fence 4, and the player then crosses into the galaxy at fence 5; a copy of that re-home after
+/// a restart of System 7's shard meets the head at fence 5 on the galaxy's shard and is refused, so the player exists
+/// in the galaxy only.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_re_home(
     cmd: ReHomeCmd,
@@ -478,6 +486,7 @@ pub(crate) fn on_re_home(
     adopt: super::exterior::AdoptSide<'_>,
     applied: &mut AppliedSteps,
     registration: &mut GhostColliderRegistration,
+    waits: super::placing::WaitSide<'_>,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
@@ -500,6 +509,14 @@ pub(crate) fn on_re_home(
         stats.re_home_redelivered += 1;
     } else if re_home_is_late(cmd.subject, cmd.new_fence, dots, adopt.exterior) {
         stats.re_homes_late += 1;
+    } else if !waits.decided {
+        waits.book.park(
+            cmd.subject,
+            super::placing::PlacingStep::ReHome(cmd),
+            waits.now,
+            stats,
+        );
+        return;
     } else if re_home_apply(
         cmd,
         config,
@@ -881,9 +898,12 @@ enum FlushAttempt {
 /// thing's hand-over (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): while its crossing stays in flight,
 /// its own push holds its speed, as the destination's does over the gap. ★ The bytes come from the table of kinds
 /// (`stub::kinds::hand_over`, PH33); an occupant whose own state has not landed hands over nothing, and nothing ships.
+/// ★ Only the flush of the crossing in flight here starts the hold (slice 2's part 2d; the step 1 plan's §3.68 item 12):
+/// `in_flight` names it. The place of any other flush goes out, and the flush is counted (`flushes_late`).
 #[allow(clippy::too_many_arguments)]
 fn ship_occupant_flush(
     flush: &FlushSource,
+    in_flight: &RequestInFlight,
     config: &StubConfig,
     regions: &RealmRegions,
     placements: &PlacementLedger,
@@ -919,9 +939,11 @@ fn ship_occupant_flush(
         const REFUSED: [FlushAttempt; 2] = [FlushAttempt::Never, FlushAttempt::Stale];
         return REFUSED[usize::from(stale_now > stale_before)];
     };
-    // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold. No state, nothing to hand over: nothing
-    // ships, and the saga times out and aborts with the source still holding the thing.
-    let Some(state) = super::kinds::hand_over(dot) else {
+    // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold where this is the crossing in flight here.
+    // No state, nothing to hand over: nothing ships, and the saga times out and aborts with the source still holding the
+    // thing.
+    let holds = in_flight.names(entity, flush.transfer);
+    let Some(state) = super::kinds::hand_over(dot, holds) else {
         stats.flush_without_state += 1;
         tracing::error!(
             %entity,
@@ -930,6 +952,7 @@ fn ship_occupant_flush(
         );
         return FlushAttempt::Never;
     };
+    stats.flushes_late += u64::from(!holds);
     // THE B-1 MEASUREMENT (placement arc S0→S2): the instant the shipped pose SPEAKS AT against this
     // shard's clock at the flush. Before the fix the pose shipped at its frozen latch stamp and this
     // measured 1 tick in the in-process cluster; the flush now re-reads the world at the head book's
@@ -970,6 +993,8 @@ pub(crate) fn ship_due_flushes(
     regions: Res<RealmRegions>,
     placements: Res<crate::stub::placement::Placements>,
     mut dots: ResMut<Dots>,
+    // ★ The crossing in flight of each thing: the flush of any other hand-over starts no hold (§3.68 item 12).
+    in_flight: Res<RequestInFlight>,
     mut pending: ResMut<PendingFlushes>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
@@ -982,6 +1007,7 @@ pub(crate) fn ship_due_flushes(
         // timeout when it was a fault.
         if ship_occupant_flush(
             &flush,
+            &in_flight,
             &config,
             &regions,
             &placements.0,
@@ -1037,7 +1063,7 @@ pub(crate) fn retry_pending_flushes(
         let alive = flush
             .subject
             .transfer_subject_entity()
-            .is_some_and(|entity| in_flight.0.get(&entity) == Some(&transfer));
+            .is_some_and(|entity| in_flight.names(entity, transfer));
         // A disarmed ttl (`0`, the unit rig) keeps nothing: the retry lives inside the saga's own
         // patience, and a shard with no ttl has no such patience to lean on.
         let lapsed = (ttl == 0) | (now.0.saturating_sub(since.0) >= ttl);
@@ -1046,6 +1072,7 @@ pub(crate) fn retry_pending_flushes(
         let attempt = if alive & !lapsed {
             ship_occupant_flush(
                 &flush,
+                &in_flight,
                 &config,
                 &regions,
                 &placements.0,
@@ -1083,6 +1110,7 @@ pub(crate) fn on_flush_source(
     placements: &PlacementLedger,
     tick: UniverseTick,
     local_tick: TickId,
+    in_flight: &RequestInFlight,
     driven: &mut crate::stub::authored::MovingChildren,
     exterior: &crate::stub::realm_head::ExteriorAuthority,
     pending: &mut PendingFlushes,
@@ -1096,6 +1124,7 @@ pub(crate) fn on_flush_source(
             flush.step_id,
             entity,
             flush.to_realm,
+            in_flight.names(entity, flush.transfer),
             config,
             regions,
             placements,

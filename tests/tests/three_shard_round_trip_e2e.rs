@@ -668,10 +668,10 @@ fn r2_one_thing_through_the_chain_keeps_one_holder_at_each_leg() {
 // an ended hand-over is kept, and nothing moves. Prediction for the code before slice 2 (written before its run): the
 // journals hold 3 rows a round trip at System 7 and 3 at the galaxy (6N and then 12N), the orchestrator holds 2N and
 // then 4N go-tokens with as many store records, and every other set is empty; at rest nothing moves. So the cell
-// FAILS on the rows and the tokens.
+// FAILS on the rows and the tokens. ★ The rows end with part 2d (D3, §3.68), and the tokens with their records with
+// part 2e (D4, §3.71): the cell PASSES as a whole since then.
 
-/// The ticks of each rest: past the row's life W (the design's 256 ticks) with a margin. ★ The build reads W from the
-/// transfer tuning.
+/// The ticks of each rest: past the row's life W (256 ticks, `StubConfig::rows_life_ticks`) with a margin.
 const CENSUS_REST_TICKS: u64 = 300;
 /// The ticks at rest across which the cell reads the hand-over counters and the store's records.
 const CENSUS_QUIET_TICKS: u64 = 50;
@@ -750,12 +750,7 @@ fn g_count_a_crate_at_rest_after_round_trips_leaves_no_row_token_or_record() {
         reading.legs
     );
     let nought = vd_tests::HandOverCensus {
-        rows: vec![0; 3],
-        kept: vec![0; 3],
-        waiting: vec![0; 3],
-        arriving: vec![0; 3],
-        departing: vec![0; 3],
-        pending_crossings: vec![0; 3],
+        sets: vd_tests::HandOverSets::nought(SHARDS.len()),
         ..vd_tests::HandOverCensus::default()
     };
     assert_eq!(

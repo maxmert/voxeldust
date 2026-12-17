@@ -192,6 +192,19 @@ pub struct StubConfig {
     /// redrive_deadline_ticks` (the saga's own patience ratio, `.max(1)`). Inert while
     /// `request_ttl_ticks == 0` (the exhaustion path sits behind the ttl arm).
     pub crossing_redrive_budget: u32,
+    /// ★ THE ROWS' LIFE W (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 items 2.4 and 5.3, §3.68 items 1 and
+    /// 2): the life, in local ticks, of the entries of three books (`stub::lives`):
+    /// - the rows of a hand-over leave W ticks after its last new row here (`AppliedSteps`);
+    /// - a placing step that waits for its head leaves W ticks after it came (`stub::placing`, counted
+    ///   `placing_steps_waited_out`);
+    /// - a crossing that waits for its dot leaves W ticks after it came (`PendingCrossings`, counted
+    ///   `crossings_waited_out`).
+    ///
+    /// DERIVED, never a literal: [`crate::saga::derive_rows_life_ticks`] = 32 re-drive periods (256 ticks at the
+    /// defaults). Every launcher arms it (`VD_ROWS_LIFE_TICKS` in the bins; the derivation call in the fixtures); `0` =
+    /// disarmed (unit rigs only: no entry leaves by its life). Example: a copy of a hull's envelope into System 7 whose
+    /// head never comes leaves System 7's book 256 ticks after it came.
+    pub rows_life_ticks: u32,
     /// How long (local ticks) a shard keeps acting on behalf of a subject it is handing over — keeping the
     /// destination's children warm and keeping the parent informed — after it stops owning them. `0` =
     /// INERT (every literal in the tree today), which makes the whole hand-off ledger unreachable and the

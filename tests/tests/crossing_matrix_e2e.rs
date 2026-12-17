@@ -35,6 +35,23 @@
 //! over every node at each tick that it observes, and M14 reads its hull's one parent. M10 FAILS at T6: System 7 keeps
 //! the thing after the galaxy takes it up (an older defect, D-PHYS-1 (jjj); not cured here).
 //!
+//! ★ G-RETIRED (ADDED by ruling PH49; the step 1 plan's §3.68 item 10): a player, a loose thing and a hull with its pilot
+//! each cross out of System 7, back and out again. After the rows' life nothing of a hand-over is left. Then each step of
+//! the ended hand-overs comes a second time, and it changes nothing: one function for all things.
+//!
+//! ★ G-REHOME-AGAIN and G-LOWERED-LEASE (ADDED after a review of part 2d; the step 1 plan's §3.70 items 7 and 8): the
+//! orchestrator refuses a request older than its subject's head, so a holder's fence must be the head's fence. A player and
+//! a hull that a re-home brought back leave again, and a hull whose lease an older head lowered still leaves its parent.
+//!
+//! ★ G-LOST-GRANT and G-LOOSE-DEAD-DEST d (ADDED with slice 2's part 2f; the step 1 plan's §3.73 item 9): a loose thing is
+//! never lost where the orchestrator's question comes before its grant, and none leaves toward a dead shard. Both cells
+//! read at each tick that some live shard has a copy of the thing, because T6 reads only that never two hold it.
+//!
+//! ★ G-COUNT FOR EACH THING and G-BURST b (ADDED with slice 2's part 2g; the step 1 plan's §3.75 item 5): G-RETIRED's
+//! flights also read that the orchestrator's store holds no record of their hand-overs; and 100 crates cross out of
+//! System 7 while 100 others cross into it, beside 900 that stand there: none is lost, none has two holders, nothing of
+//! the hand-overs is left, and a crate in the burst moves bit for bit as it does alone.
+//!
 //! THE ORDER (PH42 item 3): this file runs FIRST on the code before part 3 (`67edfaa1`; the plan's §3.49), and then on
 //! the build with no edit (§3.50). A cell that is red before part 3 shows an older defect. The tolerances are the
 //! plan's, written before the first run (PH-Q14); a reading is printed, never asserted.
@@ -55,15 +72,21 @@ use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, UniverseTick};
 use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::{InputCmd, ScriptedClient};
-use vd_harness::fabric::{FaultFabric, LinkPolicy};
+use vd_harness::fabric::{FaultFabric, LinkPolicy, SentCopy};
 use vd_harness::topology::{InspectReport, Topology};
+use vd_sim::io::MsgClass;
+use vd_sim::io::mem::MemStore;
 use vd_sim::stub::StubStats;
 use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::{
-    DEST, GALAXY, GALAXY_SEED, HULL_NODE, ORCH, SHARD, entity_head_node, hull_crossing_cluster,
-    hull_entity, hull_realm, live_sagas, p1_client, p2_cluster_cohost, p2_cluster_planet_in_system,
-    plant_regions, plant_seed_neighbourhood_held, read_subject, realm_fence, saga_states,
+    DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, SHARD,
+    armed_rows_life_ticks, crossing_requests_refused, entity_head_node, hand_over_census,
+    hand_over_sets, hull_crossing_cluster_durable_orch, hull_entity, hull_realm, live_sagas,
+    p1_client, p2_cluster_cohost, p2_cluster_planet_in_system, plant_regions,
+    plant_seed_neighbourhood_held, read_subject, realm_fence, saga_states,
 };
+use vd_wire::intershard::InterShardFlow;
+use vd_wire::seams::directory::{DirectoryKey, DirectoryReply, OwnerRecord};
 
 const CLIENT: NodeId = NodeId(100);
 const SYSTEM: RealmId = RealmId::System(7);
@@ -489,7 +512,19 @@ fn boot_hull_cell(
     system_7_shell_m: f64,
     berth: bool,
 ) -> (Topology, SessionId, EntityId) {
-    let mut topo = hull_crossing_cluster(fabric, 8);
+    let (topo, _store, session, subject) =
+        boot_hull_cell_with_store(fabric, stick, system_7_shell_m, berth);
+    (topo, session, subject)
+}
+
+/// [`boot_hull_cell`] with the orchestrator's store (★ G-COUNT for each thing; the step 1 plan's §3.75).
+fn boot_hull_cell_with_store(
+    fabric: &FaultFabric,
+    stick: &Stick,
+    system_7_shell_m: f64,
+    berth: bool,
+) -> (Topology, MemStore, SessionId, EntityId) {
+    let (mut topo, store) = hull_crossing_cluster_durable_orch(fabric, 8);
     topo.add_node(Box::new(steered(fabric, stick, 0)));
     let hull = hull_realm();
     let warm = step_until(&mut topo, 400, |t| {
@@ -513,7 +548,7 @@ fn boot_hull_cell(
     plant_hull_rig(&mut topo, system_7_shell_m, berth);
     let (session, subject, _) = read_subject(&mut topo);
     wait_until_live(&mut topo, SHARD, session, subject);
-    (topo, session, subject)
+    (topo, store, session, subject)
 }
 
 /// The shards that hold the hull as a driven child now.
@@ -2330,4 +2365,1379 @@ fn m9_a_delete_held_on_the_link_does_not_remove_a_return_that_landed_on_the_copy
         "the sagas settle: {:?}",
         saga_states(&mut topo),
     );
+}
+
+// ── ★ G-RETIRED (ADDED by ruling PH49; the step 1 plan's §3.68 item 10): each step of an ended hand-over, a second time ──
+//
+// A THING crosses out of System 7 into the galaxy, back into System 7 and out again, by the shipped path: a player by its
+// stick, a loose thing by the law, a hull by its pilot's stick (the pilot boarded it first, so a ship shard crosses too).
+// Each hand-over ends before the thing turns. The fabric keeps a copy of each message. Then:
+// (iii) after the rows' life (W) and a margin no shard holds a row, a waiting step or a kept batch, no saga is live, and
+//       the orchestrator refused no request; ★ ADDED with part 2g (G-COUNT for each thing): its store holds no saga record
+//       and no token record;
+// then each step of the hand-overs comes again, one at a time and in its order; the next one waits until nothing of the
+// last one is open (no live saga, no `Arriving` copy, no kept batch). So the late pair of a loose thing (a late request
+// and a late batch in one saga's life; §3.68 item 9, limit 1) is not run here. The steps that go to the gateway, and the
+// gateway's own messages to the shards, are not in this gate (limit 5).
+// (ii)  the thing's holder, place, motion and records at each tick are bit for bit those of a run with no late copy;
+// (i)   one holder at each tick (T6), and one parent of the hull;
+// (iv)  after another W nothing of a hand-over is left.
+// The stick changes at each tick, so a step that only holds the thing for one tick shows at (ii).
+
+/// The hull rig's shards.
+const HULL_RIG_SHARDS: [NodeId; 4] = [SHARD, GALAXY, DEST, HULL_NODE];
+/// The margin of a rest over the rows' life, in ticks: two re-drive periods of a saga.
+const REST_MARGIN_TICKS: usize = 16;
+/// The ticks between a late copy and the check that nothing is open: the copy arrives, is answered, and the answer
+/// arrives.
+const COPY_SETTLE_TICKS: usize = 4;
+
+/// ★ A THING AT THE END OF ITS FLIGHT (G-RETIRED): three hand-overs (a hull's pilot boarded before them), each ended.
+struct Flight {
+    fabric: FaultFabric,
+    topo: Topology,
+    /// The orchestrator's store.
+    store: MemStore,
+    stick: Stick,
+    /// The stick at each even tick and at each odd tick after the flight.
+    sways: [i32; 2],
+    /// The entities whose copies the gate reads.
+    things: Vec<EntityId>,
+}
+
+/// Whether `flow` is a step of a hand-over. Each arm states its class here, so a new arm does not pass unread.
+fn is_hand_over_step(flow: &InterShardFlow) -> bool {
+    match flow {
+        InterShardFlow::Transfer(_)
+        | InterShardFlow::Saga(_)
+        | InterShardFlow::SagaAck(_)
+        | InterShardFlow::FlushSource(_)
+        | InterShardFlow::TransferAck(_)
+        | InterShardFlow::Demote(_)
+        | InterShardFlow::Promote(_)
+        | InterShardFlow::TransientRelease(_)
+        | InterShardFlow::TransientDrop(_)
+        | InterShardFlow::ReleaseComplete(_)
+        | InterShardFlow::TransientAbandon(_)
+        | InterShardFlow::ReHome(_)
+        | InterShardFlow::TransientDiscard(_)
+        | InterShardFlow::ReSolicitBatch(_)
+        | InterShardFlow::CrossingRequest(_)
+        | InterShardFlow::TransientCrossingRequest(_)
+        | InterShardFlow::TransientCrossingGrant(_)
+        | InterShardFlow::CrossingAborted(_)
+        | InterShardFlow::CrossingAbortedAck(_)
+        | InterShardFlow::ExteriorCrossingRequest(_)
+        | InterShardFlow::TransientReSolicit(_)
+        | InterShardFlow::TransientPromote(_)
+        | InterShardFlow::TransientDiscardCopy(_) => true,
+        // The directory's own lane (a late lease or a late head is §3.66's registered finding), the copy at the seam, the
+        // realms' lives, looks and placements.
+        InterShardFlow::Directory(_)
+        | InterShardFlow::DirectoryReply(_)
+        | InterShardFlow::Ghost(_)
+        | InterShardFlow::RealmDemand(_)
+        | InterShardFlow::ShardPresence(_)
+        | InterShardFlow::OccupantInterest(_)
+        | InterShardFlow::ProxySceneSet(_)
+        | InterShardFlow::RealmCascade(_)
+        | InterShardFlow::EntityInterest(_)
+        | InterShardFlow::EntityCascade(_)
+        | InterShardFlow::ShardRoster(_)
+        | InterShardFlow::ChildLive(_)
+        | InterShardFlow::RealmObservation(_)
+        | InterShardFlow::RealmShapeObservation(_)
+        | InterShardFlow::ChildSceneSet(_)
+        | InterShardFlow::WindowRelay(_)
+        | InterShardFlow::RealmInterest(_)
+        | InterShardFlow::ChildDrive(_)
+        | InterShardFlow::ChildFacts(_)
+        | InterShardFlow::LineageStated(_)
+        | InterShardFlow::ExteriorMoved(_)
+        | InterShardFlow::PeerLocate(_)
+        | InterShardFlow::PeerLocated(_)
+        | InterShardFlow::ReachStated(_)
+        | InterShardFlow::ChildFelt(_)
+        | InterShardFlow::PlacementTold(_) => false,
+    }
+}
+
+/// The steps of the flight's hand-overs that come again, each with its words: every hand-over message to a shard or to the
+/// orchestrator, in the order of the sends, each distinct one once. Of the gateway's messages only its answers to the
+/// orchestrator are here.
+fn steps_of(sent: Vec<SentCopy>) -> Vec<(String, SentCopy)> {
+    let mut seen = BTreeSet::new();
+    sent.into_iter()
+        .filter(|copy| (copy.to != GATEWAY) & ((copy.from != GATEWAY) | (copy.to == ORCH)))
+        .filter_map(|copy| {
+            let flow = postcard::from_bytes::<InterShardFlow>(&copy.bytes).ok()?;
+            let first_time = seen.insert((copy.from, copy.to, copy.bytes.clone()));
+            let words: String = format!("{flow:?}").chars().take(220).collect();
+            (first_time & is_hand_over_step(&flow))
+                .then(|| (format!("{:?} to {:?}: {words}", copy.from, copy.to), copy))
+        })
+        .collect()
+}
+
+/// ★ WHAT THE SHARDS HOLD OF `thing` (G-RETIRED (ii)), as text, in every book that can hold it: an occupant's dot (its
+/// holder state, its place and motion, its look and its records' bytes), a loose thing that moves or rests, a driven
+/// child's motion, lease and region. A float's text is the shortest one that reads back to the same bits, so equal text is
+/// equal bits. Two things are not read: a loose copy that waits for its promote (`Arriving`), which is no holder, and
+/// the hand-over's own marks on a walker (a hold shows in the place, because the stick changes at each tick).
+fn held_of(topo: &mut Topology, thing: EntityId) -> Vec<String> {
+    let carried = RealmId::Ship(thing);
+    let mut lines = Vec::new();
+    for (node, own) in [
+        (SHARD, SYSTEM),
+        (GALAXY, galaxy()),
+        (DEST, RealmId::System(8)),
+        (HULL_NODE, hull_realm()),
+    ] {
+        let world = world_of(topo, node);
+        for d in world.resource::<vd_sim::stub::Dots>().0.values() {
+            if d.entity == thing {
+                let records = d.walker.as_ref().map(|w| w.records().blob(thing));
+                let holds = (d.authority, d.entity_fence, d.granted, d.departing);
+                let look = (d.yaw, d.pitch, d.up);
+                let seq = d.last_applied_seq;
+                lines.push(format!(
+                    "{node:?} holds {holds:?}, input {seq:?}, {:?}, look {look:?}, records {records:?}",
+                    d.pose,
+                ));
+            }
+        }
+        let owned = world.resource::<vd_sim::stub::OwnedTransients>();
+        for t in [owned.0.get(&thing), owned.still().get(&thing)]
+            .into_iter()
+            .flatten()
+        {
+            if !matches!(t.status, vd_sim::stub::TransientStatus::Arriving { .. }) {
+                lines.push(format!("{node:?} holds {t:?}"));
+            }
+        }
+        let motion = world
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .motion_of(carried);
+        let lease = world
+            .resource::<vd_sim::stub::ExteriorAuthority>()
+            .0
+            .get(&carried);
+        let region = world
+            .resource::<vd_sim::stub::RealmRegions>()
+            .direct_child(own, carried);
+        if motion.is_some() | lease.is_some() | region.is_some() {
+            lines.push(format!(
+                "{node:?} carries it: {motion:?}, lease {lease:?}, {region:?}"
+            ));
+        }
+    }
+    lines
+}
+
+/// ★ A RUN AFTER THE FLIGHT (G-RETIRED): what the shards held of the things at each tick, the holders (T6), and the late
+/// copies with the tick that each one came before.
+#[derive(Default)]
+struct AfterFlight {
+    held: Vec<Vec<String>>,
+    came: Vec<(usize, String)>,
+    trace: Trace,
+}
+
+/// The two books that can state the hull's row in this rig.
+const SYSTEM_7_BOOK: &str = "System 7's book";
+const GALAXY_BOOK: &str = "the galaxy's book";
+
+impl AfterFlight {
+    /// Step `ticks` ticks on, the stick swayed, and read each one.
+    fn step(&mut self, flight: &mut Flight, ticks: usize) {
+        for _ in 0..ticks {
+            flight.stick.set(flight.sways[self.held.len() % 2]);
+            let topo = &mut flight.topo;
+            tick(topo);
+            note_holders(topo, &mut self.trace);
+            self.trace
+                .note_book(SYSTEM_7_BOOK, head_book(topo, SHARD, SYSTEM));
+            self.trace
+                .note_book(GALAXY_BOOK, head_book(topo, GALAXY, galaxy()));
+            let held = flight
+                .things
+                .iter()
+                .flat_map(|thing| held_of(topo, *thing))
+                .collect();
+            self.held.push(held);
+        }
+    }
+
+    /// The first tick whose holders, places, motions or records are not those of `control`: the tick after the flight, the
+    /// last late copy before it, and the lines of each run.
+    fn first_difference(&self, control: &AfterFlight) -> Option<String> {
+        let at = (0..self.held.len()).find(|n| self.held.get(*n) != control.held.get(*n))?;
+        let last = self
+            .came
+            .iter()
+            .rfind(|(before, _)| *before <= at)
+            .map_or("no copy came yet", |(_, words)| words);
+        Some(format!(
+            "tick {at} after the flight, the last copy: {last}\n  with the copies: {:#?}\n  without them: {:#?}",
+            self.held[at],
+            control.held.get(at),
+        ))
+    }
+}
+
+/// The rows that the shards hold, with their lives, as text (a failed census prints them), and each shard's local tick.
+fn rows_of(topo: &mut Topology) -> String {
+    HULL_RIG_SHARDS
+        .map(|node| {
+            let now = world_of(topo, node)
+                .resource::<vd_sim::runtime::ClockSample>()
+                .local_tick;
+            let rows = world_of(topo, node).resource::<vd_sim::stub::AppliedSteps>();
+            format!("{node:?} at {now:?}: {rows:?}")
+        })
+        .join("\n  ")
+}
+
+/// The census of the hull rig at which nothing of a hand-over is left, in a shard, at the orchestrator or in its store.
+fn nothing_left() -> HandOverCensus {
+    HandOverCensus {
+        sets: HandOverSets::nought(HULL_RIG_SHARDS.len()),
+        saga_records: 0,
+        token_records: 0,
+    }
+}
+
+/// ★ G-RETIRED for the thing that `fly` flies: the claims (i) to (iv) above, and the count of requests that the
+/// orchestrator refuses among the late copies: (older than their subject's head, a hull's from a sender that does not hold
+/// it). One function for all things.
+fn late_steps_change_nothing(label: &str, fly: fn() -> Flight, refused: (u64, u64)) {
+    let life = usize::try_from(armed_rows_life_ticks()).expect("the rows' life fits");
+    let rest = life + REST_MARGIN_TICKS;
+
+    let mut flight = fly();
+    let steps = steps_of(flight.fabric.take_sent());
+    let mut run = AfterFlight::default();
+    run.step(&mut flight, rest);
+    assert_eq!(
+        (
+            hand_over_census(&mut flight.topo, &HULL_RIG_SHARDS, &flight.store),
+            crossing_requests_refused(&mut flight.topo),
+        ),
+        (nothing_left(), (0, 0)),
+        "[{label}] (iii) after the flight and {rest} ticks nothing of a hand-over is left, and no request was refused: {}",
+        rows_of(&mut flight.topo),
+    );
+    let mut longest = 0;
+    let mut open = None;
+    for (words, copy) in &steps {
+        run.came.push((run.held.len(), words.clone()));
+        flight.fabric.send_again(copy);
+        run.step(&mut flight, COPY_SETTLE_TICKS);
+        let mut waited = 0;
+        while open.is_none() {
+            let sets = hand_over_sets(&mut flight.topo, &HULL_RIG_SHARDS);
+            let waits = sets.live_sagas + sets.arriving.iter().chain(&sets.kept).sum::<usize>();
+            if waits == 0 {
+                break;
+            }
+            if waited == life {
+                open = Some((words.clone(), sets));
+                break;
+            }
+            run.step(&mut flight, 1);
+            waited += 1;
+        }
+        longest = longest.max(COPY_SETTLE_TICKS + waited);
+        if open.is_some() {
+            break;
+        }
+    }
+    run.step(&mut flight, rest);
+    let left = hand_over_census(&mut flight.topo, &HULL_RIG_SHARDS, &flight.store);
+    let counted = crossing_requests_refused(&mut flight.topo);
+    println!(
+        "[{label}] reading: {} of {} steps came again, the longest wait {longest} ticks; {} ticks read after the flight; \
+         requests refused: {} late, {} from a sender that does not hold the hull",
+        run.came.len(),
+        steps.len(),
+        run.held.len(),
+        counted.0,
+        counted.1,
+    );
+
+    let mut control_flight = fly();
+    let mut control = AfterFlight::default();
+    control.step(&mut control_flight, run.held.len());
+    let difference = run.first_difference(&control);
+    assert!(
+        difference.is_none(),
+        "[{label}] (ii) the late copies change what the shards hold at {}",
+        difference.unwrap_or_default(),
+    );
+    assert_eq!(
+        open, None,
+        "[{label}] a late copy leaves nothing open after {life} ticks"
+    );
+    let holders = run.trace.holders();
+    println!("{}", holders.line(&format!("[{label}] (i) the holder")));
+    holders.assert_one(&format!("[{label}] (i) one holder at each tick"));
+    for thing in &flight.things {
+        let parents = run.trace.row_authors(
+            &[SYSTEM_7_BOOK, GALAXY_BOOK],
+            FrameRef::ShipLocal { ship: *thing },
+        );
+        println!(
+            "{}",
+            parents.line(&format!("[{label}] (i) the parents of {thing}"))
+        );
+        assert_eq!(
+            parents.doubled,
+            vec![],
+            "[{label}] (i) at most one parent states {thing}'s row at each instant",
+        );
+    }
+    assert_eq!(
+        (left, counted),
+        (nothing_left(), refused),
+        "[{label}] (iv) after another {rest} ticks nothing of a hand-over is left; and the requests refused (late, from a \
+         sender that does not hold the hull)",
+    );
+}
+
+/// One leg of a flight: step until `over` holds and no hand-over is live.
+fn fly_on(topo: &mut Topology, what: &str, mut over: impl FnMut(&mut Topology) -> bool) {
+    let took = step_until(topo, 1_200, |t| over(t) && live_sagas(t) == 0);
+    assert!(
+        took.is_some(),
+        "the flight: {what} within 1 200 ticks: sagas {:?}",
+        saga_states(topo),
+    );
+}
+
+/// A player flies by its stick out of System 7, back and out again, and on until its copy at the seam goes.
+fn a_player_flies_out_back_and_out() -> Flight {
+    let fabric = FaultFabric::new(0x0051_9315, 2);
+    let stick = Stick::default();
+    let (mut topo, store, _session, player) =
+        boot_hull_cell_with_store(&fabric, &stick, 20.0, false);
+    fabric.keep_sent(MsgClass::Saga);
+    for (value, to) in [(1, GALAXY), (-1, SHARD), (1, GALAXY)] {
+        stick.set(value);
+        fly_on(&mut topo, "the player crosses", |t| {
+            crossed_to(t, to, player)
+        });
+    }
+    fly_on(&mut topo, "the player's copy at the seam goes", |t| {
+        held(t, SHARD, player).is_none() & (copies_registered(t, GALAXY) == 0)
+    });
+    Flight {
+        fabric,
+        topo,
+        store,
+        stick,
+        sways: [1, -1],
+        things: vec![player],
+    }
+}
+
+/// A loose thing coasts at 3 m/s out of System 7, back and out again. The law flies it; the cell only turns it round at the
+/// far side of a seam, as a wall would.
+fn a_loose_thing_coasts_out_back_and_out() -> Flight {
+    let fabric = FaultFabric::new(0x0051_9316, 2);
+    let stick = Stick::default();
+    let (mut topo, store, _session, _player) =
+        boot_hull_cell_with_store(&fabric, &stick, 20.0, false);
+    let thing = EntityId::pack(
+        EntityKind::Debris,
+        u32::try_from(SHARD.0).expect("the node id fits"),
+        0x0C15,
+        0,
+    );
+    seed_loose(
+        &mut topo,
+        SHARD,
+        SYSTEM,
+        thing,
+        frame_of(SYSTEM),
+        DVec3::ZERO,
+        DVec3::new(0.0, 0.0, 3.0),
+    );
+    fabric.keep_sent(MsgClass::Saga);
+    let settled = vd_sim::stub::TransientStatus::Held { outbound: None };
+    for (from, to) in [(SHARD, GALAXY), (GALAXY, SHARD), (SHARD, GALAXY)] {
+        let mut owned = world_of(&mut topo, from).resource_mut::<vd_sim::stub::OwnedTransients>();
+        let mut turned = owned.0.remove(&thing).expect("the holder has the thing");
+        turned.pose.vel = -turned.pose.vel;
+        owned.0.insert(thing, turned);
+        fly_on(&mut topo, "the loose thing crosses", |t| {
+            let on = |t: &mut Topology, node| {
+                let owned = world_of(t, node).resource::<vd_sim::stub::OwnedTransients>();
+                owned.0.get(&thing).map(|copy| copy.status)
+            };
+            (on(t, to) == Some(settled)) & on(t, from).is_none()
+        });
+    }
+    Flight {
+        fabric,
+        topo,
+        store,
+        stick,
+        sways: [0, 0],
+        things: vec![thing],
+    }
+}
+
+/// The motion that the galaxy states for the hull, if it carries it.
+fn hull_in_the_galaxy(topo: &mut Topology) -> Option<vd_sim::stub::authored::AuthoredMotion> {
+    world_of(topo, GALAXY)
+        .resource::<vd_sim::stub::authored::MovingChildren>()
+        .motion_of(hull_realm())
+}
+
+/// A player boards the berthed hull by its stick, and its stick then flies the hull out of System 7, back and out again.
+/// The hull's engine is 2 m/s², so that the pilot can turn it. The pilot flies on to 100 m from System 7's centre and
+/// brakes there until the hull stands (★ CORRECTED after the first run: the hull stood 2 m past the seam, drifted back and
+/// crossed a fourth time in the rest).
+fn a_hull_flies_out_back_and_out() -> Flight {
+    let fabric = FaultFabric::new(0x0051_9317, 2);
+    let stick = Stick::default();
+    let (mut topo, store, _session, pilot) = boot_hull_cell_with_store(&fabric, &stick, 60.0, true);
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    fabric.keep_sent(MsgClass::Saga);
+    stick.set(1);
+    fly_on(&mut topo, "the pilot boards", |t| {
+        crossed_to(t, HULL_NODE, pilot)
+    });
+    for (value, to) in [(1, GALAXY), (-1, SHARD), (1, GALAXY)] {
+        stick.set(value);
+        fly_on(&mut topo, "the hull crosses", |t| hull_holders(t) == [to]);
+    }
+    fly_on(&mut topo, "the hull flies on, clear of the seam", |t| {
+        hull_in_the_galaxy(t).is_some_and(|motion| motion.metres().z < -100.0)
+    });
+    stick.set(-1);
+    fly_on(&mut topo, "the pilot brakes the hull", |t| {
+        hull_in_the_galaxy(t).is_some_and(|motion| motion.vel_mps().z >= 0.0)
+    });
+    Flight {
+        fabric,
+        topo,
+        store,
+        stick,
+        sways: [1, -1],
+        things: vec![hull_entity(), pilot],
+    }
+}
+
+#[test]
+fn g_retired_a_players_late_steps_change_nothing() {
+    late_steps_change_nothing(
+        "G-RETIRED, a player",
+        a_player_flies_out_back_and_out,
+        (3, 0),
+    );
+}
+
+#[test]
+fn g_retired_a_loose_things_late_steps_change_nothing() {
+    late_steps_change_nothing(
+        "G-RETIRED, a loose thing",
+        a_loose_thing_coasts_out_back_and_out,
+        (0, 0),
+    );
+}
+
+#[test]
+fn g_retired_a_hulls_and_its_pilots_late_steps_change_nothing() {
+    late_steps_change_nothing("G-RETIRED, a hull", a_hull_flies_out_back_and_out, (2, 2));
+}
+
+// ── ★ G-REHOME-AGAIN (ADDED after a review of part 2d; the step 1 plan's §3.70 item 7): after a re-home, out once more ──
+//
+// The orchestrator refuses a request that is older than its subject's head. A re-home gives the thing to its old shard at a
+// NEWER fence, so that shard's next request must state the newer fence. A thing flies out of System 7; the galaxy's shard
+// dies when the directory names it; the re-home brings the thing back; it flies on toward the dead galaxy; then the
+// galaxy's shard lives again:
+// (a) the re-home brings the thing back: System 7 holds it, and the directory names System 7. ★ CORRECTED after the first
+//     run: a hull's saga ends; a player's waits on without end (D-36, older than part 2d: the gateway still looks at the
+//     dead shard for the player's picture), so `Leaver::stays` states how many sagas stay;
+// (b) toward the dead galaxy at least one request is refused as such. The check of the fence comes first, so the request
+//     passed it;
+// (c) the galaxy's shard lives again: the thing crosses into the galaxy and this hand-over ends;
+// (d) no request was refused as late or from a wrong sender; at each tick at most one live shard simulates the thing, and
+//     at most one parent states a hull's row;
+// (e) ★ ADDED after the first run: the saga that stays sends its re-home to System 7 again and again. For two lives of the
+//     rows more the thing stays in the galaxy at its fence, and System 7 places nothing: its row left, so the thing's own
+//     state and then the directory's head refuse each copy.
+
+/// ★ A THING THAT FLIES OUT OF SYSTEM 7 with its stick held outward, and what the gate reads of it at each tick.
+struct Leaver {
+    fabric: FaultFabric,
+    topo: Topology,
+    /// The client's stick: the player's own, or the pilot's.
+    stick: Stick,
+    /// The key under which the directory names its holder.
+    key: DirectoryKey,
+    thing: EntityId,
+    trace: Trace,
+    /// The most live shards that simulated it at one tick.
+    most: usize,
+    /// How many sagas stay live after its re-home: none for a hull, and one for a player until D-36 is cured.
+    stays: usize,
+}
+
+impl Leaver {
+    /// Step at most `max` ticks until `over` holds, and read the thing at each one; the count of ticks, or `None`.
+    fn until(&mut self, max: u64, over: impl Fn(&mut Leaver) -> bool) -> Option<u64> {
+        for n in 1..=max {
+            tick(&mut self.topo);
+            self.trace
+                .note_book(SYSTEM_7_BOOK, head_book(&mut self.topo, SHARD, SYSTEM));
+            self.trace
+                .note_book(GALAXY_BOOK, head_book(&mut self.topo, GALAXY, galaxy()));
+            let simulating = self
+                .live_shards()
+                .into_iter()
+                .filter(|node| simulates_on(&mut self.topo, *node, self.thing))
+                .count();
+            self.most = self.most.max(simulating);
+            if over(self) {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    fn live_shards(&self) -> Vec<NodeId> {
+        let dead = self.topo.dead_nodes();
+        HULL_RIG_SHARDS
+            .into_iter()
+            .filter(|node| !dead.contains(node))
+            .collect()
+    }
+
+    /// Whether the thing is at `node`, its hand-over ended: the directory names `node`, `node` is the one live shard that
+    /// simulates it or carries it as a driven child, and only the sagas that stay are live.
+    fn is_at(&mut self, node: NodeId) -> bool {
+        let carried = RealmId::Ship(self.thing);
+        let holders: Vec<NodeId> = self
+            .live_shards()
+            .into_iter()
+            .filter(|node| {
+                let carries = world_of(&mut self.topo, *node)
+                    .resource::<vd_sim::stub::authored::MovingChildren>()
+                    .moves(carried);
+                carries | simulates_on(&mut self.topo, *node, self.thing)
+            })
+            .collect();
+        let named = head_of(&mut self.topo, self.key).map(|record| record.authority.node());
+        (holders == [node]) & (named == Some(node)) & (live_sagas(&mut self.topo) == self.stays)
+    }
+
+    /// Fly out of System 7, let the galaxy's shard die at the commit, and wait for the re-home: (the ticks to the commit, the
+    /// head's fence then, the ticks to the return).
+    fn out_and_re_homed(&mut self) -> (Option<u64>, Option<Fence>, Option<u64>) {
+        let committed = self.until(1_200, |run| {
+            saga_states(&mut run.topo)
+                .iter()
+                .any(|state| state.starts_with("Demoting"))
+        });
+        let left_at = head_of(&mut self.topo, self.key).map(|record| record.fence);
+        self.fabric.kill(GALAXY);
+        let back = self.until(1_500, |run| run.is_at(SHARD));
+        (committed, left_at, back)
+    }
+
+    /// The copies of a re-home that System 7 refused: (by its row, by the thing's own state, by the directory's head).
+    fn re_homes_refused(&mut self) -> (u64, u64, u64) {
+        let read = stats(&mut self.topo, SHARD);
+        (
+            read.re_home_redelivered,
+            read.re_homes_late,
+            read.placing_steps_refused,
+        )
+    }
+
+    /// The requests that the orchestrator refused toward a dead shard.
+    fn refused_toward_the_dead(&mut self) -> u64 {
+        world_of(&mut self.topo, ORCH)
+            .resource::<vd_node::saga_runtime::SagaRuntimeRes>()
+            .crossing_dest_dead()
+    }
+}
+
+/// The directory's record of `key` now.
+fn head_of(topo: &mut Topology, key: DirectoryKey) -> Option<OwnerRecord> {
+    world_of(topo, ORCH)
+        .resource::<vd_node::orchestrator::DirectoryRes>()
+        .0
+        .head(key)
+}
+
+/// ★ G-REHOME-AGAIN for the thing that `boot` sends out of System 7: the claims (a) to (d) above. One function for all things.
+fn a_rehomed_thing_leaves_again(label: &str, boot: fn() -> Leaver) {
+    let mut run = boot();
+    let (committed, left_at, back) = run.out_and_re_homed();
+    let back_at = head_of(&mut run.topo, run.key);
+    let stayed = saga_states(&mut run.topo);
+    let before = run.refused_toward_the_dead();
+    let _ = run.until(200, |_| false);
+    let toward_the_dead = run.refused_toward_the_dead() - before;
+    let while_dead = crossing_requests_refused(&mut run.topo);
+    // The shard that comes back keeps its own world, as a shard that was cut off does.
+    drop(run.fabric.reregister(GALAXY));
+    let again = run.until(1_200, |run| run.is_at(GALAXY));
+    let refused = crossing_requests_refused(&mut run.topo);
+    // (e) the saga that stays sends its re-home on, past the life of System 7's rows.
+    let in_the_galaxy = head_of(&mut run.topo, run.key);
+    let copies = run.re_homes_refused();
+    let _ = run.until(2 * u64::from(armed_rows_life_ticks()), |_| false);
+    let copies_after = run.re_homes_refused();
+    let refused_then = (
+        copies_after.0 - copies.0,
+        copies_after.1 - copies.1,
+        copies_after.2 - copies.2,
+    );
+    let still = (run.is_at(GALAXY), head_of(&mut run.topo, run.key));
+    println!(
+        "[{label}] reading: out after {committed:?} ticks at {left_at:?}; back after {back:?} ticks at {:?}, the sagas \
+         that stay {stayed:?}; {toward_the_dead} requests refused toward the dead galaxy; in the galaxy {again:?} ticks \
+         after its shard lives again, at {:?}; requests refused as late or from a wrong sender {refused:?}; at most {} \
+         live shards simulated it; copies of the re-home that System 7 refused by its row, by the state and by the head: \
+         {copies:?} until then, {refused_then:?} in two lives of the rows more",
+        back_at.map(|record| record.fence),
+        in_the_galaxy.map(|record| record.fence),
+        run.most,
+    );
+    assert!(
+        committed.is_some(),
+        "[{label}] the fixture: the thing leaves System 7, and its saga passes the commit",
+    );
+    assert!(
+        back.is_some(),
+        "[{label}] (a) the re-home brings the thing back to System 7: head {back_at:?}, sagas {stayed:?}",
+    );
+    assert!(
+        toward_the_dead >= 1,
+        "[{label}] (b) a request toward the dead galaxy passes the check of the fence; refused as late or from a wrong \
+         sender: {while_dead:?}",
+    );
+    assert!(
+        again.is_some(),
+        "[{label}] (c) the thing leaves System 7 again when the galaxy's shard lives again: head {:?}, sagas {:?}, \
+         refused {refused:?}",
+        head_of(&mut run.topo, run.key),
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        refused,
+        (0, 0),
+        "[{label}] (d) no request was refused as late or from a wrong sender",
+    );
+    assert!(
+        run.most <= 1,
+        "[{label}] (d) {} live shards simulated the thing at one tick",
+        run.most
+    );
+    let parents = run.trace.row_authors(
+        &[SYSTEM_7_BOOK, GALAXY_BOOK],
+        FrameRef::ShipLocal { ship: run.thing },
+    );
+    println!("{}", parents.line(&format!("[{label}] (d) the parents")));
+    assert_eq!(
+        parents.doubled,
+        vec![],
+        "[{label}] (d) at most one parent states the hull's row at each instant",
+    );
+    assert_eq!(
+        still,
+        (true, in_the_galaxy),
+        "[{label}] (e) the thing stays in the galaxy at its fence while its re-home comes to System 7 again",
+    );
+    assert_eq!(
+        refused_then.2 > 0,
+        run.stays > 0,
+        "[{label}] (e) the directory's head refuses the copies of a re-home that stays, and only those: {refused_then:?}",
+    );
+}
+
+/// A player that flies out of System 7 by its own stick.
+fn a_player_leaves() -> Leaver {
+    let fabric = FaultFabric::new(0x0051_9318, 2);
+    let stick = Stick::default();
+    let (topo, _session, player) = boot_hull_cell(&fabric, &stick, 20.0, false);
+    stick.set(1);
+    Leaver {
+        fabric,
+        topo,
+        stick,
+        key: DirectoryKey::Entity(player),
+        thing: player,
+        trace: Trace::default(),
+        most: 0,
+        stays: 1,
+    }
+}
+
+/// A hull that its pilot flies out of System 7 (the pilot boarded it first, and that hand-over ended).
+fn a_hull_leaves() -> Leaver {
+    let fabric = FaultFabric::new(0x0051_9319, 2);
+    let (topo, stick, _pilot) = a_piloted_hull(&fabric);
+    Leaver {
+        fabric,
+        topo,
+        stick,
+        key: DirectoryKey::Ship(hull_entity()),
+        thing: hull_entity(),
+        trace: Trace::default(),
+        most: 0,
+        stays: 0,
+    }
+}
+
+/// The hull rig with a pilot that boarded the berthed hull by its stick and holds it outward. The hull's engine is 2 m/s²,
+/// so that the pilot can turn it.
+fn a_piloted_hull(fabric: &FaultFabric) -> (Topology, Stick, EntityId) {
+    let stick = Stick::default();
+    let (mut topo, _session, pilot) = boot_hull_cell(fabric, &stick, 60.0, true);
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    stick.set(1);
+    fly_on(&mut topo, "the pilot boards", |t| {
+        crossed_to(t, HULL_NODE, pilot)
+    });
+    (topo, stick, pilot)
+}
+
+#[test]
+fn g_rehome_again_a_player_that_came_back_leaves_again() {
+    a_rehomed_thing_leaves_again("G-REHOME-AGAIN, a player", a_player_leaves);
+}
+
+#[test]
+fn g_rehome_again_a_hull_that_came_back_leaves_again() {
+    a_rehomed_thing_leaves_again("G-REHOME-AGAIN, a hull", a_hull_leaves);
+}
+
+/// ★ D-36 AND D-37, THE PART THAT IS OWED, RUN (★ ADDED after G-REHOME-AGAIN's first run; the step 1 plan's §3.70 item 7). It
+/// states a defect, older than part 2d, so that its cure turns it round: after a re-home the gateway still sends the
+/// player's stick to the dead shard.
+///
+/// Example: a player flies out of System 7 at 2 m/s, and the galaxy's shard dies at the commit. The re-home brings the
+/// player back to System 7 as an arrival, which holds its speed until its first stick there. The player lets the stick go.
+/// Its suit would stop it in 1 tick (40 m/s²), but each stick goes to the dead galaxy. So the hold never ends, and 60
+/// ticks later the player still flies on at 2 m/s.
+#[test]
+fn d36_the_stick_of_a_rehomed_player_still_goes_to_the_dead_shard() {
+    let mut run = a_player_leaves();
+    let (_, _, back) = run.out_and_re_homed();
+    assert!(back.is_some(), "the re-home brings the player back");
+    let speed = |run: &mut Leaver| {
+        held(&mut run.topo, SHARD, run.thing)
+            .expect("System 7 holds the player")
+            .pose
+            .vel
+            .length()
+    };
+    let at_the_return = speed(&mut run);
+    run.stick.set(0);
+    let _ = run.until(60, |_| false);
+    let after_the_release = speed(&mut run);
+    println!(
+        "[D-36] reading: the player's speed at its return {at_the_return} m/s, and 60 ticks after it let the stick go \
+         {after_the_release} m/s",
+    );
+    assert_eq!(
+        (at_the_return, after_the_release),
+        (2.0, 2.0),
+        "the stick does not reach the player yet (D-36); a cure makes the second speed 0",
+    );
+}
+
+// ── ★ G-LOWERED-LEASE (ADDED after the same review; the step 1 plan's §3.70 item 8): an older head, then the hull leaves ──
+//
+// A parent holds its hull at a lease, and the lease takes the fence of each head that names the parent. A second copy of an
+// older head lowers it (limit (eeee)), and the parent never reads the hull's head again by itself. Its request then states
+// the lowered fence, and the orchestrator refuses it as late:
+// (a) the fixture: the late head lowers the lease;
+// (b) the hull still leaves that parent, and its hand-over ends;
+// (c) the orchestrator refused the first attempt's requests only: the request and its 3 re-drives.
+
+/// The lease at which `parent` holds the hull, if it holds it.
+fn lease_at(topo: &mut Topology, parent: NodeId) -> Option<Fence> {
+    world_of(topo, parent)
+        .resource::<vd_sim::stub::ExteriorAuthority>()
+        .0
+        .get(&hull_realm())
+        .copied()
+}
+
+/// The oldest head of the hull that the orchestrator sent to `parent` and that names `parent`: its fence and its message.
+fn oldest_head_for(sent: Vec<SentCopy>, parent: NodeId) -> (Fence, SentCopy) {
+    sent.into_iter()
+        .filter(|copy| (copy.from == ORCH) & (copy.to == parent))
+        .filter_map(
+            |copy| match postcard::from_bytes::<InterShardFlow>(&copy.bytes) {
+                Ok(InterShardFlow::DirectoryReply(DirectoryReply::Head {
+                    key: DirectoryKey::Ship(hull),
+                    record: Some(record),
+                })) if (hull == hull_entity()) & (record.authority.node() == parent) => {
+                    Some((record.fence, copy))
+                }
+                _ => None,
+            },
+        )
+        .min_by_key(|(fence, _)| *fence)
+        .expect("the orchestrator told the parent that it holds the hull")
+}
+
+/// The hull's place and speed along the way out of System 7 (its −Z), in metres and metres a second, from the parent that
+/// carries it now; `None` while no parent carries it. System 7 stands at the galaxy's centre, so both state one line.
+fn hull_on_the_way_out(topo: &mut Topology) -> Option<(f64, f64)> {
+    let parent = *hull_holders(topo).first()?;
+    let motion = world_of(topo, parent)
+        .resource::<vd_sim::stub::authored::MovingChildren>()
+        .motion_of(hull_realm())?;
+    Some((-motion.metres().z, -motion.vel_mps().z))
+}
+
+/// The pilot's stick outward, always.
+fn fly_out(_out_m: f64, _out_mps: f64) -> i32 {
+    1
+}
+
+/// The pilot's stick to System 7's centre, and there the hull stops: it pushes toward the centre, and it brakes where the
+/// way that is left is 1.5 times the stopping way of the engine (2 m/s²) or less.
+fn fly_to_the_centre(out_m: f64, out_mps: f64) -> i32 {
+    let stops_at = out_m + 1.5 * out_mps * out_mps.abs() / (2.0 * 2.0);
+    if stops_at > 0.0 { -1 } else { 1 }
+}
+
+/// ★ G-LOWERED-LEASE for the parent that the hull reaches after `legs` (each one the stick and the parent it ends at): the
+/// late head lowers the lease from `lease.0` to `lease.1`; then the pilot flies the hull by `pilot` to `next`. One function
+/// for both kinds of parent. ★ CORRECTED after the red run: the pilot brakes inside System 7, because the hull came in at
+/// about 20 m/s and left its 120 m on the other side before the first attempt's 228 ticks (11.4 s) were over.
+fn a_hull_leaves_at_a_lowered_lease(
+    label: &str,
+    legs: &[(i32, NodeId)],
+    lease: (Fence, Fence),
+    (pilot, next): (fn(f64, f64) -> i32, NodeId),
+) {
+    let fabric = FaultFabric::new(0x0051_931A, 2);
+    fabric.keep_sent(MsgClass::Saga);
+    let (mut topo, stick, _pilot) = a_piloted_hull(&fabric);
+    for (value, to) in legs {
+        stick.set(*value);
+        fly_on(&mut topo, "the hull crosses", |t| hull_holders(t) == [*to]);
+    }
+    let parent = legs.last().expect("the flight has a leg").1;
+    let held = lease_at(&mut topo, parent);
+    let (older, late_head) = oldest_head_for(fabric.take_sent(), parent);
+    fabric.send_again(&late_head);
+    for _ in 0..COPY_SETTLE_TICKS {
+        tick(&mut topo);
+    }
+    let lowered = lease_at(&mut topo, parent);
+    let left = step_until(&mut topo, 1_200, |t| {
+        if let Some((out_m, out_mps)) = hull_on_the_way_out(t) {
+            stick.set(pilot(out_m, out_mps));
+        }
+        (hull_holders(t) == [next]) & (live_sagas(t) == 0)
+    });
+    let refused = crossing_requests_refused(&mut topo);
+    println!(
+        "[{label}] reading: the lease {held:?}, after the late head at {older:?} {lowered:?}; at the next parent after \
+         {left:?} ticks; requests refused as late or from a wrong sender {refused:?}",
+    );
+    assert_eq!(
+        (held, lowered),
+        (Some(lease.0), Some(lease.1)),
+        "[{label}] (a) the fixture: the late head lowers the lease",
+    );
+    assert!(
+        left.is_some(),
+        "[{label}] (b) the hull leaves its parent: holders {:?}, the lease {:?}, refused {refused:?}",
+        hull_holders(&mut topo),
+        lease_at(&mut topo, parent),
+    );
+    assert_eq!(
+        refused,
+        (4, 0),
+        "[{label}] (c) the first attempt's requests are refused as late: the request and its 3 re-drives",
+    );
+}
+
+#[test]
+fn g_lowered_lease_a_hull_still_leaves_a_star_system() {
+    a_hull_leaves_at_a_lowered_lease(
+        "G-LOWERED-LEASE, a star system",
+        &[(1, GALAXY), (-1, SHARD)],
+        (Fence(3), Fence(1)),
+        (fly_out, GALAXY),
+    );
+}
+
+#[test]
+fn g_lowered_lease_a_hull_still_leaves_the_galaxy() {
+    a_hull_leaves_at_a_lowered_lease(
+        "G-LOWERED-LEASE, the galaxy",
+        &[(1, GALAXY), (-1, SHARD), (1, GALAXY)],
+        (Fence(4), Fence(2)),
+        (fly_to_the_centre, SHARD),
+    );
+}
+
+// ── ★ G-LOST-GRANT and G-LOOSE-DEAD-DEST (ADDED by slice 2's part 2f; the step 1 plan's §3.73): a loose thing is held ───
+//
+// A loose thing has no record in the directory: its shard's copy is all that there is of it. So both cells read, at each
+// tick, that some live shard has a copy of the thing (T6 reads that never two hold it; it cannot see a lost thing).
+
+/// ★ A LOOSE THING UNDER WATCH: its holders at each tick (T6), and the first tick at which no live shard had a copy of it.
+struct LooseWatch {
+    topo: Topology,
+    thing: EntityId,
+    trace: Trace,
+    /// The ticks watched so far.
+    ticks: u64,
+    /// The first watched tick at which no live shard had a copy of the thing, moving or at rest.
+    lost_at: Option<u64>,
+}
+
+impl LooseWatch {
+    /// The hull rig with a loose thing in System 7's book at 15 m from its centre, coasting out at 3 m/s. System 7's shell
+    /// is 20 m.
+    fn coasting_out(fabric: &FaultFabric, seq: u64) -> LooseWatch {
+        let (mut topo, _session, _player) = boot_hull_cell(fabric, &Stick::default(), 20.0, false);
+        let thing = EntityId::pack(
+            EntityKind::Debris,
+            u32::try_from(SHARD.0).expect("the node id fits"),
+            seq,
+            0,
+        );
+        seed_loose(
+            &mut topo,
+            SHARD,
+            SYSTEM,
+            thing,
+            frame_of(SYSTEM),
+            DVec3::new(0.0, 0.0, 15.0),
+            DVec3::new(0.0, 0.0, 3.0),
+        );
+        LooseWatch {
+            topo,
+            thing,
+            trace: Trace::default(),
+            ticks: 0,
+            lost_at: None,
+        }
+    }
+
+    /// Each live shard that has a copy of the thing, with the copy's status.
+    fn copies(&mut self) -> Vec<(NodeId, vd_sim::stub::TransientStatus)> {
+        let dead = self.topo.dead_nodes();
+        let mut found = Vec::new();
+        for node in HULL_RIG_SHARDS {
+            let owned = world_of(&mut self.topo, node).resource::<vd_sim::stub::OwnedTransients>();
+            let copy = owned
+                .0
+                .get(&self.thing)
+                .or_else(|| owned.still().get(&self.thing));
+            if let Some(t) = copy.filter(|_| !dead.contains(&node)) {
+                found.push((node, t.status));
+            }
+        }
+        found
+    }
+
+    /// Step at most `max` ticks until `over` holds, and read the thing at each one; the count of ticks, or `None`.
+    fn until(&mut self, max: u64, over: impl Fn(&mut LooseWatch) -> bool) -> Option<u64> {
+        for n in 1..=max {
+            tick(&mut self.topo);
+            self.ticks += 1;
+            note_holders(&mut self.topo, &mut self.trace);
+            if self.copies().is_empty() {
+                self.lost_at.get_or_insert(self.ticks);
+            }
+            if over(self) {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    /// Whether `node`'s shard is the only one that has a copy of the thing, free there, with no hand-over live.
+    fn is_settled_at(&mut self, node: NodeId) -> bool {
+        let free = vd_sim::stub::TransientStatus::Held { outbound: None };
+        (self.copies() == [(node, free)]) & (live_sagas(&mut self.topo) == 0)
+    }
+
+    /// The orchestrator's counts: requests refused toward a dead shard, and hand-overs that ended by the abandon.
+    fn refused_and_abandoned(&mut self) -> (u64, u64) {
+        let runtime =
+            world_of(&mut self.topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        (
+            runtime.crossing_dest_dead(),
+            runtime.dest_unreachable_resolutions(),
+        )
+    }
+}
+
+/// ★ G-LOST-GRANT (rule R2; the step 1 plan's §3.73 items 2, 3 and 9; written before its run): the orchestrator's question
+/// of a crate's hand-over comes to System 7 before the grants of it. A real lane keeps its order, so there this is the case
+/// of a lost grant (the orchestrator dies between its store's write and its send); the harness loses no message, so the
+/// link holds the grants back. The fabric tries a held message again every 5 ticks. With T the tick of the first grant,
+/// the grants (one each 5 ticks, at the crate's requests) are tried at T + 1, T + 6, T + 11 and T + 16, and the question
+/// (sent at T + 8) at T + 9 and T + 14. The link opens after T + 11. Required:
+/// (i) the fixture: the question comes before every grant;
+/// (ii) at each tick some live shard has a copy of the crate, and never two hold it;
+/// (iii) within 200 ticks the galaxy holds it, free, and no hand-over lives.
+///
+/// Predicted on the code before part 2f: FAILS at (ii), about 8 ticks after the question: System 7 ships the hand-over
+/// with no crate, then again with it; the galaxy ends it as a hand-over that moved nothing, and System 7 removes its copy.
+#[test]
+fn g_lost_grant_a_question_before_its_grant_never_loses_the_crate() {
+    let fabric = FaultFabric::new(0x0051_9321, 4);
+    let mut run = LooseWatch::coasting_out(&fabric, 0x0C21);
+    let asked = run.until(200, |run| live_sagas(&mut run.topo) == 1);
+    hold_link(&fabric, ORCH, SHARD, true);
+    let _ = run.until(11, |_| false);
+    hold_link(&fabric, ORCH, SHARD, false);
+    // System 7's readings: questions answered with no item, and the grants that came (that moved the crate, of another
+    // stay, with no effect).
+    let read = |run: &mut LooseWatch| {
+        let s = stats(&mut run.topo, SHARD);
+        (
+            s.transient_re_solicits_empty,
+            (
+                s.transient_grants_applied,
+                s.transient_grant_other_stay,
+                s.transient_grant_noop,
+            ),
+        )
+    };
+    let at_release = read(&mut run);
+    let question = run.until(10, |run| {
+        stats(&mut run.topo, SHARD).transient_re_solicits_empty > 0
+    });
+    let at_question = read(&mut run);
+    let there = run.until(200, |run| run.is_settled_at(GALAXY));
+    let (copies, sagas) = (run.copies(), saga_states(&mut run.topo));
+    println!(
+        "[G-LOST-GRANT] reading: the crate asked after {asked:?} ticks; System 7 at the release {at_release:?}, at the \
+         question ({question:?} ticks on) {at_question:?}, at the end {:?}; the crate settled in the galaxy {there:?} \
+         ticks after the question; the first tick with no copy {:?} of {} watched; copies {copies:?}, sagas {sagas:?}",
+        read(&mut run),
+        run.lost_at,
+        run.ticks,
+    );
+    assert_eq!(
+        (asked.is_some(), at_release, at_question),
+        (true, (0, (0, 0, 0)), (1, (0, 0, 0))),
+        "(i) the fixture: the question comes to System 7 before every grant",
+    );
+    assert_eq!(
+        run.lost_at, None,
+        "(ii) at each tick some live shard has a copy of the crate",
+    );
+    let holders = run.trace.holders();
+    println!("{}", holders.line("G-LOST-GRANT (ii)"));
+    holders.assert_one("G-LOST-GRANT (ii)");
+    assert!(
+        there.is_some(),
+        "(iii) within 200 ticks the galaxy holds the crate and no hand-over lives: copies {copies:?}, sagas {sagas:?}",
+    );
+}
+
+/// ★ G-LOOSE-DEAD-DEST d (the step 1 plan's §3.73 items 5 and 9; written before its run): the galaxy's shard dies before a
+/// crate flies out of System 7. Required:
+/// (i) the fixture: the orchestrator refuses at least one request as toward a dead shard;
+/// (ii) for 200 ticks after the first such request System 7 holds the crate, free, no hand-over lives, and none ended by
+///     the abandon;
+/// (iii) the galaxy's shard lives again: within 200 ticks the galaxy holds the crate, free, and no hand-over lives;
+/// (iv) at each tick some live shard has a copy of the crate, and never two hold it.
+///
+/// Example: a crate flies out of System 7 while the galaxy's shard is down. It flies on in System 7's book, and it goes
+/// into the galaxy when the shard is back.
+///
+/// Predicted on the code before part 2f: FAILS (no request is refused; the hand-over toward the dead shard starts, and its
+/// abandon removes the crate from System 7, which lives and holds it).
+#[test]
+fn g_loose_dead_dest_d_a_crate_stays_in_its_star_system_until_the_galaxys_shard_is_back() {
+    let fabric = FaultFabric::new(0x0051_9322, 2);
+    let mut run = LooseWatch::coasting_out(&fabric, 0x0C22);
+    fabric.kill(GALAXY);
+    let refused = run.until(200, |run| run.refused_and_abandoned().0 > 0);
+    let mut not_free = None;
+    for n in 1..=200 {
+        let _ = run.until(1, |_| false);
+        if !run.is_settled_at(SHARD) {
+            not_free.get_or_insert((n, run.copies(), saga_states(&mut run.topo)));
+        }
+    }
+    let while_dead = run.refused_and_abandoned();
+    // The shard that comes back keeps its own world, as a shard that was cut off does.
+    drop(fabric.reregister(GALAXY));
+    let there = run.until(200, |run| run.is_settled_at(GALAXY));
+    let (copies, sagas) = (run.copies(), saga_states(&mut run.topo));
+    println!(
+        "[G-LOOSE-DEAD-DEST d] reading: the first request refused after {refused:?} ticks; in the 200 ticks after it the \
+         first tick where System 7 did not hold the crate free {not_free:?}; refused and abandoned {while_dead:?}; in the \
+         galaxy {there:?} ticks after its shard lives again; the first tick with no copy {:?} of {} watched; copies \
+         {copies:?}, sagas {sagas:?}",
+        run.lost_at, run.ticks,
+    );
+    assert!(
+        refused.is_some(),
+        "(i) the fixture: a request toward the dead galaxy is refused",
+    );
+    assert_eq!(
+        (not_free, while_dead.1),
+        (None, 0),
+        "(ii) System 7 holds the crate free while the galaxy's shard is dead, and no hand-over is abandoned",
+    );
+    assert!(
+        there.is_some(),
+        "(iii) the crate goes into the galaxy when its shard lives again: copies {copies:?}, sagas {sagas:?}",
+    );
+    assert_eq!(
+        run.lost_at, None,
+        "(iv) at each tick some live shard has a copy of the crate",
+    );
+    let holders = run.trace.holders();
+    println!("{}", holders.line("G-LOOSE-DEAD-DEST d (iv)"));
+    holders.assert_one("G-LOOSE-DEAD-DEST d (iv)");
+}
+
+// ── ★ G-BURST b (ADDED by slice 2's part 2g; the step 1 plan's §3.75 item 5): a burst of hand-overs by the shipped path ──
+//
+// System 7's shell is 60 m: a thing leaves it at 62 m and enters it at 58 m from its centre. 100 crates start at 55 m and
+// coast out at 3 m/s, 100 others start in the galaxy at 65 m and coast in at 3 m/s, each in its own direction. So all 200
+// meet their edge in the same tick, after 7 m. 900 more crates stand in System 7. The law moves every crate. ★ CORRECTED
+// after the first run: with a shell of 20 m the crates that came in left System 7 again on its far side, 314 ticks after
+// the start, inside the gate's own rest; 60 m gives them 800 ticks.
+
+/// System 7's shell in the burst, in metres.
+const BURST_SHELL_M: f64 = 60.0;
+/// The crates that cross out of System 7, and as many that cross into it.
+const BURST_EACH_WAY: u32 = 100;
+/// The crates that stand in System 7 during the burst.
+const BURST_STANDING: u32 = 900;
+/// The ticks of the burst that the bit-for-bit clause compares: the flight to the edge takes 47, a hand-over about 12.
+const BURST_COMPARED_TICKS: usize = 160;
+
+/// One crate of the burst: where it starts, in the frame of the realm that holds it, and its speed.
+#[derive(Clone, Copy)]
+struct BurstCrate {
+    thing: EntityId,
+    from: NodeId,
+    to: NodeId,
+    place_m: DVec3,
+    vel: DVec3,
+}
+
+/// The `n`-th crate of the burst: first those that cross out, then those that cross in, then those that stand. The
+/// directions lie evenly on a ball, by the golden angle.
+fn burst_crate(n: u32) -> BurstCrate {
+    let all = 2 * BURST_EACH_WAY + BURST_STANDING;
+    let z = 1.0 - (2.0 * f64::from(n) + 1.0) / f64::from(all);
+    let turn = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt()) * f64::from(n);
+    let flat = (1.0 - z * z).sqrt();
+    let way = DVec3::new(flat * turn.cos(), flat * turn.sin(), z);
+    let (from, to, out_m, out_mps) = if n < BURST_EACH_WAY {
+        (SHARD, GALAXY, BURST_SHELL_M - 5.0, 3.0)
+    } else if n < 2 * BURST_EACH_WAY {
+        (GALAXY, SHARD, BURST_SHELL_M + 5.0, -3.0)
+    } else {
+        (SHARD, SHARD, 10.0, 0.0)
+    };
+    BurstCrate {
+        thing: EntityId::pack(
+            EntityKind::Debris,
+            u32::try_from(SHARD.0).expect("the node id fits"),
+            0x0C30,
+            n,
+        ),
+        from,
+        to,
+        place_m: way * out_m,
+        vel: way * out_mps,
+    }
+}
+
+/// ★ A RUN OF THE BURST: the cluster, what the shards held of the named crates at each tick, the peak of each set, and the
+/// first tick at which a crate had no copy or more than one holder.
+struct BurstRun {
+    topo: Topology,
+    store: MemStore,
+    held: Vec<Vec<Vec<String>>>,
+    peak: HandOverSets,
+    broken: Option<String>,
+}
+
+/// The larger of two readings of each set.
+fn larger(a: &HandOverSets, b: &HandOverSets) -> HandOverSets {
+    let each = |a: &[usize], b: &[usize]| -> Vec<usize> {
+        a.iter().zip(b).map(|(x, y)| *x.max(y)).collect()
+    };
+    HandOverSets {
+        rows: each(&a.rows, &b.rows),
+        kept: each(&a.kept, &b.kept),
+        waiting: each(&a.waiting, &b.waiting),
+        arriving: each(&a.arriving, &b.arriving),
+        departing: each(&a.departing, &b.departing),
+        pending_crossings: each(&a.pending_crossings, &b.pending_crossings),
+        placing_steps: each(&a.placing_steps, &b.placing_steps),
+        live_sagas: a.live_sagas.max(b.live_sagas),
+        tokens: a.tokens.max(b.tokens),
+    }
+}
+
+impl BurstRun {
+    /// The hull rig with `crates` in the books of their shards, each at its start.
+    fn with(crates: &[BurstCrate]) -> BurstRun {
+        let fabric = FaultFabric::new(0x0051_9323, 2);
+        let (mut topo, store, _session, _player) =
+            boot_hull_cell_with_store(&fabric, &Stick::default(), BURST_SHELL_M, false);
+        for c in crates {
+            let realm = if c.from == SHARD { SYSTEM } else { galaxy() };
+            seed_loose(
+                &mut topo,
+                c.from,
+                realm,
+                c.thing,
+                frame_of(realm),
+                c.place_m,
+                c.vel,
+            );
+        }
+        BurstRun {
+            topo,
+            store,
+            held: Vec::new(),
+            peak: HandOverSets::nought(HULL_RIG_SHARDS.len()),
+            broken: None,
+        }
+    }
+
+    /// For each crate with a copy at some shard: how many copies it has, and how many of them hold it.
+    fn copies(&mut self) -> BTreeMap<EntityId, (usize, usize)> {
+        let mut found: BTreeMap<EntityId, (usize, usize)> = BTreeMap::new();
+        for node in HULL_RIG_SHARDS {
+            let owned = world_of(&mut self.topo, node).resource::<vd_sim::stub::OwnedTransients>();
+            for c in (0..2 * BURST_EACH_WAY + BURST_STANDING).map(|n| burst_crate(n).thing) {
+                if let Some(copy) = owned.0.get(&c).or_else(|| owned.still().get(&c)) {
+                    let entry = found.entry(c).or_default();
+                    entry.0 += 1;
+                    entry.1 += usize::from(copy.status.is_held());
+                }
+            }
+        }
+        found
+    }
+
+    /// Step `ticks` ticks on, and read each one: what the shards hold of `named`, the sets, and the copies of `crates`.
+    fn step(&mut self, ticks: usize, crates: &[BurstCrate], named: &[BurstCrate]) {
+        for _ in 0..ticks {
+            tick(&mut self.topo);
+            let held = named
+                .iter()
+                .map(|c| held_of(&mut self.topo, c.thing))
+                .collect();
+            self.held.push(held);
+            let sets = hand_over_sets(&mut self.topo, &HULL_RIG_SHARDS);
+            self.peak = larger(&self.peak, &sets);
+            let copies = self.copies();
+            let wrong = crates
+                .iter()
+                .map(|c| (c.thing, copies.get(&c.thing).copied().unwrap_or((0, 0))))
+                .find(|(_, (copies, holders))| (*copies == 0) | (*holders > 1));
+            if let (None, Some((thing, (copies, holders)))) = (&self.broken, wrong) {
+                self.broken = Some(format!(
+                    "tick {}: {thing} has {copies} copies and {holders} holders",
+                    self.held.len(),
+                ));
+            }
+        }
+    }
+}
+
+/// ★ G-BURST b (rulings PH46 to PH48; the step 1 plan's §3.75 item 5; written before its run): 100 crates coast out of
+/// System 7 into the galaxy and 100 others coast from the galaxy into System 7 at once, beside 900 that stand in System 7.
+/// Required, exact:
+/// (i) at each tick each of the 1 100 crates has a copy at some shard, and none has two holders;
+/// (ii) the peaks: 200 live hand-overs, 200 go-tokens, and at each of the two shards 300 rows, 100 copies that wait for
+///      their promote and 100 released ones; nothing else of a hand-over;
+/// (iii) each crate ends at its far shard, free; after the rows' life nothing of a hand-over is left, also in the
+///       orchestrator's store;
+/// (iv) the first, the middle and the last crate of each group: what the shards hold of it at each of 160 ticks is bit for
+///      bit what they hold of the same crate that crosses alone.
+///
+/// Predicted: PASS on the code before the index by hand-over and after it.
+#[test]
+fn g_burst_b_a_hundred_crates_cross_each_way_at_once_beside_nine_hundred() {
+    let crates: Vec<BurstCrate> = (0..2 * BURST_EACH_WAY + BURST_STANDING)
+        .map(burst_crate)
+        .collect();
+    let last = BURST_EACH_WAY - 1;
+    let named: Vec<BurstCrate> = [0, last / 2, last]
+        .into_iter()
+        .flat_map(|n| [n, BURST_EACH_WAY + n])
+        .map(burst_crate)
+        .collect();
+    let life = usize::try_from(armed_rows_life_ticks()).expect("the rows' life fits");
+    let mut run = BurstRun::with(&crates);
+    run.step(
+        BURST_COMPARED_TICKS + life + REST_MARGIN_TICKS,
+        &crates,
+        &named,
+    );
+    let settled = vd_sim::stub::TransientStatus::Held { outbound: None };
+    let mut not_there = Vec::new();
+    for c in &crates {
+        let at = world_of(&mut run.topo, c.to)
+            .resource::<vd_sim::stub::OwnedTransients>()
+            .0
+            .get(&c.thing)
+            .map(|copy| copy.status);
+        if at != Some(settled) {
+            not_there.push((c.thing, at));
+        }
+    }
+    let left = hand_over_census(&mut run.topo, &HULL_RIG_SHARDS, &run.store);
+    println!("[G-BURST b] reading: the peaks {:?}", run.peak);
+    let each = BURST_EACH_WAY as usize;
+    let two = |n: usize| vec![n, n, 0, 0];
+    assert_eq!(run.broken, None, "(i) the first tick that breaks the claim");
+    assert_eq!(
+        run.peak,
+        HandOverSets {
+            rows: two(3 * each),
+            arriving: two(each),
+            departing: two(each),
+            live_sagas: 2 * each,
+            tokens: 2 * each,
+            ..HandOverSets::nought(HULL_RIG_SHARDS.len())
+        },
+        "(ii) the peaks: System 7, the galaxy, System 8, the hull; the orchestrator",
+    );
+    assert_eq!(
+        (not_there, left),
+        (vec![], nothing_left()),
+        "(iii) the crates that are not free at their far shard, and what the hand-overs left",
+    );
+    for (k, c) in named.iter().enumerate() {
+        let mut alone = BurstRun::with(std::slice::from_ref(c));
+        alone.step(BURST_COMPARED_TICKS, &[*c], std::slice::from_ref(c));
+        let differs = (0..BURST_COMPARED_TICKS)
+            .find(|n| run.held[*n][k] != alone.held[*n][0])
+            .map(|n| (n, run.held[n][k].clone(), alone.held[n][0].clone()));
+        assert_eq!(
+            differs, None,
+            "(iv) {}: the first tick that differs: in the burst, alone",
+            c.thing
+        );
+    }
 }

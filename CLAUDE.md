@@ -423,7 +423,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (the track's reading, NOT RULED: no loss or double beyond PH35's, no id repeated across lives, no pass over things,
     rows, sagas or children, a bound on each kept set, each cost stated); slice 2's build proceeds by the step 1 plan's
     §3.60, 2b first; not a commit word. ★ PH48's BUILD, 2b AND 2c (the step 1 plan's §3.61–§3.63; NOT A RULING;
-    COMMITTED LOCALLY on PH49's word): 2b — D1 the state guard (`Authority::step_is_late`), D2a the saga stored before
+    COMMITTED LOCALLY on PH49's word, pushed by PH50): 2b — D1 the state guard (`Authority::step_is_late`), D2a the saga
+    stored before
     its grant, D2b the promote alone (`PromoteAlone`); 2c — D10's ids on minor 53's four arms (a life's draw at each
     shard's boot, never 0), D5's re-solicit (minor 52), the promote answered by the thing's state ("promoted", "ended",
     "no copy"), the query (id 0), the request that proves a lost promote, the discard of one copy, an index by stay;
@@ -432,7 +433,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     837 PASS and G-LATE-8 red, vd-node 228 PASS, then both G-END-AGAIN gates PASS; vd-harness 98, vd-wire 117, vd-tests
     as before; G-LATE-8 and G-COUNT red for 2d and 2e as predicted; registered D-PHYS-1 (yyy), (zzz); owed: HR5's
     coverage, the cluster gates; NEXT 2d (D3), its red test first. ★ AFTER A REVIEW OF 2c (§3.64; COMMITTED LOCALLY on
-    PH49's word): THE GUARD — one batch, one id at one shard (E-3 again's first form kept a batch with no item beside
+    PH49's word, pushed by PH50): THE GUARD — one batch, one id at one shard (E-3 again's first form kept a batch with
+    no item beside
     the thing's waiting copy, so the discard of that copy removed the thing; G-ONE-ID); RULE R1 — a refused re-ship of a
     thing that the hand-over shipped ships nothing (E-1 took it back, a second holder beside a late copy); the
     destination's gates on both shard kinds (HR4); E-3 again end to end through an orchestrator kill (G-END-AGAIN-KILL);
@@ -440,10 +442,55 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     registered (aaaa) the anchor after a real restart (a predicted red of the harness's check), (bbbb) R1's wait can
     strand a thing where its destination moved away (read in the code; its end a 2d design item).
     ★ PH49 (2026-12-17, "Commit and proceed"): PH48's BUILD (2b and 2c with the review's cures, the step 1 plan's
-    §3.61–§3.64) COMMITTED LOCALLY in one commit, not pushed (the word names no push); each "not committed" of PH48's
+    §3.61–§3.64) COMMITTED LOCALLY in one commit, PUSHED BY PH50 (PH49 named no push); each "not committed" of PH48's
     build now reads "committed locally on PH49's word"; HR5's coverage stays owed (the word names no coverage run, B74);
     NEXT 2d (D3, the limit on the rows): its design and gates first (the step 1 plan's §3.65, with limit 11.1, limit (b)
-    and the end of R1's wait, (bbbb)), then its red test.
+    and the end of R1's wait, (bbbb)), then its red test. ★ PH49's BUILD, 2d (2026-12-17; the step 1 plan's §3.65–§3.70;
+    NOT A RULING; COMMITTED AND PUSHED on PH50's word; no new field or arm): 2d-1, A STEP THAT PLACES A THING (a hull's
+    envelope, a re-home) with no row and no state waits for the directory's head of its thing, sent right after the step
+    (two older second holders cured: a late hull's envelope, a late re-home); limit 11.1 and (bbbb)'s end; 2d-2, THE
+    LIMIT: all rows of one hand-over leave a shard W = 256 ticks after the last new one, and the thing's own state
+    answers a late copy (`stub/lives.rs`, one rule for the rows and the two waits; 0.01–0.02 µs a tick at rest, 17–20 µs
+    at 1 000 hand-overs a second on one shard); ★ TWO OLDER FAULTS FOUND BY READING AND CURED: A LATE REQUEST of a
+    player or a hull started its finished crossing again (refused now, `crossing_request_late`); A LATE FLUSH took a
+    hull's engine away (A HAND-OVER HOLDS A THING ONLY WHILE ITS CROSSING IS IN FLIGHT THERE, `RequestInFlight::names`);
+    G-RETIRED: a player, a crate and a flown hull cross out, back and out, every step comes a second time after the rows
+    left, and nothing changes bit for bit (it FAILED without each of the two cures, as predicted); ★ AFTER A REVIEW: the
+    guard's own fault CURED (a hull at a lowered lease was stuck in its parent; the refusal now answers with the hull's
+    head), and AN OLDER FAULT RUN AND PINNED, NOT CURED (D-36, D-PHYS-1 (kkkk): a player that a re-home brought back has
+    no stick, because the gateway still sends it to the dead shard, and flies straight on until it leaves the realm
+    again; the cure needs no new arm, proposed as F4 after slice 2); registered D-PHYS-1 (cccc)–(kkkk), among them the
+    late pair of a loose thing (a second holder after two restarts; its cure an SL6 question, not asked). ★ SLICE 2's
+    PART 2e (PH46, PH48; the step 1 plan's §3.71–§3.72; NOT A RULING; COMMITTED AND PUSHED on PH50's word; no new field
+    or arm): A GO-TOKEN LIVES EXACTLY AS LONG AS ITS HAND-OVER (the step that removes the saga removes the token, one
+    write deletes both records; a boot removes a token with no live saga); the harness asserts it after each step of
+    each orchestrator; ★ G-COUNT PASSES as a whole for the first time (nothing of an ended hand-over stays at a shard or
+    at the orchestrator); registered (mmmm), the token as a reading of its saga (the owner's word, with G-BURST's
+    numbers), and (nnnn). ★ SLICE 2's PART 2f (PH46–PH48; the step 1 plan's §3.73–§3.74; NOT A RULING; COMMITTED AND
+    PUSHED on PH50's word; no new field or arm): ONE ID, ONE DESTINATION, ONE BATCH — R2, a batch that leaves with no
+    item spends its id (the cure of a hole that 2d opened in the work tree only: a crate whose grant was lost was LOST);
+    THE ECHO, a live hand-over answers each request of its id with its own destination ((kkk) CURED); ★ AN OLDER FAULT
+    CURED: a crate that flew toward a dead galaxy was destroyed in its living star system, now it stays there and
+    crosses when the galaxy's shard is back; the old question's arm a tombstone; G-SPENT-ID, G-LOST-GRANT, G-ECHO,
+    G-LOOSE-DEAD-DEST FAILED before and PASS after, each control FAILED; registered (oooo), the abandon at a living
+    source (D-7d's LOCKED choice 1, the owner's word; recommended). ★ SLICE 2's PART 2g, THE ACCEPTANCE (PH46–PH48; the
+    step 1 plan's §3.75–§3.76; NOT A RULING; COMMITTED AND PUSHED on PH50's word; no new field or arm), SLICE 2's BUILD
+    COMPLETE: NO STEP OF A LOOSE THING'S HAND-OVER WALKS THE SHARD'S THINGS (the book's own module `stub/loose_book.rs`,
+    one index by hand-over; a no-walk fence lists the three modules that may pass over the book; the harness checks each
+    index after each step of each shard); G-BURST: 100 crates cross each way between System 7 and the galaxy in one
+    tick, none lost or doubled, nothing left after the rows' life, bit for bit as alone; MEASURED: 100 of each step in a
+    tick beside 10 000 moving things 0.31–0.70 ms (3.7–3.9 before), a tick with none 0.1 µs (34–39 before); G-INDEX
+    FAILED before and PASSES after, both controls FAILED; (ppp) CURED; (mmmm) DECIDED by its written rule (the separate
+    go-token stays); registered (pppp) with (qq) (two passes a tick over each thing at rest, 2.6 ms at 10 000; older;
+    proposed as F5) and (qqqq); owed: HR5's coverage of 2b–2g, the cluster gates, the window session; NEXT (the
+    track's): F4 (a re-homed player's stick), then one move onto the new `perf`.
+    ★ PH50 (2026-12-17, "Please do commit and push to remote (use the same branch name). Then continue with the plan"):
+    SLICE 2's PARTS 2d TO 2g COMMITTED in one commit and PUSHED with PH49's commit (`2890088d`) to the track's own
+    branch, forward from `7e3a06e7` with no rebase (one commit, so no commit holds the hole that 2d opened and 2f
+    cured); each "not committed" of those parts now reads "committed and pushed on PH50's word"; CONTINUE WITH THE PLAN:
+    F4 next, THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (its design and gates first, the step 1 plan's §3.77; no
+    new field or arm); the word answers neither (oooo) nor the data for (cccc), asked each alone; HR5's coverage of
+    2b–2g, the cluster gates, the window session and the merge of the new `perf` wait for their own words.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

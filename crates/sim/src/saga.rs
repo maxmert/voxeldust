@@ -63,7 +63,9 @@ pub struct SagaCtx {
     /// (`rebind_pose_to_dest`) has since been DELETED (D-PLACE-1): nothing reads it on the saga path;
     /// the RECEIVER forms an `Area` dest's frame from its own roster at adopt (`place_arriving_pose`).
     /// Kept because the saga ctx mirrors the frozen wire carriers (postcard is positional); flag-day
-    /// removal ledgered D-WIRE-1. `None` for every non-crossing construction.
+    /// removal ledgered D-WIRE-1. `None` for every non-crossing construction. ★ A loose hand-over carries its
+    /// request's value too (slice 2's part 2f; the step 1 plan's §3.73 item 4), so each grant of one id is the same
+    /// grant, byte for byte.
     pub to_parent: Option<RealmId>,
 }
 
@@ -169,6 +171,27 @@ pub fn derive_request_ttl_ticks(saga: &SagaTuning) -> u32 {
 pub fn derive_crossing_redrive_budget(saga: &SagaTuning) -> u32 {
     let ratio = saga.abort_deadline_ticks / saga.redrive_deadline_ticks.max(1);
     u32::try_from(ratio.max(1)).unwrap_or(u32::MAX)
+}
+
+/// ★ THE RE-DRIVES THAT A ROW OUTLIVES (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 5.3, ★ CORRECTED by
+/// §3.68 item 1): a hand-over's rows at a shard live this many of the saga's re-drive periods after its last NEW row
+/// there, so a step that the fabric loses this many times less one in a row still meets its row. The track's choice
+/// under PH30, named once here.
+pub const ROWS_LIFE_REDRIVES: u64 = 32;
+
+/// ★ THE ROWS' LIFE W (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 items 2.4 and 5.3, ★ CORRECTED by §3.68
+/// item 1): how many local ticks a shard keeps a hand-over's rows after its last NEW row there, how long a placing step
+/// waits for its head, and how long a crossing waits for its dot (`StubConfig::rows_life_ticks`). DERIVED from the
+/// saga's own re-drive period, never a literal:
+/// `ROWS_LIFE_REDRIVES · redrive_deadline_ticks`; the defaults derive to `32 · 8 = 256` (about 5 s at 50 Hz). It
+/// saturates into the `u32` config field, as [`derive_request_ttl_ticks`] does.
+///
+/// Example: a copy of a crate's batch that the fabric loses 31 times in a row still meets its row at the galaxy's
+/// shard.
+#[must_use]
+pub fn derive_rows_life_ticks(saga: &SagaTuning) -> u32 {
+    u32::try_from(ROWS_LIFE_REDRIVES.saturating_mul(saga.redrive_deadline_ticks))
+        .unwrap_or(u32::MAX)
 }
 
 /// D-3 dead-vs-slow discriminator tuning (ONE reviewed home, beside [`SagaTuning`]). A peer is
@@ -737,15 +760,6 @@ pub enum SagaAction {
     /// the anti-double-resolution guarantee is the phase-structure (post-adopt phases cannot route here)
     /// + the dest adopt-poison, NOT this counter or the budget-gate ordering.
     CountBatchLostSourceCrash,
-    /// CA-1 S3 — the AwaitAdopt liveness PROBE toward the SOURCE. Target `SagaCtx.source` + step
-    /// `RE_SOLICIT_STEP`. Emitted on every `AwaitAdopt+Timeout`: the phase's FIRST orch→source egress, so a
-    /// DEAD source's send FAILS (`NodeUnreachable`) and `is_confirmed_dead(source)` becomes reachable — the
-    /// gate that makes `SourceUnreachablePreAdopt` (the pre-adopt discard) able to fire at all. A LIVE source
-    /// treats the probe as a counted no-op. Fire-and-re-drive (idempotent): the probe carries no state and its
-    /// SEND outcome is the whole signal, so a lost probe is simply re-emitted next `AwaitAdopt` Timeout.
-    EmitReSolicit {
-        fence: Fence,
-    },
     /// Durable checkpoint — exactly two per happy path (after Prepared, at CAS won),
     /// group-committed by the wrapper.
     PersistCheckpoint,
@@ -766,6 +780,13 @@ pub enum SagaAction {
     /// `fence`, the go-token's fence). Emitted on `AwaitPromote+DestHoldsNoCopy`. The source acts by its state (it
     /// journals no step), so a re-emit is harmless: the destination's row of the batch step refuses a second copy in
     /// one life.
+    ///
+    /// ★ ALSO ON `AwaitAdopt+Timeout` (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 3; it replaces CA-1
+    /// S3's probe `EmitReSolicit`, deleted): a batch whose item met a late copy of another batch at the destination is
+    /// not applied there, so the source must ship it again. The re-solicit is a send to the source too, so a DEAD
+    /// source's send still fails (`NodeUnreachable`) and the pre-adopt discard stays reachable, as with the probe.
+    /// Example: a crate comes back to the galaxy in B2 while a late copy of its old batch waits there; at B2's timeout
+    /// System 7 ships B2 again, and the galaxy adopts it after the late copy's discard.
     EmitTransientReSolicit {
         fence: Fence,
     },
@@ -1051,20 +1072,21 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             E::SourceRetired,
         ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // Timeout re-drive: re-emit the CURRENT phase's pending egress idempotently (the shard journals
-        // by `(transfer, step)`, so a re-emit is a no-op). `AwaitAdopt` awaits the dest's `BatchAdopted`
-        // (which arrives off the redelivered envelope + the dest's per-tick re-drive) and has no
-        // orchestrator egress that advances it — but CA-1 S3 makes its Timeout emit the SOURCE liveness
-        // PROBE `EmitReSolicit`: the phase's first orch→source egress, so a dead source's send fails and
-        // `is_confirmed_dead(source)` becomes reachable (the gate for the `SourceUnreachablePreAdopt`
-        // discard). The probe never advances the phase (a LIVE source no-ops it); the saga still leaves
-        // `AwaitAdopt` only via `BatchAdopted` (happy) or `SourceUnreachablePreAdopt` (dead-source loss).
+        // by `(transfer, step)`, so a re-emit is a no-op). `AwaitAdopt` awaits the dest's `BatchAdopted`.
+        // ★ CORRECTED (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 3): its Timeout sends D5's
+        // re-solicit, so the source ships the batch again (a destination does not apply a batch whose item met a late
+        // copy of another batch, limit 11.1). It replaces CA-1 S3's probe and keeps the probe's part: it is the
+        // phase's orch→source egress, so a dead source's send fails and `is_confirmed_dead(source)` becomes
+        // reachable (the gate for the `SourceUnreachablePreAdopt` discard). It never advances the phase; the saga
+        // still leaves `AwaitAdopt` only via `BatchAdopted` (happy) or `SourceUnreachablePreAdopt` (dead-source
+        // loss).
         (
             S::BatchHandoff {
                 phase: P::AwaitAdopt,
                 new_fence,
             },
             E::Timeout,
-        ) => (state, vec![A::EmitReSolicit { fence: new_fence }]),
+        ) => (state, vec![A::EmitTransientReSolicit { fence: new_fence }]),
         (
             S::BatchHandoff {
                 phase: P::AwaitRelease,
@@ -1161,9 +1183,10 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // via its durable outbox replay first — the budget-gate in `rehome_event_for`).
         //
         // CA-1 S3/S4 — this discard is now LIVE and OVER-DISCARD-SAFE (retires the R-6d4-F2 tripwire). The
-        // confirm-dead trigger toward the source is made reachable by the `EmitReSolicit` probe (the
-        // AwaitAdopt Timeout egress above). The over-discard hole the tripwire warned of — a LIVE dest that
-        // DID adopt but whose `BatchAdopted` ack was lost/in-flight — is closed by the runtime's
+        // confirm-dead trigger toward the source is made reachable by the AwaitAdopt Timeout's egress above
+        // (★ since slice 2's part 2d, D5's re-solicit in place of the probe `EmitReSolicit`). The over-discard
+        // hole the tripwire warned of — a LIVE dest that DID adopt but whose `BatchAdopted` ack was
+        // lost/in-flight — is closed by the runtime's
         // `dest_adopted` latch: `rehome_event_for` emits `SourceUnreachablePreAdopt` ONLY when
         // `!dest_adopted` (saga_runtime.rs), and the latch is set in a PRE-SCAN inbox pass so a
         // `BatchAdopted` arriving on the exact budget-maturity tick suppresses the discard THAT tick. The
@@ -1187,9 +1210,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             ],
         ),
         // DEST dead: the only promote target is gone → ABANDON the source's retained copy as an accounted
-        // loss-within-budget. The go-token is NOT GC'd here (it backs the dest's Held authority + the
-        // TRANSIENT-AUTHORITY-HELD oracle; bounded GC is owed D-7d Slice 2, which co-designs the drop-
-        // completion signal without breaking the quiescence count).
+        // loss-within-budget. ★ The go-token leaves with the saga at `Tombstone`, as at each other end of a
+        // loose hand-over (D4, slice 2's part 2e; the step 1 plan's §3.71).
         (S::BatchHandoff { new_fence, .. }, E::DestUnreachable) => (
             S::Done { new_fence },
             vec![A::EmitTransientAbandon { fence: new_fence }, A::Tombstone],
@@ -1784,9 +1806,9 @@ mod tests {
         );
 
         // Each BatchHandoff phase RE-EMITS its one pending egress on a Timeout (the producer re-drive,
-        // idempotent — the shard journals by step). CA-1 S3: AwaitAdopt now emits the SOURCE liveness PROBE
-        // `EmitReSolicit` (the phase's first orch→source egress; the dest still adopts off the redelivered
-        // envelope + its own per-tick re-drive — the probe never advances the phase).
+        // idempotent — the shard journals by step). ★ CORRECTED (slice 2's part 2d; the step 1 plan's §3.65 item 3):
+        // AwaitAdopt sends D5's re-solicit to the SOURCE in place of CA-1 S3's probe `EmitReSolicit` (still the
+        // phase's orch→source egress; it never advances the phase).
         let await_adopt = SagaState::BatchHandoff {
             phase: BatchHandoffPhase::AwaitAdopt,
             new_fence,
@@ -1795,7 +1817,7 @@ mod tests {
             step(&c, await_adopt, SagaEvent::Timeout),
             (
                 await_adopt,
-                vec![SagaAction::EmitReSolicit { fence: new_fence }]
+                vec![SagaAction::EmitTransientReSolicit { fence: new_fence }]
             )
         );
         let await_release = SagaState::BatchHandoff {
@@ -1829,6 +1851,31 @@ mod tests {
             (
                 await_complete,
                 vec![SagaAction::EmitReleaseComplete { fence: new_fence }]
+            )
+        );
+    }
+
+    /// ★ G-ADOPT-RESOLICIT, THE SAGA'S PART (limit 11.1; ruling PH49; the step 1 plan's §3.65 items 3 and 7; written
+    /// before its run): a loose hand-over in `BatchHandoff::AwaitAdopt` sends D5's re-solicit to its source at the phase's
+    /// timeout, so a live source ships the batch again, and a batch that waited at its destination (an item met a late
+    /// copy of its thing) lands at a later delivery. The send to a dead source still fails, as the old probe's did, so the
+    /// pre-adopt discard stays reachable. The phase does not change.
+    ///
+    /// Predicted on today's code: FAILS (it sends the old probe `EmitReSolicit`, which a live source answers with
+    /// nothing).
+    #[test]
+    fn g_adopt_resolicit_a_waiting_adopt_asks_the_source_to_ship_again() {
+        let c = ctx_class(false, DurabilityClass::Transient);
+        let new_fence = Fence(5).next();
+        let await_adopt = SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::AwaitAdopt,
+            new_fence,
+        };
+        assert_eq!(
+            step(&c, await_adopt, SagaEvent::Timeout),
+            (
+                await_adopt,
+                vec![SagaAction::EmitTransientReSolicit { fence: new_fence }]
             )
         );
     }
@@ -2438,6 +2485,20 @@ mod tests {
             derive_crossing_redrive_budget(&SagaTuning {
                 redrive_deadline_ticks: 0,
                 abort_deadline_ticks: u64::MAX,
+            }),
+            u32::MAX,
+        );
+    }
+
+    /// ★ The rows' life W (slice 2's part 2d; the step 1 plan's §3.65 item 5.3): 32 re-drive periods, 256 ticks at the
+    /// defaults, saturating into the `u32` field.
+    #[test]
+    fn the_rows_life_is_thirty_two_re_drive_periods() {
+        assert_eq!(derive_rows_life_ticks(&SagaTuning::default()), 256);
+        assert_eq!(
+            derive_rows_life_ticks(&SagaTuning {
+                redrive_deadline_ticks: u64::MAX,
+                abort_deadline_ticks: 24,
             }),
             u32::MAX,
         );

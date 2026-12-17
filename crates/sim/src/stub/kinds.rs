@@ -7,7 +7,8 @@
 //! - the spin that rides with the pose ([`spin_of`]; nought for a kind that states none);
 //! - where the thing lands, and how it lands from its own bytes ([`land`], [`restore`]; a child's re-home under its
 //!   exterior key, [`re_home_child`], F1);
-//! - its bytes out at the source's flush, with the start of its own hold over the hand-over ([`hand_over`]);
+//! - its bytes out at the source's flush, with the start of its own hold where the flush is its crossing's
+//!   ([`hand_over`]);
 //! - the login's first spawn ([`born_at_login`]: B145's interim, the one place that makes a player until P7's saved
 //!   record).
 //!
@@ -118,10 +119,15 @@ pub(crate) fn restore(entity: EntityId, state: &[u8]) -> Result<Restored, Restor
 /// ★ THE BYTES OUT AT THE SOURCE'S FLUSH, WITH THE START OF THE THING'S OWN HOLD (PH33; S1.9 parts 1 and 2): an
 /// occupant's records by its kind's schema (104 bytes with a suit, 78 without), and from now on its own push holds its
 /// speed while its crossing stays in flight. `None` for an occupant whose own state has not landed: nothing to hand over.
-pub(crate) fn hand_over(dot: &mut Dot) -> Option<Vec<u8>> {
+///
+/// ★ `holds` says whether the flush is the one of the crossing in flight here (slice 2's part 2d; the step 1 plan's §3.68
+/// item 12). A late flush starts no hold, and it ends none that the crossing in flight started. Example: a player leaves
+/// System 7 a second time; a late copy of the first crossing's flush comes before the second crossing's own flush, and
+/// the player's suit still pushes.
+pub(crate) fn hand_over(dot: &mut Dot, holds: bool) -> Option<Vec<u8>> {
     let entity = dot.entity;
     dot.walker.as_mut().map(|walker| {
-        walker.hands_over = true;
+        walker.hands_over |= holds;
         walker.records().blob(entity)
     })
 }
@@ -146,6 +152,7 @@ pub(crate) fn born_at_login(config: &StubConfig) -> Option<Walker> {
 }
 
 /// One arrival at the destination's receiver, its pose and spin already placed in this realm's frame.
+#[derive(Clone, Copy)]
 pub(crate) struct Arrival<'a> {
     pub transfer: TransferId,
     pub step_id: u32,
@@ -168,6 +175,8 @@ pub(crate) struct Landing<'a> {
     pub tick: UniverseTick,
     pub stats: &'a mut StubStats,
     pub outbox: &'a mut OutboundBox,
+    /// ★ The book where a child's envelope with no row and no state guard waits for its head (slice 2's part 2d).
+    pub waits: super::placing::WaitSide<'a>,
 }
 
 /// ★ AN ARRIVAL LANDS BY ITS ROW (PH33; the step 1 plan's §3.33 item 1): a hull as its new parent's child
@@ -183,18 +192,12 @@ pub(crate) struct Landing<'a> {
 pub(crate) fn land(arrival: Arrival<'_>, side: Landing<'_>) {
     match lands(arrival.entity) {
         Lands::Child => super::exterior::adopt_exterior(
-            arrival.transfer,
-            arrival.step_id,
-            arrival.fence,
-            arrival.entity,
-            arrival.to_realm,
-            arrival.pose,
-            arrival.spin,
-            arrival.state,
+            &arrival,
             side.config,
             side.regions,
             side.adopt,
             side.applied,
+            side.waits,
             side.tick,
             side.stats,
             side.outbox,
@@ -203,6 +206,7 @@ pub(crate) fn land(arrival: Arrival<'_>, side: Landing<'_>) {
             Ok(restored) => super::crossing_receive::land_occupant(
                 &arrival,
                 restored,
+                side.waits.now,
                 side.dots,
                 side.applied,
                 side.pending,

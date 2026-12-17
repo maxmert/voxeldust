@@ -76,6 +76,9 @@ pub(crate) fn rehome_state(pose: StampedPose, flush_state: &[u8]) -> ReHomeState
 /// Push the re-home adopt to `target` if one can be built (a subject that names an entity + a stashed pose), else a LOUD
 /// no-op (mirrors `emit_crossing`). Holds the Some/None branch (covered both ways by unit tests) so the
 /// executor arm stays a branchless dispatch (HR5).
+/// ★ Each re-home brings its subject's head right after it, whatever the thing is (slice 2's part 2d;
+/// `crossing::push_head_after`).
+#[allow(clippy::too_many_arguments)] // the envelope's own facts, and the directory that its head is read from
 pub(crate) fn emit_rehome(
     ctx: &SagaCtx,
     new_fence: Fence,
@@ -83,10 +86,14 @@ pub(crate) fn emit_rehome(
     flush_pose: Option<StampedPose>,
     flush_state: &[u8],
     epoch: EpochId,
+    dir: &DirectoryCore,
     outbox: &mut OutboundBox,
 ) {
     match build_rehome(ctx, new_fence, flush_pose, flush_state, epoch) {
-        Some(rehome) => outbox.push_flow(target, MsgClass::Saga, &rehome),
+        Some(rehome) => {
+            outbox.push_flow(target, MsgClass::Saga, &rehome);
+            super::crossing::push_head_after(true, target, ctx.subject, dir, outbox);
+        }
         None => tracing::warn!(
             transfer = ctx.transfer.0,
             "ReHomeAdopt skipped: a subject that names no entity, or no flushed pose"
@@ -141,7 +148,7 @@ pub(crate) fn rehome_event_for(
             // CA-1 S3/S4 OVER-DISCARD SAFETY (retires the R-6d4-F2 tripwire). Once the dest has ADOPTED an
             // `AwaitAdopt` batch (`dest_adopted`, latched in the PRE-SCAN inbox pass), the DEST is the
             // holder-of-record: its fate decides, NOT the source's. So DEFER to the dest-death ladder for
-            // that case and NEVER take the source-death resolution — because the `EmitReSolicit` probe now
+            // that case and NEVER take the source-death resolution — because the AwaitAdopt re-solicit now
             // makes `is_confirmed_dead(source)` reachable in AwaitAdopt (it was inert before), and letting
             // the source `if` win would (a) over-discard a batch the dest holds when the dest is alive, and
             // (b) WEDGE forever when BOTH are dead (the source arm returns a bare Timeout that the dest-dead

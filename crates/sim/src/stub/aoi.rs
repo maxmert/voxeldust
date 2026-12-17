@@ -591,7 +591,7 @@ fn aoi_decide(
         .chain(
             owned
                 .0
-                .iter()
+                .walk()
                 .filter(|(_, t)| t.status.is_held())
                 .map(|(e, t)| AoiObserver {
                     id: ObserverId::Transient(*e),
@@ -605,7 +605,7 @@ fn aoi_decide(
         )
         // ★ A LOOSE THING AT REST (S1.8; the step 1 plan's §3.45 item 5) is held too: an observer at its place, and it
         // keeps its realm alive, as a moving one does.
-        .chain(owned.still().iter().map(|(e, t)| AoiObserver {
+        .chain(owned.still().walk().map(|(e, t)| AoiObserver {
             id: ObserverId::Transient(*e),
             pos: t.pose.pos,
             vel: t.pose.vel,

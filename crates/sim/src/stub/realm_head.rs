@@ -543,6 +543,8 @@ pub(crate) fn on_directory_reply(
     in_flight: &mut RequestInFlight,
     progress: &mut CrossingProgress,
     pending_flushes: &mut PendingFlushes,
+    // ★ Slice 2's part 2d — the steps that place a thing and wait for their head (`stub::placing`).
+    placing: &mut crate::stub::placing::PlacingSteps,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
     parent_node: &mut ParentRealmNode,
@@ -650,6 +652,7 @@ pub(crate) fn on_directory_reply(
                 placements,
                 clock.universe_tick,
                 clock.local_tick,
+                in_flight,
                 driven,
                 exterior,
                 pending_flushes,
@@ -675,6 +678,11 @@ pub(crate) fn on_directory_reply(
                     driven,
                     exterior,
                     owed: lineage.owed,
+                },
+                crate::stub::placing::WaitSide {
+                    book: placing,
+                    now: clock.local_tick.0,
+                    decided: false,
                 },
                 clock.universe_tick,
                 stats,
@@ -839,15 +847,19 @@ pub(crate) fn on_directory_reply(
                 },
                 applied,
                 registration,
+                crate::stub::placing::WaitSide {
+                    book: placing,
+                    now: clock.local_tick.0,
+                    decided: false,
+                },
                 stats,
                 outbox,
             );
             return;
         }
-        // CA-1 S3: the orchestrator's AwaitAdopt liveness PROBE. A COUNTED NO-OP — the probe's whole signal
-        // is its SEND OUTCOME at the orchestrator (a dead source's send fails → `NodeUnreachable`); a LIVE
-        // source that receives it need do nothing but exist (its regular lease-renewal inbound is what clears
-        // stale unreachable evidence). Counted for ops visibility; never a state change.
+        // ★TOMBSTONE (slice 2's part 2f; the step 1 plan's §3.73 item 6): CA-1 S3's AwaitAdopt liveness PROBE. Nothing
+        // sends it: `TransientReSolicit` took its place (the arm above), and a live source answers that one. A
+        // received probe (an orchestrator of an older build) is a COUNTED NO-OP; never a state change.
         Ok(InterShardFlow::ReSolicitBatch(_)) => {
             stats.re_solicits_received += 1;
             return;
@@ -871,6 +883,36 @@ pub(crate) fn on_directory_reply(
             return;
         }
     };
+    // ★ A HEAD DECIDES THE STEP THAT WAITS FOR IT (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 2.3),
+    // before the head does what it does below: a step that the head applies lands first, so the head then affirms the
+    // lease that the step gave, in the order of before part 2d. Example: a hull's envelope into the galaxy at fence 7
+    // waits, and the hull's head right after it names the galaxy's shard at fence 7: the galaxy adopts the hull here.
+    if let DirectoryReply::Head { key, record } = reply {
+        crate::stub::placing::decide_at_head(
+            key,
+            record.as_ref(),
+            placing,
+            crate::stub::placing::ApplySide {
+                config: &*config,
+                clock,
+                self_node: identity.node_id,
+                realm_held: authority.0.is_some(),
+                regions: &mut *regions,
+                placements,
+                dots: &mut *dots,
+                applied: &mut *applied,
+                pending: &mut *pending,
+                registration: &mut *registration,
+                adopt: crate::stub::exterior::AdoptSide {
+                    driven: &mut *driven,
+                    exterior: &mut *exterior,
+                    owed: &mut *lineage.owed,
+                },
+                stats: &mut *stats,
+                outbox: &mut *outbox,
+            },
+        );
+    }
     match reply {
         DirectoryReply::Head {
             key: DirectoryKey::Realm(realm),

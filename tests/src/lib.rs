@@ -103,6 +103,8 @@ pub fn stub_config() -> StubConfig {
         // number of times and then aborts locally instead of stranding the entity forever.
         request_ttl_ticks: armed_request_ttl_ticks(),
         crossing_redrive_budget: armed_crossing_redrive_budget(),
+        // ★ Slice 2's part 2d: the rows' life W, armed by the production derivation.
+        rows_life_ticks: armed_rows_life_ticks(),
         // ARMED, via THE production derivation (slice F review finding: the fixtures ran 0 while
         // the shipped boot fence REFUSES an armed world at 0 — the whole demote→take-over fill was
         // inert in every in-process scenario). Same two inputs the demand spawner and the static
@@ -135,6 +137,13 @@ pub fn armed_request_ttl_ticks() -> u32 {
 #[must_use]
 pub fn armed_crossing_redrive_budget() -> u32 {
     vd_sim::saga::derive_crossing_redrive_budget(&vd_sim::saga::SagaTuning::default())
+}
+
+/// ★ The rows' life W (slice 2's part 2d), derived exactly as production derives it (`vd-bins` `crossing_redrive_env`):
+/// how long a shard keeps a hand-over's rows, and how long a placing step waits for its head and a crossing for its dot.
+#[must_use]
+pub fn armed_rows_life_ticks() -> u32 {
+    vd_sim::saga::derive_rows_life_ticks(&vd_sim::saga::SagaTuning::default())
 }
 
 /// The DEST stub's params: a DISTINCT realm (`System(8)`) + frame + mint seed so it is a
@@ -517,6 +526,18 @@ pub const HULL_NODE: NodeId = NodeId(9);
 /// itself). The regions, the berth and the pilot are planted by the scenario.
 #[must_use]
 pub fn hull_crossing_cluster(fabric: &FaultFabric, max_sessions: usize) -> Topology {
+    hull_crossing_cluster_durable_orch(fabric, max_sessions).0
+}
+
+/// ★ [`hull_crossing_cluster`] with the orchestrator's store RETAINED (slice 2's part 2g; the step 1 plan's §3.75): the
+/// returned handle lets a census count the store's saga and token records. Example: after a hull's round trip the store
+/// holds no record of its hand-overs.
+#[must_use]
+pub fn hull_crossing_cluster_durable_orch(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+) -> (Topology, MemStore) {
+    let store = MemStore::new();
     let system = |seed: u64, mint: u64| StubConfig {
         realm: RealmId::System(seed),
         own_coord: galaxy_coord().child(vd_core::realm_path::RealmLevel::new(
@@ -541,7 +562,7 @@ pub fn hull_crossing_cluster(fabric: &FaultFabric, max_sessions: usize) -> Topol
         mint_seed: 29,
         ..stub_config()
     };
-    build_cluster_kinds(
+    let topo = build_cluster_kinds(
         fabric,
         max_sessions,
         vec![GATEWAY, SHARD, GALAXY, DEST, HULL_NODE],
@@ -568,9 +589,10 @@ pub fn hull_crossing_cluster(fabric: &FaultFabric, max_sessions: usize) -> Topol
             ),
         ],
         StaggerPlan::lockstep(),
-        MemStore::new(),
+        store.clone(),
         default_directory_tuning(),
-    )
+    );
+    (topo, store)
 }
 
 /// The galaxy's own coord in the ruler-switch cluster (one level: `Galaxy(GALAXY_SEED)`).
@@ -851,12 +873,12 @@ pub fn p3_galaxy_cluster_durable_orch(
     (topo, store)
 }
 
-/// ★ THE HAND-OVER CENSUS (slice 2's G-COUNT; the step 1 plan's §3.59): the exact size of each set that a hand-over
-/// leaves behind, at each shard and at the orchestrator. At rest, after the limit, each one is nought. Example: a crate
-/// goes out of System 7 into the galaxy and back; when it rests in System 7 again, no shard keeps a row, a kept id or
-/// a copy in a hand-over tier for it, and the orchestrator keeps no saga, token or store record for its two batches.
+/// ★ THE SETS THAT A HAND-OVER LEAVES BEHIND, at each shard, and the orchestrator's live sagas and go-tokens (slice 2's
+/// G-COUNT and G-RETIRED; the step 1 plan's §3.59, §3.68 and §3.71): the exact size of each one. At rest, after the rows'
+/// life, each one is nought ([`HandOverSets::nought`]). Example: a player goes out of System 7 into the galaxy and back;
+/// after the rows' life no shard keeps a row, a kept id, a copy in a hand-over tier or a waiting step for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HandOverCensus {
+pub struct HandOverSets {
     /// Each shard's step journal rows, in the order of the shards asked for.
     pub rows: Vec<usize>,
     /// Each shard's kept ids: batches with no adopted thing that it acknowledges at each tick.
@@ -869,14 +891,93 @@ pub struct HandOverCensus {
     pub departing: Vec<usize>,
     /// Each shard's crossings that wait for their dot's adopt.
     pub pending_crossings: Vec<usize>,
+    /// Each shard's placing steps that wait for their subject's head (part 2d).
+    pub placing_steps: Vec<usize>,
     /// The orchestrator's live sagas.
     pub live_sagas: usize,
-    /// The orchestrator's go-tokens in its RAM.
+    /// The orchestrator's go-tokens in its RAM (★ MOVED here by slice 2's part 2e, so G-RETIRED reads them too).
     pub tokens: usize,
+}
+
+impl HandOverSets {
+    /// The reading of `shards` shards at which nothing of a hand-over is left.
+    #[must_use]
+    pub fn nought(shards: usize) -> HandOverSets {
+        let none = || vec![0; shards];
+        HandOverSets {
+            rows: none(),
+            kept: none(),
+            waiting: none(),
+            arriving: none(),
+            departing: none(),
+            pending_crossings: none(),
+            placing_steps: none(),
+            live_sagas: 0,
+            tokens: 0,
+        }
+    }
+}
+
+/// ★ THE HAND-OVER CENSUS (slice 2's G-COUNT; the step 1 plan's §3.59): the exact size of each set that a hand-over
+/// leaves behind, at each shard and at the orchestrator. At rest, after the limit, each one is nought. Example: a crate
+/// goes out of System 7 into the galaxy and back; when it rests in System 7 again, no shard keeps a row, a kept id or
+/// a copy in a hand-over tier for it, and the orchestrator keeps no saga, token or store record for its two batches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandOverCensus {
+    /// Each shard's sets and the orchestrator's live sagas and go-tokens.
+    pub sets: HandOverSets,
     /// The store's saga snapshots.
     pub saga_records: usize,
     /// The store's go-token records.
     pub token_records: usize,
+}
+
+/// ★ Read the sets of `shards` and the orchestrator's live sagas and go-tokens ([`HandOverSets`]).
+#[must_use]
+pub fn hand_over_sets(topo: &mut Topology, shards: &[NodeId]) -> HandOverSets {
+    let mut sets = HandOverSets::default();
+    for n in shards {
+        let (rows, kept, waiting, arriving, departing, pending, placing) =
+            with_node(topo, *n, |s| {
+                let w = s.world_mut();
+                let owned = w.resource::<vd_sim::stub::OwnedTransients>();
+                let tier = |arriving: bool| {
+                    owned
+                        .0
+                        .walk()
+                        .filter(|(_, t)| match t.status {
+                            vd_sim::stub::TransientStatus::Arriving { .. } => arriving,
+                            vd_sim::stub::TransientStatus::Departing { .. } => !arriving,
+                            _ => false,
+                        })
+                        .count()
+                };
+                (
+                    w.resource::<vd_sim::stub::AppliedSteps>().len(),
+                    owned.2.kept(),
+                    owned.2.waiting(),
+                    tier(true),
+                    tier(false),
+                    w.resource::<vd_sim::stub::PendingCrossings>().len(),
+                    w.resource::<vd_sim::stub::PlacingSteps>().len(),
+                )
+            });
+        sets.rows.push(rows);
+        sets.kept.push(kept);
+        sets.waiting.push(waiting);
+        sets.arriving.push(arriving);
+        sets.departing.push(departing);
+        sets.pending_crossings.push(pending);
+        sets.placing_steps.push(placing);
+    }
+    sets.live_sagas = live_sagas(topo);
+    sets.tokens = with_orchestrator(topo, |orch| {
+        orch.world_mut()
+            .resource::<SagaRuntimeRes>()
+            .batch_goes()
+            .len()
+    });
+    sets
 }
 
 /// ★ Read the hand-over census of `shards` and of the orchestrator whose store is `store` (slice 2's G-COUNT).
@@ -886,48 +987,13 @@ pub fn hand_over_census(
     shards: &[NodeId],
     store: &MemStore,
 ) -> HandOverCensus {
-    let mut census = HandOverCensus::default();
-    for n in shards {
-        let (rows, kept, waiting, arriving, departing, pending) = with_node(topo, *n, |s| {
-            let w = s.world_mut();
-            let owned = w.resource::<vd_sim::stub::OwnedTransients>();
-            let tier = |arriving: bool| {
-                owned
-                    .0
-                    .values()
-                    .filter(|t| match t.status {
-                        vd_sim::stub::TransientStatus::Arriving { .. } => arriving,
-                        vd_sim::stub::TransientStatus::Departing { .. } => !arriving,
-                        _ => false,
-                    })
-                    .count()
-            };
-            (
-                w.resource::<vd_sim::stub::AppliedSteps>().len(),
-                owned.2.kept(),
-                owned.2.waiting(),
-                tier(true),
-                tier(false),
-                w.resource::<vd_sim::stub::PendingCrossings>().len(),
-            )
-        });
-        census.rows.push(rows);
-        census.kept.push(kept);
-        census.waiting.push(waiting);
-        census.arriving.push(arriving);
-        census.departing.push(departing);
-        census.pending_crossings.push(pending);
+    let sets = hand_over_sets(topo, shards);
+    let (saga_records, token_records) = vd_node::saga_runtime::hand_over_records(store);
+    HandOverCensus {
+        sets,
+        saga_records,
+        token_records,
     }
-    let (live, tokens) = with_orchestrator(topo, |orch| {
-        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
-        (rt.live(), rt.batch_goes().len())
-    });
-    census.live_sagas = live;
-    census.tokens = tokens;
-    let (sagas, token_records) = vd_node::saga_runtime::hand_over_records(store);
-    census.saga_records = sagas;
-    census.token_records = token_records;
-    census
 }
 
 /// ★ THE HAND-OVER COUNTERS (slice 2's G-COUNT): each shard's counters that a step of a hand-over moves (a request,
@@ -1567,9 +1633,10 @@ pub fn set_transient_offset_on(
         let mut owned = s
             .world_mut()
             .resource_mut::<vd_sim::stub::OwnedTransients>();
-        if let Some(t) = owned.0.get_mut(&entity) {
+        if let Some(mut t) = owned.0.remove(&entity) {
             // ★ IN THE TRANSIENT'S OWN FRAME'S STEP (slice S9) — see `set_shard_subject_offset`.
             t.pose.pos = vd_core::pose::LatticePos::from_metres(off, t.pose.frame.tier());
+            owned.0.insert(entity, t);
             true
         } else {
             false
@@ -1710,7 +1777,7 @@ pub fn held_at_dest(reports: &[(NodeId, InspectReport)], entities: &BTreeSet<Ent
 /// (D-7c DURABLE-UNAFFECTED-BY-BURST). Projects ONLY fields a transient burst must NEVER perturb (the
 /// subject's directory row + held authority/pose/pending/departing/ghost + its live saga); EXCLUDES
 /// the legitimately-moving transient/wire fields (`owned_transients`, `held_transient_poses`,
-/// `batch_goes`, `batch_go_writes`, `transient_loss`, `held_realms`, `trace_bytes`). `PartialEq` (NOT
+/// `batch_goes`, `committed_goes`, `batch_go_writes`, `transient_loss`, `held_realms`, `trace_bytes`). `PartialEq` (NOT
 /// `Eq` — `StampedPose` carries `f64`); a deterministic same-seed run yields bit-identical poses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DurableProjection {
@@ -1827,6 +1894,16 @@ pub fn transient_grants_on_orchestrator(topo: &mut Topology) -> (u64, u64) {
             rt.transient_crossings_granted(),
             rt.transient_dest_unresolved(),
         )
+    })
+}
+
+/// ★ G-RETIRED (the step 1 plan's §3.68 item 10): the requests of a durable crossing that the orchestrator refused: the
+/// late ones (older than their subject's head), and a hull's requests from a sender that does not hold the hull.
+#[must_use]
+pub fn crossing_requests_refused(topo: &mut Topology) -> (u64, u64) {
+    with_orchestrator(topo, |orch| {
+        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
+        (rt.crossing_request_late(), rt.exterior_request_unattested())
     })
 }
 

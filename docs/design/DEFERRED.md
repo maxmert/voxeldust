@@ -225,6 +225,9 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
   2d carries `rehome_target` in `Promoting`, so a re-homed `Promoting` Timeout re-drives `A::ReHomeAdopt → target` (the
   live re-home target), never `Promote → ctx.dest`. The starved-DELIVERY-watermark wedge above is the DISTINCT
   remaining D-36 item (the producer re-drives the saga-ACK; a starved watermark still needs a delivery-path nudge).
+- **★ RUN by the physics track (2026-12-17; D-PHYS-1 (kkkk)):** after a re-home the wedge costs the player the stick,
+  not only the saga its end: the gateway still routes the stick to the dead shard. The pin, the numbers and the road of
+  the cure (no new arm) are in that entry.
 - **Source:** Slice-2a design `wf_9f22c70d` (finding #3); boundary-documented, not silently wedged.
 
 ### D-37 🟧 Permanent participant-kill recovery: ENTITY forward re-home LANDED (CELL 1 + CELL 2); CELL 3 standing re-home + Realm/Ship re-home owed (design wf_6efc70f1)
@@ -2792,6 +2795,9 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
   directory/saga disagreement. **`batch_goes` WAL GC is now a HARD redb precondition** (it is durable+unbounded
   now, not just RAM — the WAL `delete` must be staged alongside the in-RAM `batch_goes.remove` at the shard's
   terminal retire; co-gated with D-7d Slice 2 GC).
+  ★ ✅ MET (2026-12-17; slice 2's part 2e, the physics track's step 1 plan, §3.71–§3.72; COMMITTED AND PUSHED on PH50's
+  word): the step that removes a loose hand-over's saga removes its token, and one write deletes both records. A boot
+  removes a token with no live saga.
 - **✅ DURABLE orchestrator kill-9 recovery LANDED (this slice, `p3_orch_kill.rs`):** the POST-commit headline —
   a player crossing while the operator kill-9s the orchestrator mid-`Demoting` survives a `crash`+rebuild: the
   rehydrated saga re-drives the demote/promote forward to `Done`, the avatar settles at DEST, AUTHORITY-UNIQUE,
@@ -2923,7 +2929,9 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
   through the current `dest=DEST`/`to_realm=System(8)`-hardcoded API); bounded GC of completed go-tokens
   (`batch_goes` unbounded — the oracle needs the live record until a drop-completion signal Slice 2
   co-designs; GC MUST fire at `on_release_complete`, the shard's terminal retire, NOT a timeout — and NOT
-  on the crash-path Done, which would break the D-7c quiescence count); the durable go-token WAL
+  on the crash-path Done, which would break the D-7c quiescence count) — ★ ✅ DONE by D4 (2026-12-17; the step 1
+  plan's §3.71–§3.72): the token leaves with its saga at each end, the crash paths too, because the oracle and the
+  count read the harness's own list now; the durable go-token WAL
   (in-memory, [[D-6]]); the ORCHESTRATOR-kill cell ([[D-6]] — `batch_goes`/live-saga set are in-memory);
   D-3 lease-lapse liveness as the real crash-vs-partition discriminator + the "flap" fault (replacing the
   kill-only `NodeUnreachable` heuristic — the prod 20s-idle-reap-of-a-live-peer path is gate-invisible today).
@@ -2938,6 +2946,9 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
   transitions) so the handoff phases touch O(batch_size); keep `readvance_transients` a full scan (it is
   genuinely all-held work). Per the load-tests-when-applicable standard, add a shard-tick burst-soak load
   test (~10k resident × ~100 concurrent bursts) BEFORE P11 relies on the burst path.
+  ★ ✅ DONE by slice 2's part 2g (2026-12-17; the step 1 plan's §3.75–§3.76): the book of the loose things keeps the
+  index (one entry for each copy in a hand-over), no step of a hand-over walks the map (G-INDEX, the no-walk fence), and
+  the load test is G-BURST: 100 hand-overs each way at once beside 10 000 things at rest and 1 000 that move.
 - **Where:** `saga.rs` (`BatchCommitting`), `saga_runtime.rs` (`locks_directory_key`, `IssueTransientGo` executor,
   `batch_goes`, `handle_batch_adopted`), `stub.rs` (`OwnedTransients`/`TransientStatus`, `emit_transient_batch`,
   `adopt_transient_batch`, `on_transient_drop`, self-fence drop), `wire/intershard.rs` (`TransferAck::BatchAdopted`,
@@ -3143,6 +3154,9 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
   the dest shard lacks, so both land with the journal-retention slice — neither grows per-tick in a healthy run):
   (1) `AppliedSteps` retention (drop a transfer's steps on its terminal, as 1d.0 flagged); (2) `PendingCrossings`
   cleanup (an entry whose entity NEVER adopts — a misrouted crossing — would linger). Recorded on the resources.
+  ★ BOTH BUILT by the physics track's slice 2, part 2d-2 (2026-12-17; the step 1 plan's §3.68 and §3.70; in another form
+  than terminal-awareness): the rows of a hand-over leave a shard W = 256 ticks after its last new row there, a crossing
+  that waits for its dot leaves W ticks after it came, and the thing's own state answers a copy that comes after that.
 - **Source:** Slice 1c.2 design `wf_726a51bc`. The shared element is the KEY (`IdempotencyKey::TransferStep`),
   not a forwarding fn: the ceremonial `recorded_step` shim was REMOVED and the gateway's two journal sites
   unified behind `TransferProgress::recorded`/`journal` — corrected by audits `wwk1uh5k9` (DRY-1/F1, the dead
@@ -14841,7 +14855,7 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   loose thing of the shard to find the batch's things (`stub::transient`). So one hand-over costs about three walks.
   Example: 1 000 hand-overs a second on shards that hold 10 000 moving things each give about 30 million reads a
   second. The cure: an index from a batch's id to its things, kept at the emit and the adopt; with slice 2's load
-  design.
+  design. 🟩 CURED by slice 2's part 2g (§3.75–§3.76; below).
   ⬜ REGISTERED by slice 2's red runs (the step 1 plan's §3.59 item 2a; RUN, each FAILED as predicted; older than
   PH46; NOT CURED): (qqq) A LATE COPY OF A STEP STOPS A SHARD: a Demote that comes again after the player came back
   at a newer fence panics the shard (G-LATE-4, `saga_arms.rs:89`; no dropped row is needed), and a Promote that comes
@@ -14862,7 +14876,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   trip. No thing is lost or doubled, but D2's discard counts a loss that is not one, and an abandon of the newer
   hand-over then counts none.
   ✅ SLICE 2, PART 2c BUILT AND RUN (2026-12-16, PH48; the step 1 plan's §3.62–§3.63; NOT A RULING; COMMITTED LOCALLY on
-  PH49's word): D10's adopt ids (wire minor 53) and D5's re-solicit (minor 52) with the rules of §3.62. (www) CURED:
+  PH49's word, pushed by PH50): D10's adopt ids (wire minor 53) and D5's re-solicit (minor 52) with the rules of
+  §3.62. (www) CURED:
   G-LATE-7 PASS. G-EXIT-1 to G-EXIT-4, G-LATE-5, G-LATE-10, G-LATE-11, G-WRONG-NODE, G-ADOPT-ID, G-INDEX-DEST and
   G-END-AGAIN PASS. G-LATE-8 ((uuu)) and G-COUNT ((vvv)) stay red for D3 (2d) and D4 (2e), as predicted. ★ ADDED by a
   review of 2c (§3.64): the guard (one batch, one id at one shard; G-ONE-ID), rule R1 (a refused re-ship never takes
@@ -14907,7 +14922,157 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   counted loss). Also NOT RUN as one run: the second holder that R1 stops (a refused re-ship between two re-solicits
   with a real source and destination) and the guard's loss route (a source's restart between two re-solicits); each
   half is a unit gate (the tier table and G-ONE-ID), and only E-3 again ran end to end.
-  ⬜ NOT RUN: HR5's coverage of 2b and 2c, and the cluster gates (B74).
+  ✅ SLICE 2, PARTS 2d-1 AND 2d-2 BUILT AND RUN (2026-12-17, PH49; the step 1 plan's §3.65–§3.70; NOT A RULING;
+  COMMITTED AND PUSHED on PH50's word): A HAND-OVER'S ROWS LEAVE A SHARD AFTER W = 256 TICKS (5.12 s at 50 Hz), and the
+  state answers a copy that comes after that. No new field and no new arm. Each red FAILED as predicted before its cure,
+  and each control FAILED.
+  - 2d-1, the guards first: a step that places a thing (a hull's envelope, a re-home) with no row and no state guard
+    waits for the directory's head of its thing, which the orchestrator sends right after the step; limit 11.1 (a batch
+    that meets an older copy of its thing waits whole); the end of R1's wait; D5's re-solicit in `AwaitAdopt`.
+  - 2d-2: the rows' life in one helper (`stub/lives.rs`), the loose adopt that reads the state before the row, the guard
+    at a durable request, and the rule of a hand-over's hold.
+  - 🟩 (uuu) CURED (G-LATE-8 PASS: a crossing with no dot leaves after W ticks, counted). 🟩 (vvv)'s ROWS and the shards'
+    half of (mmm) CURED (G-COUNT: no row at rest); the go-tokens stay for 2e. 🟩 (yyy) 11.1 CURED (G-COMEBACK). 🟩 (zzz)'s
+    two ids in turn and its self-fenced destination CURED (G-TWO-IDS, G-SELF-FENCE-BACK). 🟩 (bbbb) CURED (G-STRAND). 🟩
+    (lll)'s END RUN: G-RETIRED sends each late request of a loose thing again; its saga starts and ends, and no thing
+    moves.
+  - ★ FOUND AND CURED, each older than 2d: H1, a late copy of a hull's envelope after the hull left made a second holder
+    (G-PLACE-HULL), and H2, a late re-home made one too, for a player and a hull (G-PLACE-REHOME); A LATE REQUEST of a
+    player or a hull started its finished crossing again (G-LATE-REQUEST; now refused, `crossing_request_late`); A LATE
+    FLUSH took a hull's engine away, and the source's own abort left the hull held (G-LATE-FLUSH; now a hand-over holds
+    a thing only while its crossing is in flight here).
+  - RUN END TO END (G-RETIRED): a player by its stick, a loose thing by the law, and a hull that its pilot flies cross
+    out of System 7, back and out again; after the rows left, every step of every hand-over comes a second time, and
+    nothing changes, bit for bit at each tick.
+  - ★ ADDED after a review (the step 1 plan's §3.70 items 7 to 11): a player and a hull that a re-home brought back
+    leave their realm again, and no request of theirs is refused as late (G-REHOME-AGAIN, RUN, PASS); the guard at the
+    request added a fault for a hull at a lowered lease, CURED ((eeee)); D-36 is RUN and pinned ((kkkk)). The rows' life
+    costs about 0.01 to 0.02 µs a tick at rest and 17 to 20 µs a tick at 1 000 hand-overs a second on one shard
+    (G-ROWS-COST, a release build; the tolerances 1 µs and 100 µs).
+  ⬜ REGISTERED by 2d (the step 1 plan's §3.65 item 2, §3.66 and §3.68 item 9; read in the code, NOT RUN; NOT CURED):
+  (cccc) THE LATE PAIR OF A LOOSE THING: a late request of an ended hand-over starts its saga again, and a late copy of
+  that hand-over's batch lands at the destination in that saga's life, so the saga promotes the copy: a second holder.
+  It needs both copies within about one re-drive period, after a restart of the orchestrator and of the destination.
+  The rows' life does not bring it: a restart drops the rows today. Its cure needs a word on the release's proof (what
+  the source held), which is new data: an SL6 question, not asked.
+  (dddd) A LATE PLACING STEP WITH A LATE COPY OF ITS HEAD right behind it still places its thing (a fabric that sends
+  messages twice, by chance); and a head that a fabric puts BEFORE its step brings back F1b's boot-window fault
+  (G-PLACE-STALE's control, RUN in a unit rig).
+  (eeee) AN OLDER HEAD LOWERS A HELD LEASE of a hull (RUN, §3.66: fence 7 → 6). It needs a fabric that reorders one
+  lane. A rule that keeps the larger fence conflicts with (jj).
+  ★ ADDED after a review (§3.70 item 8): with the guard at the request such a hull could not leave its parent until the
+  parent's shard started again: stuck, not lost (RUN, G-LOWERED-LEASE, FAILED as predicted). 🟩 THAT PART IS CURED: the
+  refusal of a hull's late request answers its sender with the hull's head, the lease takes the head's fence, and the
+  parent's next attempt crosses (RUN: 279 ticks at a star system, 278 at the galaxy). The lowering itself stays.
+  (ffff) THE INPUT SLOT THAT WAITS FOR ITS ADOPT (`PendingInputSlots`) has no life: the gateway sends the slot once, so
+  a slot that leaves would strand a live adopt.
+  (gggg) A SOURCE THAT LOST ITS LATCH between a hull's request and its flush (a restart, or its own abort while the saga
+  still lives) holds nothing: the pilot's push of those ticks is lost at the new parent, a step back of about 1.3 m at
+  100 m/s² over 8 ticks. A player has both cases too.
+  (hhhh) THE GUARD AT THE REQUEST READS A FENCE THAT A REVOKE STARTS AGAIN ((jj)): a late request of a hull's older life
+  carries a larger fence and passes. It needs a revoke of the hull's own key.
+  (iiii) THE GATEWAY'S OWN MESSAGES are not in G-RETIRED (the step 1 plan's §3.59 D9).
+  (jjjj) THE WIDER WINDOW OF (xxx): after W a late batch of an older stay can take a `Departing` copy's place for one
+  round trip. No thing is lost or doubled.
+  (kkkk) ★ ADDED after a review (RUN, the step 1 plan's §3.70 item 7; OLDER than this track: D-36 and D-37's
+  "starved-watermark park after re-home"): A PLAYER THAT A RE-HOME BROUGHT BACK HAS NO STICK. Example: a player flies
+  from System 7 into the galaxy, the galaxy's shard dies during the hand-over, and System 7 gets the player back. The
+  gateway still sends the stick to the dead shard: the player lets the stick go at 2 m/s, and 60 ticks later the speed
+  is still 2 m/s (the suit would stop it in one tick). The player still sees System 7 (read in the code). It came back
+  as an arrival with no stick, and an arrival holds its speed until its first stick there. None comes, so the player
+  flies straight on until it leaves System 7 again, and that hand-over gives the stick back (RUN). A player that comes
+  back at rest has no such hand-over: no key helps it (read in the code, NOT RUN).
+  The re-home's saga never ends, because it waits for the gateway's word on the dead shard. It lives on after the
+  player's later crossing too (RUN). So System 7 gets one copy of the re-home and one head in each 8 ticks (the pose and
+  at most 104 bytes of records), and refuses each copy (RUN: 64 copies in 512 ticks). The head is part 2d's addition:
+  one message in each 8 ticks before it, two since. Until the cure this saga is an exception to PH48's "a bound on each
+  kept set", and 2g's acceptance must count it: one saga for each player that a re-home brought back. ★ COUNTED
+  (G-REHOME-AGAIN): 1 for a player, 0 for a hull.
+  THE ROAD OF THE CURE (read in the code, NOT BUILT; no new arm and no new data): at the re-home's commit the
+  orchestrator sends the gateway the directory's head of the player. Today the gateway reads the heads of sessions and
+  realms only. The gateway then opens the input at the new shard, sends the stick there, and waits for that shard's
+  picture. The old source can be the new holder, so the end of the source's subscription must not close it. An estimate:
+  100 to 200 lines in the gateway. WHEN: the track proposes it as its own fix after slice 2 (F4, the physics plan's
+  section 4.1); else with PH35's later topic, a player's durability in the shard. The pin
+  `d36_the_stick_of_a_rehomed_player_still_goes_to_the_dead_shard` turns round with the cure.
+  (llll) ★ ADDED (2026-12-17, read after a fetch; not part 2d's): THE WIRE NUMBERS OF THIS TRACK AND OF `perf` MEET.
+  `perf` took minor 49 for its far words (ruling B399, its floor 49). This track's 49 is the body's `G·M` (PH15), and
+  its 50 to 53 are the crossings'. A merge of the two lines in memory only shows one conflict, in `version.rs`. At the
+  next move onto `perf` the track's 49 to 53 become 50 to 54 and its floor becomes 50, as 47 became 49 at the move of
+  2026-12-13. The ledger's texts, the version tests and each record that names a number change with them. Until then no
+  program of one line may join a cluster of the other: the handshake accepts the pair, and each side means another
+  change by 49. Example: a window built on `perf` joins this track's cluster, and the two disagree about the planet's
+  charter by one word.
+  ✅ SLICE 2, PART 2e BUILT AND RUN (2026-12-17, PH46 and PH48; the step 1 plan's §3.71–§3.72; NOT A RULING;
+  COMMITTED AND PUSHED on PH50's word): A GO-TOKEN LIVES EXACTLY AS LONG AS ITS HAND-OVER. The step that removes a loose
+  hand-over's saga removes its token, and one write deletes both store records. A boot loads a token only with its live
+  saga, and removes each other one. No new field and no new arm. The red runs FAILED as predicted, and the control
+  FAILED.
+  - 🟩 (vvv) and (mmm) CURED AS A WHOLE: G-COUNT PASSES for the first time. After 2 round trips of a crate and after 4,
+    the shards hold no row of them, and the orchestrator holds no saga, no token and no store record of them. An
+    exception to "a bound on each kept set" stays: (kkkk)'s standing saga.
+  - THE INVARIANT: after each step of each orchestrator, in each scenario, the harness asserts that each token stands
+    with its live hand-over, and each live one past its go with its token.
+  ⬜ REGISTERED by 2e (read in the code, NOT RUN; NOT CURED):
+  (mmmm) THE TOKEN AS A READING OF ITS SAGA: a loose saga's own record holds the token's four facts, and the two records
+  now live and end together. A token that is read from the saga needs no second record: one store write and one store
+  delete fewer for each loose hand-over, and no two records that can disagree. PLAN.md and `generic_transfer.md` name a
+  separate token, so this needs the owner's word. The track's recommendation: decide it with the numbers of G-BURST
+  (2g). ★ DECIDED by the rule that §3.75 item 6 wrote before the run: the token's records cost no commit of their own
+  and 2 of the 7 store operations of a hand-over, so the separate token of PLAN.md stays, and no word is needed.
+  (nnnn) THE ORCHESTRATOR'S LISTS OF ENDED PROGRAMS: the launcher's `killed` and `dead` (`rlm_spawn.rs`), and the
+  liveness book's entry of a node that died and never answers again, grow by one entry for each realm program that
+  ended. No hand-over makes them. Example: a ship's realm starts and stops a thousand times in a week, so each list
+  grows by a thousand entries. WHEN: with the realm lifecycle's next work.
+  ✅ SLICE 2, PART 2f BUILT AND RUN (2026-12-17, PH46 to PH48; the step 1 plan's §3.73–§3.74; NOT A RULING;
+  COMMITTED AND PUSHED on PH50's word): ONE ID, ONE DESTINATION, ONE BATCH. No new field and no new arm. The red runs
+  FAILED as predicted, and each control FAILED.
+  - RULE R2: A BATCH THAT LEAVES WITH NO ITEM SPENDS ITS ID. Where the orchestrator's question of hand-over B finds the
+    thing free at its source, and the thing's own stay gives B, the thing takes B as its stay. So B never leaves a
+    second time with the thing in it. It cures a hole that part 2d opened in the work tree only (no commit holds it): a
+    crate whose grant was lost was LOST with no count (G-LOST-GRANT, RUN).
+  - 🟩 (kkk) CURED: THE ECHO. A live hand-over answers each request of its id with its own node, realm and fence
+    (G-ECHO). RUN at the orchestrator alone: no cell of the matrix needs it.
+  - ★ FOUND AND CURED, older than slice 2: A LOOSE THING THAT FLEW TOWARD A DEAD SHARD WAS DESTROYED at its living
+    source by the abandon. No loose hand-over starts toward a shard that is held dead now, as for a player and a hull
+    (F1): the crate stays in System 7 and crosses when the galaxy's shard lives again (G-LOOSE-DEAD-DEST, RUN).
+  - (ooo): three of its four waits end now. A source with no lease for its realm stays a limit: the wait ends when the
+    lease comes back, or when the source is held dead.
+  - (lll)'s and D7's own answer is NOT NEEDED: 2d's question ends each hand-over that a late request started again.
+  - ✅ THE DEAD WIRE ARM `InterShardFlow::ReSolicitBatch` IS A TOMBSTONE: its number and its shape stay for ever, nothing
+    sends it, and a shard only counts it. `TransientDrop`, which nothing sends since minor 53, says so too.
+  ⬜ REGISTERED by 2f (read in the code; NOT CURED):
+  (oooo) THE ABANDON DESTROYS A THING THAT ITS LIVING SOURCE STILL HOLDS, where the destination dies inside the
+  hand-over's first round trips. Where no release came, the source's copy is still its own, and no promote was sent. So
+  the source could keep the thing and spend the id; a copy at the dead shard, if that shard lives on, gets its discard.
+  No new data. It changes D-7d's LOCKED choice 1 ("drop within budget, for all transient kinds"), so it needs the
+  owner's word; the track recommends it. Example: 1 000 crates are on their first round trip into the galaxy when the
+  galaxy's shard dies. Today System 7 then removes the crates that it still holds.
+  ✅ SLICE 2, PART 2g BUILT AND RUN, THE ACCEPTANCE (2026-12-17, PH46 to PH48; the step 1 plan's §3.75–§3.76;
+  NOT A RULING; COMMITTED AND PUSHED on PH50's word): NO STEP OF A LOOSE THING'S HAND-OVER WALKS THE THINGS OF ITS
+  SHARD. No new field and no new arm. The red run FAILED as predicted, and both controls FAILED.
+  - 🟩 (ppp) CURED, with D8 and D-7c's older SCALE-1. The book of the loose things has its own module
+    (`stub/loose_book.rs`) with private maps and one index by hand-over. Each step reads its own range. A text fence
+    lists the three modules that may pass over the book, and the harness asserts after each step of each shard that each
+    index is exact. Example: one of 10 000 shells leaves System 7, and its release reads that one shell.
+  - THE BURST (G-BURST): 100 crates cross each way between System 7 and the galaxy in the same tick. None is lost or
+    doubled, the orchestrator holds 200 hand-overs at the peak, and nothing is left after the rows' life.
+  - MEASURED (a release build): a busy tick beside 10 000 moving things, with 100 of each of the five steps of a
+    hand-over, pays 0.31 to 0.70 ms for them (3.7 to 3.9 ms before). A tick with no hand-over pays 0.1 µs (34 to 39 µs
+    before).
+  ⬜ REGISTERED by 2g (older than slice 2; NOT CURED):
+  (pppp) THE CONTAINMENT READS EACH THING AT REST AT EACH TICK, only to drop the state of the things that left
+  (`containment.rs`, the eviction). RUN at 10 000 things at rest: 0.75 to 0.84 ms. With the fold of (qq), 1.43 to 1.64
+  ms there, the two in turn take 2.62 ms, which is the whole tick: about 0.27 µs a thing, and 13 % of a 20 ms tick.
+  Example: 10 000 crates rest on the home planet and none of them moves. The cure needs its own design: the state leaves
+  with its thing, so no pass looks for it, and the fold reads a thing at rest only when its candidates change. The track
+  proposes it as one item with (qq) (F5 in the physics plan), before a producer makes many loose things.
+  (qqqq) A STEP OF A PLAYER'S HAND-OVER SEARCHES THE PLAYERS OF THE SHARD: their book is kept by the session, and the
+  demote, the flush, the crossing, the promote, the re-home and the late checks name the thing. RUN: one demote takes
+  1.0 to 1.3 µs beside 1 000 players. The release of a hull passes the table of the areas of interest once (read in the
+  code, NOT MEASURED). The cure: an index by the thing in that book. WHEN: before one shard holds thousands of players.
+  ⬜ STILL OPEN from 2c: (aaaa), the anchor after a real restart of the destination.
+  ⬜ NOT RUN: HR5's coverage of 2b to 2g, and the cluster gates (B74).
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
   (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the

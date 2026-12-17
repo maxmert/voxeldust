@@ -17,7 +17,8 @@
 //!    CrossingAbortedAck | RealmDemand | ShardPresence` (P0
 //!    Ghost/Transfer-Durable/Directory; P2 the route-swap + 1d.1/1d.5b transfer machinery; P3 the D-7
 //!    transient handoff + the D-37 `ReHome` forward-re-home adopt; R-6d3c the `TransientDiscard` D-6 #1
-//!    never-restart closure; CA-1 S3 the `ReSolicitBatch` AwaitAdopt liveness probe; Slice 3c the four
+//!    never-restart closure; CA-1 S3 the `ReSolicitBatch` AwaitAdopt liveness probe (★ a tombstone since slice
+//!    2's part 2f, `TransientReSolicit` took its place); Slice 3c the four
 //!    spatial transfer-trigger crossing arms — INERT, planted ahead of their consumer routes; Slice 3f the
 //!    `CrossingAbortedAck` latch-clear confirm that ack-gates the durable abort reply; RLM Step 1 the
 //!    `RealmDemand` level-triggered lifecycle verb; RLM 5f the `ShardPresence` reactive greeting that lets a

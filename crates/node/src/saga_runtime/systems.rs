@@ -42,22 +42,21 @@ fn process_starts(
 /// sagas that this tick's requests queued start in THIS tick, after the inbox, so the commit barrier stores each saga
 /// and its go-token before the outbox sends its grant. "No live saga" then always means "the hand-over ended", which is
 /// D2's condition. A durable start keeps its tick: it waits in the queue for the next tick's [`process_starts`], as
-/// before. No walk: the queue holds only this tick's starts.
+/// before. No walk: the queue holds only this tick's starts. ★ Since part 2f (§3.73 item 4) the loose starts have their
+/// own map, by id ([`SagaRuntimeRes::loose_starts`]).
 ///
 /// Example: the orchestrator grants a crate's crossing out of System 7 and dies at the end of that tick. Its store holds
 /// the crate's saga, so at its next boot the galaxy's first acknowledgement drives that saga.
-fn process_loose_starts(
+pub(crate) fn process_loose_starts(
     runtime: &mut SagaRuntimeRes,
     dir: &mut DirectoryCore,
     outbox: &mut OutboundBox,
     epoch: EpochId,
     now: UniverseTick,
 ) {
-    let (loose, durable): (Vec<PendingStart>, Vec<PendingStart>) =
-        std::mem::take(&mut runtime.pending)
-            .into_iter()
-            .partition(|start| start.ctx.class == vd_core::entity_kind::DurabilityClass::Transient);
-    runtime.pending = durable;
+    let loose = std::mem::take(&mut runtime.loose_starts)
+        .into_values()
+        .collect();
     start_each(loose, runtime, dir, outbox, epoch, now);
 }
 
@@ -531,7 +530,7 @@ pub fn drive_sagas_core(
             }
             // The ruler switch, slice 1: a parent asks to move its hull's EXTERIOR.
             Ok(InterShardFlow::ExteriorCrossingRequest(req)) => {
-                handle_exterior_crossing_request(&mut runtime, &dir.0, req, from);
+                handle_exterior_crossing_request(&mut runtime, &dir.0, &mut outbox, req, from);
             }
             // Slice 3f-D (Mechanism Y): the SOURCE acked a crossing-abort reply — drop the pending entry +
             // stage its persist-DELETE (both ride this tick's group-commit barrier, so a kill after the ack

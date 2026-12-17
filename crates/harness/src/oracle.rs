@@ -14,7 +14,7 @@ use vd_node::saga_runtime::ActiveTransfer;
 use vd_wire::channels::SubId;
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, OwnerRecord};
 
-use crate::topology::InspectReport;
+use crate::topology::{GoTokens, InspectReport};
 
 /// AUTHORITY-UNIQUE failed: an entity without EXACTLY one owner.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -58,7 +58,7 @@ pub enum AuthorityViolation {
 
 /// TRANSIENT-AUTHORITY-HELD failed (D-7): the held-set invariant for batched transients. There is NO
 /// directory cross-check (a transient is NEVER an `OwnerRecord` — burst isolation); the cross-check is
-/// the batched go-token ledger (`batch_goes`) + the shards' realm-lease fences. Mirrors
+/// the run's batched go-tokens (`committed_goes`) + the shards' realm-lease fences. Mirrors
 /// [`AuthorityViolation`]'s `len == 1` discipline over `OwnedTransients` (the `is_held()` subset; the
 /// uncounted `Arriving` tier is excluded so a mid-flight adopt cannot false-trip `DoubleHeld`).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -303,10 +303,15 @@ pub fn verify_transient_authority_held(
 /// (D-7d crash matrix). A killed SOURCE still reporting `Held{Some(b)}` (its corpse appears in
 /// `owned_transients` — `is_held()` is true for `Held`) must NOT read as a phantom SECOND holder after
 /// the dead-aware self-promote moved the item to the live dest. The dead node is skipped BEFORE its
-/// `owned_transients`/`held_realms`/`batch_goes` are collected (mirroring
+/// `owned_transients`/`held_realms`/`committed_goes` are collected (mirroring
 /// [`verify_authority_unique_excluding`]). With an empty `dead` set this is byte-identical to the parent
-/// (no empty-set theater — it lands WITH its D-7d crash consumer). The orchestrator (which holds
-/// `batch_goes`) is never dead, so `go_fences` is always real.
+/// (no empty-set theater — it lands WITH its D-7d crash consumer). The orchestrator (whose report holds
+/// `committed_goes`) is never dead, so `go_fences` is always real.
+///
+/// ★ CORRECTED by D4 (slice 2's part 2e; the step 1 plan's §3.71): the go-tokens are the ones that the topology SAW at
+/// the orchestrator after its steps (`committed_goes`), because the orchestrator drops a token with its hand-over. So the
+/// check proves that a go-decision was made for each held thing. That the decision was STORED before its grant left is
+/// the claim of vd-node's G-LATE-6 and G-TOKEN-RESTART.
 ///
 /// # Errors
 /// The first [`TransientViolation`] found, in deterministic entity order.
@@ -334,7 +339,7 @@ pub fn verify_transient_authority_held_excluding(
         for (_realm, fence) in &report.held_realms {
             realm_fences.insert(*fence);
         }
-        for (_batch, fence) in &report.batch_goes {
+        for (_batch, fence) in &report.committed_goes {
             go_fences.insert(*fence);
         }
     }
@@ -365,13 +370,42 @@ pub fn verify_transient_authority_held_excluding(
     Ok(())
 }
 
+/// ★ THE BOUND ON THE GO-TOKENS failed (slice 2's part 2e; D4; rulings PH46 and PH48; the step 1 plan's §3.71): a token
+/// stands without its live hand-over, or a live loose hand-over past its go has no token (or another fence).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the go-tokens that stand {standing:?} are not those of the live loose hand-overs past their go {decided:?}"
+)]
+pub struct GoTokenViolation {
+    pub standing: Vec<(vd_core::BatchId, Fence)>,
+    pub decided: Vec<(vd_core::BatchId, Fence)>,
+}
+
+/// ★ THE BOUND ON THE GO-TOKENS (binding D4; the topology checks it after EACH step of each orchestrator): no token
+/// without its live hand-over, and no live loose hand-over past its go without its token at the same fence. So the
+/// orchestrator holds as many tokens as loose hand-overs are in flight, and none of an ended one. The bound is not
+/// "nought": a hand-over that waits by a registered limit keeps its token until it ends.
+///
+/// Example: a crate went out of System 7 into the galaxy an hour ago. Its hand-over ended, so no token of it stands.
+///
+/// # Errors
+/// [`GoTokenViolation`] with both lists when they differ.
+pub fn verify_go_tokens(tokens: &GoTokens) -> Result<(), GoTokenViolation> {
+    if tokens.standing == tokens.decided {
+        return Ok(());
+    }
+    Err(GoTokenViolation {
+        standing: tokens.standing.clone(),
+        decided: tokens.decided.clone(),
+    })
+}
+
 /// TRANSIENT-CONSERVATION (binding D-7b, checked EVERY committed tick — the per-tick twin of the
 /// quiescent [`verify_transient_authority_held`]): no transient is COUNTED-held by more than one shard
 /// at any tick (`len > 1` is duplication — a moving transient rendered on two shards in one tick, the
 /// cardinal sin). The test is `> 1`, NOT `!= 1`: the structural drop-before-promote makes the zero-held
 /// gap (`{source}→{}→{dest}`) the ONLY relaxation, so zero holders is legal (mid-flight) while two is
-/// always failure — there is NO excuse helper, nothing to be fooled (the never-GC'd `batch_goes` is
-/// never consulted). The per-tick LOOP lives in the scenario harness (it passes the current `tick`),
+/// always failure — there is NO excuse helper, nothing to be fooled (no go-token is consulted). The per-tick LOOP lives in the scenario harness (it passes the current `tick`),
 /// mirroring how `verify_authority_unique` is driven per committed tick. Loss within budget is the
 /// SEPARATE per-scenario `verify_transient_loss_budget` (D-7b.3); this owns ONLY duplication.
 ///
@@ -934,7 +968,8 @@ mod tests {
             (
                 ORCH,
                 InspectReport {
-                    batch_goes: vec![(vd_core::BatchId(vd_core::TransferId(1)), Fence(3))],
+                    // ★ CORRECTED by D4: the run's go-tokens; at rest none stands at the orchestrator.
+                    committed_goes: vec![(vd_core::BatchId(vd_core::TransferId(1)), Fence(3))],
                     ..InspectReport::default()
                 },
             ),
@@ -1006,7 +1041,9 @@ mod tests {
         // A held transient anchored to a real realm lease but with NO committed go-token at that
         // fence — the batched commit point was bypassed (an uncommitted/forged hold).
         let mut reports = transient_healthy();
-        reports[0].1.batch_goes.clear();
+        reports[0].1.committed_goes.clear();
+        // ★ ADDED by D4: a token that stands now is not the check's ground truth, so it backs nothing here.
+        reports[0].1.batch_goes = vec![(vd_core::BatchId(vd_core::TransferId(1)), Fence(3))];
         assert_eq!(
             verify_transient_authority_held(&reports),
             Err(TransientViolation::NoGoToken {
@@ -1014,6 +1051,51 @@ mod tests {
                 holder: DEST,
                 anchor: Fence(3),
             })
+        );
+    }
+
+    /// ★ G-TOKEN-LEDGER (slice 2's part 2e; D4; the step 1 plan's §3.71; written before its run): the bound's own rule.
+    /// Equal lists pass, an empty pair too. A token with no live hand-over is refused, a live hand-over with no token is
+    /// refused, and so is a token at another fence than its hand-over's.
+    ///
+    /// Example: the crate's hand-over out of System 7 ended, and its token still stands: refused.
+    ///
+    /// Predicted: PASSES on today's code too (it tests the check, not the game).
+    #[test]
+    fn g_token_ledger_a_token_stands_only_with_its_live_hand_over() {
+        let token =
+            |id: u128, fence: u64| (vd_core::BatchId(vd_core::TransferId(id)), Fence(fence));
+        let of = |standing: &[(vd_core::BatchId, Fence)], decided: &[(vd_core::BatchId, Fence)]| {
+            GoTokens {
+                standing: standing.to_vec(),
+                decided: decided.to_vec(),
+            }
+        };
+        let refused = |tokens: &GoTokens| {
+            Err(GoTokenViolation {
+                standing: tokens.standing.clone(),
+                decided: tokens.decided.clone(),
+            })
+        };
+        let both = of(&[token(1, 3), token(2, 4)], &[token(1, 3), token(2, 4)]);
+        let ended = of(&[token(1, 3), token(2, 4)], &[token(2, 4)]);
+        let no_token = of(&[token(1, 3)], &[token(1, 3), token(2, 4)]);
+        let other_fence = of(&[token(1, 3)], &[token(1, 4)]);
+        assert_eq!(
+            [
+                verify_go_tokens(&GoTokens::default()),
+                verify_go_tokens(&both),
+                verify_go_tokens(&ended),
+                verify_go_tokens(&no_token),
+                verify_go_tokens(&other_fence),
+            ],
+            [
+                Ok(()),
+                Ok(()),
+                refused(&ended),
+                refused(&no_token),
+                refused(&other_fence),
+            ]
         );
     }
 

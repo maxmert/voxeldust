@@ -161,10 +161,33 @@ fn step_asserting_conservation(topo: &mut Topology, ticks: u64) {
 const SRC_REALM: RealmId = RealmId::System(7);
 const DST_REALM: RealmId = RealmId::System(8);
 
+/// The go-tokens that a run read: each with its batch and the fence that it committed at.
+type GoTokens = Vec<(BatchId, Fence)>;
+
+/// ★ THE GO-TOKENS OF A RUN, read at rest (slice 2's part 2e; D4; the step 1 plan's §3.71): (each token that the topology
+/// saw at the orchestrator, the orchestrator's token writes, the tokens that stand now). A token leaves with its
+/// hand-over, so at rest the third list is empty. Example: one crate went from System 7 to System 8, so the run
+/// committed one token, and none stands.
+fn go_tokens_of_the_run(reports: &[(NodeId, InspectReport)]) -> (GoTokens, u64, GoTokens) {
+    let of = |read: fn(&InspectReport) -> &GoTokens| {
+        reports
+            .iter()
+            .flat_map(|(_, r)| read(r).clone())
+            .collect::<GoTokens>()
+    };
+    (
+        of(|r| &r.committed_goes),
+        total_go_writes(reports),
+        of(|r| &r.batch_goes),
+    )
+}
+
 /// THE D-7a headline: a single Debris batch crosses from the source shard to the dest shard via the
 /// adopt-before-drop choreography — the dest holds it (and NOWHERE else: no DoubleHeld, no vanish),
 /// the batched go-token committed exactly once (G-TIER: one write per batch), TRANSIENT-AUTHORITY-HELD
 /// passes, and nothing was lost (the clean hand-off is not a drop). This becomes a permanent gate.
+/// ★ CORRECTED by D4 (slice 2's part 2e; written before its run): at rest the token is gone with its hand-over, so the
+/// gate reads the run's own list. Predicted before the build: `Topology::step` stops at the hand-over's end.
 #[test]
 fn p3_transient_debris_batch_crosses_adopt_before_drop() {
     let fabric = FaultFabric::new(0xD7A, 4);
@@ -205,15 +228,11 @@ fn p3_transient_debris_batch_crosses_adopt_before_drop() {
 
     let reports = topo.inspect_all();
 
-    // ONE batched go-token, at the dest realm-lease fence (G-TIER: one orchestrator write per batch).
-    let go_tokens: Vec<(BatchId, _)> = reports
-        .iter()
-        .flat_map(|(_, r)| r.batch_goes.clone())
-        .collect();
+    // ONE batched go-token, at the dest realm-lease fence (G-TIER: one orchestrator write per batch). ★ D4: none stands.
     assert_eq!(
-        go_tokens,
-        vec![(BatchId(batch), dst_fence)],
-        "exactly one batched go-token committed, at the dest realm fence"
+        go_tokens_of_the_run(&reports),
+        (vec![(BatchId(batch), dst_fence)], 1, vec![]),
+        "exactly one batched go-token committed, at the dest realm fence, and none stands at rest"
     );
 
     // The debris is held AUTHORITATIVELY by the DEST and NOWHERE else — no DoubleHeld, no vanish.
@@ -480,8 +499,9 @@ fn p3_fast_debris_re_advances_continuously_under_stagger() {
 /// THE D-7c G-TIER headline: a 1000-item Debris burst commits via EXACTLY ONE go-token WRITE (the
 /// orchestrator write rate scales with BATCH count, NOT item count) and writes ZERO directory rows —
 /// the burst-isolation that keeps the orchestrator directory off the hot path at volume in a
-/// multi-shard cloud mesh. The write COUNT (not batch_goes.len(), which is false-green under the
+/// multi-shard cloud mesh. The write COUNT (not the count of the tokens, which is false-green under the
 /// idempotent or_insert) is the observable that turns a per-item-write regression RED. Permanent gate.
+/// ★ CORRECTED by D4 (slice 2's part 2e): the size (B) is read from the run's own list, and no token stands at rest.
 #[test]
 fn p3_gtier_burst_write_rate_is_batch_count_not_item_count() {
     const BURST_SIZE: u32 = 1000;
@@ -498,20 +518,19 @@ fn p3_gtier_burst_write_rate_is_batch_count_not_item_count() {
     step_asserting_conservation(&mut topo, 24);
 
     let reports = topo.inspect_all();
+    let (committed, writes, standing) = go_tokens_of_the_run(&reports);
     // (A) THE PROBE — the orchestrator wrote ONE go-token for the whole 1000-item batch (write RATE ==
-    // batch COUNT). A per-item-write regression would inflate this to 1000 while batch_goes.len() (B)
+    // batch COUNT). A per-item-write regression would inflate this to 1000 while the count of tokens (B)
     // stays 1 — which is precisely why the write COUNT, not the map size, is the real G-TIER observable.
-    let writes: u64 = reports.iter().map(|(_, r)| r.batch_go_writes).sum();
     assert_eq!(
         writes, 1,
         "ONE go-token write for 1000 items (write rate == batch count)"
     );
-    // (B) SIZE — one ledger entry at the dest realm fence.
-    let go_tokens: Vec<(BatchId, _)> = reports
-        .iter()
-        .flat_map(|(_, r)| r.batch_goes.clone())
-        .collect();
-    assert_eq!(go_tokens, vec![(BatchId(batch), dst_fence)]);
+    // (B) SIZE — one token of the run at the dest realm fence. ★ D4: it left with its hand-over.
+    assert_eq!(
+        (committed, standing),
+        (vec![(BatchId(batch), dst_fence)], vec![])
+    );
     // (C) ZERO directory rows for ANY of the 1000 transients (burst isolation — HR2).
     let dir_rows = reports
         .iter()
@@ -560,16 +579,22 @@ fn p3_gtier_write_rate_scales_with_batch_count() {
     step_asserting_conservation(&mut topo, 24);
 
     let reports = topo.inspect_all();
-    let writes: u64 = reports.iter().map(|(_, r)| r.batch_go_writes).sum();
+    let (committed, writes, standing) = go_tokens_of_the_run(&reports);
     assert_eq!(
         writes, 3,
         "write rate == BATCH count (3), not item count (15), not 1"
     );
-    let go_tokens: Vec<(BatchId, _)> = reports
-        .iter()
-        .flat_map(|(_, r)| r.batch_goes.clone())
-        .collect();
-    assert_eq!(go_tokens.len(), 3, "3 distinct go-tokens");
+    // ★ CORRECTED by D4: the run's own list holds the three tokens, and none stands at rest.
+    assert_eq!(
+        (committed, standing),
+        (
+            [0xA1, 0xA2, 0xA3]
+                .map(|id| (BatchId(TransferId(id)), dst_fence))
+                .to_vec(),
+            vec![]
+        ),
+        "3 distinct go-tokens, and none stands at rest"
+    );
     assert_eq!(
         held_at_dest(&reports, &all),
         15,

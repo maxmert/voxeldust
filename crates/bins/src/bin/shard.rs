@@ -349,9 +349,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // run SHOWS which posture it is flying.
     let request_ttl_ticks: u32 = env.parse_or("VD_CROSSING_TTL_TICKS", 0)?;
     let crossing_redrive_budget: u32 = env.parse_or("VD_CROSSING_REDRIVE_BUDGET", 0)?;
+    // ★ Slice 2's part 2d — the rows' life W (`crossing_redrive_env`): how long this shard keeps a hand-over's rows, and
+    // how long a placing step waits for its head and a crossing for its dot. ABSENT ⇒ 0 ⇒ disarmed: each of them then
+    // stays for ever.
+    let rows_life_ticks: u32 = env.parse_or("VD_ROWS_LIFE_TICKS", 0)?;
     tracing::info!(
         ttl = request_ttl_ticks,
         budget = crossing_redrive_budget,
+        rows_life = rows_life_ticks,
         armed = request_ttl_ticks != 0,
         "crossing re-drive posture resolved — how a strand-latched crossing self-heals (D-WORLD-2)",
     );
@@ -429,6 +434,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // takes the LOCAL pre-CAS abort that clears the strand latch.
             request_ttl_ticks,
             crossing_redrive_budget,
+            rows_life_ticks,
             handoff_hold_ttl_ticks,
             // THIS REALM'S OWN stored poses — realm-local, in this realm's frame. EMPTY at boot, and
             // deliberately so: the only pose store that exists today is a cluster-wide env var holding

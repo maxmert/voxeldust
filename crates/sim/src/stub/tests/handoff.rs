@@ -455,16 +455,18 @@ fn on_re_home_creates_an_owned_dot_from_the_pose_acks_and_spawns_the_ghost() {
     // D-37 CELL 2 adopt: the FRESH target receives a `ReHome` and CREATES an Owned dot from the pose
     // (no pre-existing ghost to flip, unlike Promote). Acks PromoteAck, registers + Spawns the source
     // ghost, but emits NO SubscriptionReady (clientless until the session re-homes — D-37/D-36).
+    // ★ CORRECTED by slice 2's part 2d (the step 1 plan's §3.65 item 7, predicted before the run): the first re-home
+    // brings the head that its commit sends. The redelivery needs none: its row answers it.
     let mut rig = Rig::new();
     rig.grant_realm();
     rig.set_local_tick(5); // pins the Spawn's since_tick deterministically
     let source = NodeId(99);
     let session = SessionId(SUBJECT.0); // the deterministic clientless session key
-    let sent = rig.tick(vec![re_home_msg(
+    let sent = rig.tick(re_home_and_head(
         Fence(2),
         source,
         DirectoryKey::Entity(SUBJECT),
-    )]);
+    ));
     assert_eq!(
         rig.world.resource::<Dots>().0[&session].authority,
         Authority::Owned { fence: Fence(2) },
@@ -529,15 +531,16 @@ fn a_same_node_re_home_registers_no_self_ghost_and_spawns_none() {
     // `register_and_spawn_source_ghost` must SKIP the self-ghost registration + the `GhostFlow::Spawn`
     // (else a self-feed loop: the owner would `Delta` its own retained copy). The dot is still adopted
     // Owned + acked; ONLY the ghost tail is skipped. `source == SHARD` (the Rig's own node id).
+    // ★ CORRECTED by slice 2's part 2d: the re-home brings the head that its commit sends.
     let mut rig = Rig::new();
     rig.grant_realm();
     rig.set_local_tick(5);
     let session = SessionId(SUBJECT.0);
-    let sent = rig.tick(vec![re_home_msg(
+    let sent = rig.tick(re_home_and_head(
         Fence(2),
         SHARD, // source == this node's id (the source==dest degenerate saga)
         DirectoryKey::Entity(SUBJECT),
-    )]);
+    ));
     // The dot is still adopted Owned + PromoteAck'd (the re-home body ran) …
     assert_eq!(
         rig.world.resource::<Dots>().0[&session].authority,
@@ -592,12 +595,12 @@ fn a_re_home_colliding_with_the_retained_ghost_flips_it_and_never_mints_a_second
     }
 
     // The colliding re-home: source == SHARD (this very node — the CELL-2 shape that resolves
-    // the target back onto the source).
-    let sent = rig.tick(vec![re_home_msg(
+    // the target back onto the source). ★ CORRECTED by slice 2's part 2d: with the head that its commit sends.
+    let sent = rig.tick(re_home_and_head(
         Fence(3),
         SHARD,
         DirectoryKey::Entity(SUBJECT),
-    )]);
+    ));
 
     // ONE dot for the entity — flipped in place, never doubled.
     let dots = rig.world.resource::<Dots>();
@@ -655,13 +658,15 @@ fn a_re_home_colliding_with_the_retained_ghost_flips_it_and_never_mints_a_second
 fn on_re_home_no_ops_for_a_non_entity_subject_or_a_target_without_its_realm() {
     // re_home_apply BAILS on a non-Entity subject; the dispatch BAILS (no adopt) when the target does
     // not hold its realm — both counted degrade-never-panic no-ops.
+    // ★ CORRECTED by slice 2's part 2d: the first re-home brings the head that its commit sends (here the realm's own
+    // key, at its own fence); the second finds no realm lease at its arrival, so it needs none.
     let mut rig = Rig::new();
     rig.grant_realm();
-    let sent = rig.tick(vec![re_home_msg(
+    let sent = rig.tick(re_home_and_head(
         Fence(2),
         NodeId(99),
         DirectoryKey::Realm(config().realm),
-    )]);
+    ));
     assert_eq!(rig.world.resource::<StubStats>().re_home_no_entity, 1);
     assert_eq!(rig.world.resource::<StubStats>().re_home_adopted, 0);
     // AND IT ACKS NOTHING. The ack is the claim "the entity is here now", and nothing landed: there

@@ -9,7 +9,7 @@
 //! that, and never asks HOW the subject moves — durable and transient differ in their commit point
 //! alone (HR2).
 
-use super::SagaRuntimeRes;
+use super::{PendingStart, SagaRuntimeRes};
 use vd_core::pose::StampedPose;
 use vd_core::{EntityId, EpochId, Fence, NodeId, SessionId, TransferId};
 use vd_sim::directory::DirectoryCore;
@@ -21,7 +21,7 @@ use vd_wire::intershard::{
     TRANSFER_SCHEMA_VERSION, TransferEnvelope, TransientCrossingGrant, TransientCrossingRequest,
     TransitionPayload, crossing_transfer_id, transient_batch_id,
 };
-use vd_wire::seams::directory::DirectoryKey;
+use vd_wire::seams::directory::{DirectoryKey, DirectoryReply};
 
 /// Build the `StubCrossing` envelope the saga ships to the dest at/after commit (1d.1). Returns
 /// `None` (a no-op) for a non-Entity subject or a missing flushed pose — the pose-before-promote
@@ -97,16 +97,21 @@ pub(crate) fn stash_flush(
 /// LOUD no-op. Holds the Some/None branch (covered both ways by unit tests) so the executor arm
 /// stays branchless (HR5). For an Entity subject the pose-before-promote gate guarantees a pose,
 /// so the None arm is reached only by the non-Entity subjects the FSM proptests drive.
+/// ★ An exterior walk's envelope brings its subject's head right after it (slice 2's part 2d; [`push_head_after`]).
 pub(crate) fn emit_crossing(
     ctx: &SagaCtx,
     fence: Fence,
     flush_pose: Option<StampedPose>,
     flush_state: &[u8],
     epoch: EpochId,
+    dir: &DirectoryCore,
     outbox: &mut OutboundBox,
 ) {
     match build_crossing(ctx, fence, flush_pose, flush_state, epoch) {
-        Some(crossing) => outbox.push_flow(ctx.dest, MsgClass::Saga, &crossing),
+        Some(crossing) => {
+            outbox.push_flow(ctx.dest, MsgClass::Saga, &crossing);
+            push_head_after(ctx.exterior, ctx.dest, ctx.subject, dir, outbox);
+        }
         None => tracing::warn!(
             transfer = ctx.transfer.0,
             "EmitCrossing skipped: non-Entity subject or no flushed pose"
@@ -114,16 +119,60 @@ pub(crate) fn emit_crossing(
     }
 }
 
+/// ★ THE HEAD RIGHT AFTER A PLACING STEP (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 2 rule 1): when
+/// `push`, the directory's head of `key` (the record that the directory holds now, with no record where it holds none)
+/// goes to `to` right after the step, on the step's own lane (`MsgClass::Saga`; a lane keeps its order), so the head
+/// comes in the step's own delivery. The receiver decides with it a step that meets no row and no state guard there.
+/// The orchestrator sends it after a hull's envelope (at the commit and at each re-send) and after each re-home; a
+/// player's envelope does not need it, because the player's dot is adopted only on its own grant from the head. No
+/// new data: the receiver gets the same reply when it asks. Monomorphic (HR5).
+///
+/// **Example.** System 7 hands a hull to the galaxy. The galaxy's shard gets the hull's envelope and, right after it,
+/// the hull's head, which names the galaxy's shard at the new fence, so the galaxy places the hull although it holds
+/// no row of the hand-over.
+pub(crate) fn push_head_after(
+    push: bool,
+    to: NodeId,
+    key: DirectoryKey,
+    dir: &DirectoryCore,
+    outbox: &mut OutboundBox,
+) {
+    if push {
+        push_head(to, key, dir, outbox);
+    }
+}
+
+/// The directory's head of `key`, as it stands now, to `to` on the saga lane: the reply that `to` gets when it asks.
+fn push_head(to: NodeId, key: DirectoryKey, dir: &DirectoryCore, outbox: &mut OutboundBox) {
+    outbox.push_flow(
+        to,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key,
+            record: dir.head(key),
+        }),
+    );
+}
+
 /// Slice 3f-B — consume a DURABLE `CrossingRequest` from a source shard's boundary detector: resolve the
 /// subject's current owner, the dest realm's owner, and the client's gateway (from the `Session` head), then
 /// START a durable crossing saga on the EXISTING `start_transfer` entry. The saga's `ctx.transfer` is the id
 /// the SOURCE latched — `crossing_transfer_id(req.subject, req.subject_fence)` over the WIRE fence — so the
-/// eventual `Demote`/abort terminal carries the exact id the source's `RequestInFlight` latch keys on, even
-/// if the head fence advanced between latch and resolve. `ctx.expected_fence` is the CURRENT head fence (the
-/// CAS expectation), which is distinct from the id fence by design.
+/// eventual `Demote`/abort terminal carries the exact id the source's `RequestInFlight` latch keys on.
+/// `ctx.expected_fence` is the CURRENT head fence (the CAS expectation).
+///
+/// ★ A LATE REQUEST STARTS NOTHING (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 5; ★ CORRECTED: this
+/// doc called a head newer than the request "by design"). A request carries the fence at which its source holds the
+/// thing, and the holder's fence is the head's fence. So a head that is newer than the request says that the thing
+/// moved on after it: the request is a late copy of a finished crossing, counted `crossing_request_late`, with no reply.
+/// Example: a player goes from System 7 into the galaxy and comes back, and the head names System 7 at fence 3. A copy
+/// of the player's first request, at fence 1, comes: it starts nothing, and the player stays whole in System 7.
+/// No reply is needed here: a head never changes the fence of a player that its shard holds (`flip_grant` acts only on
+/// a dot that is not granted yet), so the holder's own request always states the head's fence. A hull's holder can hold
+/// an older fence, and [`handle_exterior_crossing_request`] answers it.
 ///
 /// MONOMORPHIC (no generic body): ALL branching is the single `match` on the three head reads (NOT a
-/// let-else), so each outcome — redelivered / dead destination (F1) / start / unresolved / subject-gone — is a
+/// let-else), so each outcome — redelivered / late / dead destination (F1) / start / unresolved / subject-gone — is a
 /// covered region (HR5). An
 /// unresolved crossing is COUNTED + warned, never replied to (no saga ⇒ no abort machinery to reply
 /// from); the SOURCE heals it (D-WORLD-2): its armed ttl re-drive re-presents the SAME id (absorbed
@@ -137,7 +186,7 @@ pub(crate) fn handle_crossing_request(
 ) {
     // The id the source latched — derived from the WIRE fence (`req.subject_fence`) + the source's
     // per-attempt counter (`req.attempt`), NOT the head fence, so a terminal carrying it matches the source
-    // latch even if the head advanced, and a post-abort re-cross's fresh attempt gets a distinct id (H2).
+    // latch, and a post-abort re-cross's fresh attempt gets a distinct id (H2).
     let transfer = crossing_transfer_id(req.subject, req.subject_fence, req.attempt);
     match (
         dir.head(req.subject),
@@ -150,6 +199,10 @@ pub(crate) fn handle_crossing_request(
         // entity stays over the boundary (`ReDriven`), so this arm is the common steady-state case.
         (Some(_subj), Some(_dest_rec), Some(_sess_rec))
             if runtime.sagas.contains_key(&transfer) => {}
+        // ★ A LATE REQUEST (the doc above): the thing moved on after it. Counted only.
+        (Some(subj), _, _) if req.subject_fence.is_stale_against(subj.fence) => {
+            runtime.crossing_request_late += 1;
+        }
         // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4): the destination realm's owner is
         // latched dead (a failed delivery set the latch; its next message clears it). Counted only, no reply and no log
         // line a request (many things can stand at a dead realm's edge, PH35): the source re-drives the same request as
@@ -164,7 +217,7 @@ pub(crate) fn handle_crossing_request(
                 transfer,
                 session: req.session,
                 subject: req.subject,
-                // The CURRENT head fence is the CAS expectation (distinct from the WIRE-fence-derived id).
+                // The CURRENT head fence is the CAS expectation (the id keeps the wire fence).
                 expected_fence: subj.fence,
                 source: subj.authority.node(),
                 dest: dest_rec.authority.node(),
@@ -230,13 +283,32 @@ pub(crate) fn handle_crossing_request(
 /// req.src_realm_fence, req.stay)` (D-PHYS-1 (jjj)'s cure, ruling PH46; the step 1 plan's §3.56 item 2) —
 /// deterministic per STAY, so a redelivered request of one stay re-grants the SAME batch (absorbed at the
 /// source's `on_transient_crossing_grant` no-op), and the next stay of the same thing takes its own id (it was
-/// one id per subject and fence: every hand-over of one thing between realms at one fence shared it). The grant is `ReDriven` (the source re-requests) ⇒ plain `push_flow`
-/// (Ephemeral), never `Retained`. D-43 #9: the resolved arm ALSO starts the `BatchHandoff` saga (keyed on the
-/// same `batch`) so the dest's `BatchAdopted` lands on a live `AwaitAdopt` (see the inline note for why this
-/// causes no double-emit).
+/// one id per subject and fence: every hand-over of one thing between realms at one fence shared it). The grant is
+/// `ReDriven` (the source re-requests) ⇒ plain `push_flow` (Ephemeral), never `Retained`. D-43 #9: a new hand-over
+/// ALSO starts the `BatchHandoff` saga (keyed on the same `batch`), so the destination's acknowledgement lands on a
+/// live `AwaitAdopt`.
 ///
-/// MONOMORPHIC (no generic body): the branches are the 2-arm `Option` match plus the plain `if !contains_key`
-/// saga-start guard (a `ReDriven` re-request whose saga is already live takes the skip arm) — all HR5-covered.
+/// NO DOUBLE-EMIT: the source emits its batch on the GRANT (the `Held→Crossing` flip in
+/// `on_transient_crossing_grant`), NOT on the orchestrator-local go-token (`IssueTransientGo` is wire-silent), so a
+/// saga that starts at grant time is invisible to the source. The saga takes no directory lock, so a debris burst stays
+/// burst-isolated.
+///
+/// ★ THE ECHO: ONE ID, ONE DESTINATION (slice 2's part 2f; D6 and D-PHYS-1 (kkk); the step 1 plan's §3.73 item 4).
+/// Where a hand-over of that id is live, or an earlier request of this tick started one, the grant is that hand-over's
+/// own: its node, its realm, its realm's fence. The realm that the later request names is not read: the thing's next
+/// stay asks for it under its own id. Before, each request resolved its own destination, so two grants of one id could
+/// name two shards; the thing left by the first grant, the acknowledgement came from the other shard, and the saga
+/// refused it. Example: a crate in the galaxy stands where System 7 and System 8 are both near its edge. Its first
+/// request names System 7 and its second one System 8; both grants name System 7.
+///
+/// ★ NO LOOSE HAND-OVER STARTS TOWARD A DEAD SHARD (part 2f; §3.73 item 5), as for an occupant and a hull (F1): the
+/// destination's owner is latched dead, so no grant goes out and no saga starts, and a live hand-over toward it gets no
+/// second grant. Counted only (`crossing_dest_dead`), no reply: the source asks again while the thing is outside, and
+/// the thing stays whole there. Before, the thing left toward the dead shard, and the abandon then destroyed it at its
+/// living source. Example: the galaxy's shard is dead and a crate flies out of System 7. The crate stays in System 7
+/// until the galaxy's shard speaks again, then it crosses.
+///
+/// MONOMORPHIC (no generic body): every branch is HR5-covered.
 pub(crate) fn handle_transient_crossing_request(
     dir: &DirectoryCore,
     outbox: &mut OutboundBox,
@@ -244,77 +316,81 @@ pub(crate) fn handle_transient_crossing_request(
     req: TransientCrossingRequest,
     from: NodeId,
 ) {
-    match dir.head(DirectoryKey::Realm(req.to_realm)) {
-        Some(rec) => {
-            // ★ One id for each hand-over: minted from the stay that the request carries (PH46). This is the one
-            // product site of a loose thing's batch id; the source derives the same id to tell its own stay's
-            // grant from another's.
-            let batch =
-                transient_batch_id(req.subject, req.from_realm, req.src_realm_fence, req.stay);
-            outbox.push_flow(
-                from,
-                MsgClass::Saga,
-                &InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
-                    subject: req.subject,
-                    dest: rec.authority.node(),
-                    to_realm: req.to_realm,
-                    dst_realm_fence: rec.fence,
-                    batch,
-                    // Copy the dest realm's parent VERBATIM so the source can stamp it onto
-                    // `TransientStatus::Crossing` for the batch's Area-frame rebind.
-                    to_parent: req.to_parent,
-                }),
-            );
-            runtime.transient_crossings_granted += 1;
-
-            // D-43 #9: START the SAME `BatchHandoff` saga the machinery drives (HR2 one-machinery),
-            // keyed on `batch` == the id the DEST acks `BatchAdopted` under, so `deliver` routes the
-            // adopt onto a LIVE `AwaitAdopt` saga instead of the silent None early-return (the exact
-            // symptom: `orch.batch_goes == []`, the dest stuck `Arriving`). This is the HR2/HR3 twin of
-            // the durable `handle_crossing_request` (build ctx → `start_transfer`), differing ONLY in
-            // `class: Transient` + the inert session/gateway (★ D10: the subject is the thing's own key).
-            //
-            // NO DOUBLE-EMIT: the source emits its batch on the GRANT (the `Held→Crossing` flip in
-            // `on_transient_crossing_grant`), NOT on the orchestrator-local go-token (`IssueTransientGo`
-            // is wire-silent), so starting the saga at grant time is invisible to the source. The
-            // `contains_key` fast-skip mirrors the durable arm — it avoids a redundant `pending` push when
-            // the saga is already live from a prior tick's re-request; `process_starts`' own `contains_key`
-            // is the AUTHORITATIVE one-saga guard (a transient takes NO directory lock, so a debris burst
-            // stays burst-isolated).
-            if !runtime.sagas.contains_key(&batch) {
-                let ctx = SagaCtx {
-                    transfer: batch,
-                    // INERT — the transient short-path never reads `ctx.session` (no gateway route-swap).
-                    session: SessionId::NONE,
-                    // ★ THE THING'S OWN KEY (D10 and D5; ruling PH48; the step 1 plan's §3.62 item 1.4; it was the
-                    // destination realm's key, never read): the re-solicit names the thing by it, and a request
-                    // proves the promote by it (item 5). Still never a CAS/lock key — a transient never enters the
-                    // directory (`locks_directory_key` is false), and the dead-node resolutions read no subject.
-                    subject: req.subject,
-                    // The dest realm-lease fence the batched go-token commits at.
-                    expected_fence: rec.fence,
-                    // The transport-origin connection = the source shard.
-                    source: from,
-                    dest: rec.authority.node(),
-                    class: vd_core::entity_kind::DurabilityClass::Transient,
-                    needs_provision: false,
-                    from_realm: req.from_realm,
-                    to_realm: req.to_realm,
-                    // INERT for the transient batch path: the batch's pose rebind rides `TransientStatus::
-                    // Crossing.to_parent` (carried on the GRANT below), never this ctx (the transient saga is
-                    // the orchestrator-side `BatchHandoff` choreography, which builds no crossing envelope).
-                    to_parent: None,
-                    exterior: false,
-                };
-                // The `gateway` arg is INERT for a Transient (never read, never rendered by `views`) —
-                // pass the in-scope `from` rather than fabricate a sentinel NodeId.
-                runtime.start_transfer(ctx, from);
-            }
-        }
-        // Unresolved dest realm: emit nothing (the source re-requests; the grant is idempotent, so a
-        // later-resolving realm still grants). Counted only.
-        None => runtime.transient_dest_unresolved += 1,
+    // ★ One id for each hand-over: minted from the stay that the request carries (PH46). This is the one product site
+    // of a loose thing's batch id; the source derives the same id to tell its own stay's grant from another's.
+    let batch = transient_batch_id(req.subject, req.from_realm, req.src_realm_fence, req.stay);
+    // ★ The echo: the hand-over of that id that lives, or that an earlier request of this tick started. Two lookups.
+    let live = runtime
+        .sagas
+        .get(&batch)
+        .map(|saga| saga.ctx)
+        .or_else(|| runtime.loose_starts.get(&batch).map(|start| start.ctx));
+    let Some(ctx) = live.or_else(|| loose_ctx(dir, req, batch, from)) else {
+        // Unresolved dest realm: emit nothing (the source re-requests; the grant is idempotent, so a later-resolving
+        // realm still grants). Counted only.
+        runtime.transient_dest_unresolved += 1;
+        return;
+    };
+    // ★ No loose hand-over toward a dead shard (the doc above).
+    if runtime.liveness.is_latched_dead(ctx.dest) {
+        runtime.crossing_dest_dead += 1;
+        return;
     }
+    // The grant is read from the hand-over's own record alone, so each grant of one id is the same grant.
+    outbox.push_flow(
+        from,
+        MsgClass::Saga,
+        &InterShardFlow::TransientCrossingGrant(TransientCrossingGrant {
+            subject: ctx.subject,
+            dest: ctx.dest,
+            to_realm: ctx.to_realm,
+            dst_realm_fence: ctx.expected_fence,
+            batch: ctx.transfer,
+            to_parent: ctx.to_parent,
+        }),
+    );
+    runtime.transient_crossings_granted += 1;
+    if live.is_none() {
+        // The `gateway` slot is INERT for a Transient (never read, never rendered by `views`): the in-scope `from`
+        // stands in it rather than a made-up node. `process_loose_starts` starts the saga in this tick (D2a).
+        runtime
+            .loose_starts
+            .insert(batch, PendingStart { ctx, gateway: from });
+    }
+}
+
+/// The record of a new loose hand-over `batch` (D-43 #9): the HR2/HR3 twin of the durable start, with
+/// `class: Transient` and no session. `None` where the destination realm has no head. Monomorphic (HR5).
+fn loose_ctx(
+    dir: &DirectoryCore,
+    req: TransientCrossingRequest,
+    batch: TransferId,
+    from: NodeId,
+) -> Option<SagaCtx> {
+    let rec = dir.head(DirectoryKey::Realm(req.to_realm))?;
+    Some(SagaCtx {
+        transfer: batch,
+        // INERT — the transient short-path never reads `ctx.session` (no gateway route-swap).
+        session: SessionId::NONE,
+        // ★ THE THING'S OWN KEY (D10 and D5; ruling PH48; the step 1 plan's §3.62 item 1.4; it was the destination
+        // realm's key, never read): the re-solicit names the thing by it, and a request proves the promote by it
+        // (item 5). Still never a CAS/lock key — a transient never enters the directory (`locks_directory_key` is
+        // false), and the dead-node resolutions read no subject.
+        subject: req.subject,
+        // The dest realm-lease fence the batched go-token commits at.
+        expected_fence: rec.fence,
+        // The transport-origin connection = the source shard.
+        source: from,
+        dest: rec.authority.node(),
+        class: vd_core::entity_kind::DurabilityClass::Transient,
+        needs_provision: false,
+        from_realm: req.from_realm,
+        to_realm: req.to_realm,
+        // ★DEAD wire field (D-WIRE-1), carried from the request, so a second grant of this hand-over is its first one,
+        // byte for byte (the echo). No production code reads it.
+        to_parent: req.to_parent,
+        exterior: false,
+    })
 }
 
 /// ★ THE EXTERIOR CROSSING REQUEST (the ruler switch, slice 1; owner-approved 2026-09-03): a parent's
@@ -325,9 +401,24 @@ pub(crate) fn handle_transient_crossing_request(
 /// A destination that is not running yet answers no head, and the source's ttl re-drive owns the
 /// retry — the hull keeps flying in its old parent until the destination boots. A destination whose
 /// owner is latched dead starts nothing either (F1), counted `crossing_dest_dead`.
+///
+/// ★ A LATE REQUEST STARTS NOTHING (slice 2's part 2d; the step 1 plan's §3.68 item 5), as for an occupant
+/// ([`handle_crossing_request`]). The sender's check does not see it where the hull came back. Example: the galaxy
+/// asked for the hull at fence 2, the hull went into System 7 and came back into the galaxy at fence 4; a copy of the
+/// galaxy's first request comes from the hull's true holder, and it starts nothing.
+///
+/// ★ ITS SENDER GETS THE HULL'S HEAD (★ ADDED after a review of 2d; the step 1 plan's §3.70 item 8): the sender holds the
+/// hull (the check before this one), and it can hold it at an older fence, because its lease takes the fence of each
+/// head that names it, and a second copy of an older head lowers it. It never asks for the head of a hull that it
+/// holds, so without this answer each of its requests would be late, and the hull could not leave it. The head names
+/// the sender, so the lease takes the head's own fence, and the sender's next attempt crosses. A parent that holds the
+/// true fence changes nothing at it. Example: System 7 holds a hull at fence 3; an old head at fence 1 comes again, and
+/// the hull flies out. System 7's first attempt states fence 1: it is refused, and the head at fence 3 goes back. The
+/// next attempt states fence 3, and the hull goes into the galaxy.
 pub(crate) fn handle_exterior_crossing_request(
     runtime: &mut SagaRuntimeRes,
     dir: &DirectoryCore,
+    outbox: &mut OutboundBox,
     req: ExteriorCrossingRequest,
     from: NodeId,
 ) {
@@ -346,6 +437,12 @@ pub(crate) fn handle_exterior_crossing_request(
                 sender = ?from,
                 "EXTERIOR CROSSING UNATTESTED: the sender does not hold the exterior — dropped",
             );
+        }
+        // ★ A LATE REQUEST (the doc above): the hull moved on after it, or its holder's lease is older than the head.
+        // Counted, and the holder gets the hull's head.
+        (Some(subj), _) if req.subject_fence.is_stale_against(subj.fence) => {
+            runtime.crossing_request_late += 1;
+            push_head(from, req.subject, dir, outbox);
         }
         // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4), as for an occupant: the hull
         // keeps flying in its old parent, which re-drives the request until the destination's realm has a live owner.

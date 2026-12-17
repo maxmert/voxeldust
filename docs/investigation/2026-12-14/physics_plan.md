@@ -37,8 +37,12 @@ The commits (★ UPDATED by PH41, PH43 and PH47: all of them are on the remote b
 - `4afae407`, the commit of PH43: S1.9 part 3 (§3.48–§3.53), with the review's corrections, committed and pushed on
   PH43's word;
 - PH44's build (§3.54–§3.55, one check of a coast for every crossing): committed on PH45's word, pushed by PH47.
-- the commit of PH47: (jjj)'s design and red runs (§3.56–§3.57) and slice 1 of its cure (§3.58), committed and
-  pushed on PH47's word, with `db8fc1f3` (PH44's build) before it.
+- the commit of PH47 (`7e3a06e7`): (jjj)'s design and red runs (§3.56–§3.57) and slice 1 of its cure (§3.58), committed
+  and pushed on PH47's word, with `db8fc1f3` (PH44's build) before it;
+- ★ ADDED: `2890088d`, committed locally on PH49's word, pushed by PH50: slice 2's parts 2b and 2c with the review's
+  cures (§3.59–§3.64);
+- ★ ADDED: the commit of PH50: slice 2's parts 2d (§3.65–§3.70), 2e (§3.71–§3.72), 2f (§3.73–§3.74) and 2g
+  (§3.75–§3.76), committed and pushed on PH50's word.
 
 What the law gives a player today:
 - a walker walks, runs, jumps and slides on the solved ground, and the legs hold a slope;
@@ -347,6 +351,36 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 - Example: a player stands on the plain at the home stand. Today the view stands about 3.4 m over the grass; after
   the cure it stands at the walker's 1.8 m eye.
 
+**F4. ★ ADDED: the stick of a player that a re-home brought back (D-PHYS-1 (kkkk); D-36; proposed, NOT A RULING).**
+- **Can it happen today?** YES, RUN (the step 1 plan's §3.70 item 7). The destination's shard dies during a player's
+  hand-over, and the re-home brings the player back to the source. The gateway still sends the stick to the dead shard,
+  so no key helps the player: it flies straight on at the speed of its return until it leaves the realm again, and a
+  player that comes back at rest stays at rest (read, NOT RUN). The re-home's saga never ends. The fault is older than
+  this track.
+- **The cure (read in the code, NOT BUILT):** at the re-home's commit the orchestrator sends the gateway the directory's
+  head of the player, a message that exists today. The gateway opens the input at the new shard, sends the stick there,
+  and waits for that shard's picture. So the saga ends too. No new arm, no new data, no SL6 ask.
+- **Gates (to be written before the build):** the pin `d36_the_stick_of_a_rehomed_player_still_goes_to_the_dead_shard`
+  turns round (the suit stops the player after the return); no saga stays; a late head of an older hand-over moves no
+  stick; the gateway at 100 % coverage (HR5).
+- **When:** after slice 2 (the track's recommendation). It also serves PH35's later topic, a player's durability in the
+  shard, but it does not wait for it.
+- Example: a player flies from System 7 into the galaxy, and the galaxy's shard dies. System 7 gets the player back.
+  With the cure the player lets the stick go, and the suit stops the player in one tick. Today the player flies on at 2
+  m/s.
+
+**F5. ★ ADDED: the things at rest cost a tick (D-PHYS-1 (pppp) and (qq); proposed, NOT A RULING).**
+- **Can it happen today?** YES, RUN in a test (the step 1 plan's §3.76 item 6): 10 000 things at rest take 2.6 ms of
+  each 20 ms tick of their shard, although none of them moves. In the game no producer makes a loose thing yet. The
+  fault is older than slice 2.
+- **The cure (read in the code, NOT BUILT, its design first):** the containment drops the state of a thing when the
+  thing leaves, in place of a pass that looks for it; the fold of the areas of interest reads a thing at rest only when
+  its candidates change. No new data.
+- **When:** before a producer makes many loose things (a mined rock, the cargo of a wrecked hull). The track recommends
+  it after F4.
+- Example: 10 000 crates rest on the home planet. Today the planet's shard visits each one twice a tick. With the cure
+  it visits none of them until something changes.
+
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
 | Item | Can it happen today? | When the track builds it |
@@ -367,7 +401,8 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates. ★ NOT MEASURED by S1.8: its gates read loose things only; see S1.8's (pp) for the grid's one-way drift |
 | S1.8's (pp): the record's grids drift one way at a steady speed whose step is not a whole number of cells (6.375 µm in 31 steps; a hull alike) | Yes: 29 mm an hour at 8 m/s and 36 mm an hour at 15 m/s (an exact replay of the rounding); at most 90 mm an hour at any speed (PH40) | ★ the p3 correction KEPT BY PH40; a cure changes PH-Q4's form (the owner's word) |
 | PH40's (vv): the record's grids at slow motion: a coast under 25 µm/s on an axis does not move on it, and a pull under 2.5 × 10⁻⁸ m/s² changes no speed | In open space only (over a floor rest by law starts at 0.977 mm/s); no player can see it | a reading in the game first; a cure changes PH-Q4's form (the owner's word) |
-| S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured) | Yes, in a realm that holds many loose things at rest | a reading with child realms first, then its own design |
+| S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured; ★ ADDED: 0.14 to 0.16 µs a thing at 10 000) | Yes, in a realm that holds many loose things at rest | ★ F5 (section 4.1), with (pppp); a reading with child realms first |
+| ★ ADDED: 2g's (qqqq): a step of a player's hand-over searches the players of the shard (their book is kept by the session) | Yes: 1.0 to 1.3 µs a step beside 1 000 players | before one shard holds thousands of players; an index by the thing in that book |
 | SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
 | F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
 
@@ -435,6 +470,29 @@ These are not the physics track's code. They are listed so that nothing is lost:
    on the re-solicit). ★ PH47 ("Please commit and push"): committed and pushed; the SL6 YES for (ooo)'s new arm
    (minor 52) on four conditions (robust, scalable, lawful, generic for everything that can cross); NEXT slice 2's
    design and gates (§3.59).
+   ★ PH48 ("Ok, agree with the recommendation"): the limit on the rows (D3) with the adopt's own id (D10); the SL6 YES
+   for D10's data (minor 53); the condition durable and scalable. ★ PARTS 2b AND 2c BUILT AND RUN (§3.59–§3.64;
+   NOT A RULING; COMMITTED LOCALLY on PH49's word, pushed by PH50): each adopt of a batch has its own id, so a late
+   promote never counts a copy that its own hand-over did not adopt.
+   ★ PART 2d BUILT AND RUN (PH49; §3.65–§3.70; NOT A RULING; COMMITTED AND PUSHED on PH50's word): all rows of a
+   hand-over leave a shard 256 ticks after the last new one, and the thing's own state answers a late copy. Found and
+   cured with it: two second holders (a late envelope of a hull, a late re-home), a late request that started a finished
+   crossing again, a late flush that took a hull's engine away, and a fault of its own guard (a hull at a lowered lease
+   could not leave its parent). G-RETIRED PASSES: every step of ten real hand-overs comes a second time, and nothing
+   changes, bit for bit. One limit can still double a thing: a late request and a late batch of one old hand-over of a
+   loose thing, close together, after two restarts (D-PHYS-1 (cccc)).
+   ★ PART 2e BUILT AND RUN (PH46, PH48; §3.71–§3.72; NOT A RULING; COMMITTED AND PUSHED on PH50's word): a go-token of
+   the orchestrator lives exactly as long as its hand-over, in the RAM and in the store. G-COUNT PASSES as a whole for
+   the first time: a crate's round trip leaves nothing at a shard or at the orchestrator.
+   ★ PART 2f BUILT AND RUN (PH46 to PH48; §3.73–§3.74; NOT A RULING; COMMITTED AND PUSHED on PH50's word): one id, one
+   destination, one batch. Two losses cured: a crate whose grant was lost (a hole that 2d opened in the work tree only),
+   and, older, a crate that flew toward a dead shard.
+   ★ PART 2g BUILT AND RUN, SLICE 2's BUILD COMPLETE (PH46 to PH48; §3.75–§3.76; NOT A RULING; COMMITTED AND PUSHED on
+   PH50's word): no step of a loose thing's hand-over walks the things of its shard. The burst PASSES: 100 crates cross
+   each way between System 7 and the galaxy in one tick, none is lost or doubled, and nothing is left about 5 seconds
+   later. §3.76 item 7 reads the conditions of PH47 and PH48 against the evidence, with each limit. ★ PH50 ("Then
+   continue with the plan"): NEXT F4 (section 4.1; its design: the step 1 plan's §3.77), then one move onto the new
+   `perf` (section 6), as the track recommends.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -454,16 +512,23 @@ These are not the physics track's code. They are listed so that nothing is lost:
 - **The one question now:** A0's size and minor 50 (section 7) — ★ ANSWERED BY PH35.
 - **Data rows (SL6):** A1 before step 3; A3 with the block system; A6 at step 6; the gateway's band if part 3 needs it
   (★ NOT NEEDED: §3.48, the gateway reads no band at run time); D-31's floor when a cluster runs mixed builds.
-- **Wire (SL6):** ★ ANSWERED: the request's `stay` (minor 51, PH46) and the re-solicit's new arm (minor 52, PH47, on
-  four conditions). Owed with slice 2's design: the bound on the destination's batch row, if it needs new data.
+- **Wire (SL6):** ★ ANSWERED: the request's `stay` (minor 51, PH46), the re-solicit's new arm (minor 52, PH47, on four
+  conditions), and the adopt's own id on four new arms (minor 53, PH48). The bound on the destination's batch row came
+  with D10's id (PH48) and needed no more data. An open limit that would need new data, not asked: the late pair of a
+  loose thing (D-PHYS-1 (cccc)).
 - **Corrections not yet confirmed:** C1 (no stored row of a body; `WHY_NO_POSITION` stands), C2 (the longer amend
   list), C3 (the felt acceleration on change, never each tick), C5 (G-TERMINAL's 50.0 m/s and G-ENTRY's figures).
 - **D-TAXON-1.**
 - **Commits and pushes:** the commit of each build. ★ DONE up to PH47: §3.35's fix and F1 are in `75e3368f`, F1b and
   its correction in `ab4a81ae`, S1.8 in `67edfaa1`; PH41 pushed them all with `70d877c3` and `20667c02`. S1.9 part 3 is
   in the commit of PH43 (`4afae407`), and PH43 pushed it. PH47 pushed `db8fc1f3` (PH44's build) and the commit of PH47.
+  ★ ADDED: PH50 pushed `2890088d` (2b and 2c) with its own commit of parts 2d, 2e, 2f and 2g.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
+- **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings
+  B396 to B402), and both lines use wire number 49 (D-PHYS-1 (llll)). The track recommends one move after slice 2,
+  because no part left in slice 2 adds a wire number. The road: a merge of `perf` into the track's branch. The track's
+  commits are pushed, so a rebase would need a forced push, which the track never does.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and
   the window session.
 - **Tolerances:** each step's slice plan, before its gates run (PH-Q14).

@@ -118,12 +118,19 @@ pub(crate) struct ReleaseSide<'a> {
 /// THE SOURCE FLUSHES a driven child's exterior — the reply to a `FlushSource` whose subject is a
 /// `Ship` key. Refused and counted when this realm does not hold that exterior (a stale saga, or a
 /// request for a hull that is not mine) or cannot place the destination.
+///
+/// ★ `holds` says whether the flush is the one of the crossing in flight here (slice 2's part 2d; the step 1 plan's §3.68
+/// item 12). Only that flush holds the child. The place of any other flush goes out, and the flush is counted
+/// (`flushes_late`); before this rule such a flush took the engine away, and nothing gave it back while the hull stayed.
+/// Example: a hull flew from the galaxy into System 7 and back; a late copy of the galaxy's flush comes, and the pilot's
+/// next push still moves the hull.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn flush_exterior(
     transfer: TransferId,
     step_id: u32,
     entity: EntityId,
     to_realm: RealmId,
+    holds: bool,
     config: &StubConfig,
     regions: &RealmRegions,
     placements: &vd_core::placement::PlacementLedger,
@@ -166,8 +173,12 @@ pub(crate) fn flush_exterior(
     };
     // FROZEN: the drive is no longer applied, so the pose shipped stays the truth the destination
     // re-advances from — both sides coast at the same velocity until the hand-over commits, and a
-    // thrust the pilot pushes in those ticks is lost rather than doubled.
-    driven.hold(child);
+    // thrust the pilot pushes in those ticks is lost rather than doubled. ★ Only for the crossing in flight here.
+    if holds {
+        driven.hold(child);
+    } else {
+        stats.flushes_late += 1;
+    }
     let mut row = region;
     row.center = ParentCentre::ORIGIN; // the child's placement in MY frame is not the destination's to read
     row.parent = None;
@@ -179,7 +190,9 @@ pub(crate) fn flush_exterior(
         own = %config.realm,
         pose_frame = ?pose.frame,
         at_tick = pose.universe_tick.0,
-        "EXTERIOR FLUSHED: the hull's authored placement leaves for its new parent, and its drive freezes",
+        holds,
+        "EXTERIOR FLUSHED: the hull's authored placement leaves for its new parent; its drive freezes where this is the \
+         crossing in flight here",
     );
     outbox.push_flow(
         config.orchestrator,
@@ -208,24 +221,35 @@ pub(crate) fn shipped_spin(state: &[u8]) -> DVec3 {
 /// not decode or the destination named is not this realm: an exterior lands only in the realm that
 /// will author it. The effect is [`adopt_child`]; this wrapper keeps the envelope's journal and ack, in their
 /// order before F1 (the journal before the read: registered in the step 1 plan's §3.37).
+///
+/// ★ AN ENVELOPE WITH NO ROW AND NO STATE GUARD WAITS FOR ITS HEAD (slice 2's part 2d; ruling PH49; the step 1 plan's
+/// §3.65 item 2): it goes into the book of waiting steps (`stub::placing`) under the hull's key, with no row and no
+/// acknowledgement, and the head that the orchestrator sends right after it decides it. The head that names this shard
+/// at the envelope's fence brings it back here with `waits.decided` set, and it lands. Example: a copy of a hull's
+/// envelope into System 7 at fence 7 comes after the hull left for the galaxy at fence 9; the hull's head names the
+/// galaxy, so System 7 never adopts the copy.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adopt_exterior(
-    transfer: TransferId,
-    step_id: u32,
-    fence: Fence,
-    entity: EntityId,
-    to_realm: RealmId,
-    pose: StampedPose,
-    spin: DVec3,
-    state: &[u8],
+    arrival: &super::kinds::Arrival<'_>,
     config: &StubConfig,
     regions: &mut RealmRegions,
     side: AdoptSide<'_>,
     applied: &mut super::AppliedSteps,
+    waits: super::placing::WaitSide<'_>,
     tick: UniverseTick,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
+    let super::kinds::Arrival {
+        transfer,
+        step_id,
+        fence,
+        entity,
+        to_realm,
+        pose,
+        spin,
+        state,
+    } = *arrival;
     if applied.is_applied(transfer, step_id) {
         // A redelivery: the journal holds the step, so it is acknowledged again below and adopted no second time.
     } else if side.exterior.holds_at_or_past(RealmId::Ship(entity), fence) {
@@ -234,6 +258,23 @@ pub(crate) fn adopt_exterior(
         // acknowledged only, with no new row, and the hull is never moved back. Example: the galaxy adopted the hull at
         // fence 7; a copy of that envelope comes after the galaxy's row left; the hull flies on where it is.
         stats.exterior_envelopes_late += 1;
+    } else if !waits.decided {
+        waits.book.park(
+            DirectoryKey::Ship(entity),
+            super::placing::PlacingStep::Arrival(super::placing::HeldArrival {
+                transfer,
+                step_id,
+                fence,
+                entity,
+                to_realm,
+                pose,
+                spin,
+                state: state.to_vec(),
+            }),
+            waits.now,
+            stats,
+        );
+        return;
     } else {
         let _ = applied.journal_step(transfer, step_id);
         let adopted = adopt_child(

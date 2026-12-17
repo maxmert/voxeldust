@@ -21,6 +21,7 @@
 //! frame.
 
 use super::kinds::{Arrival, Landing, Restored};
+use super::lives::{InWait, Lives, is_over, step_in_wait};
 use super::{
     Dot, Dots, OwnedTransients, RealmRegions, StubConfig, StubStats, adopt_transient_batch,
     place_arriving_motion,
@@ -51,17 +52,26 @@ pub enum StepOutcome {
 /// consult-before-effect / record-after-effect discipline do not — DEFERRED D-22). It is NEVER a
 /// dest-local key.
 ///
-/// 1d.0 lands ONLY this primitive (NO Transfer-arm receiver yet). The 1d.1 receiver consults it
-/// BEFORE applying a `StubCrossing` step and records AFTER — the ordering-discipline gate is 1d.1;
-/// here we only prove the primitive is idempotent. (An in-mem backing cannot crash mid-step — the
-/// durable crash window is a P3 concern, D-22.)
+/// The receiver consults it BEFORE it applies a step and records AFTER it. (An in-mem backing cannot crash mid-step —
+/// the durable crash window is a P3 concern, D-22.)
 ///
-/// OWED (1d.1, when the receiver feeds this): a RETENTION BOUND — drop a transfer's steps on its
-/// terminal (as the gateway RAM journal does, dropped-whole on terminal/`Bye`), so a long-lived
-/// dest shard does not accumulate one entry per `(transfer, step)` forever. The set cannot grow in
-/// 1d.0 (nothing journals into it yet); the bound belongs with the receiver that knows terminality.
+/// ★ THE ROWS HAVE A LIFE (D3; slice 2's part 2d; rulings PH48 and PH49; the step 1 plan's §3.68 item 1; it closes the
+/// retention bound that this journal owed, D-22): all rows of one hand-over at this shard leave together, W ticks
+/// (`StubConfig::rows_life_ticks`) after the last step that made a NEW row here. A redelivery and a probe change
+/// nothing, so a live saga that sends its step again in each period never keeps a row for ever. A life starts at the
+/// end of the drain that wrote the row ([`Self::end_of_drain`]), so no row leaves too early. A step that comes after
+/// its row left meets the thing's own state (D1, the adopt's state rule, the head of a placing step), so it gives the
+/// same result with its row and without it.
+///
+/// Example: the galaxy's shard takes a crate from System 7. It writes the batch's row at tick 10 and the promote's row
+/// at tick 14, and both rows leave together at tick 270 (W = 256 ticks, 5.12 s at 50 Hz).
 #[derive(Resource, Debug, Default)]
-pub struct AppliedSteps(BTreeSet<(TransferId, u32)>);
+pub struct AppliedSteps {
+    rows: BTreeSet<(TransferId, u32)>,
+    /// The hand-overs that got a new row in this drain: their lives start at its end.
+    fresh: BTreeSet<TransferId>,
+    lives: Lives<TransferId>,
+}
 
 impl AppliedSteps {
     /// Journal one transfer step by its `IdempotencyKey::TransferStep` components (passed as the
@@ -70,7 +80,8 @@ impl AppliedSteps {
     /// [`StepOutcome::AlreadyApplied`] WITHOUT re-effect. A distinct `step_id` or `transfer` is
     /// independent.
     pub fn journal_step(&mut self, transfer: TransferId, step_id: u32) -> StepOutcome {
-        if self.0.insert((transfer, step_id)) {
+        if self.rows.insert((transfer, step_id)) {
+            self.fresh.insert(transfer);
             StepOutcome::FirstApply
         } else {
             StepOutcome::AlreadyApplied
@@ -83,21 +94,46 @@ impl AppliedSteps {
     /// crossing never flips a poseless dot. Read-only (unlike `journal_step`, which records).
     #[must_use]
     pub fn is_applied(&self, transfer: TransferId, step_id: u32) -> bool {
-        self.0.contains(&(transfer, step_id))
+        self.rows.contains(&(transfer, step_id))
+    }
+
+    /// ★ THE END OF THE DRAIN at the local tick `now` (D3; the step 1 plan's §3.68 items 1 and 7): the life of each
+    /// hand-over that got a new row in this drain starts now, and each hand-over whose life of `life` ticks is over
+    /// leaves with all its rows. `life` 0 is disarmed (unit rigs only). It reads the new and the due hand-overs only,
+    /// never the whole journal.
+    pub(crate) fn end_of_drain(&mut self, now: u64, life: u32) {
+        for transfer in std::mem::take(&mut self.fresh) {
+            self.lives.start(transfer, now);
+        }
+        while let Some((_, transfer)) = self
+            .lives
+            .first()
+            .filter(|(since, _)| is_over(*since, now, life))
+        {
+            self.lives.end(transfer);
+            let rows: Vec<(TransferId, u32)> = self
+                .rows
+                .range((transfer, 0)..=(transfer, u32::MAX))
+                .copied()
+                .collect();
+            for row in rows {
+                self.rows.remove(&row);
+            }
+        }
     }
 
     /// ★ How many rows the journal holds (slice 2's census, G-COUNT; the step 1 plan's §3.59). Example: after a
     /// crate's round trip out of System 7 and back, System 7 holds the rows of its release and of the return's
-    /// batch and promote.
+    /// batch and promote, until W ticks after the last one of each hand-over.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
     /// ★ Whether the journal holds no row (slice 2's census).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
     }
 }
 
@@ -120,26 +156,77 @@ struct PendingCrossing {
 /// Drained by `drain_pending_crossing` on the flip. In normal operation it holds ≤(concurrent
 /// inbound transfers) entries transiently — the adopt lands within a few ticks.
 ///
-/// OWED (alongside the 1d.0 `AppliedSteps` retention bound, D-22): a cleanup for an entry whose
-/// entity NEVER adopts (a misrouted crossing). Both need terminal-awareness the dest shard does
-/// not yet have, so both land with the journal-retention slice; neither grows per-tick in a
-/// healthy run.
+/// ★ A WAIT HAS A LIFE, AND THE NEWEST FENCE WAITS (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 4; it
+/// closes the cleanup that this buffer owed, D-22), by the one rule that the placing steps have too
+/// ([`step_in_wait`]):
+/// - the same crossing again (the same hand-over at the same fence) keeps its wait and its start;
+/// - an older crossing never takes the place of the one that waits: refused, counted (`crossings_stale`);
+/// - another crossing at an equal or newer fence takes the place, and its wait starts (`crossings_buffered`); the one
+///   that gives its place is counted as refused (`crossings_stale`);
+/// - a crossing that waits W ticks (`StubConfig::rows_life_ticks`) leaves, counted (`crossings_waited_out`). A live
+///   saga sends its crossing again at the next timeout of its `Promoting` state, so the player lands then.
+///
+/// Example: a late copy of a player's crossing into the galaxy comes after the player went on into System 8. The galaxy
+/// has no dot for the player, so the copy waits here, and it leaves 5.12 s later.
 #[derive(Resource, Debug, Default)]
-pub struct PendingCrossings(BTreeMap<EntityId, PendingCrossing>);
+pub struct PendingCrossings {
+    waiting: BTreeMap<EntityId, PendingCrossing>,
+    lives: Lives<EntityId>,
+}
 
 impl PendingCrossings {
+    /// The crossing of `entity` waits for its dot's adopt from the local tick `now`, by the rule above.
+    fn wait(
+        &mut self,
+        entity: EntityId,
+        crossing: PendingCrossing,
+        now: u64,
+        stats: &mut StubStats,
+    ) {
+        let held = self.waiting.get(&entity).map(|w| (w.fence, w.transfer));
+        match step_in_wait(held, (crossing.fence, crossing.transfer)) {
+            InWait::Same => {}
+            InWait::Older => stats.crossings_stale += 1,
+            InWait::Takes => {
+                let gave_place = self.waiting.insert(entity, crossing).is_some();
+                stats.crossings_stale += u64::from(gave_place);
+                stats.crossings_buffered += 1;
+                self.lives.start(entity, now);
+            }
+        }
+    }
+
+    /// The waiting crossing of `entity`, out of the book.
+    fn take(&mut self, entity: EntityId) -> Option<PendingCrossing> {
+        self.lives.end(entity);
+        self.waiting.remove(&entity)
+    }
+
+    /// ★ THE END OF THE DRAIN at the local tick `now`: each crossing that waited `life` ticks leaves, counted
+    /// (`crossings_waited_out`). `life` 0 is disarmed (unit rigs only). It reads the due entries only.
+    pub(crate) fn end_of_drain(&mut self, now: u64, life: u32, stats: &mut StubStats) {
+        while let Some((_, entity)) = self
+            .lives
+            .first()
+            .filter(|(since, _)| is_over(*since, now, life))
+        {
+            let _ = self.take(entity);
+            stats.crossings_waited_out += 1;
+        }
+    }
+
     /// ★ How many crossings wait for their dot's adopt (slice 2's census, G-COUNT; the step 1 plan's §3.59).
     /// Example: a player's crossing into the galaxy waits here until the galaxy's adopt grant for the player
     /// flips.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.waiting.len()
     }
 
     /// ★ Whether no crossing waits (slice 2's census).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.waiting.is_empty()
     }
 }
 
@@ -163,6 +250,7 @@ pub(crate) fn on_transfer_envelope(
     pending: &mut PendingCrossings,
     owned: &mut OwnedTransients,
     adopt: crate::stub::exterior::AdoptSide<'_>,
+    waits: crate::stub::placing::WaitSide<'_>,
     tick: vd_core::ids::UniverseTick,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
@@ -280,16 +368,19 @@ pub(crate) fn on_transfer_envelope(
             tick,
             stats,
             outbox,
+            waits,
         },
     );
 }
 
 /// ★ AN OCCUPANT LANDS FROM ITS OWN STATE (PH33; reached through `stub::kinds::land`): on its adopted dot where the grant
-/// has flipped, or BUFFERED for the flip to drain (no journal and no ack until the pose and the state are applied).
+/// has flipped, or BUFFERED from the local tick `now` for the flip to drain (no journal and no ack until the pose and
+/// the state are applied; [`PendingCrossings`] says which crossing waits, and how long).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn land_occupant(
     arrival: &Arrival<'_>,
     restored: Restored,
+    now: u64,
     dots: &mut Dots,
     applied: &mut AppliedSteps,
     pending: &mut PendingCrossings,
@@ -318,30 +409,19 @@ pub(crate) fn land_occupant(
                 outbox,
             );
         }
-        None => {
-            // The adopt grant has not flipped yet: buffer for the flip to drain (no journal/ack).
-            // Count a genuine FIRST buffering only — the saga re-emits the crossing at-least-once
-            // (saga.rs Swapping timeout), and each redelivery while still-buffered overwrites the
-            // SAME key (bounded), so an unconditional bump would inflate the counter for ONE
-            // crossing. `insert` returning `None` is the first-insert signal (the same
-            // FirstApply-vs-AlreadyApplied shape as `journal_step`).
-            let first = pending
-                .0
-                .insert(
-                    arrival.entity,
-                    PendingCrossing {
-                        transfer: arrival.transfer,
-                        step_id: arrival.step_id,
-                        fence: arrival.fence,
-                        pose: arrival.pose,
-                        restored,
-                    },
-                )
-                .is_none();
-            if first {
-                stats.crossings_buffered += 1;
-            }
-        }
+        // The adopt grant has not flipped yet: buffer for the flip to drain (no journal/ack).
+        None => pending.wait(
+            arrival.entity,
+            PendingCrossing {
+                transfer: arrival.transfer,
+                step_id: arrival.step_id,
+                fence: arrival.fence,
+                pose: arrival.pose,
+                restored,
+            },
+            now,
+            stats,
+        ),
     }
 }
 
@@ -354,8 +434,7 @@ pub(crate) fn land_occupant(
 /// `!simulates()`-style guard would NEVER match the adopt dot and the crossing could never land. With
 /// the term dropped, both the pre-promote Ghost AND a post-promote `Owned` redelivery match; the
 /// journal returns `AlreadyApplied` on the redelivery, so it re-acks WITHOUT re-applying (a guard that
-/// missed it would fall to `on_transfer_envelope`'s `None` arm and re-buffer into `PendingCrossings`
-/// forever — a permanent strand + `crossings_buffered` inflation).
+/// missed it would fall to `land_occupant`'s `None` arm and wait in `PendingCrossings` with no adopt to come).
 /// Sound because AUTHORITY-UNIQUE guarantees at most one granted non-departing dot per entity here,
 /// AND the saga addresses the crossing envelope (`InterShardFlow::Transfer`) to the DEST node only,
 /// so a widened predicate can never misland on the SOURCE's render-ready dot.
@@ -464,7 +543,7 @@ pub(crate) fn drain_pending_crossing(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    let Some(crossing) = pending.0.remove(&entity) else {
+    let Some(crossing) = pending.take(entity) else {
         return;
     };
     let dot = dots.get_mut(&session).expect("the just-adopted dot");

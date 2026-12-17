@@ -643,14 +643,14 @@ fn closed_form_pass(
     mut owned: ResMut<OwnedTransients>,
 ) {
     let now = clock.universe_tick;
-    for (entity, t) in owned.0.iter_mut() {
+    for (entity, t) in owned.0.walk_motions() {
         if t.status.is_held() {
             let dt_s = now.0.saturating_sub(t.pose.universe_tick.0) as f64
                 * config.tick_dt_s
                 * config.time_multiplier;
-            t.pose = vd_core::kinematics::advance_continuity(
-                vd_core::entity_kind::continuity_of(*entity),
-                t.pose,
+            *t.pose = vd_core::kinematics::advance_continuity(
+                vd_core::entity_kind::continuity_of(entity),
+                *t.pose,
                 DVec3::ZERO,
                 dt_s,
                 now,
@@ -759,6 +759,76 @@ fn g_loose_scale_timing_the_whole_tick_with_things_at_rest_and_the_law_with_fall
             readings[0] / n as f64,
             readings[1],
             readings[1] / n as f64
+        );
+    }
+}
+
+/// ★ G-BURST c3 (D-PHYS-1 (pppp) and (qq); slice 2's part 2g; the step 1 plan's §3.75 item 6: a reading, not a gate):
+/// the whole tick of the home planet's shard with no loose thing and with 10 000 at rest, and alone the two passes that
+/// read each thing at rest: the containment's scan ((pppp)) and the fold of the areas of interest ((qq)). It times the
+/// shard's own schedule, so the rig's check of the indexes is not in it. Three runs of 1 000 ticks each; the
+/// median tick of each run, and the middle run is the reading. Predicted: about 1 ms more a tick, by S1.8's 0.105 µs a
+/// thing.
+///
+/// ★ ADDED after the first reading, whose whole tick cost about 0.5 ms more than the two passes one by one: the two passes
+/// in turn, as the tick runs them. A sum near the whole tick's says that no third pass reads the things at rest.
+/// `cargo test --release -p vd-sim --lib g_burst_c -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn g_burst_c3_the_tick_with_ten_thousand_things_at_rest() {
+    use bevy_ecs::schedule::IntoScheduleConfigs;
+    let reading = |rig: &mut LooseRig, from: u64, schedule: Option<Schedule>| {
+        let mut alone = schedule;
+        let mut from = from;
+        let mut runs: [f64; 3] = std::array::from_fn(|_| {
+            let median = timed(rig, from, |rig: &mut Rig| match &mut alone {
+                Some(pass) => pass.run(&mut rig.world),
+                None => rig.schedule.run(&mut rig.world),
+            });
+            from += 1_000;
+            median
+        });
+        runs.sort_by(f64::total_cmp);
+        (runs[1], runs[2] - runs[0], from)
+    };
+    let mut none = LooseRig::home(system_kind());
+    let (middle, spread, _) = reading(&mut none, GRANT_TICK + 1, None);
+    println!(
+        "G-BURST c3, no loose thing: the whole tick {middle:.2} µs (the spread {spread:.2} µs)"
+    );
+    let n = 10_000_usize;
+    let mut rig = spread_rig(n, 0.0);
+    let mut now = GRANT_TICK;
+    while rig.counts().0 > 0 {
+        now += 1;
+        let _ = rig.tick(now);
+    }
+    assert_eq!(rig.counts(), (0, n), "each thing rests");
+    let (mut scan, mut fold, mut both) = (
+        Schedule::default(),
+        Schedule::default(),
+        Schedule::default(),
+    );
+    scan.add_systems(crate::stub::containment::evaluate_realm_boundaries);
+    fold.add_systems(crate::stub::aoi::evaluate_realm_aoi);
+    both.add_systems(
+        (
+            crate::stub::containment::evaluate_realm_boundaries,
+            crate::stub::aoi::evaluate_realm_aoi,
+        )
+            .chain(),
+    );
+    let mut from = now + 1;
+    for (part, schedule) in [
+        ("the whole tick", None),
+        ("the containment's scan alone", Some(scan)),
+        ("the fold of the areas of interest alone", Some(fold)),
+        ("the two passes in turn", Some(both)),
+    ] {
+        let (middle, spread, next) = reading(&mut rig, from, schedule);
+        from = next;
+        println!(
+            "G-BURST c3, {n} things at rest: {part} {middle:.2} µs (the spread {spread:.2} µs)"
         );
     }
 }
@@ -1167,7 +1237,7 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
     );
     assert_eq!(still.patches_of(&debris(1)), Some(&[1_u64][..]));
     assert_eq!(still.patches_of(&debris(3)), None);
-    let order: Vec<EntityId> = still.iter().map(|(e, _)| *e).collect();
+    let order: Vec<EntityId> = still.walk().map(|(e, _)| *e).collect();
     assert_eq!(order, vec![debris(1), debris(2)]);
     assert_eq!(still.wake_over(&[9]).len(), 0, "nothing rests over patch 9");
     assert_eq!(still.remove(&debris(3)), None, "it never rested here");
@@ -1327,7 +1397,7 @@ fn index_run(kind: NodeKind) {
         let owned = rig.rig.world.resource::<OwnedTransients>();
         assert_eq!(
             (
-                owned.stay_index_is_exact(),
+                owned.indexes_are_exact(),
                 owned.with_stay(stay).collect::<Vec<_>>()
             ),
             (true, holders),
@@ -1383,9 +1453,7 @@ fn index_run(kind: NodeKind) {
         .world
         .resource_mut::<OwnedTransients>()
         .0
-        .get_mut(&debris(1))
-        .expect("the wake moved it")
-        .status = TransientStatus::Held { outbound: Some(b2) };
+        .set_status(debris(1), TransientStatus::Held { outbound: Some(b2) });
     let handoff = |step_id| TransientHandoff {
         transfer: b2,
         step_id,

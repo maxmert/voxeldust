@@ -373,7 +373,8 @@ fn every_arm() -> Vec<InterShardFlow> {
         }),
         // CA-1 S3 arm: the orch→source AwaitAdopt liveness probe (SIDE-EFFECTING, TransferStep-keyed by
         // RE_SOLICIT_STEP; shares `TransientHandoff`). Classified ReDriven, NOT producer-less — so the
-        // golden pin below still asserts exactly TWO producer-less arms.
+        // golden pin below still asserts exactly TWO producer-less arms. ★ A TOMBSTONE since slice 2's part 2f: its
+        // index, its shape and its classes stay pinned.
         InterShardFlow::ReSolicitBatch(vd_wire::intershard::TransientHandoff {
             transfer: TransferId(10),
             step_id: vd_wire::intershard::RE_SOLICIT_STEP,

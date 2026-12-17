@@ -6399,8 +6399,8 @@ runs its tests red, and then builds the rules.
 ### 3.61 PH48: slice 2's build, part 2b: the state guard (D1), the loose saga's start (D2a) and the promote alone (D2b) (2026-12-16; ruling PH48; the track's decisions under PH30; NOT A RULING)
 
 Not a ruling. The build of 2b in §3.60's order. No new data, no wire arm and no change to a store record. B74:
-targeted runs only. Each result says RUN or NOT RUN. COMMITTED LOCALLY on PH49's word (PH48 is not a commit
-word).
+targeted runs only. Each result says RUN or NOT RUN. COMMITTED LOCALLY on PH49's word, pushed by PH50 (PH48 is not
+a commit word).
 
 **1. D1, the state guard, as built.**
 1. ONE RULE (`vd_sim::authority::Authority::step_is_late`): an owned copy is late against a step at its own fence
@@ -6679,7 +6679,7 @@ subject is the realm's key), runs the gates, and then builds the rules.
 
 Not a ruling. The build of 2c by §3.62, in its two stages (§3.62 item 12): first the arms and the ids with today's
 meaning, then the rules. B74: targeted runs only. Each result says RUN or NOT RUN. COMMITTED LOCALLY on PH49's
-word (PH48 is not a commit word).
+word, pushed by PH50 (PH48 is not a commit word).
 
 **1. Stage 1, as built: the arms and the ids with today's meaning.**
 1. THE WIRE. Minor 52 (PH47): `InterShardFlow::TransientReSolicit` (disc 46). Minor 53 (PH48): on `InterShardFlow`,
@@ -6855,7 +6855,7 @@ Not a ruling. The track asked for a review of 2c before its report. The review f
 second holder that rule E-1 can make at a re-solicit, two gaps of HR4, and four claims in §3.63 and DEFERRED that said
 more than the runs. This item cures the defect and the second holder, closes the gaps and corrects the claims. No new
 data, no wire arm and no change to a store record. B74: targeted runs only. Each result says RUN or NOT RUN.
-COMMITTED LOCALLY on PH49's word (PH48 is not a commit word).
+COMMITTED LOCALLY on PH49's word, pushed by PH50 (PH48 is not a commit word).
 
 **1. The findings (read in the code; items 2 to 6 run them).**
 1. THE GAP IN E-3 AGAIN (★ CORRECTS §3.63 item 5.2). A batch with no item that came again read only the kept batch of
@@ -7016,6 +7016,1393 @@ the other ticks.
 
 **10. Next: 2d** (D3, the limit on the rows), as §3.63 item 9. Its design list before D3 opens the row's window:
 limits 11.1 and (b), and the end of R1's wait (item 7, (bbbb)).
+
+### 3.65 PH49: slice 2's part 2d: the rows' life (D3) and the guards that it needs first: the design and the gates before the code (2026-12-17; ruling PH49; the track's decisions under PH30; NOT A RULING)
+
+Not a ruling. PH49 says "proceed", and the item that the report named is 2d: D3, the limit on the rows (§3.59 D3; §3.60
+item 1.3). §3.64 item 10 puts three items on 2d's list before D3 opens the row's window: limit 11.1, limit (b) and the
+end of R1's wait ((bbbb)). This section is the design and the gates, written before any code of 2d. Each item is the
+track's decision under PH30. Each fact is read in the code and NOT RUN, unless it says RUN. No item needs a new field or
+a new wire arm (item 10). B74: targeted runs only.
+
+**1. What a dropped row opens (read in the code, NOT RUN).** Today a shard keeps each row for its whole life, so in one
+life a late copy of a step meets its row. D3 drops the rows. Then each step must answer a late copy from the state
+alone. The steps that keep a row, and their answer with no row:
+- the loose batch at a destination (step 11): D10 gives a late copy a new id, and the orchestrator discards it
+  (G-LATE-7). Two limits stay: 11.1 (item 3) and (b) (item 4);
+- the loose release, retire and abandon at a source, and the loose promote (step 12) and discard (step 17) at a
+  destination: each acts on a copy by its batch or by its id, so a late copy finds no copy and changes nothing;
+- the durable crossing (step 8) with no dot: it waits in `PendingCrossings` for an adopt that does not come (G-LATE-8;
+  item 5);
+- the durable promote and demote: D1 on the dot; with no dot each is a counted no-op;
+- H1, A HULL'S ENVELOPE AFTER THE HULL LEFT (§3.61 item 5): no state guard. The realm holds no lease of the hull, so it
+  adopts the hull again: a second holder;
+- ★ H2, A RE-HOME AFTER ITS THING LEFT THE TARGET (found by this design): no state guard. `re_home_is_late` finds no dot
+  and no lease, so `re_home_apply` restores the thing from its bytes again: a second holder, for a player and for a
+  hull.
+
+H1 and H2 are older than D3: a restart of the destination drops its rows today (the rows are in RAM). So their red tests
+need no D3. Example: a re-home lands a player in System 7 at fence 4, and the player then crosses into the galaxy at
+fence 5. System 7's shard restarts, and a copy of the re-home comes after that. Today System 7 restores the player from
+the bytes, so the player exists in System 7 and in the galaxy.
+
+**2. THE HEAD DECIDES A STEP THAT PLACES A THING (the cure of H1 and H2).** A hull's envelope and a re-home each carry
+the fence of the directory's commit, and the orchestrator sends each one only after that commit (`saga.rs`:
+`EmitCrossing` and `ReHomeAdopt` in the `CasWon` batch). So at a first delivery the directory names the receiver at the
+step's fence, and at a late copy it names another node or a newer fence. The rule:
+1. THE HEAD COMES RIGHT AFTER THE STEP. In the commit's batch, and at each re-send of the step, the orchestrator sends
+   the subject's head (the existing `DirectoryReply::Head`, the record that its directory holds) to the receiver right
+   after the hull's envelope and right after a re-home. One lane carries both (`MsgClass::Saga`), and a lane keeps its
+   order (`sim::io::Transport` contract 3), so the head comes in the step's own delivery. A player's crossing does not
+   get it: its dot is adopted only on its own grant from the head (`OpenInputSlot`, `HeadRead`, the grant), which is
+   this rule already.
+2. A placing step that meets no row and no state guard (D1) waits (`PlacingSteps`, keyed by its subject; the step with
+   the larger fence stays). D1 reads the state when the step comes, before the head behind it, so a head never makes its
+   own step look late.
+3. A head of the subject decides its waiting step before the head does what it does today: a head that names this node
+   at the step's fence applies the step (journaled and acknowledged, as today); a head at a newer fence, a head that
+   names another node at the step's fence, or no record refuses it, counted (`placing_steps_refused`), with no row and
+   no acknowledgement; a head at an older fence leaves it waiting.
+4. A step that still waits at the end of its drain asks for the head (`DirectoryOp::HeadRead`). A step that waits W
+   ticks leaves, counted (`placing_steps_waited_out`). A live saga sends its step again.
+
+★ CORRECTED before any code (2026-12-17): the first form sent the head BEFORE the step, and the receiver kept each head
+to the end of the next tick (`KnownHeads`). But a head does what a head does today as it comes. At a realm that holds a
+copy of the hull re-planted from its file (F1b's boot window, before the realm's own head read is answered), a head
+before the envelope gives the realm the lease at the step's fence (`resolve_exterior_head`), and D1 then refuses the
+envelope as late: the stale copy stays, and the hull's true state is lost. With the head after the step, D1 reads the
+realm's state first. `KnownHeads` is deleted: after this correction it saves only one head read, after a head that comes
+before its step.
+
+Cost: one head for each hull crossing and each re-home, and a head read only where the head did not come in the step's
+delivery (a lost or reordered head, a restart). No pass. Crash: a restarted shard loses `PlacingSteps` (RAM); a late
+copy there waits for a head read, and a live saga sends its step again. THE LIMITS (registered, NOT RUN): (1) a late
+copy of a step and a late copy of its head that come together, in that order, still place the thing. Both copies must
+come late, one after the other. A mesh that loses messages (today's) sends no such copies; a fabric that sends a message
+twice makes the pair only by chance. (2) A fabric that puts a head before its step (the test fabric can) brings back the
+corrected fault, only in F1b's boot window. Example: a copy of a hull's envelope into System 7 at fence 7 comes after
+the hull left for the galaxy at fence 9. System 7 asks for the hull's head, which names the galaxy at fence 9, so System
+7 refuses the envelope, and the hull flies on in the galaxy only.
+
+**3. LIMIT 11.1: A THING THAT COMES BACK MEETS A LATE COPY.** Today an item that meets an `Arriving` copy of another
+batch is refused (D1), and its batch is kept with no item (E-3). Where the waiting copy is the late one, the saga then
+promotes the kept batch and retires the source's copy, so the thing is lost with no count. Of the two hand-overs one is
+late, because a source starts a hand-over only for a thing that it holds. The cure:
+1. such an item waits: its batch is not applied (no row, no copy, no acknowledgement), counted
+   (`transient_items_waited`);
+2. its saga waits in `AwaitAdopt`. The timeout there sends D5's re-solicit (★ MOVED from 2f into 2d; it replaces the old
+   probe `ReSolicitBatch`, which a live source answers with nothing; the new arm is also a send to the source, so it
+   keeps the probe's part for a dead source). The source ships the batch again (`re_ship_items`);
+3. the late copy's acknowledgement brings its discard (no saga), so the next delivery lands;
+4. where the waiting copy is the current one, the late batch has no saga, so nothing sends it again.
+
+Example: a late copy of a crate's old batch waits in the galaxy as (B1, a1), and the crate comes back from System 7 in
+B2. The galaxy does not apply B2. The orchestrator discards (B1, a1), and at B2's next timeout System 7 ships B2 again;
+the galaxy adopts it.
+
+**4. LIMIT (b): A HAND-OVER'S ROWS OUTLIVE ITS COPIES HERE.** When a hand-over's rows come due, an `Arriving` copy of
+its batch or a kept batch of it that lives here keeps them: its queue entry comes again at that tick (one lookup by stay
+and one in the kept set; no walk). So one batch never gets two ids in turn at one shard.
+
+**5. D3, THE ROWS' LIFE (§3.59's D3), with these choices:**
+1. a step of a hand-over at this shard is each `journal_step` and each `is_applied` of it (a redelivery is a step), so a
+   live saga's re-drive keeps its rows;
+2. one queue in the order of the ticks, with an entry (tick, hand-over) for each step; an entry whose hand-over has a
+   newer step is passed over (one lookup). Each tick drops the rows of the due hand-overs (a range of the set by
+   hand-over);
+3. W = 32 × the saga's re-drive period: 256 ticks at the defaults, about 5 s at 50 Hz, so a step that is lost 31 times
+   in a row still meets its row. One value in `StubConfig`, derived as `request_ttl_ticks` is (no literal);
+4. the discard's rows and its poison (step 11) are in the same queue;
+5. a crossing that waits for its dot (`PendingCrossings`) leaves W ticks after it came, counted (`crossings_waited_out`;
+   G-LATE-8), and `PlacingSteps` (item 2) leaves the same way.
+
+Cost: one queue entry for each step; each tick a pass over the due entries only; no walk over the rows, the things, the
+sagas or the children. A shard keeps about W ticks of rows.
+
+**6. THE END OF R1'S WAIT ((bbbb)), candidate (a).** A re-ship of a copy that the hand-over shipped (`Held { Some(B) }`
+or `Departing { B }`) converts its pose without the exit and entry re-checks. The destination's own scan then decides
+where the thing goes next, with one holder at each tick. A conversion that cannot run (no head book at its instant)
+still ships nothing (R1); the book's next instant ends that wait. Candidate (b), the retire with the proof's outcome,
+needs a new field, so it is refused. Example: a crate falls from System 7's space into a planet's realm, and the
+planet's shard restarts before the promote. The planet moves on along its orbit. At the re-solicit System 7 ships the
+crate at its frozen place, now outside the planet's realm. The planet adopts it; after the promote, its scan hands the
+crate up into System 7. ★ ADDED before the run (PH1 and PH16): for those ticks the planet's law steps a thing that
+lies outside the planet's region. Only the planet's own pull acts on it, so the error is the parent's pull that is not
+counted, the same kind as PH16's step at an edge, for more ticks. It ends at the scan's hand-over. Registered, not
+measured.
+
+**7. The gates (each prediction is written before its run).**
+- G-PLACE-HULL (vd-sim; a star system's and a planet's shard kind; H1): a realm with no row and no lease of a hull gets
+  the hull's envelope at fence 7, and after it the hull's head (i) at fence 9 on another node, (ii) at fence 7 on this
+  node, (iii) none, (iv) at fence 6 on this node. Required: (i) no adoption, no row, no acknowledgement,
+  `placing_steps_refused` 1; (ii) the hull adopted and acknowledged once; (iii) and (iv) a head read sent, and the step
+  waits (nothing adopted, nothing acknowledged). Predicted on today's code: (i), (iii) and (iv) FAIL (the hull is
+  adopted and acknowledged at once; in (i) the head then drops only the lease); (ii) PASS (a gate that the rule must
+  keep).
+- G-PLACE-REHOME (vd-sim; both kinds; H2): a target with no row and no dot gets a player's re-home at fence 4, and in a
+  second run a hull's re-home, each with a head after it as in G-PLACE-HULL (i) to (iv). Predicted on today's code: (i),
+  (iii) and (iv) FAIL (the thing is restored and acknowledged at once); (ii) PASS.
+- G-PLACE-WAIT (vd-sim): a placing step with no head leaves after W ticks, counted. A gate of a new set (no red run).
+- ★ G-PLACE-STALE (vd-sim; both kinds; the correction): a realm that holds a copy of the hull re-planted from its file,
+  with no lease (F1b's boot window), gets the envelope at fence 9 and then the head at fence 9 that names it. Required:
+  the hull is adopted from the envelope (its place and motion the envelope's, its lease at fence 9), acknowledged once.
+  Predicted on today's code: PASS (today the envelope adopts at once); after the build: PASS. Its control, the head
+  BEFORE the envelope, is predicted to FAIL after the build (the envelope refused as late, the copy's place kept): the
+  reason for the correction. ★ ADDED before the run: the control FAILS on today's code too (D1 since PH48 refuses the
+  envelope once the head gives the lease). Its test asserts the failure's readings, so it stays green while the fault
+  shows, and it pins the limit (2) of item 2.
+- G-HEAD-PUSH (vd-node): a hull's exterior walk and a re-home send the subject's head right after the step, in the
+  commit's batch and at each re-send. Predicted on today's code: FAILS (no head is sent). ★ ADDED before the run (its
+  cases): (a) the exterior walk's commit through the whole path: the destination gets the envelope, then the head that
+  names it at the new fence; (b) the promote's timeout: the envelope, the head, then the promote; (c) the re-home's
+  commit: the re-home, then the head that names the target; (d) the re-home's timeout: the re-home and the head again;
+  (e) a player's envelope at the promote's timeout: the envelope and the promote, and no head. (a) to (d) are predicted
+  to FAIL today; (e) is predicted to PASS today and after the build.
+- G-COMEBACK (vd-sim; both kinds; 11.1): a destination holds (B1, a1) of a crate as `Arriving`, and batch B2 brings the
+  crate. Required: no row for B2, no acknowledgement, `transient_items_waited` 1; after the discard of (B1, a1) and B2's
+  next delivery, the crate is `Arriving` under B2 and acknowledged. Predicted on today's code: FAILS at its first assert
+  (B2 is kept with no item and acknowledged).
+- G-ADOPT-RESOLICIT (vd-sim's saga and vd-node): a saga in `AwaitAdopt` sends D5's re-solicit at its timeout. Predicted
+  on today's code: FAILS (it sends `ReSolicitBatch`).
+- G-STRAND (vd-sim; both kinds; (bbbb)): a source holds a crate as `Departing { B }` at a frozen place that its
+  destination's region no longer holds (the entry re-check refuses). At a re-solicit, required: the batch ships the
+  crate at the converted place; `transient_re_solicits_refused` 0. Predicted on today's code: FAILS (nothing ships;
+  refused 1). ★ CORRECTED before the run: the rig is G-EXIT-3's, so its re-check is the exit's (the frozen place lies
+  inside the source's own realm again). One flag (`stale_exit_check`) controls the exit's and the entry's re-check, so
+  the exit's refusal stands for the entry's. G-EXIT-3's item 4 (R1 in the same rig) is CORRECTED at the build into R1's
+  other cause, a missing head book.
+- G-ROWS-DROP (vd-sim): a hand-over's rows stay W − 1 ticks after its last step and are gone at W; a step at tick t + k
+  keeps them to t + k + W. A gate of a new property (no red run); its control (no drop) FAILS.
+- G-TWO-IDS (vd-sim; (b)): a batch's rows come due while its `Arriving` copy waits, and a copy of the batch comes.
+  Required: it takes the waiting copy's id. A gate of a new property; its control (rule 4 off) is predicted to FAIL with
+  two ids.
+- G-LATE-8 and G-COUNT's rows: predicted to PASS after D3 (G-COUNT's tokens stay red for 2e).
+- The older tests that give a rig a hull's envelope or a re-home with no head: predicted to FAIL after item 2, each
+  ★ CORRECTED with the head that its commit sends (listed at the build).
+- After the build: G-IDENTICAL for each rule, and the crossing matrix with the coast check (T1–T6) on its hull and
+  re-home cells. Their bounds do not change.
+
+**8. What a crash loses, and the cost (PH35).** No crash loses more than today. A restarted shard loses its rows, its
+queue, `PlacingSteps` and `PendingCrossings` (RAM, as today); the guards answer each late copy, and a live saga sends
+its step again. The cost: one queue entry for each step, and each tick a pass over the due entries; one head for each
+hull crossing and each re-home; a re-solicit only at an `AwaitAdopt` timeout. No pass over the things, the rows, the
+sagas or the children.
+
+**9. The order.** 2d-1: the red runs of G-PLACE-HULL, G-PLACE-REHOME, G-HEAD-PUSH, G-COMEBACK, G-ADOPT-RESOLICIT and
+G-STRAND on today's code, with G-PLACE-STALE's run; then items 2, 3 and 6 with their gates and the older tests. 2d-2:
+items 4 and 5 (D3) with G-ROWS-DROP, G-TWO-IDS, G-LATE-8 and G-COUNT's rows. Then the targeted runs (vd-sim, vd-node,
+vd-harness and the 19 files of vd-tests) and the records.
+
+**10. SL6.** No new field and no new arm. The head is the existing reply with the record that the receiver gets when it
+asks; the commit only sends it right after the step. D5's arm (PH47) is sent at one more phase. The batch arm is the
+existing one.
+
+### 3.66 PH49: slice 2's part 2d-1: the red runs on today's code (2026-12-17; ruling PH49; the track's decision under PH30)
+
+NOT A RULING. The gates of §3.65 item 7 ran on `2890088d` with this change's tests, before any code of the build. Each
+prediction was written before its run. Every reading below agrees with its prediction.
+
+1. G-PLACE-HULL (vd-sim; the test stops at its first shard kind, a star system's): FAILED as predicted. The readings
+   are (adoptions, the place along x, the lease, acknowledged, the row, refused, a head read):
+   - (i) the head at fence 9 on another node: (1, 300 m, none, yes, yes, 0, no). The hull is adopted and acknowledged
+     at once, and then the head removes only the lease;
+   - (ii) the head at fence 7 on this node: (1, 300 m, fence 7, yes, yes, 0, no), as required;
+   - (iii) no head: (1, 300 m, fence 7, yes, yes, 0, no);
+   - (iv) the head at fence 6 on this node: (1, 300 m, fence 6, yes, yes, 0, no). ★ FOUND: an older head lowers a
+     held lease (fence 7 → 6).
+2. G-PLACE-REHOME: FAILED as predicted. The player: each case restores the player at once (owned at fence 4,
+   acknowledged, its row kept); (ii) as required. The hull: the readings of G-PLACE-HULL, at 900 m.
+3. G-PLACE-STALE: PASS as predicted. Its control shows the fault on today's code, as predicted: the copy stays at
+   300 m, the lease at fence 9, the envelope is acknowledged as late, and the adoptions stay at 1.
+4. G-HEAD-PUSH (vd-node): (a) FAILED as predicted (the destination gets the envelope alone; the required head names it
+   at fence 2); (c) FAILED as predicted (the target gets the re-home alone); (e) PASS as predicted. (b) and (d) did not
+   run (each test stops at its first failed assert).
+5. G-COMEBACK: FAILED at its first assert, as predicted. At B2's first delivery the destination keeps B2 with no item,
+   acknowledges it with a new adopt id and journals it. The discard of (B1, a1) then removes the crate. At B2's next
+   delivery the destination acknowledges B2 again. At the end no copy of the crate is held. ★ This is the loss that
+   limit 11.1 cures: the orchestrator promotes the empty B2, and System 7 releases the crate.
+6. G-ADOPT-RESOLICIT: FAILED as predicted, in vd-sim's saga (`EmitReSolicit`) and in vd-node (`ReSolicitBatch` at
+   fence 2).
+7. G-STRAND: FAILED as predicted (nothing ships, the copy stays `Departing`, refused 1).
+8. A defect of the test, CORRECTED before the build: G-PLACE-REHOME's first run stopped in a test helper, because the
+   shard also sends the orchestrator a message of another type at a re-home, which does not decode as a flow. The new
+   gates read the flows as the older re-home tests do (`saga_ack_to_orch`: a message that does not decode is passed
+   over). G-PLACE-HULL and G-PLACE-REHOME now compare their four cases in one assert, so a red run shows every reading.
+
+REGISTERED, NOT CURED by 2d: (iv)'s lowered lease. A head that names this node sets the hull's lease at the head's
+fence, also when the head is older than the held lease. On the orchestrator's FIFO lane each head is the directory's
+record at its sending, so an older head after a newer one needs a fabric that reorders. A rule that keeps the larger
+fence would conflict with D-PHYS-1 (jj) (the fence starts again after a revoke). Its cost after D3: example, the galaxy
+holds a hull at fence 7, and a reordered head at fence 6 lowers its lease. When the hand-over's rows are gone, a late
+copy of its envelope at fence 7 passes the state guard and waits; the next head names the galaxy at fence 7 and applies
+it, and the hull goes back to the envelope's place. It needs a reordered head and a late copy past W, both on a lane
+that the transport's contract 3 keeps in order.
+
+### 3.67 PH49: slice 2's part 2d-1: the build, its choices and its new gates (2026-12-17; ruling PH49; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. §3.65 items 2, 3 and 6 are built. This section states the choices that the build made, the older tests
+that it corrected, and the new gates. Each prediction below was written before its run; the readings are in item 5.
+
+**1. What was built.**
+- vd-sim: `stub/placing.rs`, the book of steps that wait for their head (`PlacingSteps`), the head's verdict, the asks
+  and the wait-out; the two landing paths (`exterior::adopt_exterior`, `saga_arms::on_re_home`) wait there where the
+  step has no row and no state guard; each head decides its waiting step before it does what it did before.
+- vd-sim: limit 11.1 in `transient::adopt_transient_batch`; (bbbb)'s end in `transient::re_ship_items`; the saga's
+  `AwaitAdopt` timeout sends D5's re-solicit.
+- vd-node: `crossing::push_head_after` sends the subject's head right after a hull's envelope and after a re-home, in
+  the commit's batch and at each re-send.
+- W is one value, `rows_life_ticks` (32 re-drive periods, 256 ticks at the defaults). Both launchers state it to each
+  shard (`VD_ROWS_LIFE_TICKS`); 0 disarms it, in the unit rigs only.
+
+**2. The choices that the build made (each is the track's decision under PH30).**
+1. One generic call decides at each head, whatever the key names. So a re-home whose key names no thing waits too, and
+   then gets its old answer (`re_home_no_entity`).
+2. An envelope's pose is placed in this realm's frame when the envelope comes, as before, and waits placed. A re-home
+   waits as its command, and its landing places it, as before.
+3. A decided step goes through the same landing path again, so the row and the state guard are read again there.
+4. A re-home that its head applies after the shard lost its realm's lease leaves, counted (`re_home_without_realm`), as
+   at its arrival. A live saga sends it again.
+5. The head's lock (`in_transfer`) is not read, as before.
+6. The shard asks once in a drain for each subject whose step came in that drain and still waits.
+
+**3. ★ FOUND BY READING THE BUILD, before its gate's first run: A STEP IS ITS HAND-OVER AND ITS FENCE.** The book's
+first form took a step for a second delivery when its hand-over was the same. But a saga's re-home keeps the saga's id,
+and a second re-home of the same saga has a newer fence. Example: the galaxy's shard dies after a hull's commit; the
+saga re-homes the hull to System 7 at fence 8, and the head is lost; the orchestrator loses contact with System 7 and
+re-homes the hull at fence 9, again to System 7 when the contact is back. If System 7 still waits with the step at fence
+8, the first form keeps the old step and drops the new one. The head at fence 9 then refuses the old step, so the hull
+lands only at the saga's next re-send. The cure: a second delivery has the same hand-over and the same fence.
+G-PLACE-BOOK d is its red test.
+
+**4. The new gates (each prediction is written before its run).**
+- G-PLACE-WAIT (vd-sim; both kinds; a hull's envelope and a player's re-home): a step with no head comes at the local
+  tick 10, with W = 256. Required: it waits at tick 265, and at tick 266 it is gone, counted once
+  (`placing_steps_waited_out`), with nothing landed, no row and no acknowledgement. The shard asks for the head at tick
+  10, and not at tick 11. The step comes again at tick 267 with its head, and it lands. With W = 0 the step still waits
+  at tick 2 570. Predicted: PASS.
+- G-PLACE-BOOK (vd-sim; the book alone): (a) the same step again keeps the wait and its start; (b) a step at a smaller
+  fence is refused, counted, and the waiting one stays; (c) a step of another hand-over at a larger fence takes the
+  place, the old one is counted as refused, and its wait starts again; (d) the same hand-over at a larger fence takes
+  the place too. Predicted on the book's first form: (a) to (c) PASS, (d) FAILS. After the cure: PASS.
+- G-PLACE-VERDICT (vd-sim): the verdict's cases for a step at fence 7: no record, fence 9 on this node, fence 9 on
+  another node and fence 7 on another node refuse it; fence 7 on this node applies it; fence 6 on either node leaves it
+  waiting. Predicted: PASS.
+- G-PLACE-LEASE (vd-sim; both kinds): a player's re-home waits, the shard loses its realm's lease, and the head names
+  this shard at the re-home's fence. Required: nothing lands, no acknowledgement, `re_home_without_realm` 1, and the
+  book is empty. Predicted: PASS.
+- The fences of `tests/tests/crate_isolation.rs`: `stub/placing.rs` joins the three lists of crossing modules that may
+  not name a realm's own position, the law, or a kind of thing. Predicted: PASS.
+
+**5. The readings (2026-12-17; targeted runs, B74).**
+1. The gates of §3.65 after the build: G-PLACE-HULL, G-PLACE-REHOME, G-PLACE-STALE with its control, G-HEAD-PUSH (a) to
+   (e), G-COMEBACK, G-ADOPT-RESOLICIT and G-STRAND PASS.
+2. G-PLACE-VERDICT, G-PLACE-LEASE and the fences PASS at their first run. G-PLACE-WAIT's first run stopped in a test
+   helper (it took the subject's entity from the key, and a `Ship` key gives none there), CORRECTED; then it PASSES.
+3. ★ G-PLACE-BOOK FAILED at (d) on the book's first form, as predicted: the step at fence 7 waits, 0 refused, its wait
+   from tick 10; the required reading is the step at fence 9, 1 refused, its wait from tick 20. (a) to (c) read as
+   required. After the cure of item 3 it PASSES. ★ ADDED with the cure, before its run: (e) the same hand-over at a
+   smaller fence is refused, counted, and the waiting step stays.
+4. The older tests that this build corrected, each ★ CORRECTED in its text, as §3.65 item 7 predicted:
+   - with the head that their commit sends: `handoff.rs` 4, `containment.rs` 2, `crossing.rs` 1, `late.rs` G-LATE-4,
+     G-D1-HULL and G-D1-REHOME, `kinds.rs` G-REHOME-RESTORE a, b, c, d and G-HULL-REHOME e, f, g, and
+     `walker/seam.rs` G-REHOME-RESTORE f, g;
+   - `adopt.rs`: G-EXIT-3 item 4 (R1's other cause, a missing head book) and the table of the re-solicit (its case 4 in
+     two parts: the exit's refusal ships, the missing head book does not);
+   - vd-node: two tests of the old probe at `AwaitAdopt`, which is D5's re-solicit now.
+5. The whole runs of the changed crates: vd-sim's library 851 PASS, G-LATE-8 FAILED as predicted (2d-2), 9 ignored;
+   vd-node's library 233 PASS; vd-harness's library 98 PASS.
+6. vd-tests (20 files and the library; the chord-error test skipped, as before): the crossing matrix 14 PASS, with the
+   coast check's bounds unchanged. The reds are the known ones, with unchanged messages: M4 (f) (the seam that left),
+   the 2 registered tests of `frame_conversion_e2e`, and G-COUNT for 2d-2 and 2e (6 rows at each shard after two round
+   trips, 12 after four; 4 and 8 go-tokens).
+7. `cargo fmt` clean; clippy with `-D warnings` clean on vd-sim, vd-node, vd-harness and vd-tests. vd-bins shows one
+   lint, in `disk_cache.rs:158`, a file that this track does not touch.
+8. NOT RUN: vd-bins' own tests, HR5's coverage, the cluster gates (B74; they are owed).
+
+### 3.68 PH49: slice 2's part 2d-2: the rows' life (D3): the design corrected and the gates before the code (2026-12-17; ruling PH49; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. §3.65 items 4 and 5 are the first design of this part. A reading of the code before the build found faults
+in that design and one older fault beside it. This section corrects them and states the gates. It is written before any
+code of 2d-2. Each item is the track's decision under PH30. Each fact is read in the code and NOT RUN, unless it says
+RUN. No item needs a new field or a new arm. B74: targeted runs only.
+
+**1. ★ CORRECTED: THE ROWS' LIFE COUNTS FROM THE LAST NEW ROW (it replaces §3.65 item 5.1).** The first form renewed the
+life at each step, a redelivery too. Then a live saga that sends its step again in each period keeps the row for ever.
+Where the row is what stops the step, the hand-over never ends. Example: the galaxy adopts a crate, and then loses its
+realm's lease for some seconds. It drops the waiting copy and keeps the batch's row. The saga asks System 7 again in
+each period, and System 7 ships the crate again. The row says "applied", so the galaxy sends nothing (§3.63 item 6,
+limit (a)). With a renewal at each delivery this never ends. With the corrected rule the row leaves W ticks after the
+adopt, and the next delivery lands the crate. The rule:
+1. all rows of one hand-over at one shard leave together;
+2. their life counts from the last step that made a new row there. A redelivery and a probe (`is_applied`) change
+   nothing;
+3. a life starts at the end of the drain that wrote the row. So no row can leave too early.
+
+**2. The three books share one rule.** A row, a crossing that waits for its dot and a placing step that waits for its
+head each leave W ticks after their start. One helper holds the starts (`stub/lives.rs`, `Lives`): the start of each
+key, and the same starts in the order of the ticks. Each drain reads the due entries only. The book of §3.67 takes the
+helper in place of its own index (HR3).
+
+**3. ★ CORRECTED: THE LOOSE ADOPT READS THE STATE FIRST (it replaces §3.65 item 4).** The first form kept a row alive
+while a copy of its batch lives here. That needs two lookups at each due entry, and a kept row brings back the wait of
+item 1. The corrected form lets the row leave, and the adopt answers from the state, so it gives the same result with
+its row and without it:
+1. a copy of this batch waits here as `Arriving`, or the batch is kept here: its id goes again. Nothing lands, and
+   nothing new is kept;
+2. the shard holds the thing in this batch's stay (held, leaving or at rest): an item changes nothing and gets no
+   answer, as today (G-LATE-1). A batch with no item is kept at its first delivery, as today, because the source and the
+   destination can be one shard (E-1 and E-2 give the thing this batch's id there);
+3. the shard holds nothing of this batch: at a first delivery the item lands or the batch is kept (E-3); at a
+   redelivery a batch with no item is kept again, and a batch with an item gets no answer.
+So one batch never gets two ids at one shard, also after its row left. ★ Two faults of the first draft of this rule,
+found by reading before any code: it kept nothing in case 2, so a hand-over inside one shard that moves no thing would
+wait without end; and it let an item land beside a kept batch, so one batch had two ids.
+
+**4. ★ CORRECTED: A CROSSING THAT WAITS FOR ITS DOT (`PendingCrossings`, §3.65 item 5.5).** Today the book takes each
+delivery in place of the one that waits. So a late copy of an older crossing takes the place of the newer one. The rule
+is the one of the placing steps (§3.67 item 2):
+1. the same crossing again (the same hand-over at the same fence) keeps its wait and its start;
+2. an older fence never takes the place of a newer one: refused, counted (`crossings_stale`);
+3. another crossing at an equal or newer fence takes the place, and its wait starts (`crossings_buffered`). ★ ADDED
+   before the code: the crossing that gives its place is counted as refused (`crossings_stale`), as a placing step is;
+4. a crossing that waits W ticks leaves, counted (`crossings_waited_out`).
+★ CORRECTED: the claim that a live crossing never leaves is wrong. In `Demoting` the saga sends only the Demote again.
+So a crossing can leave there. Then the first timeout of `Promoting` sends the crossing and the Promote again, and the
+player lands: the cost is one re-drive period (8 ticks).
+
+**5. ★ FOUND BY READING: A LATE REQUEST STARTS A FINISHED CROSSING AGAIN (older than D3; the cure joins this part).**
+For a loose thing this is (lll). For a player and a hull it is not registered before. The orchestrator takes a crossing
+request of a player, reads who holds the player now, and starts a crossing. It does not compare the request's fence with
+the directory's. Example: a player goes from System 7 into the galaxy and comes back. A late copy of the first request
+comes, at fence 1; the directory names System 7 at fence 3. The orchestrator starts the first crossing again, with the
+first id, from System 7 to the galaxy. A hull's request has one more check (the sender must hold the hull), and a hull
+that came back passes it. In one life the galaxy still holds the first crossing's rows, so it acknowledges the crossing
+and the Promote and does nothing: no shard holds the player whole until the rows leave. THE GUARD (D1 at the request):
+a durable request at a fence older than its subject's head is late. It starts nothing and is counted
+(`crossing_request_late`). No new data: the request carries its fence today. ★ ADDED after a review, before any code: a
+wrong refusal would not heal (no reply; the source's latch keeps its fence), so the guard needs this fact: THE HOLDER'S
+FENCE IS THE HEAD'S FENCE. The evidence, read in the code:
+1. in the directory only the two commits of a saga (the crossing's and the re-home's) raise a player's or a hull's
+   fence. A shard asks a grant of such a key at the first fence only, which raises nothing, and no program of the game
+   sends the abort that raises a fence (`AbortCas`);
+2. the new holder takes the commit's fence with the thing: a player from the Promote or the re-home, a hull from the
+   envelope or the re-home. After a login or a restart the holder takes it from the directory's own reply;
+3. a source's latch repeats its request at the fence of that request. The Demote clears the latch, and a saga starts a
+   re-home only after its Demote. The lane keeps its order, so no newer fence meets an older latch;
+4. the one lag is §3.66's lowered lease (a head that a fabric reorders). There the guard refuses the hull's request and
+   the hull stays whole at its parent. Today the orchestrator starts the crossing under an old id, the destination's
+   rows say "applied", and no realm holds the hull.
+   ★ CORRECTED after the build (§3.70 item 8): in that lag the hull stays at its parent and cannot leave it. So the
+   refusal of a hull's late request now answers its sender with the hull's head, and the parent's next attempt crosses.
+   A player's late request gets no answer: a head changes only a dot that is not granted yet.
+The handler's doc says that the head may be newer than the request "by design"; that is the late case, and it is
+corrected with the guard. G-RETIRED shows the fact on real crossings: a shard that got the thing back asks again, and no
+request is refused before the late copies come.
+
+**6. THE INPUT SLOT KEEPS NO LIFE.** `PendingInputSlots` waits for the same adopt as a crossing. But the gateway sends
+the slot once, so a slot that leaves strands a live adopt. It stays as it is, registered; its doc names the reason.
+
+**7. The end of the drain.** `process_inbound` ends the three books in one place, after the staged berths are written:
+the rows, the crossings that wait, the placing steps that wait. W is `rows_life_ticks` (§3.67); 0 disarms it (unit rigs
+only).
+
+**8. What a late copy does after its rows left (read in the code; G-RETIRED runs it).**
+- a late release, retire, abandon or old discard finds no copy of its batch and changes nothing; a late Demote and a
+  late Promote meet D1 on the dot, or no dot;
+- ★ ADDED before G-RETIRED's run: a late flush sends the thing's place to the orchestrator, which has no saga for it and
+  drops it. A player keeps its own push, unless another crossing of it is in flight. A hull loses its push: item 12;
+- a late batch lands as an uncounted copy with a new id, and its acknowledgement brings the discard of that copy (D10);
+- a late player's crossing meets D1 on a dot, or waits W ticks and leaves; a late envelope and a late re-home wait for
+  their head and are refused (§3.65 item 2); a late durable request meets item 5's guard;
+- a late loose request starts its saga again ((lll)). Its grant is refused, the re-solicit of `AwaitAdopt` brings the
+  batch with no item, and the saga ends. No thing moves.
+
+**9. THE LIMITS (registered; read in the code, NOT RUN).**
+1. THE LATE PAIR OF A LOOSE THING: a late copy of an ended hand-over's request and a late copy of its batch come within
+   about one re-drive period, and the thing left the destination before. The request starts the saga again, the batch
+   lands there, and the saga promotes that copy: a second holder. The mesh keeps a lane's order and refuses a second
+   delivery in one life of the receiver. So the pair needs a restart of the orchestrator and of the destination, and the
+   two transport acknowledgements lost through the whole hand-over. D3 does not bring it: a restart of the destination
+   drops its rows today. The cure needs a word on the release's proof (what the source held), which is new data;
+2. a player's crossing or a hull's that waits longer than W between its steps is sent again by its saga (item 4);
+3. statistics only: a Promote of a hull after W counts `exterior_promotes` twice, and an old discard after W that meets
+   a late copy counts one loss twice;
+4. the limit (xxx) of D1 gets a wider window: after W a late batch of an older stay can take the place of a `Departing`
+   copy for one round trip. No thing is lost or doubled;
+5. the gateway's own messages are not in G-RETIRED (§3.59 D9);
+6. after a revoke a key's fence starts again at 1 (D-PHYS-1 (jj)). So a late request of the key's older life carries a
+   larger fence and passes item 5's guard. A player's old session has no record, so its request starts nothing; a hull's
+   needs a revoke of the hull's own key.
+7. ★ ADDED with item 12: a source that restarts between a hull's request and its flush has lost its latch (RAM). The
+   flush still sends the hull's place, as today, and nothing holds the hull there. So the pilot's push of the few ticks
+   up to the Demote is lost at the new parent, and the picture steps back. Example: at the rated 100 m/s² over 8 ticks
+   of 0.02 s the step is about 1.3 m. The same comes where the source gave its crossing up (its re-drives are spent) and
+   the orchestrator's saga still lives: the orchestrator was down for longer than that. A player has both cases today.
+
+**10. The gates (each prediction is written before its run; the vd-sim gates run on both shard kinds).**
+- G-ROWS-DROP (vd-sim): (a) the journal alone, W = 256: two rows of one hand-over written at the local tick 10 are there
+  at tick 265 and gone at 266; a new row at tick 100 keeps both to 356; a redelivery at tick 200 changes nothing; a
+  second hand-over keeps its own life; W = 0 drops nothing. (b) through a shard: a crate's batch at tick 10 leaves one
+  row at 265 and none at 266. A gate of a new property (no red run); its control (no drop) FAILS.
+- G-TWO-IDS (vd-sim): the rows are gone (an empty journal), and batch B comes, where the shard holds: (a) a copy (B, a1)
+  that waits, B with its item; (b) the same, B with no item; (c) B kept as a1, B with no item; (d) B kept as a1, B with
+  its item; (e) the thing in the stay B that this shard gave it (E-1), B with no item for the first time; (f) the thing
+  held in the stay B, B with its item; ★ ADDED after the review: (g) the thing held in another stay, B with its item.
+  Required: (a) to (d) a1 is acknowledged and nothing else changes; (e) B is kept and acknowledged; (f) nothing is sent
+  and nothing changes; (g) the item is refused and counted, and B is kept and acknowledged, as today (E-3: a counted
+  refusal ends its hand-over). Predicted on today's code: (a), (e), (f) and (g) PASS; (b), (c) and (d) FAIL with a
+  second id. Two controls at the build: the first draft of item 3 FAILS (d) and (e).
+- G-SELF-FENCE-BACK (vd-sim; item 1): a destination adopts (B, a1) at the local tick 10 and loses its copies at tick 12
+  (the self-fence). B comes again with its item in each re-drive period. Required: nothing is sent up to tick 265; the
+  first delivery after that lands with a new id and is acknowledged. Predicted on today's code: FAILS (nothing in 3 × W
+  ticks). Its control after the build (the life renewed at each redelivery) FAILS in the same way.
+- G-LATE-8 (vd-sim): ★ CORRECTED before its run: its rig states no W (0, disarmed) and its local tick does not move, so
+  the gate could not pass after the build. The rig now states W = 256 and moves the local tick. (a) a crossing with no
+  dot waits at tick 265 and is gone at 266, counted once; (b) the same crossing at tick 100 does not extend the wait;
+  (c) an older crossing does not take the place of a newer one, counted; (d) a newer one takes the place, and its wait
+  starts. Predicted on today's code: (a) and (c) FAIL.
+  ★ CORRECTED before its run: each case reads the first tick with no waiting crossing, so (b) and (d) FAIL too (no
+  crossing ever leaves today). ★ ADDED: the landing: the newer crossing lands after an older one came in its wait.
+  Predicted on today's code: FAILS (the older one takes the place, and the adopt refuses it, so nothing lands).
+- G-LATE-REQUEST (vd-node; item 5): (a) a player's request at fence 1 after its crossing committed (the head at fence 2
+  on the destination); (b) the same request after the player came back (the head at fence 3 on the source); (c) a hull's
+  request at fence 1 from its holder at fence 3. Required: no saga starts, counted once each. Predicted on today's code:
+  FAIL (a saga starts in each). The requests at the head's fence start as before (the older tests).
+- G-COUNT (vd-tests): its rows read nought at rest, and its tokens stay red for 2e.
+- G-RETIRED (vd-tests; the in-process cluster, real crossings): a player by its stick, a loose thing by the law and a
+  hull cross by the shipped path, each out of System 7 into the galaxy, back into System 7, and out again (★ CORRECTED
+  after the review: the hull had another path, on which no shard that got it back asks again). The fabric keeps a copy
+  of each message (a small addition to the harness). After a rest of W and a margin no shard holds a row, a waiting
+  step or a kept batch, and no saga is live. Then each step of the three hand-overs comes again, one at a time, in its
+  order. ★ CORRECTED after the review: the next copy waits for a condition and not for a time: no live saga, no
+  `Arriving` copy and no kept batch in the cluster. A late request of the loose thing starts its saga again, and a copy
+  of its batch in that saga's life is limit 1 of item 9: that pair is excluded here and NOT RUN. The player's stick
+  changes all the time in both runs, so a step that only holds the player for one tick shows. Required:
+  (i) one holder at each tick (T6);
+  (ii) the thing's holder, place, motion and records at each tick are bit for bit those of a run with no late copy;
+  (iii) no request is refused as late before the copies come;
+  (iv) at the end no saga is live, and after another W no row is held.
+  Predicted: on the build without item 5, the player's and the hull's runs FAIL at (ii) at the late request of a
+  hand-over that left System 7; with item 5, all three PASS.
+  ★ CORRECTED before its first run (item 12, and a reading of the orchestrator's check of the sender). The hull's run
+  has a fourth hand-over before the three: its pilot boards it from System 7 by the suit, and the pilot's stick flies
+  the hull. The hull's push changes all the time, so a held hull shows. The predictions, one run after the other:
+  1. without item 5 and item 12: the player's run FAILS at (ii) at the copy of its first request. The hull's run FAILS
+     at (ii) at the copy of the boarding's request, the first copy there. The loose thing's run PASSES;
+  2. with item 5: the player's run PASSES. The hull's run FAILS at (ii) at the copy of the galaxy's flush of the hull
+     (its second hand-over). The loose thing's run PASSES;
+  3. with item 5 and item 12: all three PASS.
+  The orchestrator refuses as late 3 requests of the player's run, 2 of the hull's (the boarding's and the galaxy's) and
+  none of the loose thing's. The two requests that System 7 sent for the hull stop at today's check: the sender does not
+  hold the hull (`exterior_request_unattested`, 2).
+  ★ CORRECTED after its first run (the test's own flight; no claim and no tolerance changed). The hull's run FAILED at
+  (iii): System 7 held two rows after the rest. The hull had stopped about 2 m past the seam. The pilot's push takes
+  some ticks to come, so the hull drifted back at 0.3 m/s and crossed a fourth time in the rest. Now the pilot flies on
+  to 100 m from System 7's centre and brakes the hull there.
+- G-LATE-FLUSH (vd-sim; ★ ADDED with item 12; both shard kinds): (a) a realm holds a hull with no crossing in flight,
+  and a copy of an older flush comes: the pilot's push still moves the hull, and the flush is counted. (b) The flush of
+  the crossing in flight holds the hull, as today. (c) An abort of an older crossing frees nothing, and the abort of the
+  crossing in flight frees the hull. (d) The local abort (its re-drives are spent) frees the hull. ★ ADDED before its
+  run: (e) a player asked for a new crossing, and a copy of an older flush comes before its own flush: nothing holds the
+  player, and the flush is counted; its own flush holds it. Predicted on today's code: (a), (c), (d) and (e) FAIL, and
+  (b) PASSES. Two older tests send a flush with no crossing in flight at the source, and the shipped path never does
+  that: `a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its_drive` and G-SEAM-GAP 3. With the
+  cure they must state the crossing in flight first. No other claim of the two changes.
+- The older gates of 2c and 2d-1, the crossing matrix and the files of vd-tests read as in §3.67 item 5.
+
+**11. What a crash loses, and the cost (PH35).** A crash loses the rows and their starts (RAM), as today, and the state
+answers. The cost: at a new row one entry, at each drain a pass over the due entries; no walk over the rows, the things,
+the sagas or the children. Example: 1 000 hand-overs a second over W = 5.12 s keep about 5 120 hand-overs, 15 000 rows,
+about 1 MB in all shards together, against 570 MB an hour without the limit ((mmm)).
+
+**12. ★ ADDED BEFORE G-RETIRED's RUN: A LATE FLUSH STOPS A HULL'S ENGINE (older than D3; the cure joins this part).**
+Found by reading, then RUN red (§3.69). A flush asks the source for a thing's place and motion. From then on the source
+holds the thing: its own push does not move it, so the place that went out stays true. A player's hold ends when none of
+its crossings is in flight (S1.9 part 1). A hull's hold ends only with an abort, or when the hull leaves the realm. So a
+late copy of a flush, at a realm that holds the hull again, takes the hull's engine away there: the hull coasts, and a
+hull that rests on the ground cannot lift off. Example: a hull flies from the galaxy into System 7 and back into the
+galaxy. A copy of the galaxy's flush comes. The pilot pushes the stick, and the hull does not answer until it leaves the
+galaxy's realm. Three more faults of the same hold:
+1. the source's local abort (its re-drives are spent) leaves the hull held;
+2. an abort of an older crossing frees a hull that a newer crossing holds;
+3. a late flush holds a player that asked for a newer crossing, before that crossing's own flush.
+
+THE RULE, one for every thing: A HAND-OVER'S HOLD LASTS WHILE ITS CROSSING IS IN FLIGHT HERE. The source's latch names
+that crossing (`RequestInFlight`).
+1. a flush holds the thing, a player or a hull, only where the latch names the flush's own hand-over. In any other case
+   the place goes out, as today, nothing holds the thing, and the flush is counted (`flushes_late`);
+2. each abort that ends the latch frees the thing: the orchestrator's abort of that hand-over, and the local abort. An
+   abort of another hand-over frees nothing.
+No new field and no new arm. The cost: one lookup at a flush. Refused: no answer at all to a flush with no latch. A saga
+that a tool starts has no latch at its source, and it needs the place.
+
+### 3.69 PH49: slice 2's part 2d-2: the red runs on the code before the build (2026-12-17; NOT A RULING)
+
+The tests of §3.68 item 10 that need no new code are written first and run on the code of 2d-1 (each reading RUN, on a
+star system's and a planet's shard kind where a shard runs). The counter `crossing_request_late` is there already, and
+nothing raises it. Each gate FAILED, and each reading is the predicted one:
+
+| Gate | Required | Read |
+|---|---|---|
+| G-TWO-IDS (a), (e), (f), (g) | one id | as required |
+| G-TWO-IDS (b) | a1 acknowledged, nothing kept | a1 and a second id, B kept with the second |
+| G-TWO-IDS (c) | B kept as a1 | B kept with a second id |
+| G-TWO-IDS (d) | B kept as a1, nothing lands | B kept as a1, and the crate lands with a second id |
+| G-ROWS-DROP (b) | the row gone after tick 266 | the row never leaves (read to tick 400) |
+| G-SELF-FENCE-BACK | the crate lands at tick 268 with a new id | nothing sent in 3 × W ticks |
+| G-LATE-8 (a) to (d) | gone after tick 266, 266, 266 and 356 | no crossing leaves (read to tick 400) |
+| G-LATE-8, the landing | the newer crossing lands | nothing lands |
+| G-LATE-REQUEST (a), (b), (c) | no saga, counted once | one saga starts in each case, not counted |
+
+★ ADDED: G-LATE-FLUSH (§3.68 item 12), on the code with the rows' life (items 1 to 4, 6 and 7) and without item 12's
+cure. Each reading is the predicted one. A failed check stops at the first shard kind, the star system's:
+
+| Case | Required | Read |
+|---|---|---|
+| (a) an older flush, no crossing in flight | the place goes out, the push moves the hull, counted | the hull is held, not counted: FAILED |
+| (b) the flush of the crossing in flight | the hull is held | as required |
+| (c) the abort of an older crossing | the hull stays held | the hull is free: FAILED |
+| (d) the source's local abort | the hull is free | the hull stays held: FAILED |
+| (e) an older flush, the player's new crossing in flight | nothing holds the player, counted | the player is held, not counted: FAILED |
+
+### 3.70 PH49: slice 2's part 2d-2: the build, its controls and its runs (2026-12-17; ruling PH49; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. §3.68 is built: a hand-over's rows leave W ticks after the last new one, and the state answers a late
+copy. Every reading here is RUN (targeted, B74).
+
+**1. What was built.**
+- vd-sim: `stub/lives.rs`, the one rule and the one index of a life, read by three books: the rows (`AppliedSteps`),
+  the crossings that wait for their dot (`PendingCrossings`) and the placing steps that wait for their head
+  (`PlacingSteps`). `process_inbound` ends the due entries at one place, after the drain.
+- vd-sim: `transient::adopt_transient_batch` reads the state first and the row second (§3.68 item 3).
+- vd-sim, THE HOLD'S RULE (§3.68 item 12): `RequestInFlight::names` is the one test. A flush holds a player or a hull
+  only for the crossing in flight here; the shared abort body frees the hull, so both aborts do; each late flush is
+  counted (`flushes_late`).
+- vd-node, THE GUARD AT THE REQUEST (§3.68 item 5): both durable handlers refuse a request at a fence older than its
+  subject's head, counted (`crossing_request_late`).
+- vd-harness: the fabric keeps the messages of a class on request and sends a kept one again as its sender's own
+  (`keep_sent`, `take_sent`, `send_again`); its own test passes.
+- vd-tests: one census of what the shards and the orchestrator hold (`hand_over_sets`), read by G-COUNT and G-RETIRED.
+
+**2. G-RETIRED, the three runs, each with its prediction of §3.68 item 10.** A player by its stick, a loose thing by the
+law, and a hull that its pilot flies go out of System 7, back and out again. After a rest of W and 16 ticks no shard
+holds a row, and no saga is live. Then every step of every hand-over comes a second time, one at a time, in its order:
+45, 30 and 42 copies. A second flight with the same seed and no copy is the known answer, read bit for bit at each tick.
+
+| Run | The player | The loose thing | The hull and its pilot |
+|---|---|---|---|
+| 1. without item 5 and item 12 | FAILED at (ii): the copy of System 7's first request | PASSED | FAILED at (ii): the copy of the boarding's request |
+| 2. with item 5 | PASSED | PASSED | FAILED at (ii): the copy of the galaxy's flush of the hull |
+| 3. with item 5 and item 12 | PASSED | PASSED | PASSED |
+
+- The orchestrator refused 3 late requests of the player, none of the loose thing, and 2 of the hull's run; 2 more of
+  the hull's run stopped at the check of the sender. Each count is the predicted one.
+- The holder is one at each of 724, 706 and 712 ticks. The hull has one parent at each of 712 ticks.
+- What run 1 shows in the game's terms: a player flew out of System 7, back and out again, and stands in the galaxy. The
+  copy of the first request starts the first crossing again, and the player's stick stops for some ticks.
+- What it does not show: the late pair of a loose thing (§3.68 item 9, limit 1; excluded by the gate's wait), the
+  gateway's own messages (limit 5), and a late message of the directory (§3.66's lowered lease).
+- ★ ADDED after the review, where the late copies ran: at a star system's shard (System 7) and at the galaxy's, in all
+  three flights. The ship's shard gets the boarding's copies only, as the destination. No planet's shard takes part: its
+  evidence is the unit gates of item 3, on a star system's and on a planet's shard kind.
+
+**3. The gates of vd-sim and vd-node after the build.** Each one that FAILED in §3.69 PASSES: G-TWO-IDS, G-ROWS-DROP (a)
+and (b), G-SELF-FENCE-BACK, G-LATE-8 (a) to (d) and its landing, G-LATE-REQUEST (a) to (c), G-LATE-FLUSH (a) to (e).
+The controls, each a change of the code for one run, put back after it:
+- one run with three changes: a redelivery renews the rows' life, so G-ROWS-DROP (a) and G-SELF-FENCE-BACK FAIL; the two
+  faults of the first draft of §3.68 item 3 (an item lands beside a kept batch; a first batch with no item is not kept
+  where the thing is held in its stay), so G-TWO-IDS (c), (d) and (e) FAIL;
+- one run with no drop at all: G-ROWS-DROP (a) and (b) and G-SELF-FENCE-BACK FAIL;
+- G-RETIRED's runs 1 and 2 are the controls of items 5 and 12, and §3.69's table is the control of each case.
+
+**4. The older tests that this build corrected**, each ★ CORRECTED in its text. §3.68 item 10 named the two of item 12
+before their run: `a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its_drive` and G-SEAM-GAP 3
+now state the crossing in flight first, as the shipped path always has it. No claim of the two changed.
+
+**5. What a crash loses, and the cost (PH35).** No crash loses more than before. A shard that restarts loses the rows,
+the two waits and the latches (RAM, as before); the state answers a late copy, and a live saga sends its step again. The
+one new reading after a restart is limit 7: nothing holds a hull whose source lost its latch, so a push of some ticks is
+lost at the new parent. The cost: one entry for each hand-over at a shard, a pass over the due entries at the end of a
+drain, one comparison at a request, and one lookup at a flush and at an abort. No walk over the rows, the things, the
+sagas or the children. Example: 1 000 crates a second cross a realm's edge; all shards together keep about 15 000 rows
+(5.12 s of them, about 1 MB), where the shards of today keep 570 MB more after each hour.
+★ ADDED: item 11 measures the cost of the path that runs at each tick.
+
+**6. The whole runs of the changed crates (targeted, B74).**
+- vd-sim's library: 862 PASS, 0 FAILED, 9 ignored, in two runs (830 PASS without the window lane, then its 32 PASS).
+- vd-node's library: 234 PASS, and its file `spike0a_virtual` 5 PASS. vd-harness's library: 99 PASS. vd-wire: 110 PASS
+  and 7 PASS.
+- vd-tests (20 files and the library; the chord-error test skipped, as before): the crossing matrix 17 PASS, three more
+  than in §3.67 item 5 (G-RETIRED). The reds are the known ones, with unchanged messages: M4 (f), the 2 registered tests
+  of `frame_conversion_e2e`, and G-COUNT for 2e.
+- ★ G-COUNT, the limit's own reading: after two round trips of a crate and a rest, and after four, each of the three
+  shards holds 0 rows, 0 copies and 0 waiting steps (2d-1 read 6, 6, 0 and 12, 12, 0 rows). The go-tokens and their
+  records are 4 and then 8: part 2e's work.
+- G-RETIRED a fourth time, after one lint in its own text was cured: the three runs PASS with the same counts.
+- vd-bins: the one test that this part changed PASSES (both launchers state the rows' life with the re-drive values).
+- `cargo fmt` clean; clippy with `-D warnings` clean on vd-sim, vd-node, vd-harness and vd-tests. vd-bins' library,
+  programs and tests show the one lint of §3.67 item 5.7. ★ One of its examples, `water_probe.rs:204`, does not pass
+  clippy: the water track's file, read and not touched.
+- ★ ADDED, the same runs after the cure of item 8: vd-node's library 234 PASS. vd-tests (20 files and the library) 143
+  PASS and 4 FAILED: the same 4 known reds, with the same messages. The matrix has 23 tests now, and 22 PASS. Two of the
+  22 need their limits beside them: the pin of D-36 passes while that fault is there, and the player's test of item 7
+  passes with its claim (a) ★ CORRECTED (one saga stays). G-RETIRED PASSES a fifth time, with the same counts. vd-sim's
+  library without the window lane: 830 PASS again, with one more ignored test (the reading of item 11); none of its
+  production code changed after the first whole run.
+- NOT RUN: vd-bins' other tests, HR5's coverage, the cluster gates and a window session (B74; they are owed).
+
+**7. ★ ADDED after a review of 2d: G-REHOME-AGAIN, the guard at the request after a re-home (written before its run).**
+Item 5 of §3.68 rests on one fact: the fence at which a shard holds a thing is the fence of the directory's head. For a
+re-home that fact was read in the code and not run. The gate, for a player by its stick and for a hull by its pilot's
+stick (`crossing_matrix_e2e.rs`): the thing flies out of System 7; at the first tick at which its saga demotes the
+source (the directory names the galaxy's shard then) the galaxy's shard dies. Required:
+- (a) within 1 500 ticks the re-home brings the thing back: System 7 holds it, the directory names System 7, no saga
+  lives;
+- (b) it flies on outward for 200 ticks: the orchestrator refuses at least one of its requests toward the dead galaxy.
+  The check of the fence comes before that one, so such a request passed it;
+- (c) the galaxy's shard lives again (the same world, as a shard that was cut off): within 1 200 ticks the thing is in
+  the galaxy, and its hand-over ended;
+- (d) no request was refused as late or from a wrong sender; at each tick at most one live shard simulates the thing,
+  and at most one parent states a hull's row.
+
+Predicted on the code of items 1 to 6: PASS, both. A failure at (b) or (c) with late requests means that the guard
+strands a thing that a re-home brought back.
+
+★ THE FIRST RUN, on that code:
+- The hull PASSED, as predicted: out after 68 ticks at fence 2; back after 36 ticks at fence 3; 3 requests refused
+  toward the dead galaxy; in the galaxy 40 ticks after its shard lives again, at fence 4; (0, 0) refused; one parent at
+  each of 310 ticks.
+- The player FAILED at (a) as written, and that was not predicted. The player came back (the directory names System 7 at
+  fence 3), 3 of its requests passed the check of the fence, and (0, 0) were refused, so the guard is not the cause. But
+  the re-home's saga never ends. It waits for the gateway's word that the picture of the new holder reached the client,
+  and the gateway still looks at the dead galaxy's shard.
+- The cause is D-36, registered in phase 3 with D-37 ("the D-36 starved-watermark park after re-home"), older than part
+  2d. This track did not read that item before it wrote the claim.
+
+What D-36 means for the player, read in the code: the gateway sends the stick to the shard that the last commit named,
+and a re-home does not change that. So the player sees System 7, but its stick goes to the dead shard. ★ ADDED: the
+player comes back as an arrival, with no stick, and an arrival holds its speed until its first stick there (§3.29 item
+2). None comes. So the player flies straight on at the speed of its return until it leaves System 7 again, and that
+hand-over gives the stick back ((c), RUN). A player that comes back at rest has no such hand-over: no key helps it (read
+in the code, NOT RUN).
+
+★ CORRECTED, the gate for its second run, written before that run:
+- (a) and (c): one saga stays live for the player, its re-home's own one; none for the hull.
+- (e) ★ ADDED, the part that is part 2d's own duty: the saga that stays sends its re-home to System 7 at each re-drive,
+  and the row that refused such a copy before this part leaves after W. For two lives of the rows (512 ticks) after (c)
+  the thing must stay in the galaxy at its fence, and System 7 must refuse each copy: by the row while it lives, by the
+  thing's own state while System 7 holds the player or its copy, and then by the directory's head.
+- A pin of D-36, a test of its own: the player lets the stick go at its return, and 60 ticks later its speed is still 2
+  m/s. Its suit would stop it in one tick. The cure of D-36 turns the pin round.
+
+Predicted for the second run, with the cure of item 8: PASS, both. The player's (e) reads 64 copies in the 512 ticks
+(one in 8), more than half of them refused by the head; the hull's reads none. The pin reads 2 m/s and 2 m/s.
+
+★ THE SECOND RUN: PASS, both, and the pin. Each reading is the predicted one.
+- The player: out after 233 ticks at fence 2; back after 35 ticks at fence 3; one saga stays, in `Promoting` toward
+  System 7; 4 requests refused toward the dead galaxy; in the galaxy 50 ticks after its shard lives again, at fence 4;
+  (0, 0) refused; at each tick at most one live shard simulates the player.
+- The player's (e): up to (c) System 7's row refused 31 copies of the re-home. In the 512 ticks after (c) 64 copies
+  came, and the row refused none of them: the player's own state refused 10, and then the directory's head refused 54.
+  The player stayed in the galaxy at fence 4.
+- The hull: as in the first run, with one parent at each of 822 ticks. No copy of a re-home came.
+- The pin of D-36: 2 m/s at the return, and 2 m/s 60 ticks after the player let the stick go.
+
+D-36 is not cured in this part (the track's decision under PH30): it is older, and its cure is the gateway's own change.
+It is registered with this reading and with the road of its cure, which needs no new arm (D-PHYS-1 (kkkk)).
+
+**8. ★ ADDED after the same review: G-LOWERED-LEASE, a fault that the guard adds (written before its run).** §3.66 found
+that an older head lowers the lease at which a parent holds its hull (limit (eeee)). Read in the code now: such a parent
+never reads the hull's head again (it asks for a lease that it does not hold; the orchestrator answers no renewal). Its
+requests state the lowered fence. Before item 5 such a request crossed; with item 5 each one is refused with no reply,
+so the hull cannot leave its parent until the parent's shard starts again: stuck, not lost. A held player cannot have
+this: a head changes only a dot that is not granted yet (`flip_grant`).
+
+The gate: a pilot flies a hull out of System 7 and back (and, in the second case, out again). Then a second copy of the
+first head that the orchestrator sent to the hull's parent comes (fence 1 at System 7, fence 2 at the galaxy). Required:
+- (a) the fixture: the late head lowers the lease, from 3 to 1 at System 7 and from 4 to 2 at the galaxy;
+- (b) the pilot then turns the hull round, and within 1 200 ticks the hull is at the other parent, its hand-over ended;
+- (c) the orchestrator refused 4 of its requests as late: the first one and its 3 re-drives, which state the same fence.
+
+Predicted on the code of items 1 to 6: (a) holds and (b) FAILS, both cases.
+
+The cure, after the red run: the refusal of a hull's late request answers the sender with the hull's head (the same
+reply that a shard gets when it asks; no new data and no new arm). The late check stands after the check of the sender,
+so the head always names the one that gets it, and the lease takes the head's own fence. The parent's first attempt then
+ends by its own budget (4 windows of 57 ticks, 228 ticks), and the next one crosses. A late copy's answer changes
+nothing at a parent that holds the true lease. The cost: one message for each refused request of a hull. With the cure:
+PASS, both.
+
+★ THE RED RUN, on the code of items 1 to 6: (a) holds and (b) FAILS, both cases, as predicted. At System 7 the lease
+went from 3 to 1, and 20 requests were refused in 1 200 ticks (5 attempts). At the galaxy it went from 4 to 2, and 4
+were refused: one attempt only.
+
+★ CORRECTED before the second run, the galaxy's fixture: the hull came into System 7 at about 20 m/s and left its 120 m
+on the other side before the attempt's 228 ticks (11.4 s at the rig's step) were over, so no second attempt could come,
+with or without the cure. The pilot now brakes and stops at System 7's centre. No claim changes.
+
+Predicted for the second run, with the cure: PASS, both, with (4, 0) refused. G-RETIRED's hull stays bit for bit the
+same: the 2 late requests of its run now get an answer each, which its parent holds already. The node gate
+G-LATE-REQUEST (c) is ★ CORRECTED: exactly one message goes out, the hull's head to its holder; a player's late request
+still sends nothing.
+
+★ THE SECOND RUN: PASS, both, as predicted. At System 7 the lease went from 3 to 1, and the hull was in the galaxy 279
+ticks after the pilot turned it round. At the galaxy it went from 4 to 2, and the hull was in System 7 after 278 ticks.
+(4, 0) refused in each: the first attempt with its 3 re-drives. The node gate PASSES, and G-RETIRED's hull stayed bit
+for bit the same.
+
+**9. ★ ADDED after the same review: EACH END OF A HULL'S LATCH ENDS ITS HOLD (read in the code; no run of its own).**
+Item 12 of §3.68 ties the hold to the latch. A latch that ends while the hold stays would leave a hull without its
+engine. The ends of a hull's latch:
+- the orchestrator's abort of this crossing and the source's local abort: one shared body ends the latch and frees the
+  hull (G-LATE-FLUSH (c) and (d)), awake or at rest (a unit test of the book in `stub/drive.rs` frees a hull at rest);
+- the Demote: the whole hull leaves the realm, and its hold goes with it. A late Demote ends neither;
+- the release of a stale copy after a restart (F1b): the whole hull leaves, its hold with it, and the sweep of the next
+  item ends a latch that stays;
+- the sweep of the things that are gone: it keeps the latch of each hull that the realm's book of children holds, and
+  the hold is in that book.
+A player's hold reads the latch itself. At each tick the player's step comes after the messages and before the scan that
+can start a new crossing, so the hold of an old crossing never passes to a new one.
+
+**10. ★ ADDED: the crates that use the changed ones (the list by `cargo tree`).** `cargo check` with all targets of
+vd-io-prod, vd-connection-plane and vd-client is clean; none of the three has a changed file. vd-client reads vd-sim's
+`io` module only, and this part changed nothing there. NOT CHECKED: vd-client-harness and vd-client-render, which reach
+vd-sim through vd-client only. After the cure of item 8 `cargo fmt` is clean, and so is clippy with `-D warnings` on
+vd-sim, vd-node and vd-tests.
+
+**11. ★ ADDED: G-ROWS-COST, the cost of the end of a drain (PH35; a reading in a release build; written before its
+run).** PH35 asks for a measured number where a build adds a path at each tick. This part adds one: three books end
+their due entries at the end of each drain. The reading runs the three calls alone, with real hand-over ids, for 1 000
+ticks after one life of the rows; five runs, the middle one and the spread:
+- AT REST: no hand-over. Tolerance: 1 µs a tick. Predicted: under 0.1 µs;
+- BUSY: 20 new hand-overs a tick with 3 rows each, and 20 that leave a tick (1 000 a second, all on one shard). The
+  shard holds 5 120 hand-overs and 15 360 rows. The time holds the writing of the rows too. Tolerance: 100 µs a tick
+  (0.5 % of a 20 ms tick, 5 µs a hand-over). Predicted: about 40 µs.
+
+★ THE READING (three programs of five runs each, on this Mac with other programs at work): AT REST 0.009, 0.021 and
+0.009 µs a tick; BUSY 20.2, 17.1 and 17.2 µs a tick, about 1 µs for a hand-over over its whole life. The largest single
+run was 32.6 µs. Both are inside their tolerances. The busy prediction was two times too large. Example: 1 000 shells a
+second cross into the galaxy, and the rows take 0.1 % of its shard's tick. Only the rows were loaded: no crossing waited
+for its player, and no step waited for its head.
+
+### 3.71 PH48: slice 2's part 2e: the go-tokens' bound (D4): the design and the gates before the code (2026-12-17; rulings PH46 and PH48; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. PH46 orders a limit on two records. Part 2d built the one on the shards' rows. This part builds the one on
+the orchestrator's go-tokens (§3.59's D4). Each item is read in the code and NOT RUN, unless it says RUN.
+
+**1. What stands today.** A go-token is the orchestrator's stored word that a loose hand-over may go: the hand-over's
+id, the fence of its commit, its source and its destination. It is stored in the tick that sends the grant (G-LATE-6).
+No production code reads a token: the live saga holds the same four facts, and it drives each step. Only the harness's
+checks read the tokens. Nothing removes one. So G-COUNT reads 4 tokens and 4 store records after two round trips of a
+crate, and 8 and 8 after four (RUN). PH46's measure: about 63 bytes a token in RAM, so about 230 MB an hour at 1 000
+hand-overs a second, and one store record beside each.
+
+**2. The design.**
+1. THE END. A token leaves in the step that removes its saga: from the RAM, and its store record in the same write as
+   the saga's own record. A saga leaves the orchestrator's book at one place only (the tombstone branch of
+   `execute::commit_result`), so this one place is each end of a loose hand-over. A player's or a hull's hand-over has
+   no token, and its end changes nothing here.
+2. THE RESTART. A boot loads a token only with its live saga. A token with no live saga is a record that an older
+   program left. The boot stages its delete, and the first tick's one write removes it. So an older store is clean after
+   one boot.
+3. THE WRITE COUNTER (`batch_go_writes`) counts the token writes of one life. A restart starts it at the number of live
+   tokens, as today. So at rest it says how many loose hand-overs this life let go. After a restart at rest it says 0
+   (today: the number of all tokens ever written).
+4. THE HARNESS'S OWN LIST (D4). After each step of an orchestrator the topology adds each token that it sees to its own
+   list, which never shrinks. The check of a loose thing's authority reads that list in place of the orchestrator's. A
+   token lives for at least one round trip, so the list misses none. Its limit: it also holds a token that only the RAM
+   of a killed orchestrator held. So in a cell that kills the orchestrator the check no longer proves that the token was
+   STORED. G-LATE-6 (the record in the grant's tick) and G-TOKEN-RESTART (item 7) carry that claim.
+5. THE INVARIANT, new: no token without its live hand-over, and no live loose hand-over past its go without its token.
+   The topology asserts it after each step of each orchestrator, in every test that uses the topology. So the bound is
+   not one gate's reading at rest: it holds at each tick of each scenario. The words are exact on purpose. A loose
+   hand-over that waits by a registered limit ((ooo)) keeps its token until it ends.
+
+**3. The older texts.** `generic_transfer.md` §A2 forbids a promote before the token is stored. That rule stays as it
+is: the token is stored before the grant leaves. PLAN.md's check TRANSIENT-AUTHORITY-HELD asks for "a matching durable
+`TransientGo` token" for each loose thing. With PH46's limit the record of an ended hand-over is gone, so at the end of
+a run the check reads the harness's own list (item 2.4). PLAN.md is not changed here. `d7d_transient_crash.md` and
+DEFERRED's D-7d keep the token at the end of a crash path. ★ AMENDED by D4, by name: their two reasons were this check
+and a count at rest. The check reads the harness's list now, and the count reads the write counter.
+
+**4. A form that was weighed and NOT BUILT.** A loose saga's own record holds the token's four facts, and both records
+are written and removed together. So the token could be a reading of the saga, with no second record: one store write
+and one store delete fewer for each loose hand-over, and no two records that can disagree. PLAN.md and
+`generic_transfer.md` name a separate token, so this form needs the owner's word. Registered as D-PHYS-1 (mmmm). The
+track's recommendation: decide it with the numbers of G-BURST (part 2g).
+
+**5. SL6, a crash and the cost (PH35, PH48).**
+- SL6: no new data, no new field and no new arm.
+- A crash of the orchestrator loses nothing more than before. The two deletes are in one write. So after a crash both
+  records stand, and the hand-over goes on to its end, or both are gone. A crash of a shard changes nothing here: no
+  shard holds a token.
+- The cost: one lookup and one store delete at each loose hand-over's end, and one lookup for each token record at a
+  boot. No pass over tokens, sagas, things or children, and nothing in a tick at rest. This part adds no path that runs
+  at each tick, so it has no cost reading of its own (NOT MEASURED). G-BURST (2g) reads the whole step. Example: 1 000
+  crates a second cross a realm's edge. The orchestrator holds the tokens of the crates that are in a hand-over at that
+  moment, and none of the ended ones.
+
+**6. The orchestrator's other kept sets (an audit; read in the code, NOT RUN).** PH48 asks for a bound on each kept set.
+Of a hand-over:
+- the sagas and their records: until the saga's end, at the one place of item 2.1;
+- the new starts, the re-home starts and a hull's change of parent: taken at each tick, also where the realm manager is
+  off;
+- the replies to an aborted crossing: until the source's answer, or until the thing has another owner;
+- the refused transfers: a ring of 1 024, with a counted loss;
+- the hand-overs whose arrival shield is over: cut back to the live sagas at each sweep;
+- the directory: one record for each live player, hull, realm and session; a record leaves at its revoke.
+
+Not of a hand-over, and growing by one entry for each realm program that ended: the launcher's two lists of ended
+programs (`rlm_spawn.rs`, `killed` and `dead`) and the liveness book's entry of a node that died and never answers
+again. Registered as D-PHYS-1 (nnnn). Slice 2 does not cure them.
+
+**7. The gates, each with its prediction (PH-Q14).**
+- G-TOKEN-END (vd-node). A table of the five phases of a loose hand-over against every event of the saga. Required at
+  each pair: the saga and its token leave together or not at all; an end stages exactly one delete of each record, and
+  no other pair stages a delete. The ends are exactly ten: the source dead before the adopt, or the destination dead
+  (`AwaitAdopt`); the destination dead (`AwaitRelease`, `AwaitPromote`); the source retired, the source dead, or the
+  destination dead (`AwaitComplete`); the promote's proof, no copy at the destination, or the destination dead
+  (`PromoteAlone`). And the end of a player's hand-over stages the saga's delete and no token's. Predicted today: FAILS
+  at the first end (`AwaitAdopt`, the source dead before the adopt): the token stays.
+- G-TOKEN-RESTART (vd-node, the orchestrator's real path on a kept store). In the middle of a crate's hand-over: one
+  token, the counter 1, the store's saga and token records (1, 1). After a kill and a boot: the same. After the
+  hand-over's last step: no token, the counter 1, records (0, 0). After a second kill at rest: no token, the counter 0.
+  Predicted today: FAILS after the last step (one token, records (0, 1)).
+- G-TOKEN-OLD-STORE (vd-node). A store as today's program leaves it: a live hand-over with its token, and the token of
+  an ended one. The boot loads the live token only, and the counter reads 1. After one tick the records read (1, 1).
+  Predicted today: FAILS at the boot (two tokens, the counter 2).
+- G-TOKEN-LEDGER (vd-harness, the invariant's own rule): equal lists pass; a token with no live hand-over is refused; a
+  live hand-over with no token is refused. It tests the check and not the game, so it PASSES today too.
+- THE INVARIANT in each topology test. Predicted today: each test in which a loose hand-over ENDS stops at that tick.
+  `p3_transient`: 12 of 13 FAIL there, and `p3_durable_subset_moves_when_durable_saga_perturbed` PASSES (it has no loose
+  thing). `three_shard_round_trip_e2e`: all 4 FAIL, at the first leg's end. vd-harness: the composed crossing FAILS, and
+  each other test PASSES.
+- ★ CORRECTED, the readings at rest. The four tests that read the orchestrator's tokens at rest (vd-harness's composed
+  crossing; `p3_transient`'s headline and its two burst gates) read the harness's list now. It must hold the same ids
+  and fences as before: 1, 1, 1 and 3 tokens. The write counter reads the same numbers as before (1, 1, 1 and 3). And
+  the orchestrator's own tokens at rest must be none. vd-node's tests read a token in the middle of a hand-over, so they
+  stay as written. The check's refusal `NoGoToken` keeps its claim on the harness's list.
+- G-COUNT PASSES as a whole for the first time: after two round trips and after four, each count reads 0. G-RETIRED
+  reads the tokens at rest too: 0 in its three flights.
+- THE CONTROL, after the green runs, the end of item 2.1 off for one run: G-TOKEN-END and G-TOKEN-RESTART FAIL as in the
+  red run, G-TOKEN-OLD-STORE PASSES (the boot still cleans), and the invariant stops the same tests.
+
+**8. The order.** First the invariant, the harness's list and the gates, with the game's code unchanged: the red runs.
+Then items 2.1 and 2.2. Then the targeted runs (B74): vd-node, vd-harness, vd-sim's saga tests and vd-tests as a whole.
+Then the control, and §3.72 with the readings.
+
+### 3.72 PH48: slice 2's part 2e: the go-tokens' bound (D4): the readings (2026-12-17; rulings PH46 and PH48; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's word)
+
+The design, the gates and the predictions are in §3.71. Each reading here is RUN, in the debug build, unless it says
+otherwise.
+
+**1. The red runs, with the game's code unchanged.** Each as predicted (§3.71 item 7).
+- vd-node: G-TOKEN-END FAILED at its first end (`AwaitAdopt`, the source dead before the adopt): the saga left and its
+  token stayed. G-TOKEN-RESTART FAILED after the last step: one token and the records (0, 1), and the same after a kill
+  at rest. G-TOKEN-OLD-STORE FAILED at the boot: two tokens and the counter 2. After one tick the store still held both
+  token records.
+- vd-harness: 99 PASS, G-TOKEN-LEDGER among them. The composed crossing FAILED in the invariant, with one token and no
+  live hand-over.
+- `p3_transient`: 12 of 13 FAILED in the invariant, and the one test with no loose thing PASSED.
+  `three_shard_round_trip_e2e`: 4 of 4 FAILED in it, each with one token, so at the end of its first leg.
+
+**2. What was built.** No new field and no new arm.
+1. THE END (`execute.rs`, `commit_result`): the one place where a saga ends removes its token too. The delete of the
+   token's record is staged beside the delete of the saga's, so one write removes both.
+2. THE RESTART (`store.rs`, `rehydrate`): a token loads only with its live saga. The delete of each other token is
+   staged, and the first tick's one write removes it.
+3. THE HARNESS: its own list of each token that it saw at the orchestrator (`InspectReport::committed_goes`), and the
+   invariant (`oracle::verify_go_tokens`) after each step of each node.
+4. ★ CORRECTED with it: each text in the code that said that a token is never collected.
+
+**3. The green runs, with the build.**
+- vd-node 237 and 5 PASS, vd-harness 100 PASS, vd-wire 110 and 7 PASS, vd-sim's saga tests 63 PASS.
+- vd-tests as a whole: 144 PASS and 3 FAILED. The three are registered and older than this part: M4 (f), and the frame
+  file's two. The matrix of real crossings reads 22 of 23, as before.
+- ★ G-COUNT PASSES as a whole, for the first time. After 2 round trips of a crate and after 4, each count is 0: the
+  rows, the copies, the waits, the live sagas, the tokens, and the store's two kinds of records. Across 50 ticks at rest
+  no counter moves.
+- G-RETIRED reads the tokens at rest too, and PASSES: 0 tokens after the hand-overs of a player, a crate and a hull, and
+  0 after every step of them came a second time.
+- The invariant held after each step of each orchestrator in each test that uses the topology (vd-harness and vd-tests).
+  A failure of it stops its test.
+- `cargo fmt` clean; clippy with `-D warnings` clean on vd-sim, vd-node, vd-harness and vd-tests. The first run on
+  vd-tests found one complex return type in `p3_transient`'s new helper, ★ NAMED for clippy (`GoTokens`); the file's 13
+  tests PASS again.
+
+**4. The control.** The end (item 2.1) off for one run, then put back. As predicted: G-TOKEN-END and G-TOKEN-RESTART
+FAILED as in the red run, and G-TOKEN-OLD-STORE PASSED. One reading differs: after a kill at rest the boot dropped the
+old token from the RAM, because the restart's rule stayed on. The invariant stopped the same 17 tests: the composed
+crossing in vd-harness, 12 of 13 in `p3_transient`, and 4 of 4 in `three_shard_round_trip_e2e`.
+
+**5. Found while reading (read in the code, NOT RUN).** Before this part, a late request of a loose thing could start an
+ended hand-over again while its old token still stood ((lll)). The RAM then kept the old token's fence, and the store
+took the new one. After a change of the destination's lease the two disagreed until the orchestrator's next boot. No
+token of an ended hand-over stands now, so the two cannot disagree that way.
+
+**6. A crash and the cost (PH35, PH48).** As designed (§3.71 item 5). A crash of the orchestrator loses nothing more
+than before: both records stand, or both are gone (G-TOKEN-RESTART). The cost is one lookup and one store delete at each
+loose hand-over's end; nothing runs in a tick at rest. NOT MEASURED: G-BURST (2g) reads it. Example: the orchestrator
+runs for a week, and 1 000 crates a second cross a realm's edge. It holds the tokens of the crates in flight at that
+moment. Before this part it held one token for each crate that ever crossed.
+
+**7. Registered and owed.** Registered: (mmmm), the token as a reading of its saga; (nnnn), the launcher's and the
+liveness book's entries of ended programs. Owed: HR5's coverage of 2b to 2e, the cluster gates and the window session
+(the owner's word, B74). NEXT: part 2f, the re-grant echo ((kkk)), the stale grant, the rest of D5, D6 and D7, and the
+tombstone of `ReSolicitBatch`. Then 2g, the acceptance.
+
+### 3.73 PH48: slice 2's part 2f: one id, one destination, one batch (D6, the rest of D5, D7): the design and the gates before the code (2026-12-17; rulings PH46 to PH48; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. Part 2f ends the list of §3.60 item 1.5: the rest of D5, with D6 and D7. Reading for it found a hole that
+part 2d opened (item 2) and an older one (item 5). Each item is read in the code and NOT RUN, unless it says RUN. No new
+field and no new arm, so no SL6 question.
+
+**1. What stands after 2c, 2d and 2e.** A loose hand-over has one id. The thing's stay gives that id: the same thing, in
+the same realm, at the same fence and in the same stay always asks for the same id.
+- D5, the question that the orchestrator sends to the source (the re-solicit): its answer is built (2c), and it goes out
+  at the hand-over's first timeout too (2d).
+- D6, the echo: not built (item 4).
+- D7, the answer to a grant that moves nothing: ★ NOT NEEDED. Part 2d's question ends each hand-over that a late request
+  started again. G-RETIRED sends each late request of a crate again: each one starts an ended hand-over, that hand-over
+  ends, and no thing moves (RUN).
+- The old question's arm (`ReSolicitBatch`): nothing sends it, and its text does not say so (item 6).
+
+**2. ★ THE HOLE THAT PART 2d OPENED.** A source that does not hold the thing in hand-over B answers the question with
+B's batch with no item. So the id B is spent: the destination keeps it and ends it. But a thing that is FREE here (held
+and in no hand-over, or at rest) and whose own stay gives B keeps that stay. So a later grant of B still moves it, and B
+leaves a second time, now with the thing in it. Before part 2d the question at the first timeout got no answer, so B
+never left with no item there.
+
+Example. A crate flies out of System 7 and asks. The orchestrator stores the hand-over B and dies before its grant
+leaves. The crate falls back into System 7, so it asks no more. The orchestrator starts again, and at B's timeout it
+asks System 7 for B's batch. System 7 ships B with no item. The crate flies out again and asks in the same stay, so it
+gets the grant of B. What then comes depends on the moment of that grant (read in the code):
+
+- before B's release comes: the release takes the crate into B, the galaxy says that B ended, and System 7 removes its
+  copy. NO SHARD HOLDS THE CRATE, and no counter says so;
+- between the release and B's end: the crate stays in a hand-over that is over. It never asks again, so it flies on in
+  System 7's book for ever;
+- after B's end, and inside the rows' life: the crate waits up to 256 ticks, and where System 7's row of the release
+  still stands, the galaxy promotes it and System 7 keeps it: TWO HOLDERS.
+
+It needs a lost grant, and that needs the orchestrator's death in one tick, so it is rare. But part 2d is not good
+without its cure.
+
+**3. THE CURE, RULE R2: a batch that leaves with no item spends its id.** Where the question of B finds the thing free
+here and its own stay gives B, the thing takes B as its stay and stays free, moving or at rest. B's batch leaves with no
+item, as today. So no later grant of B moves the thing (it is another stay's grant), and its next request has an id of
+its own. This is what the rules E-1 and E-2 do at a grant. The three rules together say: ONE ID LEAVES ITS SOURCE WITH
+ITS THING OR WITHOUT IT, NEVER BOTH.
+
+The other form, refused: let the question stand in for the lost grant, so that the thing leaves in B at once. It saves
+one round trip in the rare case. But:
+- the question can name a destination that died. A thing in a hand-over toward a dead destination is destroyed by the
+  abandon (D-7d). A free thing is not;
+- it needs the conversion and its two re-checks in one more place. R2 is one sentence for a moving and for a resting
+  thing.
+
+What a player sees while a crate waits one round trip more: nothing. System 7 holds the crate and steps it by the law.
+
+**4. D6, THE ECHO: one id, one destination ((kkk)).** A hand-over that lives answers each request of its id with its own
+destination: the node, the realm and the realm's fence that its saga stores. Today the orchestrator reads the directory
+again at each request. So a second grant of one id can name another shard than the hand-over waits for: the thing asked
+toward another realm, or the realm runs on a new node. Parts 2c and 2d already stop the loss that (kkk) names: the wrong
+shard's copy gets its discard, and the thing leaves again toward the right one. But it is a detour, and the thing then
+lands with no entry re-check. With the echo the second grant is the first one again.
+
+- A hand-over that a request of THIS tick queued counts as live. This tick's loose starts become a map by id, so the
+  answer is one lookup and never a walk over the queue.
+- The grant's fence is then always the fence of the stored go-token.
+- Where the thing no longer fits that destination (it left the planet's realm and flies toward the galaxy), the source's
+  re-check refuses it, rule E-1 spends the id, and the next request goes to the new realm.
+
+**5. ★ NO LOOSE HAND-OVER STARTS TOWARD A DEAD SHARD (F1's rule, which loose things do not have).** The orchestrator
+refuses a player's or a hull's request toward a shard that it holds dead (F1, §3.37 item 4). It does not refuse a loose
+thing's. So a crate that flies toward the galaxy while the galaxy's shard is dead starts a hand-over, and after the
+abort budget the abandon removes the crate from System 7, which lives and holds it. PH47: "it should be generic and
+support everything that can cross". The cure is the same guard with the same counter (`crossing_dest_dead`), for a new
+hand-over and for the echo: no grant names a shard that is held dead. The crate stays in System 7 and flies on there, as
+a hull does, and asks again each dwell. When the realm runs again, the next request crosses.
+
+**6. The old question's arm becomes a tombstone.** `InterShardFlow::ReSolicitBatch` keeps its number and its shape for
+ever. Its text says that nothing sends it and that a shard only counts it. Text only: no byte changes, so no new minor.
+
+**7. (ooo)'s four waits, one by one.**
+- A grant that is lost while the thing asks no more: ended by 2d's question, safe with R2.
+- The lost acknowledgement of a batch that the destination's rows hold: ended by 2d (a waiting copy or a kept batch is
+  acknowledged at each tick, with its row and without it).
+- A destination that restarts and then keeps a late batch with no item: ended by 2c (an acknowledgement with no live
+  hand-over gets the discard of that copy).
+- A source with no lease for its realm answers nothing. The wait ends when the lease comes back, or when the source is
+  held dead. It stays a limit (§3.62 item 11.4).
+
+**8. A crash and the cost (PH35, PH48).** No crash loses more than before. No new kept set: the map of the loose starts
+is empty again at the end of its tick. The cost:
+- at a request: one lookup in that map and one in the book of dead nodes; a live hand-over's request reads the directory
+  no more;
+- at a question that finds the thing free: one id calculated and one change of the stay (one pair in the index by stay).
+  Nothing runs in a tick at rest. NOT MEASURED: G-BURST (2g) reads it.
+
+**9. The gates, each prediction written before its run.**
+- G-SPENT-ID (vd-sim; a star system's and a planet's shard kind, with equal readings): System 7's shard holds the crate
+  free, moving and, in a second run, at rest; its stay gives B. Four ticks: the question of B, the same question again
+  (the saga asks at each timeout), a grant of B, a grant of the crate's next id C (from the stay B). Required, all
+  exact. Moving: B leaves with no item and the crate takes the stay B; the second question changes nothing more; the
+  grant of B moves nothing and is counted as another stay's; the grant of C moves the crate, and C leaves with it. At
+  rest: the same first three steps; C leaves with no item, and the crate rests with the stay C. Predicted on today's
+  code: FAILS at the first step (the stay does not change), and the grant of B then ships B again, with the crate in it
+  where it moves.
+- The table of the question's cases (`adopt.rs`), case 2, pins today's answer for a free crate (its stay does not
+  change). ★ CORRECTED with the build: the free crate takes the stay B. The other cases do not change.
+- G-LOST-GRANT (vd-tests, the matrix's rig, the shipped path): a crate coasts at 3 m/s out of System 7. The link from
+  the orchestrator to System 7's shard holds its messages back, so that the question of B arrives before the grants of
+  B. That order stands for the lost grant: a real lane keeps its order, and the harness cannot lose a message. Required:
+  the question came first (the fixture); at each tick some live shard has a copy of the crate, and never two hold it;
+  within 200 ticks the galaxy holds it, settled, and no hand-over lives. Predicted on today's code: FAILS, no shard has
+  a copy from about 8 ticks after the question.
+- G-ECHO (vd-node): (a) a request of the same stay toward another realm, (b) the destination's realm now on another node
+  at a newer fence, (c) two requests of one stay in one tick, (d) a request toward a realm with no head. Required: each
+  grant of B names B's own node, realm and fence, and one hand-over lives. (e) the control: the next stay's request
+  toward the other realm names that realm's own node. Predicted on today's code: (a) to (d) FAIL, (e) PASSES.
+- G-LOOSE-DEAD-DEST (vd-node), the twin of G-HULL-REHOME c: (a) a request toward a dead shard starts nothing and gets no
+  grant, one refusal counted, and after the shard speaks the same request crosses; (b) a live hand-over whose
+  destination died gets no second grant; (c) the same where the realm runs again on a new node. Predicted on today's
+  code: all FAIL.
+- G-LOOSE-DEAD-DEST in the matrix's rig (vd-tests): the galaxy's shard dies before the crate flies out of System 7.
+  Required for 200 ticks: System 7 holds the crate, at least one request is refused as toward a dead shard, and no
+  abandon; then the galaxy's shard lives again, and within 200 ticks the galaxy holds the crate, settled, and no
+  hand-over lives; never two holders. Predicted on today's code: FAILS, the abandon removes the crate.
+- The older gates do not change: G-RETIRED, G-COUNT, G-STAY-GRANT, G-END-GRANT, G-STRAND, G-COMEBACK and the matrix.
+- THE CONTROLS, after the green runs, one at a time: R2 off: G-SPENT-ID and G-LOST-GRANT FAIL; the echo off: G-ECHO
+  FAILS; the guard off: the two G-LOOSE-DEAD-DEST gates FAIL.
+
+**10. Registered, not built.**
+- (oooo) THE ABANDON DESTROYS A THING THAT ITS LIVING SOURCE STILL HOLDS. With item 5 it needs a destination that dies
+  inside the hand-over's first round trips. Where no release came, the source's copy is still its own, and no promote
+  was ever sent. So the source could keep the thing and spend the id; the dead shard's copy, if it lives on, gets its
+  discard (2c). The track proposes it. D-7d's LOCKED choice 1 ("drop within budget, for all transient kinds") is older
+  than the discard of one copy, and its change needs the owner's word.
+- An abandon that comes before the grant of the same hand-over leaves that id unspent. It needs a fabric that changes
+  the order of one lane; the mesh keeps it.
+
+**11. The order.** First the gates with the game's code unchanged: the red runs. Then R2 (vd-sim), then the echo and the
+guard (vd-node), then the tombstone's text (vd-wire). Then the targeted runs (B74), the controls, and §3.74 with the
+readings.
+
+### 3.74 PH48: slice 2's part 2f: one id, one destination, one batch: the readings (2026-12-17; rulings PH46 to PH48; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's word)
+
+The design, the gates and the predictions are in §3.73. Each reading here is RUN, in the debug build, unless it says
+otherwise.
+
+**1. The red runs, with the game's code unchanged.** Each as predicted (§3.73 item 9).
+- vd-sim: G-SPENT-ID FAILED. The moving crate: B left with no item twice, the grant of B then shipped B again with the
+  crate in it, and the grant of C did nothing. At rest: B left with no item three times, then C. The table of the
+  question's cases FAILED at the free crate.
+- vd-node: G-ECHO FAILED. In one tick the second grant of B named another node, realm and fence than the first one; the
+  same for a later request toward the galaxy; after System 8's realm moved, the new node and fence; toward a realm with
+  no head, no grant. Its control (e) was NOT REACHED: the test stops at its first failure. G-LOOSE-DEAD-DEST a, b and c
+  FAILED: a hand-over and a go-token toward the dead shard, and a second and a third grant of the live one.
+- vd-tests, the shipped path: G-LOST-GRANT FAILED: from 7 ticks after the question (predicted: about 8) no shard had a
+  copy of the crate, to the end of the run, and no counter said so. G-LOOSE-DEAD-DEST d FAILED: no request was refused,
+  one hand-over ended by the abandon, and from tick 83 no shard had a copy, although System 7 lives. So on the code
+  before this part a crate was LOST in both cases.
+
+**2. What was built.** No new field and no new arm.
+1. RULE R2 (`stub/transient.rs`, `spend_id`), at the question's answer. Two lookups by the thing's key.
+2. THE ECHO (`saga_runtime/crossing.rs`): a grant is read from the hand-over's own record alone, for a new hand-over and
+   for each later request of its id. This tick's loose starts wait in a map by id (`loose_starts`), empty again at the
+   end of the tick. The record of a loose hand-over now carries the request's dead field `to_parent` too, so each grant
+   of one id is the same, byte for byte.
+3. THE GUARD, in the same place: no grant names a shard that is held dead. It counts in `crossing_dest_dead`, with the
+   players' and the hulls' requests.
+4. THE TOMBSTONE of `ReSolicitBatch`: its text in the wire crate, at its counter and at its receiver. ★ ADDED to the
+   design's item 6: `TransientDrop`, which nothing sends since minor 53, says so too.
+
+**3. The green runs, with the build.**
+- G-SPENT-ID and the table PASS, on both shard kinds. G-ECHO (a to e) and G-LOOSE-DEAD-DEST (a, b, c) PASS.
+- G-LOST-GRANT PASSES: the question comes 3 ticks after the link opens, before every grant; the late grants of B move
+  nothing (3 counted as another stay's); the crate leaves under its next id, and the galaxy holds it, settled, 10 ticks
+  after the question. At each tick some shard has a copy, and never two hold it.
+- G-LOOSE-DEAD-DEST d PASSES: for 200 ticks System 7 holds the crate free, 41 requests are refused and no hand-over is
+  abandoned; 14 ticks after the galaxy's shard lives again the galaxy holds the crate, settled.
+- vd-sim 863 PASS, vd-node 240 and 5 PASS, vd-harness 100 PASS, vd-wire 110 and 7 PASS.
+- vd-tests as a whole: 146 PASS and 3 FAILED. The three are registered and older than this part: M4 (f), and the frame
+  file's two. The matrix of real crossings reads 24 of 25.
+- `cargo fmt` clean; clippy with `-D warnings` clean on vd-sim, vd-node, vd-harness, vd-wire and vd-tests.
+
+**4. The controls: one cure off in each run, then put back.** Each as predicted.
+- R2 off: G-SPENT-ID and the table FAILED (B left a second time, with the crate in it), and G-LOST-GRANT FAILED (no
+  shard has a copy of the crate).
+- The echo off: G-ECHO FAILED. G-LOOSE-DEAD-DEST c FAILED too: the prediction stated before the run names it, and §3.73
+  item 9 does not. Without the echo the request reads the realm's new node, and that node lives.
+- The guard off: G-LOOSE-DEAD-DEST a, b, c and d FAILED.
+- ★ A limit of the proof: with the echo off no test of the shipped path FAILED. A second grant toward another shard
+  needs a thing near the edges of two realms, and no cell of the matrix has that. So the echo is RUN at the orchestrator
+  alone (G-ECHO).
+- After the last control both source files are the build's again (their hashes agree), and the new gates PASS again.
+
+**5. A crash and the cost (PH35, PH48).** As designed (§3.73 item 8). The orchestrator's death between its store's write
+and its grant now costs a crate one round trip more, and no thing is lost. A dead destination costs a free thing
+nothing: it flies on in its realm. The cost: two lookups more at a request, one id and one change of the index at a
+question that finds the thing free, and nothing in a tick at rest. NOT MEASURED: G-BURST (2g) reads it. Example: the
+galaxy's shard is down, and 1 000 crates stand past System 7's edge. Each asks once in 5 ticks. The orchestrator refuses
+each request with four lookups and one count. It starts no hand-over and writes nothing to its store, and no crate is
+lost.
+
+**6. What this ends.** (kkk), with the echo. (ooo)'s waits: the lost grant is safe now, the lost acknowledgement and the
+late batch with no item ended in 2c and 2d, and a source with no lease stays a limit. (lll): 2d's question ends each
+hand-over that a late request started again, so D7 is NOT NEEDED. The hole of §3.73 item 2 stood in the work tree only,
+between part 2d and this part; no commit holds it.
+
+**7. Registered and owed.** Registered: (oooo), the abandon destroys a thing that its living source still holds; its
+cure needs no new data, but it changes D-7d's LOCKED choice 1, so it needs the owner's word. Owed: HR5's coverage of 2b
+to 2f, the cluster gates and the window session (the owner's word, B74). NEXT: part 2g, the acceptance: the rest of D8
+with G-INDEX, (ppp)'s walks, G-BURST, and the count of D-36's standing hand-over.
+
+### 3.75 PH48: slice 2's part 2g, the acceptance: no walk at a hand-over's step (D8, (ppp)), the burst, the count for each thing: the design and the gates before the code (2026-12-17; rulings PH46 to PH48; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. Part 2g is the last part of slice 2. It ends D8 (the steps of a hand-over read only their own things), and
+it measures the whole slice under a burst. Each item is read in the code and NOT RUN, unless it says RUN. No new field
+and no new arm, so no SL6 question.
+
+**1. What walks today.** A shard keeps its moving loose things in one map. These steps read the whole map to find the
+few copies of one hand-over:
+- at each tick: the emit (the copies that wait to leave) and the re-drive of the acknowledgements (the copies that wait
+  for their promote);
+- at each message: the release, the retire, the abandon, and the old discard;
+- once when the shard loses its realm: the count of the things that the self-fence loses inside a hand-over.
+
+The promote and the discard of one copy read the index by stay since part 2c, so they do not walk. Example: shells fly
+out of System 7 at 1 000 a second, and System 7 holds 10 000 moving shells. Each shell needs one release and one retire,
+so System 7 reads about 400 000 copies at each tick only to find 40.
+
+**2. The index by hand-over.** The book of the moving things keeps a second index beside the index by stay: one entry
+for each copy that is in a hand-over, with the copy's place in it, the hand-over's id, and the thing.
+- The four places: waits to leave (`Crossing`), left and not released (`Held` with the batch), released (`Departing`),
+  waits for its promote (`Arriving`). A free thing has no entry.
+- Each insert, each removal and each change of a copy's tier goes through the book, and the book moves the entry. So no
+  step can forget it.
+- Each step of item 1 reads its own range of the index: the emit reads the copies that wait to leave, the release reads
+  the copies of its batch that left, and so on. The order of the messages does not change: a batch's things stay in the
+  order of their ids.
+- The index holds only copies in a hand-over. With nothing in a hand-over it is empty, and a tick's emit and re-drive
+  read nothing.
+
+**3. The book gets its own module, and a walk gets one name.** ★ CORRECTS §3.62 item 3, which left the map's own reads
+open to every caller (`Deref`).
+- The book's types move into `stub::loose_book`. Its fields are private there, so the module of the steps
+  (`stub::transient`) cannot reach the map.
+- `Deref` goes. A lookup by the thing's id stays. The pass over all moving things has one name to read (`walk`) and one
+  to change a motion (`walk_motions`). The second gives the place, the speed and the last place of each copy to change,
+  and its tier and its stay to read only (★ CORRECTED at the build: the law's pass reads them). So no pass can change a
+  tier behind the index.
+- A text fence in `crate_isolation.rs` refuses both names in the module of the steps. ★ CORRECTED at the build, before
+  its run: it reads each production source of vd-sim, vd-node and vd-bins, and only three listed modules may make a
+  pass, each with its reason: the law's step, the containment, and the fold of the areas of interest. The exactness
+  check of item 5 is a whole pass, so the fence refuses it there too. The new module joins the three older fences (a
+  realm's own place, the law, the kinds).
+
+**4. What stays a pass, and why.**
+- The law's step and the containment's scan visit each moving thing at each tick. Each of them works on each thing: it
+  moves, and its new place is tested. They are not steps of a hand-over.
+- Two passes of each tick read the things AT REST too: the containment's list of the things that live here, and the fold
+  of the areas of interest. Both are older than slice 2. The containment's is registered as D-PHYS-1 (pppp); the fold's
+  is S1.8's (qq), with 0.105 µs a thing (★ CORRECTED: this text first gave one letter to both). Item 6 measures them.
+  Example: 10 000 crates rest on the home planet, and the planet's shard visits each one twice a tick, although none of
+  them moves.
+- ★ FOUND WHILE READING, older than slice 2: A STEP OF A PLAYER'S HAND-OVER SEARCHES THE PLAYERS OF THE SHARD. Their
+  book is kept by the session, and the steps name the thing: the demote, the flush, the crossing, the promote and the
+  late checks each search it. The release of a hull passes the table of the areas of interest once. A shard passes its
+  players several times in each tick in any case, so one search costs less than a tick already pays. Registered as
+  D-PHYS-1 (qqqq); item 6 measures it; its cure is an index by the thing in that book.
+- The orchestrator's scan of the deadlines passes all live hand-overs at each tick (older; its own text says so). Item 6
+  measures it, with a rule written before the run.
+
+**5. The gates, each written before its run, with the prediction.**
+- G-INDEX (vd-sim, both shard kinds, exact). The instrument: the map holds one copy of hand-over B that the index knows,
+  and 1 000 more copies of B that only the map knows. A step that reads the index acts on 1 copy; a step that walks acts
+  on 1 001. Read for ten steps (★ CORRECTED: the text said nine, and it named ten): the emit, the re-drive, the release,
+  the retire, the abandon before and after the release, the old discard, the self-fence's count, the promote, and the
+  discard of one copy. Predicted on today's code: 1 001 at each step except the last two, which read 1 (the instrument's
+  control). After the build: 1 at each.
+- THE INDEX IS EXACT (G-INDEX-EXACT). (a) vd-sim, both shard kinds: after each step of a run through every change of a
+  tier, both indexes equal the indexes built from the copies whole. (b) The harness asserts the same after each step of
+  each shard in every topology test, as it does for the go-tokens (§3.71). ★ ADDED at the build: each tick of each rig
+  of vd-sim asserts it too, and the check has its own control (an entry that is missing, and an entry too many).
+- G-SAME-MESSAGES (vd-sim, both shard kinds, exact): a book with five copies that wait to leave in three hand-overs (one
+  of them refused by the source's own check) and three copies that wait for their promote. The test states each message
+  of the tick, in its order. Predicted: PASS on today's code and after the build.
+- THE NO-WALK FENCE (text; ★ CORRECTED with item 3): no production module outside the list makes a pass over the book,
+  and each listed module makes one. Its planted controls come first.
+- G-BURST a (vd-sim, both shard kinds, exact): 10 000 things at rest, 1 000 that move, and 100 hand-overs each way at
+  once. Required: the peaks are 100 copies that left, 100 released and 100 that wait for their promote, 300 rows, and no
+  kept, waiting or pending step (★ CORRECTED with the gate's code: a copy waits to leave only inside one tick, because
+  its grant and the emit run in the same tick); after the rows' life, 32 ticks in this gate, each of them is 0; the 10
+  000 things at rest are the same bit for bit.
+- G-BURST b (vd-tests, the shipped path, exact): 1 000 crates drift in System 7. At once 100 of them cross out into the
+  galaxy and 100 others cross from the galaxy into System 7. Required: at each tick each crate has a copy at some shard,
+  and no crate has two holders; the peaks are 200 live hand-overs and 200 go-tokens at the orchestrator, and at each of
+  the two shards 300 rows, 100 released copies and 100 copies that wait for their promote (★ CORRECTED with the gate's
+  code: the text said 600 rows and 100 waiting copies at each shard, and 600 is the sum of the two); after the rows'
+  life each count is 0, with no saga record and no token record in the store; the first, the middle and the last crate
+  of each group move bit for bit as the same crate that crosses alone.
+- G-STORE-COUNT (vd-node, exact): the orchestrator's store operations for one loose hand-over from its request to its
+  end. Predicted: four writes and one removal of the saga's record, one write and one removal of the token's.
+- G-COUNT FOR EACH THING (vd-tests, the shipped path): a player, a crate and a hull with its pilot cross out, back and
+  out (the flights of G-RETIRED). After the rows' life no hand-over's set holds anything, and the store holds no saga
+  record and no token record. Predicted: PASS on today's code. The one exception stays D-36: a player that a re-home
+  brought back keeps one live hand-over, and G-REHOME-AGAIN states that count.
+
+**6. The measurements (a release build on this Mac; five runs each, the middle one is the reading, with the spread).**
+The computer runs other programs, so a time is a reading with its load, and the counts of item 5 decide.
+- c1, the steps of one busy tick beside 10 000 moving things: 100 releases, 100 retires, 100 promotes, one emit of 100
+  copies and one re-drive of 100. Tolerance after the build: 1 ms together. Predicted: 5 to 40 ms today, 0.1 to 0.3 ms
+  after.
+- c2, the emit and the re-drive in a tick in which nothing crosses, beside 10 000 moving things. Tolerance after the
+  build: 1 µs together. Predicted: 50 to 400 µs today, under 0.2 µs after.
+- c3, the whole tick with 10 000 things at rest, and its two passes over them, each alone: a reading. Predicted: about 1
+  ms, by S1.8's 0.105 µs a thing. ★ ADDED after the first reading: the two passes in turn, because the two alone did not
+  add up to the tick.
+- c4, one demote of a player beside 1 000 players ((qqqq)): a reading. Predicted: under 20 µs.
+- d, the orchestrator's deadline scan with 100, 1 000 and 10 000 live hand-overs and none due. Tolerance: 100 µs at 1
+  000, which is about 3 000 hand-overs a second at 16 ticks each. THE RULE: inside it the scan stays as it is; over it a
+  queue in the order of the deadlines becomes its own item, with its own design. 2g builds no such queue.
+- THE RULE FOR (mmmm), the token as a reading of its saga: the separate token of PLAN.md stays, unless its records cost
+  a store commit of their own or more than half of a hand-over's store operations. Predicted: no commit of their own,
+  and 2 of 7 operations, so it stays.
+
+**7. The controls, after the green runs, one at a time.**
+- One change of a tier leaves its entry behind: the exactness gates FAIL, in vd-sim and in the harness.
+- The release walks the map again: G-INDEX FAILS at the release alone, and the no-walk fence names the line.
+
+**8. What a crash loses, and the cost (PH35).** Nothing changes: the index lives in the shard's memory with the copies
+that it names, and a new life starts with both empty. A copy costs one entry while it is in a hand-over, and one move of
+that entry at each change of its tier: two at a source and one at a destination. A thing at rest, a free thing and a
+tick with no hand-over pay nothing.
+
+**9. The order.** The gates and the measurements with the game's code unchanged: the red runs and the "before" readings.
+Then the book's module, the index and the fence (vd-sim), then the harness's check. Then the targeted runs (B74), the
+controls, the measurements, and §3.76 with the readings.
+
+### 3.76 PH48: slice 2's part 2g, the acceptance: the readings (2026-12-17; rulings PH46 to PH48; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's word)
+
+The design, the gates and the predictions are in §3.75. Each reading here is RUN, in the debug build, unless it says
+otherwise.
+
+**1. The runs with the game's code unchanged.**
+- vd-sim: G-INDEX FAILED as predicted, on both shard kinds: 1 001 copies at each of the eight steps that walk, and 1 at
+  the promote and at the discard of one copy. G-SAME-MESSAGES and G-BURST a PASSED as predicted.
+- vd-node: G-STORE-COUNT PASSED as predicted: four writes and one removal of the saga's record, one write and one
+  removal of the token's, and one commit a tick with a hand-over or without one.
+- vd-tests: G-COUNT FOR EACH THING PASSED as predicted. After the flights of a player, a crate, and a hull with its
+  pilot, no shard holds anything of their hand-overs, and the orchestrator's store holds no record of them.
+- vd-tests: G-BURST b FAILED at its first run, by a defect of its own fixture: the edge of System 7 stood 20 m from its
+  centre, so the crates that came in flew out again on the far side inside the gate's rest. ★ CORRECTED to 60 m: PASS.
+
+**2. What was built.** No new field and no new arm.
+1. THE BOOK'S OWN MODULE (`stub/loose_book.rs`): the record of one copy, its tiers, the four parts of the book, and the
+   indexes. Its maps are private. `stub/transient.rs` keeps the steps only.
+2. THE INDEX BY HAND-OVER: one entry (the tier, the hand-over, the thing) for each moving copy in a hand-over. The
+   book's own insert, removal, change of a tier, promote and clear are the only ways to change a tier, and each one
+   moves the entry. The emit, the re-drive, the release, the retire, the abandon, the old discard and the self-fence's
+   count each read their own range of it.
+3. THE FENCES (`crate_isolation.rs`): the no-walk fence of §3.75 item 3, and the book's module in the three older ones.
+4. THE HARNESS'S CHECK (`Topology::step`): after each step of each shard, in every test that uses the topology, each
+   index of the shard's book equals the index that is built from its copies. Each tick of each rig of vd-sim asserts the
+   same. The check is `indexes_are_exact`; it takes the place of 2c's `stay_index_is_exact` and reads both indexes.
+
+**3. The green runs, with the build** (the whole targeted set again after the controls of item 4, on the final code).
+- G-INDEX PASSES: 1 at each of the ten steps, on both shard kinds. G-INDEX-EXACT PASSED at its first run: 26 steps
+  through every change of a tier, on both shard kinds. G-SAME-MESSAGES, G-BURST a and b, G-STORE-COUNT and G-COUNT FOR
+  EACH THING PASS.
+- vd-sim 870 PASS (13 ignored: readings that a person starts), vd-harness 101 PASS, vd-node 241 and 5 PASS, vd-wire 110
+  and 7 PASS.
+- vd-tests as a whole: 148 PASS and 3 FAILED. The three are registered and older than this part: M4 (f), and the frame
+  file's two. The matrix of real crossings reads 25 of 26.
+- `cargo fmt` clean; clippy with `-D warnings` clean on vd-sim, vd-harness, vd-node, vd-wire and vd-tests.
+
+**4. The controls: one defect in each run, then the code put back.** Each as predicted.
+- A change of a tier leaves its old entry behind: G-INDEX-EXACT FAILED at its first step, at a star system's shard. The
+  test stops there, so the planet's kind was NOT REACHED in this control. The check of the indexes also stopped 10 other
+  tests of vd-sim (RUN in six of its test modules), the composed crossing in vd-harness, 12 of 13 in `p3_transient`, and
+  8 cells of the matrix, each with a loose thing in it. G-INDEX PASSED, as predicted: it reads the steps, not the
+  index's upkeep.
+- The release walks the book again: G-INDEX FAILED at the release alone (1 001 on both shard kinds, and 1 at the nine
+  other steps), and the no-walk fence named the file and the line. ★ Every other gate that ran reads as on the good
+  code, because a walk finds the same copies: five test modules of vd-sim PASSED, and the matrix reads 25 of 26 with M4
+  (f) red, as before. So only these two gates can see a walk.
+- After the second control both files are the build's again (their hashes agree).
+
+**5. The burst** (PH46's question: *"Will that solution work on scale, on the high load?"*).
+- G-BURST b, by the shipped path. 100 crates fly out of System 7 into the galaxy, and 100 others fly from the galaxy
+  into System 7, all in the same tick, beside 900 crates that stand there. At each tick each crate has a copy at some
+  shard, and none has two holders. The peaks: 200 live hand-overs and 200 go-tokens at the orchestrator, and at each of
+  the two shards 300 rows, 100 released copies and 100 copies that wait for their promote. After the rows' life nothing
+  is left: no row, no copy, no hand-over, no token, and no record in the store. The first, the middle and the last crate
+  of each group fly bit for bit as the same crate that crosses alone.
+- G-BURST a, at one shard of each kind: the same peaks beside 10 000 things at rest, and not one bit of those things
+  changes.
+
+**6. The measurements** (a release build on this Mac; the computer ran other programs too, load 36 to 39; three rounds,
+before and after in turn; each number is the middle of five runs).
+
+| Reading | Before | After | Its rule |
+|---|---|---|---|
+| c1, the steps of a busy tick beside 10 000 moving things, together | 3 689 to 3 891 µs | 310 to 696 µs | 1 ms: PASS |
+| of it, 100 releases | 1 755 to 1 824 µs | 33 to 78 µs | |
+| of it, 100 retires | 1 578 to 1 868 µs | 25 to 64 µs | |
+| of it, 100 promotes (by the index by stay since 2c) | 25 to 33 µs | 26 to 56 µs | |
+| of it, the emit of 100 and the re-drive of 100 | 282 to 297 µs | 227 to 499 µs | |
+| c2, the emit and the re-drive in a tick with no hand-over | 34.1 to 39.3 µs | 0.095 to 0.104 µs | 1 µs: PASS |
+| c4, one demote of a player beside 1 000 players (code not changed) | 1.0 to 1.3 µs | 1.2 to 1.3 µs | a reading |
+| d, the scan of the deadlines with 1 000 live hand-overs (code not changed) | 2.2 to 3.2 µs | 2.2 to 2.3 µs | 100 µs: PASS |
+
+- c1's shard holds 100 copies at each of the four places of a hand-over, so each of the five steps acts 100 times in the
+  tick. What is left of c1 is the work of the steps themselves: the emit builds 100 batches, and the re-drive builds 100
+  acknowledgements.
+- The predictions. Met: c2 after the build, c4, and the tolerance of d. MISSED: c1 before (5 to 40 ms) and after (0.1 to
+  0.3 ms), c2 before (50 to 400 µs), and c3 (about 1 ms). Each tolerance holds.
+- d with 10 000 live hand-overs: 26 to 34 µs. By the rule of §3.75 the scan stays as it is.
+- c3, 10 000 things at rest and no hand-over: the tick takes 2.65 ms before and 2.75 ms after (the spreads 0.13 and 0.22
+  ms, so no change), against 2.4 µs with no loose thing. The containment's pass alone takes 0.75 to 0.84 ms, the fold
+  alone 1.43 to 1.64 ms, and the two in turn 2.62 ms: they are the whole tick. The reading times the shard's own
+  schedule, so the test rig's check of the indexes is not in it. That is about 0.27 µs a thing, 2.5 times S1.8's 0.105
+  µs at 2 400 things. Example: 10 000 crates rest on the home planet, none of them moves, and they take 13 % of each 20
+  ms tick of the planet's shard.
+- THE RULE FOR (mmmm): the token's records cost no commit of their own, and 2 of the 7 store operations of a hand-over.
+  So the separate token of PLAN.md stays.
+
+**7. THE ACCEPTANCE OF SLICE 2: the conditions of PH47 and PH48 against the evidence** (the track's reading, NOT RULED).
+- ROBUST AND DURABLE. No thing is lost or doubled in the burst (G-BURST b), under late copies of every step after the
+  rows left (G-RETIRED), after a lost grant (G-LOST-GRANT), and when a machine dies (the crash matrix, the
+  orchestrator's kill, G-TOKEN-RESTART). An adopt id does not repeat across the lives of a shard: each life starts at a
+  random draw of the operating system (G-ADOPT-ID). THE LIMITS: the late pair of a loose thing after two restarts can
+  make a second holder ((cccc); its cure needs new data, an SL6 question, not asked); the abandon destroys a thing that
+  its living source still holds ((oooo), the owner's word); a player that a re-home brought back has no stick ((kkkk),
+  F4); a thing lives in the memory of its shard only (PH35, the owner's later topic).
+- SCALABLE. No step of a loose thing's hand-over walks the things of the shard, and each kept set is empty after its
+  hand-overs end. Slice 2 adds no pass over things, rows, hand-overs or children to a tick. THE PASSES THAT STAND, each
+  older than slice 2 and measured here: the orchestrator's scan of the deadlines reads each live hand-over; the
+  containment and the fold read each thing at rest ((pppp), (qq)); a step of a PLAYER's hand-over searches the players
+  of the shard ((qqqq)). ★ The scan of the deadlines is an exception to PH48's words, as the track read them ("no pass
+  in a tick walks … the sagas"). It stays by the rule that §3.75 wrote before the run: 2.2 to 3.2 µs at 1 000 live
+  hand-overs, inside 100 µs. Two kept sets have an exception. A player that a re-home brought back keeps one live
+  hand-over ((kkkk)). The orchestrator's lists of ended programs grow with time ((nnnn)): they are older, and no
+  hand-over makes an entry there.
+- LAWFUL. Parts 2d to 2g add no new data and no new arm (SL6). The modules of the steps name no kind of a thing (HR2),
+  no place of a realm's own (SL1) and no law of motion (SL4); the text fences read the new modules too.
+- GENERIC. A player, a crate, and a hull with its pilot cross by one machinery, and none of them leaves anything behind
+  (G-RETIRED, G-COUNT FOR EACH THING). Each gate at a shard reads the same on two shard kinds (HR4).
+
+**8. A crash and the cost (PH35, PH48).** As designed (§3.75 item 8). The index lives in the shard's memory with its
+copies, so a crash loses nothing more than before. The cost: one entry for each copy in a hand-over, and one move of it
+at each change of its tier. A thing at rest, a free thing and a tick with no hand-over pay nothing (c2).
+
+**9. What this ends, what is registered, and what is owed.** 🟩 CURED: D8 and (ppp), with the older note of D-7c that
+asked for the same index and for this burst (SCALE-1). ★ SLICE 2's BUILD IS COMPLETE: parts 2b to 2g, all committed and
+pushed (PH49, PH50). Registered: (pppp), (qqqq). Owed: HR5's coverage of 2b to 2g, the cluster gates and the window
+session (the owner's word, B74). NEXT, the track's recommendation: F4, the stick of a player that a re-home brought
+back; then one move onto the new `perf` ((llll)).
 
 ## 4. What a player and the owner see change
 

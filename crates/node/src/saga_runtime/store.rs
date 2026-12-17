@@ -126,9 +126,9 @@ pub fn directory_store_key(key: &DirectoryKey) -> Vec<u8> {
 
 /// ★ THE HAND-OVER RECORDS IN A STORE (slice 2's census, G-COUNT and G-LATE-6; the step 1 plan's §3.59): how many
 /// committed saga snapshots and go-token records the store holds. Public so a gate counts the two families by the
-/// SAME prefixes the rehydrate scans (one encoder, [`StoreKey::bytes`]). Example: after a crate's round trip out of
-/// System 7 and back, no saga is live, so the store holds no saga snapshot; it holds one token record for each
-/// batch until slice 2's limit removes them.
+/// SAME prefixes the rehydrate scans (one encoder, [`StoreKey::bytes`]). Example: a crate is between System 7 and the
+/// galaxy, so the store holds one saga snapshot and one token record. After the crate's round trip it holds none: a
+/// token's record leaves with its saga's (D4, §3.71).
 #[must_use]
 pub fn hand_over_records(store: &dyn Store) -> (usize, usize) {
     (
@@ -157,8 +157,9 @@ pub(crate) struct SagaSnapshot {
 }
 
 /// The persisted go-token (D-6) — self-describing (carries its own `BatchId`) so rehydrate restores
-/// `batch_goes` without parsing keys; one record per batch (the G-TIER `batch_go_writes` decoupling is
-/// preserved on restart: rehydrate sets the counter to the map len, it does NOT re-drive the `+= 1`).
+/// `batch_goes` without parsing keys; one record per LIVE loose hand-over, deleted in the write that deletes its
+/// saga's snapshot (★ D4, the step 1 plan's §3.71). The G-TIER `batch_go_writes` decoupling is preserved on
+/// restart: rehydrate sets the counter to the number of live tokens, it does NOT re-drive the `+= 1`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub(crate) struct GoTokenSnapshot {
     pub(crate) batch: BatchId,
@@ -208,8 +209,9 @@ pub(crate) struct Rehydrated {
 /// Reconstruct the orchestrator's durable state from the [`Store`] on a kill-9 restart (D-6). Returns
 /// `None` when the store is empty — a fresh GENESIS orchestrator (no `Clock` record committed yet). On
 /// RECOVER: the clock resumes FORWARD at the persisted ceiling (`CeilingClock::recover` — never rewinds,
-/// so `scan_deadlines` stays live); the directory + go-tokens restore verbatim (`batch_go_writes` set to
-/// the map len, NOT re-driven through the `+= 1` — the G-TIER decouple survives); each saga re-hydrates
+/// so `scan_deadlines` stays live); the directory restores verbatim; a go-token restores with its live saga
+/// (`batch_go_writes` set to their number, NOT re-driven through the `+= 1` — the G-TIER decouple survives), and
+/// the delete of a token with no live saga is staged (★ D4, the step 1 plan's §3.71); each saga re-hydrates
 /// with `since` ARMED to 0 so the first `scan_deadlines` fires it and the EXISTING per-phase Timeout
 /// producer re-drives it to terminal (forward-only past Committed — NO new recovery path). The directory
 /// and the saga set commit in the SAME barrier, so they are always CONSISTENT post-crash (a `Swapping`
@@ -273,11 +275,20 @@ pub(crate) fn rehydrate(
         );
     }
 
-    let mut batch_goes: BTreeMap<BatchId, (Fence, NodeId, NodeId)> = BTreeMap::new();
-    for (_k, v) in store.scan(&[StoreKey::BATCH_GO]) {
-        let token: GoTokenSnapshot = postcard::from_bytes(&v).expect("decode persisted go-token");
-        batch_goes.insert(token.batch, (token.fence, token.source, token.dest));
-    }
+    // ★ D4 (slice 2's part 2e; the step 1 plan's §3.71): A TOKEN STANDS ONLY WITH ITS LIVE HAND-OVER. A token record
+    // whose saga is not in the store is what an older program left behind. Its delete is staged here, and the first
+    // tick's one write removes it.
+    let (live, ended): (Vec<GoTokenSnapshot>, Vec<GoTokenSnapshot>) = store
+        .scan(&[StoreKey::BATCH_GO])
+        .into_iter()
+        .map(|(_k, v)| {
+            postcard::from_bytes::<GoTokenSnapshot>(&v).expect("decode persisted go-token")
+        })
+        .partition(|token| sagas.contains_key(&token.batch.0));
+    let batch_goes: BTreeMap<BatchId, (Fence, NodeId, NodeId)> = live
+        .into_iter()
+        .map(|token| (token.batch, (token.fence, token.source, token.dest)))
+        .collect();
     let batch_go_writes = batch_goes.len() as u64;
 
     // Slice 3f-D (Mechanism Y): restore the durable crossing-abort replies (self-describing — no key
@@ -297,6 +308,10 @@ pub(crate) fn rehydrate(
     runtime.sagas = sagas;
     runtime.batch_goes = batch_goes;
     runtime.batch_go_writes = batch_go_writes;
+    runtime.pending_writes = ended
+        .into_iter()
+        .map(|token| (StoreKey::BatchGo(token.batch).bytes(), None))
+        .collect();
     runtime.pending_abort_replies = pending_abort_replies;
     // D-3 Slice 4 CAP freeze: a rebuilt orchestrator does NOT reap for `recovery_grace_ticks` after recover
     // — belt-and-suspenders atop the RAM-empty tracker (the PRIMARY freeze), so even a fast restart cannot

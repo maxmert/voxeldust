@@ -2332,7 +2332,7 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   names the new id; the orchestrator holds no saga for that hand-over, so it sends the discard of that one copy,
   and the galaxy removes it. The crate stays in System 8 only.
 - ★ PH48's BUILD, PARTS 2b AND 2c (2026-12-16; the step 1 plan's §3.60–§3.63; each choice the track's decision under
-  PH30; NOT A RULING; COMMITTED LOCALLY on PH49's word):
+  PH30; NOT A RULING; COMMITTED LOCALLY on PH49's word, pushed by PH50):
   1. 2b (§3.61): D1, the state guard (one rule, `Authority::step_is_late`: a late step changes nothing, and it is
      counted and acknowledged); D2a, a loose saga is in the store before its grant leaves; D2b, the promote alone
      (`PromoteAlone`: with a dead source the orchestrator promotes the destination's copy by itself). No wire change.
@@ -2352,7 +2352,8 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   5. Registered (D-PHYS-1 (yyy) and (zzz)): §3.62's limits 11.1–11.5, a self-fenced destination, two ids in turn
      after D3, and the self-fence's over-count of losses.
   6. NEXT: 2d, D3 (the limit on the rows), its red test first. Owed: HR5's coverage of 2b and 2c, the cluster gates.
-  7. ★ ADDED, A REVIEW OF 2c (the step 1 plan's §3.64; NOT A RULING; COMMITTED LOCALLY on PH49's word): (1) THE GUARD,
+  7. ★ ADDED, A REVIEW OF 2c (the step 1 plan's §3.64; NOT A RULING; COMMITTED LOCALLY on PH49's word, pushed by
+     PH50): (1) THE GUARD,
      one batch, one id at one shard (a batch that comes again sends the id of its waiting copy, keeps nothing where a
      copy of it is held, and only else is kept again); (2) RULE R1 (at a re-solicit, a refused conversion of a thing
      that the hand-over shipped ships nothing; rule E-1 only for a thing that no batch carried); (3) HR4: the
@@ -2373,7 +2374,7 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   1. ★ COMMIT: PH48's build, parts 2b and 2c (the step 1 plan's §3.61–§3.63), with the review's cures (§3.64), is
      COMMITTED LOCALLY in one commit. G-LATE-8 and G-COUNT stay red for 2d and 2e, as predicted; (aaaa) and (bbbb) stay
      registered. The track reads no push in the word: the commit stays on this machine until the owner's word on a push
-     (as PH45).
+     (as PH45). ★ PUSHED BY PH50 (`2890088d`).
   2. ★ THE MARKERS: in the records of PH48's build, each "not committed" now reads "committed locally on PH49's word".
      The commit's hash goes into the records of the next build.
   3. HR5's COVERAGE STAYS OWED. The track's reading (NOT RULED): the word names no coverage run, so the track starts
@@ -2387,3 +2388,122 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: a crate drifts out of System 7 into the galaxy. Today the galaxy keeps the rows of that hand-over for ever.
   With 2d, the galaxy drops them W ticks after its last step of that hand-over. A late copy of the old batch then gets a
   new adopt id, so it never makes a second crate.
+- ★ PH49's BUILD, 2d: THE LIMIT ON THE ROWS (2026-12-17; the step 1 plan's §3.65–§3.70; each choice the track's decision
+  under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's word). No new field and no new arm, so no SL6 question.
+  1. 2d-1, THE GUARDS FIRST. A step that places a thing (a hull's envelope, a re-home) and that meets no row and no
+     state waits for the directory's head of its thing, and the head decides it. The orchestrator sends the head right
+     after the step. Two older faults ended with it: a late copy of a hull's envelope, and a late re-home of a player or
+     a hull, each made a second holder after the thing had left. Also: a batch that meets an older copy of its thing
+     waits whole (limit 11.1), and the end of rule R1's wait ((bbbb)).
+  2. 2d-2, THE LIMIT. All rows of one hand-over leave a shard W = 256 ticks after the last new one (5.12 s at 50 Hz),
+     and the thing's own state answers a copy that comes after that. A crossing that waits for its player, and a step
+     that waits for its head, leave by the same rule.
+  3. ★ TWO OLDER FAULTS FOUND BY READING, AND CURED. A late request of a player or a hull started its finished crossing
+     again; the orchestrator now refuses a request that is older than the thing's head. A late flush took a hull's
+     engine away; a hand-over now holds a player or a hull only while its own crossing is in flight there.
+  4. THE GATE (G-RETIRED): a player by its stick, a crate by the law, and a hull that its pilot flies cross out of
+     System 7, back and out again. After the rows left, every step of every hand-over comes a second time. Nothing
+     changes, bit for bit at each tick, and one shard holds each thing at each tick. It FAILED without each of the two
+     cures of item 3, as predicted, and it PASSES with both.
+  5. THE LIMITS, registered (D-PHYS-1 (cccc)–(kkkk)). The one that can double a thing: a late request and a late batch
+     of one old hand-over of a loose thing, both within about one re-drive period, after a restart of the orchestrator
+     and of the destination. Its cure needs new data (an SL6 question, not asked).
+  6. What a crash loses: as before (the rows are in RAM, and the state answers). The cost: one entry for each hand-over
+     at a shard, and a pass over the due entries only. ★ MEASURED (a release build): 0.01 to 0.02 µs a tick at rest, and
+     17 to 20 µs a tick with 1 000 hand-overs a second on one shard (0.1 % of a 20 ms tick).
+  7. OWED: HR5's coverage of 2b, 2c and 2d, the cluster gates, the window session. NEXT: 2e, the go-tokens' bound (D4).
+  8. ★ ADDED, A REVIEW OF 2d (the step 1 plan's §3.70 items 7 to 11; NOT A RULING). (1) A FAULT OF ITS OWN GUARD, CURED:
+     a hull whose lease an older message had lowered could not leave its parent (stuck, not lost). The refusal of such a
+     request now answers with the hull's head, and the next attempt crosses: the pilot flies out 279 ticks later. (2) AN
+     OLDER FAULT, RUN AND PINNED, NOT CURED: a player that a re-home brought back has no stick, because the gateway
+     still sends the stick to the dead shard. It flies straight on at the speed of its return until it leaves the realm
+     again (D-36; D-PHYS-1 (kkkk)). The cure needs no new arm. The track proposes it as its own fix after slice 2 (F4 in
+     the physics plan). (3) A player and a hull that a re-home brought back leave their realm again, and the guard
+     refuses none of their requests.
+- ★ SLICE 2's PART 2e: THE BOUND ON THE GO-TOKENS (2026-12-17; the step 1 plan's §3.71–§3.72; PH46 orders a limit on
+  both records, and PH48 its build; each choice the track's decision under PH30; NOT A RULING; COMMITTED AND PUSHED on
+  PH50's word). The owner's later words of 2026-12-17, *"Proceed"* and *"Proceed pelase"*, name no commit and no push:
+  the same work went on. No new field and no new arm, so no SL6 question.
+  1. THE BUILD. A go-token is the orchestrator's stored word that a loose hand-over may go. It now lives exactly as long
+     as its hand-over: the step that ends the hand-over removes it, and one write deletes both store records. A boot
+     loads a token only with its live hand-over, and removes each other one.
+  2. THE GATES. G-TOKEN-END (the ten ends of a loose hand-over, each event in each phase), G-TOKEN-RESTART,
+     G-TOKEN-OLD-STORE and the harness's invariant FAILED before the build as predicted, and PASS with it. The control
+     FAILED. ★ G-COUNT PASSES as a whole for the first time: a crate that crossed out of System 7 and back leaves no row
+     at a shard, and no saga, token or store record at the orchestrator.
+  3. So PH46's limit on the TWO records is built: the shards' rows by 2d, the go-tokens by 2e. The registered limits
+     stay: (cccc), and the standing saga of a re-homed player ((kkkk)).
+  4. REGISTERED: (mmmm), the token as a reading of its saga (one store record fewer for each loose hand-over; PLAN.md
+     names a separate token, so it needs the owner's word; the track asks with G-BURST's numbers); (nnnn), the
+     orchestrator's lists of ended programs.
+  5. OWED: HR5's coverage, the cluster gates, the window session. NEXT: 2f (below).
+- ★ SLICE 2's PART 2f: ONE ID, ONE DESTINATION, ONE BATCH (2026-12-17; the step 1 plan's §3.73–§3.74; the rest of the
+  list that PH48 orders; each choice the track's decision under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's
+  word). No new field and no new arm, so no SL6 question.
+  1. RULE R2. A batch that leaves its source with no thing spends its id, so the same id never leaves again with the
+     thing in it. It cures a hole that part 2d opened in the work tree only: where the orchestrator died between its
+     store's write and its grant, a crate could be LOST. No commit holds that hole.
+  2. THE ECHO. A hand-over that lives answers each request of its id with its own destination, so two grants of one id
+     never name two shards.
+  3. ★ AN OLDER FAULT FOUND BY READING, AND CURED: a crate that flew out of System 7 toward a dead galaxy was destroyed
+     in System 7, although System 7's shard lives. The crate now stays in System 7, as a player and a hull do, and
+     crosses when the galaxy's shard lives again.
+  4. THE GATES (G-SPENT-ID, G-LOST-GRANT, G-ECHO, G-LOOSE-DEAD-DEST) FAILED before the build as predicted, and PASS with
+     it. Each of the three controls FAILED. The echo is RUN at the orchestrator alone.
+  5. REGISTERED: (oooo), the abandon still destroys a thing where the destination dies inside the hand-over's first
+     round trips. Its cure needs no new data, but it changes a LOCKED choice of the older design (D-7d, choice 1), so it
+     needs the owner's word. The track recommends it.
+  6. OWED: HR5's coverage of 2b to 2f, the cluster gates, the window session. NEXT: 2g, the acceptance of slice 2 (no
+     walk over the moving things at a hand-over's step; a burst of 100 hand-overs beside 10 000 things at rest; below).
+- ★ SLICE 2's PART 2g: THE ACCEPTANCE (2026-12-17; the step 1 plan's §3.75–§3.76; the last part of the list that PH48
+  orders; each choice the track's decision under PH30; NOT A RULING; COMMITTED AND PUSHED on PH50's word). No new field
+  and no new arm, so no SL6 question. SLICE 2's BUILD IS COMPLETE with it.
+  1. NO WALK. A step of a loose thing's hand-over finds its copies by an index, never by a pass over the things of the
+     shard. The book of the loose things has its own module, a text fence lists the three modules that may pass over it,
+     and the harness checks the index after each step of each shard.
+  2. THE BURST, PH46's question on the high load: 100 crates cross out of System 7 and 100 others into it in the same
+     tick. None is lost and none has two holders. About 5 seconds after their last step nothing of the 200 hand-overs is
+     left at a shard or at the orchestrator, and each crate that the gate compares flies bit for bit as the same crate
+     alone.
+  3. MEASURED (a release build): a busy tick beside 10 000 moving things, with 100 of each of the five steps of a
+     hand-over, pays 0.31 to 0.70 ms of its 20 ms for them (3.7 to 3.9 ms before). A tick with no hand-over pays 0.1 µs
+     (34 to 39 µs before).
+  4. THE CONDITIONS OF PH47 AND PH48 against the evidence, each with its limits: the step 1 plan's §3.76 item 7 (the
+     track's reading, NOT RULED). The limits that the owner can decide: (cccc), the late pair of a loose thing after two
+     restarts (a second holder; its cure needs new data, an SL6 question, not asked), and (oooo), the abandon at a
+     living source (recommended).
+  5. (mmmm) IS DECIDED by the rule written before the run: the separate go-token of PLAN.md stays. REGISTERED: (pppp),
+     with S1.8's (qq): two passes of each tick read each thing at rest (2.6 ms of a 20 ms tick at 10 000 things; older
+     than slice 2); (qqqq), a step of a player's hand-over searches the players of the shard (about 1 µs at 1 000
+     players).
+  6. OWED: HR5's coverage of 2b to 2g, the cluster gates, and the window session. (★ The commit and the push of 2d to
+     2g: PH50.) NEXT, the track's recommendation: F4, the stick of a player that a re-home brought back; then one move
+     onto the new `perf`.
+
+## PH50. COMMIT AND PUSH; CONTINUE WITH THE PLAN (2026-12-17)
+
+- The owner, after the track's report on slice 2 (its parts 2d to 2g) and its question (one local commit of this work,
+  its push with the earlier local commit to the track's own branch, and then the cure of a re-homed player's stick):
+  *"Please do commit and push to remote (use the same branch name). Then continue with the plan"*
+  1. ★ COMMIT AND PUSH: parts 2d to 2g of slice 2 (the step 1 plan's §3.65–§3.76), with this record, are COMMITTED in
+     one commit. That commit and PH49's commit before it (`2890088d`, parts 2b and 2c) are PUSHED to the track's own
+     branch, under the same name, forward from `7e3a06e7` with no rebase. Nothing merges into `perf` (PH7). It is one
+     commit and not four, because part 2d opened a hole in the work tree (a crate whose grant was lost was LOST) and
+     part 2f cured it: so no commit holds that hole. The commit's hash goes into the records of the next build.
+  2. ★ THE MARKERS: in the records of parts 2d to 2g, each "not committed" now reads "committed and pushed on PH50's
+     word". In the records of parts 2b and 2c, each "committed locally on PH49's word" now reads "committed locally on
+     PH49's word, pushed by PH50".
+  3. ★ CONTINUE WITH THE PLAN: the track reads it as the item that its report named next: F4, the stick of a player that
+     a re-home brought back (the physics plan's section 4.1). Its design and gates come first (the step 1 plan's §3.77),
+     then the red runs, then the build (PH-Q14). It needs no new field and no new arm.
+  4. What the word does not answer (the track's reading, NOT RULED). The report left two items to the owner: (oooo), the
+     abandon that destroys a thing at its living source (it changes a LOCKED choice of D-7d; the track recommends it),
+     and the data that the cure of (cccc) needs (an SL6 question). Both stay open, and the track asks each one alone.
+     HR5's coverage of 2b to 2g, the cluster gates and the window session stay owed: the word names no such run (B74).
+     The merge of the new `perf` waits for its own word.
+- What stands: PH30, the conditions of PH23, PH35, PH42, PH47 and PH48, SL6 for each new message or field, no commit or
+  push without the owner's word, B74 (targeted tests only), PH-Q14.
+- Example: a player flies from System 7 into the galaxy, and the galaxy's shard dies during the hand-over. The
+  orchestrator gives the player back to System 7. Today no key helps that player, because the gateway still sends the
+  stick to the dead shard. With F4 the gateway sends the stick to System 7, and the suit stops the player when the
+  player lets the stick go.

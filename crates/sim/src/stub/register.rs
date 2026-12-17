@@ -104,6 +104,8 @@ pub fn register_stub_shard(
     world.insert_resource(StubStats::default());
     world.insert_resource(AppliedSteps::default());
     world.insert_resource(PendingCrossings::default());
+    // ★ Slice 2's part 2d: the steps that place a thing and wait for their head.
+    world.insert_resource(crate::stub::placing::PlacingSteps::default());
     world.insert_resource(PendingInputSlots::default());
     world.insert_resource(GhostColliderRegistration::default());
     // ★ D10: the loose book of this life, with this life's adopt ids.
@@ -484,6 +486,8 @@ fn process_inbound(
         ResMut<PendingInputSlots>,
         ResMut<OpenWindows>,
         InboundWants<'_>,
+        // ★ Slice 2's part 2d: the steps that place a thing and wait for their head (`stub::placing`).
+        ResMut<crate::stub::placing::PlacingSteps>,
     ),
     // The ghost-path store (slice F shrank the pair to one: the source-side feed mirror died with
     // the pose feed).
@@ -529,8 +533,13 @@ fn process_inbound(
         ),
     ) = vu_aoi;
     let (mut in_flight, mut progress, mut holds, mut pending_flushes) = crossing;
-    let (mut pending, mut pending_slots, mut open_windows, (mut artifact_wants, mut weather_wants)) =
-        pending;
+    let (
+        mut pending,
+        mut pending_slots,
+        mut open_windows,
+        (mut artifact_wants, mut weather_wants),
+        mut placing,
+    ) = pending;
     let (mut authority, mut confirmed, mut cohosted) = realm_auth;
     // UNGATED, and first: an expired hold must be reclaimed even on a shard that has lost its lease and
     // is doing nothing else, or the ledger would outlive the thing it describes. Inert at a zero budget.
@@ -614,6 +623,7 @@ fn process_inbound(
                 &mut in_flight,
                 &mut progress,
                 &mut pending_flushes,
+                &mut placing,
                 &mut stats,
                 &mut outbox,
                 &mut parent_node,
@@ -734,6 +744,15 @@ fn process_inbound(
         }
     }
     crate::stub::exterior::commit_staged_berths(&mut store, berths_staged);
+    // ★ THE END OF THE DRAIN (slice 2's part 2d; the step 1 plan's §3.65 item 2.4 and §3.68 item 7): the three books whose
+    // entries have a life end it here, in one place. A hand-over's rows leave W ticks after its last new row; a crossing
+    // that waits for its dot and a placing step that waits for its head leave W ticks after they came. A placing step
+    // that came in this drain and still waits asks for its head once. Example: the rows of a crate's batch that came at
+    // tick 10 leave here at tick 266.
+    let (now, life) = (clock.local_tick.0, config.rows_life_ticks);
+    applied.end_of_drain(now, life);
+    pending.end_of_drain(now, life, &mut stats);
+    placing.end_of_drain(now, life, config.orchestrator, &mut stats, &mut outbox);
     // The expired-hold evictions, fanned with the lease as THIS TICK's inbound left it (see the
     // prune note above): an expired Source hold with a still-hosted retained ghost is a
     // leaver-vanish the take-over proof never delivered (a logout mid-crossing) — lease-gated,

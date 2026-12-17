@@ -126,7 +126,7 @@ pub(crate) fn run_to_quiescence(
                 // Some/None branch lives in `emit_crossing` (a monomorphic helper, unit-tested both
                 // ways), so this arm stays a branchless dispatch (HR5).
                 SagaAction::EmitCrossing { fence } => {
-                    emit_crossing(ctx, fence, flush_pose, flush_state, epoch, outbox);
+                    emit_crossing(ctx, fence, flush_pose, flush_state, epoch, dir, outbox);
                 }
                 // Push the ORDERED Demote to the SOURCE shard (1d.5b.1, D-2) — the fence-enforced
                 // Owned→Frozen→Ghost that REPLACES the 1c.8 poll. Pure egress to ctx.source (its
@@ -205,6 +205,7 @@ pub(crate) fn run_to_quiescence(
                         flush_pose,
                         flush_state,
                         epoch,
+                        dir,
                         outbox,
                     );
                 }
@@ -299,25 +300,15 @@ pub(crate) fn run_to_quiescence(
                 // R-6d3c — the batch-lost-source-crash count is applied in `scan_deadlines` PRE-delivery
                 // (beside `source_unreachable_resolutions`), so this executor arm is a straight-line no-op.
                 SagaAction::CountBatchLostSourceCrash => {}
-                // CA-1 S3 — the AwaitAdopt liveness PROBE to the SOURCE. Pure egress to ctx.source carrying
-                // the go-token fence, keyed `(transfer, RE_SOLICIT_STEP)`. Its SEND outcome is the signal: a
-                // dead source's send fails → `NodeUnreachable` → `is_confirmed_dead(source)` → the pre-adopt
-                // discard becomes reachable. A live source no-ops it. Re-driven every AwaitAdopt Timeout.
-                SagaAction::EmitReSolicit { fence } => {
-                    outbox.push_flow(
-                        ctx.source,
-                        MsgClass::Saga,
-                        &InterShardFlow::ReSolicitBatch(TransientHandoff {
-                            transfer: ctx.transfer,
-                            step_id: RE_SOLICIT_STEP,
-                            fence,
-                        }),
-                    );
-                }
                 // ★ D5's RE-SOLICIT (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7): pure egress to
                 // ctx.source with the thing's key (the saga's subject) and the hand-over's destination as the grant
                 // named it — the node, the realm and the realm's fence (the go-token's `fence`). The source finds the
                 // thing by its key and ships the batch again, or ships it with no item (rule E-1's form).
+                // ★ ALSO AT AN `AwaitAdopt` TIMEOUT (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 3):
+                // it replaces CA-1 S3's probe `ReSolicitBatch`, which a live source only counted. Its SEND outcome
+                // still tells a dead source (`NodeUnreachable` → `is_confirmed_dead(source)` → the pre-adopt
+                // discard), and a live source now ships the batch again. Example: a crate's batch that the fabric
+                // lost on its way to the galaxy's shard goes out again at the next re-drive.
                 SagaAction::EmitTransientReSolicit { fence } => {
                     outbox.push_flow(
                         ctx.source,
@@ -472,8 +463,8 @@ pub(crate) fn commit_result(
             .entry(bg.batch)
             .or_insert((bg.fence, bg.source, bg.dest));
         // D-6: STAGE the go-token durably (self-describing; one record per batch — preserves the
-        // G-TIER decouple, since rehydrate restores `batch_go_writes` from the map len, never re-driving
-        // the `+= 1`). Committed at the end-of-tick barrier with the saga snapshots.
+        // G-TIER decouple, since rehydrate restores `batch_go_writes` from the live tokens' count, never
+        // re-driving the `+= 1`). Committed at the end-of-tick barrier with the saga snapshots.
         let token = GoTokenSnapshot {
             batch: bg.batch,
             fence: bg.fence,
@@ -525,6 +516,14 @@ pub(crate) fn commit_result(
         runtime
             .pending_writes
             .push((StoreKey::Saga(transfer).bytes(), None));
+        // ★ A GO-TOKEN LEAVES WITH ITS HAND-OVER (D4, slice 2's part 2e; the step 1 plan's §3.71): from the RAM here,
+        // and its store record in the same write as the saga's. This branch is the only place where a saga ends, so it
+        // is each end of a loose hand-over. A player's or a hull's hand-over has no token, so nothing is staged for it.
+        let ended = BatchId(transfer);
+        let token = runtime.batch_goes.remove(&ended);
+        runtime
+            .pending_writes
+            .extend(token.map(|_| (StoreKey::BatchGo(ended).bytes(), None)));
     } else {
         // Sound because nothing between the lookup and this write-back can touch
         // `runtime.sagas`: `run_to_quiescence` takes only `dir`/`outbox` (the borrow

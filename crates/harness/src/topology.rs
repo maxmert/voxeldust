@@ -38,6 +38,13 @@ fn armed_crossing_redrive() -> (u32, u32) {
     )
 }
 
+/// ★ The rows' life W that the SHIPPED launchers derive (slice 2's part 2d; `crossing_redrive_env`): the fixtures run
+/// the armed posture.
+#[cfg(test)]
+fn armed_rows_life_ticks() -> u32 {
+    vd_sim::saga::derive_rows_life_ticks(&vd_sim::saga::SagaTuning::default())
+}
+
 /// What one node EXPOSES to the oracles, on request: the orchestrator's directory
 /// view, a shard's held-set + input logs, a client's sent log. Ground truth for
 /// AUTHORITY-UNIQUE / INPUT-CONSERVATION — nodes report, oracles audit.
@@ -81,18 +88,25 @@ pub struct InspectReport {
     /// to — the `is_held()` subset of `OwnedTransients` (the uncounted `Arriving` mid-flight tier is
     /// EXCLUDED, the transient twin of `ghost_dots` exclusion). The `TRANSIENT-AUTHORITY-HELD` oracle
     /// ground truth: every live transient in exactly ONE shard's set, anchored at that shard's realm
-    /// fence, backed by a committed go-token (`batch_goes`). NEVER a directory `OwnerRecord`.
+    /// fence, backed by a committed go-token (`committed_goes`). NEVER a directory `OwnerRecord`.
     pub owned_transients: Vec<(EntityId, Fence)>,
     /// The held transients' POSES (D-7b — the transient twin of `held_poses`): the `is_held()` subset's
     /// re-advanced poses, the render-continuity ground truth for a MOVING debris. The uncounted
     /// `Arriving`/`Departing` tiers are EXCLUDED (not rendered). Feeds the moving-Debris POSE-CONTINUITY
     /// gate (no teleport across the cut). Aligned by entity with `owned_transients`.
     pub held_transient_poses: Vec<(EntityId, StampedPose)>,
-    /// Committed batched-transient go-tokens (D-7) — ORCHESTRATOR-ONLY (from `SagaRuntimeRes`); empty
-    /// on shards/clients. `(BatchId, commit_fence)`; the `TRANSIENT-AUTHORITY-HELD` oracle cross-checks
-    /// each held transient's anchor against a go-token here (a transient has no directory row to check).
+    /// The batched-transient go-tokens (D-7) that STAND now — ORCHESTRATOR-ONLY (from `SagaRuntimeRes`); empty
+    /// on shards/clients. `(BatchId, commit_fence)`. ★ CORRECTED (slice 2's part 2e; D4; the step 1 plan's §3.71): a
+    /// token leaves with its hand-over, so at rest none stands. The `TRANSIENT-AUTHORITY-HELD` oracle reads
+    /// `committed_goes`.
     pub batch_goes: Vec<(vd_core::BatchId, Fence)>,
-    /// The MONOTONIC go-token WRITE count (D-7c G-TIER) — ORCHESTRATOR-ONLY. `batch_goes.len()` is
+    /// ★ ADDED (D4): each go-token that the [`Topology`] saw at this node after one of its steps, in the order of the
+    /// ids. The topology fills it and it never shrinks: the go-decisions of the whole run. The
+    /// `TRANSIENT-AUTHORITY-HELD` oracle cross-checks each held transient's anchor against a go-token here (a
+    /// transient has no directory row to check). Its limit: it also holds a token that only the RAM of a killed
+    /// orchestrator held, so it does not prove that the token was stored (vd-node's G-LATE-6 and G-TOKEN-RESTART do).
+    pub committed_goes: Vec<(vd_core::BatchId, Fence)>,
+    /// The MONOTONIC go-token WRITE count (D-7c G-TIER) — ORCHESTRATOR-ONLY. `committed_goes.len()` is
     /// false-green for the write-rate claim (idempotent `or_insert` collapses same-key writes); the
     /// gate sums THIS and asserts it equals the distinct-batch count, NOT the burst item count.
     pub batch_go_writes: u64,
@@ -180,11 +194,33 @@ pub struct InspectReport {
     pub pending_abort_replies: usize,
 }
 
+/// ★ WHAT AN ORCHESTRATOR SAYS OF ITS GO-TOKENS after one of its steps (slice 2's part 2e; D4; the step 1 plan's
+/// §3.71). The topology reads it after each step of each node; a node that is no orchestrator holds none.
+///
+/// Example: a crate is between System 7 and the galaxy, so one token stands and one hand-over is past its go. When the
+/// galaxy holds the crate and System 7 retired its copy, both lists are empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoTokens {
+    /// The tokens that stand, each with the fence of its commit, in the order of the ids.
+    pub standing: Vec<(vd_core::BatchId, Fence)>,
+    /// The live loose hand-overs past their go-decision, each as the token that it must have, in the same order.
+    pub decided: Vec<(vd_core::BatchId, Fence)>,
+}
+
 /// Anything the topology can drive. `ShardNode<FabricTransport>` is the canonical
 /// implementation; scripted clients implement it too.
 pub trait SteppableNode {
     fn node_id(&self) -> NodeId;
     fn step(&mut self) -> TickReport;
+    /// ★ The node's go-tokens and the hand-overs that they must match (default: no orchestrator, none of either).
+    fn go_tokens(&mut self) -> GoTokens {
+        GoTokens::default()
+    }
+    /// ★ Whether each index of the node's book of loose things holds exactly the entries of its copies (default: the node
+    /// keeps no such book).
+    fn loose_book_is_exact(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -203,6 +239,12 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     fn step(&mut self) -> TickReport {
         self.step_tick()
     }
+    fn go_tokens(&mut self) -> GoTokens {
+        go_tokens_of(self.world_mut())
+    }
+    fn loose_book_is_exact(&mut self) -> bool {
+        loose_book_of_is_exact(self.world_mut())
+    }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
     }
@@ -211,6 +253,24 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+}
+
+/// ★ The go-tokens of one world: an orchestrator's, or none (a shard and a gateway hold no saga book).
+fn go_tokens_of(world: &bevy_ecs::prelude::World) -> GoTokens {
+    world
+        .get_resource::<vd_node::saga_runtime::SagaRuntimeRes>()
+        .map_or_else(GoTokens::default, |rt| GoTokens {
+            standing: rt.batch_goes(),
+            decided: rt.decided_batches(),
+        })
+}
+
+/// ★ Whether one world's book of loose things is exact ([`vd_sim::stub::OwnedTransients::indexes_are_exact`]); so is a
+/// world with no such book (the orchestrator, a gateway).
+fn loose_book_of_is_exact(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_sim::stub::OwnedTransients>()
+        .is_none_or(vd_sim::stub::OwnedTransients::indexes_are_exact)
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -222,7 +282,7 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
     }
     if let Some(rt) = world.get_resource::<vd_node::saga_runtime::SagaRuntimeRes>() {
         // Orchestrator-only: the live-saga set the mid-flight AUTHORITY-UNIQUE oracle excuses against,
-        // and the committed go-token ledger the TRANSIENT-AUTHORITY-HELD oracle cross-checks (D-7).
+        // and the go-tokens that stand now (the topology adds its own list of all that it saw, `committed_goes`).
         report.active_transfers = rt.active_transfers();
         report.batch_goes = rt.batch_goes();
         report.batch_go_writes = rt.batch_go_writes(); // D-7c G-TIER write-rate observable
@@ -279,17 +339,17 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
         // ★ S1.8: a thing AT REST (the book's second part) is held too, so both parts report.
         report.owned_transients = owned
             .0
-            .iter()
+            .walk()
             .filter(|(_, t)| t.status.is_held())
-            .chain(owned.still().iter())
+            .chain(owned.still().walk())
             .map(|(entity, t)| (*entity, t.anchor_fence))
             .collect();
         // D-7b: the same is_held() subset's POSES — the moving-Debris render-continuity ground truth.
         report.held_transient_poses = owned
             .0
-            .iter()
+            .walk()
             .filter(|(_, t)| t.status.is_held())
-            .chain(owned.still().iter())
+            .chain(owned.still().walk())
             .map(|(entity, t)| (*entity, t.pose))
             .collect();
     }
@@ -450,6 +510,22 @@ pub struct ReliableShedViolation {
     pub reliable_shed: u64,
 }
 
+/// ★ The report of the node `id`, with the go-tokens that the topology saw at it (`committed`; D4).
+fn report_of(
+    committed: &BTreeSet<(NodeId, vd_core::BatchId, Fence)>,
+    id: NodeId,
+    node: &mut dyn SteppableNode,
+) -> InspectReport {
+    InspectReport {
+        committed_goes: committed
+            .iter()
+            .filter(|(seen_at, _, _)| *seen_at == id)
+            .map(|(_, batch, fence)| (*batch, *fence))
+            .collect(),
+        ..node.inspect()
+    }
+}
+
 /// The deterministic multi-node driver.
 pub struct Topology {
     nodes: BTreeMap<NodeId, Box<dyn SteppableNode>>,
@@ -462,6 +538,9 @@ pub struct Topology {
     resurrects: BTreeSet<(TickId, NodeId)>,
     tick: TickId,
     trace: Vec<TraceEvent>,
+    /// ★ Each go-token that stood at a node after one of its steps (D4): the oracle's ground truth of the go-decisions.
+    /// It never shrinks; the game's own list does ([`InspectReport::committed_goes`]).
+    committed_goes: BTreeSet<(NodeId, vd_core::BatchId, Fence)>,
 }
 
 impl Topology {
@@ -475,6 +554,7 @@ impl Topology {
             resurrects: BTreeSet::new(),
             tick: TickId(0),
             trace: Vec::new(),
+            committed_goes: BTreeSet::new(),
         }
     }
 
@@ -544,6 +624,19 @@ impl Topology {
         }
     }
 
+    /// ★ Keep each go-token that stands at `id` after its step, and assert the bound on the go-tokens (slice 2's part
+    /// 2e; D4; [`oracle::verify_go_tokens`](crate::oracle::verify_go_tokens)).
+    fn note_go_tokens(&mut self, id: NodeId, tokens: &GoTokens) {
+        self.committed_goes.extend(
+            tokens
+                .standing
+                .iter()
+                .map(|(batch, fence)| (id, *batch, *fence)),
+        );
+        crate::oracle::verify_go_tokens(tokens)
+            .expect("each go-token stands with its live hand-over");
+    }
+
     /// One topology tick: lifecycle phases interleave with injection and stepping
     /// exactly as the design's three-phase crash model prescribes.
     pub fn step(&mut self) {
@@ -573,14 +666,23 @@ impl Topology {
                 self.trace.push(TraceEvent::Skipped { tick, node: id });
                 continue;
             }
-            let report = self
+            let node = self
                 .nodes
                 .get_mut(&id)
-                .expect("node present: ids snapshot from the map")
-                .step();
+                .expect("node present: ids snapshot from the map");
+            let report = node.step();
+            let tokens = node.go_tokens();
+            let book_is_exact = node.loose_book_is_exact();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
+            self.note_go_tokens(id, &tokens);
+            // ★ THE INDEXES ARE EXACT AFTER EACH STEP OF EACH SHARD (slice 2's part 2g; D8; the step 1 plan's §3.75 item 5):
+            // no change of a loose thing's copy, in any scenario, leaves an index of its shard's book behind.
+            assert!(
+                book_is_exact,
+                "an index of the book of loose things at {id} is not exact at {tick}"
+            );
             self.trace.push(TraceEvent::Stepped {
                 tick,
                 node: id,
@@ -620,9 +722,10 @@ impl Topology {
 
     /// Collect every node's oracle report (deterministic NodeId order).
     pub fn inspect_all(&mut self) -> Vec<(NodeId, InspectReport)> {
+        let committed = &self.committed_goes;
         self.nodes
             .iter_mut()
-            .map(|(id, n)| (*id, n.inspect()))
+            .map(|(id, n)| (*id, report_of(committed, *id, n.as_mut())))
             .collect()
     }
 
@@ -639,10 +742,11 @@ impl Topology {
             .copied()
             .filter(|id| self.fabric.is_dead(*id))
             .collect();
+        let committed = &self.committed_goes;
         self.nodes
             .iter_mut()
             .filter(|(id, _)| !dead.contains(id))
-            .map(|(id, n)| (*id, n.inspect()))
+            .map(|(id, n)| (*id, report_of(committed, *id, n.as_mut())))
             .collect()
     }
 
@@ -825,6 +929,31 @@ mod tests {
             fabric.register(A),
         );
         topo.replace_node(Box::new(orphan)); // A was never `add_node`d — reclaims nothing
+    }
+
+    /// ★ THE CONTROL OF THE EXACTNESS ASSERTION (slice 2's part 2g; the step 1 plan's §3.75 item 5): a shard whose book's
+    /// index is not exact after a step stops the topology at that tick. The game's own check has its control in vd-sim
+    /// (`the_exactness_check_sees_a_missing_entry_and_an_entry_too_many`).
+    #[test]
+    #[should_panic(expected = "an index of the book of loose things at")]
+    fn a_shard_whose_book_is_not_exact_after_a_step_stops_the_topology() {
+        struct Forgetful;
+        impl SteppableNode for Forgetful {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn loose_book_is_exact(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Forgetful));
+        topo.step();
     }
 
     #[test]
@@ -1163,6 +1292,7 @@ mod tests {
                 // unresolved-dest crossing re-drives then aborts locally, never strands forever.
                 request_ttl_ticks: armed_crossing_redrive().0,
                 crossing_redrive_budget: armed_crossing_redrive().1,
+                rows_life_ticks: armed_rows_life_ticks(),
                 // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
                 // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                 handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1392,6 +1522,7 @@ mod tests {
             // unresolved-dest crossing re-drives then aborts locally, never strands forever.
             request_ttl_ticks: armed_crossing_redrive().0,
             crossing_redrive_budget: armed_crossing_redrive().1,
+            rows_life_ticks: armed_rows_life_ticks(),
             // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
             // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
             handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1446,6 +1577,7 @@ mod tests {
             // unresolved-dest crossing re-drives then aborts locally, never strands forever.
             request_ttl_ticks: armed_crossing_redrive().0,
             crossing_redrive_budget: armed_crossing_redrive().1,
+            rows_life_ticks: armed_rows_life_ticks(),
             // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
             // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
             handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1468,7 +1600,7 @@ mod tests {
     /// handoff end-to-end across a REAL 3-node cluster (orch A + source shard B realm FROM + dest shard C
     /// realm TO). Before the fix, `handle_transient_crossing_request` granted the dest but never STARTED a
     /// `BatchHandoff` saga, so the dest's `BatchAdopted` hit `deliver`'s silent None early-return — the
-    /// item was stuck `Arriving`, no go-token was written (`orch.batch_goes == []`,
+    /// item was stuck `Arriving`, no go-token was written (the orchestrator's ledger stayed empty,
     /// `dest.owned_transients == []`). This proves the silent-early-return is CURED with a REAL dest
     /// reacting to a REAL envelope: the go-token lands, the dest promotes `Arriving→Held`, and the
     /// single-transient-holder oracle passes. The `saga_runtime` rig SIMULATES the dest ack; only a
@@ -1476,6 +1608,11 @@ mod tests {
     ///
     /// ★ D10 (ruling PH48): the dest now acknowledges its copy with `CopyAdopted` and its adopt id; the
     /// orchestrator gives the saga `BatchAdopted` from it while the saga waits in `AwaitAdopt`.
+    ///
+    /// ★ CORRECTED by D4 (slice 2's part 2e; the step 1 plan's §3.71; written before its run): at rest the go-token is
+    /// gone with its hand-over, so the test reads the topology's own list. Required, exact: that list holds the one
+    /// hand-over's id at the fence of C's realm, the orchestrator wrote one token, and none stands. Predicted before
+    /// the build: `Topology::step` stops at the tick at which the hand-over ends (the token stands without it).
     #[test]
     fn a_transient_crossing_composes_end_to_end_dest_owns_and_go_token_recorded() {
         use vd_core::entity_kind::EntityKind;
@@ -1566,6 +1703,7 @@ mod tests {
                     // unresolved-dest crossing re-drives then aborts locally, never strands forever.
                     request_ttl_ticks: armed_crossing_redrive().0,
                     crossing_redrive_budget: armed_crossing_redrive().1,
+                    rows_life_ticks: armed_rows_life_ticks(),
                     // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
                     // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                     handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1661,10 +1799,22 @@ mod tests {
         let orch = &reports.iter().find(|(id, _)| *id == A).expect("A").1;
         let dest = &reports.iter().find(|(id, _)| *id == C).expect("C").1;
 
-        // THE D-43 #9 symptom, before-vs-after: the go-token was written (was `[]` before the fix).
-        assert!(
-            !orch.batch_goes.is_empty(),
-            "orch.batch_goes is non-empty (was [] before the fix — the silent early-return)"
+        // THE D-43 #9 symptom, before-vs-after: the go-token was written (was `[]` before the fix). ★ D4: it left with
+        // its hand-over, so the topology's list holds it and the orchestrator holds none.
+        let batch = vd_wire::intershard::transient_batch_id(
+            DirectoryKey::Entity(debris),
+            from_realm,
+            Fence(1),
+            vd_wire::intershard::GENESIS_STAY,
+        );
+        assert_eq!(
+            (
+                orch.committed_goes.clone(),
+                orch.batch_go_writes,
+                orch.batch_goes.clone()
+            ),
+            (vec![(vd_core::BatchId(batch), Fence(1))], 1, vec![]),
+            "(the go-tokens that the run committed, the token writes, the tokens that stand at rest)"
         );
         // The dest OWNS the transient authoritatively (was stuck Arriving, so `owned_transients == []`).
         assert_eq!(

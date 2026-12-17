@@ -20,6 +20,11 @@ one of {held-at-the-survivor, bucketed-as-accounted-loss-within-budget}.
    designs + 4 skeptics); reuses the D-7b.3 loss-budget machinery; debris is invisible at gameplay scale;
    re-home is the durable-only answer (gated on D-3). Reversible: a future Durable-transient hybrid adds
    re-home then. NOT a one-way door.
+   ★ ADDED (2026-12-17; slice 2's part 2f; the physics track's step 1 plan, §3.73–§3.74; NOT A RULING): no loose
+   hand-over starts toward a shard that the orchestrator holds dead, so this choice now acts only where the destination
+   dies inside a live hand-over. The track proposes a smaller drop there too (D-PHYS-1 (oooo)): a source that lives and
+   that got no release keeps the thing, and only the id is spent. This choice is LOCKED, so the change needs the owner's
+   word.
 2. **The redrive-deadline bound = DERIVED** in the config composer from the existing
    `max_fabric_delay_ticks + max_absent_ticks` (worst-case healthy round-trip `1 + 2·delay + 2·absent`,
    with a documented safety multiplier surfaced as a `TransferTuning` field) — no inline literal
@@ -69,6 +74,10 @@ invariants:
    oracle cross-checks it against a live go-token). So ALL go-token GC stays deferred to D-7d Slice 2
    (the drop-completion-signal-gated GC, which the deferred-list already owns) — Slice 1 adds no
    `SagaAction::GcGoToken`. The unbounded-ledger concern is unchanged (already documented on `batch_goes`).
+   ★ AMENDED (2026-12-17; D4, slice 2's part 2e; the physics track's step 1 plan, §3.71–§3.72; ruling PH46's limit): a
+   go-token leaves with its saga at each end, the crash paths too. (a) and (b) no longer hold it back: the gate reads
+   the write counter and the harness's own list of each token that it saw, and the oracle reads that list. No
+   `SagaAction` was added: the step that removes the saga removes the token.
 2. **Resolution counters live on the ORCHESTRATOR (`SagaRuntimeRes`), not `StubStats`.** The synthesis put
    `transients_self_promoted` on the dest's `StubStats`, but the dest CANNOT distinguish a self-promote
    from a normal promote (a `TransientDrop` is a `TransientDrop`). The resolution is DECIDED at the
@@ -154,7 +163,8 @@ current single-`victim` field cannot express it). See `DEFERRED.md` D-7.
   over-budget (`lost(1000)>budget(4)` → `LostOverBudget{Debris}` honest RED via `expect_err`); happy-path
   `batch_goes` GC at the shard's terminal retire (the two-sided drop-completion signal — Slice 1 GCs only
   at the saga crash-path tombstone; keep the token while ANY item anchored to its fence `is_held()` so the
-  D-7c quiescence count stays stable); burst soak-RSS re-verification.
+  D-7c quiescence count stays stable) — ★ DONE by D4 (2026-12-17, see the amendment above); burst soak-RSS
+  re-verification.
 - **D-6:** ORCHESTRATOR-kill cell (batch_goes + live-saga set are in-memory — loudly documented, not
   silently passed); the durable go-token WAL.
 - **D-3:** lease-lapse liveness as the proper crash-vs-partition discriminator (replaces kill-only
