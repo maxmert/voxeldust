@@ -1281,6 +1281,13 @@ fn orchestrator_rehydrates_an_in_flight_durable_saga_across_a_kill_9() {
     // only survive via the durable Store (a no-persist orchestrator would lose it = `live() == 0`).
     let mut rig = Rig::new();
     rig.grant_subject(Fence(1));
+    // ★ F6-2 (ruling PH56): the player's session stands (its client is connected), as the gateway's login grants it in
+    // the cluster; else the first deadline after the rebuild ends the hand-over (G-SESSION-ENDED).
+    rig.grant_key(
+        DirectoryKey::Session(SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(1),
+    );
     rig.trigger(ctx(DurabilityClass::Durable, Fence(1)));
     rig.settle();
     rig.ack(TransferControlAck::Prepared {
@@ -2733,6 +2740,19 @@ fn inject_saga(runtime: &mut SagaRuntimeRes, state: SagaState, since: UniverseTi
     );
 }
 
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): THE HEAD OF THE HAND-OVER'S SESSION, which the gateway's login
+/// grants before any hand-over in the cluster (a crossing request starts no hand-over without it). A directory built by
+/// hand states it wherever a deadline must re-drive a player's hand-over: without it the session has ended, and the
+/// deadline ends the hand-over (G-SESSION-ENDED).
+fn session_head(dir: &mut DirectoryCore) {
+    let _ = dir.grant(
+        DirectoryKey::Session(SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(1),
+        UniverseTick(0),
+    );
+}
+
 fn flows_to_node(outbox: &OutboundBox, node: NodeId) -> Vec<InterShardFlow> {
     outbox
         .0
@@ -2751,6 +2771,7 @@ fn scan_deadlines_re_drives_a_due_saga_re_arms_it_and_skips_a_fresh_one() {
         lease_ttl_ticks: 10_000,
         ..DirectoryTuning::default()
     });
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     inject_saga(
         &mut runtime,
         SagaState::Demoting {
@@ -2815,6 +2836,7 @@ fn scan_deadlines_re_drives_a_parked_aborting_saga() {
         lease_ttl_ticks: 10_000,
         ..DirectoryTuning::default()
     });
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     inject_saga(
         &mut runtime,
         SagaState::Aborting {
@@ -2872,6 +2894,7 @@ fn scan_deadlines_self_promotes_a_demoting_saga_with_a_confirmed_dead_source() {
         lease_ttl_ticks: 10_000,
         ..DirectoryTuning::default()
     });
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     inject_saga(
         &mut runtime,
         SagaState::Demoting {
@@ -3208,6 +3231,7 @@ fn a_rehomed_promoting_redrives_the_adopt_to_the_live_target_via_scan_deadlines(
         lease_ttl_ticks: 10_000,
         ..DirectoryTuning::default()
     });
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     // POST-re-home directory state: the subject is committed to the LIVE target at the bumped Fence(2).
     let _ = dir.grant(
         subject(),
@@ -6590,6 +6614,7 @@ fn g_head_push_a_hull_s_envelope_brings_the_hull_s_head() {
 fn g_head_push_a_re_home_brings_the_head_of_its_thing() {
     let target = NodeId(9);
     let (mut runtime, mut dir) = saga_book();
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     let _ = dir.grant(
         subject(),
         AuthorityRef::Shard(DEST),
@@ -6665,6 +6690,7 @@ fn g_head_push_a_re_home_brings_the_head_of_its_thing() {
 #[test]
 fn g_head_push_e_a_player_s_crossing_brings_no_head() {
     let (mut runtime, mut dir) = saga_book();
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     let _ = dir.grant(
         subject(),
         AuthorityRef::Shard(DEST),
@@ -6727,6 +6753,7 @@ fn g_head_push_e_a_player_s_crossing_brings_no_head() {
 fn g_rehome_stick_the_gateway_gets_the_players_head_at_the_re_home_and_at_each_re_drive() {
     let target = NodeId(9);
     let (mut runtime, mut dir) = saga_book();
+    session_head(&mut dir); // ★ F6-2: the player's session stands (its client is connected)
     let _ = dir.grant(
         subject(),
         AuthorityRef::Shard(DEST),
@@ -7989,4 +8016,320 @@ fn g_token_old_store_a_token_with_no_live_hand_over_leaves_at_the_boot() {
         ((live.clone(), 1, (1, 2)), (live, 1, (1, 1))),
         "(at the boot, after one tick), each (the tokens, the writes counted, (saga records, token records))"
     );
+}
+
+// ── ★ G-SESSION-ENDED (F6-2; ruling PH56; the step 1 plan's §3.86 item 5) ───────────────────────────────────────────
+
+/// One player's hand-over in `state`, last moved at tick 0, beside a directory that holds the player's record at `fence`
+/// (owned by `owner`, locked by the hand-over where `locked`) and, where `session`, the head of the player's session.
+fn one_hand_over(
+    state: SagaState,
+    record: Option<(NodeId, Fence, bool)>,
+    session: bool,
+) -> (SagaRuntimeRes, DirectoryCore) {
+    let (mut runtime, mut dir) = saga_book();
+    if let Some((owner, fence, locked)) = record {
+        let _ = dir.grant(
+            subject(),
+            AuthorityRef::Shard(owner),
+            fence,
+            UniverseTick(0),
+        );
+        if locked {
+            assert!(dir.lock_transfer(subject(), XFER), "the fixture: the lock");
+        }
+    }
+    if session {
+        session_head(&mut dir);
+    }
+    inject_saga(&mut runtime, state, UniverseTick(0));
+    (runtime, dir)
+}
+
+/// The scan at `now`, then what it left: whether the hand-over is still open, the record's fence, the flows to the
+/// source, the destination, the gateway and node 9, and the count of sessions ended.
+type AfterScan = (bool, Option<Fence>, [Vec<InterShardFlow>; 4], u64);
+
+fn scan_at(runtime: &mut SagaRuntimeRes, dir: &mut DirectoryCore, now: u64) -> AfterScan {
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(runtime, dir, &mut outbox, EpochId(1), UniverseTick(now));
+    (
+        runtime.sagas.contains_key(&XFER),
+        dir.head(subject()).map(|record| record.fence),
+        [
+            flows_to_node(&outbox, SOURCE),
+            flows_to_node(&outbox, DEST),
+            flows_to_node(&outbox, GATEWAY),
+            flows_to_node(&outbox, NodeId(9)),
+        ],
+        runtime.sessions_ended(),
+    )
+}
+
+/// ★ G-SESSION-ENDED (vd-node) a: A HAND-OVER WHOSE SESSION HAS A HEAD DOES NOT CHANGE: its deadline re-drives as before,
+/// and the record stays. Example: a player waits in the promote toward the galaxy and stays connected; the promote goes
+/// again to the galaxy's shard at the deadline.
+#[test]
+fn g_session_ended_a_a_session_with_a_head_re_drives_as_before() {
+    let promoting = SagaState::Promoting {
+        new_fence: Fence(2),
+        promote_acked: false,
+        dest_delivered: false,
+        rehome_target: None,
+    };
+    let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(2), false)), true);
+    let (open, record, [to_source, to_dest, to_gateway, to_nine], ended) =
+        scan_at(&mut runtime, &mut dir, 8);
+    assert_eq!(
+        (
+            open,
+            record,
+            to_source.len(),
+            to_gateway.len(),
+            to_nine.len(),
+            ended
+        ),
+        (true, Some(Fence(2)), 0, 0, 0, 0),
+        "the hand-over stays open, the record stays, nothing ends"
+    );
+    assert!(
+        to_dest.contains(&InterShardFlow::Promote(PromoteCmd {
+            transfer: XFER,
+            subject: subject(),
+            new_fence: Fence(2),
+            step_id: PROMOTE_STEP,
+            source: SOURCE,
+        })),
+        "the promote goes again: {to_dest:?}"
+    );
+}
+
+/// ★ G-SESSION-ENDED (vd-node) b: AFTER THE COMMIT, A HAND-OVER WHOSE SESSION HAS NO HEAD IS DONE AT ITS DEADLINE: the
+/// record goes at the commit's fence, and one head with no record goes to the source and one to the destination; nothing
+/// goes to the gateway. Example: a player logs out while its hand-over waits in the promote toward the galaxy; the
+/// record goes, System 7 removes its retained copy, and the galaxy removes its copy.
+#[test]
+fn g_session_ended_b_after_the_commit_the_hand_over_is_done_and_its_record_goes() {
+    for state in [
+        SagaState::Swapping {
+            new_fence: Fence(2),
+        },
+        SagaState::Demoting {
+            new_fence: Fence(2),
+            dest_delivered: false,
+        },
+        SagaState::Promoting {
+            new_fence: Fence(2),
+            promote_acked: true,
+            dest_delivered: false,
+            rehome_target: None,
+        },
+        SagaState::Releasing {
+            new_fence: Fence(2),
+        },
+    ] {
+        let (mut runtime, mut dir) = one_hand_over(state, Some((DEST, Fence(2), false)), false);
+        assert_eq!(
+            scan_at(&mut runtime, &mut dir, 8),
+            (
+                false,
+                None,
+                [
+                    vec![head_flow(subject(), None)],
+                    vec![head_flow(subject(), None)],
+                    vec![],
+                    vec![],
+                ],
+                1,
+            ),
+            "{state:?}"
+        );
+    }
+}
+
+/// ★ G-SESSION-ENDED (vd-node) c: A RE-HOMED HAND-OVER NAMES ITS RE-HOME'S TARGET TOO, and each shard gets one head: a
+/// target that is the source gets one, a third shard gets its own. Example: the galaxy's shard died, a re-home brought
+/// the player back to System 7, and then the player logged out; System 7 gets one head, the galaxy one.
+#[test]
+fn g_session_ended_c_a_re_homed_hand_over_names_its_target_once() {
+    let none = head_flow(subject(), None);
+    for (target, to_nine) in [(SOURCE, vec![]), (NodeId(9), vec![none.clone()])] {
+        let state = SagaState::Promoting {
+            new_fence: Fence(3),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: Some(target),
+        };
+        let (mut runtime, mut dir) = one_hand_over(state, Some((target, Fence(3), false)), false);
+        assert_eq!(
+            scan_at(&mut runtime, &mut dir, 8),
+            (
+                false,
+                None,
+                [vec![none.clone()], vec![none.clone()], vec![], to_nine],
+                1,
+            ),
+            "the target {target:?}"
+        );
+    }
+}
+
+/// ★ G-SESSION-ENDED (vd-node) d: BEFORE THE COMMIT, A HAND-OVER WHOSE SESSION HAS NO HEAD ABORTS AT ITS DEADLINE: its
+/// lock clears, the record goes at the source's fence, the heads go to the source and the destination, and no
+/// compensator goes to the gateway. Example: a player logs out while its hand-over waits for the gateway's
+/// preparation; the hand-over ends, and System 7 removes the departing body that the lock kept.
+#[test]
+fn g_session_ended_d_before_the_commit_the_hand_over_aborts_and_its_record_goes() {
+    for state in [
+        SagaState::AwaitProvision,
+        SagaState::Preparing,
+        SagaState::Cutting,
+        SagaState::Freezing {
+            marker_seq: 3,
+            frozen_drained: None,
+            flushed: true,
+        },
+        SagaState::Aborting {
+            reason: AbortReason::PrepareTimeout,
+            awaiting_thaw: false,
+            awaiting_abort_ack: true,
+        },
+    ] {
+        let (mut runtime, mut dir) = one_hand_over(state, Some((SOURCE, Fence(1), true)), false);
+        assert!(
+            scan_at(&mut runtime, &mut dir, 23).0,
+            "{state:?}: before the deadline the hand-over waits"
+        );
+        assert_eq!(
+            scan_at(&mut runtime, &mut dir, 24),
+            (
+                false,
+                None,
+                [
+                    vec![head_flow(subject(), None)],
+                    vec![head_flow(subject(), None)],
+                    vec![],
+                    vec![],
+                ],
+                1,
+            ),
+            "{state:?}"
+        );
+    }
+}
+
+/// ★ G-SESSION-ENDED (vd-node) e: WHERE THE RECORD MOVED ON, NOTHING GOES: a newer fence, or a lock by another hand-over,
+/// makes the directory refuse the revoke; the hand-over still ends. Where no record is left (the body's own revoke took
+/// it), the heads still go. Example: the player's record was taken by a newer hand-over toward System 8; the old
+/// hand-over ends and leaves the record and every copy alone.
+#[test]
+fn g_session_ended_e_a_record_that_moved_on_stays_and_a_gone_record_still_sends_the_heads() {
+    let promoting = SagaState::Promoting {
+        new_fence: Fence(2),
+        promote_acked: true,
+        dest_delivered: false,
+        rehome_target: None,
+    };
+    let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(3), false)), false);
+    assert_eq!(
+        scan_at(&mut runtime, &mut dir, 8),
+        (false, Some(Fence(3)), [vec![], vec![], vec![], vec![]], 1),
+        "a newer fence"
+    );
+    let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(2), false)), false);
+    assert!(
+        dir.lock_transfer(subject(), TransferId(0xBEE)),
+        "the fixture: a newer lock"
+    );
+    assert_eq!(
+        scan_at(&mut runtime, &mut dir, 8),
+        (false, Some(Fence(2)), [vec![], vec![], vec![], vec![]], 1),
+        "a lock by another hand-over"
+    );
+    let (mut runtime, mut dir) = one_hand_over(promoting, None, false);
+    assert_eq!(
+        scan_at(&mut runtime, &mut dir, 8),
+        (
+            false,
+            None,
+            [
+                vec![head_flow(subject(), None)],
+                vec![head_flow(subject(), None)],
+                vec![],
+                vec![],
+            ],
+            1,
+        ),
+        "no record is left"
+    );
+}
+
+/// ★ G-SESSION-ENDED (vd-node) f: A HAND-OVER THAT NAMES NO SESSION, AND A STATE THAT IS NOT ASKED, NEVER END BY THIS RULE:
+/// a hull's exterior walk re-drives its promote, a commit in flight re-drives its commit, and the standing re-home's
+/// saga stays parked, although no head of any session stands. Example: a hull flies into the galaxy while no player is
+/// aboard; its hand-over goes on at its deadline.
+#[test]
+fn g_session_ended_f_no_session_and_an_unasked_state_go_on() {
+    let (mut runtime, mut dir) = saga_book();
+    let _ = dir.grant(
+        hull_key(),
+        AuthorityRef::Shard(DEST),
+        Fence(2),
+        UniverseTick(0),
+    );
+    runtime.sagas.insert(
+        XFER,
+        LiveSaga {
+            ctx: exterior_ctx(),
+            state: SagaState::Promoting {
+                new_fence: Fence(2),
+                promote_acked: false,
+                dest_delivered: true,
+                rehome_target: None,
+            },
+            gateway: GATEWAY,
+            since: UniverseTick(0),
+            flushed_pose: None,
+            flushed_state: Vec::new(),
+            dead_observed_since: None,
+            adopt: None,
+            opened: UniverseTick(0),
+        },
+    );
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(8),
+    );
+    assert_eq!(
+        (
+            runtime.live(),
+            dir.head(hull_key()).map(|r| r.fence),
+            runtime.sessions_ended()
+        ),
+        (1, Some(Fence(2)), 0),
+        "a hull's walk goes on"
+    );
+    for state in [
+        SagaState::CommittingCas {
+            marker_seq: 3,
+            drained_seq: 4,
+        },
+        SagaState::ReHoming {
+            target: SOURCE,
+            prev_fence: Fence(1),
+        },
+    ] {
+        let (mut runtime, mut dir) = one_hand_over(state, Some((SOURCE, Fence(1), true)), false);
+        let (open, record, _, ended) = scan_at(&mut runtime, &mut dir, 24);
+        // A commit in flight re-issues its commit, which may win; the standing re-home stays parked.
+        assert_eq!(
+            (open, record.is_some(), ended),
+            (true, true, 0),
+            "{state:?} goes on, and its record stays"
+        );
+    }
 }

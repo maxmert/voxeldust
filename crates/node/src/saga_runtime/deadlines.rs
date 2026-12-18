@@ -9,12 +9,12 @@
 //! by a missing arm here.
 
 use super::{PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for};
-use vd_core::{EpochId, NodeId, TransferId, UniverseTick};
+use vd_core::{EpochId, NodeId, SessionId, TransferId, UniverseTick};
 use vd_sim::capability::CapRequest;
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
-use vd_sim::saga::{SagaEvent, SagaState, SagaTuning};
+use vd_sim::saga::{self, SagaCtx, SagaEvent, SagaState, SagaTuning};
 use vd_wire::intershard::{InterShardFlow, TRANSIENT_RELEASE_STEP};
 use vd_wire::seams::directory::DirectoryKey;
 
@@ -82,6 +82,30 @@ pub(crate) fn dead_budget_elapsed(
     now.0.saturating_sub(observed.0)
 }
 
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): THE END OF ITS SESSION AT A HAND-OVER'S DEADLINE. A hand-over that
+/// names a session, in a state that [`saga::ends_with_session`] names, takes [`SagaEvent::SessionEnded`] in place of its
+/// deadline `event` where the directory holds no head of that session (the client logged out, or the reaper revoked the
+/// lease of its gateway): no gateway answers its walk again, and a log-out ends the thing's stay. Else `event` stands.
+/// One directory read for each deadline of such a hand-over, never a walk; no read for any other hand-over. Monomorphic
+/// (HR5): each operand's two outcomes are covered by the gates.
+///
+/// **Example.** A player logs out 5 ticks after the galaxy's shard died, while its hand-over waits in the promote. At
+/// the hand-over's next deadline the directory holds no head of the player's session, and the hand-over ends: the
+/// player's record goes, and no shard keeps its body.
+pub(crate) fn session_event(
+    state: &SagaState,
+    ctx: &SagaCtx,
+    dir: &DirectoryCore,
+    event: SagaEvent,
+) -> SagaEvent {
+    let asks = (ctx.session != SessionId::NONE) & saga::ends_with_session(state);
+    if asks && dir.head(DirectoryKey::Session(ctx.session)).is_none() {
+        SagaEvent::SessionEnded
+    } else {
+        event
+    }
+}
+
 /// THE Slice 2a TIMEOUT PRODUCER (the R1 cure): inject `SagaEvent::Timeout` into every live saga whose
 /// `now - since` reached its phase deadline, so a lost saga-ack RE-DRIVES (post-commit) or ABORTS
 /// (pre-freeze) instead of PARKING forever. Phase-agnostic — ONE scan, ONE injected event; the FSM's
@@ -140,6 +164,8 @@ pub(crate) fn scan_deadlines(
                 pose_realm_owner,
                 live.adopt.is_some(),
             );
+            // ★ F6-2: a hand-over whose session ended takes its end in place of the deadline event.
+            let event = session_event(&live.state, &live.ctx, dir, event);
             due.push((*transfer, event));
         }
     }
@@ -153,6 +179,8 @@ pub(crate) fn scan_deadlines(
             // HERE — this `_ => {}` wildcard is the ONE place a missing counter arm would compile green
             // (unlike every other new SagaEvent/SagaAction, which the total FSM/executor match rejects).
             SagaEvent::SourceUnreachablePreAdopt => runtime.batch_lost_source_crash += 1,
+            // ★ F6-2 (ruling PH56): the end of a hand-over whose session ended (terminal on its first fire).
+            SagaEvent::SessionEnded => runtime.sessions_ended += 1,
             _ => {}
         }
         deliver(runtime, dir, outbox, epoch, now, transfer, event);

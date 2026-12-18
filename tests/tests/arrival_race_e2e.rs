@@ -295,6 +295,16 @@ fn crossing_parked_after_commit_with(saga: SagaTuning, source_keeps_dest_alive: 
     rig.grant(subject(), SOURCE, Fence(1));
     rig.grant(DirectoryKey::Realm(FROM_REALM), SOURCE, Fence(1));
     rig.grant(DirectoryKey::Realm(TO_REALM), DEST, Fence(1));
+    // ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the player's session stands (its client is connected). The
+    // gateway's login grants it, and a resolved `CrossingRequest` (the entry point modelled here) needs it; without it
+    // the hand-over's first deadline ends the hand-over, as a log-out does (G-SESSION-ENDED).
+    let now = rig.now();
+    let _ = rig.world.resource_mut::<DirectoryRes>().0.grant(
+        DirectoryKey::Session(SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(1),
+        now,
+    );
 
     // SETTLE THE DESTINATION FIRST. A realm cannot be reclaimed inside its own boot-and-settle window,
     // so a brand-new planet is protected by that floor and the race cannot even be posed against it.

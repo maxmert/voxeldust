@@ -9927,8 +9927,8 @@ its controls and its records.
     hand-over placed the thing (the cure's condition (2) off): G-DEMOTE-FIRST fails in (d) and (e) only. (7) A hold at a
     repeated order (the cure's condition (1) off for a ghost at the order's own fence): it fails in (c) only.
 
-- ★ RUN after the third cure (2026-12-18; COMMITTED LOCALLY on PH56's word). The red run of the third cure, the runs
-  after it, the controls, what a crash loses and the cost, and the limits:
+- ★ RUN after the third cure (2026-12-18; COMMITTED LOCALLY on PH56's word, pushed by PH57). The red run of the third
+  cure, the runs after it, the controls, what a crash loses and the cost, and the limits:
   - THE THIRD CURE'S RED RUN (RUN, on the work tree before the cure, the hold armed): (a), (b) and (f) PASS; (c), (d)
     and (e) FAILED by the hold alone, on both shard kinds, as predicted. In (c) the repeated order opened a hold at the
     fenced copy; in (d) the copy that the hand-over promoted here kept a hold after the order; in (e) the copy that the
@@ -9981,7 +9981,7 @@ its controls and its records.
   - OWED: HR5's coverage of F6-1 and the cluster gates (B74). NEXT: the owner's word on F6-1's commit; then F6-2 (item
     5), its red run first.
 - ★ PH56 (2026-12-18, "COmmit and proceed"): items 1 to 4 (F6-1, with this record) are COMMITTED LOCALLY in one commit
-  and NOT PUSHED (the word names no push). F6-2 (item 5) starts, its red run first.
+  and pushed by PH57 (the word names no push). F6-2 (item 5) starts, its red run first.
 
 **5. F6-2: a hand-over whose session ended ends as a log-out ends.**
 - THE RULE AT THE ORCHESTRATOR: at each deadline of a hand-over that names a session, the orchestrator reads the
@@ -10025,6 +10025,181 @@ its controls and its records.
   in each period of a re-drive or of an abort, never at each tick of a thing), and one revoke and at most three heads,
   once. A crash of the orchestrator after the revoke's commit and before its heads loses the heads, and a copy then
   stays with no client; the net is the head in answer to a refused renewal (D-3), NOT BUILT, registered.
+- ★ ADDED BEFORE THE RED RUN (2026-12-18; the track's decisions under PH30; written before its run): THE CELLS, THEIR
+  RIGS AND THEIR PREDICTIONS.
+  - THE MATRIX (`tests/tests/crossing_matrix_e2e.rs`, `a_log_out`): four cells, each on two pairs of realms (System 7
+    into the galaxy, and a planet into System 7), so eight tests. (a) THE LOG-OUT IN THE OUTAGE: the far shard dies at
+    the commit, and the player logs out 5 ticks later; F4's reading test becomes this cell, and the cell's comment keeps
+    its old name. (b) THE LOG-OUT AFTER THE RE-HOME: the far shard dies at the commit, the home shard's link to the
+    gateway is held, and the player logs out 3 ticks after the re-home landed it at home, so the hand-over waits in its
+    re-homed promote. (c) THE LOG-OUT AFTER THE COMMIT, with every shard alive. (d) THE LOG-OUT BEFORE THE COMMIT, with
+    every shard alive: the orchestrator's link to the gateway is held from the hand-over's start, so the hand-over waits
+    for the gateway before its commit. A held link opens 5 ticks after the log-out.
+  - REQUIRED in each cell: the cell's fixture at the log-out (one hand-over open in the cell's phase; in (b) a re-homed
+    promote and a record that names home; in (d) a locked record); then, within one deadline after the log-out (24 ticks
+    after the commit and 40 before it: the deadline of 8 or 24 ticks, the session's revoke and the heads on their
+    links), no live shard holds a copy of the player, the directory holds no record of it, the gateway holds no session
+    and no hand-over is open; 600 ticks later the same.
+  - PREDICTED on `c3a640a6`, read 600 ticks after the log-out: each of the eight tests FAILS. (a): the home shard holds
+    the re-homed body, which simulates; the record stands at the re-home's fence; 1 hand-over is open (F4's reading).
+    (b): no copy and no record (the body's own revoke ran after its slot joined it, because the re-home's commit cleared
+    the lock), and 1 hand-over is open (the re-homed promote waits for a picture that nobody looks at). (c): the home
+    shard keeps its retained copy, which does not simulate (nothing tells it that the player left: the galaxy's copy
+    never fed it, and the hold's expiry tells the watchers only); 1 hand-over is open (WEDGE-1); the record is gone
+    where the destination's copy was granted at the log-out. (d): the home shard keeps a departing copy, which
+    simulates, because the lock refuses its revoke; the locked record stands; 1 hand-over is open (its abort waits for
+    the gateway's acknowledgement, and the gateway drops each command of a session that it does not hold,
+    `transfer_unroutable`).
+  - G-NONE-HEAD (`crates/sim/src/stub/tests/late.rs`; each case on a star system's and a planet's shard kind; a
+    bystander in the realm; two heads with no record, each in a tick of its own): (a) the login copy and (b) the
+    retained copy at the source after its demote: removed, one `SessionDetached` to the gateway, one removal to the
+    bystander's gateway at the rig's tick, nothing at the second head; (c) the body with no client that a re-home placed
+    here: removed, no `SessionDetached`, one removal; (d1) a login before its grant and (d2) a slot before its head:
+    kept, nothing sent; (e) today's log-out, the departing copy: as (a). PREDICTED on `c3a640a6`: (a), (b) and (c) FAIL
+    (the copy stays, and nothing is sent); (d1), (d2) and (e) PASS.
+- THE RED RUN on `c3a640a6` (2026-12-18): G-NONE-HEAD as predicted: (a), (b) and (c) FAILED on both shard kinds (the
+  copy stays, with no `SessionDetached` and no removal), and (d1), (d2) and (e) PASS. The matrix: six of the eight tests
+  FAILED as predicted, and the two (b) tests PASSED, so the prediction for (b) FAILED AS WRITTEN. In each cell at most
+  one live shard simulated the player at one tick.
+  - (a), both rigs: 600 ticks after the log-out the home shard holds the re-homed body, which simulates; the record
+    stands at the re-home's fence 3; the re-homed promote is open (F4's reading again).
+  - (b), both rigs: nothing is left 6 ticks after the log-out. The cause, read in the code after the run (NOT MEASURED):
+    the body's own revoke removed the record; at the hand-over's next deadline the scan reads the owner of a subject
+    with no record as the hand-over's first destination (`map_or(ctx.dest, ..)`), which is dead; so the re-home fires
+    again toward home, its commit loses on the missing record, and the hand-over ends as `Aborted { reason: CasLost }`.
+    So today's code ends this case by an older path, D-37's re-home, and only because the first destination is dead.
+    F6-2's rule acts first at the same deadline. With the event off (a control), (b) is predicted to PASS by this older
+    path.
+  - (c), both rigs: the home shard keeps its retained copy, which does not simulate; the record stands at the commit's
+    fence 2 and names the far shard, which holds no copy; the promote waits for a picture (WEDGE-1). By a reading of the
+    code (NOT MEASURED): the far shard's slot was not granted yet at the log-out, so its detach dropped the slot with no
+    revoke, and the far shard then acknowledged the promote (`promote_acked: true`).
+  - (d), both rigs: the home shard keeps a departing copy, which simulates; the locked record stands at fence 1; the
+    abort waits for the gateway's acknowledgement
+    (`Aborting { reason: PrepareTimeout, awaiting_thaw: false, awaiting_abort_ack: true }`).
+- ★ CORRECTED BEFORE THE BUILD'S RUN (2026-12-18; the track's decisions under PH30): THE SLOT, THE STATES THAT ASK, THE
+  ACTIONS, THE FIXTURES AND THE BUILD'S PREDICTIONS.
+  - THE SHARD'S RULE ALSO REMOVES AN ADOPTING INPUT SLOT. A slot exists only after a commit (the gateway opens it at the
+    commit), so a head with no record says that the record went after it, and that the thing has no holder anywhere. The
+    slot goes with one `SessionDetached` to its gateway (it has a client: the one rule) and with no removal message (it
+    was never granted, so it never emitted). Else it asks for the head at each tick for ever and keeps its realm awake
+    (PH52's occupancy). A late slot meets this case: an `OpenInputSlot` that comes after the end's revoke. A login
+    before its grant stays, because its own grant makes its record. So G-NONE-HEAD (d2)'s requirement changes from
+    "kept" to this removal, and the red run's reading of (d2) (the slot kept, nothing sent) does not meet it.
+  - THE STATES THAT ASK (the FSM's `ends_with_session`): before the commit AwaitProvision, Preparing, Cutting, Freezing
+    and Aborting; after it Swapping, Demoting, Promoting (a re-homed one too) and Releasing. Not CommittingCas (its
+    commit may have won, and its own re-drive decides), not ReHoming (a re-home's commit; the standing re-home's saga
+    parks there with a placeholder session, which D-37's Slice 4 must replace with the real session or with none,
+    registered), not a loose thing's walk (it names no session), and not the two ends. A gate proves that this set is
+    exactly the set of the states that the event changes.
+  - THE ACTIONS. Before the commit: `ClearTransferLock`, then `EndSession` at the source's fence (the directory refuses
+    to revoke a locked record), then `Tombstone`. No compensator goes to the gateway (it drops each command of a session
+    that it does not hold), and no rejection goes to a client that left. The source's latch-clear (Mechanism Y) is owed
+    as at each abort of a crossing, and its head-check drops it when the record is gone. After the commit: `EndSession`
+    at the commit's fence (or the re-home's) with the re-home's target, then `Tombstone`. The heads go once to each
+    distinct shard among the source, the destination and the target. A revoke that the directory refuses (the record
+    moved on) sends nothing. A record that is gone already (the body's own revoke) still sends the heads.
+  - THE SAGA'S PROPERTY TEST: its invariant "a frozen source is thawed or committed" also accepts `EndSession`, because
+    no gateway can carry a thaw of a session that ended, and the head with no record removes the frozen copy instead.
+  - SEVEN TESTS OF vd-node ON A DIRECTORY BUILT BY HAND
+    (`scan_deadlines_re_drives_a_due_saga_re_arms_it_and_skips_a_fresh_one`,
+    `scan_deadlines_re_drives_a_parked_aborting_saga`,
+    `scan_deadlines_self_promotes_a_demoting_saga_with_a_confirmed_dead_source`,
+    `a_rehomed_promoting_redrives_the_adopt_to_the_live_target_via_scan_deadlines`,
+    `g_head_push_a_re_home_brings_the_head_of_its_thing`, `g_head_push_e_a_player_s_crossing_brings_no_head` and
+    `g_rehome_stick_the_gateway_gets_the_players_head_at_the_re_home_and_at_each_re_drive`) hold a player's hand-over in
+    a state that asks, and no head of its session. So the new rule ends their hand-overs at the deadline. Each of their
+    fixtures now states the session's head (`session_head`; in the cluster the gateway's login grants it before any
+    hand-over, and a crossing request starts no hand-over without it). No game code changes for them.
+  - THE BUILD'S PREDICTIONS:
+    - The matrix: the eight G-LOG-OUT-OUTAGE tests PASS: nothing is left within the bound (24 or 40 ticks), and nothing
+      600 ticks later. (a) and (c) end at the hand-over's first deadline after the log-out, (d) at its abort deadline,
+      and (b) by the new rule or by the older path, whichever comes first. The rest of the matrix as before (M4 (f)
+      FAILS, as registered).
+    - G-NONE-HEAD: the six cases PASS on both shard kinds, (d2) with its corrected requirement.
+    - G-SESSION-ENDED: the three saga gates (each state; no session; the states that ask are the states that change) and
+      the six vd-node gates (a to f) PASS, and the saga's property tests PASS.
+    - The older gates: vd-sim's, vd-node's (with the seven fixtures above) and the scenario files PASS as before.
+      Another vd-node test that waits past a deadline in a state that asks, with no head of its session, is a FAILED
+      prediction.
+    - THE CONTROLS, each predicted to FAIL a gate. (1) THE EVENT OFF (`session_event` returns its event): the matrix's
+      (a), (c) and (d) FAIL, and (b) PASSES by the older path; G-SESSION-ENDED b to e FAIL. (2) THE REVOKE OFF
+      (`end_session` sends the heads as the record stands and does not revoke): the matrix's (a) and (c) FAIL (the
+      record stays, so the head names it, and no copy goes), and (b) and (d) PASS (the body's own revoke ends them once
+      no lock holds the record); G-SESSION-ENDED b to e FAIL. (3) THE SHARD'S RULE OFF (the departing copy alone, as
+      before): G-NONE-HEAD (a), (b), (c) and (d2) FAIL; the matrix's (a) and (c) FAIL (the re-homed body and the
+      retained copy stay), and (b) and (d) PASS (their copies depart).
+- THE BUILD AND ITS RUN (2026-12-18; the track's decisions under PH30; NOT A RULING;
+  COMMITTED AND PUSHED on PH57's word). No new field, no new arm and no new row in a store, so no SL6 question.
+  - THE BUILD. vd-sim: `AbortReason::SessionEnded`, `SagaEvent::SessionEnded`,
+    `SagaAction::EndSession { fence, target }` and `saga::ends_with_session` (the states that ask); the arms before the
+    commit and after it, as corrected above; the shard's rule in `stub/realm_head.rs` (a head with no record removes
+    each granted copy and each adopting slot of the thing; `SessionDetached` only for a copy that has a client; one
+    `EntityRemoved` only where a removed copy was granted). vd-node: `deadlines::session_event` (one read of the
+    session's head at each deadline of a hand-over that names a session, in a state that asks), `execute::end_session`
+    (the revoke at the action's fence, then the head once to each distinct shard among the source, the destination and
+    the target, by the existing `push_head`; a refused revoke sends nothing) and the count `sessions_ended`.
+  - THE RUN, after the build. G-LOG-OUT-OUTAGE: the eight tests PASS. (a), both rigs: at the log-out the hand-over waits
+    in Promoting at fence 2, and nothing is left 6 ticks after the log-out (the bound 24). (b), both rigs: at the
+    log-out the re-homed promote waits at fence 3 with the home shard as its target, and nothing is left after 6 ticks
+    (which of the two paths ended it is NOT read). (c), both rigs: at the log-out the hand-over waits in Demoting at
+    fence 2, and nothing is left after 13 ticks. (d), both rigs: at the log-out the hand-over waits in Preparing with
+    the record locked at fence 1, and nothing is left after 25 ticks (the bound 40). In each cell nothing is left 600
+    ticks later, and at most one live shard simulated the player at one tick. G-NONE-HEAD: the six cases PASS on both
+    shard kinds. G-SESSION-ENDED: the three saga gates, the six vd-node gates and the saga's property tests PASS. vd-sim
+    908 PASS (899 and 9 new), vd-node 252 PASS (246 and 6 new), the matrix 52 PASS and M4 (f) FAILED as registered,
+    vd-harness 101 PASS, and the 13 scenario files of F6-1's run PASS (`arrival_race_e2e` 6 after its fixture, below).
+    Clippy is clean on vd-sim and vd-node and on the two changed test files, and the format holds.
+  - TWO PREDICTIONS FAILED AS WRITTEN, each a fixture that starts a player's hand-over with no head of its session. (1)
+    vd-node's `orchestrator_rehydrates_an_in_flight_durable_saga_across_a_kill_9` (not one of the seven named above):
+    the first deadline after the rebuild took `SessionEnded`, so the rebuilt orchestrator ended the hand-over in place
+    of its re-drive. (2) Three tests of `arrival_race_e2e` (`a_stalled_promote_shields_the_dest_realm_from_the_reap`,
+    `the_mutation_control_the_reap_reappears_when_the_shield_cannot_cover_the_window` and
+    `the_shield_is_a_leak_bound_not_a_licence_to_pin_a_realm_forever`): their hand-over names session 55, which had no
+    head. Each fixture now grants the session's head, as the gateway's login does before any hand-over in the cluster,
+    and then each test PASSES. No game code changes for them. A new test that holds a player's hand-over past a deadline
+    in a state that asks must state the session's head too.
+  - THE CONTROLS (RUN), each a change of the work tree that is undone after its run (each file compared before and
+    after). (1) THE EVENT OFF: the matrix's (a), (c) and (d) FAILED on both rigs (at the bound a copy stays at the home
+    shard, the record stands and the hand-over is open), and (b) PASSED on both by the older path; G-SESSION-ENDED b to
+    e FAILED, and a and f PASS. (2) THE REVOKE OFF: the matrix's (a) and (c) FAILED on both rigs (the hand-over is done,
+    but the record stands at fence 2 and the home shard keeps its copy), and (b) and (d) PASSED on both; G-SESSION-ENDED
+    b to e FAILED. (3) THE SHARD'S RULE OFF: G-NONE-HEAD (a), (b), (c) and (d2) FAILED, and (d1) and (e) PASS; the
+    matrix's (a) and (c) FAILED on both rigs (the hand-over is done and the record is gone, but the home shard keeps its
+    copy), and (b) and (d) PASSED on both. Each control FAILED as predicted.
+  - WHAT A CRASH LOSES AND THE COST (PH35, PH48). A shard's crash loses nothing more than before. A gateway's crash: its
+    sessions' leases lapse, the reaper revokes their heads, and each hand-over of such a session ends by this rule, so
+    its player is removed, as at a log-out (B145's interim; at P7 the same point saves the player's records first). An
+    orchestrator's crash: the hand-over's state is in its snapshot, so a rebuilt orchestrator reads the session's head
+    at the next deadline, and the rule acts; a crash after the revoke's commit and before its heads loses the heads, and
+    a copy then stays with no client ((sssss)). The cost: one read of the directory at each deadline of a hand-over that
+    names a session, in a state that asks (a deadline comes once in each period of a re-drive or of an abort, never at
+    each tick of a thing); at the end one revoke and at most three heads, once; at a shard one pass over its copies at
+    each head with no record, as before F6-2. Nothing a tick.
+  - THE LIMITS, registered (D-PHYS-1 (qqqqq) to (vvvvv), each NOT CURED). (qqqqq) A GATEWAY THAT IS CUT OFF PAST ITS
+    LEASES (read in the code, NOT RUN): the reaper revokes the heads of its sessions, and each hand-over of such a
+    session ends by this rule and removes its player; when the links come back, no path resumes the session (D-37, P3).
+    (rrrrr) A PLAYER OUTSIDE A HAND-OVER WHOSE GATEWAY DIES (older; read in the code, NOT RUN): its session's head goes,
+    but no hand-over is open, so no rule of vd-sim or vd-node ends its copy; the body stays in its realm with no client.
+    (sssss) THE HEADS OF THE END IN ONE CRASH WINDOW (read in the code, NOT RUN): an orchestrator that dies after the
+    revoke's commit and before the heads go loses the heads, and its hand-over is gone; a granted copy then stays with
+    no client (an adopting slot asks for its head again, and the answer removes it); the net is the head in answer to a
+    refused renewal (D-3), NOT BUILT. (ttttt) THE STANDING RE-HOME'S PLACEHOLDER SESSION (read in the code, NOT RUN):
+    the reaper's standing re-home (`rehome_ctx`) names the session `SessionId(entity)`, which never has a head; today
+    its saga parks in ReHoming, which does not ask; when D-37's Slice 4 lets it leave ReHoming, the rule would end it
+    and remove the re-homed thing, so Slice 4 must give it the real session or none. (uuuuu) THE OLDER PATH OF (b) (RUN
+    by control (1)): the scan reads the owner of a subject with no record as the hand-over's first destination
+    (`map_or(ctx.dest, ..)`), so a re-homed hand-over whose record went fires its re-home again and ends only by a lost
+    commit; F6-2's rule acts first where the session ended. (vvvvv) A COPY THAT WAITS FOR THE DIRECTORY ASKS AT EACH
+    TICK (older; read in the code, NOT RUN as a cost): `request_pending_grants` passes over the shard's copies at each
+    tick and sends one message for each copy that waits for its grant, its head or its revoke, also while the
+    orchestrator's link is cut.
+  - OWED: HR5's coverage of F6-2 and the cluster gates (B74). NEXT: the owner's word on F6-2's commit; then F6-3 (item
+    6), its red run first.
+- ★ PH57 (2026-12-18, "Commit, push, proceed with the fixes. Please make it robust once and for all. We need to go to
+  the physics, i do understand that it's all are prerequisits"): item 5 (F6-2, with this record) is COMMITTED in one
+  commit and PUSHED with F6-1 (`c3a640a6`). The fixes proceed, robust once and for all: their list, their order and the
+  closing gate come first (§3.87), then F6-3 (item 6).
 
 **6. F6-3: the flush asks the scan's own question again.**
 - THE RULE AT THE SOURCE: at the flush, the source asks the band rule about the same point that its scan asked about:

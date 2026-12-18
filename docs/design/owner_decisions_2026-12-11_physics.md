@@ -2768,11 +2768,11 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   own planet, and no line of the code names the crate, the walker, the ship or the planet. Today only the ship feels the
   air ((iiiii)).
 
-### PH55's build: F6-1, the late second holder (2026-12-18; NOT A RULING; COMMITTED LOCALLY on PH56's word)
+### PH55's build: F6-1, the late second holder (2026-12-18; NOT A RULING; COMMITTED LOCALLY on PH56's word, pushed by PH57)
 
 - Built by the track's decisions under PH30, in the order of the step 1 plan's §3.86 (items 1 to 4, with three
   corrections and the record of the runs). No new field and no new arm, so no SL6 question.
-  COMMITTED LOCALLY on PH56's word.
+  COMMITTED LOCALLY on PH56's word, pushed by PH57.
 - ★ THE RULE: each commit that moves a thing away from a shard orders that shard to demote, at the commit's fence. A
   re-home's commit also orders the first destination and the holder that the directory named before it (where it is not
   the re-home's target), and each re-drive sends the order to the first destination again. The rule reads only the
@@ -2831,3 +2831,78 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   out 5 ticks later, and the log-out goes to the dead shard. The re-home lands the player's body in System 7 with no
   client. Today the hand-over stays open, and the body flies on in System 7 with nobody at its stick ((rrrr)). With F6-2
   the hand-over ends at its next deadline, and System 7 removes the body, as a log-out does.
+
+### PH56's build: F6-2, the log-out after the commit (2026-12-18; NOT A RULING; COMMITTED AND PUSHED on PH57's word)
+
+- Built by the track's decisions under PH30, in the order of the step 1 plan's §3.86 item 5 (the red run, a correction
+  before the build's run, the build, its run and the controls). No new field, no new arm and no new row in a store, so
+  no SL6 question. COMMITTED AND PUSHED on PH57's word.
+- ★ THE RULE AT THE ORCHESTRATOR: at each deadline of a hand-over that names a session, the orchestrator reads the
+  session's head. Where there is none (the client logged out, or the lease of its gateway lapsed), the hand-over ends as
+  a log-out ends: before the commit it aborts and clears its lock; after the commit (a re-homed one too) it is done.
+  Then the orchestrator revokes the thing's record at the hand-over's fence and sends the head with no record once to
+  each shard that the hand-over named. Where the record moved on, it stays, and nothing is sent.
+- ★ THE RULE AT THE SHARD: a head with no record removes each granted copy of the thing and each adopting input slot of
+  it; a login before its grant stays. Only a copy with a client tells its gateway, and the watchers get one removal only
+  where a removed copy was granted.
+- ★ WHY A SESSION: only a client holds a stick and watches a picture, so only the end of a session can leave a hand-over
+  that waits for a gateway. A hull and a loose thing name no session, and the rule never acts on them. The rule reads
+  only the hand-over's facts and the directory, so it acts on every player in every pair of realms, a ship's realm
+  included.
+- The gates PASS: G-LOG-OUT-OUTAGE (four cells on two pairs of realms: the log-out in the outage, after the re-home,
+  after the commit with every shard alive, and before the commit; nothing is left 6 to 25 ticks after the log-out, and
+  nothing 600 ticks later), G-NONE-HEAD (six cases on two shard kinds) and G-SESSION-ENDED (three saga gates and six
+  vd-node gates). (rrrr) was RUN by F4. On `c3a640a6` the red run FAILED six of the eight cells and three of the six
+  cases, as predicted, and the two (b) cells PASSED by an older path. Each of the three controls FAILED as predicted.
+  vd-sim 908, vd-node 252, the matrix 52 and M4 (f) as registered, vd-harness 101 and 13 scenario files PASS; clippy is
+  clean.
+- ★ FAILED AS WRITTEN: two predictions, each a test fixture that starts a player's hand-over with no head of its session
+  (a vd-node test of an orchestrator's restart, and three tests of `arrival_race_e2e`). Each fixture now states the
+  session's head, as the gateway's login does in the cluster; no game code changes for them.
+- What a crash loses: a shard's crash nothing more than before; a gateway's crash ends each hand-over of its sessions,
+  and each such player is removed, as at a log-out; an orchestrator's crash after the revoke and before the heads loses
+  the heads ((sssss)). The cost: one read of the directory at each deadline of such a hand-over, and one revoke and at
+  most three heads at its end; nothing a tick.
+- What stays open (registered D-PHYS-1 (qqqqq) to (vvvvv)): a gateway cut off past its leases; a player outside a
+  hand-over whose gateway dies (older); the heads lost in one crash window; the standing re-home's placeholder session
+  (D-37's Slice 4 must replace it); the older path of (b); a copy that waits for the directory asks at each tick
+  (older). HR5's coverage and the cluster gates are NOT RUN.
+- Example: a player flies from System 7 into the galaxy, and the galaxy's shard dies after the commit. The player logs
+  out 5 ticks later, and the log-out goes to the dead shard. Before F6-2 the re-home landed the body in System 7, and
+  600 ticks later it still flew on with nobody at its stick. With F6-2 the hand-over ends at its next deadline, the
+  record goes, and System 7 removes the body 6 ticks after the log-out.
+
+## PH57. COMMIT AND PUSH F6-2 WITH F6-1; THE FIXES, ROBUST ONCE AND FOR ALL; THEN THE PHYSICS (2026-12-18)
+
+- The owner, after the track's report on PH56's build (F6-2, the log-out after the commit) and its two questions ("May I
+  commit F6-2 (the code, the tests and the records) as one commit on this machine, on the branch
+  `mc/native-6073641305012099-1797002629876`? May I also push that commit and the F6-1 commit `c3a640a6` to the same
+  branch on the remote?"): *"Commit, push, proceed with the fixes. Please make it robust once and for all. We need to go
+  to the physics, i do understand that it's all are prerequisits"*
+  1. ★ COMMIT AND PUSH: PH56's build, F6-2 (the step 1 plan's §3.86 item 5), with D-PHYS-1 (qqqqq) to (vvvvv)
+     registered, is COMMITTED in one commit and PUSHED with F6-1 (`c3a640a6`) to the track's own branch, forward from
+     `c5b5556d` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F6-2, each "not committed" now reads "committed and pushed on PH57's word"; in the
+     records of F6-1, "committed locally on PH56's word" now reads "committed locally on PH56's word, pushed by PH57".
+  3. ★ THE FIXES, ROBUST ONCE AND FOR ALL (the track's reading, NOT RULED): the crossing is finished as one closed piece
+     of work before the physics goes on. (a) THE LIST: every open end of a hand-over that the records hold (F6-3 to F6-5
+     and each item registered since F4) is classed by what it can do to a player: lose a thing, double a thing, strand a
+     hand-over or a stick, cost a pass at each tick, or only a seam or a reach of a test. (b) THE ORDER: each item of
+     the first four classes is built, each with its red run first, as before. (c) THE CLOSING GATE: a sweep of random
+     faults over the real crossing path (the real shard kinds; a player, a hull and a loose thing; cuts, deaths,
+     restarts, log-outs and quick turns at random ticks), which checks HR2's laws at each tick: one holder, nothing
+     lost, each hand-over ends within its bound, and nothing is left after its life. Each red seed becomes a pinned test
+     and is cured. The crossing closes when the sweep passes its stated number of seeds and the list holds no item of
+     the first four classes. (d) An item that needs a later phase (P3, P7) or the owner's word stays registered with its
+     reason and its example, and the owner's questions come together at the close. The design of (a) to (d) comes first
+     (the step 1 plan's §3.87), under PH30, PH35 and PH55.
+  4. ★ THEN THE PHYSICS (the owner's own words: "We need to go to the physics"): after the crossing closes, step 1's
+     close (the owed runs and the window session, each on the owner's word), then step 2, the air, with (iiiii) first.
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 and F6-2, and the cluster
+     gates (B74).
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: a player flies out of System 7 and turns back in the next tick (F6-3's case). Today the player's stick is cut
+  for 32 ticks. After F6-3 the hand-over ends at once, and the stick answers within 6 ticks. The closing gate then plays
+  many such cases at random (a shard dies, a link is cut, the player logs out or turns back) and checks at each tick
+  that one shard holds the player and that nothing is lost.

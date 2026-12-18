@@ -559,6 +559,10 @@ pub enum AbortReason {
     CasLost,
     /// Operator/system requested cancellation before the commit point.
     Cancelled,
+    /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the hand-over's session ended before its commit (the client
+    /// logged out, or the reaper revoked the lease of its gateway), so no gateway answers the walk again. The hand-over
+    /// clears its lock at once, and the subject's record goes ([`SagaAction::EndSession`]).
+    SessionEnded,
 }
 
 /// Everything the saga can observe. Delivery is at-least-once: every handler is
@@ -654,6 +658,11 @@ pub enum SagaEvent {
     /// in `PromoteAlone` (the source is dead) no shard holds the thing, and the saga ends with a counted loss. A
     /// stale one in any other state is the terminal-absorb no-op.
     DestHoldsNoCopy,
+    /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the directory holds no head of the hand-over's session at
+    /// one of its deadlines (`scan_deadlines` reads it only for a hand-over that names a session, in a state that
+    /// [`ends_with_session`] names). Before the commit the hand-over aborts at once; after it, it is done. Either way the
+    /// subject's record goes, as at a log-out. A stale one in any other state is the terminal-absorb no-op.
+    SessionEnded,
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -799,6 +808,16 @@ pub enum SagaAction {
     EmitTransientReSolicit {
         fence: Fence,
     },
+    /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): THE END OF A HAND-OVER WHOSE SESSION ENDED, as a log-out
+    /// ends: revoke the subject's record where it still stands at `fence` (before the commit the source's fence, after it
+    /// the commit's or the re-home's), then send its head with no record to each shard that the hand-over named (the
+    /// source, the destination and the re-home's `target`), so each one removes its copy. Where the record moved on (a
+    /// newer hand-over holds it), nothing goes: that hand-over meets the same rule. Example: a player logs out while the
+    /// galaxy's shard is down; the record goes, and System 7 removes the body that a re-home brought there.
+    EndSession {
+        fence: Fence,
+        target: Option<NodeId>,
+    },
 }
 
 /// The class-appropriate commit action (HR2 fan-out on ONE FSM): Durable subjects
@@ -812,6 +831,33 @@ fn commit_action(ctx: &SagaCtx) -> SagaAction {
         DurabilityClass::Transient => SagaAction::IssueTransientGo {
             expected: ctx.expected_fence,
         },
+    }
+}
+
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): WHETHER THE END OF ITS SESSION ENDS A HAND-OVER IN `state`. True in
+/// each state that waits for the gateway or for the client, before the commit (the provision, the preparation, the cut,
+/// the freeze, and an abort that waits for its acknowledgements) and after it (the swap of the route, the demote, the
+/// promote, a re-homed one too, and the release). False where the directory decides (a commit in flight may have won;
+/// a re-home's commit), on a loose thing's walk (it names no session), and at the end. Example: a player logs out
+/// while its hand-over waits in the promote for a picture; the hand-over ends at its next deadline.
+#[must_use]
+pub fn ends_with_session(state: &SagaState) -> bool {
+    match state {
+        SagaState::AwaitProvision
+        | SagaState::Preparing
+        | SagaState::Cutting
+        | SagaState::Freezing { .. }
+        | SagaState::Aborting { .. }
+        | SagaState::Swapping { .. }
+        | SagaState::Demoting { .. }
+        | SagaState::Promoting { .. }
+        | SagaState::Releasing { .. } => true,
+        SagaState::CommittingCas { .. }
+        | SagaState::ReHoming { .. }
+        | SagaState::BatchCommitting { .. }
+        | SagaState::BatchHandoff { .. }
+        | SagaState::Done { .. }
+        | SagaState::Aborted { .. } => false,
     }
 }
 
@@ -1476,6 +1522,27 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             })],
         ),
 
+        // ---- ★ F6-2: a hand-over whose session ended ends as a log-out ends -------------------------
+        // (ruling PH56; the step 1 plan's §3.86 item 5.) A hand-over that names no session (a hull's exterior walk, a
+        // loose thing) never ends by this event, whatever delivers it.
+        (state, E::SessionEnded) if ctx.session == SessionId::NONE => (state, vec![]),
+        (
+            S::AwaitProvision | S::Preparing | S::Cutting | S::Freezing { .. } | S::Aborting { .. },
+            E::SessionEnded,
+        ) => session_ended_before_the_commit(ctx),
+        (
+            S::Swapping { new_fence } | S::Demoting { new_fence, .. } | S::Releasing { new_fence },
+            E::SessionEnded,
+        ) => session_ended_after_the_commit(new_fence, None),
+        (
+            S::Promoting {
+                new_fence,
+                rehome_target,
+                ..
+            },
+            E::SessionEnded,
+        ) => session_ended_after_the_commit(new_fence, rehome_target),
+
         // ---- compensation ---------------------------------------------------------------
         (
             S::Aborting {
@@ -1563,6 +1630,46 @@ fn promoting_advance(
             vec![],
         ),
     }
+}
+
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the end of a hand-over whose session ended before its commit. It
+/// aborts at once and clears its lock; no compensator goes to the gateway (it holds no session to thaw or to tear down,
+/// and it drops each command of one, `transfer_unroutable`), and no rejection goes to a client that left. Then the
+/// subject's record goes at the source's fence, the fence that the hand-over found. The lock is cleared first, because
+/// the directory refuses to revoke a locked record.
+fn session_ended_before_the_commit(ctx: &SagaCtx) -> (SagaState, Vec<SagaAction>) {
+    (
+        SagaState::Aborted {
+            reason: AbortReason::SessionEnded,
+        },
+        vec![
+            SagaAction::ClearTransferLock,
+            SagaAction::EndSession {
+                fence: ctx.expected_fence,
+                target: None,
+            },
+            SagaAction::Tombstone,
+        ],
+    )
+}
+
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the end of a hand-over whose session ended after its commit. It is
+/// done: the subject's record goes at `new_fence` (the commit's, or a re-home's), and a re-home's `target` gets the head
+/// beside the source and the destination.
+fn session_ended_after_the_commit(
+    new_fence: Fence,
+    target: Option<NodeId>,
+) -> (SagaState, Vec<SagaAction>) {
+    (
+        SagaState::Done { new_fence },
+        vec![
+            SagaAction::EndSession {
+                fence: new_fence,
+                target,
+            },
+            SagaAction::Tombstone,
+        ],
+    )
 }
 
 /// Abort before any freeze happened: tear down the dest; the source never stopped.
@@ -3509,6 +3616,163 @@ mod tests {
         );
     }
 
+    /// One sample of each state of the walk, both sides of the commit and both ends (★ F6-2's gates read each one).
+    fn every_state() -> Vec<SagaState> {
+        vec![
+            SagaState::AwaitProvision,
+            SagaState::Preparing,
+            SagaState::Cutting,
+            SagaState::Freezing {
+                marker_seq: 3,
+                frozen_drained: Some(4),
+                flushed: false,
+            },
+            SagaState::Aborting {
+                reason: AbortReason::PrepareTimeout,
+                awaiting_thaw: false,
+                awaiting_abort_ack: true,
+            },
+            SagaState::CommittingCas {
+                marker_seq: 3,
+                drained_seq: 4,
+            },
+            SagaState::BatchCommitting { step_id: 1 },
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitAdopt,
+                new_fence: Fence(6),
+            },
+            SagaState::Swapping {
+                new_fence: Fence(6),
+            },
+            SagaState::Demoting {
+                new_fence: Fence(6),
+                dest_delivered: false,
+            },
+            SagaState::Promoting {
+                new_fence: Fence(6),
+                promote_acked: true,
+                dest_delivered: false,
+                rehome_target: None,
+            },
+            SagaState::Promoting {
+                new_fence: Fence(7),
+                promote_acked: false,
+                dest_delivered: false,
+                rehome_target: Some(NodeId(9)),
+            },
+            SagaState::ReHoming {
+                target: NodeId(9),
+                prev_fence: Fence(6),
+            },
+            SagaState::Releasing {
+                new_fence: Fence(6),
+            },
+            SagaState::Done {
+                new_fence: Fence(6),
+            },
+            SagaState::Aborted {
+                reason: AbortReason::CasLost,
+            },
+        ]
+    }
+
+    /// ★ G-SESSION-ENDED (F6-2; ruling PH56; the step 1 plan's §3.86 item 5): A HAND-OVER WHOSE SESSION ENDED ENDS AS A
+    /// LOG-OUT ENDS. Before the commit it aborts at once: it clears its lock, its subject's record goes at the source's
+    /// fence, and no compensator goes to a gateway that holds no session. After the commit it is done: the record goes at
+    /// the commit's fence, and a re-homed one names its re-home's target too. Example: a player logs out while the galaxy's
+    /// shard is down and its hand-over waits in the promote toward System 7; the hand-over is done, and its record goes.
+    #[test]
+    fn g_session_ended_each_state_ends_as_a_log_out_ends() {
+        let c = ctx(false);
+        let before = (
+            SagaState::Aborted {
+                reason: AbortReason::SessionEnded,
+            },
+            vec![
+                SagaAction::ClearTransferLock,
+                SagaAction::EndSession {
+                    fence: Fence(5),
+                    target: None,
+                },
+                SagaAction::Tombstone,
+            ],
+        );
+        let after = |new_fence, target| {
+            (
+                SagaState::Done { new_fence },
+                vec![
+                    SagaAction::EndSession {
+                        fence: new_fence,
+                        target,
+                    },
+                    SagaAction::Tombstone,
+                ],
+            )
+        };
+        let states = every_state();
+        let required = [
+            Some(before.clone()),
+            Some(before.clone()),
+            Some(before.clone()),
+            Some(before.clone()),
+            Some(before),
+            None,
+            None,
+            None,
+            Some(after(Fence(6), None)),
+            Some(after(Fence(6), None)),
+            Some(after(Fence(6), None)),
+            Some(after(Fence(7), Some(NodeId(9)))),
+            None,
+            Some(after(Fence(6), None)),
+            None,
+            None,
+        ];
+        assert_eq!(
+            states.len(),
+            required.len(),
+            "one requirement for each state"
+        );
+        for (state, required) in states.into_iter().zip(required) {
+            let required = required.unwrap_or((state, vec![]));
+            assert_eq!(
+                step(&c, state, SagaEvent::SessionEnded),
+                required,
+                "the session's end in {state:?}"
+            );
+        }
+    }
+
+    /// ★ G-SESSION-ENDED (F6-2): A HAND-OVER THAT NAMES NO SESSION NEVER ENDS BY THE SESSION'S END, in any state, whatever
+    /// delivers it. Example: a hull's exterior walk toward the galaxy waits in the promote; a stray `SessionEnded` changes
+    /// nothing, and the hull's record stays.
+    #[test]
+    fn g_session_ended_no_session_changes_nothing() {
+        let c = SagaCtx {
+            session: SessionId::NONE,
+            ..ctx(false)
+        };
+        for state in every_state() {
+            assert_eq!(
+                step(&c, state, SagaEvent::SessionEnded),
+                (state, vec![]),
+                "no session in {state:?}"
+            );
+        }
+    }
+
+    /// ★ G-SESSION-ENDED (F6-2): `ends_with_session` NAMES EXACTLY THE STATES THAT THE SESSION'S END CHANGES, so the
+    /// orchestrator reads a session's head only where its answer can end the hand-over. Example: a hand-over in its CAS
+    /// (the directory may have committed it already) is not asked; its own commit decides.
+    #[test]
+    fn g_session_ended_the_asked_states_are_the_changed_states() {
+        let c = ctx(false);
+        for state in every_state() {
+            let changed = step(&c, state, SagaEvent::SessionEnded).0 != state;
+            assert_eq!(ends_with_session(&state), changed, "{state:?}");
+        }
+    }
+
     // ---- proptests over the whole machine -------------------------------------------
 
     fn arb_event() -> impl Strategy<Value = SagaEvent> {
@@ -3535,6 +3799,8 @@ mod tests {
             Just(SagaEvent::DestAborted),
             Just(SagaEvent::Timeout),
             Just(SagaEvent::Cancel),
+            // ★ F6-2: the session's end at any state (a NONE session ignores it).
+            Just(SagaEvent::SessionEnded),
         ]
     }
 
@@ -3542,6 +3808,9 @@ mod tests {
         /// Totality: no event sequence panics, and every state the machine visits
         /// keeps the compensation invariant — if FreezeSource was ever sent, then by
         /// the time the machine is terminal, ThawSource or CommitAuthority was sent.
+        /// ★ F6-2 (ruling PH56): or EndSession — the session ended, so no gateway can carry
+        /// a thaw (it drops each command of a session it does not hold), and the head with
+        /// no record removes the frozen copy at the source instead of thawing it.
         #[test]
         fn no_sequence_panics_and_frozen_sources_are_never_stranded(
             provision in proptest::bool::ANY,
@@ -3566,9 +3835,10 @@ mod tests {
                 a,
                 SagaAction::Send(TransferControl::ThawSource { .. })
                     | SagaAction::Send(TransferControl::CommitAuthority { .. })
+                    | SagaAction::EndSession { .. }
             ));
             if froze && matches!(state, SagaState::Aborted { .. } | SagaState::Done { .. }) {
-                prop_assert!(resolved, "frozen source neither thawed nor committed");
+                prop_assert!(resolved, "frozen source neither thawed, committed nor ended");
             }
         }
 

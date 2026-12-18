@@ -271,6 +271,10 @@ pub struct SagaRuntimeRes {
     /// dead-source causes are never conflated in the ledger. 0 on every healthy run and on a RESTART
     /// recovery; `> 0` is the never-restart cell's proof its resolution fired.
     pub(crate) batch_lost_source_crash: u64,
+    /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5) anti-vacuity observable: the hand-overs that the end of their
+    /// session ended at a deadline ([`super::deadlines::session_event`]). 0 on every run where each client stays to the
+    /// end of its hand-over; `> 0` proves that a log-out cell's end fired.
+    pub(crate) sessions_ended: u64,
     /// D-6 — durable writes STAGED this tick by `commit_result` (saga snapshots + go-tokens, encoded at
     /// the monomorphic call site), drained to the [`StoreRes`] + group-committed ONCE at the end of
     /// `drive_sagas` (the ~1-fsync/tick barrier). `Some(bytes)` = put, `None` = delete (a tombstoned
@@ -601,6 +605,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn batch_lost_source_crash(&self) -> u64 {
         self.batch_lost_source_crash
+    }
+
+    /// ★ F6-2 (ruling PH56) — the count of hand-overs that the end of their session ended at a deadline. 0 on every run
+    /// where each client stays to the end of its hand-over; `> 0` proves that a log-out cell's end fired.
+    #[must_use]
+    pub fn sessions_ended(&self) -> u64 {
+        self.sessions_ended
     }
 
     /// D-3 anti-vacuity: total `NodeUnreachable` notices observed (the CSCALE-1 flap cell asserts `> 0`,

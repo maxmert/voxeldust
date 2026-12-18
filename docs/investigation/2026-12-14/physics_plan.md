@@ -417,11 +417,18 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 - ★ ADDED (2026-12-18, PH55): F6 starts, its design and gates first (the step 1 plan's §3.86). Under the owner's
   condition its cures act on every thing that crosses, a ship realm that falls into a planet's realm included.
 - ★ F6-1 BUILT AND RUN (2026-12-18, PH55; the step 1 plan's §3.86 items 1 to 4; NOT A RULING;
-  COMMITTED LOCALLY on PH56's word): (uuuu), THE LATE SECOND HOLDER. Each commit that moves a thing away from a shard
-  orders that shard to demote; a re-home's commit also orders the first destination; a shard fences a copy that never
-  simulated there; a hold only at the source. A player and a hull (a ship realm) run its gates, and each control FAILED
-  as predicted. No new field and no new arm; nothing a tick. Its limits: D-PHYS-1 (mmmmm) to (ppppp). NEXT: F6-2, (rrrr)
-  the log-out after the commit, its red run first.
+  COMMITTED LOCALLY on PH56's word, pushed by PH57): (uuuu), THE LATE SECOND HOLDER. Each commit that moves a thing away
+  from a shard orders that shard to demote; a re-home's commit also orders the first destination; a shard fences a copy
+  that never simulated there; a hold only at the source. A player and a hull (a ship realm) run its gates, and each
+  control FAILED as predicted. No new field and no new arm; nothing a tick. Its limits: D-PHYS-1 (mmmmm) to (ppppp).
+  NEXT: F6-2, (rrrr) the log-out after the commit, its red run first.
+- ★ F6-2 BUILT AND RUN (2026-12-18, PH56; the step 1 plan's §3.86 item 5; NOT A RULING;
+  COMMITTED AND PUSHED on PH57's word): (rrrr), THE LOG-OUT AFTER THE COMMIT. A hand-over whose session has no head at a
+  deadline ends as a log-out ends; the orchestrator revokes the record and sends the head with no record to each shard
+  that the hand-over named; a head with no record removes each granted copy and each adopting slot of the thing. Four
+  cells on two pairs of realms PASS, and each control FAILED as predicted. No new field and no new arm; nothing a tick.
+  Its limits: D-PHYS-1 (qqqqq) to (vvvvv). NEXT: the owner's word on F6-2's commit; then F6-3, (yyyy) the quick turn,
+  its red run first.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -571,12 +578,20 @@ These are not the physics track's code. They are listed so that nothing is lost:
    by law, extremely generic, on any planet for any object, a realm included (a ship realm that falls, a landing; the
    rulings' PH55 item 3 holds the track's reading). F6 STARTS (section 4.1), its design and gates first (the step 1
    plan's §3.86). (iiiii) stays step 2's first item.
-   ★ PH55's BUILD, F6-1 (the step 1 plan's §3.86 items 1 to 4; NOT A RULING; COMMITTED LOCALLY on PH56's word): the late
-   second holder ((uuuu)) is cured for a player and a hull by the hand-over's own order to demote (section 4.1). NEXT:
-   the owner's word on F6-1's commit; then F6-2.
-   ★ PH56 ("COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit and NOT PUSHED (the word names no push, as PH45
-   and PH49). F6-2 STARTS (section 4.1; the step 1 plan's §3.86 item 5): (rrrr), the log-out after the commit, its red
-   run first.
+   ★ PH55's BUILD, F6-1 (the step 1 plan's §3.86 items 1 to 4; NOT A RULING; COMMITTED LOCALLY on PH56's word,
+   pushed by PH57): the late second holder ((uuuu)) is cured for a player and a hull by the hand-over's own order to
+   demote (section 4.1). NEXT: the owner's word on F6-1's commit; then F6-2.
+   ★ PH56 ("COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit and pushed by PH57 (the word names no push, as
+   PH45 and PH49). F6-2 STARTS (section 4.1; the step 1 plan's §3.86 item 5): (rrrr), the log-out after the commit, its
+   red run first.
+   ★ PH56's BUILD, F6-2 (the step 1 plan's §3.86 item 5; NOT A RULING; COMMITTED AND PUSHED on PH57's word): the log-out
+   after the commit ((rrrr)) is cured for every player in every pair of realms (section 4.1). NEXT: the owner's word on
+   F6-2's commit; then F6-3.
+   ★ PH57 ("Commit, push, proceed with the fixes. Please make it robust once and for all. We need to go to the physics,
+   i do understand that it's all are prerequisits"): F6-2 COMMITTED in one commit and PUSHED with F6-1 (`c3a640a6`),
+   forward from `c5b5556d` with no rebase. THE FIXES PROCEED, ROBUST ONCE AND FOR ALL: the list of the open ends of a
+   hand-over, their order and a closing gate of random faults come first (the step 1 plan's §3.87), then the cures, each
+   with its red run first. THEN THE PHYSICS: step 1's close, then step 2 with (iiiii) first.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -611,6 +626,7 @@ These are not the physics track's code. They are listed so that nothing is lost:
   ★ ADDED: PH53 pushed F5 and PH52 in one commit.
   ★ ADDED: PH55 pushed PH54's merge of the new `perf` in one commit.
   ★ ADDED: PH56 committed F6-1 locally in one commit; its push waits for the owner's word.
+  ★ ADDED: PH57 pushed F6-1 with its own commit of F6-2.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings

@@ -584,19 +584,39 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     crate; (iiiii) is the gap under it (the drag's law is generic, but only a hull states drag facts), cured in step 2;
     PROCEED BY THE PLAN: F6, THE OPEN ENDS OF A HAND-OVER IN AN OUTAGE (the physics plan's section 4.1), its design and
     gates first (the step 1 plan's §3.86), its cures by the crossing's own facts for every thing that crosses.
-    ★ PH55's BUILD, F6-1 (2026-12-18; the step 1 plan's §3.86 items 1–4; NOT A RULING; COMMITTED LOCALLY on PH56's word;
-    no new field or arm): THE LATE SECOND HOLDER CURED (D-PHYS-1 (uuuu)) — EACH COMMIT THAT MOVES A THING AWAY FROM A
-    SHARD ORDERS THAT SHARD TO DEMOTE at the commit's fence; a re-home's commit also orders the first destination and
-    the holder that the directory named before (`SagaAction::DemoteFormer`, again at each re-drive); only the promoter's
-    `PromoteAck` moves a promoting hand-over; A SHARD FENCES A COPY THAT NEVER SIMULATED THERE (a held promote of the
-    older fence comes late); A HOLD ONLY AT THE SOURCE; a player and a hull run its gates (G-DEMOTE-FIRST, six cases on
-    two shard kinds; G-DEMOTE-FORMER; G-OWN-PROMOTE-ACK; G-FORMER-HOLDER with no ghost; G-FORMER-HOLDER b;
-    G-FORMER-HULL); each of the eight controls FAILED as predicted; vd-sim 899, vd-node 246, the matrix 45 and M4 (f) as
-    registered; nothing a tick; registered D-PHYS-1 (mmmmm)–(ppppp); owed: HR5's coverage, the cluster gates; NEXT F6-2
-    ((rrrr), the log-out after the commit), its red run first.
-    ★ PH56 (2026-12-18, "COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit, NOT PUSHED (PH56 named no push);
-    each "NOT COMMITTED" of F6-1 now reads "committed locally on PH56's word"; PROCEED: F6-2, the log-out after the
-    commit (D-PHYS-1 (rrrr); the step 1 plan's §3.86 item 5), its red run first.
+    ★ PH55's BUILD, F6-1 (2026-12-18; the step 1 plan's §3.86 items 1–4; NOT A RULING; COMMITTED LOCALLY on PH56's word,
+    pushed by PH57; no new field or arm): THE LATE SECOND HOLDER CURED (D-PHYS-1 (uuuu)) — EACH COMMIT THAT MOVES A
+    THING AWAY FROM A SHARD ORDERS THAT SHARD TO DEMOTE at the commit's fence; a re-home's commit also orders the first
+    destination and the holder that the directory named before (`SagaAction::DemoteFormer`, again at each re-drive);
+    only the promoter's `PromoteAck` moves a promoting hand-over; A SHARD FENCES A COPY THAT NEVER SIMULATED THERE (a
+    held promote of the older fence comes late); A HOLD ONLY AT THE SOURCE; a player and a hull run its gates
+    (G-DEMOTE-FIRST, six cases on two shard kinds; G-DEMOTE-FORMER; G-OWN-PROMOTE-ACK; G-FORMER-HOLDER with no ghost;
+    G-FORMER-HOLDER b; G-FORMER-HULL); each of the eight controls FAILED as predicted; vd-sim 899, vd-node 246, the
+    matrix 45 and M4 (f) as registered; nothing a tick; registered D-PHYS-1 (mmmmm)–(ppppp); owed: HR5's coverage, the
+    cluster gates; NEXT F6-2 ((rrrr), the log-out after the commit), its red run first.
+    ★ PH56 (2026-12-18, "COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit, pushed by PH57 (PH56 named no
+    push); each "NOT COMMITTED" of F6-1 now reads "committed locally on PH56's word"; PROCEED: F6-2, the log-out after
+    the commit (D-PHYS-1 (rrrr); the step 1 plan's §3.86 item 5), its red run first.
+    ★ PH56's BUILD, F6-2 (2026-12-18; the step 1 plan's §3.86 item 5; NOT A RULING; COMMITTED AND PUSHED on PH57's word;
+    no new field or arm): THE LOG-OUT AFTER THE COMMIT CURED (D-PHYS-1 (rrrr)) — A HAND-OVER WHOSE SESSION HAS NO HEAD
+    AT A DEADLINE ENDS AS A LOG-OUT ENDS (`SagaEvent::SessionEnded`: before the commit it aborts and clears its lock,
+    after it it is done); the orchestrator revokes the record at the hand-over's fence and sends the head with no record
+    to each shard that the hand-over named (`SagaAction::EndSession`); A HEAD WITH NO RECORD REMOVES EACH GRANTED COPY
+    AND EACH ADOPTING SLOT of the thing (a login before its grant stays); a hull and a loose thing name no session;
+    G-LOG-OUT-OUTAGE (four cells on two pairs of realms; nothing left 6–25 ticks after the log-out), G-NONE-HEAD (six
+    cases on two shard kinds) and G-SESSION-ENDED PASS; each of the three controls FAILED as predicted; two predictions
+    FAILED AS WRITTEN (fixtures with no head of the session, cured in the fixtures); vd-sim 908, vd-node 252, the matrix
+    52 and M4 (f) as registered; nothing a tick; registered D-PHYS-1 (qqqqq)–(vvvvv); owed: HR5's coverage, the cluster
+    gates; NEXT the owner's word on F6-2's commit, then F6-3 ((yyyy), the quick turn), its red run first.
+    ★ PH57 (2026-12-18, "Commit, push, proceed with the fixes. Please make it robust once and for all. We need to go to
+    the physics, i do understand that it's all are prerequisits"): F6-2 COMMITTED in one commit and PUSHED with F6-1
+    (`c3a640a6`) to the track's own branch, forward from `c5b5556d` with no rebase; each "NOT COMMITTED" of F6-2 now
+    reads "committed and pushed on PH57's word"; PROCEED: THE FIXES, ROBUST ONCE AND FOR ALL (the track's reading,
+    NOT RULED: the list of every open end of a hand-over, classed by what it can do to a player; each item that can lose
+    or double a thing, strand a hand-over or a stick, or cost a pass at each tick built, its red run first; THE CLOSING
+    GATE a sweep of random faults over the real crossing path that checks HR2's laws at each tick; an item that needs a
+    later phase or the owner's word stays registered with its reason; the design first, the step 1 plan's §3.87); THEN
+    THE PHYSICS (step 1's close, then step 2).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

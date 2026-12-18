@@ -1384,3 +1384,278 @@ fn g_late_flush_e_a_players_hold_starts_with_its_own_crossings_flush_only() {
         );
     }
 }
+
+/// What ★ G-NONE-HEAD reads at one shard kind (F6-2; ruling PH56; the step 1 plan's §3.86 item 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NoneHeadReading {
+    /// Whether a copy of the thing is here after the first head with no record.
+    copy: bool,
+    /// The `SessionDetached` replies of the first head: (to the rig's gateway, to any other node).
+    detached: (usize, usize),
+    /// The removals of the first head, as `(gateway, entity, at)`.
+    removals: Vec<(NodeId, EntityId, UniverseTick)>,
+    /// A second head with no record: (its `SessionDetached` replies, its removals).
+    again: (usize, usize),
+}
+
+/// The bystander of G-NONE-HEAD: another player in the realm, whose gateway a removal reaches.
+const NONE_HEAD_BYSTANDER: SessionId = SessionId(0xCE);
+
+/// The `SessionDetached` replies that a tick sent: (to the rig's gateway, to any other node).
+fn detached_replies(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> (usize, usize) {
+    let detached: Vec<NodeId> = sent
+        .iter()
+        .filter(|(_, class, _)| *class == MsgClass::Control)
+        .filter(|(_, _, bytes)| {
+            matches!(
+                postcard::from_bytes::<ShardToGateway>(bytes),
+                Ok(ShardToGateway::SessionDetached { .. })
+            )
+        })
+        .map(|(to, _, _)| *to)
+        .collect();
+    let to_the_gateway = detached.iter().filter(|to| **to == GATEWAY).count();
+    (to_the_gateway, detached.len() - to_the_gateway)
+}
+
+/// The directory's head of `entity` with no record, as the orchestrator sends it when it ended the thing's hand-over and
+/// revoked its record (F6-2), or when it answers the thing's own revoke.
+fn no_record(entity: EntityId) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key: DirectoryKey::Entity(entity),
+            record: None,
+        }),
+    )
+}
+
+/// G-NONE-HEAD's run at a shard of the kind `kind`: the hand-over hold armed as the shipped configuration arms it; the
+/// realm granted; `fixture` makes the copy of a thing and names it; a bystander joins; then two heads of the thing with no
+/// record, each in a tick of its own.
+fn none_head_run(kind: NodeKind, fixture: fn(&mut Rig) -> EntityId) -> (EntityId, NoneHeadReading) {
+    let armed = StubConfig {
+        handoff_hold_ttl_ticks: 1_000,
+        ..config()
+    };
+    let mut rig = Rig::with_config_and_kind(armed, kind);
+    rig.grant_realm();
+    let entity = fixture(&mut rig);
+    assert_ne!(
+        entity,
+        player(9),
+        "the fixture's thing is not the bystander"
+    );
+    insert_owned_dot(
+        &mut rig,
+        NONE_HEAD_BYSTANDER,
+        player(9),
+        DVec3::new(1.0, 0.0, 0.0),
+    );
+    let first = rig.tick(vec![no_record(entity)]);
+    let copy = rig
+        .world
+        .resource::<Dots>()
+        .0
+        .values()
+        .any(|d| d.entity == entity);
+    let second = rig.tick(vec![no_record(entity)]);
+    let (again_to_the_gateway, again_elsewhere) = detached_replies(&second);
+    let reading = NoneHeadReading {
+        copy,
+        detached: detached_replies(&first),
+        removals: entity_removals(&first),
+        again: (
+            again_to_the_gateway + again_elsewhere,
+            entity_removals(&second).len(),
+        ),
+    };
+    (entity, reading)
+}
+
+/// ★ G-NONE-HEAD (F6-2, the shard's rule; ruling PH56; the step 1 plan's §3.86 item 5; written before its run): a head
+/// with no record removes each granted copy of the thing once, departing or not; it tells the copy's gateway
+/// `SessionDetached` only where the copy has a client, and every remaining gateway one removal; a copy that is not granted
+/// stays. Each case on a star system's and a planet's shard kind with equal readings (HR4), the bystander in the realm.
+///
+/// Example: a player logs out while the galaxy's shard is down. The orchestrator ends the hand-over, revokes the player's
+/// record and sends the head with no record to System 7, which holds the player's body. System 7 removes the body, and
+/// each bystander's screen loses the player's figure.
+fn none_head_on_both_kinds(
+    label: &str,
+    fixture: fn(&mut Rig) -> EntityId,
+    required: fn(EntityId) -> NoneHeadReading,
+) {
+    let readings = [system_kind(), planet_kind()].map(|kind| none_head_run(kind, fixture));
+    let required = readings
+        .clone()
+        .map(|(entity, _)| (entity, required(entity)));
+    assert_eq!(
+        readings, required,
+        "[{label}] (a star system's shard kind, a planet's shard kind) x (the thing, the copy after the head, its \
+         SessionDetached replies, its removals and a second head's replies and removals)"
+    );
+}
+
+/// The reading of a copy that the head removes: no copy; `detached` replies; one removal to the bystander's gateway at
+/// the rig's tick; nothing at a second head.
+fn removed(entity: EntityId, detached: (usize, usize)) -> NoneHeadReading {
+    NoneHeadReading {
+        copy: false,
+        detached,
+        removals: vec![(GATEWAY, entity, UniverseTick(100))],
+        again: (0, 0),
+    }
+}
+
+/// ★ ADDED by the correction before the build's run (the step 1 plan's §3.86 item 5): the reading of an input slot that
+/// the head removes: no copy; one `SessionDetached` to its gateway; no removal (it was never granted, so it never
+/// emitted); nothing at a second head.
+fn slot_removed(_: EntityId) -> NoneHeadReading {
+    NoneHeadReading {
+        copy: false,
+        detached: (1, 0),
+        removals: vec![],
+        again: (0, 0),
+    }
+}
+
+/// The reading of a copy that the head leaves alone.
+fn kept(_: EntityId) -> NoneHeadReading {
+    NoneHeadReading {
+        copy: true,
+        detached: (0, 0),
+        removals: vec![],
+        again: (0, 0),
+    }
+}
+
+/// The login copy: a player logged in here and its grant came.
+fn a_login_copy(rig: &mut Rig) -> EntityId {
+    let _ = rig.attach();
+    rig.world.resource::<Dots>().0[&SESSION].entity
+}
+
+/// ★ G-NONE-HEAD (a): THE LOGIN COPY, granted and not departing (the destination's copy of a player that logged out after
+/// the commit). Predicted on `c3a640a6`: FAIL (the copy stays; no reply and no removal). Required: removed, with one
+/// `SessionDetached` to the gateway.
+#[test]
+fn g_none_head_a_a_head_with_no_record_removes_a_login_copy_once() {
+    none_head_on_both_kinds("G-NONE-HEAD (a), the login copy", a_login_copy, |entity| {
+        removed(entity, (1, 0))
+    });
+}
+
+/// The retained copy: the player came here by the hand-over with id 7 at fence 2, and left by the hand-over with id 8 at
+/// fence 3 (G-DEMOTE-FIRST's true source).
+fn a_retained_copy(rig: &mut Rig) -> EntityId {
+    let pose = crossing_pose();
+    for message in [
+        open_input_slot(SESSION, GATEWAY, 5),
+        adopted_head(Fence(2)),
+        crossing_msg(TransferId(7), Fence(2), pose),
+        promote_msg(Fence(2), NodeId(99)),
+        demote_in(TransferId(8), SUBJECT, Fence(3)),
+    ] {
+        let _ = rig.tick(vec![message]);
+    }
+    SUBJECT
+}
+
+/// ★ G-NONE-HEAD (b): THE RETAINED COPY at the source after its demote, with its client (the source's copy of a player that
+/// logged out after the commit). Predicted on `c3a640a6`: FAIL (the copy stays). Required: removed, with one
+/// `SessionDetached` to the gateway.
+#[test]
+fn g_none_head_b_a_head_with_no_record_removes_a_retained_copy_once() {
+    none_head_on_both_kinds(
+        "G-NONE-HEAD (b), the retained copy",
+        a_retained_copy,
+        |entity| removed(entity, (1, 0)),
+    );
+}
+
+/// The body with no client: a re-home placed the player here at fence 2, and its client never came.
+fn a_body_with_no_client(rig: &mut Rig) -> EntityId {
+    for message in [
+        re_home_msg(Fence(2), NodeId(99), DirectoryKey::Entity(SUBJECT)),
+        head(DirectoryKey::Entity(SUBJECT), SHARD, Fence(2)),
+    ] {
+        let _ = rig.tick(vec![message]);
+    }
+    SUBJECT
+}
+
+/// ★ G-NONE-HEAD (c): THE BODY WITH NO CLIENT that a re-home placed here (D-PHYS-1 (rrrr)'s body). Predicted on `c3a640a6`:
+/// FAIL (the body stays). Required: removed, with no `SessionDetached` (no gateway holds it).
+#[test]
+fn g_none_head_c_a_head_with_no_record_removes_a_body_with_no_client_once() {
+    none_head_on_both_kinds(
+        "G-NONE-HEAD (c), the body with no client",
+        a_body_with_no_client,
+        |entity| removed(entity, (0, 0)),
+    );
+}
+
+/// The login before its grant: the player's attach came, its grant did not.
+fn a_login_before_its_grant(rig: &mut Rig) -> EntityId {
+    let _ = rig.attach_request(SESSION, GATEWAY);
+    rig.world.resource::<Dots>().0[&SESSION].entity
+}
+
+/// ★ G-NONE-HEAD (d1): A LOGIN BEFORE ITS GRANT stays (its grant is in flight; it never emitted). Predicted on `c3a640a6`:
+/// PASS.
+#[test]
+fn g_none_head_d1_a_head_with_no_record_leaves_a_login_before_its_grant() {
+    none_head_on_both_kinds(
+        "G-NONE-HEAD (d1), the login before its grant",
+        a_login_before_its_grant,
+        kept,
+    );
+}
+
+/// The slot before its head: the player's input slot opened for a crossing, and the directory's head did not come.
+fn a_slot_before_its_head(rig: &mut Rig) -> EntityId {
+    let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    SUBJECT
+}
+
+/// ★ G-NONE-HEAD (d2): A SLOT BEFORE ITS HEAD. ★ CORRECTED BEFORE THE BUILD'S RUN (the step 1 plan's §3.86 item 5; the
+/// track's decision under PH30): it was "stays (its head is in flight)", predicted on `c3a640a6` to PASS, and it PASSED.
+/// A slot exists only after a commit (the gateway opens it at the commit), so a head with no record says that the
+/// record went after it, and that the thing has no holder anywhere: the slot goes, with one `SessionDetached` to its
+/// gateway and no removal. Else it asks for the head at each tick for ever and keeps its realm awake. The red run's
+/// reading (the slot kept, nothing sent) does not meet this requirement.
+///
+/// Example: the player logs out at the commit, and the galaxy's input slot comes after the end's revoke; the galaxy's
+/// shard asks for the head, gets no record, and drops the slot.
+#[test]
+fn g_none_head_d2_a_head_with_no_record_removes_a_slot_before_its_head() {
+    none_head_on_both_kinds(
+        "G-NONE-HEAD (d2), the slot before its head",
+        a_slot_before_its_head,
+        slot_removed,
+    );
+}
+
+/// Today's log-out: the player logged in, then the gateway detached its session.
+fn a_departing_copy(rig: &mut Rig) -> EntityId {
+    let entity = a_login_copy(rig);
+    let detach = GatewayToShard::DetachSession {
+        session: SESSION,
+        fence: Fence(1),
+    };
+    let _ = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &detach)]);
+    entity
+}
+
+/// ★ G-NONE-HEAD (e): TODAY'S LOG-OUT, the departing copy (the guard of the rule that F6-2 widens). Predicted on
+/// `c3a640a6`: PASS.
+#[test]
+fn g_none_head_e_a_head_with_no_record_removes_a_departing_copy_once() {
+    none_head_on_both_kinds(
+        "G-NONE-HEAD (e), the departing copy",
+        a_departing_copy,
+        |entity| removed(entity, (1, 0)),
+    );
+}

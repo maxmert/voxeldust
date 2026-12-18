@@ -1095,28 +1095,40 @@ pub(crate) fn on_directory_reply(
             key: DirectoryKey::Entity(entity),
             record: None,
         } => {
-            // The revoke is RECORDED (no record remains): finish the release —
-            // despawn and confirm to the gateway.
-            let departed: Vec<SessionId> = dots
+            // The revoke is RECORDED (no record remains): finish the release — despawn and confirm to the gateway.
+            // ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): A HEAD WITH NO RECORD SAYS THAT THE THING HAS NO
+            // HOLDER ANYWHERE, so each copy here that the record made goes: a granted copy (its own departing one, a
+            // copy that the thing's hand-over left after its session ended, a retained source copy, a body that a
+            // re-home landed with no client) and an adopting input slot (it exists only after a commit, so its record
+            // went after it; else it asks for the head at each tick for ever and keeps its realm awake). A copy that the
+            // record did not make yet (a login before its grant: its own grant makes its record) stays. A copy with a
+            // client confirms the detach to its gateway; a body with no client has none to tell. A second head finds
+            // nothing. Example: a player logs out while the galaxy's shard is down; the orchestrator ends the
+            // hand-over and sends this head, and System 7 removes the body that a re-home brought back there.
+            let gone: Vec<SessionId> = dots
                 .0
                 .iter()
-                .filter(|(_, d)| (d.entity == entity) & d.departing)
+                .filter(|(_, d)| (d.entity == entity) & (d.granted | d.adopting))
                 .map(|(s, _)| *s)
                 .collect();
-            let any_departed = !departed.is_empty();
-            for session in departed {
+            let mut any_granted = false;
+            for session in gone {
                 let dot = dots.0.remove(&session).expect("just found");
-                push_session_reply(
-                    outbox,
-                    dot.gateway,
-                    &ShardToGateway::SessionDetached { session },
-                );
+                any_granted |= dot.granted;
+                if dot.has_client(config.orchestrator) {
+                    push_session_reply(
+                        outbox,
+                        dot.gateway,
+                        &ShardToGateway::SessionDetached { session },
+                    );
+                }
             }
             // THE REMOVE MESSAGE (D-4(a)): a completed detach is a permanent stop — the departed
             // player's figure must leave every bystander's screen, not freeze on it. Emitted once
             // per entity (not per departed session), after the removals, so the fan reaches
-            // exactly the remaining bystanders. Lease-gated like every emit.
-            match (any_departed, authority.0) {
+            // exactly the remaining bystanders. Lease-gated like every emit. ★ F6-2: only where a removed copy was
+            // granted; an input slot that was never granted never emitted, so no bystander holds a track of it.
+            match (any_granted, authority.0) {
                 (true, Some(fence)) => {
                     push_entity_removed(dots, fence, entity, clock.universe_tick, outbox);
                 }

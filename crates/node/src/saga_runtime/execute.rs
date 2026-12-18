@@ -12,10 +12,10 @@ use super::{
     BatchGo, GoTokenSnapshot, PendingAbortReply, REJECTION_LEDGER_CAP, SagaRuntimeRes,
     SagaSnapshot, StoreKey, emit_crossing, emit_rehome, encode,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{BatchId, EpochId, Fence, NodeId, TransferId, UniverseTick};
-use vd_sim::directory::DirectoryCore;
+use vd_sim::directory::{DirectoryCore, RevokeOutcome};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_sim::saga::{self, AbortReason, SagaAction, SagaCtx, SagaEvent, SagaState};
@@ -82,6 +82,36 @@ fn demote_replaced(
 ) {
     if let Some(node) = replaced.filter(|node| (*node != target) & (*node != ctx.dest)) {
         order_demote(ctx, node, new_owner_fence, outbox);
+    }
+}
+
+/// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): THE END OF A HAND-OVER WHOSE SESSION ENDED (the FSM's
+/// [`SagaAction::EndSession`]), as a log-out ends. The subject's record goes where it still stands at `fence`, and its
+/// head (no record) goes once to each shard that the hand-over named: the source, the destination and a re-home's
+/// `target`. Each one removes the copy that it holds. Where the record moved on (a newer hand-over committed or locked
+/// it), the directory refuses, and nothing goes: the newer hand-over meets the same rule at its own deadline. Where no
+/// record is left (the body's own revoke took it), the heads still go, so no copy stays. Monomorphic (HR5).
+///
+/// **Example.** A player logs out while its hand-over waits in the promote, after a re-home took the player from the
+/// dead galaxy back to System 7. The record goes, and System 7 (the source and the target) and the galaxy (the
+/// destination) each get one head with no record: System 7 removes the body, and the galaxy removes its copy when its
+/// shard is back.
+fn end_session(
+    ctx: &SagaCtx,
+    fence: Fence,
+    target: Option<NodeId>,
+    dir: &mut DirectoryCore,
+    outbox: &mut OutboundBox,
+) {
+    if let RevokeOutcome::Refused { .. } = dir.revoke(ctx.subject, fence) {
+        return;
+    }
+    let named: BTreeSet<NodeId> = [Some(ctx.source), Some(ctx.dest), target]
+        .into_iter()
+        .flatten()
+        .collect();
+    for node in named {
+        super::crossing::push_head(node, ctx.subject, dir, outbox);
     }
 }
 
@@ -383,6 +413,11 @@ pub(crate) fn run_to_quiescence(
                 // the FSM (Won on the first terminal, Lost on an idempotent re-driven terminal). FF-1.
                 SagaAction::ClearTransferLock => {
                     let _ = dir.abort_clear(ctx.subject, ctx.transfer);
+                }
+                // ★ F6-2 (ruling PH56): the end of a hand-over whose session ended, called DIRECTLY (this thread owns
+                // the directory); the saga is already terminal, so nothing feeds back (FF-1).
+                SagaAction::EndSession { fence, target } => {
+                    end_session(ctx, fence, target, dir, outbox);
                 }
                 SagaAction::Tombstone => tombstone = true,
             }

@@ -181,6 +181,10 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
 - **★ The physics track's F4 (2026-12-17; the step 1 plan's §3.77 and §3.78):** the session's shard follows a re-home
   too. The gateway takes it from the directory's head of the player, by the commit's own move. A log-out between the
   commit and that head still goes to the dead shard (D-PHYS-1 (rrrr)).
+- **★ The physics track's F6-2 (2026-12-18, PH56; committed and pushed on PH57's word):** the log-out still goes to the
+  dead shard, but the orchestrator then ends the hand-over at its next deadline, revokes the record and sends the head
+  with no record to the living shard, which removes the body (D-PHYS-1 (rrrr) CURED). The session's own home field stays
+  owed here.
 - **Pin (exists-to-be-flipped):** `gateway.rs` `Bye` `DetachSession` site + the session-creation site name the
   `config.shard` assumption + this entry. Flips 🟩 when a session that transferred A→B is `Bye`'d and B frees its
   `SessionTable` (a multi-shard Bye test: login A → transfer to B → Bye → assert B detached), AND login lands a session
@@ -237,6 +241,9 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
   so the hand-over ends (38 ticks after the death). What stays of this entry is a wait that no picture ends: after a
   log-out (D-PHYS-1 (rrrr)), in an overtaken hand-over ((ssss)), and at a destination that starts again under its own
   number ((tttt)).
+- **★ THE LOG-OUT'S WAIT CURED by the physics track's F6-2 (2026-12-18, PH56; D-PHYS-1 (rrrr);
+  committed and pushed on PH57's word):** a hand-over whose session ended no longer waits for a picture: at its next
+  deadline it ends, and the orchestrator ends the log-out at the shards. What stays of this entry: (ssss) and (tttt).
 - **Source:** Slice-2a design `wf_9f22c70d` (finding #3); boundary-documented, not silently wedged.
 
 ### D-37 🟧 Permanent participant-kill recovery: ENTITY forward re-home LANDED (CELL 1 + CELL 2); CELL 3 standing re-home + Realm/Ship re-home owed (design wf_6efc70f1)
@@ -3195,6 +3202,10 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
 - **★ RUN by the physics track's F4 (2026-12-17; D-PHYS-1 (rrrr)):** WEDGE-1 after the commit. A player logs out 5 ticks
   after the galaxy's shard died. 600 ticks later its hand-over is still open, and its body flies on in System 7 with
   nobody at its stick. NOT CURED: the track proposes it for one later fix (F6).
+- **★ CURED by the physics track's F6-2 (2026-12-18, PH56; D-PHYS-1 (rrrr); the step 1 plan's §3.86 item 5;
+  committed and pushed on PH57's word):** WEDGE-1 after the commit, and before it. A hand-over whose session has no head
+  at a deadline ends as a log-out ends, and the orchestrator ends the log-out at the shards. In the same run as F4's,
+  nothing of the player is left 6 ticks after the log-out. The keyed map stays owed.
 - **When / proper:** the keyed map + WEDGE-1-post-commit at the SIGNALS slice / P3 (the producer + terminal-edge
   lock-clear handled the Slice-2a-scoped halves).
 - **Source:** whole-codebase audit `wwk1uh5k9` (RACE-1 / WEDGE-1, pinned; masked by D-1); Slice 2a `wf_9f22c70d`.
@@ -15229,6 +15240,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ticks later the body still flies on. Its frames go to a gateway that has no session for it. On a shard that held
   nothing of the player before, they go to the orchestrator, and outside its realm that body costs one count and one log
   line a tick. A log-out is the likely act of a player in an outage. WHEN: F6, before many players.
+  ★ CURED by F6-2 (2026-12-18, PH56; the step 1 plan's §3.86 item 5; COMMITTED AND PUSHED on PH57's word): at each
+  deadline of a hand-over that names a session, the orchestrator reads the session's head; where there is none, the
+  hand-over ends as a log-out ends (before the commit it aborts and clears its lock, after it it is done). Then the
+  orchestrator revokes the thing's record at the hand-over's fence and sends the head with no record to the source, the
+  destination and the re-home's target, and each of them removes its copies of the thing. RUN in four cells on two pairs
+  of realms (G-LOG-OUT-OUTAGE): nothing is left 6 to 25 ticks after the log-out (before: a body 600 ticks later and the
+  hand-over open). A hull and a loose thing name no session, so the rule never acts on them.
   (ssss) THE OVERTAKEN HAND-OVER (read in the code, NOT RUN; D-23's RACE-1 after the commit): the next hand-over of a
   player starts at the gateway before the end of the one before it. The older one then closes no picture, or it waits
   without end.
@@ -15241,11 +15259,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   It ends when the player flies into the galaxy again, and the client never draws it (RUN, §3.80 item 7). It is the
   player's form of (ll) (F1c). An idea with no new data: the former destination gets the directory's head too, and ends
   its copy.
-  ★ CURED by F6-1 (2026-12-18, PH55; the step 1 plan's §3.86 item 4; COMMITTED LOCALLY on PH56's word), by the
-  hand-over's own order to demote and not by the idea above: the re-home's commit orders the galaxy to demote at the
-  re-home's fence, so the held promote finds a fenced copy that never simulates (G-FORMER-HOLDER: two holders in 0 of
-  600 ticks and no ghost; without the order 600 of 600). A hull flown the same way is cured too (G-FORMER-HULL). (ll), a
-  realm whose own lease lapses while it is cut off, stays open (F1c).
+  ★ CURED by F6-1 (2026-12-18, PH55; the step 1 plan's §3.86 item 4; COMMITTED LOCALLY on PH56's word, pushed by PH57),
+  by the hand-over's own order to demote and not by the idea above: the re-home's commit orders the galaxy to demote at
+  the re-home's fence, so the held promote finds a fenced copy that never simulates (G-FORMER-HOLDER: two holders in 0
+  of 600 ticks and no ghost; without the order 600 of 600). A hull flown the same way is cured too (G-FORMER-HULL).
+  (ll), a realm whose own lease lapses while it is cut off, stays open (F1c).
   (vvvv) THE WAIT FOR THE PICTURE ASKS THE WRONG QUESTION (read in the code, NOT RUN): a hand-over counts its picture as
   delivered when every session that watches the destination's shard got a frame, not when this player's session did.
   Example: 1 000 players stand in the galaxy when a player flies in: their frames count for it before its own picture is
@@ -15361,17 +15379,17 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ⬜ NOT RUN: HR5's coverage of the merged code, the 9 slow tests of vd-bins's library, the other 18 files of vd-tests,
   the client's tests and the cluster gates (B74).
   ✅ F6-1 BUILT AND RUN, THE LATE SECOND HOLDER (2026-12-18, PH55; the step 1 plan's §3.86 items 1 to 4; NOT A RULING;
-  COMMITTED LOCALLY on PH56's word): EACH COMMIT THAT MOVES A THING AWAY FROM A SHARD ORDERS THAT SHARD TO DEMOTE at the
-  commit's fence; a re-home's commit also orders the first destination and the holder that the directory named before
-  it, where it is not the re-home's target (`SagaAction::DemoteFormer`), and each re-drive orders the first destination
-  again; in `Promoting` only the promoter's `PromoteAck` moves the hand-over; A SHARD FENCES A COPY THAT NEVER SIMULATED
-  THERE, so a held promote of the older fence comes late; A HOLD ONLY AT THE SOURCE. The rule reads only the hand-over's
-  facts, so it acts on every thing that crosses; a player and a hull (a ship realm) run its gates ((uuuu) above).
-  G-DEMOTE-FIRST (six cases on two shard kinds), G-DEMOTE-FORMER (the saga's and vd-node's), G-OWN-PROMOTE-ACK,
-  G-FORMER-HOLDER, G-FORMER-HOLDER b and G-FORMER-HULL PASS; each of the eight controls FAILED as predicted; vd-sim 899,
-  vd-node 246, the matrix 45 and 13 scenario files PASS, and M4 (f) FAILED as registered; clippy is clean. A crash loses
-  nothing more than before; the cost is one message more at a re-home's commit and at each re-drive, and nothing a tick.
-  No new field and no new arm.
+  COMMITTED LOCALLY on PH56's word, pushed by PH57): EACH COMMIT THAT MOVES A THING AWAY FROM A SHARD ORDERS THAT SHARD
+  TO DEMOTE at the commit's fence; a re-home's commit also orders the first destination and the holder that the
+  directory named before it, where it is not the re-home's target (`SagaAction::DemoteFormer`), and each re-drive orders
+  the first destination again; in `Promoting` only the promoter's `PromoteAck` moves the hand-over; A SHARD FENCES A
+  COPY THAT NEVER SIMULATED THERE, so a held promote of the older fence comes late; A HOLD ONLY AT THE SOURCE. The rule
+  reads only the hand-over's facts, so it acts on every thing that crosses; a player and a hull (a ship realm) run its
+  gates ((uuuu) above). G-DEMOTE-FIRST (six cases on two shard kinds), G-DEMOTE-FORMER (the saga's and vd-node's),
+  G-OWN-PROMOTE-ACK, G-FORMER-HOLDER, G-FORMER-HOLDER b and G-FORMER-HULL PASS; each of the eight controls FAILED as
+  predicted; vd-sim 899, vd-node 246, the matrix 45 and 13 scenario files PASS, and M4 (f) FAILED as registered; clippy
+  is clean. A crash loses nothing more than before; the cost is one message more at a re-home's commit and at each
+  re-drive, and nothing a tick. No new field and no new arm.
   ⬜ REGISTERED by F6-1 (NOT CURED):
   (mmmmm) A FENCED COPY STAYS AS A TOMBSTONE (read in the code, NOT RUN): the galaxy's fenced ghost of the player stays
   in its map of copies, where it makes the late steps of the older hand-over late, until a return lands on it or the
@@ -15391,6 +15409,49 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   there the galaxy's copy simulates at fence 2 for a moment before the order (within G-FORMER-HOLDER's bound of 2
   ticks). Its run end to end needs a test fabric that keeps a lane's order through a cut.
   ⬜ NOT RUN: HR5's coverage of F6-1, and the cluster gates (B74).
+  ✅ F6-2 BUILT AND RUN, THE LOG-OUT AFTER THE COMMIT (2026-12-18, PH56; the step 1 plan's §3.86 item 5; NOT A RULING;
+  COMMITTED AND PUSHED on PH57's word): A HAND-OVER WHOSE SESSION HAS NO HEAD AT A DEADLINE ENDS AS A LOG-OUT ENDS
+  (`SagaEvent::SessionEnded`): before the commit it aborts and clears its lock, after it (a re-homed one too) it is
+  done; the orchestrator then revokes the thing's record at the hand-over's fence and sends the head with no record once
+  to each shard that the hand-over named (`SagaAction::EndSession`); A HEAD WITH NO RECORD REMOVES EACH GRANTED COPY AND
+  EACH ADOPTING SLOT of the thing (a login before its grant stays). The rule reads only the hand-over's facts and the
+  directory, so it acts on every player in every pair of realms; a hull and a loose thing name no session.
+  G-LOG-OUT-OUTAGE (four cells on two pairs of realms), G-NONE-HEAD (six cases on two shard kinds) and G-SESSION-ENDED
+  (three saga gates and six vd-node gates) PASS; each of the three controls FAILED as predicted; two predictions
+  FAILED AS WRITTEN (test fixtures with no head of the session, cured in the fixtures); vd-sim 908, vd-node 252, the
+  matrix 52 and 13 scenario files PASS, and M4 (f) FAILED as registered; clippy is clean. The cost is one read of the
+  directory at each deadline of such a hand-over and one revoke and at most three heads at its end; nothing a tick. No
+  new field and no new arm.
+  ⬜ REGISTERED by F6-2 (NOT CURED):
+  (qqqqq) A GATEWAY THAT IS CUT OFF PAST ITS LEASES (read in the code, NOT RUN): the reaper revokes the heads of its
+  sessions, and each hand-over of such a session ends by F6-2's rule and removes its player. When the links come back,
+  no path resumes the session (D-37, P3). Example: the link between the gateway and the orchestrator is cut for longer
+  than the sessions' leases while a player flies into the galaxy; the hand-over ends, and the player's body is removed
+  as at a log-out.
+  (rrrrr) A PLAYER OUTSIDE A HAND-OVER WHOSE GATEWAY DIES (older; read in the code, NOT RUN): its session's head goes,
+  but no hand-over is open, so no rule of vd-sim or vd-node ends its copy. The body stays in its realm with no client.
+  Example: 100 players stand on the home planet when their gateway's machine dies; the planet's shard keeps 100 bodies
+  with nobody at their sticks.
+  (sssss) THE HEADS OF THE END IN ONE CRASH WINDOW (read in the code, NOT RUN): an orchestrator that dies after the
+  revoke's commit and before the heads go loses the heads, and its hand-over is gone. A granted copy then stays with no
+  client; an adopting slot asks for its head again, and the answer removes it. The net is the head in answer to a
+  refused renewal (D-3), NOT BUILT. Example: the orchestrator's machine dies in the tick in which it ends a logged-out
+  player's hand-over; System 7 keeps the body that the re-home landed there.
+  (ttttt) THE STANDING RE-HOME'S PLACEHOLDER SESSION (read in the code, NOT RUN): the reaper's standing re-home
+  (`rehome_ctx`) names the session `SessionId(entity)`, which never has a head. Today its saga parks in ReHoming, which
+  does not ask. When D-37's Slice 4 lets it leave ReHoming, F6-2's rule would end it at its first deadline and remove
+  the re-homed thing. So Slice 4 must give it the real session or none (`SessionId::NONE`).
+  (uuuuu) THE OLDER PATH OF (b) (RUN by F6-2's control (1)): the scan reads the owner of a subject with no record as the
+  hand-over's first destination (`map_or(ctx.dest, ..)`). So a re-homed hand-over whose record went fires its re-home
+  again, and it ends only by a lost commit (`CasLost`). F6-2's rule acts first where the session ended; the misreading
+  of a missing record stays.
+  (vvvvv) A COPY THAT WAITS FOR THE DIRECTORY ASKS AT EACH TICK (older; read in the code, NOT RUN as a cost):
+  `request_pending_grants` passes over the shard's copies at each tick and sends one message for each copy that waits
+  for its grant, its head or its revoke, also while the orchestrator's link is cut. Before F6-2 an input slot whose
+  record went asked for ever; F6-2's rule removes it at the first answer. Example: 500 players log in to the home planet
+  at the start of a 2 s cut of the link between the planet's shard and the orchestrator; the shard sends 50 000 held
+  messages (500 copies, 100 ticks).
+  ⬜ NOT RUN: HR5's coverage of F6-2, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

@@ -145,7 +145,13 @@ pub(crate) fn push_head_after(
 }
 
 /// The directory's head of `key`, as it stands now, to `to` on the saga lane: the reply that `to` gets when it asks.
-fn push_head(to: NodeId, key: DirectoryKey, dir: &DirectoryCore, outbox: &mut OutboundBox) {
+/// ★ The end of a hand-over whose session ended sends it too (F6-2; the executor's `end_session`).
+pub(crate) fn push_head(
+    to: NodeId,
+    key: DirectoryKey,
+    dir: &DirectoryCore,
+    outbox: &mut OutboundBox,
+) {
     outbox.push_flow(
         to,
         MsgClass::Saga,

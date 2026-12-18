@@ -4445,38 +4445,282 @@ fn g_new_shard_a_player_comes_home_to_its_planet_on_the_same_computer() {
     );
 }
 
-/// ★ THE LOG-OUT IN THE OUTAGE (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 9 and 10): A READING THAT STATES A
-/// DEFECT older than F4 (D-23's form after the commit, and D-34), so that its cure turns it round.
-///
-/// Example: a player flies into the galaxy, and the galaxy's shard dies. The player sees a frozen picture and logs out. The
-/// re-home still brings its body home. Nobody tells System 7 that the player left, so the body stays there with no client,
-/// and the hand-over waits without end for a picture that nobody looks at.
-#[test]
-fn the_log_out_in_the_outage_leaves_the_hand_over_open_and_the_body_in_its_star_system() {
-    let label = "THE LOG-OUT";
-    let mut run = a_player_leaves();
+// ── ★ G-LOG-OUT-OUTAGE (F6-2; ruling PH56; the step 1 plan's §3.86 item 5) ───────────────────────────────────────────
+//
+// A player logs out while its hand-over is open. The gateway answers no command of a hand-over whose session it does not
+// hold, so before F6-2 the hand-over waited without end, and a copy of the player could stay at a shard with no client.
+// F6-2: at each deadline of a hand-over that names a session, the orchestrator reads the session's head; where it has none,
+// the hand-over ends, the orchestrator revokes the player's record and sends the head with no record to each shard that
+// the hand-over named, and each shard removes its granted copy.
+//
+// The cells (the track's decisions under PH30), each on two pairs of realms (System 7 into the galaxy, and a planet into
+// System 7):
+// (a) THE LOG-OUT IN THE OUTAGE: the far shard dies at the commit, and the player logs out 5 ticks later (D-PHYS-1 (rrrr),
+//     RUN by F4 as a reading);
+// (b) THE LOG-OUT AFTER THE RE-HOME: the far shard dies at the commit, and the player logs out when the re-home landed it
+//     at home, while its hand-over waits for the picture there;
+// (c) THE LOG-OUT AFTER THE COMMIT: every shard lives (D-23's WEDGE-1);
+// (d) THE LOG-OUT BEFORE THE COMMIT: every shard lives, and the hand-over waits for the gateway (WEDGE-1's twin).
+//
+// Required in each cell: the cell's fixture at the log-out; within one deadline after the log-out (24 ticks after the
+// commit, 40 before it: the deadline, the session's revoke and the heads on their links), no live shard holds a copy of
+// the player, the directory holds no record of it, the gateway holds no session and no hand-over is open; 600 ticks later
+// the same.
+
+/// When the player logs out in a G-LOG-OUT-OUTAGE cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogOut {
+    /// (a) The far shard dies at the commit, and the player logs out 5 ticks later.
+    InTheOutage,
+    /// (b) The far shard dies at the commit, and the player logs out 3 ticks after the re-home landed it at home. The home
+    /// shard's link to the gateway is held from the death until 5 ticks after the log-out, so the picture there cannot end
+    /// the hand-over first.
+    AfterTheReHome,
+    /// (c) Every shard lives, and the player logs out at the commit.
+    AfterTheCommit,
+    /// (d) Every shard lives, and the player logs out at the hand-over's start. The orchestrator's link to the gateway is
+    /// held from then until 5 ticks after the log-out, so the hand-over waits for the gateway before its commit.
+    BeforeTheCommit,
+}
+
+/// What a G-LOG-OUT-OUTAGE cell reads of the player after its log-out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AfterLogOut {
+    /// Each live shard that holds a copy of the player, with whether it simulates it.
+    holders: Vec<(NodeId, bool)>,
+    /// The fence of the directory's record of the player, where it has one.
+    record: Option<Fence>,
+    /// The sessions at the gateway.
+    sessions: usize,
+    /// The states of the open hand-overs.
+    open: Vec<String>,
+}
+
+impl AfterLogOut {
+    /// The end of a log-out: nothing of the player is left.
+    fn gone() -> AfterLogOut {
+        AfterLogOut {
+            holders: vec![],
+            record: None,
+            sessions: 0,
+            open: vec![],
+        }
+    }
+}
+
+impl Leaver {
+    /// What is left of the player now.
+    fn after_log_out(&mut self) -> AfterLogOut {
+        let holders = self
+            .live_shards()
+            .into_iter()
+            .filter_map(|node| held(&mut self.topo, node, self.thing).map(|h| (node, h.simulates)))
+            .collect();
+        AfterLogOut {
+            holders,
+            record: head_of(&mut self.topo, self.key).map(|record| record.fence),
+            sessions: world_of(&mut self.topo, GATEWAY)
+                .resource::<GatewaySessions>()
+                .len(),
+            open: saga_states(&mut self.topo),
+        }
+    }
+
+    /// Whether nothing of the player is left.
+    fn is_gone(&mut self) -> bool {
+        self.after_log_out() == AfterLogOut::gone()
+    }
+}
+
+/// Whether a hand-over's state is before its commit.
+fn before_the_commit(state: &str) -> bool {
+    ["Preparing", "Cutting", "Freezing"]
+        .iter()
+        .any(|phase| state.starts_with(phase))
+}
+
+/// Whether a hand-over's state is after its commit and before its end.
+fn after_the_commit(state: &str) -> bool {
+    ["Swapping", "Demoting", "Promoting", "Releasing"]
+        .iter()
+        .any(|phase| state.starts_with(phase))
+}
+
+/// ★ G-LOG-OUT-OUTAGE for the player that `boot` sends out of its home realm, logged out at `when`.
+fn a_log_out(label: &str, boot: fn() -> Leaver, when: LogOut) {
+    let mut run = boot();
     let home = run.home.node;
-    let (committed, _) = run.fly_to_the_commit();
     let far = run.far.node;
-    run.fabric.kill(far);
-    let _ = run.until(5, |_| false);
+    // The way to the log-out, and the link that the cell holds until 5 ticks after it.
+    let (reached, held_link) = match when {
+        LogOut::InTheOutage => {
+            let (committed, _) = run.fly_to_the_commit();
+            run.fabric.kill(far);
+            let _ = run.until(5, |_| false);
+            (committed, None)
+        }
+        LogOut::AfterTheReHome => {
+            let (committed, _) = run.fly_to_the_commit();
+            run.fabric.kill(far);
+            hold_link(&run.fabric, home, GATEWAY, true);
+            let back = run.until(1_500, |run| run.is_at(home));
+            let _ = run.until(3, |_| false);
+            (committed.and(back), Some((home, GATEWAY)))
+        }
+        LogOut::AfterTheCommit => {
+            let (committed, _) = run.fly_to_the_commit();
+            (committed, None)
+        }
+        LogOut::BeforeTheCommit => {
+            let started = run.until(1_200, |run| live_sagas(&mut run.topo) > 0);
+            hold_link(&run.fabric, ORCH, GATEWAY, true);
+            (started, Some((ORCH, GATEWAY)))
+        }
+    };
+    let open_then = saga_states(&mut run.topo);
+    let record_then = head_of(&mut run.topo, run.key);
     with_client(&mut run.topo, ScriptedClient::send_bye);
-    let back = run.until(1_500, |run| run.is_at(home));
+    let early = run.until(5, |run| run.is_gone());
+    if let Some((from, to)) = held_link {
+        hold_link(&run.fabric, from, to, false);
+    }
+    let bound = if when == LogOut::BeforeTheCommit {
+        40
+    } else {
+        24
+    };
+    let gone = early.or_else(|| run.until(bound - 5, |run| run.is_gone()).map(|n| n + 5));
+    let at_the_bound = run.after_log_out();
     let _ = run.until(600, |_| false);
-    let body = held(&mut run.topo, home, run.thing).map(|h| h.simulates);
-    let open = saga_states(&mut run.topo);
-    let sessions = world_of(&mut run.topo, GATEWAY)
-        .resource::<GatewaySessions>()
-        .len();
+    let later = run.after_log_out();
     println!(
-        "[{label}] reading: out after {committed:?} ticks; the log-out 5 ticks after the death; back after {back:?} ticks; \
-         600 ticks later System 7's body of the player (does it simulate) {body:?}, the sessions at the gateway \
-         {sessions}, the hand-overs open {open:?}",
+        "[{label}] reading: the way to the log-out {reached:?} ticks; at the log-out the hand-overs {open_then:?} and the \
+         record {record_then:?}; nothing left after {gone:?} ticks (the bound {bound}); then {at_the_bound:?}; 600 ticks \
+         later {later:?}; at most {} live shards simulated the player at one tick",
+        run.most,
+    );
+    assert!(
+        reached.is_some(),
+        "[{label}] the fixture: the way to the log-out"
+    );
+    let fixture = match when {
+        LogOut::InTheOutage | LogOut::AfterTheCommit => {
+            (open_then.len() == 1) & open_then.iter().all(|state| after_the_commit(state))
+        }
+        LogOut::AfterTheReHome => {
+            let named = record_then.map(|record| record.authority.node());
+            (open_then.len() == 1)
+                & open_then.iter().all(|state| {
+                    state.starts_with("Promoting") & state.contains("rehome_target: Some")
+                })
+                & (named == Some(home))
+        }
+        LogOut::BeforeTheCommit => {
+            let locked = record_then.is_some_and(|record| record.in_transfer.is_some());
+            (open_then.len() == 1) & open_then.iter().all(|state| before_the_commit(state)) & locked
+        }
+    };
+    assert!(
+        fixture,
+        "[{label}] the fixture: at the log-out one hand-over is open in its cell's phase: {open_then:?}, the record \
+         {record_then:?}",
+    );
+    assert!(
+        gone.is_some(),
+        "[{label}] nothing of the player is left within {bound} ticks of its log-out: {at_the_bound:?}",
     );
     assert_eq!(
-        (body, sessions, open.len()),
-        (Some(true), 0, 1),
-        "[{label}] a defect older than F4: one body with no client and one open hand-over stay; a cure makes both go",
+        later,
+        AfterLogOut::gone(),
+        "[{label}] nothing of the player is left 600 ticks later",
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (a), System 7 into the galaxy. ★ CHANGED by F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): THE
+/// READING BECOMES A REQUIREMENT. It was `the_log_out_in_the_outage_leaves_the_hand_over_open_and_the_body_in_its_star_system`
+/// (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 9 and 10), a reading that stated a defect older than F4 (D-23's
+/// form after the commit, and D-34): 600 ticks after the log-out, System 7 held the player's body with no client, the
+/// gateway 0 sessions, and 1 hand-over stayed open.
+///
+/// Example: a player flies into the galaxy, and the galaxy's shard dies. The player sees a frozen picture and logs out.
+/// Before F6-2 the re-home still brought its body home, where it stayed with no client, and the hand-over waited without
+/// end for a picture that nobody looks at. With F6-2 the hand-over ends at its next deadline, and nothing is left.
+#[test]
+fn g_log_out_outage_a_the_log_out_in_the_outage_leaves_nothing_of_a_player_from_system_7() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (a), System 7",
+        a_player_leaves,
+        LogOut::InTheOutage,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (a) on the second pair of realms: a planet into System 7.
+#[test]
+fn g_log_out_outage_a_the_log_out_in_the_outage_leaves_nothing_of_a_player_from_its_planet() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (a), the planet",
+        a_player_leaves_its_planet,
+        LogOut::InTheOutage,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (b), System 7 into the galaxy: the log-out after the re-home landed the player at home.
+#[test]
+fn g_log_out_outage_b_the_log_out_after_the_re_home_leaves_nothing_of_a_player_from_system_7() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (b), System 7",
+        a_player_leaves,
+        LogOut::AfterTheReHome,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (b) on the second pair of realms.
+#[test]
+fn g_log_out_outage_b_the_log_out_after_the_re_home_leaves_nothing_of_a_player_from_its_planet() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (b), the planet",
+        a_player_leaves_its_planet,
+        LogOut::AfterTheReHome,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (c), System 7 into the galaxy: the log-out at the commit, with every shard alive (D-23's WEDGE-1).
+#[test]
+fn g_log_out_outage_c_the_log_out_after_the_commit_leaves_nothing_of_a_player_from_system_7() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (c), System 7",
+        a_player_leaves,
+        LogOut::AfterTheCommit,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (c) on the second pair of realms.
+#[test]
+fn g_log_out_outage_c_the_log_out_after_the_commit_leaves_nothing_of_a_player_from_its_planet() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (c), the planet",
+        a_player_leaves_its_planet,
+        LogOut::AfterTheCommit,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (d), System 7 into the galaxy: the log-out before the commit, with every shard alive (WEDGE-1's twin).
+#[test]
+fn g_log_out_outage_d_the_log_out_before_the_commit_leaves_nothing_of_a_player_from_system_7() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (d), System 7",
+        a_player_leaves,
+        LogOut::BeforeTheCommit,
+    );
+}
+
+/// ★ G-LOG-OUT-OUTAGE (d) on the second pair of realms.
+#[test]
+fn g_log_out_outage_d_the_log_out_before_the_commit_leaves_nothing_of_a_player_from_its_planet() {
+    a_log_out(
+        "G-LOG-OUT-OUTAGE (d), the planet",
+        a_player_leaves_its_planet,
+        LogOut::BeforeTheCommit,
     );
 }
 
