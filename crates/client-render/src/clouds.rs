@@ -1347,6 +1347,10 @@ const RAIN_HERE_BYTES: u64 = 12 * 16;
 static RAIN_PARTICLES: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("VD_RAIN_PARTICLES").map_or(true, |v| v.trim() != "0"));
 
+/// The bench's view of the fresh snow (`VD_FRESH_DEBUG=1`).
+static FRESH_DEBUG: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_FRESH_DEBUG").is_ok_and(|v| v.trim() == "1"));
+
 /// ★ THE SEASON'S LINE AND GAIN at a latitude whose sine is `sin_lat` (`ladder_fade.wesl`'s `season_snow_at` on the same
 /// rows: the header `[bands, …]`, then two bands a row `[line, gain, line, gain]`, each line held at the ground's top
 /// (`SEASON_TOP_M`), the bands blended between their centres); `None` with no bands.
@@ -2162,6 +2166,13 @@ fn init_clouds(
                     55,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 ),
+                // (ruling B405) the body's lapse for the rain's phase and the ground's freeze in the wet ground's bake.
+                (56, uniform_buffer::<CloudWater>(false)),
+                // (ruling B405) the fresh snow's map.
+                (
+                    65,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
                 // (WP5 W5.2) the air under the clouds: the season's drying for the wet ground's bake.
                 (
                     62,
@@ -2762,6 +2773,9 @@ struct ShadowMap {
     /// the current one `cover_cur` and the one before it while it fades out ([`COVER_FADE`]), with its statement.
     _cover_textures: [Texture; 2],
     cover_views: [TextureView; 2],
+    /// ★ The fresh snow's map beside each (ruling B405), baked with it and swapped with it.
+    _fresh_textures: [Texture; 2],
+    fresh_views: [TextureView; 2],
     cover_cur: usize,
     cover_statement: UniformBuffer<CoverMapUniform>,
     cover_prev_statement: UniformBuffer<CoverMapUniform>,
@@ -2810,6 +2824,10 @@ impl ShadowMap {
         let cover_views = cover_textures
             .each_ref()
             .map(|t| t.create_view(&TextureViewDescriptor::default()));
+        let fresh_textures = [cover_texture(), cover_texture()];
+        let fresh_views = fresh_textures
+            .each_ref()
+            .map(|t| t.create_view(&TextureViewDescriptor::default()));
         ShadowMap {
             _texture: texture,
             view,
@@ -2819,6 +2837,8 @@ impl ShadowMap {
             statement: UniformBuffer::default(),
             _cover_textures: cover_textures,
             cover_views,
+            _fresh_textures: fresh_textures,
+            fresh_views,
             cover_cur: 0,
             cover_statement: UniformBuffer::default(),
             cover_prev_statement: UniformBuffer::default(),
@@ -3371,6 +3391,8 @@ struct CloudsView {
     shadow_mask: u32,
     /// ★ The view's cover map (ruling B153), and whether the shadow's pass bakes it this frame.
     cover_map: TextureView,
+    /// ★ The fresh snow's map baked beside it (ruling B405).
+    fresh_map: TextureView,
     /// The map before the last bake ([`COVER_FADE`]; read only while it fades out).
     cover_prev: TextureView,
     bake_cover: bool,
@@ -3830,6 +3852,8 @@ fn prepare_clouds(
             .as_ref()
             .and_then(|(rows, ladder)| season_line_at(rows, eye.z / eye.length()).map(|(line, gain)| (line, gain, *ladder)))
             .map_or(Vec4::ZERO, |(line, gain, ladder)| Vec4::new((ladder + line) as f32, gain as f32, 1.0, 0.0));
+        // (The bench's `VD_FRESH_DEBUG=1`: the fresh snow's share painted red, ten times, over every lit surface.)
+        statement.snow_line.w = f32::from(u8::from(*FRESH_DEBUG));
         shadow_map.statement.set(statement);
         shadow_map.statement.write_buffer(&device, &queue);
         shadow_map.mask.set(UVec4::new(shadow_mask, 0, 0, 0));
@@ -3839,10 +3863,12 @@ fn prepare_clouds(
                 texture: shadow_map.view.clone(),
                 uniform: buffer.clone(),
                 wet: shadow_map.cover_views[shadow_map.cover_cur].clone(),
+                fresh: shadow_map.fresh_views[shadow_map.cover_cur].clone(),
             });
         }
         let shadow_view = shadow_map.view.clone();
         let cover_map = shadow_map.cover_views[shadow_map.cover_cur].clone();
+        let fresh_map = shadow_map.fresh_views[shadow_map.cover_cur].clone();
         let cover_prev = shadow_map.cover_views[shadow_map.cover_cur ^ 1].clone();
         let uniform = state.uniforms.entry(entity).or_default();
         uniform.set(CloudsUniform {
@@ -4042,6 +4068,7 @@ fn prepare_clouds(
             shadow_map: shadow_view,
             shadow_mask,
             cover_map,
+            fresh_map,
             cover_prev,
             bake_cover,
             size,
@@ -4618,7 +4645,9 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
                 (53, cover_map.clone()),
                 (54, drift.clone()),
                 (55, &clouds_view.cover_map),
+                (56, textures.water.as_entire_binding()),
                 (62, &cover.air_view),
+                (65, &clouds_view.fresh_map),
             )),
         );
         let diagnostics = ctx.diagnostic_recorder();

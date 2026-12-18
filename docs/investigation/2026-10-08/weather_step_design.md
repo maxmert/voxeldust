@@ -2337,8 +2337,33 @@ projects' own published pictures side by side. It is ported into our passes in W
   built; wet blades at its roughness turned the meadow blue-grey.
 - **The haze** is the measured law's (ruling B406); Overcast's density stays a bench switch, `VD_RAIN_HAZE=overcast`.
 
+- **The visible gaps** (2026-12-18, the owner: "Visible gaps first"):
+  - **A puddle's water is level** (Lagarde 2013's lerp to the water's normal by the water held). MEASURED before: the scan's
+    own normals under a mirror at roughness 0.02 read as glittering grain, while the ripple field drawn alone is distinct rings.
+  - **Only the rain's liquid share wets** (Jennings at each sample's ground; the snow lies instead).
+  - **Overcast's ice** where the wet ground's air freezes. The air is the season's surface air at the ground by the body's
+    lapse, over a 1 K band round 0 °C (an interim band). The wet map's fourth channel carries it as a negative share (a frozen
+    puddle holds no water). It is drawn paler with frost blotches, glossy and unrippled. The bench's wet hold freezes too.
+- **Shelter waits for roofs** (the owner's word). Under tree crowns most rain still reaches the floor (free throughfall and
+  drips); a ship's cabin already gets none, since rain is drawn only in the body's own realm.
+
 **OWED:**
 - **O5's snow field and drifts:** Overcast's per-cell depth held over the rain floor and its wind drifts.
+- **Fresh snow settling while it snows** (BUILT 2026-12-18): a second bake texture beside the cover map
+  (`clouds_media.wesl`'s `fresh_snow_over`). Each upwind sample's snowfall in mm of water an hour is summed over the time the
+  wind took it, kept by its melt: none where the ground's air freezes (it lies as far as the synoptic reach), the degree-day
+  law above freezing (5 mm °C⁻¹ day⁻¹, Hock 2003, named). It is measured against Overcast's 0.3 m layer at fresh snow's
+  100 kg/m³ (30 mm of water). The lighting takes the larger of it and the season's pack (vendored binding 42).
+
+  Corrected twice while measuring:
+  - the past is walked in log-spaced steps from the place's own snowfall over ten minutes (the first form's evenly spaced
+    samples started 125 km upwind and missed the place itself);
+  - it is baked at four heights over the sea's level, 0, 1.5, 3 and 4.5 km, read at each point's own height (a texel's mean
+    ground is no mountain's: the phase and the melt there came out as rain).
+
+  MEASURED (`VD_FRESH_DEBUG=1`, its share ×10 in red): at today's law snowfall only the northwest range's crests hold
+  ≥ 10 % of the layer (≥ 3 mm of water). Overcast's dusting shows patches only from ~30–40 % of it, so the fresh snow there is
+  sparse, as its model draws a few centimetres.
+- **The splash's own ring on standing water:** the puddles' ripples draw the rings where drops land.
 - **O6, the shelter** (the rain floor: no drops, splashes or wet ground under cover), ice, dust, lightning and sound.
-- **The splash's ring on standing water.** The puddles' ripples stand in for it.
 - **The plane switch's band** for the far grid, which stands on the eye's tangent axes.

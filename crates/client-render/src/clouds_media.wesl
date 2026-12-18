@@ -744,21 +744,38 @@ fn rain_heaviness_at(position: vec3<f32>) -> f32 {
 
 // The raining share at a place weighted by its heaviness (the puddles' fill: Overcast's ground fills its puddles to the
 // rainfall's heaviness, so only a downpour fills them).
+// Only what falls as rain wets (the snow's share lies instead: Jennings et al. 2018 at the place's ground, as the rain's phase).
 fn rain_puddling_over(position: vec3<f32>, footprint_m: f32) -> vec2<f32> {
-    let share = rain_share_over(position, footprint_m);
+    let air = full_bilinear(cloud_air_tex, floor_uv(normalize(position)));
+    let share = rain_share_over(position, footprint_m) * (1.0 - snow_share(air, air.z));
     return vec2<f32>(share, share * rain_heaviness_at(position));
 }
 
+// ★ THE WET GROUND FROZEN (Overcast's ice: "below freezing (0 °C) wet ground freezes over, freezing rain glazes it, and the ice
+// thaws once it is warmer"): the share of the wet ground frozen by the air at the ground (the season's surface air by the body's
+// lapse), over a band of a kelvin round water's freezing point (an interim band, registered).
+const ICE_BAND_K: f32 = 1.0;
+
+fn frozen_share(air: vec4<f32>) -> f32 {
+    let t_c = air.x - water.light.y * air.z;
+    return smoothstep(0.5 * ICE_BAND_K, -0.5 * ICE_BAND_K, t_c);
+}
+
 // ★ THE WET AND THE PUDDLES (x the wet share, y the puddles' level, Overcast's `ground.puddles`): the rain that passed over the
-// drying time, each sample's raining share, and that share times its heaviness.
+// drying time, each sample's raining share, and that share times its heaviness. Where the ground's air freezes, y carries the
+// ice instead, as a negative share of the wet (a frozen puddle holds no water to ripple).
 fn wet_words_over(position: vec3<f32>, footprint_m: f32) -> vec2<f32> {
     @if(TAKRAM_COVER || NO_WET)
     return vec2<f32>(0.0);
-    @if(WET_HOLD)
-    return vec2<f32>(1.0);
     let r = length(position);
     let n = position / r;
     let air = full_bilinear(cloud_air_tex, floor_uv(n));
+    // (The bench's hold: soaked through with full puddles, frozen where the ground's air freezes.)
+    @if(WET_HOLD)
+    {
+        let held_frozen = frozen_share(air);
+        return vec2<f32>(1.0, 1.0 - 2.0 * held_frozen);
+    }
     let wind = climate_wind(n);
     let u = length(wind);
     let reach = max(drift.body.x, 1.0);
@@ -775,7 +792,74 @@ fn wet_words_over(position: vec3<f32>, footprint_m: f32) -> vec2<f32> {
             wet += weight * rain_puddling_over(normalize(position + wind / u * along) * r, footprint_m);
         }
     }
-    return clamp(wet, vec2<f32>(0.0), vec2<f32>(1.0));
+    let held = clamp(wet, vec2<f32>(0.0), vec2<f32>(1.0));
+    let frozen = frozen_share(air);
+    return vec2<f32>(held.x, held.y * (1.0 - frozen) - held.x * frozen);
+}
+
+// ★ FRESH SNOW LYING (ruling B405, Overcast's snow settling while it snows): the share of Overcast's even layer (0.3 m) the
+// snow that passed still holds — each sample's snowfall (its raining share × its rate where it rains × the snow's share,
+// Jennings at its ground), mm of water an hour, summed over the time the wind took it here and kept by its melt: none melts
+// where the ground's air freezes (it lies as far as the wind's reach, the synoptic scale's frozen field); above freezing the
+// fresh layer melts by the degree-day law. Named Earth calibrations: fresh snow's density 100 kg/m³ (the layer 30 mm of water)
+// and the degree-day factor 5 mm °C⁻¹ day⁻¹ (Hock 2003, snow 3–6).
+const FRESH_LAYER_MM: f32 = 30.0;
+const DEGREE_DAY_MM: f32 = 5.0;
+const FRESH_STEPS: i32 = 8;
+// The first step of the log-spaced past, s: the place's own snowfall over it, then the field the wind carried here.
+const FRESH_FIRST_S: f32 = 600.0;
+
+// The fresh snow's four heights over the sea's level, m (the map's four channels; the lighting reads each point's own height
+// between them): the snow's phase and its melt change with the height, and a texel's mean ground is no mountain's.
+const FRESH_HEIGHTS: vec4<f32> = vec4<f32>(0.0, 1500.0, 3000.0, 4500.0);
+
+fn snow_mm_h_over(position: vec3<f32>, footprint_m: f32, height: f32) -> f32 {
+    let air = full_bilinear(cloud_air_tex, floor_uv(normalize(position)));
+    let cover = climate_cover(position);
+    let raining = RAINING_SHARE * cover;
+    if raining <= 0.0 {
+        return 0.0;
+    }
+    return rain_share_over(position, footprint_m) * season_rain_mm_h(cover) / raining * snow_share(air, height);
+}
+
+fn fresh_snow_over(position: vec3<f32>, footprint_m: f32) -> vec4<f32> {
+    return vec4<f32>(
+        fresh_snow_at(position, footprint_m, FRESH_HEIGHTS.x),
+        fresh_snow_at(position, footprint_m, FRESH_HEIGHTS.y),
+        fresh_snow_at(position, footprint_m, FRESH_HEIGHTS.z),
+        fresh_snow_at(position, footprint_m, FRESH_HEIGHTS.w),
+    );
+}
+
+fn fresh_snow_at(position: vec3<f32>, footprint_m: f32, height: f32) -> f32 {
+    @if(TAKRAM_COVER || NO_WET)
+    return 0.0;
+    let r = length(position);
+    let n = position / r;
+    let air = full_bilinear(cloud_air_tex, floor_uv(n));
+    let wind = climate_wind(n);
+    let u = length(wind);
+    if u <= 0.0 {
+        return 0.0;
+    }
+    let reach = max(drift.body.x, 1.0);
+    let t_c = air.x - water.light.y * height;
+    // The fresh layer's melting time, s (none below freezing).
+    let melt_mm_s = DEGREE_DAY_MM * max(t_c, 0.0) / 86400.0;
+    let t_melt = select(1.0e12, FRESH_LAYER_MM / max(melt_mm_s, 1.0e-12), melt_mm_s > 0.0);
+    // The past walked in log-spaced steps (the recent snow counts most, a sample a step), from the place's own snowfall over the
+    // first ten minutes to the farthest the wind carries snow that still lies.
+    let tau_far = max(min(3.0 * t_melt, reach / u), 2.0 * FRESH_FIRST_S);
+    var water_mm = snow_mm_h_over(position, footprint_m, height) * FRESH_FIRST_S / 3600.0;
+    let ratio = log(tau_far / FRESH_FIRST_S);
+    for (var k = 0; k < FRESH_STEPS; k++) {
+        let tau = FRESH_FIRST_S * exp(ratio * (f32(k) + 0.5) / f32(FRESH_STEPS));
+        let step_h = tau * ratio / f32(FRESH_STEPS) / 3600.0;
+        let along = u * tau;
+        water_mm += snow_mm_h_over(normalize(position + wind / u * along) * r, footprint_m, height) * step_h * exp(-tau / t_melt);
+    }
+    return clamp(water_mm / FRESH_LAYER_MM, 0.0, 1.0);
 }
 
 // ★ THE RAINING SHARE AT A PLACE FROM THE MAPS, as `local_cover_at` reads the cover (the same drift, the same fade); its own

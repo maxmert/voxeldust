@@ -65,6 +65,8 @@ pub struct ViewCloudShadow {
     pub uniform: Buffer,
     /// VOXELDUST PATCH (WP5 W5.2): the view's cover map (the wet ground's in its third channel).
     pub wet: TextureView,
+    /// VOXELDUST PATCH (ruling B405): the view's fresh snow map (its first channel the fresh snow lying), the cover map's frame.
+    pub fresh: TextureView,
 }
 
 /// The map a view without clouds binds: one texel, and a statement of no cascades.
@@ -74,6 +76,8 @@ pub struct CloudShadowFallback {
     pub uniform: Buffer,
     /// VOXELDUST PATCH (WP5 W5.2): one empty texel (no wet ground).
     pub wet: TextureView,
+    /// VOXELDUST PATCH (ruling B405): one empty texel (no fresh snow).
+    pub fresh: TextureView,
 }
 
 impl FromWorld for CloudShadowFallback {
@@ -122,10 +126,27 @@ impl FromWorld for CloudShadowFallback {
                 view_formats: &[],
             })
             .create_view(&TextureViewDescriptor::default());
+        let fresh = device
+            .create_texture(&TextureDescriptor {
+                label: Some("cloud_fresh_fallback"),
+                size: Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor::default());
         Self {
             texture,
             uniform,
             wet,
+            fresh,
         }
     }
 }

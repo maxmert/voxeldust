@@ -334,6 +334,43 @@ fn calculate_contact_shadow(
 // metre, a ring 0.7 s). The noise and the cells stand on the weather's lattice: the eye's place split in f64 by the client
 // (`cloud_shadow.weather_*`), each pixel's small offset from the eye added in f32, so every cell is the world's own. In the
 // forward pass and the deferred lighting alike; nought off the map.
+// The weather maps' place of a point (their uv, and one where the baked cap holds it).
+@if(ATMOSPHERE && !PREPASS_FRAGMENT)
+fn rain_map_uv(P: vec3<f32>) -> vec3<f32> {
+    let s = view_bindings::cloud_shadow;
+    if s.wet_reach.z < 0.5 || s.wet_reach.x <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let P_as = (view_bindings::atmosphere.world_to_atmosphere * vec4(P, 1.0)).xyz;
+    let n = normalize((s.planet_from_render * vec4(P_as, 0.0)).xyz);
+    let alpha = 2.0 * asin(min(0.5 * length(n - s.wet_centre.xyz), 1.0));
+    let t = vec2<f32>(dot(n, s.wet_east.xyz), dot(n, s.wet_north.xyz));
+    let l = length(t);
+    let r = alpha / s.wet_reach.x;
+    if r >= 1.0 - 2.0 / f32(textureDimensions(view_bindings::cloud_wet_texture).x) {
+        return vec3<f32>(0.0);
+    }
+    let dir = select(vec2<f32>(0.0), t / l, l > 1.0e-12);
+    return vec3<f32>(vec2<f32>(0.5) + 0.5 * r * dir, 1.0);
+}
+
+// ★ THE FRESH SNOW LYING at a point (ruling B405; the game's `clouds_media.wesl`'s `fresh_snow_over`): the share of Overcast's
+// even layer the snow that passed still holds; nought off the map.
+@if(ATMOSPHERE && !PREPASS_FRAGMENT)
+fn rain_fresh_snow(P: vec3<f32>) -> f32 {
+    let at = rain_map_uv(P);
+    if at.z < 0.5 {
+        return 0.0;
+    }
+    // The map holds it at four heights over the sea's level (the game's `FRESH_HEIGHTS`: 0, 1 500, 3 000, 4 500 m); this point's
+    // own height between them.
+    let f = textureSampleLevel(view_bindings::cloud_fresh_texture, view_bindings::atmosphere_transmittance_sampler, at.xy, 0.0);
+    let P_as = (view_bindings::atmosphere.world_to_atmosphere * vec4(P, 1.0)).xyz;
+    let h = clamp((length(P_as) - view_bindings::atmosphere.inner_radius) / 1500.0, 0.0, 3.0);
+    let lo = mix(mix(f.x, f.y, clamp(h, 0.0, 1.0)), f.z, clamp(h - 1.0, 0.0, 1.0));
+    return clamp(mix(lo, f.w, clamp(h - 2.0, 0.0, 1.0)), 0.0, 1.0);
+}
+
 @if(ATMOSPHERE && !PREPASS_FRAGMENT)
 fn rain_ground_words(P: vec3<f32>) -> vec4<f32> {
     let s = view_bindings::cloud_shadow;
@@ -351,9 +388,10 @@ fn rain_ground_words(P: vec3<f32>) -> vec4<f32> {
     }
     let dir = select(vec2<f32>(0.0), t / l, l > 1.0e-12);
     let uv = vec2<f32>(0.5) + 0.5 * r * dir;
+    // (Its fourth channel below nought is the frozen share of the wet: ice, Overcast's glaze.)
     return clamp(
         textureSampleLevel(view_bindings::cloud_wet_texture, view_bindings::atmosphere_transmittance_sampler, uv, 0.0),
-        vec4<f32>(0.0),
+        vec4<f32>(0.0, 0.0, 0.0, -1.0),
         vec4<f32>(1.0),
     );
 }
@@ -495,6 +533,9 @@ const SNOW_ALBEDO_OVERCAST: vec3<f32> = vec3<f32>(0.8, 0.82, 0.85);
 const SNOW_HOLLOWS: f32 = 1.2;
 const SNOW_GROUND: f32 = 0.4;
 const SNOW_FRAY: f32 = 0.5;
+// Overcast's ice (`wet.gdshaderinc`): its tint and frost.
+const ICE_TINT: vec3<f32> = vec3<f32>(0.86, 0.93, 1.0);
+const ICE_FROST: vec3<f32> = vec3<f32>(0.75, 0.82, 0.9);
 
 // The weather's lattice point of the plane the ground's up `up` (the planet's frame) leans on most, at the offset `d` from the
 // eye (the planet's frame, m).
@@ -524,11 +565,23 @@ fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
     var reflectance = raw.material.reflectance;
     var normal = raw.N;
     if wet > 0.0 {
+        let dry = albedo;
         let porous = 1.0 - raw.material.metallic;
         albedo = mix(albedo, rain_wet_albedo(albedo), wet * porous);
         rough = mix(rough, min(rough, 0.3), wet);
+        // ★ OVERCAST'S ICE where the wet ground's air freezes: paler, frosted in blotches, glossy, unrippled.
+        let ice = max(-words.w, 0.0) * wet;
+        if ice > 0.0 {
+            let w = weather_major(up, d);
+            let blotch = smoothstep(0.35, 0.75, weather_noise(w, 3, 0x7feb352du));
+            let streak = smoothstep(0.55, 0.85, weather_noise(w, 1, 0x846ca68bu));
+            let frost = clamp(0.35 + 0.45 * blotch + 0.3 * streak, 0.0, 1.0);
+            albedo = mix(albedo, mix(dry * ICE_TINT, ICE_FROST, 0.35 * frost), ice);
+            rough = mix(rough, 0.04, ice);
+            reflectance = mix(reflectance, vec3<f32>(0.9), ice);
+        }
         // ★ OVERCAST'S PUDDLES on what faces up, and its RIPPLES on them while it rains.
-        let puddles = words.w;
+        let puddles = max(words.w, 0.0);
         if puddles > 0.0 && dot(raw.N, up_render) > 0.95 {
             // How hard it rains here now: the share under rain by the heaviness of the rain that filled the puddles.
             let rainfall = words.y * clamp(puddles / max(wet, 1.0e-3), 0.0, 1.0);
@@ -559,6 +612,10 @@ fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
                 albedo *= mix(1.0, 0.6, pool);
                 rough = mix(rough, 0.02, pool);
                 reflectance = clamp(mix(reflectance, vec3<f32>(1.0), pool) * shine, vec3<f32>(0.0), vec3<f32>(1.0));
+                // The water's surface is level (Lagarde 2013: the normal lerped to the water's by the water held): the ground's
+                // own relief under it no longer bends its mirror — MEASURED, a puddle over a scan's normals read as glittering
+                // grain — and the rings tilt that level surface.
+                normal = normalize(mix(normal, up_render, pool));
                 normal = normalize(normal - grad * RIPPLE_TILT);
             }
         }
@@ -568,8 +625,20 @@ fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
     // patches first (its noise, three octaves on the weather's lattice at about 0.45, 1.9 and 8 a metre: groups of 6, 2 and one
     // cell), the texture's dark hollows filled first, the edge frayed; then a layer over all of it. White, rough and dull where
     // it lies, its normal rounded toward the up.
-    if s.snow_line.z > 0.5 {
-        let lying = clamp(s.snow_line.y * (length(P_as) - s.snow_line.x) / SNOW_LAYER_M, 0.0, 1.0);
+    // The season's pack at this height, or the fresh snow the weather laid, whichever lies deeper.
+    let season_lying = select(
+        0.0,
+        clamp(s.snow_line.y * (length(P_as) - s.snow_line.x) / SNOW_LAYER_M, 0.0, 1.0),
+        s.snow_line.z > 0.5,
+    );
+    let fresh = rain_fresh_snow(raw.world_position.xyz);
+    let lying_any = max(season_lying, fresh);
+    // (The bench's view: the fresh snow's share, ten times, painted red.)
+    if s.snow_line.w > 0.5 {
+        albedo = mix(albedo, vec3<f32>(1.0, 0.0, 0.0), clamp(10.0 * fresh, 0.0, 1.0));
+    }
+    if lying_any > 0.0 {
+        let lying = lying_any;
         let ny = dot(raw.world_normal, up_render);
         if lying > 0.0 && ny >= 0.4 {
             let slope = smoothstep(0.4, 0.55, ny) * mix(0.8, 1.0, smoothstep(0.55, 0.9, ny));

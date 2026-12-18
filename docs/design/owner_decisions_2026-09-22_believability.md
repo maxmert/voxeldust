@@ -7168,3 +7168,15 @@ same 10 mm/h downpour in the pine meadow both ways (the law's medium against Ove
 **Ruling** (the owner: **"Measured law (Recommended)"**): THE HAZE IS THE LAW'S FAR MEDIUM (W4.3), unchanged. Heavy rain reads
 by Overcast's streaks, far streaks, splashes, puddles and ripples; the distance stays as clear as measurements say.
 `VD_RAIN_HAZE=overcast` stays a bench switch only.
+
+## B407 — THE SNOW FIELD AND ITS DRIFTS, THEN LIGHTNING; THE VISIBLE GAPS COMMITTED (2026-12-18; under B405)
+
+**Context.** The visible gaps' fixes (level puddles, only the liquid share wetting, Overcast's ice, the fresh snow settling while
+it snows) were built. MEASURED: at today's law snowfall the fresh snow holds ≥ 3 mm of water only on the northwest range's crests,
+under the ~30–40 % of Overcast's 30 mm layer its dusting needs to show. The owner, away from the machine, asked for the agenda.
+
+**Ruling** (the owner: **"Snow drifts, then lightning (Recommended)"**, **"Commit and push"**): the visible gaps' work COMMITTED
+AND PUSHED; NEXT OVERCAST'S SNOW FIELD (its per-cell depth held over time) AND ITS WIND DRIFTS, with the law's snowfall, melt and
+wind as inputs; THEN LIGHTNING from the climate's convective clouds by a published flash-rate law (Price & Rind 1992, the cloud
+top's height); the film set for WP6's look after both, sent to the owner's remote device. Dust last; sound and shelter wait
+(no audio system; no roofs). The CGAxis scans are downloaded on the owner's remote machine and imported later.
