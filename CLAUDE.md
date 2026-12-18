@@ -1533,6 +1533,17 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     not the detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next step).
     ★ B403 (2026-12-17, WQ13 "Barometric law (Recommended)"): THE FELT AIR UNDER THE SEA'S LEVEL READS THE BAROMETRIC LAW (the drag; B26's
     hold stays a rule of the look); W4.4 builds the planet's medium (density by height from the told charter) and the wind on hulls.
+    ★ B404 (2026-12-17, the owner on the weather's first on-foot films: "Don't you want to use ready shaders which already proven
+    a good quality for those effects?" → "Best proven per effect (Recommended)"): THE WEATHER'S LOOK PORTED, THE BEST PROVEN FOR EACH
+    EFFECT, into our own passes (no plugin) — Lagarde's Remember Me rain (wet surfaces, puddles, ripples, splashes; rewritten from
+    his articles), NVIDIA's streak technique (Tariq 2007; the streaks' look baked by us from Garg & Nayar's model), Wicked Engine's
+    rain blocker (MIT), the snow's flakes on the same path; THE LAWS STAY THE INPUTS (where, how hard, rain or snow, wind, drying);
+    the climate textures read in full precision (the rain's and wet ground's straight edges, B233).
+    ★ B405 (2026-12-17, the owner: "I'm sure there are a lot of good open source solutions" → "Port Overcast whole
+    (Recommended)"; amends B404): THE WEATHER'S LOOK IS OVERCAST'S (alanfischer/overcast, Godot 4, MIT), PORTED WHOLE into our
+    passes in WGSL — its rain, snow, wet ground, puddles, ripples and shelter; our sky, clouds and air stay; the laws the inputs.
+    ★ B406 (2026-12-18, "Measured law (Recommended)"): THE RAIN'S HAZE IS THE MEASURED LAW (W4.3's far medium), not Overcast's
+    0.04 m⁻¹ × storm² (~25× thicker); `VD_RAIN_HAZE=overcast` a bench switch only.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

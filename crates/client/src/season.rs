@@ -155,6 +155,27 @@ pub fn season_air(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<V
     )
 }
 
+/// ★ THE SUNLIGHT AT THE SURFACE AT A SEASON'S STEP (WP5 W5.2: the wet ground's drying): each cell's season sunlight reaching
+/// the surface between the two seasons round the step, W/m²; `None` for a record without it.
+#[must_use]
+pub fn season_sun(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f64>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.season_sun_w_m2.len() != seasons * n {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    Some(
+        (0..n)
+            .map(|c| {
+                f64::from(record.season_sun_w_m2[a * n + c]) * (1.0 - w)
+                    + f64::from(record.season_sun_w_m2[b * n + c]) * w
+            })
+            .collect(),
+    )
+}
+
 /// ★ THE ORBIT'S PROBE (ruling B155): the body's motion round its star is read across at least this many seconds of the
 /// universe's clock (tens of kilometres on the home planet's orbit, far past the placements' f64 rounding).
 pub const SEASON_PROBE_S: f64 = 1.0;

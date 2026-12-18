@@ -53,6 +53,9 @@ const STANDARD_MATERIAL_FLAGS_ANISOTROPY_TEXTURE_BIT: u32            = 1u << 17u
 const STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT: u32              = 1u << 18u;
 const STANDARD_MATERIAL_FLAGS_SPECULAR_TINT_TEXTURE_BIT: u32         = 1u << 19u;
 const STANDARD_MATERIAL_FLAGS_METALLIC_ROUGHNESS_RG_BIT: u32         = 1u << 20u;
+// VOXELDUST PATCH (ruling B405, Overcast's wet ground): a surface the rain's wet look leaves as it is — the foliage's cards
+// (Overcast wets only the materials that include its `wet.gdshaderinc`: the ground and what is built; leaves and blades are none).
+const STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT: u32                      = 1u << 28u;
 const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS: u32          = 7u << 29u; // (0b111u << 29u)
 const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE: u32                 = 0u << 29u;
 const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK: u32                   = 1u << 29u;

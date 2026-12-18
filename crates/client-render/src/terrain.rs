@@ -2410,6 +2410,9 @@ pub struct Terrain {
     pub(crate) picture_realm: Option<RealmId>,
     /// ★ THE SEASON (rulings B155, B157): the sky body's season angle this frame (`read_season`), and its reader.
     pub(crate) season: Option<f64>,
+    /// ★ EACH REALM'S SEASON PACK (WP5 W5.1; `vd_client::season_snow`): the climate record and coast counts it was made from
+    /// (their addresses), the pack and the cells' land shares — made once a record.
+    season_packs: BTreeMap<RealmId, SeasonPackHeld>,
     season_reader: vd_client::season::SeasonReader,
     /// The tangent of the sun's incidence at the eye, as the sun was last placed (capped as the
     /// shadow bias caps it): the shadow's reach for the casters reads it (item 18).
@@ -2518,6 +2521,15 @@ pub(crate) fn read_season(terrain: Option<ResMut<Terrain>>) {
 impl Terrain {
     /// ★ THE SKY'S BODY'S CLIMATE RECORD (the clouds' cover, ruling B133 C1): the climate record its realm shipped (the
     /// sea's wind and, from its version 2, each season's cloud cover), `None` before it arrives or for a body with none.
+    /// ★ THE SKY'S BODY'S SEASON SNOW (ruling B405, Overcast's lying snow): its band table's season rows this frame
+    /// (`vd_client::season_snow::zonal_rows`) and its ladder radius, m; `None` with no pack.
+    pub(crate) fn sky_season_snow(&self) -> Option<(Vec<[f32; 4]>, f64)> {
+        let realm = self.sky_realm?;
+        let rows = &self.band_tables.get(&realm)?.words.season_snow;
+        let body = self.lane.body(realm)?;
+        (!rows.is_empty()).then(|| (rows.clone(), body.ladder().radius_m()))
+    }
+
     pub(crate) fn sky_climate(&self) -> Option<Arc<vd_terrain::sea_wind::SeaWind>> {
         self.sky_realm
             .and_then(|r| self.lane.artifact(r))
@@ -2624,6 +2636,7 @@ impl Terrain {
             sky_realm: None,
             picture_realm: None,
             season: None,
+            season_packs: BTreeMap::new(),
             season_reader: vd_client::season::SeasonReader::default(),
             sun_tan_i: None,
             ruler: None,
@@ -4520,9 +4533,13 @@ pub(crate) fn sync_terrain(
             band_tables,
             ladders,
             lane,
+            season,
+            season_packs,
             ..
         } = &mut *terrain;
         for (realm, table) in band_tables.iter_mut() {
+            // ★ THE SEASON'S SNOW (WP5 W5.1): the realm's season pack's zonal rows at this season.
+            table.words.season_snow = season_snow_rows(season_packs, lane, *realm, *season);
             // ★ THE SNOW LINE (ruling B75 item 4): the realm's own, from the moment its artifact is whole; stated in the
             // log when it changes, at the equator, at 45° and at the pole (metres over the ladder radius).
             let snow = lane.snow_line(*realm).unwrap_or([0.0; 4]);
@@ -6804,6 +6821,9 @@ struct BandTableWords {
     /// rows after the wave block — nought (its last word nought) where the realm states no body; the frame's pole row's last
     /// word names its row.
     ladder_head: Vec<[f32; 4]>,
+    /// ★ THE SEASON'S SNOW (WP5 W5.1; `vd_client::season_snow::zonal_rows`): [`vd_client::season_snow::TABLE_ROWS`] rows after
+    /// the ladder head — nought (its header's first word nought) where the realm holds no season pack.
+    season_snow: Vec<[f32; 4]>,
 }
 
 impl BandTableWords {
@@ -6820,6 +6840,7 @@ impl BandTableWords {
             [0.0; 4],
             &[],
             &[],
+            &[],
         );
         BandTableWords {
             bytes,
@@ -6830,6 +6851,7 @@ impl BandTableWords {
             sun: [0.0; 4],
             waves: Vec::new(),
             ladder_head: Vec::new(),
+            season_snow: Vec::new(),
         }
     }
 
@@ -6849,13 +6871,16 @@ impl BandTableWords {
             self.sun,
             &self.waves,
             &self.ladder_head,
+            &self.season_snow,
         );
     }
 
     /// ★ THE WAVE BLOCK (slice S3), written by the placement every frame: the table's last rows.
     fn set_waves(&mut self, rows: Vec<[f32; 4]>) {
         let at = self.bytes.len()
-            - 16 * (vd_client::waves::BLOCK_ROWS + vd_client::substance::LADDER_HEAD_ROWS);
+            - 16 * (vd_client::waves::BLOCK_ROWS
+                + vd_client::substance::LADDER_HEAD_ROWS
+                + vd_client::season_snow::TABLE_ROWS);
         for (k, row) in rows.iter().take(vd_client::waves::BLOCK_ROWS).enumerate() {
             for (c, value) in row.iter().enumerate() {
                 let o = at + 16 * k + 4 * c;
@@ -6869,7 +6894,10 @@ impl BandTableWords {
     fn set_sun(&mut self, to_light: Vec3) {
         self.sun = [to_light.x, to_light.y, to_light.z, 1.0];
         let at = self.bytes.len()
-            - 16 * (1 + vd_client::waves::BLOCK_ROWS + vd_client::substance::LADDER_HEAD_ROWS);
+            - 16 * (1
+                + vd_client::waves::BLOCK_ROWS
+                + vd_client::substance::LADDER_HEAD_ROWS
+                + vd_client::season_snow::TABLE_ROWS);
         for (k, value) in self.sun.iter().enumerate() {
             self.bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -6901,7 +6929,8 @@ impl BandTableWords {
     /// ★ THE LADDER HEAD (S4a, S4d), written by the placement every frame (the eye's height over the ladder radius): the
     /// table's last rows.
     fn set_ladder_head(&mut self, rows: Vec<[f32; 4]>) {
-        let at = self.bytes.len() - 16 * vd_client::substance::LADDER_HEAD_ROWS;
+        let at = self.bytes.len()
+            - 16 * (vd_client::substance::LADDER_HEAD_ROWS + vd_client::season_snow::TABLE_ROWS);
         for (k, row) in rows
             .iter()
             .take(vd_client::substance::LADDER_HEAD_ROWS)
@@ -6953,8 +6982,9 @@ pub(crate) struct BandGpu<'w> {
 /// - ★ THE SUN (ruling B109), one `vec4<f32>`: the row at twice the count and one, which only the fade shader reads;
 /// - ★ THE WAVE BLOCK (slice S3), [`vd_client::waves::BLOCK_ROWS`] rows (nought where the realm draws no waves),
 ///   which only the fade shader reads;
-/// - ★ THE LADDER HEAD (S4a, S4d), [`vd_client::substance::LADDER_HEAD_ROWS`] rows last (nought where the realm states no
-///   body), which the fade shader and the prepass's relief read.
+/// - ★ THE LADDER HEAD (S4a, S4d), [`vd_client::substance::LADDER_HEAD_ROWS`] rows (nought where the realm states no
+///   body), which the fade shader and the prepass's relief read,
+/// - ★ THE SEASON'S SNOW (WP5 W5.1), [`vd_client::season_snow::TABLE_ROWS`] rows last (nought where the realm holds no pack).
 #[allow(
     clippy::too_many_arguments,
     reason = "the table's blocks in their order, each its own words"
@@ -6969,6 +6999,7 @@ fn band_table_bytes(
     sun: [f32; 4],
     waves: &[[f32; 4]],
     ladder_head: &[[f32; 4]],
+    season_snow: &[[f32; 4]],
 ) -> Vec<u8> {
     let last = if last_rows.len() == rows.len() {
         last_rows
@@ -7002,7 +7033,100 @@ fn band_table_bytes(
             out.extend_from_slice(&value.to_le_bytes());
         }
     }
+    for k in 0..vd_client::season_snow::TABLE_ROWS {
+        for value in season_snow.get(k).copied().unwrap_or([0.0; 4]) {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
     out
+}
+
+/// ★ A REALM'S SEASON PACK AS THE TERRAIN HOLDS IT (WP5 W5.1): what it was made from (the record's and the counts' addresses),
+/// the pack (`None` for a record or body that makes none) and the cells' land shares.
+#[derive(Clone, Debug)]
+struct SeasonPackHeld {
+    from: (usize, usize),
+    pack: Option<Arc<vd_client::season_snow::SeasonPack>>,
+    land: Arc<Vec<f32>>,
+}
+
+/// ★ THE SEASON'S SNOW'S CONTROL (WP5 W5.1): `VD_SEASON_SNOW=0` draws the year-round snow alone (no season pack).
+fn season_snow_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_SEASON_SNOW").map_or(true, |v| v.trim() != "0"))
+}
+
+/// ★ THE SEASON'S SNOW TABLE OF A REALM this frame (WP5 W5.1): its pack made once its climate record, its coast counts and its
+/// charter are held (logged with the time it took), then the season's zonal rows over its land at its datum; empty with none.
+fn season_snow_rows(
+    packs: &mut BTreeMap<RealmId, SeasonPackHeld>,
+    lane: &vd_client::chunks::ChunkLane,
+    realm: RealmId,
+    season: Option<f64>,
+) -> Vec<[f32; 4]> {
+    let (Some(season), true) = (season, season_snow_on()) else {
+        return Vec::new();
+    };
+    let Some(cache) = lane.artifact(realm) else {
+        return Vec::new();
+    };
+    let (Some(record), Some((counts, edge)), Some(charter), Some(datum)) =
+        (cache.wind(), cache.counts(), lane.charter(realm), cache.head.sea())
+    else {
+        return Vec::new();
+    };
+    let from = (Arc::as_ptr(record) as usize, Arc::as_ptr(counts) as usize);
+    if packs.get(&realm).is_none_or(|h| h.from != from) {
+        let started = std::time::Instant::now();
+        let land = Arc::new(crate::clouds::land_shares(counts, edge, record.rows));
+        let pack = vd_client::season_snow::season_pack(record, charter, &land).map(Arc::new);
+        tracing::info!(
+            ?realm,
+            made = pack.is_some(),
+            ms = started.elapsed().as_secs_f64() * 1_000.0,
+            "THE SEASON'S SNOW PACK (WP5 W5.1): the climate cells' snow by height through the year"
+        );
+        if let Some(p) = pack.as_deref() {
+            let rows = vd_client::season_snow::zonal_rows(p, &land, season, f64::from(datum));
+            let lines: Vec<i64> = rows[1..]
+                .iter()
+                .flat_map(|r| [r[0], r[2]])
+                .map(|l| if l >= vd_client::season_snow::NO_LINE_M { -1 } else { l.round() as i64 })
+                .collect();
+            let forcing: Vec<String> = vd_client::season_snow::band_forcing(record, &land, season)
+                .iter()
+                .map(|f| f.map_or_else(|| "-".to_owned(), |(t, p, s)| format!("{t:.1}C/{p:.2}mm/{s:.0}W")))
+                .collect();
+            tracing::info!(
+                ?realm,
+                season_deg = season.to_degrees(),
+                ?lines,
+                ?forcing,
+                "THE SEASON'S SNOW LINES by latitude band, south first (metres over the ladder radius; -1 none), and each band's \
+                 season over its land (the air at the sea's level, the rain a day, the sunlight)"
+            );
+        }
+        // (The bench's dump of one cell's year, `VD_SEASON_SNOW_DUMP=<cell>`.)
+        // (`<band>`: that latitude band's landiest cell.)
+        if let Some(band) = std::env::var("VD_SEASON_SNOW_DUMP").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+            let rows = record.rows as usize;
+            let cell = (0..rows * 2 * rows)
+                .filter(|&c| {
+                    let lat = (((c / (2 * rows)) as f64 + 0.5) / rows as f64 - 0.5) * std::f64::consts::PI;
+                    ((lat / std::f64::consts::PI + 0.5) * vd_client::season_snow::BANDS as f64) as usize == band
+                })
+                .max_by(|&a, &b| land[a].total_cmp(&land[b]))
+                .unwrap_or(0);
+            for line in vd_client::season_snow::dump_cell(record, charter, cell) {
+                tracing::info!("SEASON SNOW DUMP {line}");
+            }
+        }
+        packs.insert(realm, SeasonPackHeld { from, pack, land });
+    }
+    let held = &packs[&realm];
+    held.pack.as_deref().map_or_else(Vec::new, |pack| {
+        vd_client::season_snow::zonal_rows(pack, &held.land, season, f64::from(datum))
+    })
 }
 
 /// ★ THE SNOW EDGE'S CONTROL (ruling B279): `VD_SNOW_EDGE=0` draws the snow line by latitude alone (no facet's sun, no partial
@@ -7442,6 +7566,7 @@ mod band_table_tests {
                 + 16
                 + 16 * vd_client::waves::BLOCK_ROWS
                 + 16 * vd_client::substance::LADDER_HEAD_ROWS
+                + 16 * vd_client::season_snow::TABLE_ROWS
         );
         assert_eq!(row(b, 4), [0.0; 4], "no snow line yet");
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [100, 512, 100, 2]);
@@ -7499,6 +7624,7 @@ mod band_table_tests {
                 + 16
                 + 16 * vd_client::waves::BLOCK_ROWS
                 + 16 * vd_client::substance::LADDER_HEAD_ROWS
+                + 16 * vd_client::season_snow::TABLE_ROWS
         );
         assert_eq!(row(b, 6), [4_000.0, -1_500.0, 900.0, 1.0]);
         assert_eq!((3..6).map(|i| row(b, i)).collect::<Vec<_>>(), three);

@@ -2238,3 +2238,107 @@ the eye's rule), the renders in rain and snow at stands chosen where the season 
   downwind; one riding the wind spared), the barometric law over and under the sea, the wind's axes.
 - **REGISTERED:** the season's wind (the told season), the surface layer's profile and the wind aloft; the storms' winds (WM7);
   the water's own drag and buoyancy (slice 11); HR5's coverage of the new code not run (B74: on the owner's word).
+
+### 18.4 WP5 built (2026-12-17, the owner: "Commit and proceed"): W5.1 the season's snow pack, W5.2 the ground wet by the rain
+
+- **W5.1 THE SEASON'S SNOW PACK** (`vd_client::season_snow`; WL32–WL34, WL36): a bucket at every 100 m over the sea's level for each
+  climate cell, stepped eight times a season through three years: snowfall the season's rain (the cover's convective inverse) by
+  Jennings's phase at the level's air; melt by the energy balance at a melting surface (the record's season sunlight, α 0.7,
+  Brutsaert's sky longwave with Bolz's cloud factor, the bulk sensible and latent fluxes in the season's wind, `C_H` 1.5 × 10⁻³ named);
+  sublimation at the snow's own surface (saturation over ice at the air's temperature under freezing). Its line a season's step
+  is the lowest level holding snow; folded to 32 latitude bands over each band's land (the land's median), drawn in the band
+  table's last block (`season_snow_rows`, `TABLE_ROWS`) and read by the ground shader (`season_snow_at`, `season_snow_depth`): the
+  snow a place holds the larger of the year-round cover and the season's pack, both held by the slope's law. ~0.9–1.1 s once a
+  record on all cores. `VD_SEASON_SNOW=0` the control; `VD_SEASON_SNOW_DUMP=<band>` dumps a band's landiest cell's year.
+- **MEASURED.** The home planet's climate is warm in every season: the polar-night bands hold +4 to +13 °C at the sea's level
+  (B148's ±9–14 K swing round a warm mean), the year beginning at +28 °C at 78° S; so the season's snow comes only to the high
+  ranges — a dumped southern cell takes snow to 1–1.5 km by the solstice, its band's land median 3.5–4.5 km. From 4 000 km over
+  the south at λ 0°, 90°, 135°, 180°, 270° (the season held, the star the clock's): the high range bare in autumn, white at the
+  solstice and late winter, still white at the spring equinox (the pack's lag), bare in summer.
+- **W5.2 THE GROUND WET BY THE RAIN THAT PASSED** (`clouds_media.wesl`'s `wet_share_over`, the cover map's third channel): the
+  raining share now plus the rain the wind carried on over the drying time (Taylor's frozen field: the air that rained here `τ` ago
+  stands `U·τ` downwind), weighted `e^(−τ/T)` over two drying times; `T` a millimetre film (named) over Penman 1948's open-water
+  evaporation of the season (`penman_mm_h` in the air texture's fourth channel: FAO-56's units, the reference albedo 0.23 and the
+  net longwave with `R_s/R_so` read as `1 − 0.75·C`, named); the wind's reach bounded by the parent field's break. THE LOOK: the
+  vendored lighting (`bevy_pbr` `apply_pbr_lighting`, binding 41 beside the clouds' shadow; `PATCH.md`) wets every lit surface by
+  Lekner & Dorf's law as far as it is porous, its roughness by the swash's film rule — forward and deferred alike (the deferred
+  prepass's one global view group cannot carry a view's map). `VD_WET=0` the control; the bench's view 22 the wet map.
+- **REGISTERED:** the pack's line a land median by latitude (a per-place line needs the band table per cell or a texture into the
+  ground material); the day's cycle in the melt; rain-on-snow and refreezing; the wetness reaches every lit PBR surface (a hull's
+  cabin under the wet map wets too — the interiors' own exposure owed); the frozen field past its turnover; no puddles (§7.5).
+
+## 19. The weather's look from proven techniques (ruling B404, 2026-12-17)
+
+**Why.** The first on-foot films of WP4/WP5's own drawing, at the law's rain over the southern land (0.5–1 mm/h, under pines) and
+its snow on the northwest range, fell short of what the owner asks for:
+- no rain streak a viewer sees;
+- the falling snow only a white veil;
+- the rain's scene greyer and flatter.
+
+The owner chose the best proven technique for each effect, ported into our passes. The survey (the session's
+`weather_fx_survey_notes.md`) verified every licence.
+
+### 19.1 The ports
+
+| Effect | Proven source | Licence | How it enters the game | The law its knobs read |
+|---|---|---|---|---|
+| Rain streaks | NVIDIA's rain (Tariq 2007, SDK 10): GPU particles in a box round the eye, expanded to streak quads along their motion, lit per particle by the sun, lamps and sky, textured from a streak table indexed by the view's and the light's angles | SDK code reusable with a notice; NVIDIA's art not | Our compute pass animates the particles; our quads are drawn after the reconstruction at display resolution, depth-tested | Count per volume by Marshall–Palmer; fall by Atlas 1973; carried by the climate's wind; exposure the eye's integration time |
+| Streak table | Garg & Nayar 2006's model (drop oscillation, refraction through the oscillating drop, the exposure's blur) | Their database has no stated licence and is NOT shipped | Baked by our own offline tool from the published model | The drop's oscillation (Rayleigh's frequency), Snell, Fresnel |
+| Wet surfaces, puddles | Lagarde 2013, "Water drop 3b" (Remember Me): porosity, the four regions (dry → darkened → film → puddle), the puddle's water level against the surface's height | The articles' snippets carry no licence: rewritten | In the vendored lighting's `wet_by_rain` (W5.2) and the ground's material, the puddle by the scans' own heights | Lekner & Dorf (built); ponding by B221's saturation and the soil's K_s |
+| Ripples | Lagarde 2013, "Water drop 2b": an animated ripple normal map of four layers. The MIT "Rain Puddles V3" shader is a readable reference | Rewritten; MIT reference credited | On puddles, wet flats and every water surface (rivers, lakes, the sea's near top) | Impacts per m² per s by the rate's spectrum; the ring's speed and decay by the capillary–gravity dispersion and viscosity with the body's g and the liquid's σ, ρ, ν |
+| Splashes | Remember Me's splash sprites placed on the depth (Lagarde 2b) | Rewritten | Sprites at impacts read from the depth buffer round the eye | Mundo 1995 (dry) and Cossali 1997 (film) splash thresholds; impact rate as ripples |
+| Shelter | Wicked Engine's rain blocker: a depth map along the fall direction round the eye | MIT (credited in THIRD_PARTY_NOTICES.md) | Particles, splashes, ripples and wetness masked under cover (crowns, overhangs, hulls) | — (geometry) |
+| Snowflakes | The same particle path; flake sprites with tumbling | — | The rain's particle pass with the flake's kind | Gunn & Marshall's sizes; Locatelli & Hobbs' fall; turbulent carry (Li, Guala & Hong 2024); near-eye blur by the pupil |
+
+### 19.2 The order, each slice judged by on-foot films (before/after at the same stand)
+
+1. **R1 the rain particles.** The NVIDIA path with a provisional streak profile: the Garg & Nayar drop radiance (the view cone's
+   environment and Fresnel, the sun behind the drop), at display resolution with the minimum-width rule.
+2. **R2 ripples and the wet regions.** Ripples on every water surface, puddles on flats.
+3. **R3 the shelter map.**
+4. **R4 splashes.**
+5. **R5 the baked streak table.** It replaces R1's profile.
+6. **R6 snowflakes.**
+
+The old near sheets (W4.2) stay behind their switch until R1 is accepted; the far medium (W4.3) stays.
+
+### 19.3 Overcast's weather ported whole (ruling B405, 2026-12-17; amends 19.1–19.2)
+
+The owner chose one complete open-source weather, Overcast (alanfischer/overcast, Godot 4, MIT), after seeing the open
+projects' own published pictures side by side. It is ported into our passes in WGSL and changed only where our rules force it.
+
+**Built (2026-12-17):**
+- **O1, the drops and flakes** (`rain_particles.wesl`). These are Overcast's boxes round the eye (36 m for drops, 24 m for
+  flakes), its counts, sizes, opacities, streak profile and flake sway, tumble and blur. Its rain amount comes from the law's
+  rate as its own forecast reads one, `√(mm/h ÷ 10)`; the snow's share is the law's. Our changes:
+  - the boxes are cubes in the planet's frame, falling along the eye's down;
+  - the fall is kept in whole boxes and a rest, so it never wraps with a jump;
+  - the drops and flakes are lit by the scene's light under the clouds;
+  - they are tested against the scene's depth by hand.
+- **O2, the far rain's streak columns**, 12–50 m on a grid fixed in the world. The grid is carried with the eye's own motion
+  and against the wind on the eye's east, north and up.
+- **O3, the splashes.** They use Overcast's look and counts, placed as Lagarde's are: on the surface the scene's depth shows,
+  kept where it faces up.
+- **O4, the wet ground, puddles and ripples**, in the vendored lighting, forward and deferred alike:
+  - Overcast's wet roughness;
+  - its puddles on flat surfaces where its two-octave noise passes the edge the puddles' level sets;
+  - its three-layer ripples while it rains.
+
+  The noise and the cells stand on a weather lattice at 1.2 m (`vd_client::ground_lattice`'s split of the eye's place, f64 on
+  the CPU). The wet map's fourth channel is the puddles' level: the wet share weighted by each passing rain's heaviness, so only
+  heavy rain fills them. The darkening stays Lekner & Dorf's law (Overcast's ×0.6 is within a few percent of it for soil).
+
+- **O5, the lying snow** (2026-12-18), in the vendored lighting after the wetting: Overcast's dusting on what faces up (its
+  three noise octaves on the weather's lattice, the texture's hollows filled first, the frayed edge, a layer over all once
+  settled), the snow white, rough, its normal rounded toward the up. Its amount is the season's pack at the surface's own height,
+  the ground's own band rows (`season_snow_at`), so the dusting and the ground's snow agree.
+- **The foliage stays dry of the wet look and the dusting** (`STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT`, a G-buffer flag bit; the
+  tree pass's cards and the crowns' pictures). Overcast wets only the materials that take its shader, the ground and what is
+  built; wet blades at its roughness turned the meadow blue-grey.
+- **The haze** is the measured law's (ruling B406); Overcast's density stays a bench switch, `VD_RAIN_HAZE=overcast`.
+
+**OWED:**
+- **O5's snow field and drifts:** Overcast's per-cell depth held over the rain floor and its wind drifts.
+- **O6, the shelter** (the rain floor: no drops, splashes or wet ground under cover), ice, dust, lightning and sound.
+- **The splash's ring on standing water.** The puddles' ripples stand in for it.
+- **The plane switch's band** for the far grid, which stands on the eye's tangent axes.

@@ -8,7 +8,7 @@ use bevy_ecs::{
     resource::Resource,
     world::{FromWorld, World},
 };
-use bevy_math::{Mat4, Vec4};
+use bevy_math::{Mat4, UVec4, Vec4};
 use bevy_render::{
     render_resource::{
         Buffer, Extent3d, ShaderType, TextureDescriptor, TextureDimension, TextureFormat,
@@ -41,6 +41,21 @@ pub struct CloudShadowUniform {
     /// ★ The cloud droplets' asymmetry (ruling B157): the slab law's `g`, the droplets' phase's mean cosine at the body's
     /// droplets (the clouds' own light and the ground's under them read one value).
     pub droplet_g: f32,
+    /// VOXELDUST PATCH (WP5 W5.2): THE WET GROUND'S MAP — the clouds' cover map's frame in the planet's axes (its centre, east,
+    /// north; its reach: x the cap's angular radius, z one once baked); its third channel the ground's wetness.
+    pub wet_centre: Vec4,
+    pub wet_east: Vec4,
+    pub wet_north: Vec4,
+    pub wet_reach: Vec4,
+    /// VOXELDUST PATCH (ruling B405, Overcast's puddles and ripples): the eye's place split on the weather's lattice, one row a
+    /// body plane (across x, y, z): the integer skewed base's two words, then the skewed fraction's two (their bits) —
+    /// `vd_client::ground_lattice::split` at `WEATHER_PERIOD_M`.
+    pub weather_x: UVec4,
+    pub weather_y: UVec4,
+    pub weather_z: UVec4,
+    /// VOXELDUST PATCH (ruling B405, Overcast's lying snow): the season's snow line as a radius from the body's centre (m), the
+    /// snow's depth a metre over it, one where it applies.
+    pub snow_line: Vec4,
 }
 
 /// A view's map (a two-dimensional array, a layer a cascade) and its statement's buffer.
@@ -48,6 +63,8 @@ pub struct CloudShadowUniform {
 pub struct ViewCloudShadow {
     pub texture: TextureView,
     pub uniform: Buffer,
+    /// VOXELDUST PATCH (WP5 W5.2): the view's cover map (the wet ground's in its third channel).
+    pub wet: TextureView,
 }
 
 /// The map a view without clouds binds: one texel, and a statement of no cascades.
@@ -55,6 +72,8 @@ pub struct ViewCloudShadow {
 pub struct CloudShadowFallback {
     pub texture: TextureView,
     pub uniform: Buffer,
+    /// VOXELDUST PATCH (WP5 W5.2): one empty texel (no wet ground).
+    pub wet: TextureView,
 }
 
 impl FromWorld for CloudShadowFallback {
@@ -87,6 +106,26 @@ impl FromWorld for CloudShadowFallback {
             .buffer()
             .expect("a written uniform has its buffer")
             .clone();
-        Self { texture, uniform }
+        let wet = device
+            .create_texture(&TextureDescriptor {
+                label: Some("cloud_wet_fallback"),
+                size: Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor::default());
+        Self {
+            texture,
+            uniform,
+            wet,
+        }
     }
 }

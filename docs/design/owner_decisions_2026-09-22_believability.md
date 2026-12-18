@@ -7102,3 +7102,69 @@ every drawn term at its sea-level value).
 **Ruling** (the owner: **"Barometric law (Recommended)"**): (a) THE DRAG READS THE BAROMETRIC LAW all the way down (a hull 4 km down
 in a dry basin feels about 1.6 times the sea's air); B26's hold stays a rule of the LOOK only. W4.4 builds the medium (the air's
 density by height from the told charter) and the wind (the climate's season wind by place) in the planet's physics.
+
+## B404 — THE WEATHER'S LOOK PORTED FROM PROVEN TECHNIQUES, THE BEST FOR EACH EFFECT (2026-12-17)
+
+**Context.** The owner asked for films of the weather on foot. The first films of today's own drawing, at the law's own rain
+(0.5–1 mm/h over the southern land) and snow (the northwest range), showed it falls short:
+- the near rain draws no streak a viewer sees;
+- the falling snow draws only a white veil, with no flake near the eye;
+- the rain's scene reads greyer and flatter.
+
+Two defects were cured on the way:
+- every capture since WP5 ran with the clouds off (`CAP_CLOUDS`), so the "dry" wet pairs were void;
+- the climate textures were read through the sampler's 8-bit weights, so the rain and wet fields ended at straight lines
+  kilometres long (B233). Every climate read is now gathered and weighted in full precision.
+
+The owner: *"Don't you want to use ready shaders which already proven a good quality for those effects?"* A survey (read-only;
+notes in the session's scratch `weather_fx_survey_notes.md`) found no complete open-source weather renderer of AAA quality under
+a licence the game can ship:
+- Unity's sample is Unity-only;
+- Unreal and CryEngine are under their EULAs;
+- Veloren is GPL;
+- Wicked Engine (MIT) is complete but demo-level.
+
+**Ruling** (the owner: **"Best proven per effect (Recommended)"**): THE WEATHER'S LOOK IS PORTED, THE BEST PROVEN TECHNIQUE FOR EACH
+EFFECT, into our own passes, with no plugin (as B106 and B132):
+- **The wet surfaces, puddles, ripples and splashes**: Sébastien Lagarde's Remember Me rain (a shipped AAA game), rewritten from
+  his published articles (his snippets carry no licence).
+- **The rain's streaks**: NVIDIA's rain technique (Tariq 2007). Its code is reusable with a notice; NVIDIA's art is not. The
+  streaks' look is baked by us from Garg & Nayar's published model; their database has no stated licence and is not shipped.
+- **The precipitation's shelter**: Wicked Engine's rain blocker (MIT).
+- **The snow's flakes**: on the same particle path.
+
+THE LAWS STAY THE INPUTS: where it rains, how hard, rain or snow, the wind, and how long the ground stays wet. A ported knob is
+bound to its published law where one exists (the drops' spectrum and fall, the ripples' dispersion, the splash threshold, the wet
+albedo); every licence is recorded in THIRD_PARTY_NOTICES.md. The order is the survey's ranking, judged by on-foot films.
+
+## B405 — THE WEATHER'S LOOK IS OVERCAST'S, PORTED WHOLE (2026-12-17; amends B404)
+
+**Context.** After B404 the owner: *"I'm sure there are a lot of good open source solutions"*. A wider search found:
+- Bevy: bevy_atmos (Bevy 0.19, MIT/Apache), bevy_elements (Bevy 0.20, MIT/Apache, AI-written by its README), bevy_weather (MIT);
+- Godot: Overcast (alanfischer/overcast, MIT), TCA Weather System, NIMBLUX Lite;
+- Unity: several MIT puddle and ripple shaders.
+
+All are new and small; the proven engines' weather (Unity, Unreal, CryEngine) is under licences the game cannot ship. The owner saw
+each project's own published pictures side by side.
+
+**Ruling** (the owner: **"Port Overcast whole (Recommended)"**): THE WEATHER'S LOOK IS OVERCAST'S, ported whole into our own
+passes and translated to WGSL, with no plugin (as B106 and B132):
+- its rain (the streaks, the far rain's haze, the splashes);
+- its snow (the flakes, the lying snow kept off under cover);
+- its wet ground, puddles and ripples;
+- its shelter (rain kept out from under roofs).
+
+It is changed only where our rules force: our sky, clouds and air stay takram's and the vendored Bevy's; the laws stay the inputs
+(where it rains, how hard, rain or snow, the wind, the drying). The MIT licence is recorded in THIRD_PARTY_NOTICES.md. B404's own
+particle pass (slice R1) is the control until Overcast's rain replaces it.
+
+## B406 — THE RAIN'S HAZE IS THE MEASURED LAW, NOT OVERCAST'S (2026-12-18; under B405)
+
+**Context.** Overcast's rain hazes the rain-filled air by `0.04 m⁻¹ × storm²` (its storm 0.55 at the lightest rain, one at a
+downpour), about 25× the measured rain extinction (Marshall & Palmer's second moment; Atlas 1953 measured visibility
+`11.6·R^−0.63` km). In drizzle that would cut visibility to ~150 m; at 10 mm/h the air is grey within ~25 m. The owner saw the
+same 10 mm/h downpour in the pine meadow both ways (the law's medium against Overcast's, the bench's `VD_RAIN_HAZE=overcast`).
+
+**Ruling** (the owner: **"Measured law (Recommended)"**): THE HAZE IS THE LAW'S FAR MEDIUM (W4.3), unchanged. Heavy rain reads
+by Overcast's streaks, far streaks, splashes, puddles and ripples; the distance stays as clear as measurements say.
+`VD_RAIN_HAZE=overcast` stays a bench switch only.

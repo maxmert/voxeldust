@@ -208,6 +208,8 @@ fn rain_fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var drawn = Drawn(vec3<f32>(0.0), 1.0);
     let rate = r.x;
     let snow = r.y;
+    // (With the particles on, ruling B404's slice R1, they draw the rain; the sheets keep the snow's flakes until R6.)
+    @if(!NO_RAIN_SHEETS)
     if snow < 0.999 {
         drawn = sheets(
             dir, scene, rain_view.pixel.x, r.w, here.rain_axis, here.rain_across,

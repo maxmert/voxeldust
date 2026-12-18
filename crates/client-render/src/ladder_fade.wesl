@@ -3059,7 +3059,8 @@ fn wet_albedo(dry: vec3<f32>) -> vec3<f32> {
 fn snow_over(height_m: f32, sin_lat: f32) -> f32 {
     let line = table.rows[2u * table.clock.w];
     let at = line.x + line.y * sin_lat * sin_lat + line.z * abs(sin_lat);
-    return select(0.0, 1.0, (line.w > 0.5) && (height_m >= at));
+    // (WP5 W5.1) or the season's pack holds snow there.
+    return select(0.0, 1.0, ((line.w > 0.5) && (height_m >= at)) || season_snow_depth(height_m, sin_lat) > 0.0);
 }
 
 // ★ THE SNOW LINE AT A FACET (ruling B279; `vd_client::surface::snow_edge_row`, the row after the snow line's): the line
@@ -3093,6 +3094,44 @@ fn snow_line_at(sin_lat: f32, n_dot_pole: f32) -> f32 {
         return at;
     }
     return at + edge.x * (melt_sun(sin_lat, n_dot_pole, edge) - melt_sun(sin_lat, sin_lat, edge));
+}
+
+// ★ THE SEASON'S SNOW (WP5 W5.1; `vd_client::season_snow::zonal_rows`): the band table's block after the ladder head (the pole
+// row's last word names the ladder head's first row, `LADDER_HEAD_ROWS` rows): a header `[bands, 1, 0, 0]`, then two latitude
+// bands a row `[line, gain, line, gain]` south first — the season pack's line over the ladder radius over each band's land and
+// its snow's depth a metre over it. Between the bands' centres linearly; a band with no seasonal snow stands at the pack's top
+// (its levels' last), so the line climbs smoothly into it — no edge along a parallel.
+const SEASON_LADDER_HEAD_ROWS: u32 = 2u;
+const SEASON_TOP_M: f32 = 9100.0;
+
+fn season_band(at: u32, i: u32) -> vec2<f32> {
+    let row = table.rows[at + 1u + i / 2u];
+    let pair = select(row.xy, row.zw, (i & 1u) == 1u);
+    return vec2<f32>(min(pair.x, SEASON_TOP_M), pair.y);
+}
+
+// The season's line (metres over the ladder radius) and the depth a metre over it at a latitude whose sine is `sin_lat`; the
+// top and nought with no block.
+fn season_snow_at(sin_lat: f32) -> vec2<f32> {
+    let head = u32(max(table.pole.w, 0.0));
+    if head == 0u {
+        return vec2<f32>(SEASON_TOP_M, 0.0);
+    }
+    let at = head + SEASON_LADDER_HEAD_ROWS;
+    let bands = u32(table.rows[at].x);
+    if bands < 2u {
+        return vec2<f32>(SEASON_TOP_M, 0.0);
+    }
+    let x = clamp((asin(clamp(sin_lat, -1.0, 1.0)) / 3.14159265 + 0.5) * f32(bands) - 0.5, 0.0, f32(bands - 1u));
+    let i = u32(floor(x));
+    let j = min(i + 1u, bands - 1u);
+    return mix(season_band(at, i), season_band(at, j), x - f32(i));
+}
+
+// The season pack's snow depth at a height over the ladder radius `height_m` and a latitude's sine (nought or under: none).
+fn season_snow_depth(height_m: f32, sin_lat: f32) -> f32 {
+    let s = season_snow_at(sin_lat);
+    return s.y * (height_m - s.x);
 }
 
 // How whole the rung is at a distance: one below its fade-out band, zero past it.
@@ -4069,8 +4108,15 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
     // deposit's edge the ground's own contour.
     @if(DETAIL_MAP)
     let deposit = select(0.0, snow_deposit_m(wa.corner, wa.place, wa.page), line_drawn && band_gain > 0.0);
+    // ★ AND THE SEASON'S PACK (WP5 W5.1, [`season_snow_depth`]): the snow a place holds the larger of the year-round cover and
+    // the season's pack at its height, each held by the slope's law.
     @if(DETAIL_MAP)
-    let snow = snow_held_share(tan2, above_line + deposit / max(band_gain, 1e-6), band_gain);
+    let season_depth = select(0.0, season_snow_depth(over_ladder, sin_lat), over_ladder > -1.0e29);
+    @if(DETAIL_MAP)
+    let snow = max(
+        snow_held_share(tan2, above_line + deposit / max(band_gain, 1e-6), band_gain),
+        snow_held_share(tan2, season_depth, 1.0),
+    );
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)

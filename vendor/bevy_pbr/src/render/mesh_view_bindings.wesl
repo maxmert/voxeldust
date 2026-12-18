@@ -101,6 +101,8 @@ const VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE: u32 = 64u;
 // statement.
 @group(0) @binding(39) var cloud_shadow_texture: texture_2d_array<f32>;
 @group(0) @binding(40) var<uniform> cloud_shadow: atmosphere_types::CloudShadow;
+// VOXELDUST PATCH (WP5 W5.2, 2026-12-17): the wet ground's map (the clouds' cover map; its third channel the wetness).
+@group(0) @binding(41) var cloud_wet_texture: texture_2d<f32>;
 }
 
 @if(BLUE_NOISE_TEXTURE)

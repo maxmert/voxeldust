@@ -14269,7 +14269,18 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
 - BUILT (ruling B403, WQ13 (a)): W4.4 THE AIR IN THE PHYSICS — `vd_core::law::MediumFn`, `vd_sim::stub::drive::RealmMedium`, the
   drag against the air's own velocity; `vd_bins::air` builds the body's air from its told charter by the barometric law (over and
   under the sea's level, no cap) and its climate's year-mean wind (the design §18.3).
-- 🟥 OWED: WP5 (lying snow, wet ground, the rain's marks on water) and WP6. M-RAIN's cost (walking and 528 m/s) and G-RAIN-R9 (the
+- BUILT (2026-12-17, WP5; the design §18.4): W5.1 THE SEASON'S SNOW PACK (`vd_client::season_snow`: a bucket a 100 m level a
+  climate cell through the year by the energy balance; the season's line by latitude band over land in the band table's last block,
+  the ground taking the larger of the year-round cover and the pack; `VD_SEASON_SNOW=0`); W5.2 THE GROUND WET BY THE RAIN THAT PASSED
+  (the cover map's third channel by the frozen-field downwind integral over Penman's drying time; the vendored lighting wets every
+  lit surface by Lekner & Dorf's law, binding 41; `VD_WET=0`, `VD_WET=hold`, view 22). The season set from orbit judged; THE WET
+  LOOK NOT YET SEEN in a picture (the stands where the law wets land need a capture with the disk over its guard).
+- BUILT (2026-12-17, rulings B404 → B405): THE WEATHER'S LOOK IS OVERCAST'S, ported whole (the design §19.3): its drops,
+  flakes, far streaks, splashes, wet roughness, puddles and ripples, the law's rate and snow share its inputs
+  (`rain_particles.wesl`, the vendored lighting); `VD_RAIN_PARTICLES=0` the sheets (W4.2) as the control. The climate
+  textures read in full precision (the rain's and wet ground's straight edges); precipitation round an eye inside its cloud.
+- 🟥 OWED (Overcast's haze ruled: the measured law, B406): O5's lying snow's field and drifts; O6
+  the shelter (rain floor), ice, dust, lightning, sound; the splash's ring; per-place season lines; WP6. M-RAIN's cost (walking and 528 m/s) and G-RAIN-R9 (the
   bands' hand-over) unmeasured; the air's season wind, its profile with height and the storms' winds; HR5 of the new code.
 - 🟧 REGISTERED interims (§18.1): Earth's air in the fall speeds (Beard 1976 per body); the eye's integration time fixed at 25 ms (its
   rise in the dark); a flake's bulk density 100 kg/m³ and no flutter; no drop along the sheets' axis; streaks cut at seven cells; one

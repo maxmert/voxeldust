@@ -322,10 +322,291 @@ fn calculate_contact_shadow(
     return 1.0;
 }
 
+// VOXELDUST PATCH (WP5 W5.2, 2026-12-17; ruling B405 Overcast's puddles and ripples): THE SURFACE WET BY THE RAIN THAT PASSED.
+// The clouds' cover map (the game's `clouds_media.wesl`'s `wet_words_over`) holds in its second channel the share of a place
+// under rain now, in its third the share a film of rain still wets (the rain now and the rain the wind carried on over the
+// season's drying time), in its fourth the puddles' level (that share weighted by each rain's heaviness: only a downpour fills
+// them). A lit surface there is wet through by Lekner & Dorf 1988's law (water over a mineral of index 2, each colour channel
+// alone; the game's `vd_client::wet::LEKNER_DORF`) as far as it is porous (one less its metalness), its roughness Overcast's
+// (`addons/overcast/shaders/wet.gdshaderinc`, MIT: wet toward 0.3 at most, a puddle 0.02); on flat ground Overcast's PUDDLES
+// (where its noise passes the edge the puddles' level sets) darker under the water, mirror-smooth and brighter in their
+// reflection, and while it rains Overcast's RIPPLES (rings spreading where drops land, three offset layers of cells a third of a
+// metre, a ring 0.7 s). The noise and the cells stand on the weather's lattice: the eye's place split in f64 by the client
+// (`cloud_shadow.weather_*`), each pixel's small offset from the eye added in f32, so every cell is the world's own. In the
+// forward pass and the deferred lighting alike; nought off the map.
+@if(ATMOSPHERE && !PREPASS_FRAGMENT)
+fn rain_ground_words(P: vec3<f32>) -> vec4<f32> {
+    let s = view_bindings::cloud_shadow;
+    if s.wet_reach.z < 0.5 || s.wet_reach.x <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let P_as = (view_bindings::atmosphere.world_to_atmosphere * vec4(P, 1.0)).xyz;
+    let n = normalize((s.planet_from_render * vec4(P_as, 0.0)).xyz);
+    let alpha = 2.0 * asin(min(0.5 * length(n - s.wet_centre.xyz), 1.0));
+    let t = vec2<f32>(dot(n, s.wet_east.xyz), dot(n, s.wet_north.xyz));
+    let l = length(t);
+    let r = alpha / s.wet_reach.x;
+    if r >= 1.0 - 2.0 / f32(textureDimensions(view_bindings::cloud_wet_texture).x) {
+        return vec4<f32>(0.0);
+    }
+    let dir = select(vec2<f32>(0.0), t / l, l > 1.0e-12);
+    let uv = vec2<f32>(0.5) + 0.5 * r * dir;
+    return clamp(
+        textureSampleLevel(view_bindings::cloud_wet_texture, view_bindings::atmosphere_transmittance_sampler, uv, 0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(1.0),
+    );
+}
+
+const RAIN_WET_LEKNER_DORF: vec3<f32> = vec3<f32>(0.02037, 0.47459, 1.08192);
+
+fn rain_wet_albedo(dry: vec3<f32>) -> vec3<f32> {
+    // `a_d` the dry surface's absorptance (one less its albedo), as the game's own law reads it.
+    let a_d = 1.0 - dry;
+    let a_w = a_d * ((1.0 - a_d) * RAIN_WET_LEKNER_DORF.z + a_d);
+    return 1.0 - (1.0 - RAIN_WET_LEKNER_DORF.x) * a_w / (1.0 - RAIN_WET_LEKNER_DORF.y * (1.0 - a_w));
+}
+
+// The weather's lattice (the game's `clouds.rs`'s `WEATHER_PERIOD_M`; `vd_client::ground_lattice`'s skew, Mikkelsen's `2√3`).
+const WEATHER_PERIOD_M: f32 = 1.2;
+const WEATHER_HEX: f32 = 3.4641016;
+// Overcast's ripples (`wet.gdshaderinc`): layers, a ring's life (s), its wavelength and reach (in cells), the tilt it puts on
+// the water; its puddles' noise, two octaves at about 0.55 and 2.3 a metre (here whole groups of the lattice's cells: 5 and 1).
+const RIPPLE_LAYERS: u32 = 3u;
+const RIPPLE_LIFE_S: f32 = 0.7;
+const RIPPLE_WAVE: f32 = 40.0;
+const RIPPLE_REACH: f32 = 0.32;
+const RIPPLE_TILT: f32 = 0.35;
+const PUDDLE_COARSE_CELLS: i32 = 5;
+const PUDDLE_FINE_CELLS: i32 = 1;
+const PUDDLE_PLANE_BAND: f32 = 0.08;
+
+// A point on the weather's lattice of one body plane: the integer base and the skewed coordinate past it.
+struct WeatherPoint {
+    base: vec2<i32>,
+    s: vec2<f32>,
+}
+
+fn weather_point(row: vec4<u32>, uv: vec2<f32>) -> WeatherPoint {
+    let st = uv / WEATHER_PERIOD_M * WEATHER_HEX;
+    return WeatherPoint(
+        bitcast<vec2<i32>>(row.xy),
+        bitcast<vec2<f32>>(row.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054),
+    );
+}
+
+fn weather_hash(cell: vec2<i32>, salt: u32) -> f32 {
+    var v = vec3<u32>(bitcast<u32>(cell.x), bitcast<u32>(cell.y), salt) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return f32(v.x >> 8u) / 16777216.0;
+}
+
+fn weather_floor_div(a: vec2<i32>, k: i32) -> vec2<i32> {
+    return (a - (((a % k) + k) % k)) / k;
+}
+
+// Overcast's value noise over groups of `k` cells, exact at any distance from the body's centre.
+fn weather_noise(w: WeatherPoint, k: i32, salt: u32) -> f32 {
+    let cell = floor(w.s);
+    let g = w.base + vec2<i32>(cell);
+    let q = weather_floor_div(g, k);
+    let r = (vec2<f32>(g - q * k) + (w.s - cell)) / f32(k);
+    let f = r * r * (3.0 - 2.0 * r);
+    return mix(
+        mix(weather_hash(q, salt), weather_hash(q + vec2<i32>(1, 0), salt), f.x),
+        mix(weather_hash(q + vec2<i32>(0, 1), salt), weather_hash(q + vec2<i32>(1, 1), salt), f.x),
+        f.y,
+    );
+}
+
+// Overcast's ripple slope at a point: the rings' height gradient along the plane's two axes (per cell).
+fn weather_ripples(w: WeatherPoint, rainfall: f32, time: f32) -> vec2<f32> {
+    var slope = vec2<f32>(0.0);
+    let cell_m = WEATHER_PERIOD_M / WEATHER_HEX;
+    for (var layer = 0u; layer < RIPPLE_LAYERS; layer++) {
+        let q = w.s + f32(layer) * vec2<f32>(0.37, 0.61);
+        let cell = floor(q);
+        let g = w.base + vec2<i32>(cell);
+        let t = time / RIPPLE_LIFE_S + weather_hash(g, 17u + layer);
+        let cycle = u32(i32(floor(t)) & 0x7fffffff);
+        let age = fract(t);
+        // Each turn of the cell may or may not have a drop land in it, by how hard it is raining.
+        let salt = cycle * 8u + layer;
+        if weather_hash(g, 0x51ed270bu ^ salt) > rainfall {
+            continue;
+        }
+        let centre = 0.35 + 0.3 * vec2<f32>(weather_hash(g, 0x2c1b3c6du ^ salt), weather_hash(g, 0x297a2d39u ^ salt));
+        let ds = fract(q) - centre;
+        // The skewed cell's offset in metres along the plane's axes.
+        let d = vec2<f32>(ds.x + 0.5 * ds.y, 0.8660254 * ds.y) * cell_m;
+        let r = length(d);
+        let x = (r / cell_m - age * RIPPLE_REACH) * RIPPLE_WAVE;
+        let env = exp(-x * x * 0.3) * (1.0 - age) * (1.0 - age);
+        slope += d / max(r, 1.0e-6) * cos(x) * env;
+    }
+    return slope;
+}
+
+// The plane's two axes in the body's frame (across x the (y, z) plane, across y (x, z), across z (x, y)).
+fn weather_axes(plane: u32) -> mat2x3<f32> {
+    if plane == 0u {
+        return mat2x3<f32>(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    }
+    if plane == 1u {
+        return mat2x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    }
+    return mat2x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0));
+}
+
+fn weather_row(plane: u32) -> vec4<u32> {
+    let s = view_bindings::cloud_shadow;
+    if plane == 0u {
+        return s.weather_x;
+    }
+    if plane == 1u {
+        return s.weather_y;
+    }
+    return s.weather_z;
+}
+
+// One plane's puddle noise (x) and ripple slope in the body's frame (yzw).
+fn weather_plane(plane: u32, d: vec3<f32>, rainfall: f32, time: f32, ripples: bool) -> vec4<f32> {
+    let axes = weather_axes(plane);
+    let w = weather_point(weather_row(plane), vec2<f32>(dot(d, axes[0]), dot(d, axes[1])));
+    let noise = weather_noise(w, PUDDLE_COARSE_CELLS, 0x68e31da4u) * 0.7 + weather_noise(w, PUDDLE_FINE_CELLS, 0xb5297a4du) * 0.3;
+    var grad = vec3<f32>(0.0);
+    if ripples {
+        let s = weather_ripples(w, rainfall, time);
+        grad = axes[0] * s.x + axes[1] * s.y;
+    }
+    return vec4<f32>(noise, grad);
+}
+
+// Overcast's lying snow (`snow.gdshaderinc`): the even layer that covers all (m), its albedo, the dark a dusting fills first.
+const SNOW_LAYER_M: f32 = 0.3;
+const SNOW_EDGE: f32 = 0.3;
+const SNOW_ALBEDO_OVERCAST: vec3<f32> = vec3<f32>(0.8, 0.82, 0.85);
+const SNOW_HOLLOWS: f32 = 1.2;
+const SNOW_GROUND: f32 = 0.4;
+const SNOW_FRAY: f32 = 0.5;
+
+// The weather's lattice point of the plane the ground's up `up` (the planet's frame) leans on most, at the offset `d` from the
+// eye (the planet's frame, m).
+fn weather_major(up: vec3<f32>, d: vec3<f32>) -> WeatherPoint {
+    let m = abs(up);
+    let major = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+    let axes = weather_axes(major);
+    return weather_point(weather_row(major), vec2<f32>(dot(d, axes[0]), dot(d, axes[1])));
+}
+
+fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
+    var out = raw;
+@if(ATMOSPHERE && !PREPASS_FRAGMENT) {
+    let s = view_bindings::cloud_shadow;
+    // The foliage's cards stay as they are (Overcast wets and snows the ground and what is built).
+    if (raw.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT) != 0u {
+        return out;
+    }
+    let words = rain_ground_words(raw.world_position.xyz);
+    let wet = words.z;
+    let P_as = (view_bindings::atmosphere.world_to_atmosphere * vec4(raw.world_position.xyz, 1.0)).xyz;
+    let up_render = normalize(P_as);
+    let up = normalize((s.planet_from_render * vec4(P_as, 0.0)).xyz);
+    let d = (s.planet_from_render * vec4(raw.world_position.xyz - view_bindings::view.world_position, 0.0)).xyz;
+    var albedo = raw.material.base_color.rgb;
+    var rough = raw.material.perceptual_roughness;
+    var reflectance = raw.material.reflectance;
+    var normal = raw.N;
+    if wet > 0.0 {
+        let porous = 1.0 - raw.material.metallic;
+        albedo = mix(albedo, rain_wet_albedo(albedo), wet * porous);
+        rough = mix(rough, min(rough, 0.3), wet);
+        // ★ OVERCAST'S PUDDLES on what faces up, and its RIPPLES on them while it rains.
+        let puddles = words.w;
+        if puddles > 0.0 && dot(raw.N, up_render) > 0.95 {
+            // How hard it rains here now: the share under rain by the heaviness of the rain that filled the puddles.
+            let rainfall = words.y * clamp(puddles / max(wet, 1.0e-3), 0.0, 1.0);
+            // Too small to see from here, the rings would only shimmer (Overcast's footprint against the cells).
+            let pixel_m = length(raw.world_position.xyz - view_bindings::view.world_position) * 2.0
+                / (view_bindings::view.clip_from_view[1][1] * view_bindings::view.main_pass_viewport.w);
+            let ripple_k = smoothstep(0.15, 0.05, pixel_m * WEATHER_HEX / WEATHER_PERIOD_M);
+            let ripples = rainfall > 0.0 && ripple_k > 0.0;
+            let time = view_bindings::globals.time;
+            // The plane the ground's up leans on most, the next one blended in the band where the two swap.
+            let m = abs(up);
+            let major = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+            let rest = select(vec2<u32>(0u, 1u), select(vec2<u32>(0u, 2u), vec2<u32>(1u, 2u), major == 0u), major != 2u);
+            let mm = vec3<f32>(m.x, m.y, m.z);
+            let second = select(rest.y, rest.x, mm[rest.x] >= mm[rest.y]);
+            let share = 0.5 * clamp(1.0 - (mm[major] - mm[second]) / PUDDLE_PLANE_BAND, 0.0, 1.0);
+            var read = weather_plane(major, d, rainfall, time, ripples) * (1.0 - share);
+            if share > 0.0 {
+                read += weather_plane(second, d, rainfall, time, ripples) * share;
+            }
+            let edge = mix(1.05, 0.55, puddles);
+            let pool = smoothstep(edge, edge + 0.05, read.x);
+            if pool > 0.0 {
+                // The ripples' slope, on the surface (its radial part off) and into render space.
+                let grad_planet = read.yzw - up * dot(read.yzw, up);
+                let grad = (transpose(s.planet_from_render) * vec4(grad_planet, 0.0)).xyz * pool * ripple_k;
+                let shine = clamp(1.0 + (grad_planet.x + grad_planet.y + grad_planet.z) * pool * ripple_k * 1.2, 0.2, 2.5);
+                albedo *= mix(1.0, 0.6, pool);
+                rough = mix(rough, 0.02, pool);
+                reflectance = clamp(mix(reflectance, vec3<f32>(1.0), pool) * shine, vec3<f32>(0.0), vec3<f32>(1.0));
+                normal = normalize(normal - grad * RIPPLE_TILT);
+            }
+        }
+    }
+    // ★ OVERCAST'S LYING SNOW (`snow.gdshaderinc`), after the wetting: the season's pack at this height (the ground's own rows,
+    // `s.snow_line`: the depth over Overcast's even layer, 0.3 m, its settled share), only on what faces up — a dusting in
+    // patches first (its noise, three octaves on the weather's lattice at about 0.45, 1.9 and 8 a metre: groups of 6, 2 and one
+    // cell), the texture's dark hollows filled first, the edge frayed; then a layer over all of it. White, rough and dull where
+    // it lies, its normal rounded toward the up.
+    if s.snow_line.z > 0.5 {
+        let lying = clamp(s.snow_line.y * (length(P_as) - s.snow_line.x) / SNOW_LAYER_M, 0.0, 1.0);
+        let ny = dot(raw.world_normal, up_render);
+        if lying > 0.0 && ny >= 0.4 {
+            let slope = smoothstep(0.4, 0.55, ny) * mix(0.8, 1.0, smoothstep(0.55, 0.9, ny));
+            let settled = lying * slope;
+            let w = weather_major(up, d);
+            let n = weather_noise(w, 6, 0x1b873593u) * 0.6 + weather_noise(w, 2, 0xcc9e2d51u) * 0.3
+                + weather_noise(w, 1, 0xe6546b64u) * 0.1;
+            let fray = (weather_noise(w, 1, 0x85ebca6bu) - 0.5) * SNOW_FRAY;
+            let ground = pow(dot(albedo, vec3<f32>(0.333)), 1.0 / 2.2);
+            let hollow = (SNOW_GROUND - ground) * SNOW_HOLLOWS;
+            let height = settled * 1.6 - 1.0 + n + fray + hollow;
+            let thin = mix(0.55, 1.0, smoothstep(0.2, 0.9, settled));
+            let k = clamp(height / SNOW_EDGE, 0.0, 1.0) * thin;
+            if k > 0.0 {
+                // Packed and drifted a little brighter here and duller there, over metres.
+                let snow = SNOW_ALBEDO_OVERCAST * (0.93 + 0.1 * weather_noise(w, 10, 0xc2b2ae35u) + 0.04 * weather_noise(w, 2, 0x27d4eb2fu));
+                albedo = mix(albedo, snow, k);
+                rough = mix(rough, 0.75, k);
+                reflectance = mix(reflectance, vec3<f32>(0.35), k);
+                normal = normalize(mix(normal, up_render, k * 0.6));
+            }
+        }
+    }
+    out.material.base_color = vec4<f32>(albedo, raw.material.base_color.a);
+    out.material.perceptual_roughness = rough;
+    out.material.reflectance = reflectance;
+    out.N = normal;
+}
+    return out;
+}
+
 @if(!PREPASS_FRAGMENT)
 fn apply_pbr_lighting(
-    in: pbr_types::PbrInput,
+    in_raw: pbr_types::PbrInput,
 ) -> vec4<f32> {
+    // VOXELDUST PATCH (WP5 W5.2): the surface wet by the rain that passed, before its light.
+    let in = wet_by_rain(in_raw);
     var output_color: vec4<f32> = in.material.base_color;
 
     let emissive = in.material.emissive;

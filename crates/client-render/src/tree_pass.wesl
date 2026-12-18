@@ -14,7 +14,7 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 @if(MOTION) import bevy_pbr::prepass::bindings as prepass_bindings;
 @if(GBUFFER_PASS) import bevy_pbr::deferred::functions::deferred_gbuffer_from_pbr_input;
-@if(GBUFFER_PASS) import bevy_pbr::render::pbr_types::{pbr_input_new, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT};
+@if(GBUFFER_PASS) import bevy_pbr::render::pbr_types::{pbr_input_new, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT};
 @if(GBUFFER_PASS) import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 
 // The batch's frame this frame and last: `origin.xyz` the frame's origin against the eye (metres), `facing` its rotation (a
@@ -1045,7 +1045,8 @@ fn fragment(in: Varyings) -> GbufferOut {
     pbr.material.base_color = vec4<f32>(sfc.albedo, 1.0);
     pbr.material.perceptual_roughness = 0.8;
     pbr.material.metallic = 0.0;
-    pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    // (ruling B405) A crown's picture is its foliage: the rain's wet look leaves it as it is.
+    pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT | STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT;
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
     // (B365's bench `VD_BENCH_PICTURES_UNSHADOWED=1`: the pictures drawn without the shadow maps — the measured shade's control.)
     @if(PICTURES_UNSHADOWED)
@@ -1108,6 +1109,11 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     pbr.material.perceptual_roughness = orm.g;
     pbr.material.metallic = orm.b;
     pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    // (ruling B405) The foliage's cards (leaves, needles, blades) stay as they are under the rain's wet look; bark and rock wet.
+    @if(CUTOUT)
+    {
+        pbr.material.flags |= STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT;
+    }
     pbr.diffuse_occlusion = vec3<f32>(orm.r);
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
     // ★ The crowns' own shade (B367; one for the grass and the rocks; the bench's `VD_BENCH_OWN_SHADE=0` off).
