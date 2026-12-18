@@ -822,4 +822,23 @@ pub struct StubStats {
     /// ★ 2d, D3 (§3.68 item 4): crossings that waited W ticks for their dot's adopt (`PendingCrossings`) and left. A live
     /// saga sends its crossing again.
     pub crossings_waited_out: u64,
+    /// ★ PH52 (the step 1 plan's §3.83 item 3): rows of things at rest put into the realm's own store (a rest or a
+    /// change of stay).
+    pub rest_rows_put: u64,
+    /// ★ PH52 (item 3): rows of things at rest deleted (a wake).
+    pub rest_rows_deleted: u64,
+    /// ★ PH52 (item 4): the commits that `stub::rest_rows` made, at most one a tick.
+    pub rest_rows_commits: u64,
+    /// ★ PH52 (item 2): things at rest that went dormant (their dwell ended and their row was proven).
+    pub things_gone_dormant: u64,
+    /// ★ PH52 (item 6): things at rest planted from the realm's own store, at its boot or at a lease after a
+    /// self-fence.
+    pub rest_rows_restored: u64,
+    /// ★ PH52 (item 6): rows not planted because the book holds their thing already.
+    pub rest_rows_restore_skipped: u64,
+    /// ★ PH52 (item 6): rows that do not decode: kept in the store, never planted, never defaulted.
+    pub rest_rows_unreadable: u64,
+    /// ★ PH52 (item 5): moving copies that the containment did not read at a tick, because the delete of their row is
+    /// not proven yet (the pin).
+    pub crossing_pinned: u64,
 }

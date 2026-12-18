@@ -112,6 +112,9 @@ pub fn register_stub_shard(
     world.insert_resource(OwnedTransients::for_life(life));
     // ★ S1.8: the law's small book of loose things (their rest clocks, the last pass's steps).
     world.insert_resource(crate::stub::loose::LooseLaw::default());
+    // ★ PH52 (the step 1 plan's §3.83): the rows of the things at rest — the dwell's queue, the proof's count, the
+    // pins.
+    world.insert_resource(crate::stub::rest_rows::RestRows::default());
     // task #135 — the CONTAINMENT trigger state. `RealmRegions` defaults EMPTY, so
     // `evaluate_realm_boundaries` early-returns in prod (inert through C-3; seed boot-population is
     // C-5/C-6); tests populate it via `RealmRegions::new`.
@@ -311,6 +314,21 @@ pub fn register_stub_shard(
         )
             .chain()
             .after(emit_realm_frames)
+            .run_if(has_synced),
+    );
+    // ★ PH52 (the step 1 plan's §3.83 items 3 and 6): the boot reads the rows of the things at rest before the law's
+    // step, and the rows follow the book's changes after it, before the fold reads which things at rest are awake.
+    // Group B is at Bevy's chain arity, so each is ordered by `.after`/`.before`, as the retry below.
+    schedule.add_systems(
+        crate::stub::rest_rows::restore_things_at_rest
+            .after(redrive_stranded_crossings)
+            .before(crate::stub::loose::step_loose_things)
+            .run_if(has_synced),
+    );
+    schedule.add_systems(
+        crate::stub::rest_rows::keep_rest_rows
+            .after(crate::stub::loose::step_loose_things)
+            .before(emit_transient_batch)
             .run_if(has_synced),
     );
     // THE PENDING FLUSHES' RETRY (D-TERRAIN-5 item 15): after the stranded-crossing re-drive (a

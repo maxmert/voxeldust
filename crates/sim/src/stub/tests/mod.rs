@@ -38,6 +38,10 @@ mod containment;
 mod copy;
 /// The crossing lane itself: Slice 1d.
 mod crossing;
+/// ★ PH52: a thing at rest goes dormant after its dwell, with its row proven on the disk, and the boot reads the rows
+/// back (the step 1 plan's §3.83 item 11: G-DORMANT-DWELL, -PROOF, -RESTORE, -RESTORE-DWELL, -WAKE, -NO-STORE,
+/// -UNREADABLE, -COUNT and G-PLAYER-STAYS).
+mod dormant;
 /// The fine tiles' ship (B2): the provider's work every tick, the occupant's finished tiles in their parts, paced, each once.
 mod fine_ship;
 /// The ownership hand-off machinery end to end (banner 3581): the dest-side OpenInputSlot adopt, the applied-steps idempotency journal, the ordered saga Demote/Promote/ReHome consumers including source==dest re-own and the retained-ghost collision, the source-ghost lifecycle (take-over proof, hold closure, band-exit Despawn), then the remaining saga-Promote no-op/defer arms, the deferred promote re-driven after the crossing lands, post-marker input at the resume watermark, the idle re-stamp and the slot's fence/watermark guards.
@@ -199,6 +203,8 @@ fn config() -> StubConfig {
         crossing_redrive_budget: 0,
         // ★ Slice 2's part 2d: the rows' life disarmed in the unit rigs (a placing step waits for its head).
         rows_life_ticks: 0,
+        // ★ PH52: the dwell disarmed in the unit rigs (no thing at rest goes dormant); a gate arms it.
+        dormant_after_ticks: 0,
         handoff_hold_ttl_ticks: 0,
         own_coord: StubConfig::root_coord(RealmId::System(7)),
         boot_ticks_p99: 0,

@@ -517,6 +517,49 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     committed" of F4 now reads "committed and pushed on PH51's word"; the merge of the new `perf` waits for its own word
     (the report said that the track asks for it separately); PROCEED: F5 starts, THE THINGS AT REST (D-PHYS-1 (pppp) and
     (qq)), its design and gates first (the step 1 plan's §3.81).
+    ★ PH51's BUILD, F5's PART A AND ITEM 4 (2026-12-17; the step 1 plan's §3.81–§3.82; NOT A RULING; COMMITTED AND
+    PUSHED on PH53's word; the commit of F4 is `ee27210b`; no new field or arm): A THING AT REST COSTS THE CONTAINMENT
+    NOTHING (the scan keeps no row of it: 10 000 crates 0.62 ms → 0.08 µs a tick; (pppp) CURED) and THE REALM READS ITS
+    OCCUPANCY FROM THE BOOK TOO (the beat before the empty return; no byte changes today); the pass
+    `StillThings::walk_at_rest` and a fence that lists the fold alone; G-REST-ROWS, G-REST-DWELL and G-REST-EDGE FAILED
+    on `ee27210b` as predicted and PASS, G-OCCUPIED and its control, the older gates as before; THE PRODUCT MEASURED
+    (G-PARKED: 0.08–0.14 µs a pair, 10 000 observers beside 100 parked hulls 0.13–0.14 s a tick; the prediction FAILED
+    low at 1 and 10 hulls); THE TRIAL OF FORM 2 (work tree only): 133 ms → 23 µs, a parked hull's demand ends at the
+    last crate's rest, vd-sim 882 and G-COUNT pass, a destination that stops NOT RUN (no test topology stops a realm,
+    (aaaaa)); registered (aaaaa)–(ccccc); ★ THE ONE QUESTION OWED: form 1 or form 2 of the fold (§3.81 item 5; the track
+    recommends form 2).
+    ★ PH52 (2026-12-17, "I think Form 2 would be good, but in that case the occupant (crate) should be absolutely stale
+    for quite some time, and we should have the guarantee that it will be there when the shard is booted again"; "With
+    players we should not kill shard, even if they are stale"): FORM 2 ON TWO CONDITIONS — A THING AT REST STOPS LOOKING
+    ONLY AFTER A DWELL (the track proposes 60 s, NOT RULED), AND ITS ROW IS ON THE DISK OF ITS REALM'S OWN STORE BEFORE
+    THAT, SO IT COMES BACK WHEN THE REALM BOOTS AGAIN; A REALM THAT HOLDS A PLAYER NEVER STOPS (the track's reading,
+    NOT RULED: a realm whose only things are dormant may stop; today's `speaks_for` already counts each player, a gate
+    proves it); the design and gates first (the step 1 plan's §3.83: the row follows the rest, the proof by the store's
+    block-on-prior commit, the pin, the boot's one scan); no new field or arm; F5 stayed not committed until PH53's
+    word.
+    ★ PH52's BUILD (2026-12-18; the step 1 plan's §3.84; NOT A RULING; COMMITTED AND PUSHED on PH53's word; no new field
+    or arm): FORM 2 ON THE OWNER'S TWO CONDITIONS — a thing at rest stops looking only after its dwell (60 s, NOT RULED)
+    AND its row's proof on the disk of its realm's own store (`stub/rest_rows.rs`: one row a thing, tag 22; the proof by
+    the store's block-on-prior commit; a woken thing pinned until its delete is on the disk); THE BOOT WAITS FOR ITS
+    WRITER (`Store::flush`), THEN READS THE ROWS IN ONE SCAN, each thing back at its place; a player keeps its realm
+    awake (G-PLAYER-STAYS); TWO DEFECTS FOUND BY READING AND CURED (a row read at a boot proven by the life's first
+    commit; the production store's read sees only the written batches, so the boot waits first); 13 gates PASS on both
+    shard kinds, each control FAILED as predicted, vd-sim 895 PASS; 10 000 dormant crates beside 100 parked hulls
+    20.12 µs a tick (133 ms after F5's Part A), a burst of 10 000 rests 14.58 ms once, a boot of 10 000 rows 12.78 ms
+    once; registered (ddddd)–(hhhhh) (no real restart RUN; A REALM THAT BOOTS ON ANOTHER NODE STARTS WITH NO ROWS, so
+    the guarantee holds on the same node; a restored thing wakes when its fine ground loads).
+    ★ PH53 (2026-12-18, "Commit and push please"; "… in the future, would it be possible to scale horizontally while
+    keeping world persistance?"): F5 AND PH52 COMMITTED in one commit and PUSHED to the track's own branch, forward from
+    `ee27210b` with no rebase; each "NOT COMMITTED" of F5 and PH52 now reads "committed and pushed on PH53's word"; THE
+    QUESTION ANSWERED (the track's answer, NOT A RULING): YES, because one writer holds each realm (the lease and its
+    fence), the durable rows pass one seam (`Store`), and the design puts each realm's database on a persistent volume
+    keyed by the realm (`identity_persistence.md` §5.1 and §9); so a store that every machine can reach is a new
+    implementation of `Store`, with no change in the game's code; that store must refuse a commit at an old fence (§1's
+    rule 1 at the store); its form is P7's (a network volume for a group of realms, a replicated database with the fence
+    in each commit (the track's recommendation), or each batch in an object store); one crowded realm on many machines
+    is a larger change that the design defers (§5.1); D-PHYS-1 (eeeee); FOUND AT THE FETCH: the remote `perf` is at
+    `e2e78889`, and its B403 builds a part of step 2, the air (a realm's medium in the drag of a driven child); the
+    dwell stays the track's 60 s (PH30); not a "proceed".
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

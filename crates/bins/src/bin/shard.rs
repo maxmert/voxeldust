@@ -353,10 +353,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // how long a placing step waits for its head and a crossing for its dot. ABSENT ⇒ 0 ⇒ disarmed: each of them then
     // stays for ever.
     let rows_life_ticks: u32 = env.parse_or("VD_ROWS_LIFE_TICKS", 0)?;
+    // ★ PH52 — the dwell T of a thing at rest (the step 1 plan's §3.83 item 8): DERIVED from the rows' life and the
+    // tick, never a literal; disarmed (0) where the rows' life is.
+    let dormant_after_ticks =
+        vd_sim::stub::rest_rows::derive_dormant_after_ticks(rows_life_ticks, tick_dt);
     tracing::info!(
         ttl = request_ttl_ticks,
         budget = crossing_redrive_budget,
         rows_life = rows_life_ticks,
+        dormant_after = dormant_after_ticks,
         armed = request_ttl_ticks != 0,
         "crossing re-drive posture resolved — how a strand-latched crossing self-heals (D-WORLD-2)",
     );
@@ -435,6 +440,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             request_ttl_ticks,
             crossing_redrive_budget,
             rows_life_ticks,
+            dormant_after_ticks,
             handoff_hold_ttl_ticks,
             // THIS REALM'S OWN stored poses — realm-local, in this realm's frame. EMPTY at boot, and
             // deliberately so: the only pose store that exists today is a cluster-wide env var holding

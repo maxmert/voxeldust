@@ -59,6 +59,7 @@ mod realm_head;
 mod regions;
 mod register;
 pub mod relay;
+pub mod rest_rows;
 mod saga_arms;
 mod session;
 pub mod stand;

@@ -826,7 +826,11 @@ type BurstSeen = (HandOverLoad, HandOverLoad, usize, bool);
 /// The things at rest, in order.
 fn things_at_rest(rig: &Rig) -> Vec<(EntityId, Transient)> {
     let owned = rig.world.resource::<OwnedTransients>();
-    owned.still().walk().map(|(e, t)| (*e, *t)).collect()
+    owned
+        .still()
+        .walk_at_rest()
+        .map(|(e, t)| (*e, *t))
+        .collect()
 }
 
 /// G-BURST a's run on the shard kind `kind`.

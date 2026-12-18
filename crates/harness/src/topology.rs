@@ -341,7 +341,7 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
             .0
             .walk()
             .filter(|(_, t)| t.status.is_held())
-            .chain(owned.still().walk())
+            .chain(owned.still().walk_at_rest())
             .map(|(entity, t)| (*entity, t.anchor_fence))
             .collect();
         // D-7b: the same is_held() subset's POSES — the moving-Debris render-continuity ground truth.
@@ -349,7 +349,7 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
             .0
             .walk()
             .filter(|(_, t)| t.status.is_held())
-            .chain(owned.still().walk())
+            .chain(owned.still().walk_at_rest())
             .map(|(entity, t)| (*entity, t.pose))
             .collect();
     }
@@ -1293,6 +1293,8 @@ mod tests {
                 request_ttl_ticks: armed_crossing_redrive().0,
                 crossing_redrive_budget: armed_crossing_redrive().1,
                 rows_life_ticks: armed_rows_life_ticks(),
+                // ★ PH52: disarmed — a harness shard has no store, so no thing at rest goes dormant.
+                dormant_after_ticks: 0,
                 // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
                 // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                 handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1523,6 +1525,8 @@ mod tests {
             request_ttl_ticks: armed_crossing_redrive().0,
             crossing_redrive_budget: armed_crossing_redrive().1,
             rows_life_ticks: armed_rows_life_ticks(),
+            // ★ PH52: disarmed — a harness shard has no store, so no thing at rest goes dormant.
+            dormant_after_ticks: 0,
             // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
             // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
             handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1578,6 +1582,8 @@ mod tests {
             request_ttl_ticks: armed_crossing_redrive().0,
             crossing_redrive_budget: armed_crossing_redrive().1,
             rows_life_ticks: armed_rows_life_ticks(),
+            // ★ PH52: disarmed — a harness shard has no store, so no thing at rest goes dormant.
+            dormant_after_ticks: 0,
             // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
             // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
             handoff_hold_ttl_ticks: armed_hold_ticks(),
@@ -1704,6 +1710,8 @@ mod tests {
                     request_ttl_ticks: armed_crossing_redrive().0,
                     crossing_redrive_budget: armed_crossing_redrive().1,
                     rows_life_ticks: armed_rows_life_ticks(),
+                    // ★ PH52: disarmed — a harness shard has no store, so no thing at rest goes dormant.
+                    dormant_after_ticks: 0,
                     // ARMED via the production derivation (see vd-tests `armed_handoff_hold_ticks`; the
                     // boot fence refuses an armed world at 0 — fixtures run the shipped posture).
                     handoff_hold_ttl_ticks: armed_hold_ticks(),

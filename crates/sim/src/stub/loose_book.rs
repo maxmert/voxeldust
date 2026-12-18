@@ -8,6 +8,10 @@
 //! Does NOT own: a step of a hand-over (`stub::transient`: the emit, the adopt, the release, the promote, the retire and
 //! their closures), nor how a loose thing moves (`stub::loose`, the realm's one law).
 //!
+//! ★ THE AWAKE AND THE DORMANT (ruling PH52; the step 1 plan's §3.83 items 2, 3 and 5): the second part keeps which
+//! things at rest are awake (observers of the fold) and a log of its changes for their rows (`stub::rest_rows`); the
+//! first part keeps the pins of the woken things whose delete is not proven yet.
+//!
 //! ★ NO STEP OF A HAND-OVER WALKS THIS BOOK (slice 2's part 2g: D8's rest and D-PHYS-1 (ppp); rulings PH46 to PH48; the
 //! step 1 plan's §3.75): the maps are private to this module. A step finds its copies by the indexes. A pass over every
 //! copy has one name, `walk` (to read) or `walk_motions` (to change a motion, never a tier or a stay), and a text fence
@@ -212,6 +216,9 @@ impl OwnedTransients {
         (self.0.by_stay.0 == StayIndex::of(&self.0.things).0)
             & (self.0.by_hand_over.0 == HandOverIndex::of(&self.0.things).0)
             & (self.1.by_stay.0 == StayIndex::of(&self.1.things).0)
+            // ★ PH52: each awake thing rests here, and each pin names a moving copy.
+            & self.1.awake.iter().all(|e| self.1.things.contains_key(e))
+            & self.0.pinned.keys().all(|e| self.0.things.contains_key(e))
     }
 }
 
@@ -329,6 +336,10 @@ pub struct MovingThings {
     things: BTreeMap<EntityId, Transient>,
     by_stay: StayIndex,
     by_hand_over: HandOverIndex,
+    /// ★ THE PINS (ruling PH52; the step 1 plan's §3.83 item 5): each woken thing whose row's delete is not proven on
+    /// the disk yet, with the number of the batch that holds the delete (`stub::rest_rows`). The containment makes no
+    /// crossing request for a pinned copy, so a crash can bring back only a thing that did not leave.
+    pinned: BTreeMap<EntityId, u64>,
 }
 
 /// ★ ONE MOVING COPY'S MOTION, TO CHANGE IN PLACE (slice 2's part 2g; the step 1 plan's §3.75 item 3): its pose and the
@@ -343,6 +354,9 @@ pub(crate) struct CopyMotion<'a> {
     pub(crate) prev_offset: &'a mut LatticePos,
     pub(crate) status: TransientStatus,
     pub(crate) stay: TransferId,
+    /// ★ Whether the copy is pinned (ruling PH52; [`MovingThings::pin`]): the containment does not read it at this
+    /// tick.
+    pub(crate) pinned: bool,
 }
 
 /// A lookup by the thing's id, for a caller that knows the copy is here (a panic where it is not, as a map's own index).
@@ -388,7 +402,8 @@ impl MovingThings {
     /// ★ THE ONE PASS OVER EVERY MOVING COPY, to change its motion ([`CopyMotion`]), in the order of the things. Never in a
     /// step of a hand-over (the no-walk fence).
     pub(crate) fn walk_motions(&mut self) -> impl Iterator<Item = (EntityId, CopyMotion<'_>)> {
-        self.things.iter_mut().map(|(entity, copy)| {
+        let pinned = &self.pinned;
+        self.things.iter_mut().map(move |(entity, copy)| {
             (
                 *entity,
                 CopyMotion {
@@ -396,6 +411,7 @@ impl MovingThings {
                     prev_offset: &mut copy.prev_offset,
                     status: copy.status,
                     stay: copy.stay,
+                    pinned: pinned.contains_key(entity),
                 },
             )
         })
@@ -418,8 +434,9 @@ impl MovingThings {
         self.things.insert(entity, thing);
     }
 
-    /// The copy of `entity` leaves, with its entries; `None` if no copy is here.
+    /// The copy of `entity` leaves, with its entries and its pin; `None` if no copy is here.
     pub fn remove(&mut self, entity: &EntityId) -> Option<Transient> {
+        self.pinned.remove(entity);
         let old = self.things.remove(entity);
         if let Some(o) = &old {
             self.by_stay.remove(*entity, o.stay);
@@ -490,6 +507,7 @@ impl MovingThings {
             things,
             by_stay,
             by_hand_over,
+            ..
         } = self;
         by_stay
             .with_stay(stay)
@@ -519,11 +537,39 @@ impl MovingThings {
         leaving.len() as u64
     }
 
-    /// Every copy leaves, with every entry (the self-fence).
+    /// Every copy leaves, with every entry and every pin (the self-fence).
     pub(crate) fn clear(&mut self) {
         self.things.clear();
         self.by_stay.0.clear();
         self.by_hand_over.0.clear();
+        self.pinned.clear();
+    }
+
+    /// ★ THE PIN (ruling PH52; the step 1 plan's §3.83 item 5): the woken copy of `entity` waits for the proof of the
+    /// batch `batch`, which holds its row's delete. Example: a crate on the home planet wakes at tick 5 000; the batch
+    /// of tick 5 000 deletes its row, and the crate asks for no crossing until a later commit proves that batch.
+    pub(crate) fn pin(&mut self, entity: EntityId, batch: u64) {
+        self.pinned.insert(entity, batch);
+    }
+
+    /// ★ The pin of `entity` ends when the batch `batch` is proven, if it is that batch's pin (a later wake's pin
+    /// stays).
+    pub(crate) fn unpin(&mut self, entity: EntityId, batch: u64) {
+        if self.pinned.get(&entity) == Some(&batch) {
+            self.pinned.remove(&entity);
+        }
+    }
+
+    /// Whether the copy of `entity` is pinned.
+    #[must_use]
+    pub fn is_pinned(&self, entity: &EntityId) -> bool {
+        self.pinned.contains_key(entity)
+    }
+
+    /// How many copies are pinned.
+    #[must_use]
+    pub fn pins(&self) -> usize {
+        self.pinned.len()
     }
 }
 
@@ -573,12 +619,41 @@ impl StayCopies {
 /// things at rest, kept at each rest, removal and change of a stay, so a promote finds a resting copy by its stay
 /// with no pass over the things at rest (S1.8 refused that pass). A thing at rest is in no hand-over, so this part needs no
 /// index by hand-over.
+///
+/// ★ THE AWAKE AND THE DORMANT (ruling PH52; the step 1 plan's §3.83 items 2 and 3): a thing at rest is AWAKE from its
+/// rest until its dwell ends and its row is proven on the disk, then DORMANT (`stub::rest_rows`). Only an awake thing
+/// is an observer of the fold ([`StillThings::walk_awake`]) and keeps its realm occupied
+/// ([`StillThings::any_awake`]); a changed patch wakes either. Each change of this part goes into a small log
+/// ([`RowChange`]), which `stub::rest_rows` drains once a tick into the realm's own store; the self-fence empties the
+/// log and starts the book's next life.
 #[derive(Debug, Default)]
 pub struct StillThings {
     things: BTreeMap<EntityId, Transient>,
     on_patch: BTreeMap<u64, BTreeSet<EntityId>>,
     patches_of: BTreeMap<EntityId, Vec<u64>>,
     by_stay: StayIndex,
+    /// ★ The awake things (PH52, item 2): a subset of `things`.
+    awake: BTreeSet<EntityId>,
+    /// ★ The changes since the last drain, one net change a thing (PH52, item 3).
+    changes: BTreeMap<EntityId, RowChange>,
+    /// ★ The book's life (PH52, items 3 and 6): one more at each self-fence.
+    life: u64,
+}
+
+/// ★ ONE CHANGE OF THE BOOK'S SECOND PART FOR ITS ROW (ruling PH52; the step 1 plan's §3.83 item 3), the net change of
+/// one thing since the last drain: a rest writes the row and starts the dwell, a change of stay writes the row, and a
+/// departure deletes it.
+///
+/// **Example.** A crate rests at tick 1 000 ([`RowChange::Rested`]); its own stay's grant comes at the same tick, and
+/// the change stays `Rested`, with the new stay in its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowChange {
+    /// The thing came to rest (or rested again).
+    Rested,
+    /// The thing at rest took another stay.
+    Restayed,
+    /// The thing left this part (a wake).
+    Left,
 }
 
 impl StillThings {
@@ -608,6 +683,7 @@ impl StillThings {
             self.by_stay.remove(entity, t.stay);
             t.stay = stay;
             self.by_stay.add(entity, stay);
+            self.note(entity, RowChange::Restayed);
         }
     }
 
@@ -617,8 +693,94 @@ impl StillThings {
     }
 
     /// ★ THE ONE PASS OVER EVERY THING AT REST, to read, in order. Never in a step of a hand-over (the no-walk fence).
-    pub fn walk(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {
+    /// ★ ITS OWN NAME (F5; ruling PH51; the step 1 plan's §3.81 item 6): a fence lists the modules that may make it,
+    /// and the containment's scan is not one of them.
+    pub fn walk_at_rest(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {
         self.things.iter()
+    }
+
+    /// ★ THE PASS OVER THE AWAKE THINGS (ruling PH52; the step 1 plan's §3.83 items 2 and 10), to read, in order: the
+    /// fold's observers at rest. A fence lists the fold as the one module that may make it.
+    pub fn walk_awake(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {
+        self.awake
+            .iter()
+            .filter_map(|e| self.things.get_key_value(e))
+    }
+
+    /// ★ Whether any thing at rest is awake (PH52, item 2): a realm whose things at rest are all dormant is not
+    /// occupied by them.
+    #[must_use]
+    pub fn any_awake(&self) -> bool {
+        !self.awake.is_empty()
+    }
+
+    /// ★ Whether `entity` rests here awake (PH52, item 2).
+    #[must_use]
+    pub fn is_awake(&self, entity: &EntityId) -> bool {
+        self.awake.contains(entity)
+    }
+
+    /// ★ How many things at rest are awake (PH52, item 2).
+    #[must_use]
+    pub fn awake_count(&self) -> usize {
+        self.awake.len()
+    }
+
+    /// ★ THE THING GOES DORMANT (ruling PH52; the step 1 plan's §3.83 items 2 and 4): it stays here, and it stops
+    /// looking. Whether it was awake.
+    pub(crate) fn sleep(&mut self, entity: EntityId) -> bool {
+        self.awake.remove(&entity)
+    }
+
+    /// ★ The record and the patches of the thing at rest, for its row (PH52, item 3).
+    #[must_use]
+    pub fn row_of(&self, entity: &EntityId) -> Option<(&Transient, &[u64])> {
+        self.things
+            .get(entity)
+            .zip(self.patches_of.get(entity).map(Vec::as_slice))
+    }
+
+    /// ★ The changes since the last drain leave the log, one net change a thing in order (PH52, item 3).
+    pub(crate) fn take_changes(&mut self) -> BTreeMap<EntityId, RowChange> {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// ★ The book's life (PH52, items 3 and 6): one more at each self-fence.
+    #[must_use]
+    pub fn life(&self) -> u64 {
+        self.life
+    }
+
+    /// ★ THE BOOT'S PLANT (ruling PH52; the step 1 plan's §3.83 item 6): a thing read back from the realm's own store
+    /// joins this part awake, and no change is logged (its row is in the store); the rows' module ends its dwell
+    /// (★ CORRECTED by the build, §3.84: no thing is planted dormant). Whether it was planted: a thing that rests here
+    /// already is not.
+    pub(crate) fn plant(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) -> bool {
+        if self.things.contains_key(&entity) {
+            return false;
+        }
+        self.insert(entity, thing, patches);
+        self.awake.insert(entity);
+        true
+    }
+
+    /// The net change of `entity` since the last drain (PH52, item 3): a change of stay after a rest stays a rest.
+    fn note(&mut self, entity: EntityId, change: RowChange) {
+        let net = match (self.changes.get(&entity), change) {
+            (Some(RowChange::Rested), RowChange::Restayed) => RowChange::Rested,
+            (_, change) => change,
+        };
+        self.changes.insert(entity, net);
+    }
+
+    /// The thing joins this part's maps and indexes (no state, no log).
+    fn insert(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) {
+        for p in &patches {
+            self.on_patch.entry(*p).or_default().insert(entity);
+        }
+        self.patches_of.insert(entity, patches);
+        self.by_stay.add(entity, thing.stay);
+        self.things.insert(entity, thing);
     }
 
     /// The patches under a thing at rest (the wake's lookup), if it rests here.
@@ -627,15 +789,13 @@ impl StillThings {
         self.patches_of.get(entity).map(Vec::as_slice)
     }
 
-    /// The thing comes to rest over `patches`: it joins this part (a thing already here is replaced).
+    /// The thing comes to rest over `patches`: it joins this part (a thing already here is replaced), awake, and its
+    /// rest is logged (PH52).
     pub(crate) fn rest(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) {
         self.remove(&entity);
-        for p in &patches {
-            self.on_patch.entry(*p).or_default().insert(entity);
-        }
-        self.patches_of.insert(entity, patches);
-        self.by_stay.add(entity, thing.stay);
-        self.things.insert(entity, thing);
+        self.insert(entity, thing, patches);
+        self.awake.insert(entity);
+        self.note(entity, RowChange::Rested);
     }
 
     /// The thing leaves this part (a wake, an adoption of the same id, a removal); `None` if it did not rest here.
@@ -652,6 +812,9 @@ impl StillThings {
         let thing = self.things.remove(entity);
         if let Some(t) = &thing {
             self.by_stay.remove(*entity, t.stay);
+            // ★ PH52: it leaves awake or dormant, and its departure is logged.
+            self.awake.remove(entity);
+            self.note(*entity, RowChange::Left);
         }
         thing
     }
@@ -669,12 +832,16 @@ impl StillThings {
             .collect()
     }
 
-    /// Every thing leaves this part (the self-fence).
+    /// Every thing leaves this part (the self-fence). ★ PH52: the log is emptied and nothing is written (the realm's
+    /// next holder reads the rows), and the book's next life starts.
     pub(crate) fn clear(&mut self) {
         self.things.clear();
         self.on_patch.clear();
         self.patches_of.clear();
         self.by_stay.0.clear();
+        self.awake.clear();
+        self.changes.clear();
+        self.life += 1;
     }
 }
 

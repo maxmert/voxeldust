@@ -776,6 +776,124 @@ fn a_held_transient_re_homing_into_a_cohosted_child_emits_a_transient_request_wi
     );
 }
 
+/// A crate of F5's corner gates: held, settled and moving at `at` (metres in the shard's own frame), at its genesis
+/// stay.
+fn put_moving_crate(rig: &mut Rig, entity: EntityId, at: DVec3) {
+    let pose = StampedPose::at_rest(config().frame, at, UniverseTick(100));
+    rig.world.resource_mut::<OwnedTransients>().0.insert(
+        entity,
+        Transient {
+            pose,
+            anchor_fence: Fence(1),
+            status: TransientStatus::Held { outbound: None },
+            prev_offset: pose.pos,
+            stay: vd_wire::intershard::GENESIS_STAY,
+        },
+    );
+}
+
+/// The crate comes to rest by the book's own call (this rig has no ground and no law), over one patch.
+fn rest_crate(rig: &mut Rig, entity: EntityId) {
+    rig.world
+        .resource_mut::<OwnedTransients>()
+        .rest(entity, vec![1]);
+}
+
+/// The crate wakes at `at`: it leaves the book's second part for the first (the wake's own move, by hand).
+fn wake_crate(rig: &mut Rig, entity: EntityId, at: DVec3) {
+    let mut owned = rig.world.resource_mut::<OwnedTransients>();
+    let mut thing = owned.1.remove(&entity).expect("it rests");
+    thing.pose = StampedPose::at_rest(config().frame, at, UniverseTick(100));
+    thing.prev_offset = thing.pose.pos;
+    owned.0.insert(entity, thing);
+}
+
+/// ★ G-REST-DWELL (F5, corner C1; ruling PH51; the step 1 plan's §3.81 items 3 and 7; written before its run). The
+/// dock's child is a shell of 1 000 m (its acquire edge 950 m, its release edge 1 100 m). A crate at its centre asks to
+/// cross at local tick 2, which arms its dwell (5 ticks); it rests at tick 3 and wakes at tick 4, inside the dwell.
+/// After Part A the scan keeps no row of a thing at rest, so at the wake the crate asks again at once, with the same
+/// stay. Predicted: FAILS on today's code (its rows stay while it rests, so the dwell holds the request), PASSES after
+/// Part A.
+#[test]
+fn g_rest_dwell_a_crate_that_wakes_inside_its_dwell_asks_again_at_its_wake() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    plant_dock_regions(&mut rig);
+    let entity = EntityId::pack(EntityKind::Debris, 10, 1, 71);
+    put_moving_crate(&mut rig, entity, DVec3::ZERO);
+    rig.set_local_tick(2);
+    let first = transient_crossing_requests(&rig.tick(vec![]));
+    assert_eq!(first.len(), 1, "inside the child the crate asks once");
+    rest_crate(&mut rig, entity);
+    rig.set_local_tick(3);
+    let at_rest = transient_crossing_requests(&rig.tick(vec![]));
+    assert_eq!(at_rest.len(), 0, "a thing at rest asks nothing");
+    wake_crate(&mut rig, entity, DVec3::ZERO);
+    rig.set_local_tick(4);
+    let again = transient_crossing_requests(&rig.tick(vec![]));
+    println!(
+        "G-REST-DWELL: the requests at tick 2 {}, at tick 3 (at rest) {}, at tick 4 (the wake, inside the dwell) {}",
+        first.len(),
+        at_rest.len(),
+        again.len()
+    );
+    assert_eq!(again.len(), 1, "at its wake the crate asks again at once");
+    assert_eq!(again[0].to_realm, first[0].to_realm);
+    assert_eq!(again[0].stay, first[0].stay, "with the same stay");
+}
+
+/// ★ G-REST-EDGE (F5, corner C2; ruling PH51; the step 1 plan's §3.81 items 3 and 7; written before its run). The
+/// dock's child as in G-REST-DWELL. Crate A asks to cross at its centre at local tick 2 (it takes the child's bit),
+/// moves out to 1 050 m at tick 3 (past the surface, inside the release edge: it keeps the bit), rests there, and wakes
+/// there at tick 10 (its dwell over). Crate B makes the same moves but wakes at 900 m (inside the acquire edge). After
+/// Part A crate A has no bit at its wake, so it does not ask; crate B asks at once (the scan is live). Predicted: FAILS
+/// on today's code (crate A keeps its bit while it rests and asks at its wake), PASSES after Part A.
+#[test]
+fn g_rest_edge_a_crate_that_wakes_between_the_edges_asks_only_past_the_acquire_edge() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    plant_dock_regions(&mut rig);
+    let (a, b) = (
+        EntityId::pack(EntityKind::Debris, 10, 1, 72),
+        EntityId::pack(EntityKind::Debris, 10, 1, 73),
+    );
+    put_moving_crate(&mut rig, a, DVec3::ZERO);
+    put_moving_crate(&mut rig, b, DVec3::ZERO);
+    rig.set_local_tick(2);
+    let first = transient_crossing_requests(&rig.tick(vec![]));
+    assert_eq!(first.len(), 2, "inside the child each crate asks once");
+    for e in [a, b] {
+        let mut owned = rig.world.resource_mut::<OwnedTransients>();
+        let mut thing = owned.0.remove(&e).expect("it moves");
+        thing.pose = StampedPose::at_rest(
+            config().frame,
+            DVec3::new(1_050.0, 0.0, 0.0),
+            UniverseTick(100),
+        );
+        owned.0.insert(e, thing);
+    }
+    rig.set_local_tick(3);
+    let moved = transient_crossing_requests(&rig.tick(vec![]));
+    assert_eq!(moved.len(), 0, "inside the dwell nothing asks");
+    rest_crate(&mut rig, a);
+    rest_crate(&mut rig, b);
+    for t in 4..10 {
+        rig.set_local_tick(t);
+        let _ = rig.tick(vec![]);
+    }
+    wake_crate(&mut rig, a, DVec3::new(1_050.0, 0.0, 0.0));
+    wake_crate(&mut rig, b, DVec3::new(900.0, 0.0, 0.0));
+    rig.set_local_tick(10);
+    let woken = transient_crossing_requests(&rig.tick(vec![]));
+    let asked: Vec<DirectoryKey> = woken.iter().map(|r| r.subject).collect();
+    println!("G-REST-EDGE: at the wake (tick 10) the requests name {asked:?} (A {a:?}, B {b:?})");
+    assert_eq!(
+        asked,
+        vec![DirectoryKey::Entity(b)],
+        "B (inside the acquire edge) asks; A (between the edges, with no bit) does not"
+    );
+}
+
 #[test]
 fn an_aborted_re_home_re_fires_while_the_dot_is_still_in_the_region() {
     // POSITIVE proof of the abort RE-FIRE (`on_crossing_aborted` resets `last_commit_tick=None`): a dot

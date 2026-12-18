@@ -17,7 +17,7 @@ use vd_core::law::{BYERLEE_FRICTION_LOW_STRESS, CONTACT_SLOP_M, ContactFloor};
 const PLANET: RealmId = RealmId::Planet(9);
 /// Hull 15, with its bound (half extents 6, 3, 20 m) in the realm's own axes.
 const HULL: RealmId = RealmId::Ship(EntityId(15));
-const HULL_HALF: DVec3 = DVec3::new(6.0, 3.0, 20.0);
+pub(super) const HULL_HALF: DVec3 = DVec3::new(6.0, 3.0, 20.0);
 
 /// The home planet's `G·M` word, m³/s² (ruling PH15), its day, s, and its level (its datum and its sea), m — the words
 /// the bins pin (`crates/bins/tests/one_law_field.rs`).
@@ -58,7 +58,7 @@ fn support(up: DVec3) -> f64 {
 }
 
 /// The floor of a hull's centre over the level's sphere along `up`: the level, its support and the clearance.
-fn floor_along(up: DVec3) -> f64 {
+pub(super) fn floor_along(up: DVec3) -> f64 {
     HOME_LEVEL_M + support(up) + STAND_CLEARANCE_M
 }
 

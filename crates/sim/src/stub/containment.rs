@@ -312,13 +312,15 @@ pub(crate) fn evaluate_realm_boundaries(
     }
     // EVICTION (lazy retain, DRY single site): drop per-entity state for any subject no longer resident,
     // so the maps never leak. The live set is the union of owned-dot entities and held-transient keys.
+    // ★ A LOOSE THING AT REST IS NOT IN IT (F5's Part A; ruling PH51; the step 1 plan's §3.81 item 3): this scan does
+    // not read a thing at rest, so it keeps no row of one. Its rows go at the first scan after it rests, and it wakes
+    // with none: its membership starts from the derived prior, as an arrival's does. Example: 10 000 crates rest on the
+    // home planet, and this scan reads none of them at any tick.
     let live: BTreeSet<EntityId> = dots
         .0
         .values()
         .map(|d| d.entity)
         .chain(owned_transients.0.walk().map(|(e, _)| *e))
-        // ★ EVERY LOOSE THING AT REST (S1.8): it keeps its per-entity state while it rests, as a hull does.
-        .chain(owned_transients.still().walk().map(|(e, _)| *e))
         // ★ EVERY HELD CHILD (S1.5): a child at rest keeps its per-child state while it rests.
         .chain(driven.held().filter_map(DirectoryKey::exterior_entity))
         .collect();
@@ -394,6 +396,13 @@ pub(crate) fn evaluate_realm_boundaries(
         .walk_motions()
         .filter(|(_, t)| t.status.is_held())
     {
+        // ★ THE PIN (ruling PH52; the step 1 plan's §3.83 item 5): a woken copy whose row's delete is not proven on the
+        // disk asks for no crossing at this tick, so a crash can bring back only a thing that did not leave. Its swept
+        // line starts where it was last read, so a tick skipped is covered at the next one.
+        if t.pinned {
+            stats.crossing_pinned += 1;
+            continue;
+        }
         let pose = *t.pose;
         // A HELD TRANSIENT reads the book at ITS OWN stamp (row 18 of the instant table): the realm's
         // law steps it AFTER this scan (★ S1.8, `stub::loose`), so its stamp is the previously authored

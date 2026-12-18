@@ -390,6 +390,16 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   it after F4.
 - Example: 10 000 crates rest on the home planet. Today the planet's shard visits each one twice a tick. With the cure
   it visits none of them until something changes.
+- - ★ PART A AND ITEM 4 BUILT AND RUN (2026-12-17, PH51; the step 1 plan's §3.81 and §3.82; NOT A RULING; COMMITTED AND
+  PUSHED on PH53's word): the containment's scan reads no thing at rest (10 000 crates: 0.62 ms → 0.08 µs a tick), and
+  the realm reads its occupancy from the book too. The fold's part waits for the owner's word on its form (§3.81 item
+  5). Form 2, the track's recommendation, RAN as a trial in the work tree only: 10 000 crates beside 100 parked hulls
+  133 ms → 23 µs a tick.
+- - ★ PH52: FORM 2 BUILT AND RUN ON THE OWNER'S TWO CONDITIONS (2026-12-18; the step 1 plan's §3.83 and §3.84;
+  NOT A RULING; COMMITTED AND PUSHED on PH53's word): a thing at rest stops looking after a dwell of 60 s (NOT RULED),
+  and only when its row is on the disk of its realm's own store; a boot reads the rows back; a player keeps its realm
+  awake. 10 000 dormant crates beside 100 parked hulls take 20.12 µs of a tick (133 ms after Part A). Two defects found
+  by reading were cured before any commit.
 
 **F6. ★ ADDED: the open ends of a hand-over in an outage (D-PHYS-1 (rrrr)–(wwww), (yyyy); proposed, NOT A RULING).**
 - **Can it happen today?** YES, three of them RUN (the step 1 plan's §3.78 and §3.79). A player that logs out in an
@@ -425,7 +435,7 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | The tangent-plane drift on a curved floor (the 1 µm place grid; S1.6) | Yes, small | measured on a long walk with S1.8's gates. ★ NOT MEASURED by S1.8: its gates read loose things only; see S1.8's (pp) for the grid's one-way drift |
 | S1.8's (pp): the record's grids drift one way at a steady speed whose step is not a whole number of cells (6.375 µm in 31 steps; a hull alike) | Yes: 29 mm an hour at 8 m/s and 36 mm an hour at 15 m/s (an exact replay of the rounding); at most 90 mm an hour at any speed (PH40) | ★ the p3 correction KEPT BY PH40; a cure changes PH-Q4's form (the owner's word) |
 | PH40's (vv): the record's grids at slow motion: a coast under 25 µm/s on an axis does not move on it, and a pull under 2.5 × 10⁻⁸ m/s² changes no speed | In open space only (over a floor rest by law starts at 0.977 mm/s); no player can see it | a reading in the game first; a cure changes PH-Q4's form (the owner's word) |
-| S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured; ★ ADDED: 0.14 to 0.16 µs a thing at 10 000) | Yes, in a realm that holds many loose things at rest | ★ F5 (section 4.1), with (pppp); a reading with child realms first |
+| S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured; ★ ADDED: 0.14 to 0.16 µs a thing at 10 000) | Yes, in a realm that holds many loose things at rest | ★ F5 (section 4.1), with (pppp); a reading with child realms first; ★ form 2 built by PH52 (the step 1 plan's §3.84) |
 | ★ ADDED: 2g's (qqqq): a step of a player's hand-over searches the players of the shard (their book is kept by the session) | Yes: 1.0 to 1.3 µs a step beside 1 000 players | before one shard holds thousands of players; an index by the thing in that book |
 | SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
 | F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
@@ -524,6 +534,20 @@ These are not the physics track's code. They are listed so that nothing is lost:
    recommendation: one move onto the new `perf`, then F5; F6 (section 4.1) before many players.
    ★ PH51 ("Agree, proceed"): F4 committed and pushed. The move onto the new `perf` waits for its own word, and F5
    starts now, because it needs no word and `perf` changes no file of it (its design first: the step 1 plan's §3.81).
+   ★ F5's PART A AND ITEM 4 BUILT AND RUN (2026-12-17, PH51; the step 1 plan's §3.81 and §3.82; NOT A RULING; COMMITTED
+   AND PUSHED on PH53's word): a crate at rest costs the containment nothing. The fold's part waits for the owner's word
+   on its form, and the track recommends form 2, which a trial ran. NEXT: the owner's word on the form, and the move
+   onto the new `perf` on its own word.
+   ★ PH52 ("I think Form 2 would be good, but in that case the occupant (crate) should be absolutely stale for quite
+   some time, and we should have the guarantee that it will be there when the shard is booted again"; "With players we
+   should not kill shard, even if they are stale"): FORM 2 BUILT AND RUN on the owner's two conditions (the step 1
+   plan's §3.83 and §3.84; NOT A RULING; COMMITTED AND PUSHED on PH53's word). NEXT: the owner's word on the commit and
+   on the dwell's length (60 s); the move onto the new `perf` on its own word.
+   ★ PH53 ("Commit and push please", and a question: can the world scale over many machines and keep its persistence?):
+   F5 and PH52 committed and pushed. The answer (the track's, NOT A RULING; D-PHYS-1 (eeeee); the rulings' PH53 item 3):
+   yes, by a store that every machine can reach, behind the one seam `Store`, with the fence checked at the store; its
+   form is P7's. NEXT, the track's recommendation: the move onto the new `perf` (section 6) on its own word, then F6
+   (section 4.1).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -555,12 +579,17 @@ These are not the physics track's code. They are listed so that nothing is lost:
   in the commit of PH43 (`4afae407`), and PH43 pushed it. PH47 pushed `db8fc1f3` (PH44's build) and the commit of PH47.
   ★ ADDED: PH50 pushed `2890088d` (2b and 2c) with its own commit of parts 2d, 2e, 2f and 2g (`94af5bab`). PH51 pushed
   F4.
+  ★ ADDED: PH53 pushed F5 and PH52 in one commit.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings
   B396 to B402), and both lines use wire number 49 (D-PHYS-1 (llll)). The track recommends one move after slice 2,
   because no part left in slice 2 adds a wire number. The road: a merge of `perf` into the track's branch. The track's
   commits are pushed, so a rebase would need a forced push, which the track never does.
+  ★ ADDED (2026-12-18, at PH53's fetch): the remote `perf` is at `e2e78889`, six commits past the merge base `0e30ec77`,
+  and its wire stays at minor 49 ((llll) stands). Its ruling B403 builds a part of step 2, the air: a realm's medium
+  (the air's density by the barometric law from the told charter, and the climate's wind) in the drag of a driven child
+  (`vd_core::law::MediumFn`, `stub::drive::RealmMedium`). The move brings it to this track before step 2 starts.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and
   the window session.
 - **Tolerances:** each step's slice plan, before its gates run (PH-Q14).

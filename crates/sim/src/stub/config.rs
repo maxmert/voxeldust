@@ -206,6 +206,16 @@ pub struct StubConfig {
     /// disarmed (unit rigs only: no entry leaves by its life). Example: a copy of a hull's envelope into System 7 whose
     /// head never comes leaves System 7's book 256 ticks after it came.
     pub rows_life_ticks: u32,
+    /// ★ THE DWELL T (ruling PH52; the step 1 plan's §3.83 items 2, 4 and 8; the track's decision under PH30,
+    /// NOT RULED): how many universe ticks a loose thing at rest stays AWAKE (an observer of the fold, and its realm
+    /// occupied) before it may go DORMANT (`stub::rest_rows`). It goes dormant only when its dwell has ended AND its
+    /// row is proven on the disk of the realm's own store, so a shard with no store keeps every thing at rest awake.
+    /// DERIVED, never a literal: [`crate::stub::rest_rows::derive_dormant_after_ticks`] = the larger of the rows' life
+    /// W and 60 s (3 000 ticks at 50 Hz with the defaults), in the shard's binary; `0` = disarmed (no thing goes
+    /// dormant: the unit rigs and the fixtures, whose shards have no store). Example: a crate rests on the home planet
+    /// at tick 1 000; from tick 4 000 it looks at nothing, and its row brings it back when the planet's shard starts
+    /// again.
+    pub dormant_after_ticks: u32,
     /// How long (local ticks) a shard keeps acting on behalf of a subject it is handing over — keeping the
     /// destination's children warm and keeping the parent informed — after it stops owning them. `0` =
     /// INERT (every literal in the tree today), which makes the whole hand-off ledger unreachable and the

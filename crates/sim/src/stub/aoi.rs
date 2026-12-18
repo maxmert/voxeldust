@@ -604,8 +604,10 @@ fn aoi_decide(
                 }),
         )
         // ★ A LOOSE THING AT REST (S1.8; the step 1 plan's §3.45 item 5) is held too: an observer at its place, and it
-        // keeps its realm alive, as a moving one does.
-        .chain(owned.still().walk().map(|(e, t)| AoiObserver {
+        // keeps its realm alive, as a moving one does. ★ WHILE IT IS AWAKE ONLY (form 2 on the owner's conditions,
+        // ruling PH52; the step 1 plan's §3.83 item 2): after its dwell, with its row proven on the disk, it is dormant
+        // and looks at nothing. Example: a crate beside a parked hull keeps the hull's demand for 60 s after its rest.
+        .chain(owned.still().walk_awake().map(|(e, t)| AoiObserver {
             id: ObserverId::Transient(*e),
             pos: t.pose.pos,
             vel: t.pose.vel,
@@ -626,9 +628,16 @@ fn aoi_decide(
     // else), so an interest-held vacated realm keeps reporting Empty — truthfully — while its
     // parent's own demand (the observer stands well inside the AoI band whenever it stands
     // inside the interior band) is what keeps it alive to serve pictures.
+    //
+    // ★ THE BOOK'S THINGS AT REST OCCUPY THE REALM (F5, item 4; ruling PH51; the step 1 plan's §3.81 item 4): the truth
+    // reads the book too, so it does not depend on whether a thing at rest is an observer. ★ THE AWAKE ONES ONLY
+    // (ruling PH52; the step 1 plan's §3.83 item 2): a realm whose things at rest are all dormant is not occupied by
+    // them, and their rows bring them back when it starts again; a player is counted as before (`speaks_for`). Bitwise
+    // `|` (HR5).
     let occupied = observers
         .iter()
-        .any(|o| o.origin == ObserverOrigin::Occupancy);
+        .any(|o| o.origin == ObserverOrigin::Occupancy)
+        | owned.still().any_awake();
     // Zero-occupant self-report: this CHILD shard tells the orchestrator its OWN realm holds nobody
     // (`child == own_coord`). Fence = this shard's own realm authority over its emptiness.
     if !occupied {
@@ -650,20 +659,10 @@ fn aoi_decide(
             );
         }
     }
-    if observers.is_empty() {
-        // THE WINDOW LANE (Slice A): with zero observers every window's SL7 verdict IS the empty
-        // set — the diff below ships the removals once, so a subscriber's drawn-set gate never
-        // holds bodies for a realm whose occupants all left (the same emptiness truth the
-        // self-report above states to the orchestrator). The shared verdict clears with it
-        // (look horizon slice 3): a vacated realm forwards no interior.
-        shared_verdict.clear();
-        emit_window_membership(windows, &BTreeMap::new(), &BTreeMap::new(), outbox, stats);
-        return;
-    }
-
-    // Step 5 slice A — THE SL7 OCCUPANCY BIT, upward: observers are non-empty from here (the Empty
-    // arm returned above), so this realm is LIVE and says so to its parent — one heartbeat, presence
-    // is the bit. ON THE AoI CADENCE, plus immediately at the occupancy transition (lane cure,
+    // Step 5 slice A — THE SL7 OCCUPANCY BIT, upward: this realm is LIVE and says so to its parent — one heartbeat,
+    // presence is the bit. ★ IT STANDS ABOVE THE RETURN FOR AN EMPTY LIST OF OBSERVERS (F5, item 4; the step 1 plan's
+    // §3.81 item 4): it reads the occupancy truth alone, so a realm whose only things rest beats too, whatever the
+    // fold's observers are. ON THE AoI CADENCE, plus immediately at the occupancy transition (lane cure,
     // finding 41 — the rate its own contract states): `was_occupied` latches "the parent has been
     // told", so the first tick somebody is inside (an adopted crosser, a login) ships the bit at once
     // — the transition itself, derived here with no hook in any adopt path — and every later tick
@@ -686,6 +685,16 @@ fn aoi_decide(
             outbox.push_flow(parent, MsgClass::SignalDelta, &bit);
             *was_occupied = true;
         }
+    }
+    if observers.is_empty() {
+        // THE WINDOW LANE (Slice A): with zero observers every window's SL7 verdict IS the empty
+        // set — the diff below ships the removals once, so a subscriber's drawn-set gate never
+        // holds bodies for a realm whose occupants all left (the same emptiness truth the
+        // self-report above states to the orchestrator). The shared verdict clears with it
+        // (look horizon slice 3): a vacated realm forwards no interior.
+        shared_verdict.clear();
+        emit_window_membership(windows, &BTreeMap::new(), &BTreeMap::new(), outbox, stats);
+        return;
     }
 
     // VU AoI S1b — the RENDER route for each DOT observer (a player with a client): its DURABLE id + the

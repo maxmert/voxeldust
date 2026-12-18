@@ -23,8 +23,9 @@ use vd_core::entity_kind::SchemaId;
 use vd_core::fence::Fence;
 use vd_core::geometry::Boundary;
 use vd_core::ids::AccountId;
-use vd_core::pose::RealmId;
+use vd_core::pose::{RealmId, StampedPose};
 use vd_core::tlv::{TlvReader, TlvWriter};
+use vd_core::{EntityId, TransferId};
 
 /// ★ A BODY'S SHAPE, so a reader can tell what it is holding. Taken at 30 — clear of every block in
 /// use (1-3, 7-8, 10-13, 20), so neither list has to be renumbered.
@@ -75,6 +76,9 @@ const _: () = assert!(COAST_PART_BYTES < vd_core::tlv::MAX_FIELD_BYTES);
 pub const FINE_PART_SCHEMA: SchemaId = SchemaId(41);
 /// ★ ONE PART OF A ROW TILE'S ROCK RECORD (S2; [`ARTIFACT_RECORD_PART`]).
 pub const ARTIFACT_RECORD_PART_SCHEMA: SchemaId = SchemaId(42);
+/// ★ A LOOSE THING AT REST's row (ruling PH52; the step 1 plan's §3.83 item 3; [`REST`]). 43 is free on this branch and
+/// on the new `perf`.
+const REST_SCHEMA: SchemaId = SchemaId(43);
 /// A rock record part's bytes at most: half the field cap.
 pub const RECORD_PART_BYTES: usize = vd_core::tlv::MAX_FIELD_BYTES / 2;
 const _: () = assert!(RECORD_PART_BYTES < vd_core::tlv::MAX_FIELD_BYTES);
@@ -185,9 +189,25 @@ const ARTIFACT_RECORD_PART: u8 = 19;
 /// ★ THE PLANTS' RECORDS (rulings B386–B391; the plants' design §2): a finished 16 m tile's plants record
 /// (`vd_terrain::plants::record`), each a tile's parts, under the plants' own input word. Append-only numbering: 21 is next.
 const FINE_PLANTS: u8 = 20;
+/// ★ THE THINGS AT REST (ruling PH52; the step 1 plan's §3.83 item 3): one row per loose thing at rest in this realm,
+/// from its rest until it leaves the book's second part ([`StoredRest`]; `stub::rest_rows`). Tag 21 is the new
+/// `perf`'s (`FINE_FAR_WORDS`), so this family takes 22. Append-only numbering: 23 is next.
+const REST: u8 = 22;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
 const WEATHER_EDITED: u8 = 2;
+
+/// The rows of the things at rest — their own numbering, append-only (ruling PH52).
+mod rest_tags {
+    /// Which thing rests.
+    pub const THING: u16 = 1;
+    /// Its record as it rested: its place, its facing, its velocity nought, the instant of its rest.
+    pub const POSE: u16 = 2;
+    /// The id of the hand-over that began its stay here.
+    pub const STAY: u16 = 3;
+    /// The patches of ground under it (the wake's lookup).
+    pub const PATCHES: u16 = 4;
+}
 
 /// The artifact rows' tags — their own numbering, one schema each, append-only.
 mod art {
@@ -948,6 +968,62 @@ fn optional_field<T: serde::de::DeserializeOwned>(
         .map_err(|e| format!("a stored row is malformed at {name}: {e}"))
 }
 
+/// ★ A LOOSE THING AT REST AS ITS ROW HOLDS IT (ruling PH52; the step 1 plan's §3.83 item 3). A row is a thing at
+/// rest, held and settled, so its tier and its anchor fence are not stored: a boot anchors it at its own lease.
+///
+/// **Example.** A crate rests on the home planet's plain over patch 1 at tick 1 000, in the stay that began when it
+/// was made there: its row holds its id, its pose stamped at tick 1 000 with its velocity nought, the genesis stay and
+/// `[1]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredRest {
+    pub thing: EntityId,
+    pub pose: StampedPose,
+    pub stay: TransferId,
+    pub patches: Vec<u64>,
+}
+
+/// The key of one thing's row: the family tag, then the thing's id.
+#[must_use]
+pub fn rest_key(thing: EntityId) -> Vec<u8> {
+    let mut k = vec![REST];
+    k.extend(postcard::to_allocvec(&thing).expect("an entity id encodes infallibly"));
+    k
+}
+
+/// The prefix that reads every thing at rest this realm keeps, in one scan.
+#[must_use]
+pub fn rest_prefix() -> Vec<u8> {
+    vec![REST]
+}
+
+/// A thing at rest, framed.
+#[must_use]
+pub fn encode_rest(row: &StoredRest) -> Vec<u8> {
+    TlvWriter::new(REST_SCHEMA)
+        .required(rest_tags::THING, &row.thing)
+        .and_then(|w| w.required(rest_tags::POSE, &row.pose))
+        .and_then(|w| w.required(rest_tags::STAY, &row.stay))
+        .and_then(|w| w.required(rest_tags::PATCHES, &row.patches))
+        .expect("a thing at rest's fields are small and encode infallibly")
+        .finish()
+}
+
+/// A thing at rest read back, or a named refusal. Refused rather than defaulted: a defaulted thing at rest is a crate
+/// at the realm's centre, inside the planet.
+///
+/// # Errors
+/// The bytes are not a thing at rest this build can read.
+pub fn decode_rest(bytes: &[u8]) -> Result<StoredRest, String> {
+    let r = TlvReader::parse(REST_SCHEMA, bytes)
+        .map_err(|e| format!("a stored thing at rest does not decode: {e}"))?;
+    Ok(StoredRest {
+        thing: field(&r, rest_tags::THING, "thing")?,
+        pose: field(&r, rest_tags::POSE, "pose")?,
+        stay: field(&r, rest_tags::STAY, "stay")?,
+        patches: field(&r, rest_tags::PATCHES, "patches")?,
+    })
+}
+
 /// A body read back, or a named refusal. Refused rather than defaulted, for the same reason a berth is.
 ///
 /// # Errors
@@ -1190,6 +1266,73 @@ mod tests {
                 .expect_err("a broken facing is refused")
                 .contains("facing")
         );
+    }
+
+    /// ★ A THING AT REST's ROW (ruling PH52; the step 1 plan's §3.83 item 3): it reads back whole under its own key;
+    /// its key is in the family's one prefix; bytes that are not a row, and a row without any one of its four fields,
+    /// are refused by name, never defaulted.
+    #[test]
+    fn a_thing_at_rest_round_trips_and_a_broken_row_is_refused_by_name() {
+        use super::{StoredRest, decode_rest, encode_rest, rest_key, rest_prefix, rest_tags};
+        use vd_core::entity_kind::EntityKind;
+        let row = StoredRest {
+            thing: vd_core::EntityId::pack(EntityKind::Debris, 1, 7, 3),
+            pose: vd_core::pose::StampedPose::at_rest(
+                vd_core::pose::FrameRef::SystemSpace { system_seed: 7 },
+                glam::DVec3::new(6.0e6, 1.0, -2.5),
+                vd_core::UniverseTick(1_000),
+            ),
+            stay: vd_core::TransferId(0xB7),
+            patches: vec![1, 9],
+        };
+        let bytes = encode_rest(&row);
+        assert_eq!(
+            decode_rest(&bytes),
+            Ok(row.clone()),
+            "a written row reads back whole"
+        );
+        assert!(rest_key(row.thing).starts_with(&rest_prefix()));
+        assert_ne!(
+            rest_key(row.thing),
+            rest_key(vd_core::EntityId::pack(EntityKind::Debris, 1, 7, 4))
+        );
+        assert!(
+            decode_rest(&[0xFF; 7])
+                .expect_err("bytes that are not a row are refused")
+                .contains("does not decode")
+        );
+        for (missing, name) in [
+            (rest_tags::THING, "thing"),
+            (rest_tags::POSE, "pose"),
+            (rest_tags::STAY, "stay"),
+            (rest_tags::PATCHES, "patches"),
+        ] {
+            // Each present field is written with the type of its own tag, so only the missing one fails.
+            let w = vd_core::tlv::TlvWriter::new(super::REST_SCHEMA);
+            let w = if missing == rest_tags::THING {
+                w
+            } else {
+                w.required(rest_tags::THING, &row.thing).expect("a field")
+            };
+            let w = if missing == rest_tags::POSE {
+                w
+            } else {
+                w.required(rest_tags::POSE, &row.pose).expect("a field")
+            };
+            let w = if missing == rest_tags::STAY {
+                w
+            } else {
+                w.required(rest_tags::STAY, &row.stay).expect("a field")
+            };
+            let w = if missing == rest_tags::PATCHES {
+                w
+            } else {
+                w.required(rest_tags::PATCHES, &row.patches)
+                    .expect("a field")
+            };
+            let err = decode_rest(&w.finish()).expect_err("a row without a field is refused");
+            assert!(err.contains(name), "{name}: {err}");
+        }
     }
 
     #[test]

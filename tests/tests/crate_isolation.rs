@@ -460,6 +460,9 @@ const KIND_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, by their
     // ids only
     "crates/sim/src/stub/loose_book.rs",
+    // ★ ADDED with PH52's build (the step 1 plan's §3.84), before its run: the rows of the things at rest, each the
+    // thing's record as it rested
+    "crates/sim/src/stub/rest_rows.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the
@@ -581,12 +584,13 @@ const MAY_WALK_THE_BOOK: &[(&str, &str)] = &[
     ),
     (
         "crates/sim/src/stub/containment.rs",
-        "the scan tests the new place of each held thing; its list of the things that live here reads the things at \
-         rest too (registered: D-PHYS-1 (pppp))",
+        "the scan tests the new place of each held moving thing; it reads no thing at rest (F5's Part A, the step 1 \
+         plan's §3.81 item 3: D-PHYS-1 (pppp) cured)",
     ),
     (
         "crates/sim/src/stub/aoi.rs",
-        "each held thing is an observer of the realms around it, the things at rest too (registered: D-PHYS-1 (qq))",
+        "each held moving thing is an observer of the realms around it; ★ CORRECTED by PH52 (the step 1 plan's §3.83 \
+         item 2): of the things at rest only the awake ones, by their own pass (`walk_awake`, fenced below)",
     ),
 ];
 
@@ -597,14 +601,21 @@ const THE_BOOK: &str = "crates/sim/src/stub/loose_book.rs";
 const WALK_FENCED_SOURCES: &[&str] = &["crates/sim/src", "crates/node/src", "crates/bins/src"];
 
 /// The names of a pass over every copy of the book: the two passes, and the exactness check of its indexes (a full walk, for a
-/// test and for the harness only).
-const WALK_NAMES: &[&str] = &["walk", "walk_motions", "indexes_are_exact"];
+/// test and for the harness only). ★ ADDED by F5 (the step 1 plan's §3.81 item 6): the pass over the things at rest has
+/// its own name, `walk_at_rest`, and its own fence below. ★ ADDED by PH52 (the step 1 plan's §3.83 item 10): the pass
+/// over the awake things at rest, `walk_awake`, with its own fence below.
+const WALK_NAMES: &[&str] = &[
+    "walk",
+    "walk_motions",
+    "walk_at_rest",
+    "walk_awake",
+    "indexes_are_exact",
+];
 
-/// Whether `line` calls or names a pass over every copy: one of [`WALK_NAMES`] as a whole identifier, after a dot or after
-/// a path's double colon.
-fn walks_the_book(line: &str) -> bool {
+/// Whether `line` calls or names one of `names` as a whole identifier, after a dot or after a path's double colon.
+fn names_a_pass(line: &str, names: &[&str]) -> bool {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    WALK_NAMES.iter().any(|word| {
+    names.iter().any(|word| {
         line.match_indices(word).any(|(at, _)| {
             let after = line[at + word.len()..].chars().next();
             (line[..at].ends_with('.') | line[..at].ends_with("::")) & !after.is_some_and(ident)
@@ -612,13 +623,58 @@ fn walks_the_book(line: &str) -> bool {
     })
 }
 
-fn walking_lines(source: &str) -> Vec<(usize, String)> {
+fn passing_lines(source: &str, names: &[&str]) -> Vec<(usize, String)> {
     source
         .lines()
         .enumerate()
-        .filter(|(_, line)| walks_the_book(line))
+        .filter(|(_, line)| names_a_pass(line, names))
         .map(|(i, line)| (i + 1, line.trim().to_owned()))
         .collect()
+}
+
+/// The lines of `source` that call or name a pass over every copy: one of [`WALK_NAMES`].
+fn walking_lines(source: &str) -> Vec<(usize, String)> {
+    passing_lines(source, WALK_NAMES)
+}
+
+/// Each production module of [`WALK_FENCED_SOURCES`] (the book itself aside) that names one of `names`, with its lines.
+fn modules_naming(names: &[&str]) -> BTreeMap<String, Vec<String>> {
+    modules_where(names, names_a_pass, &[THE_BOOK])
+}
+
+/// Each production module of [`WALK_FENCED_SOURCES`], except the `skipped` ones, with its lines for which `test` holds
+/// with `names`.
+fn modules_where(
+    names: &[&str],
+    test: fn(&str, &[&str]) -> bool,
+    skipped: &[&str],
+) -> BTreeMap<String, Vec<String>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the tests crate sits in the workspace root");
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for path in WALK_FENCED_SOURCES
+        .iter()
+        .flat_map(|dir| production_sources(&root.join(dir)))
+    {
+        let module = path
+            .strip_prefix(root)
+            .expect("a source of the workspace")
+            .display()
+            .to_string();
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("the fence reads {module}, which is unreadable: {e}"));
+        let lines: Vec<String> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| test(line, names))
+            .map(|(i, line)| format!("{}: {}", i + 1, line.trim()))
+            .collect();
+        if !lines.is_empty() && !skipped.contains(&module.as_str()) {
+            found.insert(module, lines);
+        }
+    }
+    found
 }
 
 /// Every production source file under `dir`: each `.rs` file that is neither `tests.rs` nor in a `tests` folder.
@@ -675,29 +731,8 @@ fn hr2_no_step_of_a_hand_over_walks_the_book_of_loose_things() {
             "the no-walk fence refuses a lawful line: {lawful}"
         );
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the tests crate sits in the workspace root");
     // Each production module that makes a pass, with its lines.
-    let mut walking: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for path in WALK_FENCED_SOURCES
-        .iter()
-        .flat_map(|dir| production_sources(&root.join(dir)))
-    {
-        let module = path
-            .strip_prefix(root)
-            .expect("a source of the workspace")
-            .display()
-            .to_string();
-        let source = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!("the no-walk fence reads {module}, which is unreadable: {e}")
-        });
-        let lines = walking_lines(&source);
-        if !lines.is_empty() && module != THE_BOOK {
-            let named = lines.into_iter().map(|(n, line)| format!("{n}: {line}"));
-            walking.insert(module, named.collect());
-        }
-    }
+    let walking = modules_naming(WALK_NAMES);
     let allowed: BTreeSet<&str> = MAY_WALK_THE_BOOK.iter().map(|(m, _)| *m).collect();
     let refused: BTreeMap<&String, &Vec<String>> = walking
         .iter()
@@ -716,6 +751,207 @@ fn hr2_no_step_of_a_hand_over_walks_the_book_of_loose_things() {
             "MAY_WALK_THE_BOOK names {module} ({reason}), but the module makes no pass"
         );
     }
+}
+
+/// ★ THE NO-WALK FENCES OF THE THINGS AT REST (F5; ruling PH51; the step 1 plan's §3.81 items 6 and 7; written before
+/// its first run). A loose thing at rest is in the book's second part, and the one pass over every thing at rest has
+/// its own name (`StillThings::walk_at_rest`). ★ CORRECTED by PH52 (form 2 on the owner's two conditions; the step 1
+/// plan's §3.83 item 10; written before its first run): NO MODULE OF A TICK MAKES THAT PASS, so the list is empty, and
+/// the one pass over the AWAKE things at rest (`StillThings::walk_awake`) is the fold's alone ([`MAY_WALK_AWAKE`]). An
+/// awake thing is an observer until its dwell ends and its row is proven on the disk; a dormant thing costs nothing at
+/// a tick. Each list must not rot: each named module makes its pass. The harness and the tests read the book whole;
+/// they are instruments, so these fences do not read them.
+///
+/// **Example.** 10 000 crates rest on the home planet. The containment's scan reads none of them at any tick, and after
+/// their dwell the fold reads none of them either.
+const MAY_WALK_AT_REST: &[(&str, &str)] = &[];
+
+/// The name of the one pass over every thing at rest.
+const AT_REST_NAMES: &[&str] = &["walk_at_rest"];
+
+/// ★ ADDED by PH52 (the step 1 plan's §3.83 item 10): the only module that may make the pass over the awake things at
+/// rest, with its reason.
+const MAY_WALK_AWAKE: &[(&str, &str)] = &[(
+    "crates/sim/src/stub/aoi.rs",
+    "each awake thing at rest is an observer of the realms around it until its dwell ends and its row is proven on the \
+     disk (form 2 on the owner's two conditions, ruling PH52; the step 1 plan's §3.83 item 2)",
+)];
+
+/// The name of the one pass over the awake things at rest.
+const AWAKE_NAMES: &[&str] = &["walk_awake"];
+
+/// One fence over the production modules: the modules whose lines `test` finds with `names` are exactly the `allowed`
+/// ones (the `skipped` modules aside), and each allowed module has such a line, so the list does not rot. `rule` says
+/// what a refused module breaks.
+fn assert_only_allowed(
+    names: &[&str],
+    test: fn(&str, &[&str]) -> bool,
+    skipped: &[&str],
+    allowed: &[(&str, &str)],
+    rule: &str,
+) {
+    let naming = modules_where(names, test, skipped);
+    let listed: BTreeSet<&str> = allowed.iter().map(|(m, _)| *m).collect();
+    let refused: BTreeMap<&String, &Vec<String>> = naming
+        .iter()
+        .filter(|(module, _)| !listed.contains(module.as_str()))
+        .collect();
+    assert_eq!(refused, BTreeMap::new(), "{rule}");
+    for (module, reason) in allowed {
+        assert!(
+            naming.contains_key(*module),
+            "the fence of {names:?} lists {module} ({reason}), but the module does not name one of them"
+        );
+    }
+}
+
+#[test]
+fn f5_no_module_of_a_tick_walks_the_things_at_rest_and_only_the_fold_walks_the_awake_ones() {
+    // The control first: the scanner must catch each planted pass, or nothing below means anything.
+    for (planted, names) in [
+        (
+            "        .chain(owned_transients.still().walk_at_rest().map(|(e, _)| *e))\n",
+            AT_REST_NAMES,
+        ),
+        (
+            "    let all = owned.still().walk_at_rest().count();\n",
+            AT_REST_NAMES,
+        ),
+        (
+            "    for (entity, t) in StillThings::walk_at_rest(&owned.1) {\n",
+            AT_REST_NAMES,
+        ),
+        (
+            "        .chain(owned.still().walk_awake().map(|(e, t)| AoiObserver {\n",
+            AWAKE_NAMES,
+        ),
+        ("    let awake = still.walk_awake().count();\n", AWAKE_NAMES),
+        (
+            "    for (entity, t) in StillThings::walk_awake(&owned.1) {\n",
+            AWAKE_NAMES,
+        ),
+    ] {
+        assert_eq!(
+            passing_lines(planted, names),
+            vec![(1, planted.trim().to_owned())],
+            "the fence of the things at rest is blind to a planted pass: {planted}"
+        );
+    }
+    for lawful in [
+        "    let occupied = observers_occupy | owned.still().any_awake();\n",
+        "        .chain(owned_transients.0.walk().map(|(e, _)| *e))\n",
+        "    pub fn walk_at_rest(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {\n",
+        "    pub fn walk_awake(&self) -> impl Iterator<Item = (&EntityId, &Transient)> {\n",
+        "    let woken = still.wake_over(standing.changed_now());\n",
+        "    stats.things_gone_dormant += u64::from(still.sleep(thing));\n",
+    ] {
+        assert_eq!(
+            passing_lines(lawful, AT_REST_NAMES),
+            Vec::new(),
+            "the fence of the things at rest refuses a lawful line: {lawful}"
+        );
+        assert_eq!(
+            passing_lines(lawful, AWAKE_NAMES),
+            Vec::new(),
+            "the fence of the awake things refuses a lawful line: {lawful}"
+        );
+    }
+    assert_only_allowed(
+        AT_REST_NAMES,
+        names_a_pass,
+        &[THE_BOOK],
+        MAY_WALK_AT_REST,
+        "F5 (PH51) and PH52: a module of a tick reads every thing at rest of the shard. A thing at rest costs nothing \
+         at a tick: find it by the book's indexes (by stay, by patch), and let the fold read the awake ones \
+         (`walk_awake`).",
+    );
+    assert_only_allowed(
+        AWAKE_NAMES,
+        names_a_pass,
+        &[THE_BOOK],
+        MAY_WALK_AWAKE,
+        "PH52: a module other than the fold reads every awake thing at rest of the shard. Only the fold has a reason: \
+         an awake thing is an observer until its dwell ends. If this module has a stated reason, add it to the list \
+         with that reason.",
+    );
+}
+
+/// ★ THE FENCE OF THE ROWS OF THE THINGS AT REST (ruling PH52; the step 1 plan's §3.83 item 10; written before its
+/// first run). A thing at rest has one row in its realm's own store. ONLY THE MODULE THAT KEEPS THE ROWS
+/// (`stub::rest_rows`) AND THE STORE'S OWN MODULE (`stub::built_store`, which defines the codec) NAME THE ROW'S CODEC,
+/// so no other module writes, reads or deletes such a row, and the rows stay the book's things at rest
+/// (G-DORMANT-COUNT). The list must not rot: each named module names the codec.
+///
+/// **Example.** The law wakes a crate when the ground under it changes. It does not delete the crate's row: the book
+/// logs the wake, and `stub::rest_rows` deletes the row in the same tick.
+const MAY_NAME_THE_ROW_CODEC: &[(&str, &str)] = &[
+    (
+        "crates/sim/src/stub/built_store.rs",
+        "the store's own module defines the codec and tests it",
+    ),
+    (
+        "crates/sim/src/stub/rest_rows.rs",
+        "the module that keeps the rows writes, reads and deletes them",
+    ),
+];
+
+/// The names of the row's codec.
+const ROW_CODEC_NAMES: &[&str] = &[
+    "StoredRest",
+    "encode_rest",
+    "decode_rest",
+    "rest_key",
+    "rest_prefix",
+];
+
+/// Whether `line` names one of `names` as a whole identifier, at any place in it.
+fn names_an_ident(line: &str, names: &[&str]) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    names.iter().any(|word| {
+        line.match_indices(word).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            let after = line[at + word.len()..].chars().next();
+            !before.is_some_and(ident) & !after.is_some_and(ident)
+        })
+    })
+}
+
+#[test]
+fn ph52_only_the_rows_module_and_the_store_name_the_row_codec() {
+    // The control first: the scanner must catch each planted name, or nothing below means anything.
+    for planted in [
+        "use crate::stub::built_store::{StoredRest, decode_rest, encode_rest, rest_key, rest_prefix};\n",
+        "        store.delete(&rest_key(thing));\n",
+        "    for (_, bytes) in store.scan(&built_store::rest_prefix()) {\n",
+        "        let Ok(row) = decode_rest(&bytes) else {\n",
+        "    let row = StoredRest { thing, pose, stay, patches };\n",
+    ] {
+        assert!(
+            names_an_ident(planted, ROW_CODEC_NAMES),
+            "the fence of the rows is blind to a planted name: {planted}"
+        );
+    }
+    for lawful in [
+        "    let key = berth_key(realm);\n",
+        "const REST: u8 = 22;\n",
+        "    stats.rest_rows_put += 1;\n",
+        "pub(crate) fn keep_rest_rows(\n",
+        "    let seen = rest_keys_seen + interest_key;\n",
+        "    let prefix = rest_prefixes();\n",
+    ] {
+        assert!(
+            !names_an_ident(lawful, ROW_CODEC_NAMES),
+            "the fence of the rows refuses a lawful line: {lawful}"
+        );
+    }
+    assert_only_allowed(
+        ROW_CODEC_NAMES,
+        names_an_ident,
+        &[],
+        MAY_NAME_THE_ROW_CODEC,
+        "PH52: a module outside MAY_NAME_THE_ROW_CODEC names the codec of the rows of the things at rest. A thing at \
+         rest has one row, kept by `stub::rest_rows` from the book's log, so the rows stay the book's things at rest.",
+    );
 }
 
 #[test]

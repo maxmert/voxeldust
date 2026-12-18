@@ -2564,3 +2564,122 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: 10 000 crates rest on the home planet, and none of them moves. Today the planet's shard visits each crate
   twice in each tick, and that takes 2.6 ms of the tick's 20 ms. With F5 a crate at rest costs nothing until something
   changes near it.
+
+### PH51's build: F5's Part A and item 4, and the trial of form 2 (2026-12-17; NOT A RULING; COMMITTED AND PUSHED on PH53's word)
+
+- - Built by the track's decisions under PH30, in the order of the step 1 plan's §3.81 (the record: §3.82). No new field
+  and no new arm, so no SL6 question. COMMITTED AND PUSHED on PH53's word.
+- ★ PART A: the containment's scan keeps no row of a thing at rest. 10 000 crates at rest cost the scan 0.62 ms of each
+  tick before, and 0.08 µs after (RUN, release build). A crash loses nothing more (PH35).
+- ★ ITEM 4: the realm reads its occupancy from the book too, and its beat to the parent comes before the return for an
+  empty list of observers. It changes no byte today: G-OCCUPIED PASSES before and after, and its control FAILS.
+- ★ THE FENCE: the pass over the things at rest has its own name (`walk_at_rest`), and only the fold may make it.
+- The gates: G-REST-ROWS, G-REST-DWELL and G-REST-EDGE FAILED on `ee27210b` as predicted, and they PASS on the build.
+  The older gates give the same results as before (vd-sim 881, vd-node 244, vd-harness 101, the matrix 44 and M4 (f) as
+  registered, G-COUNT).
+- ★ THE PREDICTION OF THE PRODUCT FAILED on the low side at 1 and 10 parked hulls (0.87 and 8.88 ms, against 1 to 6 and
+  10 to 60 ms). 100 hulls took 0.14 s of a tick, as predicted.
+- ★ THE TRIAL OF FORM 2 (in the work tree only, not committed): 10 000 crates beside 100 parked hulls take 23 µs of a
+  tick, against 133 ms. A parked hull's demand ends when the last crate near it rests, and the crate's realm stays
+  occupied. vd-sim (882), the ends of a hand-over and G-COUNT PASS. NOT RUN: a destination whose shard stops during a
+  hand-over, because no test topology stops a realm (D-PHYS-1 (aaaaa)).
+- THE ONE QUESTION OWED (§3.81 item 5): form 1 or form 2 of the fold. The track recommends form 2.
+- Example: a player drops 10 000 crates beside a parked hull of 12 m × 6 m × 40 m and logs out. With Part A the whole
+  tick of the planet's shard takes 1.8 ms. With form 2 it takes 2.75 µs, and the hull's shard can stop until a player
+  comes within 1.6 km of it.
+
+## PH52. FORM 2 ON TWO CONDITIONS; A PLAYER KEEPS ITS REALM AWAKE (2026-12-17)
+
+- The owner, after the track's report on F5 and its question (form 1 or form 2 of the fold): *"I think Form 2 would be
+  good, but in that case the occupant (crate) should be absolutely stale for quite some time, and we should have the
+  guarantee that it will be there when the shard is booted again."* Then, while the track read the code: *"With players
+  we should not kill shard, even if they are stale"*
+  1. ★ FORM 2 (the step 1 plan's §3.81 item 5): a thing at rest looks at nothing, on the conditions of items 2 and 3.
+  2. ★ THE DWELL: a thing at rest stops looking only after it has been still for quite some time. The track reads
+     "stale" as still by law and unchanged, and "quite some time" as a dwell after the rest. The track proposes 60 s
+     (NOT RULED).
+  3. ★ THE GUARANTEE: a thing that stopped looking is there when its shard boots again. The track reads this as a row in
+     the realm's own store, on the disk before the thing stops looking, and read at the boot.
+  4. ★ A PLAYER KEEPS ITS REALM AWAKE: a realm that holds a player never stops, even when the player is still. The
+     track's reading of the two messages together (NOT RULED): a realm whose only things are dormant may stop, because
+     their rows bring them back; a player has no such row (PH35), so it keeps its realm awake at all times. Today's rule
+     already counts each player that a realm runs (`speaks_for`), so this rule changes no code, and a gate proves it.
+- The design and the gates come first (the step 1 plan's §3.83), then the red runs, then the build (PH-Q14). No new
+  field or arm on the wire, so no SL6 question.
+- What stands: PH30, the conditions of PH23, PH35, PH42, PH47 and PH48, no commit or push without the owner's word, B74,
+  PH-Q14. F5's Part A and item 4 stayed not committed until PH53's word.
+- Example: a player drops a crate beside a parked hull and logs out. The crate keeps the hull awake for 60 s. Then it
+  goes dormant, and the hull's shard can stop. If the planet holds no player and nothing else, its shard can stop too.
+  When a player comes back, the planet boots, and the crate is where it was.
+
+### PH52's build: form 2 on the owner's two conditions (2026-12-18; NOT A RULING; COMMITTED AND PUSHED on PH53's word)
+
+- - Built by the track's decisions under PH30, in the order of the step 1 plan's §3.83 (the record: §3.84). No new field
+  and no new arm, so no SL6 question: the rows are in the realm's own store (HR1). COMMITTED AND PUSHED on PH53's word.
+- ★ THE DWELL AND THE ROW: a loose thing at rest has one row in its realm's own store from its rest until it wakes
+  (`stub/rest_rows.rs`). It stays awake (it looks, and it keeps its realm occupied) until its dwell has ended (60 s by
+  the universe's clock; NOT RULED) AND its row is on the disk. Then it is dormant: it looks at nothing, and it does not
+  keep its realm awake.
+- ★ THE PROOF: the production store's commit waits for the batch before it, so a row is on the disk when the module's
+  next commit returns. A thing goes dormant only after that commit.
+- ★ THE BOOT: the shard first waits until its writer has written every batch that it committed, and then it reads the
+  rows in one scan. Each thing is back at its place, awake, and it goes dormant when its dwell ends. The track found the
+  need for the wait by reading the production store: its read sees only the batches that its writer has written.
+- ★ THE PIN: a woken thing asks for no crossing until its row's delete is on the disk (one or two ticks). So a crash
+  brings back only a thing that did not leave.
+- ★ A PLAYER KEEPS ITS REALM AWAKE: G-PLAYER-STAYS PASSES on both shard kinds, and its control (no player) reports the
+  realm empty.
+- The gates: 13 of 13 PASS on both shard kinds; each control FAILED as predicted; vd-sim 895 PASS. Two defects found by
+  reading had their red runs before their cures (§3.84 items 3 and 4). ★ CORRECTED: no red run on F5's build came before
+  the build; the controls stand in for the red runs.
+- The readings (RUN, release build): 10 000 dormant crates beside 100 parked hulls take 20.12 µs of a tick (133 ms after
+  F5's Part A); 10 000 rests in one tick take 14.58 ms of that tick, once; a boot that reads 10 000 rows takes 12.78 ms,
+  once. Each prediction HOLDS.
+- What a crash loses: the moving things (PH35), and the things at rest whose row is not on the disk yet (at most the
+  last batch). No dormant thing.
+- What stays open (registered D-PHYS-1 (ddddd) to (hhhhh)): no real process restart RUN; a realm that boots on another
+  node starts with no rows, so the guarantee holds while the realm boots on the same node (P7 and slice 9); a restored
+  thing wakes when its fine ground loads; the tick of a large burst; no bound on the rows but their count. The dwell's
+  length is NOT RULED. HR5's coverage and the cluster gates are NOT RUN.
+- Example: a player drops 10 000 crates of ore beside 100 parked hulls and logs out. After 60 s each crate is dormant,
+  the planet's tick takes about 20 µs, and the planet's shard can stop. When a player comes back, the planet's shard
+  boots on the same node, and each crate is at its place.
+
+## PH53. COMMIT AND PUSH F5 AND PH52; HORIZONTAL SCALE WITH THE WORLD KEPT (2026-12-18)
+
+- The owner, after the track's report on PH52's build and its question (one commit of F5 and PH52 and its push to the
+  track's own branch): *"Commit and push please."* Then: *"For "The guarantee holds only when the realm boots on the
+  same node" - in the future, would it be possible to scale horizontally while keeping world persistance?"*
+  1. ★ COMMIT AND PUSH: F5's Part A and item 4 (the step 1 plan's §3.81 and §3.82) and PH52's build (§3.83 and §3.84),
+     with this record, are COMMITTED in one commit and PUSHED to the track's own branch, forward from `ee27210b` with no
+     rebase. Nothing merges into `perf` (PH7). The commit's hash goes into the records of the next build.
+  2. ★ THE MARKERS: in the records of F5 and PH52, each "not committed" now reads "committed and pushed on PH53's word".
+  3. ★ THE QUESTION ANSWERED (the track's answer, NOT A RULING): YES. Three facts of the design make it possible.
+     (a) ONE WRITER FOR EACH REALM: the directory's lease gives a realm to one shard at a time, with a fence, and a
+     shard that loses its lease stops before the orchestrator gives the realm to another shard
+     (`identity_persistence.md` §1, rule 4). (b) ONE SEAM: the game reads and writes its durable rows only through
+     `Store` (vd-sim's `io`; clippy refuses any other disk access), and PH52's rows use only its `put`, `delete`,
+     `commit`, `flush` and `scan`. (c) THE DESIGN'S PLACE: each realm's database is on a persistent volume keyed by the
+     realm (§5.1), and the replacement shard of a crashed realm opens it (§9). What is not built (P7): today the file is
+     on the disk of the machine that runs the realm, and the dev cluster runs every realm on one machine. A store that
+     every machine can reach is a new implementation of `Store`, and the game's code and its gates do not change. That
+     store must also refuse a commit at an old fence (§1, rule 1, at the store): a shard that lost its lease can still
+     run for a moment (a pause, a cut network), and with a shared store its late commit would write over the rows of the
+     new writer. Three forms, P7's choice: a network volume for a group of realms (a realm waits while its volume moves
+     to the new machine); a replicated database with the realm's fence in each commit (no wait at a move, the loss of
+     one disk loses no row, and each commit is a network round trip); each batch in an object store (the cheapest to
+     keep, but each write is slow, so the shard sends fewer and larger batches). The track recommends the replicated
+     database. One crowded realm on many machines is another, larger change, which the design defers (§5.1). Registered
+     with D-PHYS-1 (eeeee).
+  4. What the word does not answer (the track's reading, NOT RULED): the dwell's length (60 s stays the track's decision
+     under PH30), the store's form (P7), the move onto the new `perf`, HR5's coverage of F5 and PH52, the cluster gates
+     and the window session. The word is not a "proceed": the next item waits for the owner's word.
+- ★ FOUND AT THE FETCH: the remote `perf` is at `e2e78889`, six commits past the merge base `0e30ec77`, and its wire
+  stays at minor 49 ((llll) stands). Its ruling B403 builds a part of step 2, the air (PH6): a realm's medium (the air's
+  density by the barometric law from the told charter, and the climate's wind) in the drag of a driven child
+  (`vd_core::law::MediumFn`, `stub::drive::RealmMedium`). The move onto the new `perf` brings it to this track.
+- What stands: PH30, the conditions of PH23, PH35, PH42, PH47 and PH48, SL6 for each new message or field, no commit or
+  push without the owner's word, B74, PH-Q14.
+- Example: a player drops 10 000 crates of ore on the home planet and logs out, and the planet's shard stops. Later the
+  cluster boots the planet on another machine. Today the planet comes back there with no crates. With a store that every
+  machine can reach, the new shard reads the 10 000 rows in one scan, and each crate is at its place.

@@ -3,11 +3,11 @@
 //! rest gates' fixtures, §3.23). Each fixture and each tolerance was written before the run.
 
 use super::rest::{
-    Ball, GAME_DT, HOME_DAY_S, HOME_LEVEL_M, Shared, home_ambient, home_field, home_gm, home_turn,
-    radial, spread,
+    Ball, GAME_DT, HOME_DAY_S, HOME_LEVEL_M, HULL_HALF, Shared, floor_along, home_ambient,
+    home_field, home_gm, home_turn, radial, spread,
 };
 use super::*;
-use crate::stub::authored::AuthoredMotion;
+use crate::stub::authored::{AuthoredMotion, MovingChildren};
 use crate::stub::drive::{Place, RealmField, RealmLevel};
 use crate::stub::loose::LooseLaw;
 use crate::stub::stand::{Ground, GroundSource, PointFloor};
@@ -18,41 +18,99 @@ use vd_core::law::CONTACT_SLOP_M;
 use vd_core::pose::Tier;
 
 /// The `n`-th piece of debris the gates let go.
-fn debris(n: u32) -> EntityId {
+pub(super) fn debris(n: u32) -> EntityId {
     EntityId::pack(EntityKind::Debris, 1, 7, n)
 }
 
 /// The universe tick of the rig's grant: the first books.
-const GRANT_TICK: u64 = 100;
+pub(super) const GRANT_TICK: u64 = 100;
 
 /// The shard's own schedule on the home planet's realm: its field, its told turn (a fresh row each tick), its level and
 /// the test ground of five patches at the level.
-struct LooseRig {
-    rig: Rig,
-    ball: Arc<Ball>,
+pub(super) struct LooseRig {
+    pub(super) rig: Rig,
+    pub(super) ball: Arc<Ball>,
+    /// ★ PH52's G-DORMANT-COUNT (the step 1 plan's §3.83 item 11): a file whose rows each tick checks against the
+    /// book's things at rest, at the end of the tick.
+    pub(super) rows_of: Option<super::dormant::TestFile>,
+}
+
+/// The home planet's realm alone, in the root: the regions of [`LooseRig::home`].
+pub(super) fn home_regions() -> RealmRegions {
+    RealmRegions::new(vec![
+        root_region(),
+        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 2.0 * HOME_LEVEL_M),
+    ])
+}
+
+/// ★ THE BOOT OF THE RIG'S REALM (ruling PH52; the step 1 plan's §3.83 item 11): the dwell T (0 disarmed), the realm's
+/// own store (none: absent), the fence of its lease, the universe tick of the grant and whether the clock is synced at
+/// the grant. Example: a planet's shard comes back at fence 2 at tick 176 on the file of the shard that died, and its
+/// clock syncs one tick later.
+pub(super) struct Boot {
+    pub(super) dwell: u32,
+    pub(super) store: Option<Box<dyn crate::io::Store + Send + Sync>>,
+    pub(super) fence: Fence,
+    pub(super) at: u64,
+    pub(super) synced: bool,
+}
+
+impl Boot {
+    /// The boot of every older loose gate: no dwell, no store, the lease at fence 1 at [`GRANT_TICK`], the clock
+    /// synced.
+    pub(super) fn plain() -> Boot {
+        Boot {
+            dwell: 0,
+            store: None,
+            fence: Fence(1),
+            at: GRANT_TICK,
+            synced: true,
+        }
+    }
 }
 
 impl LooseRig {
     fn home(kind: NodeKind) -> LooseRig {
+        LooseRig::home_with(kind, home_regions())
+    }
+
+    /// The same realm with `regions` planted before its grant, so the stand's first statement reads them (F5's parked
+    /// hulls: a hull planted after that statement waits at its berth for a change of its ground).
+    fn home_with(kind: NodeKind, regions: RealmRegions) -> LooseRig {
+        LooseRig::booted(kind, regions, Boot::plain())
+    }
+
+    /// ★ The same realm booted by `boot` (PH52): its regions planted, its dwell, its store and its clock set before its
+    /// grant. With [`Boot::plain`] it is the rig of every older loose gate, tick for tick.
+    pub(super) fn booted(kind: NodeKind, regions: RealmRegions, boot: Boot) -> LooseRig {
         let mut rig = Rig::with_config_and_kind(
             StubConfig {
                 tick_dt_s: GAME_DT,
+                dormant_after_ticks: boot.dwell,
                 ..config()
             },
             kind,
         );
-        *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
-            root_region(),
-            region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 2.0 * HOME_LEVEL_M),
-        ]);
+        *rig.world.resource_mut::<RealmRegions>() = regions;
         let ball = Arc::new(Ball::default());
         rig.world.insert_resource(RealmField(Some(home_field())));
         rig.world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
         rig.world
             .insert_resource(GroundSource(Some(Box::new(Shared(Arc::clone(&ball))))));
-        let mut loose = LooseRig { rig, ball };
-        loose.tell(GRANT_TICK);
-        loose.rig.grant_realm();
+        rig.world
+            .insert_resource(crate::stub::exterior::RealmStore(boot.store));
+        {
+            let mut clock = rig.world.resource_mut::<ClockSample>();
+            clock.universe_tick = UniverseTick(boot.at);
+            clock.synced = boot.synced;
+        }
+        let mut loose = LooseRig {
+            rig,
+            ball,
+            rows_of: None,
+        };
+        loose.tell(boot.at);
+        grant_realm_for_at(&mut loose.rig, config().realm, boot.fence);
         loose
     }
 
@@ -69,12 +127,12 @@ impl LooseRig {
     }
 
     /// One tick of the shard at universe tick `now`; everything it sent.
-    fn tick(&mut self, now: u64) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    pub(super) fn tick(&mut self, now: u64) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
         self.tick_with(now, vec![])
     }
 
     /// A loose thing let go at rest at `at` (metres in the realm's own frame), stamped at `stamp`: held and settled.
-    fn let_go(&mut self, entity: EntityId, at: DVec3, stamp: u64) {
+    pub(super) fn let_go(&mut self, entity: EntityId, at: DVec3, stamp: u64) {
         let pose = StampedPose::at_rest(config().frame, at, UniverseTick(stamp));
         self.rig.world.resource_mut::<OwnedTransients>().0.insert(
             entity,
@@ -89,7 +147,7 @@ impl LooseRig {
     }
 
     /// The loose thing's pose in the book of moving things, if it is there.
-    fn moving_pose(&self, entity: EntityId) -> Option<StampedPose> {
+    pub(super) fn moving_pose(&self, entity: EntityId) -> Option<StampedPose> {
         self.rig
             .world
             .resource::<OwnedTransients>()
@@ -99,7 +157,7 @@ impl LooseRig {
     }
 
     /// The loose thing's pose in the book's second part (the things at rest), if it rests.
-    fn still_pose(&self, entity: EntityId) -> Option<StampedPose> {
+    pub(super) fn still_pose(&self, entity: EntityId) -> Option<StampedPose> {
         self.rig
             .world
             .resource::<OwnedTransients>()
@@ -109,7 +167,7 @@ impl LooseRig {
     }
 
     /// How many loose things move, and how many rest.
-    fn counts(&self) -> (usize, usize) {
+    pub(super) fn counts(&self) -> (usize, usize) {
         let owned = self.rig.world.resource::<OwnedTransients>();
         (owned.0.len(), owned.still().len())
     }
@@ -119,7 +177,7 @@ impl LooseRig {
         self.rig.world.resource::<LooseLaw>()
     }
 
-    fn stats(&self) -> &StubStats {
+    pub(super) fn stats(&self) -> &StubStats {
         self.rig.world.resource::<StubStats>()
     }
 
@@ -212,15 +270,24 @@ impl LooseRig {
         (at_rest, thing.status, thing.stay, thing.anchor_fence)
     }
 
-    /// One tick of the shard at `now` with `inbound`; everything it sent.
-    fn tick_with(&mut self, now: u64, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    /// One tick of the shard at `now` with `inbound`; everything it sent. ★ With a file to check (PH52's
+    /// G-DORMANT-COUNT), the file's rows are the book's things at rest at the end of the tick.
+    pub(super) fn tick_with(
+        &mut self,
+        now: u64,
+        inbound: Vec<Inbound>,
+    ) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
         {
             let mut clock = self.rig.world.resource_mut::<ClockSample>();
             clock.universe_tick = UniverseTick(now);
             clock.local_tick = TickId(now);
         }
         self.tell(now);
-        self.rig.tick(inbound)
+        let sent = self.rig.tick(inbound);
+        if let Some(file) = &self.rows_of {
+            super::dormant::assert_rows_are_the_book(file, &self.rig, now);
+        }
+        sent
     }
 }
 
@@ -421,7 +488,7 @@ fn radius_of(pose: &StampedPose) -> f64 {
 }
 
 /// The `Empty` demands among everything a tick sent.
-fn empties(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> usize {
+pub(super) fn empties(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> usize {
     demands(sent)
         .iter()
         .filter(|d| d.verb == DemandVerb::Empty)
@@ -666,12 +733,22 @@ fn median_of(mut times: Vec<f64>) -> f64 {
 }
 
 /// One timed run: 1 000 ticks from `from`, each tick's time over `run` alone (the outbox emptied outside the time).
+fn timed(rig: &mut LooseRig, from: u64, run: impl FnMut(&mut Rig)) -> f64 {
+    timed_for(rig, from, 1_000, run)
+}
+
+/// One timed run: `ticks` ticks from `from`, each tick's time over `run` alone (the outbox emptied outside the time).
 // A hand-run measurement of WALL time, which is the thing it measures; the sim's own clock is what this lint protects,
 // and no sim logic reads the wall here.
 #[allow(clippy::disallowed_methods)]
-fn timed(rig: &mut LooseRig, from: u64, mut run: impl FnMut(&mut Rig)) -> f64 {
-    let mut times = Vec::with_capacity(1_000);
-    for now in from..from + 1_000 {
+pub(super) fn timed_for(
+    rig: &mut LooseRig,
+    from: u64,
+    ticks: u64,
+    mut run: impl FnMut(&mut Rig),
+) -> f64 {
+    let mut times = Vec::with_capacity(ticks as usize);
+    for now in from..from + ticks {
         {
             let mut clock = rig.rig.world.resource_mut::<ClockSample>();
             clock.universe_tick = UniverseTick(now);
@@ -829,6 +906,335 @@ fn g_burst_c3_the_tick_with_ten_thousand_things_at_rest() {
         from = next;
         println!(
             "G-BURST c3, {n} things at rest: {part} {middle:.2} µs (the spread {spread:.2} µs)"
+        );
+    }
+}
+
+/// A parked hull of F5's gates: the rest gates' hull (12 m × 6 m × 40 m).
+pub(super) fn parked_hull(k: usize) -> RealmId {
+    RealmId::Ship(EntityId(2_000 + k as u128))
+}
+
+/// ★ THE HOME PLANET'S REALM WITH PARKED HULLS (F5; the step 1 plan's §3.81 item 8): `hulls` of the rest gates' hulls,
+/// hull `k` berthed 5 m over its own floor 40 m beside the place `ups[k · n / hulls]`, and every hull at rest. The
+/// realm indexes its own children, so each hull's band comes from its own size. The rig and the last tick it ran.
+fn parked_hulls(ups: &[DVec3], hulls: usize, kind: NodeKind) -> (LooseRig, u64) {
+    parked_hulls_booted(ups, hulls, kind, Boot::plain())
+}
+
+/// [`parked_hulls`] booted by `boot` (PH52's readings: a file and the dwell armed).
+pub(super) fn parked_hulls_booted(
+    ups: &[DVec3],
+    hulls: usize,
+    kind: NodeKind,
+    boot: Boot,
+) -> (LooseRig, u64) {
+    let mut forest = vec![
+        root_region(),
+        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 2.0 * HOME_LEVEL_M),
+    ];
+    for k in 0..hulls {
+        let up = ups[k * ups.len() / hulls];
+        let side = (up * HOME_LEVEL_M + up.cross(DVec3::Z).normalize() * 40.0).normalize();
+        forest.push(region_box(
+            parked_hull(k),
+            Some(OWN_REALM),
+            side * (floor_along(side) + 5.0),
+            HULL_HALF,
+        ));
+    }
+    // Each hull berthed in the realm's own axes, as the rest rig berths its hulls: the stand's first statement settles
+    // the children with a berth's facing only (`parked_children`).
+    let facings: BTreeMap<RealmId, DQuat> = (0..hulls)
+        .map(|k| (parked_hull(k), DQuat::IDENTITY))
+        .collect();
+    let mut rig = LooseRig::booted(
+        kind,
+        RealmRegions::new(forest)
+            .with_berthed_facings(facings)
+            .with_own_realm(OWN_REALM),
+        boot,
+    );
+    // Each hull's exterior lease, as the realm holds it for a hull it parks: the scan then keeps the hull's rows.
+    for k in 0..hulls {
+        rig.rig
+            .world
+            .resource_mut::<crate::stub::realm_head::ExteriorAuthority>()
+            .0
+            .insert(parked_hull(k), Fence(1));
+    }
+    let mut now = GRANT_TICK;
+    loop {
+        now += 1;
+        let _ = rig.tick(now);
+        let driven = rig.rig.world.resource::<MovingChildren>();
+        if (driven.held().count() == hulls) & (0..hulls).all(|k| driven.rests(parked_hull(k))) {
+            return (rig, now);
+        }
+        let first = parked_hull(0);
+        let parked = rig
+            .rig
+            .world
+            .resource::<RealmRegions>()
+            .parked_at(first)
+            .is_some();
+        assert!(
+            now < GRANT_TICK + 2_000,
+            "every hull rests: {} held of {hulls}; the first one parked {parked}, in the law {}, moves {}, rests {}",
+            driven.held().count(),
+            driven.in_law(first),
+            driven.moves(first),
+            driven.rests(first)
+        );
+    }
+}
+
+/// F5's crates: one debris let go on the floor at each of `ups`, stamped at `last` (the rig's last tick), and ticks
+/// until every one rests; the last tick run.
+pub(super) fn rest_crates(rig: &mut LooseRig, ups: &[DVec3], last: u64) -> u64 {
+    for (i, up) in ups.iter().enumerate() {
+        rig.let_go(debris(i as u32), *up * HOME_LEVEL_M, last);
+    }
+    let mut now = last;
+    while rig.counts().0 > 0 {
+        now += 1;
+        let _ = rig.tick(now);
+        assert!(now < last + 500, "every crate rests");
+    }
+    assert_eq!(rig.counts(), (0, ups.len()), "each crate rests");
+    now
+}
+
+/// Three timed runs of `ticks` ticks from `from` (the shard's whole schedule, or `alone`): the middle run's median, the
+/// spread of the three medians, and the tick after the last run.
+pub(super) fn three_runs(
+    rig: &mut LooseRig,
+    from: u64,
+    ticks: u64,
+    mut alone: Option<Schedule>,
+) -> (f64, f64, u64) {
+    let mut from = from;
+    let mut runs: [f64; 3] = std::array::from_fn(|_| {
+        let median = timed_for(rig, from, ticks, |rig: &mut Rig| match &mut alone {
+            Some(pass) => pass.run(&mut rig.world),
+            None => rig.schedule.run(&mut rig.world),
+        });
+        from += ticks;
+        median
+    });
+    runs.sort_by(f64::total_cmp);
+    (runs[1], runs[2] - runs[0], from)
+}
+
+/// ★ G-PARKED (F5; ruling PH51; the step 1 plan's §3.81 items 2 and 8: a reading, not a gate; its prediction written
+/// there before the run). The home planet's shard with 10 000 crates at rest beside 0, 1, 10 and 100 parked hulls (the
+/// rest gates' hull, each berthed 40 m beside a crate, its band from its own size); the hulls rest first, then the
+/// crates. For each count: the whole tick, the containment's scan alone and the fold of the areas of interest alone;
+/// three runs, the median tick of each, and the middle run is the reading; 1 000 ticks a run with 0 and 1 hull, 200
+/// with 10 and 30 with 100. Asserted before the readings: the fold visits each hull at each tick. Predicted: a pair of
+/// a hull and a thing at rest costs 0.1 to 0.6 µs, so 1 hull adds 1 to 6 ms to the tick, 10 hulls add 10 to 60 ms and
+/// 100 hulls add 0.1 to 0.6 s; the scan alone does not change with the hulls. `cargo test --release -p vd-sim --lib
+/// g_parked -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn g_parked_the_tick_with_ten_thousand_things_at_rest_beside_parked_hulls() {
+    let n = 10_000_usize;
+    let ups = spread(n);
+    for (hulls, ticks) in [(0_usize, 1_000_u64), (1, 1_000), (10, 200), (100, 30)] {
+        let (mut rig, last) = parked_hulls(&ups, hulls, system_kind());
+        let now = rest_crates(&mut rig, &ups, last) + 1;
+        let _ = rig.tick(now);
+        let (visited, observers) = (
+            rig.stats().aoi_candidates_visited,
+            rig.stats().aoi_observers,
+        );
+        let band = rig
+            .rig
+            .world
+            .resource::<RealmRegions>()
+            .direct_child(OWN_REALM, parked_hull(0))
+            .map(|r| (r.aoi.spin_up_r_m(), r.aoi.tear_down_r_m()));
+        println!(
+            "G-PARKED, {hulls} parked hulls: the fold visits {visited} children and reads {observers} observers; the \
+             first hull's band (wake, release) {band:?} m"
+        );
+        assert_eq!(
+            visited, hulls as u64,
+            "the fold visits each parked hull at each tick"
+        );
+        let (mut scan, mut fold) = (Schedule::default(), Schedule::default());
+        scan.add_systems(crate::stub::containment::evaluate_realm_boundaries);
+        fold.add_systems(crate::stub::aoi::evaluate_realm_aoi);
+        let mut from = now + 1;
+        for (part, alone) in [
+            ("the whole tick", None),
+            ("the containment's scan alone", Some(scan)),
+            ("the fold of the areas of interest alone", Some(fold)),
+        ] {
+            let (middle, spread, next) = three_runs(&mut rig, from, ticks, alone);
+            from = next;
+            println!(
+                "G-PARKED, {n} things at rest and {hulls} parked hulls: {part} {middle:.2} µs (the spread {spread:.2} \
+                 µs; {ticks} ticks a run)"
+            );
+        }
+    }
+}
+
+/// The rows the containment holds for `entity`: its crossing state, its membership bits, its exterior scan.
+pub(super) fn containment_rows(rig: &LooseRig, entity: EntityId) -> (bool, bool, bool) {
+    let world = &rig.rig.world;
+    (
+        world
+            .resource::<crate::stub::containment::CrossingProgress>()
+            .0
+            .contains_key(&entity),
+        world
+            .resource::<crate::stub::containment::ContainmentProgress>()
+            .0
+            .contains_key(&entity),
+        world
+            .resource::<crate::stub::containment::ExteriorScan>()
+            .0
+            .contains_key(&entity),
+    )
+}
+
+/// ★ G-REST-ROWS (F5, Part A; ruling PH51; the step 1 plan's §3.81 items 3 and 7; written before its run), on both
+/// shard kinds (HR4). One hull of the rest gates rests first; then crate A is let go on its floor, and crate B 2 km up.
+/// While both move, the scan holds two rows of each (its crossing state and its membership bits). After the first scan
+/// after crate A rests, and for 100 ticks more, it holds no row of crate A; crate B, which still falls, keeps both; the
+/// hull keeps the rows that it had at its rest. Exact. Predicted: FAILS on today's code (crate A keeps its rows while
+/// it rests), PASSES after Part A.
+#[test]
+fn g_rest_rows_a_thing_at_rest_keeps_no_row_of_the_containment() {
+    for kind in [system_kind(), planet_kind()] {
+        let (mut rig, mut now) = parked_hulls(&[DVec3::Y], 1, kind);
+        let hull = EntityId(2_000);
+        let hull_rows = containment_rows(&rig, hull);
+        let (a, b) = (debris(1), debris(2));
+        rig.let_go(a, DVec3::X * HOME_LEVEL_M, now);
+        rig.let_go(
+            b,
+            DVec3::new(1.0, 1.0, 1.0).normalize() * (HOME_LEVEL_M + 2_000.0),
+            now,
+        );
+        now += 1;
+        let _ = rig.tick(now);
+        assert_eq!(containment_rows(&rig, a), (true, true, false), "A moves");
+        assert_eq!(containment_rows(&rig, b), (true, true, false), "B moves");
+        while rig.still_pose(a).is_none() {
+            now += 1;
+            let _ = rig.tick(now);
+            assert!(now < GRANT_TICK + 2_000, "A rests");
+        }
+        let rested = now;
+        for _ in 0..=100 {
+            now += 1;
+            let _ = rig.tick(now);
+            let rows = (
+                containment_rows(&rig, a),
+                containment_rows(&rig, b),
+                containment_rows(&rig, hull),
+            );
+            println!(
+                "G-REST-ROWS, {kind:?}: A rested at tick {rested}; at tick {now} the rows of A {:?}, of B {:?}, of the \
+                 hull {:?} (at its rest {hull_rows:?})",
+                rows.0, rows.1, rows.2
+            );
+            assert!(rig.moving_pose(b).is_some(), "B still falls");
+            assert_eq!(rows.1, (true, true, false), "tick {now}: B keeps its rows");
+            assert_eq!(rows.2, hull_rows, "tick {now}: the hull keeps its rows");
+            assert_eq!(rows.0, (false, false, false), "tick {now}: no row of A");
+        }
+    }
+}
+
+/// The parent node of G-OCCUPIED's planet.
+pub(super) const OCCUPIED_PARENT: NodeId = NodeId(55);
+
+/// ★ G-OCCUPIED's rig: the up-lane fixture of [`parented_aoi_rig`] (a planet's shard under System 7's resolved head,
+/// the cadence armed at 2 ticks) on the shard kind `kind`, holding nothing.
+pub(super) fn parented_on(kind: NodeKind) -> Rig {
+    let cfg = StubConfig {
+        realm: OTHER_REALM,
+        held_realms: StubConfig::single_realm(OTHER_REALM),
+        frame: frame_of(OTHER_REALM),
+        own_coord: child_coord_of(OWN_REALM, OTHER_REALM),
+        realm_recheck_interval: 2,
+        ..config()
+    };
+    let mut rig = Rig::with_config_and_kind(cfg, kind);
+    grant_realm_for(&mut rig, OTHER_REALM);
+    plant_aoi(
+        &mut rig,
+        vec![
+            region(ROOT_REALM, None, DVec3::ZERO, 1.0e9),
+            region_framed(
+                OTHER_REALM,
+                Some(ROOT_REALM),
+                DVec3::ZERO,
+                100_000.0,
+                frame_of(OTHER_REALM),
+            ),
+        ],
+    );
+    resolve_parent_head(
+        &mut rig,
+        StubConfig::root_coord(OWN_REALM).lowered(),
+        OCCUPIED_PARENT,
+    );
+    rig
+}
+
+/// ★ G-OCCUPIED (F5, item 4; ruling PH51; the step 1 plan's §3.81 items 4 and 7; written before its run), on both shard
+/// kinds (HR4). A planet's shard under its parent's resolved head holds one crate, and the crate rests (put to rest by
+/// the book's own call: this rig has no ground). From local tick 1 to 40: no `Empty` report; the occupancy beat
+/// (`ChildLive`) to the parent at tick 1 (the adopt edge) and at each tick of the cadence, and at no other tick; the
+/// latch holds. Exact. Predicted: PASSES before and after item 4. Its control (the things at rest taken out of the
+/// observers without item 4) must FAIL.
+#[test]
+fn g_occupied_a_realm_that_holds_only_things_at_rest_stays_occupied_and_beats() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut rig = parented_on(kind);
+        let cfg = rig.world.resource::<StubConfig>().clone();
+        let crate_at_rest = debris(3);
+        let pose = StampedPose::at_rest(cfg.frame, DVec3::new(500.0, 0.0, 0.0), UniverseTick(100));
+        let mut owned = rig.world.resource_mut::<OwnedTransients>();
+        owned.0.insert(
+            crate_at_rest,
+            Transient {
+                pose,
+                anchor_fence: Fence(1),
+                status: TransientStatus::Held { outbound: None },
+                prev_offset: pose.pos,
+                stay: vd_wire::intershard::GENESIS_STAY,
+            },
+        );
+        owned.rest(crate_at_rest, vec![1]);
+        let cadence = crate::stub::config::aoi_recheck_cadence(&cfg);
+        for t in 1..=40_u64 {
+            rig.set_local_tick(t);
+            let sent = rig.tick(vec![]);
+            let beats = child_live_bits(&sent)
+                .iter()
+                .filter(|(to, _)| *to == OCCUPIED_PARENT)
+                .count();
+            let due = (t == 1) | crate::directory::due_this_tick(cadence, t);
+            assert_eq!(
+                rig.world.resource::<OwnedTransients>().still().len(),
+                1,
+                "{kind:?}, tick {t}: the crate rests"
+            );
+            assert_eq!(empties(&sent), 0, "{kind:?}, tick {t}: no Empty report");
+            assert_eq!(beats, usize::from(due), "{kind:?}, tick {t}: the beat");
+            assert!(
+                rig.world.resource::<crate::stub::aoi::WasOccupied>().0,
+                "{kind:?}, tick {t}: the latch holds"
+            );
+        }
+        println!(
+            "G-OCCUPIED, {kind:?}: 40 ticks with one crate at rest, the beats at tick 1 and every {cadence} ticks"
         );
     }
 }
@@ -1237,7 +1643,7 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
     );
     assert_eq!(still.patches_of(&debris(1)), Some(&[1_u64][..]));
     assert_eq!(still.patches_of(&debris(3)), None);
-    let order: Vec<EntityId> = still.walk().map(|(e, _)| *e).collect();
+    let order: Vec<EntityId> = still.walk_at_rest().map(|(e, _)| *e).collect();
     assert_eq!(order, vec![debris(1), debris(2)]);
     assert_eq!(still.wake_over(&[9]).len(), 0, "nothing rests over patch 9");
     assert_eq!(still.remove(&debris(3)), None, "it never rested here");
@@ -1264,7 +1670,7 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
 }
 
 /// ★ D10: ticks of the shard from `now` until `entity` rests (the book's second part holds it); the tick of its rest.
-fn rest_from(rig: &mut LooseRig, entity: EntityId, mut now: u64) -> u64 {
+pub(super) fn rest_from(rig: &mut LooseRig, entity: EntityId, mut now: u64) -> u64 {
     let start = now;
     while rig.still_pose(entity).is_none() {
         now += 1;
@@ -1376,8 +1782,12 @@ fn g_exit_1_and_2_a_promote_that_comes_again_proves_the_held_copy_on_both_shard_
 
 /// ★ ONE RUN OF G-INDEX-DEST on one shard kind (the steps of the gate below).
 fn index_run(kind: NodeKind) {
+    index_run_on(&mut LooseRig::home(kind));
+}
+
+/// ★ The steps of G-INDEX-DEST on the rig `rig` (PH52's G-DORMANT-COUNT runs them on a rig with a store).
+pub(super) fn index_run_on(rig: &mut LooseRig) {
     use vd_wire::intershard::{GENESIS_STAY, transient_batch_id};
-    let mut rig = LooseRig::home(kind);
     let from_system_8 = |n: u32| {
         transient_batch_id(
             DirectoryKey::Entity(debris(n)),
@@ -1407,22 +1817,22 @@ fn index_run(kind: NodeKind) {
     // 1. Crate 1's adopt in hand-over B, 2 m over patch 1.
     let b = from_system_8(1);
     rig.deliver_batch(GRANT_TICK + 1, b, debris(1), over(DVec3::X, GRANT_TICK));
-    check(&rig, "the adopt", b, vec![debris(1)]);
+    check(rig, "the adopt", b, vec![debris(1)]);
     // 2. Its promote.
     rig.promote(GRANT_TICK + 2, b);
-    check(&rig, "the promote", b, vec![debris(1)]);
+    check(rig, "the promote", b, vec![debris(1)]);
     // 3. Its rest.
-    let mut now = rest_from(&mut rig, debris(1), GRANT_TICK + 2);
-    check(&rig, "the rest", b, vec![debris(1)]);
+    let mut now = rest_from(rig, debris(1), GRANT_TICK + 2);
+    check(rig, "the rest", b, vec![debris(1)]);
     // 4. Its wake: its patch drops 2 m.
     rig.ball.drop_patch(1, 2.0);
     now += 1;
     let _ = rig.tick(now);
     assert_eq!(rig.still_pose(debris(1)), None, "the wake moved it");
-    check(&rig, "the wake", b, vec![debris(1)]);
+    check(rig, "the wake", b, vec![debris(1)]);
     // 5. Its rest again.
-    now = rest_from(&mut rig, debris(1), now);
-    check(&rig, "the rest again", b, vec![debris(1)]);
+    now = rest_from(rig, debris(1), now);
+    check(rig, "the rest again", b, vec![debris(1)]);
     // 6. Rule E-2: its own grant at rest; it takes the grant's id B′.
     let b_prime = transient_batch_id(DirectoryKey::Entity(debris(1)), config().realm, Fence(1), b);
     let grant = TransientCrossingGrant {
@@ -1442,8 +1852,8 @@ fn index_run(kind: NodeKind) {
             &InterShardFlow::TransientCrossingGrant(grant),
         )],
     );
-    check(&rig, "rule E-2, the old stay", b, vec![]);
-    check(&rig, "rule E-2, the new stay", b_prime, vec![debris(1)]);
+    check(rig, "rule E-2, the old stay", b, vec![]);
+    check(rig, "rule E-2, the new stay", b_prime, vec![debris(1)]);
     // 7. Its departure in B2: a wake, its release and its retire.
     rig.ball.drop_patch(1, 2.0);
     now += 1;
@@ -1468,7 +1878,7 @@ fn index_run(kind: NodeKind) {
             &InterShardFlow::TransientRelease(handoff(TRANSIENT_RELEASE_STEP)),
         )],
     );
-    check(&rig, "the release", b_prime, vec![debris(1)]);
+    check(rig, "the release", b_prime, vec![debris(1)]);
     now += 1;
     let _ = rig.tick_with(
         now,
@@ -1478,12 +1888,12 @@ fn index_run(kind: NodeKind) {
             &InterShardFlow::ReleaseComplete(handoff(TRANSIENT_COMPLETE_STEP)),
         )],
     );
-    check(&rig, "the retire", b_prime, vec![]);
+    check(rig, "the retire", b_prime, vec![]);
     // 8. Crate 2's copy in B3, 2 m over patch 2, and the old discard of it.
     let b3 = from_system_8(2);
     now += 1;
     rig.deliver_batch(now, b3, debris(2), over(DVec3::Y, now - 1));
-    check(&rig, "crate 2's adopt", b3, vec![debris(2)]);
+    check(rig, "crate 2's adopt", b3, vec![debris(2)]);
     let discard = TransientHandoff {
         transfer: b3,
         step_id: TRANSIENT_DISCARD_STEP,
@@ -1498,12 +1908,12 @@ fn index_run(kind: NodeKind) {
             &InterShardFlow::TransientDiscard(discard),
         )],
     );
-    check(&rig, "the old discard", b3, vec![]);
+    check(rig, "the old discard", b3, vec![]);
     // 9. Crate 3's copy in B4, 2 m over patch 3, and the realm's self-fence.
     let b4 = from_system_8(3);
     now += 1;
     rig.deliver_batch(now, b4, debris(3), over(DVec3::Z, now - 1));
-    check(&rig, "crate 3's adopt", b4, vec![debris(3)]);
+    check(rig, "crate 3's adopt", b4, vec![debris(3)]);
     let revoked = DirectoryReply::Head {
         key: DirectoryKey::Realm(config().realm),
         record: None,
@@ -1517,7 +1927,7 @@ fn index_run(kind: NodeKind) {
             &InterShardFlow::DirectoryReply(revoked),
         )],
     );
-    check(&rig, "the self-fence", b4, vec![]);
+    check(rig, "the self-fence", b4, vec![]);
     assert_eq!(rig.counts(), (0, 0), "the self-fence dropped every copy");
 }
 

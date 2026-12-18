@@ -4722,6 +4722,14 @@ wide field, and MEASURED, only 8 of 499 sim tests catch a fold that silently ski
 land on job 1 is two costs that are NOT the walk: the per-pair lineage clones (300,000 heap lists per tick
 at census, now keyed by realm id) and the wake-everything interest proxy (M7).
 
+★ JOB 1 MEASURED (2026-12-17, the physics track's F5, G-PARKED; the step 1 plan's §3.82; RUN in a test, release build):
+one pair of the fold costs 0.08 to 0.14 µs, so 10 000 observers beside 100 parked hulls take 0.13 to 0.14 s of a 20 ms
+tick. F5's form 2 (the owner's word owed) takes the things at rest out of the observers. The players, the moving things
+and the occupied children stay in the product.
+★ FORM 2 CHOSEN AND BUILT (PH52, on two conditions; the step 1 plan's §3.84; NOT A RULING; COMMITTED AND PUSHED on
+PH53's word): a dormant thing at rest is no observer, so 10 000 dormant crates beside 100 parked hulls take 20.12 µs of
+a tick. A thing at rest stays an observer for its dwell (60 s, NOT RULED).
+
 ---
 
 #### ★ JOBS 2 AND 3: THE ANALYSIS, DONE, SO S12 INHERITS IT RATHER THAN A HUNCH
@@ -14587,6 +14595,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   flush. The cure is P7's save (`player_ckpt` in the realm's own store, `docs/design/identity_persistence.md` §5.4),
   which holds the same record (PH2). A crossing keeps the bytes (the plan's §7.1). WHEN: the owner's later topic;
   not built now;
+  ★ PH52's BUILD (2026-12-18; the step 1 plan's §3.84; NOT A RULING; COMMITTED AND PUSHED on PH53's word): A LOOSE THING
+  AT REST IS NOW DURABLE BY ITS ROW in its realm's own store. A crash of its shard loses at most the things at rest of
+  the last batch that is not on the disk yet, and no dormant thing. A player and a moving loose thing stay as written
+  above;
   (dd) ★ A DOWNWARD CROSSING WHOSE DESTINATION DIES AFTER THE COMMIT IS STUCK, NOT LOST (F1's registration, the step 1
   plan's §3.37; read in the code, NOT RUN — the label ADDED after the run): the flushed pose is in the dead realm's
   frame, so only a live owner of that realm can place it; the saga keeps the pose and the bytes and parks until that
@@ -14668,6 +14680,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   nothing) built and run; the residues are items (nn)–(uu);
   (nn) A REGION THAT MOVES OVER A THING AT REST DOES NOT TAKE IT IN (§3.45 item 5): containment never scans a thing at
   rest, as for a hull at rest (S1.5); the contact of step 3 will wake it; WHEN: step 3;
+  ★ ADDED by F5 (2026-12-17; the step 1 plan's §3.81 item 5): the book's index by ground patch (`on_patch`) can find the
+  things at rest under a region (read in the code, NOT RUN); step 3 decides;
   (oo) NO GROUND IS KEPT FOR A LOOSE THING, AND ITS SHAPE, MASS AND DRAG ARE NOT KNOWN (§3.45): it falls as a point body
   with no drag and rests on the ground under its centre; its facts come with its producer, P6 (blocks) and P11
   (projectiles), and cross in the existing `TransientItem.state` bytes: an SL6 ask then, with the measured size;
@@ -14684,6 +14698,16 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   candidates change) needs its own design; also a thing at rest KEEPS ITS REALM AWAKE (it counts as an occupant:
   G-LOOSE-REST item 2's control, emptied, reads `Empty`), as a held moving loose thing did before S1.8, so a realm that
   holds a dropped thing never shuts down (SL7); no producer makes a loose thing today;
+  ★ MEASURED WITH CHILD REALMS by F5 (2026-12-17, PH51; the step 1 plan's §3.81 and §3.82; RUN, release build): a pair
+  of the fold costs 0.08 to 0.14 µs, so 10 000 things at rest beside 100 parked hulls take 0.13 to 0.14 s of a tick. The
+  second half (the realm stays awake) is now read from the book too (F5's item 4). Two forms of the cure, on paper
+  (§3.81 item 5); the owner's word decides. The track recommends form 2 (a thing at rest looks at nothing), which a
+  trial ran in the work tree only: 23 µs a tick, and a parked hull's demand ends when the last thing near it rests;
+  ★ FORM 2 BUILT ON THE OWNER'S TWO CONDITIONS (PH52; the step 1 plan's §3.83 and §3.84; NOT A RULING; COMMITTED AND
+  PUSHED on PH53's word): a thing at rest stops looking after its dwell (60 s, NOT RULED) and its row's proof on the
+  disk. 10 000 dormant crates beside 100 parked hulls take 20.12 µs of a tick (133 ms after F5's Part A). The first half
+  is cured after the dwell: an awake thing still looks for 60 s. The second half is cured for a dormant thing: it does
+  not keep its realm awake. A player still does (G-PLAYER-STAYS);
   (rr) `carry` FOR UPS SHORT OF OPPOSITE (rider (s)): ups ε rad short of opposite keep the form before, bit for bit (RUN
   at ε = 10⁻⁹); their cross product is near the rounding, so the turn's angle can err by up to about 2·2⁻⁵³/ε rad (2.2 ×
   10⁻⁷ rad at ε = 10⁻⁹), always finite (derived, NOT RUN); where the hold meets such a pair was not read;
@@ -15086,6 +15110,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Example: 10 000 crates rest on the home planet and none of them moves. The cure needs its own design: the state leaves
   with its thing, so no pass looks for it, and the fold reads a thing at rest only when its candidates change. The track
   proposes it as one item with (qq) (F5 in the physics plan), before a producer makes many loose things.
+  🟩 (pppp) CURED by F5's Part A (2026-12-17, PH51; the step 1 plan's §3.81 and §3.82; NOT A RULING; COMMITTED AND PUSHED
+  on PH53's word): the scan's list holds no thing at rest, so the rows of a thing go at the first scan after it rests.
+  RUN at 10 000 things at rest: 0.62 to 0.75 ms a tick before, 0.08 to 2.96 µs after (beside 0 to 100 parked hulls).
+  G-REST-ROWS, G-REST-DWELL and G-REST-EDGE FAILED before and PASS.
   (qqqq) A STEP OF A PLAYER'S HAND-OVER SEARCHES THE PLAYERS OF THE SHARD: their book is kept by the session, and the
   demote, the flush, the crossing, the promote, the re-home and the late checks name the thing. RUN: one demote takes
   1.0 to 1.3 µs beside 1 000 players. The release of a hull passes the table of the areas of interest once (read in the
@@ -15161,6 +15189,53 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ⬜ NOT RUN: HR5's coverage of 2b to 2g and of F4, and the cluster gates (B74).
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
   (B74).
+  ✅ F5's PART A AND ITEM 4 BUILT AND RUN, THE THINGS AT REST (2026-12-17, PH51; the step 1 plan's §3.81 and §3.82;
+  NOT A RULING; COMMITTED AND PUSHED on PH53's word): A THING AT REST COSTS THE CONTAINMENT NOTHING, and the realm reads
+  its occupancy from the book too ((pppp) above). No new field and no new arm. The fold's part waits for the owner's
+  word on its form ((qq) above).
+  ⬜ REGISTERED by F5 (each one older than F5; NOT CURED):
+  (aaaaa) NO E2E RUN STOPS A REALM: the test topologies keep the reconciler of the realms inert
+  (`reconcile_interval_ticks` 0). So a hand-over toward a realm whose shard stops is RUN only in the orchestrator's unit
+  gates of the arrival shield. F5's trial could not run that case for form 2 (§3.82 item 6). WHEN: before a change to
+  what wakes a realm is built; the cluster session, or a topology with an armed reconciler.
+  (bbbbb) THE FOLD'S COUNTS STAY FROM ITS LAST FULL PASS: with an empty list of observers the fold returns before it
+  sets `aoi_candidates_visited` and `aoi_observers`. So the counts show the last tick that had an observer (RUN in F5's
+  trial: 100 children and 10 000 observers, where the fold visited none). A fault of an instrument only.
+  (ccccc) A CHILD'S GRACE DOES NOT RUN WHEN THE LAST OBSERVER GOES: the fold returns before its pass over the children,
+  so the demand for a child stops at once (RUN in F5's trial: the last demand came at the tick before the crate's rest;
+  read in the code: the same comes when the last player leaves a realm). Example: a player logs out 500 m from a parked
+  hull, and the planet's shard demands the hull no more at the next tick, not after the grace.
+  ⬜ NOT RUN: HR5's coverage of F5, and the cluster gates (B74).
+  ✅ FORM 2 BUILT AND RUN ON THE OWNER'S TWO CONDITIONS (2026-12-18, PH52; the step 1 plan's §3.83 and §3.84;
+  NOT A RULING; COMMITTED AND PUSHED on PH53's word): A THING AT REST STOPS LOOKING AFTER ITS DWELL (60 s by the
+  universe's clock, NOT RULED) AND ITS ROW'S PROOF ON THE DISK of its realm's own store (one row a thing, tag 22; the
+  proof by the store's block-on-prior commit); A BOOT WAITS FOR ITS WRITER, READS THE ROWS IN ONE SCAN, AND EACH THING
+  IS BACK AT ITS PLACE; a woken thing asks for nothing until its row's delete is on the disk (the pin); a player keeps
+  its realm awake (G-PLAYER-STAYS). Two defects found by reading and cured: a row read at a boot is proven by the life's
+  first commit, and the boot waits for its writer. 13 gates PASS, each control FAILED as predicted, vd-sim 895 PASS;
+  10 000 dormant crates beside 100 parked hulls 20.12 µs a tick. No new field and no new arm.
+  ⬜ REGISTERED by PH52 (NOT CURED):
+  (ddddd) NO REAL PROCESS RESTART RAN: the gates crash a test file in one process. The production store's commit, its
+  wait and its read are read in the code, NOT RUN with these rows. WHEN: the cluster session (B74).
+  (eeeee) A REALM THAT BOOTS ON ANOTHER NODE STARTS WITH NO ROWS: a realm's own store is one file on the node that runs
+  it, as every row of that store is today (read in the code). So the owner's guarantee (PH52) holds while the realm
+  boots on the same node. WHEN: P7 and slice 9 decide the store's place. ★ ADDED (PH53; the track's answer,
+  NOT A RULING): a store that every machine can reach is a new implementation of `Store`, the one seam of the durable
+  rows, so the game's code and these gates do not change; that store must also refuse a commit at an old fence
+  (`identity_persistence.md` §1, rule 1, at the store), because a shard that lost its lease can still run for a moment.
+  Its form is P7's: a network volume for a group of realms, a replicated database with the realm's fence in each commit
+  (the track's recommendation), or each batch in an object store.
+  (fffff) A RESTORED THING WAKES WHEN ITS FINE GROUND LOADS after the boot: a load is a change of the ground (S1.8), so
+  the thing settles on that ground, rests again and dwells again (read in the code, NOT RUN). Example: the planet boots
+  with 10 000 dormant crates; when its 16 m ground loads, the crates over it wake, and they keep the planet's shard
+  awake for one more dwell.
+  (ggggg) THE TICK OF A LARGE BURST: 10 000 rests in one tick take 14.58 ms of that tick (RUN, with the test file in
+  memory). The disk's write is NOT MEASURED, and nothing spreads the rows over more ticks.
+  (hhhhh) THE ROWS OF THINGS THAT NEVER WAKE HAVE NO BOUND BUT THEIR COUNT: about 150 bytes a thing (1.5 MB at 10 000),
+  and a boot reads them all in one tick (12.78 ms at 10 000).
+  ⬜ NOT RULED: the dwell's length (60 s, the track's reading of "quite some time"). (bbbbb) and (ccccc) apply under form
+  2 too: in G-DORMANT-DWELL the demand for the hull stops in the tick in which the crate goes dormant, with no grace.
+  ⬜ NOT RUN: HR5's coverage of PH52, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

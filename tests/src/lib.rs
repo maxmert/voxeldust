@@ -108,6 +108,9 @@ pub fn stub_config() -> StubConfig {
         crossing_redrive_budget: armed_crossing_redrive_budget(),
         // ★ Slice 2's part 2d: the rows' life W, armed by the production derivation.
         rows_life_ticks: armed_rows_life_ticks(),
+        // ★ PH52: the dwell disarmed — a fixture's shard has no store (`RealmStore` is `None`), so no thing at rest
+        // would go dormant either way.
+        dormant_after_ticks: 0,
         // ARMED, via THE production derivation (slice F review finding: the fixtures ran 0 while
         // the shipped boot fence REFUSES an armed world at 0 — the whole demote→take-over fill was
         // inert in every in-process scenario). Same two inputs the demand spawner and the static

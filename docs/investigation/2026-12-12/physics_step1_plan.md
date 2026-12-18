@@ -8917,6 +8917,616 @@ frame in place of one. A crash of a machine loses nothing more than before.
   `shard` program (a count in its log) and the process tests of vd-bins compile, and they are NOT RUN.
 - NOT RUN: HR5's coverage of 2b to 2g and of F4, the cluster gates, the window session (the owner's word, B74).
 
+### 3.81 PH51: F5, the things at rest (D-PHYS-1 (pppp) and (qq)): the design and the gates before the code (2026-12-17; ruling PH51; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. F5 is the next fix of the physics plan (its §4.1): a thing at rest must cost nothing at each tick. Each
+item is read in the code and NOT RUN, unless it says RUN. No new field and no new arm, so no SL6 question. Item 5 has
+two forms, and the owner's word decides between them. Nothing of item 5 is built before that word.
+
+**1. What reads a thing at rest at each tick today.** S1.8 keeps a loose thing at rest in the second part of the book
+(§3.45), so the law does not step it. Two passes still read each thing at rest at each tick. §3.76 item 6 RAN them with
+10 000 things at rest and no child realm: they add 2.62 to 2.75 ms to the tick of the home planet's shard (2.4 µs with
+no loose thing).
+- The containment's scan (D-PHYS-1 (pppp)), 0.75 to 0.84 ms. Its list of the things that live here holds each thing at
+  rest. So each thing at rest keeps its rows (the tick of its last request and its membership bits), and the scan makes
+  the list again at each tick.
+- The fold of the areas of interest (D-PHYS-1 (qq)), 1.43 to 1.64 ms. Each thing at rest is an observer at its place
+  (§3.45 item 5, the track's decision under PH30), so the fold reads it at each tick.
+
+Example: 10 000 crates rest on the home planet. None of them moves, but the planet's shard reads each crate two times at
+each tick.
+
+**2. A product that §3.76 did not measure.** The fold visits each candidate child realm. For each child it reads all
+observers (`aoi.rs`, the loop over the pairs): one insert into the set of live pairs, one distance, one look into the
+memory of the bands, and one transition. A hull is a mover, so the fold visits each hull of the realm at each tick. So
+the cost is the count of hulls times the count of observers, and each thing at rest is an observer. Example: 10 000
+crates rest on the home planet, and 10 hulls are parked on it. Each tick then makes 100 000 pairs.
+
+THE PREDICTION, written before its run (item 8): a pair costs 0.1 to 0.6 µs (the set of live pairs grows to one million
+keys at 100 hulls). So 1 parked hull adds 1 to 6 ms to the tick, 10 hulls add 10 to 60 ms, and 100 hulls add 0.1 to 0.6
+s. A tick is 20 ms. The scan alone does not change with the hulls.
+
+The product is older than F5, and it is larger than the things at rest: each player, each moving thing and each occupied
+child is an observer too (D-SL9-WALKS job 1; the fold's inversion is deferred to S12, D-MOVE-1 M8). F5 does not cure
+that older product. F5 takes the things at rest out of it, because they are the largest count of observers that a realm
+can collect: players come and go, but each dropped block and each piece of debris stays at rest until something moves
+it.
+
+**3. Part A, the containment: the scan keeps rows only for the things that it scans** (the track's decision under PH30).
+The list of the things that live here no longer holds the things at rest. So the rows of a loose thing go at the first
+scan after it rests, and the thing wakes with no rows. Why this is safe (read in the code):
+- A loose thing has no latch and no re-drive, and its attempt stays 0. Its rows hold only the tick of its last request
+  (the dwell) and its membership bits.
+- A thing with no membership bits starts from the derived prior: its owning realm and the ancestors of that realm
+  (`owned_prior_chain`). An arrival and a restart start in the same way.
+- No step of a loose thing's hand-over reads these rows. The grant and E-2 read the book, and `transient.rs` names no
+  row of the containment.
+- A hull at rest keeps its rows (`driven.held()`), as before. That is older and out of the scope of F5 (item 11).
+
+Two corners change. Each corner has its own gate (item 7):
+- C1, THE DWELL. A crate asks to cross at tick t, rests, and wakes before the dwell ends (5 ticks, `k_dwell`). Today
+  it asks again only after the dwell. After Part A it asks at the wake. Its stay is the same, so the live hand-over
+  answers with its own destination (the echo, §3.73), and no second hand-over starts.
+- C2, THE EDGE. A crate holds the membership bit of a child's region. (The containment's band has two edges: the
+  acquire edge is inside the region's surface, and the release edge is outside it.) The crate rests between the two
+  edges, for example after it asked to cross and moved out past the surface. Today it keeps its bit, and at the wake it
+  asks again. After Part A it has no bit, so it asks only when it passes the acquire edge again. Today a crate that
+  arrives at that place acts in the same way, and so does each crate of a shard that starts again.
+
+**4. The occupancy from the book** (the track's decision under PH30). Today the fold decides from its observers whether
+the realm is occupied. After F5 the realm is occupied when an observer of occupancy is there OR the book holds a thing
+at rest. The beat to the parent (`ChildLive`) and its latch move above the early return for an empty list of observers.
+Today each thing at rest is an observer, so this changes no byte: it is a refactor, and its gate passes before and
+after. It makes the truth of occupancy independent of the form of item 5.
+
+**5. Part B, the fold: two forms, on paper only; the owner's word first.** NOT BUILT. One question of the rulings
+decides between them: is a thing at rest a looker? R5 of 2026-09-02 names the lookers of a realm ("Its own occupants.
+Exact."), and SL7 wakes a child "within the interest of an occupant I hold". §3.45 item 5 (S1.8) made a thing at rest an
+observer by the track's decision under PH30, "as a moving one does". A moving thing looks because the realm that it
+flies into must be awake when it arrives. A thing at rest flies into nothing.
+- FORM 1, THE THINGS AT REST LOOK AS ONE (it keeps the letter of R5 and SL7). For each visited child, the nearest
+  thing at rest is one looker under one row. It uses the child's wake radius only (no hold ring; the grace stays). It
+  needs an index by place of the things at rest (over distinct places: a pile of 10 000 crates at one point is one
+  leaf), a memory of the nearest thing for each child, the set of the things that rested since the last fold, and the
+  set of the children with a new band. About 300 lines and their gates. What changes: in the ring between a child's wake
+  radius and its release radius, a thing at rest holds the child awake only for the grace.
+- FORM 2, A THING AT REST LOOKS AT NOTHING (the track's recommendation). The fold drops the things at rest from its
+  observers, and item 4 keeps their own realm alive. Its cost is zero. What changes: the shard of a parked hull near
+  crates at rest can stop. Today it runs for as long as a crate rests inside the hull's wake radius: about 1.6 km for a
+  hull of 12 m × 6 m × 40 m, and about 38 km for a station 1 km across. Players, moving things and occupied children
+  still wake a realm by the same radius before they come near.
+- A hand-over in flight, in both forms: a crate asks to cross into a parked hull and rests before its grant. Its saga
+  is live, and the orchestrator keeps the destination wanted while the saga lives (`arriving_dest_realms`: each state of
+  a batch up to the release names the destination, for at most `derive_arrival_shield_ticks`). Item 9 runs it.
+- Item (nn) (a region that moves over a thing at rest does not take it in; step 3) does not need the index of form 1:
+  the book's index by ground patch (`on_patch`) can find the things at rest under a region (read in the code, NOT RUN;
+  step 3 decides).
+
+**6. The fence.** The whole pass over the things at rest gets its own name (`StillThings::walk_at_rest`, today `walk`).
+A second text fence in `crate_isolation.rs` lists the modules that may make it: only the fold, with its reason ((qq),
+until the owner's word on item 5). The containment leaves that list. The harness and the tests read the book whole: they
+are instruments, so the fence does not read them. The older fence (§3.75 item 3) takes the new name too.
+
+**7. The gates.** Each is written before its run, and each is exact unless it says otherwise.
+- G-REST-ROWS (both shard kinds, HR4): after the first scan after a thing rests, no row of the thing stays in the
+  containment's two maps. A moving thing and a hull at rest keep their rows. Predicted: FAILS today, PASSES after Part
+  A.
+- G-REST-DWELL (C1): a crate asks to cross, rests, and wakes before its dwell ends. After Part A it asks again at the
+  wake, with the same stay, and the live hand-over answers. Predicted: FAILS today (no request before the dwell ends),
+  PASSES after Part A.
+- G-REST-EDGE (C2): a crate rests between the acquire edge and the release edge of a region whose bit it held. After
+  Part A it does not ask at the wake. In the same test, a second crate wakes inside the acquire edge and asks at once
+  (the scan is live). Predicted: FAILS today (the first crate asks), PASSES after Part A.
+- G-OCCUPIED (both shard kinds): a realm whose only things rest sends no `Empty` report, beats `ChildLive` at the
+  adopt edge and on the cadence, and keeps its latch. Predicted: PASSES before and after item 4. Its control: the things
+  at rest are taken out of the observers without item 4, and the gate must FAIL.
+- G-REST-FENCE: the fence of item 6, with its planted controls. Predicted: FAILS today (the new name does not exist
+  yet, so the listed fold makes no pass by that name), PASSES after the build. Its control after the build: the
+  containment's old line comes back under the new name, and the fence must FAIL.
+- The older gates near it: G-IDENTICAL, the gates of S1.8 (§3.45), the gates of slice 2 (§3.75: G-BURST, G-INDEX,
+  G-COUNT) and the matrix of real crossings. Predicted: no change.
+
+**8. The readings** (RUN in a release build, before and after the build).
+- G-PARKED (new): the shard of the home planet with 10 000 crates at rest and 0, 1, 10 and 100 parked hulls: the whole
+  tick, the scan alone and the fold alone. Predicted on today's code: item 2. After Part A the scan alone falls to about
+  its value with no loose thing, and the fold does not change.
+- §3.75's c3 again (10 000 things at rest, no hull).
+
+**9. The trial of form 2, in the work tree only** (a reading for the owner's question; it is taken out after its run).
+The fold without the things at rest, on top of Part A and item 4: G-PARKED; a parked hull's demand ends after the grace;
+G-OCCUPIED; a crate that asks to cross into a parked hull and rests before its grant, whose hand-over must still end
+(E-2, E-3) with G-COUNT holding. Its patch stays outside the repo, and nothing of it is committed.
+
+**10. What a crash loses, and the cost (PH35).** The rows of a thing at rest were in the shard's memory only, and a
+crash lost them before F5 too. Part A loses nothing more: the thing stays in the book, and the book keeps it as before
+(PH35, D-PHYS-1 (cc)). The cost: the scan's list then follows the moving things, the players and the held children only.
+Item 4 adds one read of the book's count at each tick.
+
+**11. Not in F5** (named, NOT CURED):
+- the older product of item 2 (players, moving things and occupied children, times each hull; D-SL9-WALKS job 1, S12);
+- a parked hull's own costs: its row of the writer (160.7 µs at 2 400 hulls, §3.23), its rows in the scan's list, and
+  its visit in the fold;
+- a realm that holds a thing at rest stays alive (the second half of (qq)): item 4 keeps that truth, and P7's
+  checkpoints decide whether such a realm may stop.
+
+**12. The order.** This section; G-PARKED and c3 on today's code (RUN); the gates of item 7, red where predicted (RUN);
+Part A, item 4 and the fence; the gates and the readings again; the trial of item 9, taken out; the records; the owner's
+question on item 5.
+
+### 3.82 PH51: F5's Part A and item 4, the readings, and the trial of form 2 (2026-12-17; ruling PH51; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH53's word)
+
+NOT A RULING. COMMITTED AND PUSHED on PH53's word. The build follows §3.81 in its order (item 12). Each fact here is
+RUN, unless it says otherwise. The gates ran in the debug build, and the readings in a release build. Another session
+used the same machine at the time (a load of 13 to 34), so each reading can be noisy. No new field and no new arm, so no
+SL6 question.
+
+**1. The red runs on today's code (`ee27210b`).** Each one gave the predicted result of §3.81 item 7.
+- G-REST-DWELL FAILED: the crate asked at tick 2, rested at tick 3, and woke at tick 4, inside its dwell. It made no
+  request at tick 4, and the gate requires one.
+- G-REST-EDGE FAILED: at tick 10 both crates asked. Crate A woke between the two edges, so only crate B (inside the
+  acquire edge) may ask.
+- G-OCCUPIED PASSED: today each thing at rest is an observer of occupancy.
+- G-REST-ROWS FAILED, at its check: crate A rested at tick 249, and at tick 250 it still had its crossing state and its
+  membership bits. Crate B, which still fell, and the hull kept their rows.
+- G-REST-FENCE FAILED: no module makes a pass by the new name yet, so the listed fold makes none. The older fence of
+  §3.75 PASSED.
+- ★ CORRECTED, the setup of G-REST-ROWS (three runs before its check ran; the check and its prediction did not change).
+  (a) The first tick of the rig made the stand's first statement before the rig planted the hulls. Now the rig plants
+  the regions before its grant. (b) The stand settles only a child with a berth's facing (`parked_children` reads the
+  facings), so the hull waited at its berth. Now the rig berths each hull in the realm's own axes, as the rest rig does.
+  (c) The rig gave the hull no exterior lease, so the scan kept no row of the hull, and the hull's part of the check
+  compared nothing with nothing. Now the rig gives each hull its lease, as the realm holds it for a hull that it parks.
+  The hull then has its three rows at its rest and keeps them.
+
+**2. The readings on today's code (item 8).** G-PARKED: 10 000 crates rest on the home planet's shard (the system kind),
+beside 0, 1, 10 and 100 parked hulls. Each number is the median tick of the middle run of three, in µs:
+
+| Parked hulls | The whole tick | The scan alone | The fold alone |
+|---|---|---|---|
+| 0 | 1 877.88 | 619.58 | 1 025.46 |
+| 1 | 2 750.83 | 662.25 | 1 798.54 |
+| 10 | 10 756.88 | 750.12 | 11 870.71 |
+| 100 | 142 773.46 | 722.04 | 141 416.42 |
+
+- ★ THE PREDICTION OF §3.81 ITEM 2 FAILED at 1 and 10 hulls, on the low side. One hull added 0.87 ms to the whole tick
+  (predicted 1 to 6 ms), and 10 hulls added 8.88 ms (predicted 10 to 60 ms; the fold alone added 10.85 ms). 100 hulls
+  added 140.9 ms, inside the predicted 0.1 to 0.6 s. A pair cost 0.077 to 0.14 µs (predicted 0.1 to 0.6 µs). The scan
+  alone did not grow with the product (0.62 to 0.75 ms), as predicted.
+- A limit of the reading: the rig's hulls carry the inert band of the test regions (0 m), so no crate is inside a hull's
+  band, and each pair takes the path with no row. A live band adds a row for each thing inside it (NOT MEASURED). The
+  trial (item 6) gives its hull a live band: 1 611 m to wake and 3 223 m to release.
+- §3.75's c3 again (10 000 things at rest, no hull): the whole tick 1 878.08 µs (2.17 µs with no loose thing), the scan
+  alone 640.54 µs, the fold alone 1 041.08 µs, the two in turn 1 911.25 µs.
+
+**3. The build** (the track's decisions under PH30).
+- Part A (`containment.rs`): the scan's list of the things that live here holds no thing at rest.
+- Item 4 (`aoi.rs`): the realm is occupied when an observer of occupancy is there OR the book holds a thing at rest. The
+  beat to the parent and its latch stand above the return for an empty list of observers. The beat still reads the
+  occupancy truth, and each of its inputs is set before that return (read in the code).
+- Item 6: `StillThings::walk` is now `walk_at_rest`. The fold, the two reads of the harness and two tests use the new
+  name. The new fence lists the fold alone. The older fence's reason for the containment now says that it reads no thing
+  at rest, and its helper that the change left unused (`walks_the_book`) is removed.
+- The tests: G-REST-ROWS, G-OCCUPIED and the reading G-PARKED in `tests/loose.rs`; G-REST-DWELL and G-REST-EDGE in
+  `tests/containment.rs`; two items of `tests/rest.rs` made visible to the loose tests. Clippy (warnings as errors, all
+  targets of vd-sim, vd-harness and vd-tests) and the format check pass. The formatter changed two test files of this
+  build only.
+
+**4. The gates on the build.**
+- G-REST-ROWS (both shard kinds), G-REST-DWELL, G-REST-EDGE and G-OCCUPIED (both shard kinds) PASS. G-REST-FENCE and the
+  older fence PASS.
+- THE CONTROLS FAILED, as they must. The fence's control (the containment's old line back, under the new name): the
+  fence names `containment.rs` line 324. G-OCCUPIED's control (the things at rest out of the observers, and no read of
+  the book): the realm sends an `Empty` report at tick 1. Each control was taken out after its run.
+- The older gates: vd-sim 881 pass and 0 fail (14 readings ignored); vd-node 244 pass (1 ignored); vd-harness 101 pass;
+  the crossing matrix 44 pass, and M4 (f) FAILED as registered before F5 (the same cell and the same message); the round
+  trip of three shards with G-COUNT 4 pass; the fences of `crate_isolation.rs` 10 pass. After the format and the removed
+  helper, the gates of F5 with the older gates of rest (8) and the fences (10) PASS again.
+
+**5. The readings after the build (item 8).**
+
+| Parked hulls | The whole tick | The scan alone | The fold alone |
+|---|---|---|---|
+| 0 | 1 147.92 | 0.08 | 1 132.54 |
+| 1 | 1 822.92 | 0.12 | 1 850.04 |
+| 10 | 9 314.79 | 0.38 | 9 287.50 |
+| 100 | 133 001.38 | 2.96 | 134 298.17 |
+
+- THE PREDICTION OF ITEM 8 HOLDS: the scan alone falls to 0.08 to 2.96 µs (a tick with no loose thing reads 2.17 µs),
+  and the fold does not change beyond the noise (−22 % to +10 %).
+- c3 again: the whole tick 1 006.25 µs (1 878.08 before), the scan alone 0.08 µs (640.54 before), the fold alone
+  1 016.50 µs (1 041.08 before), the two in turn 1 088.50 µs (1 911.25 before).
+- So a thing at rest costs the scan nothing. The cost of the fold stays: about 0.11 µs for each thing at rest with no
+  child realm, and the product with each child realm that the fold visits (item 2).
+
+**6. The trial of form 2 (§3.81 item 9).** It ran in the work tree only. Its patch is outside the repo, and nothing of
+it is committed. It is the fold without the things at rest, on top of Part A and item 4, and one trial test: a hull
+parked with a live band (the test band, re-banded to the hull's reach by its look: 1 611 m to wake, 3 223 m to release,
+a grace of 2 runs of the fold) and one crate let go on the floor 60 m beside it. The prediction, written before the run:
+under form 2 the last demand for the hull comes at most 2 ticks after the tick of the crate's rest; under today's fold
+the demand stays to the end of the run.
+- On the build without form 2 the trial test FAILED, as predicted: the crate rested at tick 150, and the realm demanded
+  the hull at each of the 400 ticks, to the last one.
+- Under form 2 it PASSES on both shard kinds: the realm demanded the hull at 49 ticks, from tick 101 to tick 149, and
+  the crate rested at tick 150. No `Empty` report came. The bound held, but by another cause than the prediction said:
+  with no observer left, the fold returns before its pass over the children, so the grace does not run (read in the
+  code; today the same comes when the last player leaves a realm; registered (ccccc)).
+- Under form 2: vd-sim 882 pass and 0 fail (the trial test among them), so no older gate needs a thing at rest as an
+  observer. The ends of a hand-over (E-1 to E-3, both shard kinds), the gates of S1.8, G-OCCUPIED and G-REST-ROWS PASS.
+  In the e2e files the round trip with G-COUNT passes (4), and the matrix gives 44 pass and M4 (f) as registered. The
+  new fence FAILS its check of rot, as expected: the fold makes no pass over the things at rest, so a build of form 2
+  empties the fence's list.
+- G-PARKED under form 2 (the same table's order): the whole tick 2.21, 2.75, 4.33 and 23.29 µs; the scan alone 0.12,
+  0.17, 0.46 and 3.62 µs; the fold alone 0.17, 0.17, 0.17 and 0.21 µs. So 10 000 crates beside 100 parked hulls take
+  23 µs of a tick, against 133 ms after Part A and 143 ms before F5. c3 under form 2: 2.42 µs with 10 000 things at
+  rest, 2.75 µs with none.
+- A fault of an instrument, found by the trial (registered (bbbbb), older than F5): the fold sets its two counts
+  (`aoi_candidates_visited`, `aoi_observers`) only past its return for an empty list of observers. So under form 2 the
+  label of G-PARKED showed the counts of the last tick before the crates rested (100 children and 10 000 observers), but
+  the fold visited no child and read no observer.
+- NOT RUN: a parked hull's shard that stops while a crate's hand-over into it is in flight. The test topologies keep the
+  reconciler of the realms inert, so no realm stops in a run (registered (aaaaa)). The orchestrator keeps the
+  destination of a live hand-over wanted (`arriving_dest_realms`, read in the code; its unit gates in vd-node pass).
+
+**7. What a crash loses, and the cost (PH35).** Part A loses nothing more: the rows of a thing at rest were in the
+shard's memory only, and the thing stays in the book (PH35, D-PHYS-1 (cc)). Item 4 adds one read of the book's count at
+each tick. The scan's list holds the moving things, the players and the held children only. Measured: 10 000 crates at
+rest cost the scan 0.08 µs of a tick, against 0.62 ms before.
+
+**8. What stays open (NOT CURED).**
+- The product of the fold (item 2; D-SL9-WALKS job 1), now measured: 0.08 to 0.14 µs a pair, so 10 000 observers beside
+  100 parked hulls take 0.13 to 0.14 s of a 20 ms tick. Form 2 takes the things at rest out of it. The players, the
+  moving things and the occupied children stay in it (S12).
+- A realm that holds a thing at rest stays alive (item 4; P7 decides).
+- The owner's word on §3.81 item 5: form 1 or form 2. HR5's coverage of F5 and the cluster gates (B74).
+
+Example: a player drops 10 000 crates of ore beside a parked hull of 12 m × 6 m × 40 m and logs out. After F5's Part A
+the whole tick of the planet's shard takes 1.8 ms, nearly all of it in the fold. With form 2 it takes 2.75 µs, and the
+hull's shard can stop. The hull wakes again when a player comes within 1.6 km of it.
+
+### 3.83 PH52: form 2 on the owner's two conditions, and a player that keeps its realm awake: the design and the gates before the code (2026-12-18; ruling PH52; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. The owner chose form 2 of §3.81 item 5 on two conditions, and the owner added one rule (PH52). This
+section is the design and its gates, written before the code. Each item is read in the code and NOT RUN, unless it says
+RUN. No new field and no new arm on the wire, so no SL6 question: the new rows are in the realm's own store, which only
+its shard reads and writes (HR1).
+
+**1. The owner's words, and the track's reading (NOT RULED).**
+- *"I think Form 2 would be good, but in that case the occupant (crate) should be absolutely stale for quite some time,
+  and we should have the guarantee that it will be there when the shard is booted again."* Then, while the track read
+  the code: *"With players we should not kill shard, even if they are stale"*
+- The track reads "stale" as still by law and unchanged: a thing at rest. It reads "quite some time" as a dwell after
+  the rest, before the thing stops looking (item 8 gives its length). It reads "the guarantee" as a row in the realm's
+  own store, on the disk before the thing stops looking, and read when the realm boots again.
+- It reads the two messages together: a realm whose only things are dormant may stop, because their rows bring them
+  back. A player has no such row (PH35: the durability of a player is a later topic), so a player keeps its realm awake
+  at all times.
+
+**2. Two states of a thing at rest.**
+- AWAKE: from its rest until its dwell ends and its row is proven on the disk (item 4). It is an observer of the fold,
+  and it keeps its realm occupied, as in F5's build.
+- DORMANT: after that. It is no observer (form 2), and it does not keep its realm occupied. A changed patch under it
+  still wakes it (S1.8).
+- Both states are in the book's second part (`StillThings`). The book keeps the set of the awake things, so the fold
+  reads only them, and no pass of a tick reads the dormant things.
+- A player is never in the book. A realm counts as an occupant each player that it runs or hands over (`speaks_for`),
+  with or without input. So a realm that holds a player never reports itself empty, and this design does not change that
+  rule (item 7).
+
+**3. The row follows the rest** (the track's decision under PH30).
+- A thing at rest has one row in its realm's own store, from its rest until it leaves the book's second part (a wake, or
+  the adopt of a copy with its id). A new family: tag 22 (the new `perf` takes tag 21), schema 43. The key is the tag
+  and the thing's id. The value is framed as a berth is: the thing's id, its stamped pose (its place, its facing, its
+  velocity nought, the instant of its rest), its stay, and the patches under it. About 150 bytes.
+- The book writes each change of its second part into a small log: a rest, a change of stay, a removal. The self-fence
+  empties the log and writes nothing, because the realm's next holder reads the rows. A new module (`stub/rest_rows.rs`)
+  drains the log once a tick, after the law's step and before the fold. It stages a put for a rest or a change of stay
+  and a delete for a removal, and it commits once.
+- With no store, the module writes nothing, and no thing goes dormant (item 4). Each test rig and each shard that its
+  launcher gives no file has no store.
+
+**4. The proof** (the track's decision under PH30). The production store's commit waits for the batch before it
+(`vd_io_prod::store`, block-on-prior). So a row in the batch of commit k is on the disk when commit k + 1 returns. The
+module counts its own commits. A thing goes dormant only when its dwell has ended AND a commit after its row's batch has
+returned. When a thing waits for that proof, the module makes one commit at that tick, also with nothing staged. That
+commit waits only for the disk's last sync, which normally ended long before. So the row of each dormant thing is on the
+disk.
+
+**5. No second holder** (the track's decision under PH30). A woken thing's delete is in the batch of its wake. Until a
+later commit proves that delete, the moving copy is PINNED: the containment makes no crossing request for it (counted).
+So a crash can bring back only a thing that did not leave: a woken thing whose delete is not on the disk comes back at
+its place of rest, and it asked for nothing. A pin lasts one or two ticks.
+
+**6. The boot.** At the first tick at which the realm holds its lease and its clock is synced, the module reads its
+family in ONE prefix scan (SL9; the boot reads the berths in the same way) and plants each thing at rest, before the
+law's step. Its anchor is the realm's fence, its status is held and settled, and its stay and its patches are as
+written. A thing whose dwell ended by the universe's clock (the instant of its rest plus the dwell) is dormant at once,
+and another one continues its dwell. Its row is proven, because it came from the disk. A row that does not decode is
+kept, never planted, never defaulted, and counted. A self-fence empties the book, and the next lease plants the rows
+again. ★ CORRECTED by the build (§3.84 items 3 and 4): first the boot waits for every batch that the shard committed,
+and then it makes its one scan. A thing read at a boot is awake. The module's first commit in the book's new life proves
+its row, so a thing whose dwell ended goes dormant in that tick, not at once. This rule replaces the words "Its row is
+proven, because it came from the disk".
+
+**7. Players** (PH52's second message). No rule for players changes. A gate proves it (item 11): a player with no input
+for three dwells beside dormant crates keeps its realm occupied at each tick, on both shard kinds.
+
+**8. The length of the dwell** (the track's decision under PH30; NOT RULED). `StubConfig::dormant_after_ticks`; 0 is
+disarmed, so no thing goes dormant (each unit rig: no older test changes). The shard's binary derives it beside the
+rows' life W: the larger of W (256 ticks, so no step of the thing's last hand-over can come after it) and 60 s (3 000
+ticks at 50 Hz), the track's reading of "quite some time". The owner may state another length.
+
+**9. What a crash loses, and the cost** (PH35, SL9).
+- A crash loses each moving thing (as before) and each thing at rest whose row is not yet on the disk (at most the last
+  batch). It loses no dormant thing. A realm that stops because it is empty loses nothing: only dormant things are left
+  in it then, and each one is on the disk.
+- At each tick: the log of this tick's changes, the expired front of the dwell's queue, and at most one commit. No pass
+  over the things at rest. The fold reads the awake things only, and the containment reads one small set (the pins).
+- A rest writes one row, and a wake deletes it. 10 000 crates that rest in one tick make one commit of 10 000 rows
+  (about 1.5 MB). A boot reads the family once.
+
+**10. The fences.**
+- F5's fence changes: no module of a tick makes the pass over all things at rest (`walk_at_rest`; the harness and the
+  tests may), and only the fold makes the pass over the awake things (`walk_awake`).
+- Only `rest_rows.rs` (and the store's own module) names the family's codec.
+- G-KIND-FENCE: the pin names no kind and no state of a thing.
+
+**11. The gates and their predictions**, written before the runs. In the rigs T = 10 ticks, with a memory store or a
+LAGGING store (a test store that makes the batch of commit k durable only at commit k + 1, as the production store
+does).
+- G-DORMANT-DWELL (both shard kinds): a crate falls and rests 60 m beside a parked hull with a live band, and no player
+  is in the realm. While the crate is awake, the realm demands the hull and sends no `Empty`. From the tick rest + T on,
+  it sends no demand for the hull and one `Empty` at each tick. Today it FAILS: the demand lasts to the end of the run,
+  and no `Empty` comes.
+- G-DORMANT-PROOF (the lagging store): the crate goes dormant at rest + T, in the tick of the module's proving commit,
+  and not before. The module commits once at the rest, once at rest + T, and never between. Today it FAILS.
+- G-DORMANT-RESTORE (both kinds): the crate is dormant, and the shard dies: a new rig on the same store, at fence 2, its
+  clock synced later. The new realm holds the crate at rest with its pose, its stay and its patches bit for bit, its
+  anchor fence 2, dormant. It reports `Empty`, and the boot stages no write. Today it FAILS: no row is written.
+  ★ CORRECTED by the build (§3.84 item 5): the boot makes one commit with nothing staged, which proves the row that it
+  read.
+- G-DORMANT-RESTORE-DWELL: the shard dies T/2 after the rest. The crate comes back awake, and it goes dormant at rest +
+  T by the universe's clock. Today it FAILS. ★ CORRECTED by the build (§3.84 item 5): the new shard makes one commit, at
+  rest + T, which proves the row that it read.
+- G-DORMANT-WAKE (both kinds): a dormant crate's patch changes at tick w. Its delete commits at w. At w + 1 the
+  containment skips it (one pin counted), and from w + 2 the containment reads it. A crash with the lagging store before
+  the proof brings it back at its place of rest, dormant, with no request made. Today it FAILS.
+- G-DORMANT-NO-STORE (both kinds): T armed and no store: the crate stays awake for 3 T, and no `Empty` comes. Today it
+  PASSES (a guard).
+- G-PLAYER-STAYS (both kinds): a player with no input for 3 T beside two dormant crates. No `Empty` at any tick, and a
+  beat at each cadence. Today it PASSES (a guard).
+- G-DORMANT-UNREADABLE: a row of bad bytes beside a good row. The good row's crate comes back, the bad row stays in the
+  store, and one row is counted unreadable. Today it FAILS.
+- G-DORMANT-COUNT: in a run with rests, wakes, a change of stay and a crossing out, at the end of each tick the store's
+  rows are the book's things at rest. Today it FAILS.
+- G-DORMANT-FENCE (item 10). Today it FAILS: the fold makes the full pass.
+- The readings (release build): G-PARKED with a store and T armed, after the dwell, predicted within twice the trial of
+  form 2 (2 to 50 µs at 0 to 100 hulls); a burst of 10 000 rests in one tick, predicted 5 to 50 ms for that tick, once;
+  a boot that reads 10 000 rows, predicted 5 to 50 ms, once.
+
+**12. Not in this slice** (registered at the build): a real process restart (the cluster session, B74); a realm that
+boots on another node with another file starts with no rows (the store's place is P7's and slice 9's); a restored thing
+wakes when its fine ground loads after the boot (older: a load is a change of the ground, S1.8); the tick of a large
+burst. ★ ADDED by the build (§3.84 item 10): registered as D-PHYS-1 (ddddd) to (ggggg), with one more, (hhhhh).
+
+**13. The order.** This design, then the scaffold (the setting, the row's codec with its unit tests, the counts), then
+the red runs, then the build, then the gates, the controls and the older gates (targeted), then the readings, then the
+records, then the report. ★ CORRECTED by the build (§3.84 item 1): no red run on F5's build came before the build, and
+the first run of the gates was on the build. The controls stand in for the red runs.
+
+Example: a player drops 10 000 crates of ore on the home planet beside 100 parked hulls and logs out. For 60 s the
+crates keep the planet's shard and the hulls awake, and the fold costs what F5's build costs. Then each crate goes
+dormant, and the planet's tick takes some µs. With no player left, the planet's shard reports itself empty and can stop.
+When a player comes back, the planet boots, reads its 10 000 rows in one scan, and each crate is at its place.
+
+### 3.84 PH52: the build of form 2 on the owner's two conditions, its gates, its controls and its readings (2026-12-18; ruling PH52; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH53's word)
+
+NOT A RULING. COMMITTED AND PUSHED on PH53's word. The build follows §3.83. Each fact here is RUN, unless it says
+otherwise. The gates ran in the debug build, and the readings in a release build. Another session used the same machine
+at the time (a load of 8 to 21), so each reading can be noisy. No new field and no new arm on the wire, so no SL6
+question: the rows are in the realm's own store, which only its shard reads and writes (HR1).
+
+**1. The order (★ CORRECTED from §3.83 item 13).** No red run on F5's build came before the build. The first run of the
+gates was on the build, and 12 of 12 PASSED. So each "Today it FAILS" of §3.83 item 11 is a prediction that is NOT RUN.
+The controls of item 6 stand in for the red runs: each control takes one part of the build out, and the gates that read
+that part FAILED, as predicted. Each of the two defects that the build found (items 3 and 4) had its own red run before
+its cure.
+
+**2. The build** (the track's decisions under PH30).
+- The setting: `StubConfig::dormant_after_ticks` (0 is disarmed). The shard's binary derives it with
+  `stub::rest_rows::derive_dormant_after_ticks`: the larger of the rows' life W and 60 s. With W of 256 ticks at 50 Hz
+  it gives 3 000 ticks. The unit rigs, the harness's topologies and the field's fixture keep 0, so no older test
+  changes.
+- The row (`stub::built_store`): tag 22, schema 43. The key is the tag and the thing's id. The value is framed as a
+  berth is: the thing, its stamped pose, its stay and its patches, about 150 bytes. A row that does not decode is
+  refused by name, never defaulted. Its unit test round-trips a row and refuses a broken one.
+- The book (`stub::loose_book`): the set of the awake things (`walk_awake`, `any_awake`, `is_awake`, `awake_count`,
+  `sleep`); the log of changes (`RowChange`: a rest, a change of stay, a removal; one net change for each thing;
+  `take_changes`); the life (`life`: a self-fence empties the log and starts the next life); the plant of a row read at
+  a boot (`plant`: the thing awake, no entry in the log, refused for a thing that rests already); the pins of the moving
+  copies (`pin`, `unpin`, `is_pinned`).
+- The module (`stub/rest_rows.rs`, new): `keep_rest_rows` runs once a tick, after the law's step and before the emit of
+  the hand-overs, so before the fold; `restore_things_at_rest` runs once in each life of the book, before the law's
+  step. Both run only when the clock is synced. With no store, the module writes nothing, and no thing goes dormant.
+- The fold (`stub/aoi.rs`) reads the awake things only (`walk_awake`), and the occupancy reads `any_awake`. The
+  containment skips a pinned copy and counts it.
+- Eight new counts in `StubStats`: `rest_rows_put`, `rest_rows_deleted`, `rest_rows_commits`, `things_gone_dormant`,
+  `rest_rows_restored`, `rest_rows_restore_skipped`, `rest_rows_unreadable` and `crossing_pinned`.
+- The fences (`tests/tests/crate_isolation.rs`): F5's fence ★ CORRECTED (no module of a tick makes the pass over all
+  things at rest, and only the fold makes the pass over the awake things); a new fence of the row's codec (only
+  `rest_rows.rs` and `built_store.rs` name it); ★ ADDED `rest_rows.rs` to G-KIND-FENCE's list of the crossing modules
+  (it names no kind and no state of a thing).
+- The tests: `stub/tests/dormant.rs` (new: 11 gates, 2 unit tests, 3 readings and the test file), and small changes in
+  `tests/loose.rs`, `tests/rest.rs`, `tests/containment.rs`, `tests/burst.rs` and `tests/mod.rs`.
+
+**3. A defect found by reading the build: the proof of a row read at a boot.** §3.83 item 6 said that a row read at a
+boot is proven, because it came from the disk. But the track's first test file let a read see a committed batch that was
+not on the disk yet. So when the lease came back soon after a self-fence, the boot read a crate's row from the batch
+that waited for its sync, and the crate went dormant at once on a row that a crash could lose.
+- G-DORMANT-REFENCE (★ ADDED, its prediction written before its run) FAILED on the first build, as predicted: at fence 2
+  the crate was dormant, and its row was not on the disk; after the crash the crate was not back; the file took 1
+  commit.
+- THE CURE: a row read at a boot has batch 0, and the module's first commit in the book's new life proves it
+  (`RestRows::release`). Until that commit the thing is awake. After the cure the gate PASSED.
+- ★ CORRECTED by item 4: the production store's read does not see a batch before its writer has written it, so in
+  production a row read at a boot was on the disk already. This defect came from the first test model only. The cure
+  stays: it keeps the proof one rule, and its commit waits for nothing.
+
+**4. A second defect, found by reading the production store: the boot's read.** The production store's read
+(`RedbStore::scan` and `get`) opens a redb read transaction, so it sees only the batches that its writer has written
+(each batch in one transaction with its sync; read in the code). A batch that the shard committed, but that the writer
+has not written yet, is not in the read. So when the lease came back soon after a self-fence (the disk slow for one
+sync), the boot's one scan missed the rows of that batch, and their things were not in the book until the realm's next
+boot. They were not lost: the writer writes the batch, and the next boot reads it (read in the code).
+- ★ CORRECTED, the test file: the running shard reads only the durable rows, as the production store does. A test reads
+  the rows in the file with `TestFile::holds`. G-DORMANT-REFENCE uses it, and its doc says so (★ CORRECTED, its
+  prediction written before its run).
+- THE RED RUN: with the corrected test file and no wait at the boot, G-DORMANT-REFENCE FAILED, as predicted: at fence 2
+  the crate was not in the book (the panic "the crate rests"). The other 12 PASSED, as predicted.
+- THE CURE: the boot first waits for every batch that the shard committed (`Store::flush`; the production store's
+  `flush_blocking` returns when its writer has written each batch), and then it makes its one scan.
+- After the cure 13 of 13 PASS. G-DORMANT-REFENCE gives the readings that it gave after item 3's cure: after the
+  self-fence the book is empty, and the row is in the file but not on the disk; at fence 2 the crate is in the book,
+  anchored at fence 2, dormant, and its row is on the disk; after the crash a new shard at fence 3 holds the crate at
+  its pose of tick 150; the file took 3 commits.
+- The cost: the boot waits for at most one batch's sync (the production store keeps one batch in flight), once in each
+  life of the book (read in the code, NOT MEASURED). The memory store's wait does nothing.
+- Example: the directory revokes the home planet's lease at tick 151, while the disk still syncs the batch with the row
+  of a crate of ore. The lease comes back at tick 161. The boot waits for that sync, then it reads the crate's row, and
+  the crate is at its place.
+
+**5. The gates on the build** (the debug build; T = 10 ticks in the rigs; each gate on both shard kinds unless it says
+otherwise, with the same readings on both).
+- G-DORMANT-DWELL PASSES: the crate rested at tick 150. The realm demanded the hull from tick 101 to tick 159 and sent
+  no `Empty`. From tick 160 it sent no demand and one `Empty` at each tick.
+- G-DORMANT-PROOF PASSES (the lagging file): the module committed at tick 150 and at tick 160 only. The row was on the
+  disk from tick 160, and the crate went dormant in that tick. The file took 2 commits.
+- G-DORMANT-RESTORE PASSES (the lagging file): a new rig at fence 2 holds the crate with its pose of tick 150, its stay
+  and its patch bit for bit, held and settled, anchored at fence 2, dormant. One row read, no put, one commit, one
+  `Empty`. ★ CORRECTED (§3.83 item 11 said that the boot stages no write): the boot makes one commit with nothing
+  staged, which proves the row that it read.
+- G-DORMANT-RESTORE-DWELL PASSES (the instant file): the shard died 5 ticks after the rest. The crate came back awake
+  (ticks 156 to 159) and went dormant at tick 160 by the universe's clock. One row read and one commit (★ CORRECTED, as
+  above).
+- G-DORMANT-WAKE PASSES (the lagging file): at tick w the crate moves, its copy is pinned, the containment keeps no row
+  of it, and the module deletes its row and commits. At w + 1 the containment skips it (1 pin counted), and the module's
+  commit proves the delete and ends the pin. At w + 2 the containment keeps the crate's crossing state and its
+  membership bits. A crash after tick w brought the crate back at its place of rest, dormant, at fence 2.
+- G-DORMANT-REFENCE (★ ADDED) PASSES: item 4.
+- G-DORMANT-NO-STORE PASSES (a guard): with no store the crate stayed awake for 3 T, the realm demanded the hull at each
+  tick, and no `Empty` came.
+- G-PLAYER-STAYS PASSES (a guard): a player with no input beside two crates. The crates went dormant at tick 15 (their
+  rest + T), and for 3 T the realm sent no `Empty` and a beat at each tick of its cadence. Its control, the same run
+  with no player, sent one `Empty` at each tick from tick 15.
+- G-DORMANT-UNREADABLE PASSES: the good row's crate came back dormant at its place. The bad row stayed in the file as it
+  was, and 1 row was counted unreadable.
+- G-DORMANT-RESTORE-SKIP (★ ADDED before its run) PASSES: the book held crate 1's moving copy and crate 2 at rest at
+  another place, and the file held a row of each. At the sync both rows were skipped (restored 0, skipped 2), and each
+  crate stayed as the book held it.
+- G-DORMANT-COUNT PASSES: at the end of each tick of G-INDEX-DEST's steps the file's rows were the book's things at
+  rest; 3 puts, 2 deletes and 7 commits.
+- The two unit tests (★ ADDED) PASS: the dwell's length (W = 0 gives 0 ticks; W = 256 gives 3 000 at 50 Hz and 1 200 at
+  20 Hz; W = 5 000 gives 5 000; W = 1 gives 3 000), and the book's log (the net changes, the plant, the life, the pins).
+- The fences PASS: `crate_isolation.rs` 11 of 11 (F5's fence as corrected, the fence of the row's codec, and
+  G-KIND-FENCE with `rest_rows.rs`).
+
+**6. The controls** (the track's work tree only; each one taken out after its run; each prediction written before its
+run). They ran after item 3's cure and before item 4's cure. Each result is as predicted.
+
+| Control | What it takes out | FAILED | PASSED |
+|---|---|---|---|
+| C1 | the fold and the occupancy read every thing at rest | DWELL (at tick 160 the demand and no `Empty`), RESTORE (no `Empty` at the boot), PLAYER-STAYS's control (no `Empty` with no player), F5's fence (`aoi.rs` names `walk_at_rest`) | the other 10 |
+| C2 | the module writes nothing | DWELL, PROOF, RESTORE, RESTORE-DWELL, WAKE, REFENCE, PLAYER-STAYS, UNREADABLE, COUNT | NO-STORE, RESTORE-SKIP, the 2 unit tests |
+| C3 | the proof (a thing goes dormant at its dwell's end) | PROOF (dormant at tick 160 with no commit, the row not on the disk), RESTORE (not back after the crash), RESTORE-DWELL (no commit), WAKE (the pin ends in the tick of the wake), REFENCE | the other 8 |
+| C4 | the pin in the containment | WAKE (at w + 1 the containment keeps the crate's rows, and no pin is counted) | the other 12 |
+| C6 and C9 | the new life at a self-fence; the skip of a thing that the moving book holds | REFENCE (no row read at fence 2), the log's unit test, RESTORE-SKIP (restored 1, skipped 1) | the other 10 |
+
+- C3 ran again after item 4's cure: PROOF, RESTORE, RESTORE-DWELL and WAKE FAILED as before, and G-DORMANT-REFENCE
+  PASSED, as predicted. The boot's wait puts the row on the disk before the scan, so the crate's state at fence 2 no
+  longer needs the module's proof (the file took 1 commit, against 3). The proof stays covered by the four gates that
+  failed.
+- The other controls do not touch the boot's read, so the track did not run them again (read in the code, NOT RUN
+  again).
+
+**7. The older gates** (targeted, B74).
+- vd-sim, every unit test, after item 4's cure: 895 PASS, 0 FAIL, 17 ignored (the 3 new readings among them). After item
+  3's cure: 895 PASS, 14 ignored.
+- Before item 4's cure: vd-node 244 PASS (1 ignored); vd-harness 101 PASS; the field's fixture of vd-bins
+  (`one_law_field`) 9 PASS (2 ignored); the round trip of three shards with G-COUNT 4 PASS; the crossing matrix 44 PASS,
+  and M4 (f) FAILED as registered before F5 (the same cell and the same message). These runs give no shard a realm store
+  (only the shard's binary and the unit rigs of vd-sim do), so they never reach the boot's wait, and item 4 does not
+  change them (read in the code).
+- Clippy (warnings as errors) on the changed targets is clean: vd-sim (its lib and its tests), vd-harness and vd-tests
+  (their libs and tests), the shard's binary and `one_law_field`. The format check is clean. The examples `forest_bench`
+  (it does not compile: `Species::DwarfPine` and `Willow` are not covered) and `column_bench` of vd-bins, and a warning
+  in `disk_cache.rs`, are in untouched terrain files.
+
+**8. The readings** (a release build; each prediction written before its run, in §3.83 item 11). G-DORMANT-PARKED:
+10 000 dormant crates on the home planet's shard (the system kind) beside 0, 1, 10 and 100 parked hulls. The crates
+rested by tick 151 (0 hulls) or by tick 249 (1 to 100 hulls), and each one was dormant 10 ticks later. Each number is
+the median tick of the middle run of three, 1 000 ticks a run, in µs:
+
+| Parked hulls | The whole tick | The scan alone | The fold alone | The rows' module alone |
+|---|---|---|---|---|
+| 0 | 2.62 | 0.12 | 0.29 | 0.04 |
+| 1 | 2.92 | 0.21 | 0.25 | 0.04 |
+| 10 | 4.00 | 0.42 | 0.25 | 0.04 |
+| 100 | 20.12 | 3.17 | 0.29 | 0.04 |
+
+- THE PREDICTION HOLDS: each whole tick is within twice the trial of form 2 (§3.82 item 6: 2.21, 2.75, 4.33 and
+  23.29 µs). After F5's Part A the same realm took 1 147.92 to 133 001.38 µs (§3.82 item 5). The spread of the middle
+  run was 0.00 to 0.50 µs.
+- ★ ADDED, the parts alone: the fold does not grow with the hulls (0.25 to 0.29 µs), because it reads no dormant crate.
+  The scan grows with the count of hulls (0.12 to 3.17 µs), as in the trial (0.12 to 3.62 µs). The rows' module takes
+  0.04 µs a tick when nothing changes.
+- G-DORMANT-BURST: 10 000 crates rest in one tick. The whole tick 14.58 ms (the spread 1.06 ms), the rows' module alone
+  11.56 ms (the spread 0.25 ms); three fresh rigs, the middle one. THE PREDICTION HOLDS (5 to 50 ms, once). The test
+  file keeps its rows in memory, so the disk's own write is not in the reading (NOT MEASURED).
+- G-DORMANT-BOOT: a file with 10 000 rows, each dwell ended. The tick that reads them: the whole tick 12.78 ms (the
+  spread 1.83 ms); the boot's read alone 10.57 ms (the spread 0.43 ms); the rows' module after it 2.42 ms (the spread
+  0.06 ms: the 10 000 dwells end, one commit, each crate dormant). THE PREDICTION HOLDS (5 to 50 ms, once). It ran
+  before item 4's cure. Its file does not lag, so the boot's wait does nothing there (read in the code).
+- ★ CORRECTED, a fault of the readings' test: in the first run G-DORMANT-BURST and G-DORMANT-BOOT stopped with a panic
+  of the test ("mismatched World": each fresh rig ran the schedule of the first rig). Now each fresh rig takes its own
+  schedule. The game's code did not change.
+
+**9. What a crash loses, and the cost** (PH35, SL9).
+- A crash of a shard loses each moving thing (as before, PH35) and each thing at rest whose row is in the last batch
+  that is not on the disk yet. It loses no dormant thing: a thing goes dormant only after its row's proof
+  (G-DORMANT-PROOF, G-DORMANT-REFENCE).
+- A woken thing whose delete is not on the disk comes back at its place of rest, and it asked for nothing in between
+  (the pin; G-DORMANT-WAKE). So a crash makes no second holder.
+- A realm that stops because it is empty holds only dormant things then, and each one is on the disk (G-DORMANT-DWELL,
+  G-DORMANT-RESTORE). A realm that holds a player does not stop (G-PLAYER-STAYS).
+- The cost at each tick: the log of this tick's changes, the expired front of the dwell's queue, and at most one commit.
+  No pass over the things at rest (the fences). Measured: the rows' module takes 0.04 µs a tick beside 10 000 dormant
+  crates, and the fold reads the awake things only.
+- The memory: the module's queues hold the awake things only (the dwell's queue, the waits, the pins), and the book
+  keeps the set of the awake things. The store keeps about 150 bytes for each thing at rest (1.5 MB at 10 000).
+
+**10. What stays open** (registered in D-PHYS-1; NOT CURED).
+- (ddddd) No real process restart ran: the gates crash a test file in one process. The production store's commit, its
+  wait and its read are read in the code, NOT RUN with these rows (the cluster session, B74).
+- (eeeee) A realm that boots on another node starts with no rows: a realm's own store is one file on the node that runs
+  it, as every row of that store is today (read in the code). So the owner's guarantee holds while the realm boots on
+  the same node. P7 and slice 9 decide the store's place.
+- (fffff) A restored thing wakes when its fine ground loads after the boot: a load is a change of the ground (S1.8), so
+  the thing settles on that ground, rests again and dwells again (read in the code, NOT RUN).
+- (ggggg) The tick of a large burst: 10 000 rests in one tick take 14.58 ms of that tick with the test file in memory.
+  The disk's write is NOT MEASURED, and nothing spreads the rows over more ticks.
+- (hhhhh) The rows of things that never wake have no bound but their count (1.5 MB at 10 000), and a boot reads them all
+  in one tick (12.78 ms at 10 000).
+- NOT RULED: the dwell's length (60 s, the track's reading of "quite some time").
+- (bbbbb) and (ccccc) apply under form 2 too: in G-DORMANT-DWELL the demand for the hull stops in the tick in which the
+  crate goes dormant, with no grace.
+- NOT RUN: HR5's coverage of F5 and PH52, and the cluster gates (B74). COMMITTED AND PUSHED on PH53's word.
+
+Example: a player drops 10 000 crates of ore on the home planet beside 100 parked hulls and logs out. For 60 s the
+crates keep the planet's shard and the hulls awake. Then each crate goes dormant, and the planet's tick takes about
+20 µs (133 ms after F5's Part A). The planet's shard reports itself empty and can stop. When a player comes back, the
+planet's shard boots on the same node, reads the 10 000 rows in about 13 ms, and each crate is at its place. If the
+planet's shard crashes after the crates went dormant, no crate is lost.
+
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
