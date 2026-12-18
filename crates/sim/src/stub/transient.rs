@@ -720,7 +720,7 @@ pub(crate) fn on_transient_release(
 /// Reachable only after the source released (the orchestrator gates it on the source's `DropApplied`),
 /// so the source is already uncounted — the holder set is never `{source, dest}`. Journaled idempotent.
 ///
-/// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48; wire minor 53): the promote arrives as
+/// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48; wire minor 54): the promote arrives as
 /// [`InterShardFlow::TransientPromote`], names the adopt id of the copy, and gets [`TransferAck::PromoteProof`].
 /// ★ THE ANSWER READS THE STATE, NEVER THE ROW (the step 1 plan's §3.62 item 2; ★ CORRECTS the stage before the rules,
 /// which promoted every `Arriving` copy of the batch and always proved "promoted"): the promote of (B, a) promotes the
@@ -766,7 +766,7 @@ pub(crate) fn on_transient_promote(
     }
 }
 
-/// ★ THE DISCARD OF ONE COPY (D10; ruling PH48; wire minor 53; the step 1 plan's §3.62 item 9): the orchestrator's
+/// ★ THE DISCARD OF ONE COPY (D10; ruling PH48; wire minor 54; the step 1 plan's §3.62 item 9): the orchestrator's
 /// answer to an acknowledgement (B, a) that no live hand-over can promote: it came after the promote's proof, from a
 /// node that is not the hand-over's destination, or for a hand-over that ended (D2). It removes the `Arriving` copies
 /// of (B, a) (found by the index), ends the kept batch (B, a), and writes the row of step 11, so a later copy of the
@@ -790,7 +790,7 @@ pub(crate) fn on_transient_discard_copy(
     owned.2.end_copy(copy.transfer, copy.adopt);
 }
 
-/// ★ D5's RE-SOLICIT (ruling PH47's SL6 word; wire minor 52; the step 1 plan's §3.62 item 7): the orchestrator asks this
+/// ★ D5's RE-SOLICIT (ruling PH47's SL6 word; wire minor 53; the step 1 plan's §3.62 item 7): the orchestrator asks this
 /// source to ship a hand-over's batch again, because the hand-over's destination holds nothing of it ("no copy"). The
 /// source finds the thing by its key (two lookups, no walk):
 /// - it holds the thing in that hand-over (`Crossing` of the batch, `Held` with the batch as its outbound, or

@@ -769,7 +769,7 @@ pub fn draw(priority: u64, n: u64) -> Gf {
 }
 
 /// A unit direction of an integer one.
-fn unit_dir(d: [vd_recipe::Gi; 3]) -> [Gf; 3] {
+pub(crate) fn unit_dir(d: [vd_recipe::Gi; 3]) -> [Gf; 3] {
     let unit = Gf::from_i64(1i64 << vd_recipe::bend::DIR_BITS);
     let v = d.map(|x| Gf::from_i64(x.raw()) / unit);
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();

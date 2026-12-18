@@ -272,7 +272,7 @@ fn every_arm() -> Vec<InterShardFlow> {
             transfer_id: TransferId(10),
             step_id: vd_wire::intershard::TRANSIENT_RELEASE_STEP,
         }),
-        // ★ D10 arms (minor 53, ruling PH48): the copy's acknowledgement with its adopt id, and the promote's proof
+        // ★ D10 arms (minor 54, ruling PH48): the copy's acknowledgement with its adopt id, and the promote's proof
         // with each outcome — sealed so the new inner variants ride the surface gate + the roundtrip/classification.
         // A minted adopt id roundtrips at its full width; 0 is the query's "no id".
         InterShardFlow::TransferAck(TransferAck::CopyAdopted {
@@ -349,7 +349,7 @@ fn every_arm() -> Vec<InterShardFlow> {
             state: vd_wire::intershard::ReHomeState::PoseOnly(pose()),
             source: NodeId(2),
         }),
-        // ★ PH33 (minor 50): the same arm with the pose AND the thing's own bytes (a nested variant, represented here as
+        // ★ PH33 (minor 51): the same arm with the pose AND the thing's own bytes (a nested variant, represented here as
         // `rehome_state_tripwire` below demands).
         InterShardFlow::ReHome(vd_wire::intershard::ReHomeCmd {
             transfer: TransferId(10),
@@ -401,7 +401,7 @@ fn every_arm() -> Vec<InterShardFlow> {
             to_realm: RealmId::Planet(2),
             src_realm_fence: Fence(7),
             to_parent: Some(RealmId::System(1)),
-            // ★ minor 51 (PH46): the stay the batch's id is minted from — a minted value here, so the appended
+            // ★ minor 52 (PH46): the stay the batch's id is minted from — a minted value here, so the appended
             // field roundtrips at its full width (the genesis value is one varint byte).
             stay: TransferId(0x39 << 120 | 11),
         }),
@@ -873,7 +873,7 @@ fn transfer_control_ack_tripwire(a: &TransferControlAck) {
     }
 }
 
-/// ★ NESTED-VARIANT tripwire for the re-home's payload (PH33, minor 50): a new `ReHomeState` arm must be enumerated here,
+/// ★ NESTED-VARIANT tripwire for the re-home's payload (PH33, minor 51): a new `ReHomeState` arm must be enumerated here,
 /// and so represented in `every_arm`, or fail to compile. Never called.
 #[allow(dead_code)]
 fn rehome_state_tripwire(s: &vd_wire::intershard::ReHomeState) {
@@ -896,7 +896,7 @@ fn transfer_ack_tripwire(a: &TransferAck) {
     }
 }
 
-/// ★ D10 (minor 53): the promote's proof byte is a nested enum too — a new outcome must take its place here.
+/// ★ D10 (minor 54): the promote's proof byte is a nested enum too — a new outcome must take its place here.
 #[allow(dead_code)]
 fn copy_outcome_tripwire(o: &vd_wire::intershard::CopyOutcome) {
     match o {
@@ -972,7 +972,7 @@ fn every_arm_encodes_its_declared_discriminant_index() {
             InterShardFlow::ChildFelt(_) => 44,
             // The star system's physics (minor 42) holds 45 forever.
             InterShardFlow::PlacementTold(_) => 45,
-            // ★ D5 (minor 52) holds 46; D10 (minor 53) holds 47 and 48.
+            // ★ D5 (minor 53) holds 46; D10 (minor 54) holds 47 and 48.
             InterShardFlow::TransientReSolicit(_) => 46,
             InterShardFlow::TransientPromote(_) => 47,
             InterShardFlow::TransientDiscardCopy(_) => 48,

@@ -388,9 +388,10 @@ pub(crate) struct Session {
     /// come (the shard paces them once per session), and the window-holder path that would pace
     /// against this mark is owed with the far view.
     pub(crate) artifact_held: std::collections::BTreeMap<vd_core::pose::RealmId, [u64; 2]>,
-    /// ★ THE FAR LAKES SENT (ruling B116 part 2): per realm, the digest of the artifact whose far lake list this session
-    /// was served — once a session holds the artifact, the list goes out once.
-    pub(crate) lakes_sent: std::collections::BTreeMap<vd_core::pose::RealmId, [u64; 2]>,
+    /// ★ THE FAR RECORD SENT (ruling B116 part 2; B398's far ground): per realm, the digest of the artifact whose far record this
+    /// session is served and the next part to send — once a session holds the artifact the record goes out once, part by part
+    /// in the beats' budget (whole past its last part).
+    pub(crate) lakes_sent: std::collections::BTreeMap<vd_core::pose::RealmId, ([u64; 2], usize)>,
     /// ★ THE PLANTS' PIECES THIS SESSION WAS SERVED per realm (rulings B386–B391): each 16 m tile's pieces, by kind, with the
     /// next part to send (a piece whole past its parts) — a piece goes out part by part over the beats, in their budget.
     pub(crate) plants_sent: std::collections::BTreeMap<

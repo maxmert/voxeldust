@@ -41,7 +41,7 @@ pub(crate) fn grass_dir() -> Option<&'static str> {
             // ★ THE GRASS AND THE FERNS DRAWN BY DEFAULT (B326, the owner: "Default on"): glb4 beside the ground library, as the
             // trees' glb6 (`try_trees::trees_dir`); `VD_GRASS=off` a run's control.
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/grass/glb4");
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/grass/glb5");
                 dir.join("grass.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())
@@ -1349,6 +1349,7 @@ pub(crate) fn place_grass(
                     season: season_now,
                     gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
                     reach_m: 0.0,
+                    size_max_m: 0.0,
                     own,
                     fade: crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks),
                 })

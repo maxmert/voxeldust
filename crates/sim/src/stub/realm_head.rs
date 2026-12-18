@@ -697,7 +697,7 @@ pub(crate) fn on_directory_reply(
             on_transient_release(rel, owned_transients, applied, stats, config, outbox);
             return;
         }
-        // ★ D10 (ruling PH48; wire minor 53): the promote of one copy names its adopt id and gets its proof.
+        // ★ D10 (ruling PH48; wire minor 54): the promote of one copy names its adopt id and gets its proof.
         Ok(InterShardFlow::TransientPromote(promote)) => {
             on_transient_promote(promote, owned_transients, applied, stats, config, outbox);
             return;
@@ -725,12 +725,12 @@ pub(crate) fn on_directory_reply(
             on_transient_discard(discard, owned_transients, applied, stats);
             return;
         }
-        // ★ D10 (ruling PH48; wire minor 53): the discard of one late copy, named by its adopt id (no ack).
+        // ★ D10 (ruling PH48; wire minor 54): the discard of one late copy, named by its adopt id (no ack).
         Ok(InterShardFlow::TransientDiscardCopy(copy)) => {
             on_transient_discard_copy(copy, owned_transients, applied, stats);
             return;
         }
-        // ★ D5 (ruling PH47; wire minor 52): SOURCE — ship a hand-over's batch again to its destination.
+        // ★ D5 (ruling PH47; wire minor 53): SOURCE — ship a hand-over's batch again to its destination.
         Ok(InterShardFlow::TransientReSolicit(re_solicit)) => {
             on_transient_re_solicit(
                 re_solicit,

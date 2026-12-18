@@ -39,7 +39,9 @@ pub(crate) fn trees_dir() -> Option<&'static str> {
             Some(dir) => Some(dir.to_owned()),
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
                 // (★ B322: glb6 — glb5 with the grey willows and the crowns' table's shrub kind.)
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb6");
+                // (★ 2026-12-13: glb7 — glb6 with its textures in BC7, `surface-import`'s `pack_bc7`: a quarter of the GPU's bytes;
+                // glb6 itself by `VD_TREES=<its folder>`. The grass's glb5 and the rocks' glb2 the same.)
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb7");
                 dir.join("lods.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())
@@ -1246,7 +1248,16 @@ pub(crate) fn load(dir: &str, asset_server: &AssetServer, variants: &mut Vec<Var
             continue;
         };
         let path = format!("{dir}/{name}");
-        let handle = asset_server.load_builder().override_unapproved().load(path);
+        // ★ THE PACKS' TEXTURES ON THE GPU ALONE (2026-12-13, the orbit film's 17 GB client: 107 pack textures kept a CPU copy
+        // beside the GPU's, 4.1 GB; nothing on the CPU reads their pixels — the far pictures' bakes read their own files):
+        // the glTF's images load for the render world only. Its meshes keep both (their bounds and reach are read here).
+        let handle = asset_server
+            .load_builder()
+            .with_settings(|s: &mut bevy::gltf::GltfLoaderSettings| {
+                s.load_materials = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            })
+            .override_unapproved()
+            .load(path);
         match variants.iter_mut().find(|v| v.name == variant) {
             Some(v) => {
                 v.levels.push(handle);
@@ -1657,7 +1668,7 @@ pub(crate) fn record_trees(
             let (i, j) = (base.0 + s.x as i32, base.1 + s.y as i32);
             (i0..i1).contains(&i) && (j0..j1).contains(&j)
         })
-        .filter_map(|s| facts::tree(&mut law, &level, face, base, s))
+        .filter_map(|s| facts::tree(&mut law, &level, face, base, &s))
         .collect();
     if with_shrubs && !shrub_term_only() {
         let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
@@ -1677,7 +1688,7 @@ pub(crate) fn record_trees(
                     (i0 * k..i1 * k).contains(&i) && (j0 * k..j1 * k).contains(&j)
                 })
                 .filter_map(|s| {
-                    facts::shrub(&mut law, (book, radius), &shrub_level, face, sbase, s)
+                    facts::shrub(&mut law, (book, radius), &shrub_level, face, sbase, &s)
                 }),
         );
     }
@@ -3444,6 +3455,7 @@ impl FarStore {
                                 season: bevy::math::Vec2::ZERO,
                                 gust: [bevy::prelude::Vec4::ZERO; 4],
                                 reach_m: 0.0,
+                                size_max_m: 0.0,
                                 own: v.own_shade.clone(),
                                 // (The far trees on the GPU: one draw for every far tile, no tile's fade.)
                                 fade: 1.0,
@@ -3677,6 +3689,7 @@ type TheAir = (f64, Option<i64>);
 
 /// ★ THE TILED TREES (T1b): ask the workers for the tiles round the eye, take what they made, regroup the tiles whose trees
 /// changed their level, place every tile's frame against the eye.
+#[allow(clippy::too_many_arguments)] // the frame's inputs, each a different store of the client
 fn tiled_trees(
     (realm, body, cache, words, (rho, season)): (
         RealmId,
@@ -4213,6 +4226,7 @@ fn tiled_trees(
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::prelude::Vec4::ZERO; 4],
                     reach_m: 0.0,
+                    size_max_m: 0.0,
                     own: variants[k].own_shade.clone(),
                     fade: tile_fade(tile.shown_at, now),
                 })

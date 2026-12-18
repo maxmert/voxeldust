@@ -9526,6 +9526,118 @@ crates keep the planet's shard and the hulls awake. Then each crate goes dormant
 planet's shard boots on the same node, reads the 10 000 rows in about 13 ms, and each crate is at its place. If the
 planet's shard crashes after the crates went dormant, no crate is lost.
 
+### 3.85 PH54: the move onto the new `perf` — one merge, five conflicts, and B403's air in the track's exact step (2026-12-18; ruling PH54; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH55's word)
+
+NOT A RULING. COMMITTED AND PUSHED on PH55's word. The owner's word (PH54) covers the merge in the work tree, the cure
+of its conflicts and the targeted runs, not a commit or a push. Each fact here is RUN, unless it says otherwise. Another
+session used the same machine at the time (a load of 11 to 45).
+
+**1. What the merge brings.**
+- `perf` at `e2e78889` is six commits past the merge base `0e30ec77`: rulings B395 to B406 (the plants' design, the far
+  rungs as the fold of the solved ground, the far words, the rung 8/9 wave's notes, the weather's first slices with
+  W4.4's medium, and the weather's look). It changed 93 files; the track changed 175 since the same base; 16 files
+  changed on both sides, 11 of them merged with no conflict, and 5 conflicted (item 2).
+- Its physics part is B403: the realm's medium (`vd_core::law::Medium`, `MediumFn`; `stub::drive::RealmMedium`), the
+  air's density by the barometric law from the told charter and the climate's year-mean wind at every height
+  (`vd_bins::air`), armed by the composition root (`body_start`) and read by the drag of a driven child.
+- Its wire part is minor 49, the far words (B399), with its floor 49.
+
+**2. The five conflicts and their cures** (the track's decisions under PH30).
+- `crates/core/src/law.rs`: both sides kept. The track's `gm_of_word` (PH15) and its test, then `perf`'s `Medium`,
+  `MediumFn` and its test.
+- `crates/sim/src/stub/built_store.rs`: `perf`'s `FINE_FAR_WORDS` keeps tag 21, and the track's `REST` keeps tag 22
+  (chosen at PH52 to stand beside it). Schema 43 is free on both sides.
+- `crates/sim/src/stub/placement.rs`: the track's writer kept (the law's pass `step_children` first, then the books).
+  `perf`'s form of the writer named the medium in its own tuple. The cure puts `RealmMedium` into `RealmFacts`, the one
+  set of facts that the one law reads of its realm, so the writer, the arrivals' catch-up, the walkers' pass and the
+  loose things' pass read the same facts (B143's one law).
+- `crates/sim/src/stub/drive.rs`: the track's split step kept (S1.4), and B403 taken into it (item 3). `perf`'s side was
+  the old step (one explicit Euler step through the contact) with the air in it.
+- `crates/wire/src/version.rs`: `perf`'s 49 (the far words) stays 49; the track's 49 to 53 become 50 to 54;
+  `PROTO_MINOR` 54; `PROTO_MINOR_FLOOR` 50, because the charter's `G·M` word (now 50) is a field append inside the
+  charter's field that a minor-49 peer cannot read. The ledger's texts, the floor's texts, the version tests and 57 code
+  comments in 15 files that name a minor of the track changed with them. No arm and no field changed.
+
+**3. B403's air in the track's exact step** (the track's decisions under PH30).
+- THE LAW. The drag in a steady wind `w` is `dv/dt = −k·|v − w|·(v − w)`. Its exact solution over a time `h` is
+  `v(h) = v/(1 + s) + w·(1 − 1/(1 + s))`, with `s = k·|v − w|·h`: the old exact drag (`drag_over`) on the velocity
+  relative to the air. This form is exact at each end: in still air it gives `drag_over`'s value (only the sign of a
+  nought can change), with no drag it gives the velocity back, and with a drag past any finite number it gives the
+  wind's own velocity. Two simpler forms fail one end: `w + drag_over(v − w)` does not give the velocity back with no
+  drag, and `(v + w·s)/(1 + s)` is not a number when `s` is past every finite number. `vd_core::law::drag_over_in` holds
+  the law; `LoneFacts` gains `wind`; the split step's two half drags use it.
+- THE READ. The step reads the realm's medium once a step, at the child's start place and the step's start instant (as
+  the old step read it): its density sets the drag's `k`, and its wind goes into `LoneFacts`. The floor step and the
+  rest test read the air at the step's end instant (as they read the field). A child whose facts have not landed reads
+  no air: its `k` is nought, so its step is the vacuum's, bit for bit. Over one step a hull at 100 m/s moves 2 m, one
+  part in 4 200 of the home planet's 8.4 km scale height, so one read a step stays far under the drag's own size
+  (registered as (kkkkk)).
+- THE REST. A parked hull in a wind feels the wind's push in the rest test. It rests only if the floor's friction holds
+  that push. Example: a 50 t hull of 12 m² (drag coefficient 0.82) in a 10 m/s wind feels about 0.012 m/s², and the home
+  planet's grip holds about 8.35 m/s² (PH29), so it rests.
+- WHAT DOES NOT FEEL THE AIR. A walker and a loose thing hold the realm's medium in their ambient, as they hold its
+  field, but their steps read no drag: they state no drag facts (registered as (iiiii)). Open space past a realm's edge
+  holds no medium.
+- EXAMPLE. A 50 t hull of 12 m² flies at 100 m/s into a 10 m/s headwind at the home planet's sea level (1.227 kg/m³).
+  Before the merge the track's step gave it no drag. Now it feels the drag of 110 m/s through the air, about 1.46 m/s².
+
+**4. The tests that the merge changed** (each a fixture of its day, not a tolerance widened).
+- ★ CORRECTED: `perf`'s `the_medium_pushes_a_hull_at_rest_downwind_and_spares_one_moving_with_it` expected the old
+  step's explicit drag after 1 s at rest in a 10 m/s wind, `k·10²` = 0.012054 m/s. The track's step solves the drag
+  exactly: `10 − 10/(1 + k·10·1)` = 0.012039 m/s. The known answer is now the exact law, within one write of the
+  record's velocity grid (0.5 nm/s). The old tolerance, 10⁻¹² m/s, is finer than that grid. The test also reads the
+  track's record (`vel_mps()`, `with_velocity`) in place of the old state's fields.
+- ★ ADDED: `the_drag_in_a_wind_acts_on_the_velocity_relative_to_the_air` (vd-core): still air gives `drag_over`'s value;
+  no drag gives the velocity back; at rest in a 10 m/s wind with `k` = 1.2 × 10⁻⁴ /m the body moves at the exact
+  `10 − 10/(1 + k·10)` after 1 s (within 10⁻¹⁵ m/s); two halves equal one whole (within 10⁻¹⁴ m/s); a body that moves
+  with the air keeps its velocity; a drag past any finite number gives the wind.
+- Each test literal of `LoneFacts` (ten, in five files) gains `wind: ZERO`; each literal of `Ambient` in the tests
+  (eight, in five files) gains `medium: None`; the charter of `perf`'s air test gains the `G·M` word.
+- ★ ADDED after the first runs (item 5): three test worlds that the tests build by hand gain the realm's medium, as the
+  shard's registration inserts it: the rest gates' rig, one stand test's world, and the field gates' `body_world`.
+
+**5. The predictions, written before the runs, and the runs** (PH-Q14; B74's targeted runs, the debug build).
+- Prediction 1, vd-core: every test passes. PASS: the library's 426 tests (both new tests among them), the step 1 gates'
+  3 (their 3 release readings ignored) and 1 doc test.
+- Prediction 2, vd-wire: every test passes at `PROTO_MINOR` 54 and the floor 50. PASS: the library's 112, the closed
+  set's 7 and 1 doc test.
+- Prediction 3, vd-sim's library: every test passes. FAILED: 882 passed, 15 failed and 17 were ignored. The cause: two
+  test worlds that the tests build by hand (the rest gates' rig, 14 tests; one stand test's world, 1 test) held no
+  realm's medium, and the law's pass now reads it with the realm's other facts (`RealmFacts`), so each stopped at its
+  first step. The cure: each of the two fixtures inserts the medium, as the shard's registration does (`register.rs`).
+  No line of the game changed for it. The rerun of the three modules (the rest gates, the stand, the driven step): 78
+  pass and 2 are ignored; the 15 pass, and `perf`'s corrected medium test passes.
+- Prediction 4, vd-node and vd-harness: every test passes. PASS: vd-node's 244 (1 timing reading ignored, as before) and
+  its 5 tests on the virtual clock; vd-harness's 101.
+- Prediction 5, vd-bins: the library's tests and the field gates' 9 pass. FAILED in two parts. (a) The field gates
+  (`one_law_field`): 7 passed and 2 FAILED, G-LEVEL's gates of PH12 and PH13, by the cause of prediction 3: their world
+  (`body_world`) held no medium, and `start_body` now writes the body's air into it. The same cure; the rerun: 9 pass,
+  and 2 readings are ignored. (b) The library: the track stopped the run after 140 of its 149 tests, because the 9 left
+  are the slow solves of a moon (B74; two of them FAIL since PH22's (e)). Of the 140, 128 passed, 9 were ignored and 3
+  FAILED: three tests of the client's disk cache, `perf`'s own (registered as (lllll); run alone, 5 pass and 3 FAIL).
+  The air's 4 tests and the body start's test pass.
+- Prediction 6, vd-tests: the fence's 11 pass; the matrix 44 PASS and M4 (f) FAILED as registered. PASS as predicted: no
+  realm of the matrix holds a medium, so its results are the same as before the merge.
+- Prediction 7, vd-connection-plane: every test passes. PASS: 306.
+- Clippy (`--no-deps`, `-D warnings`) on vd-core, vd-wire and vd-sim with their tests, and on vd-bins's library and the
+  field gates: clean. The format: no file that the merge's cures changed needs a change. 27 files of `perf` need one (13
+  examples of vd-bins, and files of the client, its render crate, the terrain and the surface import), and `perf`'s own
+  copies of them need the same change.
+- NOT RUN (B74): the 9 slow tests of vd-bins's library, the other 18 files of vd-tests, the client's tests, HR5's
+  coverage of the merged code and the cluster gates.
+
+**6. What stays open** (registered in D-PHYS-1; NOT CURED).
+- (iiiii) A walker and a loose thing feel no air: their steps read no drag, because they state no drag facts.
+- (jjjjj) A change of the air wakes no body at rest: today's medium does not change with time, so nothing is missed now.
+- (kkkkk) The air is read once a step: at 100 m/s a hull moves one part in 4 200 of the scale height in a step
+  (NOT MEASURED as a path's error).
+- (lllll) Three tests of the client's disk cache FAIL, `perf`'s own since B399 (the terrain track's item).
+- NOT RUN: HR5's coverage of the merged code and the cluster gates (B74). COMMITTED AND PUSHED on PH55's word.
+
+Example: a 50 t hull of 12 m² flies at 100 m/s into a 10 m/s headwind over the home planet's sea. Before the merge the
+track's step gave it no drag. Now the air slows it by about 1.46 m/s². When the hull parks in the same wind, the wind
+pushes it with about 0.012 m/s², and the ground's grip (about 8.35 m/s²) holds it at rest.
+
 
 ## 4. What a player and the owner see change
 
@@ -9563,6 +9675,10 @@ planet's shard crashes after the crates went dormant, no crate is lost.
   - The facing's twist (found by G-SEAM): a walker who walks with a still look near the realm's −Y point turns by itself
     (16.3°/s at a walk 10 m from that point; on the home planet the equator at 90° W). The window's view does not turn,
     so the walk turns away from it. The track recommends its cure before part 2 (§3.30, the owner's word owed).
+- **PH54 (the merge of the new `perf`; COMMITTED AND PUSHED on PH55's word).** A hull that flies or falls in the home
+  planet's air feels the air's drag against the wind (B403, in the track's exact step). Example: a 50 t hull of 12 m²
+  that flies at 100 m/s into a 10 m/s headwind at sea level slows by about 1.46 m/s². A parked hull in a wind feels the
+  wind's push and stays at rest while its grip holds it. A walker and a crate feel no air yet ((iiiii)).
 
 ---
 

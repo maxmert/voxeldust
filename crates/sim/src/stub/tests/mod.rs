@@ -865,7 +865,7 @@ fn promote_msg(new_fence: Fence, source: NodeId) -> Inbound {
 
 /// A forward re-home of `subject` at `new_fence` from `source`. ★ CORRECTED by PH33 (the step 1 plan's §3.33 item 3 and
 /// gate 7, named before the run): it carries the thing's own bytes beside the pose, as the orchestrator ships them when its
-/// saga holds them (wire minor 50) — the records of a walker that logged in on this shard, as [`crossing_msg`] carries them
+/// saga holds them (wire minor 51) — the records of a walker that logged in on this shard, as [`crossing_msg`] carries them
 /// — in place of the pose alone, which since PH33 lands nothing on a target that does not hold the thing whole.
 fn re_home_msg(new_fence: Fence, source: NodeId, subject: DirectoryKey) -> Inbound {
     wire_msg(

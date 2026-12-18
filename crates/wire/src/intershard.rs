@@ -21,10 +21,10 @@
 //!   died in `BatchHandoff::AwaitAdopt` pre-adopt, so a late-replayed `Arriving` copy is removed + its
 //!   adopt poisoned; reuses `TransientHandoff`).
 //! - CA-1 S3: `ReSolicitBatch` (orch→source AwaitAdopt liveness probe; reuses `TransientHandoff`). ★ A tombstone
-//!   since slice 2's part 2f: `TransientReSolicit` (minor 52) took its place, and nothing sends it.
+//!   since slice 2's part 2f: `TransientReSolicit` (minor 53) took its place, and nothing sends it.
 //! - Slice 3c (spatial transfer-trigger, INERT — planted here, consumer routes land later): `CrossingRequest`
 //!   / `TransientCrossingRequest` (shard→orch: a durable/transient entity crossed a realm boundary — key
-//!   idempotency on the subject/src-realm `Fence`, NO batch id at emit; ★ minor 51, PH46: the transient request
+//!   idempotency on the subject/src-realm `Fence`, NO batch id at emit; ★ minor 52, PH46: the transient request
 //!   carries its `stay`, the id the orchestrator mints the batch's id from), `TransientCrossingGrant`
 //!   (orch→source: the resolved dest, its four fields mirror `TransientStatus::Crossing`), `CrossingAborted`
 //!   (orch→source: the resolve saga aborted pre-CAS — clear the source's `RequestInFlight` latch).
@@ -118,7 +118,7 @@ pub const RE_HOME_STEP: u32 = 16;
 /// orphan). Journaled idempotent by `(transfer, TRANSIENT_DISCARD_STEP)`. Disjoint from 0–6 route-swap +
 /// 7–16 state/transient/rehome steps (asserted in tests); `RE_SOLICIT_STEP` = 18 follows.
 pub const TRANSIENT_DISCARD_STEP: u32 = 17;
-/// The orchestrator→SOURCE question of a hand-over ([`InterShardFlow::TransientReSolicit`], minor 52): it goes out at
+/// The orchestrator→SOURCE question of a hand-over ([`InterShardFlow::TransientReSolicit`], minor 53): it goes out at
 /// each `BatchHandoff::AwaitAdopt` Timeout, and where the destination holds no copy. A DEAD source's send FAILS
 /// (`NodeUnreachable`), so `is_confirmed_dead(source)` becomes reachable (the `SourceUnreachablePreAdopt` discard was
 /// inert without a send to the source); a LIVE source ships the hand-over's batch again. ★ CORRECTED by slice 2's part
@@ -220,7 +220,7 @@ pub enum InterShardFlow {
     TransientDiscard(TransientHandoff),
     /// ★TOMBSTONE (slice 2's part 2f; the step 1 plan's §3.73 item 6; no new minor) — CA-1 S3's AwaitAdopt liveness
     /// PROBE, orchestrator → SOURCE shard. Nothing produces it since part 2d: at each `BatchHandoff::AwaitAdopt`
-    /// Timeout the orchestrator sends [`InterShardFlow::TransientReSolicit`] (minor 52, ruling PH47) in its place.
+    /// Timeout the orchestrator sends [`InterShardFlow::TransientReSolicit`] (minor 53, ruling PH47) in its place.
     /// The new message does all that the probe did: a DEAD source ⇒ the send fails ⇒ `NodeUnreachable` ⇒
     /// confirm-dead ⇒ (past budget, `!dest_adopted`) the `SourceUnreachablePreAdopt` discard fires. And it does
     /// more: it names the thing, so a LIVE source ships the hand-over's batch again. The probe named no thing, so a
@@ -240,7 +240,7 @@ pub enum InterShardFlow {
     /// orchestrator resolves the dest for `to_realm` and GRANTS it back (`TransientCrossingGrant` below), which
     /// the source flips its pending `Crossing` item to. INERT this slice (planted; the explicit orch route
     /// lands later — the demux wildcards catch it). Carries NO batch id at emit (the orchestrator mints it, ★ since
-    /// minor 51 from the request's `stay` by [`transient_batch_id`]), so `effect_class` keys idempotency on
+    /// minor 52 from the request's `stay` by [`transient_batch_id`]), so `effect_class` keys idempotency on
     /// `src_realm_fence` (`FencedKey`), not `(transfer, step)`. Side-effecting. APPENDED (preserves every existing
     /// postcard discriminant).
     TransientCrossingRequest(TransientCrossingRequest),
@@ -648,7 +648,7 @@ pub enum InterShardFlow {
     /// carrier (the next tick restates it whole); its first consumer is the turning frame's terms (B137 Q1). APPENDED
     /// (discriminant 45, mesh minor 42).
     PlacementTold(PlacementTold),
-    /// ★ THE RE-SOLICIT NAMES ITS THING (D5; ruling PH47, the SL6 yes; wire minor 52; the step 1 plan's §3.59 D5 and
+    /// ★ THE RE-SOLICIT NAMES ITS THING (D5; ruling PH47, the SL6 yes; wire minor 53; the step 1 plan's §3.59 D5 and
     /// §3.62 item 7): orchestrator → a loose hand-over's SOURCE. "Ship this hand-over's batch again, for this thing, to
     /// this destination." The source finds the thing by its key (no walk over its things, SL9): a thing that it holds in
     /// that hand-over ships again; else the batch ships with no item, so the hand-over ends by its normal steps. It
@@ -657,13 +657,13 @@ pub enum InterShardFlow {
     /// from System 7, and the promote finds no copy there; the orchestrator asks System 7 again, naming the crate and
     /// the galaxy, and System 7 ships the crate's batch again. APPENDED (discriminant 46).
     TransientReSolicit(TransientReSolicit),
-    /// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48, the SL6 yes; wire minor 53; the step 1 plan's §3.60 item 2 and
+    /// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48, the SL6 yes; wire minor 54; the step 1 plan's §3.60 item 2 and
     /// §3.62): orchestrator → a loose hand-over's DESTINATION. It names the adopt id of the `Arriving` copy that it
     /// promotes (0: a query, which promotes nothing). The destination answers from the thing's state with
     /// [`TransferAck::PromoteProof`]. Replaces [`InterShardFlow::TransientDrop`] (no longer sent). Side-effecting,
     /// keyed by `(transfer, TRANSIENT_DROP_STEP)`; re-driven by the saga. APPENDED (discriminant 47).
     TransientPromote(TransientCopy),
-    /// ★ THE DISCARD OF ONE COPY (D10 and D2; ruling PH48; wire minor 53): orchestrator → a node that acknowledged a
+    /// ★ THE DISCARD OF ONE COPY (D10 and D2; ruling PH48; wire minor 54): orchestrator → a node that acknowledged a
     /// copy that no live hand-over can promote (its hand-over ended, its hand-over is proven, or the node is not the
     /// hand-over's destination). The node removes the `Arriving` copy of that adopt id, ends the kept batch of that id,
     /// and counts each removed copy as a late copy, never as a loss. Side-effecting, keyed by
@@ -1180,7 +1180,7 @@ impl InterShardFlow {
             InterShardFlow::ReachStated(_) => EffectClass::FireAndForget,
             // Slice 4 (R-20): a stated fact, commands nothing.
             InterShardFlow::ChildFelt(_) => EffectClass::FireAndForget,
-            // ★ D5 (minor 52): the re-solicit commands the source to ship a batch again — side-effecting, keyed like
+            // ★ D5 (minor 53): the re-solicit commands the source to ship a batch again — side-effecting, keyed like
             // the other steps of the loose hand-over.
             InterShardFlow::TransientReSolicit(r) => EffectClass::SideEffecting {
                 idempotency: IdempotencyKey::TransferStep {
@@ -1188,7 +1188,7 @@ impl InterShardFlow {
                     step_id: r.step_id,
                 },
             },
-            // ★ D10 (minor 53): the promote and the discard of one copy move one copy's tier — side-effecting.
+            // ★ D10 (minor 54): the promote and the discard of one copy move one copy's tier — side-effecting.
             InterShardFlow::TransientPromote(c) | InterShardFlow::TransientDiscardCopy(c) => {
                 EffectClass::SideEffecting {
                     idempotency: IdempotencyKey::TransferStep {
@@ -1852,12 +1852,12 @@ pub struct ReHomeCmd {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReHomeState {
     /// The subject's authoritative pose (the source's flushed pose, carried verbatim), with no bytes: a saga a build
-    /// before minor 50 wrote, or a saga that holds no flushed bytes. The target lands no thing from it; only a thing that
+    /// before minor 51 wrote, or a saga that holds no flushed bytes. The target lands no thing from it; only a thing that
     /// it already holds whole takes the pose.
     PoseOnly(StampedPose),
     /// ★ The subject's authoritative pose AND its own bytes (`SourceFlushed.state`, kept by the saga beside the pose),
     /// both carried verbatim. The bytes are the kind's own (a player's records today: 104 bytes with a suit, 78 without),
-    /// bounded by the kind's cap; the target reads them by the kind's schema or refuses (HR2). APPENDED (minor 50).
+    /// bounded by the kind's cap; the target reads them by the kind's schema or refuses (HR2). APPENDED (minor 51).
     PoseAndState {
         /// The source's flushed pose.
         pose: StampedPose,
@@ -1883,7 +1883,7 @@ pub struct TransientHandoff {
     pub fence: Fence,
 }
 
-/// ★ THE RE-SOLICIT'S SHAPE (D5; ruling PH47; wire minor 52): the saga's id and step, the thing's key, and the
+/// ★ THE RE-SOLICIT'S SHAPE (D5; ruling PH47; wire minor 53): the saga's id and step, the thing's key, and the
 /// hand-over's destination as the grant named it (the node, the realm and the realm's fence). The fields after `step_id`
 /// are what a [`TransientCrossingGrant`] gives the source, so the source ships the batch again exactly as it shipped it
 /// first. Example: `{ transfer: B, step_id: 18, subject: the crate, dest: the galaxy's node, to_realm: the galaxy,
@@ -1898,7 +1898,7 @@ pub struct TransientReSolicit {
     pub dst_realm_fence: Fence,
 }
 
-/// ★ ONE COPY OF A LOOSE HAND-OVER (D10; ruling PH48; wire minor 53): the shape of the promote and of the discard of one
+/// ★ ONE COPY OF A LOOSE HAND-OVER (D10; ruling PH48; wire minor 54): the shape of the promote and of the discard of one
 /// copy. `transfer` is the batch's id, `step_id` the step that the arm names, `fence` the batch's commit fence (the
 /// promote anchors the promoted copy to it), and `adopt` the adopt id of the copy (the destination's own id for one
 /// application of the batch in one life; never 0). An `adopt` of 0 names no copy: the promote of a saga that holds no id
@@ -1911,7 +1911,7 @@ pub struct TransientCopy {
     pub adopt: u64,
 }
 
-/// ★ WHAT A PROMOTE FOUND (D10; ruling PH48; wire minor 53; the step 1 plan's §3.62 item 2): the one byte of a
+/// ★ WHAT A PROMOTE FOUND (D10; ruling PH48; wire minor 54; the step 1 plan's §3.62 item 2): the one byte of a
 /// [`TransferAck::PromoteProof`]. APPEND-only (postcard is positional).
 /// - `Promoted`: the hand-over ended at this shard with the thing here — the promote turned the copy of its id into a
 ///   held one now, or the shard holds a copy whose stay this hand-over began (a fact about the past, true for any id).
@@ -1973,7 +1973,7 @@ pub struct TransientCrossingRequest {
     /// source → orchestrator → [`TransientCrossingGrant`] → `TransientStatus::Crossing` for wire-shape
     /// compatibility only; flag-day removal ledgered D-WIRE-1. APPENDED (postcard field-append).
     pub to_parent: Option<RealmId>,
-    /// ★ THE STAY (wire minor 51; ruling PH46, the SL6 yes; D-PHYS-1 (jjj)): the id of the hand-over that began
+    /// ★ THE STAY (wire minor 52; ruling PH46, the SL6 yes; D-PHYS-1 (jjj)): the id of the hand-over that began
     /// the thing's stay at its source — the batch's id at its adopt there, or [`GENESIS_STAY`] for a thing that
     /// never crossed. The orchestrator mints the next batch's id from it ([`transient_batch_id`]), so each
     /// hand-over of one thing has its own id: a request sent again in one stay keeps its id, and a grant of an
@@ -2055,13 +2055,13 @@ pub fn crossing_transfer_id(
     namespaced_transfer_id(0x39, &seed)
 }
 
-/// ★ THE GENESIS STAY (wire minor 51; ruling PH46): the stay of a loose thing that never crossed — the one
+/// ★ THE GENESIS STAY (wire minor 52; ruling PH46): the stay of a loose thing that never crossed — the one
 /// input of [`transient_batch_id`] that no hand-over minted. A thing is made once, so its first stay is the
 /// genesis one; a maker must never give a new thing an earlier thing's id (D-PHYS-1 (nnn)). It is only ever an
 /// input to the id's hash, never a batch's id itself.
 pub const GENESIS_STAY: TransferId = TransferId(0);
 
-/// ★ THE BATCH ID OF A LOOSE THING'S HAND-OVER (wire minor 51; ruling PH46; the step 1 plan's §3.56; D-PHYS-1
+/// ★ THE BATCH ID OF A LOOSE THING'S HAND-OVER (wire minor 52; ruling PH46; the step 1 plan's §3.56; D-PHYS-1
 /// (jjj)'s cure): the orchestrator mints it, and the source derives the same id to tell its own stay's grant
 /// from another's. It hashes the thing, the source realm, the source realm's lease fence and the STAY (the id of
 /// the hand-over that began the thing's stay there, [`GENESIS_STAY`] for a thing that never crossed), in the
@@ -2261,7 +2261,7 @@ pub enum TransferAck {
         transfer_id: TransferId,
         step_id: u32,
     },
-    /// ★ DEST → orch (phase [`TRANSIENT_BATCH_STEP`]; D10, ruling PH48, wire minor 53): the destination holds a copy of
+    /// ★ DEST → orch (phase [`TRANSIENT_BATCH_STEP`]; D10, ruling PH48, wire minor 54): the destination holds a copy of
     /// the batch under the adopt id `adopt` (an `Arriving` copy, or a kept batch that moved no thing). Replaces
     /// [`TransferAck::BatchAdopted`] (no longer sent). The re-drive sends it at each tick for each copy that waits.
     /// APPENDED.
@@ -2270,7 +2270,7 @@ pub enum TransferAck {
         step_id: u32,
         adopt: u64,
     },
-    /// ★ DEST → orch (phase [`TRANSIENT_DROP_STEP`]; D10, ruling PH48, wire minor 53): the answer to a
+    /// ★ DEST → orch (phase [`TRANSIENT_DROP_STEP`]; D10, ruling PH48, wire minor 54): the answer to a
     /// [`InterShardFlow::TransientPromote`] of the adopt id `adopt`, from the thing's state ([`CopyOutcome`]). Replaces
     /// the promote's [`TransferAck::DropApplied`] (no longer sent for step 12). APPENDED.
     PromoteProof {
@@ -2864,7 +2864,7 @@ mod tests {
             rehome.clone(),
             "ReHome survives a postcard roundtrip"
         );
-        // ★ PH33 (minor 50): the pose with the thing's own bytes survives the roundtrip verbatim.
+        // ★ PH33 (minor 51): the pose with the thing's own bytes survives the roundtrip verbatim.
         let whole = InterShardFlow::ReHome(ReHomeCmd {
             transfer: TransferId(11),
             universe_epoch: EpochId(1),

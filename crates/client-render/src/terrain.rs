@@ -1933,6 +1933,12 @@ struct Drawn {
     /// no entity, no draw and no placement. MEASURED at the hull stand: 4 655 of 17 036 built chunks are empty.
     entity: Option<Entity>,
     twin: Option<Entity>,
+    /// ★ THE MESHES RIDING ON IT (the descent's light sea, 2026-12-16): its sea sheet, its floor under the water and an
+    /// ablation's other parts — children drawn by the ground's fade shader with the chunk's own tag, so every rewrite of the
+    /// tag (an open quarter, a covered stand-in) reaches them too ([`Drawn::retag`]). MEASURED before: the sheet kept its
+    /// landing stamp, so over an open quarter the ground stood at its own height while its sea sank by the rung's whole sink
+    /// (≥ 6 km at rung 12) — the water read pale through the air under the sea until the finer ground landed.
+    riders: Vec<Entity>,
     counts: [u64; 4],
     /// The mesh's bytes as the engine uploads them (M8-2): the vertex buffer and the indices.
     bytes: u64,
@@ -1956,6 +1962,34 @@ struct Drawn {
         crate::detail::DetailLease,
         Arc<vd_client::detail::DetailMap>,
     )>,
+}
+
+impl Drawn {
+    /// ★ THE TAG REWRITTEN ON EVERY MESH THE CHUNK DRAWS: its entity, its probe twin and its riders (the sea sheet, the floor,
+    /// the ablation's parts) — one tag, so the sea stands or sinks with its own ground.
+    fn retag(&mut self, commands: &mut Commands, tag: u32) {
+        if tag == self.tag {
+            return;
+        }
+        self.tag = tag;
+        let riders = riders_retag_on().then_some(self.riders.iter().copied());
+        for entity in self
+            .entity
+            .into_iter()
+            .chain(self.twin)
+            .chain(riders.into_iter().flatten())
+        {
+            commands
+                .entity(entity)
+                .insert(bevy::mesh::MeshTag::new(tag));
+        }
+    }
+}
+
+/// The riders' retag (`VD_RIDERS_RETAG=0` the before: the sea sheet and the floor keep their landing stamp).
+fn riders_retag_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_RIDERS_RETAG").map_or(true, |v| v != "0"))
 }
 
 /// ★ WHAT A HELD-BACK PIECE KEEPS ASIDE while it is out of the picture (B373): its relief base mesh and its detail slot at
@@ -2371,8 +2405,14 @@ pub struct Terrain {
     /// the water in place of the air on every pixel whose ray starts under it.
     pub(crate) eye_water_depth_m: Option<f64>,
     pub(crate) sky_realm: Option<RealmId>,
+    /// ★ THE PICTURE'S OWN REALM this frame (the realm the eye stands in; WP4: the near rain falls only where it is the sky's
+    /// body — never inside a child realm such as a hull's cabin, SL3).
+    pub(crate) picture_realm: Option<RealmId>,
     /// ★ THE SEASON (rulings B155, B157): the sky body's season angle this frame (`read_season`), and its reader.
     pub(crate) season: Option<f64>,
+    /// ★ EACH REALM'S SEASON PACK (WP5 W5.1; `vd_client::season_snow`): the climate record and coast counts it was made from
+    /// (their addresses), the pack and the cells' land shares — made once a record.
+    season_packs: BTreeMap<RealmId, SeasonPackHeld>,
     season_reader: vd_client::season::SeasonReader,
     /// The tangent of the sun's incidence at the eye, as the sun was last placed (capped as the
     /// shadow bias caps it): the shadow's reach for the casters reads it (item 18).
@@ -2481,6 +2521,15 @@ pub(crate) fn read_season(terrain: Option<ResMut<Terrain>>) {
 impl Terrain {
     /// ★ THE SKY'S BODY'S CLIMATE RECORD (the clouds' cover, ruling B133 C1): the climate record its realm shipped (the
     /// sea's wind and, from its version 2, each season's cloud cover), `None` before it arrives or for a body with none.
+    /// ★ THE SKY'S BODY'S SEASON SNOW (ruling B405, Overcast's lying snow): its band table's season rows this frame
+    /// (`vd_client::season_snow::zonal_rows`) and its ladder radius, m; `None` with no pack.
+    pub(crate) fn sky_season_snow(&self) -> Option<(Vec<[f32; 4]>, f64)> {
+        let realm = self.sky_realm?;
+        let rows = &self.band_tables.get(&realm)?.words.season_snow;
+        let body = self.lane.body(realm)?;
+        (!rows.is_empty()).then(|| (rows.clone(), body.ladder().radius_m()))
+    }
+
     pub(crate) fn sky_climate(&self) -> Option<Arc<vd_terrain::sea_wind::SeaWind>> {
         self.sky_realm
             .and_then(|r| self.lane.artifact(r))
@@ -2585,7 +2634,9 @@ impl Terrain {
             sun_disk: None,
             eye_water_depth_m: None,
             sky_realm: None,
+            picture_realm: None,
             season: None,
+            season_packs: BTreeMap::new(),
             season_reader: vd_client::season::SeasonReader::default(),
             sun_tan_i: None,
             ruler: None,
@@ -3530,19 +3581,7 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
         }
     }
     let mut quartered: BTreeSet<(RealmId, ChunkKey)> = BTreeSet::new();
-    let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| {
-        if tag != drawn.tag {
-            drawn.tag = tag;
-            if let Some(entity) = drawn.entity {
-                commands
-                    .entity(entity)
-                    .insert(bevy::mesh::MeshTag::new(tag));
-            }
-            if let Some(twin) = drawn.twin {
-                commands.entity(twin).insert(bevy::mesh::MeshTag::new(tag));
-            }
-        }
-    };
+    let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| drawn.retag(commands, tag);
     for ((realm, column), quarters) in &open {
         let top = ChunkKey {
             z: i32::MAX,
@@ -4026,6 +4065,7 @@ pub(crate) fn sync_terrain(
     // the picture's own frame recomputes NOTHING: the wanted set of the last agreeing frame
     // stands, the band stays whole, and the next agreeing frame moves it.
     let picture_realm = snap.origin();
+    terrain.picture_realm = picture_realm;
     let eye_at_home_now = eye_at_home(own, &rendered_now, picture_realm);
     let eye_at_home_lead = rendered_lead
         .as_ref()
@@ -4493,9 +4533,13 @@ pub(crate) fn sync_terrain(
             band_tables,
             ladders,
             lane,
+            season,
+            season_packs,
             ..
         } = &mut *terrain;
         for (realm, table) in band_tables.iter_mut() {
+            // ★ THE SEASON'S SNOW (WP5 W5.1): the realm's season pack's zonal rows at this season.
+            table.words.season_snow = season_snow_rows(season_packs, lane, *realm, *season);
             // ★ THE SNOW LINE (ruling B75 item 4): the realm's own, from the moment its artifact is whole; stated in the
             // log when it changes, at the equator, at 45° and at the pole (metres over the ladder radius).
             let snow = lane.snow_line(*realm).unwrap_or([0.0; 4]);
@@ -4819,17 +4863,7 @@ pub(crate) fn sync_terrain(
                 standing_no_more.push((*realm, *key));
             }
             if settled & !covered & arrived {
-                drawn.tag = vd_client::arrival::covered_stamp(now_ticks);
-                if let Some(entity) = drawn.entity {
-                    commands
-                        .entity(entity)
-                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
-                }
-                if let Some(twin) = drawn.twin {
-                    commands
-                        .entity(twin)
-                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
-                }
+                drawn.retag(&mut commands, vd_client::arrival::covered_stamp(now_ticks));
             }
         }
         for stood in &standing_no_more {
@@ -5453,7 +5487,11 @@ pub(crate) fn sync_terrain(
             // (B383's reading: the piece's state past the words' own flags.)
             let mut record = record;
             if crate::detail::piece_state_debug() {
-                record[3] |= crate::detail::piece_state_bits(map, ready.geometry.incomplete());
+                record[3] |= crate::detail::piece_state_bits(
+                    map,
+                    ready.geometry.incomplete(),
+                    (key.rung, key.face.index()),
+                );
             }
             terrain.detail.words_ramp(lease.slot(), record);
         }
@@ -5619,6 +5657,7 @@ pub(crate) fn sync_terrain(
                 .is_some_and(|l| l.wanted.is_hidden(key))
             & !casts_itself
             & !terrain.config.no_occlusion;
+        let mut riders: Vec<Entity> = Vec::new();
         let (entity, twin) = match (empty, mesh) {
             (true, _) => (None, None),
             (false, mesh) => {
@@ -5714,6 +5753,7 @@ pub(crate) fn sync_terrain(
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
                     commands.entity(entity).add_child(sheet);
+                    riders.push(sheet);
                 }
                 // ★ THE FLOOR (V3a) rides as the chunk's child too, with the chunk's own material: under the opaque top it
                 // draws nothing from above; an eye under the water sees it.
@@ -5742,11 +5782,12 @@ pub(crate) fn sync_terrain(
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
                     commands.entity(entity).add_child(under);
+                    riders.push(under);
                 }
                 // The other parts of a split chunk ride on it as children: placed with it, despawned with it.
                 if ablate {
                     for part in 1..split_draws {
-                        commands.spawn((
+                        let rider = commands.spawn((
                             Mesh3d(meshes.add(part_of(part))),
                             MeshMaterial3d(part_material.clone()),
                             Transform::default(),
@@ -5754,6 +5795,7 @@ pub(crate) fn sync_terrain(
                             bevy::mesh::MeshTag::new(stamp),
                             ChildOf(entity),
                         ));
+                        riders.push(rider.id());
                     }
                 }
                 let twin = probe_materials.as_mut().zip(mesh).map(|(pm, mesh)| {
@@ -5813,6 +5855,7 @@ pub(crate) fn sync_terrain(
             Drawn {
                 entity,
                 twin,
+                riders,
                 counts,
                 bytes,
                 caster,
@@ -6778,6 +6821,9 @@ struct BandTableWords {
     /// rows after the wave block — nought (its last word nought) where the realm states no body; the frame's pole row's last
     /// word names its row.
     ladder_head: Vec<[f32; 4]>,
+    /// ★ THE SEASON'S SNOW (WP5 W5.1; `vd_client::season_snow::zonal_rows`): [`vd_client::season_snow::TABLE_ROWS`] rows after
+    /// the ladder head — nought (its header's first word nought) where the realm holds no season pack.
+    season_snow: Vec<[f32; 4]>,
 }
 
 impl BandTableWords {
@@ -6794,6 +6840,7 @@ impl BandTableWords {
             [0.0; 4],
             &[],
             &[],
+            &[],
         );
         BandTableWords {
             bytes,
@@ -6804,6 +6851,7 @@ impl BandTableWords {
             sun: [0.0; 4],
             waves: Vec::new(),
             ladder_head: Vec::new(),
+            season_snow: Vec::new(),
         }
     }
 
@@ -6823,13 +6871,16 @@ impl BandTableWords {
             self.sun,
             &self.waves,
             &self.ladder_head,
+            &self.season_snow,
         );
     }
 
     /// ★ THE WAVE BLOCK (slice S3), written by the placement every frame: the table's last rows.
     fn set_waves(&mut self, rows: Vec<[f32; 4]>) {
         let at = self.bytes.len()
-            - 16 * (vd_client::waves::BLOCK_ROWS + vd_client::substance::LADDER_HEAD_ROWS);
+            - 16 * (vd_client::waves::BLOCK_ROWS
+                + vd_client::substance::LADDER_HEAD_ROWS
+                + vd_client::season_snow::TABLE_ROWS);
         for (k, row) in rows.iter().take(vd_client::waves::BLOCK_ROWS).enumerate() {
             for (c, value) in row.iter().enumerate() {
                 let o = at + 16 * k + 4 * c;
@@ -6843,7 +6894,10 @@ impl BandTableWords {
     fn set_sun(&mut self, to_light: Vec3) {
         self.sun = [to_light.x, to_light.y, to_light.z, 1.0];
         let at = self.bytes.len()
-            - 16 * (1 + vd_client::waves::BLOCK_ROWS + vd_client::substance::LADDER_HEAD_ROWS);
+            - 16 * (1
+                + vd_client::waves::BLOCK_ROWS
+                + vd_client::substance::LADDER_HEAD_ROWS
+                + vd_client::season_snow::TABLE_ROWS);
         for (k, value) in self.sun.iter().enumerate() {
             self.bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -6875,7 +6929,8 @@ impl BandTableWords {
     /// ★ THE LADDER HEAD (S4a, S4d), written by the placement every frame (the eye's height over the ladder radius): the
     /// table's last rows.
     fn set_ladder_head(&mut self, rows: Vec<[f32; 4]>) {
-        let at = self.bytes.len() - 16 * vd_client::substance::LADDER_HEAD_ROWS;
+        let at = self.bytes.len()
+            - 16 * (vd_client::substance::LADDER_HEAD_ROWS + vd_client::season_snow::TABLE_ROWS);
         for (k, row) in rows
             .iter()
             .take(vd_client::substance::LADDER_HEAD_ROWS)
@@ -6927,8 +6982,9 @@ pub(crate) struct BandGpu<'w> {
 /// - ★ THE SUN (ruling B109), one `vec4<f32>`: the row at twice the count and one, which only the fade shader reads;
 /// - ★ THE WAVE BLOCK (slice S3), [`vd_client::waves::BLOCK_ROWS`] rows (nought where the realm draws no waves),
 ///   which only the fade shader reads;
-/// - ★ THE LADDER HEAD (S4a, S4d), [`vd_client::substance::LADDER_HEAD_ROWS`] rows last (nought where the realm states no
-///   body), which the fade shader and the prepass's relief read.
+/// - ★ THE LADDER HEAD (S4a, S4d), [`vd_client::substance::LADDER_HEAD_ROWS`] rows (nought where the realm states no
+///   body), which the fade shader and the prepass's relief read,
+/// - ★ THE SEASON'S SNOW (WP5 W5.1), [`vd_client::season_snow::TABLE_ROWS`] rows last (nought where the realm holds no pack).
 #[allow(
     clippy::too_many_arguments,
     reason = "the table's blocks in their order, each its own words"
@@ -6943,6 +6999,7 @@ fn band_table_bytes(
     sun: [f32; 4],
     waves: &[[f32; 4]],
     ladder_head: &[[f32; 4]],
+    season_snow: &[[f32; 4]],
 ) -> Vec<u8> {
     let last = if last_rows.len() == rows.len() {
         last_rows
@@ -6976,7 +7033,100 @@ fn band_table_bytes(
             out.extend_from_slice(&value.to_le_bytes());
         }
     }
+    for k in 0..vd_client::season_snow::TABLE_ROWS {
+        for value in season_snow.get(k).copied().unwrap_or([0.0; 4]) {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
     out
+}
+
+/// ★ A REALM'S SEASON PACK AS THE TERRAIN HOLDS IT (WP5 W5.1): what it was made from (the record's and the counts' addresses),
+/// the pack (`None` for a record or body that makes none) and the cells' land shares.
+#[derive(Clone, Debug)]
+struct SeasonPackHeld {
+    from: (usize, usize),
+    pack: Option<Arc<vd_client::season_snow::SeasonPack>>,
+    land: Arc<Vec<f32>>,
+}
+
+/// ★ THE SEASON'S SNOW'S CONTROL (WP5 W5.1): `VD_SEASON_SNOW=0` draws the year-round snow alone (no season pack).
+fn season_snow_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_SEASON_SNOW").map_or(true, |v| v.trim() != "0"))
+}
+
+/// ★ THE SEASON'S SNOW TABLE OF A REALM this frame (WP5 W5.1): its pack made once its climate record, its coast counts and its
+/// charter are held (logged with the time it took), then the season's zonal rows over its land at its datum; empty with none.
+fn season_snow_rows(
+    packs: &mut BTreeMap<RealmId, SeasonPackHeld>,
+    lane: &vd_client::chunks::ChunkLane,
+    realm: RealmId,
+    season: Option<f64>,
+) -> Vec<[f32; 4]> {
+    let (Some(season), true) = (season, season_snow_on()) else {
+        return Vec::new();
+    };
+    let Some(cache) = lane.artifact(realm) else {
+        return Vec::new();
+    };
+    let (Some(record), Some((counts, edge)), Some(charter), Some(datum)) =
+        (cache.wind(), cache.counts(), lane.charter(realm), cache.head.sea())
+    else {
+        return Vec::new();
+    };
+    let from = (Arc::as_ptr(record) as usize, Arc::as_ptr(counts) as usize);
+    if packs.get(&realm).is_none_or(|h| h.from != from) {
+        let started = std::time::Instant::now();
+        let land = Arc::new(crate::clouds::land_shares(counts, edge, record.rows));
+        let pack = vd_client::season_snow::season_pack(record, charter, &land).map(Arc::new);
+        tracing::info!(
+            ?realm,
+            made = pack.is_some(),
+            ms = started.elapsed().as_secs_f64() * 1_000.0,
+            "THE SEASON'S SNOW PACK (WP5 W5.1): the climate cells' snow by height through the year"
+        );
+        if let Some(p) = pack.as_deref() {
+            let rows = vd_client::season_snow::zonal_rows(p, &land, season, f64::from(datum));
+            let lines: Vec<i64> = rows[1..]
+                .iter()
+                .flat_map(|r| [r[0], r[2]])
+                .map(|l| if l >= vd_client::season_snow::NO_LINE_M { -1 } else { l.round() as i64 })
+                .collect();
+            let forcing: Vec<String> = vd_client::season_snow::band_forcing(record, &land, season)
+                .iter()
+                .map(|f| f.map_or_else(|| "-".to_owned(), |(t, p, s)| format!("{t:.1}C/{p:.2}mm/{s:.0}W")))
+                .collect();
+            tracing::info!(
+                ?realm,
+                season_deg = season.to_degrees(),
+                ?lines,
+                ?forcing,
+                "THE SEASON'S SNOW LINES by latitude band, south first (metres over the ladder radius; -1 none), and each band's \
+                 season over its land (the air at the sea's level, the rain a day, the sunlight)"
+            );
+        }
+        // (The bench's dump of one cell's year, `VD_SEASON_SNOW_DUMP=<cell>`.)
+        // (`<band>`: that latitude band's landiest cell.)
+        if let Some(band) = std::env::var("VD_SEASON_SNOW_DUMP").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+            let rows = record.rows as usize;
+            let cell = (0..rows * 2 * rows)
+                .filter(|&c| {
+                    let lat = (((c / (2 * rows)) as f64 + 0.5) / rows as f64 - 0.5) * std::f64::consts::PI;
+                    ((lat / std::f64::consts::PI + 0.5) * vd_client::season_snow::BANDS as f64) as usize == band
+                })
+                .max_by(|&a, &b| land[a].total_cmp(&land[b]))
+                .unwrap_or(0);
+            for line in vd_client::season_snow::dump_cell(record, charter, cell) {
+                tracing::info!("SEASON SNOW DUMP {line}");
+            }
+        }
+        packs.insert(realm, SeasonPackHeld { from, pack, land });
+    }
+    let held = &packs[&realm];
+    held.pack.as_deref().map_or_else(Vec::new, |pack| {
+        vd_client::season_snow::zonal_rows(pack, &held.land, season, f64::from(datum))
+    })
 }
 
 /// ★ THE SNOW EDGE'S CONTROL (ruling B279): `VD_SNOW_EDGE=0` draws the snow line by latitude alone (no facet's sun, no partial
@@ -7416,6 +7566,7 @@ mod band_table_tests {
                 + 16
                 + 16 * vd_client::waves::BLOCK_ROWS
                 + 16 * vd_client::substance::LADDER_HEAD_ROWS
+                + 16 * vd_client::season_snow::TABLE_ROWS
         );
         assert_eq!(row(b, 4), [0.0; 4], "no snow line yet");
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [100, 512, 100, 2]);
@@ -7473,6 +7624,7 @@ mod band_table_tests {
                 + 16
                 + 16 * vd_client::waves::BLOCK_ROWS
                 + 16 * vd_client::substance::LADDER_HEAD_ROWS
+                + 16 * vd_client::season_snow::TABLE_ROWS
         );
         assert_eq!(row(b, 6), [4_000.0, -1_500.0, 900.0, 1.0]);
         assert_eq!((3..6).map(|i| row(b, i)).collect::<Vec<_>>(), three);

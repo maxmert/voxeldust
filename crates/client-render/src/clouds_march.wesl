@@ -19,12 +19,13 @@
 
 import bevy_pbr::atmosphere::bindings::{atmosphere, settings, view, lights, atmosphere_lut_sampler};
 import bevy_pbr::atmosphere::types::CloudShadow;
-import bevy_pbr::atmosphere::cloud_shadow::{cloud_shadow_column, cloud_slab_reflectance};
+import bevy_pbr::atmosphere::cloud_shadow::{cloud_shadow_column, cloud_slab_reflectance, cloud_diffuse_transmittance};
 import bevy_pbr::atmosphere::functions::{get_eye_position, get_view_position, sample_transmittance_lut, raymarch_atmosphere, RAY_TO_SURFACE, sample_sky_view_lut, direction_world_to_atmosphere};
 import bevy_pbr::atmosphere::bruneton_functions::ray_intersects_ground;
 import bevy_pbr::render::utils::sample_cube_dir;
+import vd_client_render::rain_law::{rain_lambda, snow_lambda, drop_speed, flake_speed, DROP_LEAST_MM, FLAKE_LEAST_MM};
 
-import vd_client_render::clouds_media::{MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, here_of, here_land, place_at, inside_layer_intervals, sample_weather, sample_media, layer_coverage_at, layer_coverage_of, local_cover, local_cover_at, here_with, interval_heights, cloud_floor_at, cloud_column_at, layers_of, layers_reach, takram_height, far_scales, layer_fractions, far_mean_extinction, far_in_cloud_depths, far_column, shape_far_weight, remap_clamped4, WeatherSample, MediaSample, land_share, adiabatic_water, water};
+import vd_client_render::clouds_media::{MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, here_of, here_land, place_at, inside_layer_intervals, sample_weather, sample_media, layer_coverage_at, layer_coverage_of, local_cover, local_cover_at, here_with, interval_heights, cloud_floor_at, cloud_column_at, layers_of, layers_reach, takram_height, far_scales, layer_fractions, far_mean_extinction, far_in_cloud_depths, far_column, shape_far_weight, remap_clamped4, WeatherSample, MediaSample, land_share, adiabatic_water, water, rain_at, rain_mapped, Rain, map_uv, cover_map, cover_map_tex, snow_share, cloud_air_tex, full_bilinear, floor_uv, cover_sampler};
 
 struct Clouds {
     // The camera's UNJITTERED projection's inverse and its rotation and place (render space): the rays.
@@ -274,7 +275,11 @@ fn radiance_from_ground(position: vec3<f32>, normal: vec3<f32>, height: f32, bel
 // from orbit a 4 km step jumps the 1.5 km low band and leaves sparse specks — so a step is held to a share of the ray's
 // crossing of the band it is in (`mu` the ray's sine of elevation there, held off nought at a grazing ray). From the ground
 // takram's own step is the shorter.
+@if(!COST_LAYER_FINE)
 const LAYER_SAMPLES: f32 = 8.0;
+// (The bench's `VD_CLOUDS_COST=layer32`: four times the samples over a layer's crossing.)
+@if(COST_LAYER_FINE)
+const LAYER_SAMPLES: f32 = 32.0;
 const GRAZING_MU: f32 = 0.05;
 
 // `height` over the sea's level, `layers` the low and middle layers' bounds there (ruling B162: the column's own depth).
@@ -796,8 +801,59 @@ fn march(@builtin(global_invocation_id) thread: vec3<u32>) {
         textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
         return;
     }
+    // The bench's view 22 (WP5, W5.2): the ground coloured by the wet map (the cover map's third channel), blue by its share.
+    if clouds.debug == 22u {
+        var tint = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        if depth > 0.0 {
+            let p = to_planet(camera + ray_direction * scene_distance);
+            let source = map_uv(cover_map, normalize(p));
+            if source.z < 1.0 {
+                let wet = textureSampleLevel(cover_map_tex, cover_sampler, source.xy, 0.0).z;
+                tint = vec4<f32>(0.0, 0.3 * wet, wet, 1.0 - wet);
+            }
+        }
+        textureStore(march_out, texel, tint);
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        return;
+    }
+    // The bench's view 20 (WP4, W4.1): the ground coloured by the rain falling on it, the share under rain times its rate (blue
+    // from 0.1 mm/h, cyan from 0.5, green from 1, yellow from 2, orange from 5, red from 10), the snow's share over a half
+    // magenta; dry ground as drawn.
+    if clouds.debug == 20u {
+        var tint = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        if depth > 0.0 {
+            let rain = rain_at(to_planet(camera + ray_direction * scene_distance), 0.0);
+            let r = rain.share * rain.rate_mm_h;
+            if r >= 10.0 {
+                tint = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+            } else if r >= 5.0 {
+                tint = vec4<f32>(1.0, 0.5, 0.0, 0.0);
+            } else if r >= 2.0 {
+                tint = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+            } else if r >= 1.0 {
+                tint = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+            } else if r >= 0.5 {
+                tint = vec4<f32>(0.0, 1.0, 1.0, 0.0);
+            } else if r >= 0.1 {
+                tint = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+            }
+            if r >= 0.1 && rain.snow > 0.5 {
+                tint = vec4<f32>(1.0, 0.0, 1.0, 0.0);
+            }
+        }
+        textureStore(march_out, texel, tint);
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        return;
+    }
+    // ★ THE FAR RAIN (W4.3) along this ray, from the near pass's end to the scene.
+    let far_rain_here = far_rain(camera, ray_direction, rain_input.flags.y, scene_distance, clouds.pixel_rad);
+    let eye_under_base = camera_height < cloud_floor_at(normalize(to_planet(camera)));
     if any(near_far < vec2<f32>(0.0)) || near_far.y < near_far.x {
-        textureStore(march_out, texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(
+            march_out,
+            texel,
+            vec4<f32>(far_rain_here.light * view.exposure, far_rain_here.through),
+        );
         textureStore(motion_out, texel, vec4<f32>(scene_distance, motion(uv, ray_direction, scene_distance), 0.0));
         return;
     }
@@ -809,7 +865,13 @@ fn march(@builtin(global_invocation_id) thread: vec3<u32>) {
     }
     let ray_origin = near_far.x * ray_direction + camera;
     let mip_level = ray_mip_level(near_far.x, camera_height);
-    let jitter = interleaved_gradient_noise(vec2<f32>(texel) + 5.588238 * f32(clouds.frame % 64u));
+    // (The bench's `VD_CLOUDS_COST=jitterhold`: one jitter pattern every frame — the 64-frame cycle's share of the descent's
+    // blinking cumulus, measured against the default.)
+    @if(COST_JITTER_HOLD)
+    let jitter_turn = 0.0;
+    @if(!COST_JITTER_HOLD)
+    let jitter_turn = 5.588238 * f32(clouds.frame % 64u);
+    let jitter = interleaved_gradient_noise(vec2<f32>(texel) + jitter_turn);
     // (The bench's view 9 draws the near march alone.)
     let far = select(shape_far_weight(near_far.x * march_pixel_rad), 0.0, clouds.debug == 9u);
     let marched = march_both(ray_origin, ray_direction, near_far, cos_theta, jitter, mip_level, far);
@@ -855,6 +917,14 @@ fn march(@builtin(global_invocation_id) thread: vec3<u32>) {
         // eye inside the air, and from orbit dimmed every cloud to a dark speck).
         let air = raymarch_atmosphere(camera, ray_direction, front_depth, settings.sky_max_samples, uv, RAY_TO_SURFACE);
         color = vec4<f32>(color.rgb * air.transmittance + air.inscattering * color.a, color.a);
+    }
+    // The far rain in front of the clouds for an eye under their base, behind them (over the scene) for one above.
+    if far_rain_here.through < 1.0 {
+        if eye_under_base {
+            color = vec4<f32>(far_rain_here.light + far_rain_here.through * color.rgb, 1.0 - far_rain_here.through * (1.0 - color.a));
+        } else {
+            color = vec4<f32>(color.rgb + (1.0 - color.a) * far_rain_here.light, 1.0 - (1.0 - color.a) * far_rain_here.through);
+        }
     }
     // Premultiplied: the composite lays the picture under by one less the alpha.
     textureStore(march_out, texel, vec4<f32>(color.rgb * view.exposure, 1.0 - color.a));
@@ -927,6 +997,269 @@ fn sky_light_clouds(@builtin(global_invocation_id) id: vec3<u32>) {
         color = vec4<f32>(color.rgb * air.transmittance + air.inscattering * color.a, color.a);
     }
     textureStore(sky_light_cube, id.xy, id.z, vec4<f32>(sky * (1.0 - color.a) + color.rgb, 1.0));
+}
+
+// ★ THE RAIN HERE (WP4 slice W4.2, the weather design §18): what the near rain pass reads of the eye's place, once a frame —
+// the rain falling round the eye (the share under rain times its rate there: the rain field's local mean, `rain_at` at the
+// eye's own footprint), the snow's share at the eye's height, whether the eye stands under the clouds' base (the near drops
+// fall only between the base and the ground; inside the cloud its own medium is the picture), and the light of a drop and of
+// a flake. A DROP'S LIGHT: a falling drop refracts most of the sphere round it into the eye, so its radiance is close to the
+// mean of its surroundings (Garg & Nayar 2004, "Detection and removal of rain from videos": about 0.94 of the environment's mean
+// over the drop's ~165° view — a NAMED reading of their measurements, to verify at source) — here the overcast's own light
+// from above (the sun's flux the cloud passes as diffuse light, the two-stream slab of the shadow map's column at the eye,
+// `cloud_diffuse_transmittance`, and the clear sky's through the same slab) and the ground's below (its albedo under that
+// light and the beam the cloud lets through), half and half. A FLAKE is a diffuse white body: its radiance the snow's albedo
+// times the mean of the light from above and from the ground, over π.
+struct RainHere {
+    // x: the rain round the eye, mm/h; y: the snow's share; z: one under the clouds' base, nought inside or over them; w: the
+    // eye's integration time, s.
+    rain: vec4<f32>,
+    // rgb: a drop's radiance, unexposed.
+    drop: vec4<f32>,
+    // rgb: a flake's radiance, unexposed.
+    flake: vec4<f32>,
+    // The eye's up (render space; w its height over the sea's level, m): where the sea's surface stops the near drops.
+    eye: vec4<f32>,
+    // ★ EACH KIND'S SHEETS (rain, then snow): the axis the drops move along relative to the eye (render space, unit; w their
+    // speed along it, m/s) and the sheets' first cross direction (w the fall's scroll along the axis, m, wrapped).
+    rain_axis: vec4<f32>,
+    rain_across: vec4<f32>,
+    snow_axis: vec4<f32>,
+    snow_across: vec4<f32>,
+    // ★ THE DROPS' LIGHT BY THE LINE OF SIGHT (ruling B404, slice R1: `rain_particles.wesl`): the sky's mean radiance over the eye
+    // (the light from above over π) and the ground's under it; the star's beam the clouds let through to the eye and its
+    // direction (render space).
+    sky: vec4<f32>,
+    ground: vec4<f32>,
+    sun: vec4<f32>,
+    sun_dir: vec4<f32>,
+}
+@group(0) @binding(63) var<storage, read_write> rain_here: RainHere;
+
+// ★ WHAT THE CLIENT STATES TO THE RAIN EACH FRAME: the air's velocity relative to the eye (render space, m/s: the climate's
+// wind at the eye less the eye's own motion; w the frame's wall seconds) and the planet's north axis in render space (the
+// sheets' reference; w the eye's integration time, s).
+struct RainInput {
+    air: vec4<f32>,
+    north: vec4<f32>,
+    // x: one where the near rain may fall round the eye (the eye in the sky's body's own realm, over its water); y: where the near
+    // pass ends and the far rain begins, m; z: the bench's held rate round the eye, mm/h (nought: the law's); w: one with the
+    // rain drawn (the bench's `VD_RAIN=0` nought).
+    flags: vec4<f32>,
+}
+@group(0) @binding(64) var<uniform> rain_input: RainInput;
+
+// Garg & Nayar's drop: its radiance over its environment's mean (a named reading).
+const DROP_OF_ENVIRONMENT: f32 = 0.94;
+// Fresh snow's albedo (a named Earth reading: 0.8–0.9 in the visible, Warren 1982).
+const SNOW_ALBEDO: f32 = 0.85;
+// The diffuse field's mean slant cosine (the sky's light through a slab, a half's isotropic mean).
+const DIFFUSE_MU: f32 = 0.5;
+// ★ THE SHEETS' SCROLL WRAPS on a whole number of their cells along the axis (`rain.wesl`'s `CELL_ALONG_M` × its hash's
+// period), so the pattern repeats exactly where it wraps.
+const SCROLL_PERIOD_M: f32 = 307.2;
+
+// ★ A KIND'S MEAN FALL SPEED, m/s, weighted as its streaks show (by the square of the size: a drop's share of the picture's
+// light grows as D·min(D, pixel), the near drops' D²): the exponential spectrum `e^(−ΛD)` from its least visible size,
+// eight steps of its weight (`rain_law.wesl`'s speeds).
+fn fall_speed(lambda: f32, least_mm: f32, snow: bool) -> f32 {
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let d = least_mm + (f32(i) + 0.5) * 1.0 / lambda;
+        let w = d * d * exp(-lambda * (d - least_mm));
+        let v = select(drop_speed(d), flake_speed(d), snow);
+        sum += v * w;
+        weight += w;
+    }
+    return sum / max(weight, 1.0e-12);
+}
+
+// A kind's sheets: the axis its drops move along relative to the eye and its first cross direction, from the air's
+// velocity relative to the eye and the kind's fall `speed` down `up`; the scroll carried on from `last` by this frame.
+fn sheets_of(up: vec3<f32>, speed: f32, last: f32) -> array<vec4<f32>, 2> {
+    let motion = rain_input.air.xyz - up * speed;
+    let v = length(motion);
+    let axis = select(-up, motion / v, v > 1.0e-4);
+    var reference = rain_input.north.xyz;
+    if abs(dot(reference, axis)) > 0.9 {
+        reference = normalize(cross(up, reference));
+    }
+    let across = normalize(cross(axis, reference));
+    // (A scroll that is not a finite length restarts at nought, never carried on.)
+    let carried = select(0.0, last, abs(last) < SCROLL_PERIOD_M);
+    let scroll = (carried + min(v, 1.0e5) * rain_input.air.w) % SCROLL_PERIOD_M;
+    return array<vec4<f32>, 2>(vec4<f32>(axis, v), vec4<f32>(across, scroll));
+}
+
+// The clouds' optical depth between a point and the star (the shadow map's depth beyond it), where the map was marched for this
+// star; nought otherwise.
+fn clouds_toward_sun(position: vec3<f32>) -> f32 {
+    if dot(sun_direction(), cloud_shadow.sun.xyz) > SAME_LIGHT {
+        return cloud_shadow_column(cloud_shadow, cloud_shadow_map, atmosphere_lut_sampler, position, 0.0).x;
+    }
+    return 0.0;
+}
+
+// ★ THE LIGHT UNDER THE CLOUDS at a point (render space, planet-centred) whose clouds toward the star hold `tau`: the level
+// irradiance from above (the star's flux the cloud passes as diffuse light by the two-stream slab, the clear sky's light through
+// the same slab at the diffuse field's mean slant), on the ground (that and the beam the cloud lets through), and the mean
+// radiance round the point (the light from above over π and the ground's under it, half and half).
+struct UnderClouds {
+    from_above: vec3<f32>,
+    on_ground: vec3<f32>,
+    environment: vec3<f32>,
+}
+
+fn under_clouds(position: vec3<f32>, tau: f32) -> UnderClouds {
+    let up = normalize(position);
+    let mu0 = max(dot(up, sun_direction()), 0.0);
+    let g = water.light.x;
+    let e_sun = sun_irradiance(position) * mu0;
+    let t_beam = exp(-tau);
+    let t_diffuse = cloud_diffuse_transmittance(tau, max(mu0, 1.0e-3), g);
+    let tau_vertical = tau * mu0;
+    let t_sky = cloud_diffuse_transmittance(tau_vertical / DIFFUSE_MU, DIFFUSE_MU, g) + exp(-tau_vertical / DIFFUSE_MU);
+    var out: UnderClouds;
+    out.from_above = e_sun * t_diffuse + sky_light(position) * t_sky;
+    out.on_ground = out.from_above + e_sun * t_beam;
+    out.environment = 0.5 * (out.from_above + GROUND_ALBEDO * out.on_ground) * RECIPROCAL_PI;
+    return out;
+}
+
+// ★ THE FAR RAIN (WP4 slice W4.3, the weather design §18): the falling water under the clouds as a medium, from where the near
+// pass's layers end (`RainInput.flags.y`) to the scene. Its extinction by geometric optics over the spectra (Q = 2): rain
+// `0.365·R^0.63` km⁻¹ (Marshall & Palmer's second moment; Atlas 1953 measured visibility `11.6·R^−0.63` km against these
+// numbers' 10.7), snow `3.912·S^0.66` km⁻¹ (Fujiyoshi et al. 1983) — each the place's share under rain times its rate's, the
+// area's mean. The drops scatter, absorbing nearly nothing: the light they send toward the eye the star's beam under the clouds
+// by their phase (Henyey–Greenstein at large drops' mean cosine 0.87, a NAMED reading of the geometric-optics limit, Hansen &
+// Travis 1974) and the mean of the light round them. Log-spaced steps over the ray's stretch below the highest cloud base; only
+// below the place's own base.
+const RAIN_EXTINCTION_PER_KM: f32 = 0.365;
+const RAIN_EXTINCTION_EXPONENT: f32 = 0.63;
+const SNOW_EXTINCTION_PER_KM: f32 = 3.912;
+const SNOW_EXTINCTION_EXPONENT: f32 = 0.66;
+const RAIN_ASYMMETRY: f32 = 0.87;
+// ★ THE DIFFRACTION'S HALF (2026-12-17, the sea stand: a bright veil toward the sun): half of a large drop's extinction (Q = 2,
+// the extinction paradox; van de Hulst 1957) is diffraction inside about λ/D — half a milliradian — of straight ahead, light
+// that reaches the eye from the drawn scene's own pixel; so the rain's medium is δ-scaled as the clouds' slab is (Joseph,
+// Wiscombe & Weinman 1976): its extinction and scattering the other half, its phase the geometric part's own asymmetry
+// `(g − f)/(1 − f)` = 0.74.
+const RAIN_DIFFRACTION_SHARE: f32 = 0.5;
+const FAR_RAIN_STEPS: i32 = 12;
+
+struct FarRain {
+    light: vec3<f32>,
+    through: f32,
+}
+
+fn far_rain(camera: vec3<f32>, dir: vec3<f32>, from_m: f32, to_m: f32, footprint_rad: f32) -> FarRain {
+    var out = FarRain(vec3<f32>(0.0), 1.0);
+    // (The bench's `VD_RAIN=0`: no rain drawn at all, near or far — the control.)
+    if rain_input.flags.w < 0.5 {
+        return out;
+    }
+    // ★ THE STEPS SPAN THE RAIN'S OWN LAYER (2026-12-17, the sea stand: a sharp ring in the sky): the falling water stands under
+    // the clouds' base, so the ray is walked only from the eye to where it leaves the base over the eye (the eye's own floor's
+    // sphere; a far place's higher base registered) — walked to the shell's top, a whole log step left the layer at once as the
+    // view steepened, a jump in the veil along one elevation.
+    let top_r = atmosphere.inner_radius + max(cloud_floor_at(normalize(to_planet(camera))), 1.0);
+    let top = sphere_crossings(camera, dir, vec4<f32>(top_r, 0.0, 0.0, 0.0));
+    var a = max(from_m, 1.0);
+    var b = to_m;
+    if top.second.x < 0.0 {
+        return out;
+    }
+    if length(camera) > top_r {
+        a = max(a, top.first.x);
+    }
+    b = min(b, top.second.x);
+    // ★ THE SEA'S SURFACE STOPS THE RAY (2026-12-17, the sea stand): the water is drawn after the depth the march reads, so a ray
+    // that meets the sea would run on through the planet; it stops at the sea's level (the ground stops it in the depth).
+    let sea = sphere_crossings(camera, dir, vec4<f32>(atmosphere.inner_radius, 0.0, 0.0, 0.0));
+    if sea.first.x > 0.0 {
+        b = min(b, sea.first.x);
+    }
+    if b <= a {
+        return out;
+    }
+    let ratio = pow(b / a, 1.0 / f32(FAR_RAIN_STEPS));
+    let g_geometric = (RAIN_ASYMMETRY - RAIN_DIFFRACTION_SHARE) / (1.0 - RAIN_DIFFRACTION_SHARE);
+    let phase = henyey_greenstein(vec2<f32>(g_geometric), dot(dir, sun_direction())).x;
+    var s0 = a;
+    for (var i = 0; i < FAR_RAIN_STEPS; i++) {
+        let s1 = s0 * ratio;
+        let s = sqrt(s0 * s1);
+        let p = camera + dir * s;
+        let planet = to_planet(p);
+        let n = normalize(planet);
+        let height = length(p) - atmosphere.inner_radius;
+        if height < cloud_floor_at(n) {
+            let rain = rain_mapped(planet);
+            if rain.share > 0.0 {
+                let rate = max(rain.rate_mm_h, 1.0e-6);
+                var sigma = (1.0 - RAIN_DIFFRACTION_SHARE) * rain.share * 1.0e-3 * mix(
+                    RAIN_EXTINCTION_PER_KM * pow(rate, RAIN_EXTINCTION_EXPONENT),
+                    SNOW_EXTINCTION_PER_KM * pow(rate, SNOW_EXTINCTION_EXPONENT),
+                    rain.snow,
+                );
+                // (The bench's `VD_RAIN_HAZE=overcast`: Overcast's own haze, `haze_density × storm² × lerp(1, 0.6, snowy)` a
+                // metre of rain-filled air, its storm from 0.55 (0.85 in snow) at the lightest rain to one at a downpour.)
+                @if(OVERCAST_HAZE)
+                {
+                    let heavy = clamp(sqrt(rate / 10.0), 0.0, 1.0);
+                    let storm = mix(mix(0.55, 0.85, rain.snow), 1.0, heavy);
+                    sigma = rain.share * 0.04 * storm * storm * mix(1.0, 0.6, rain.snow);
+                }
+                let t = exp(-sigma * (s1 - s0));
+                let tau = clouds_toward_sun(p);
+                let source = sun_irradiance(p) * exp(-tau) * phase + under_clouds(p, tau).environment;
+                out.light += out.through * (1.0 - t) * source;
+                out.through *= t;
+            }
+        }
+        s0 = s1;
+    }
+    return out;
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn rain_here_now() {
+    var out: RainHere;
+    let camera = get_eye_position();
+    let p = to_planet(camera);
+    let n = normalize(p);
+    let height = length(camera) - atmosphere.inner_radius;
+    let rain = rain_mapped(p);
+    let air = full_bilinear(cloud_air_tex, floor_uv(n));
+    // ★ THE EYE IN THE FALLING WATER (2026-12-17, the snow stand's film): the precipitation forms in the cloud and falls out of
+    // its base, so it stands round an eye under the cloud's mean top — under its base or inside it (an eye on a mountain in the
+    // cloud stands in falling snow); over the top, none (it read under the base alone, and a slope inside the cloud drew no flake
+    // while the valley under it whitened).
+    let under = height < cloud_floor_at(n) + cloud_column_at(n).y && rain_input.flags.x > 0.5;
+    // (The bench's hold, `VD_RAIN_HOLD_MM_H`: the rain round the eye at a stated rate, the drawing judged at any rate.)
+    let rate = select(rain.share * rain.rate_mm_h, rain_input.flags.z, rain_input.flags.z > 0.0);
+    out.rain = vec4<f32>(rate, snow_share(air, height), select(0.0, 1.0, under), rain_input.north.w);
+    let up = normalize(camera);
+    let light = under_clouds(camera, clouds_toward_sun(camera));
+    out.drop = vec4<f32>(DROP_OF_ENVIRONMENT * light.environment, 1.0);
+    out.flake = vec4<f32>(SNOW_ALBEDO * 0.5 * (light.on_ground + GROUND_ALBEDO * light.on_ground) * RECIPROCAL_PI, 1.0);
+    out.eye = vec4<f32>(up, height);
+    let tau_sun = clouds_toward_sun(camera);
+    out.sky = vec4<f32>(light.from_above * RECIPROCAL_PI, 1.0);
+    // A white surface's radiance under the clouds here: the light the drops and flakes are seen in (Overcast's scene light).
+    out.ground = vec4<f32>(light.on_ground * RECIPROCAL_PI, 1.0);
+    out.sun = vec4<f32>(sun_irradiance(camera) * exp(-tau_sun), 1.0);
+    out.sun_dir = vec4<f32>(sun_direction(), 0.0);
+    // Each kind's sheets, their scroll carried on from the frame before.
+    let r = max(rate, 1.0e-3);
+    let rain_sheets = sheets_of(up, fall_speed(rain_lambda(r), DROP_LEAST_MM, false), rain_here.rain_across.w);
+    let snow_sheets = sheets_of(up, fall_speed(snow_lambda(r), FLAKE_LEAST_MM, true), rain_here.snow_across.w);
+    out.rain_axis = rain_sheets[0];
+    out.rain_across = rain_sheets[1];
+    out.snow_axis = snow_sheets[0];
+    out.snow_across = snow_sheets[1];
+    rain_here = out;
 }
 
 // ★ A TEXEL'S MOTION (takram's velocity): the point `distance` metres along its ray, a point on the planet, carried into last

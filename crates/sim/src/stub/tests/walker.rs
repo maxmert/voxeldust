@@ -40,6 +40,7 @@ fn home() -> Ambient {
         turn: Some(home_turn()),
         level_m: Some(HOME_LEVEL_M),
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     }
 }
@@ -51,6 +52,7 @@ fn vacuum() -> Ambient {
         turn: None,
         level_m: None,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     }
 }

@@ -533,7 +533,7 @@ pub(crate) fn step_walkers(
     identity: Res<NodeIdentity>,
     clock: Res<ClockSample>,
     own_body: Res<OwnBody>,
-    (field, turn, level, source, coming): crate::stub::placement::RealmFacts,
+    (field, turn, level, source, coming, medium): crate::stub::placement::RealmFacts,
     in_flight: Res<crate::stub::containment::RequestInFlight>,
     mut standing: ResMut<Standing>,
     mut dots: ResMut<Dots>,
@@ -544,11 +544,14 @@ pub(crate) fn step_walkers(
     }
     let tick_hz = 1.0 / config.tick_dt_s;
     let now = clock.universe_tick;
+    // ★ THE REALM'S MEDIUM (ruling B403) is in the realm's own ambient, as its field is; open space past the realm's edge
+    // has none. This pass reads no drag yet: a walker and a loose thing state no drag facts until step 2, the air.
     let own = Ambient {
         field: field.0.clone(),
         turn: turn.0,
         level_m: level.0,
         density_kgpm3: 0.0,
+        medium: medium.0.clone(),
         now_s: kinematics::secs_since_epoch(now.0, tick_hz),
     };
     let open = Ambient {
@@ -556,6 +559,7 @@ pub(crate) fn step_walkers(
         turn: None,
         level_m: None,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: own.now_s,
     };
     let ground = source.0.as_deref();

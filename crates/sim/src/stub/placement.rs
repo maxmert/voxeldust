@@ -34,14 +34,16 @@ use vd_core::pose::{LatticePos, RealmId, StampedPose};
 #[derive(Resource, Debug, Default)]
 pub struct Placements(pub PlacementLedger);
 
-/// ★ WHAT THE ONE LAW READS OF ITS REALM (rulings B137 Q1, B143, PH-Q2; the track's decision after PH22): the realm's field,
-/// its own turn, its level, its ground and whether its ground comes — the placement writer's pass and the walkers' pass.
+/// ★ WHAT THE ONE LAW READS OF ITS REALM (rulings B137 Q1, B143, PH-Q2, B403; the track's decision after PH22): the realm's
+/// field, its own turn, its level, its ground, whether its ground comes, and its medium (the air's density and wind, W4.4)
+/// — the placement writer's pass and the walkers' pass.
 pub(crate) type RealmFacts<'w> = (
     Res<'w, crate::stub::drive::RealmField>,
     Res<'w, crate::stub::drive::FrameTurn>,
     Res<'w, crate::stub::drive::RealmLevel>,
     Res<'w, crate::stub::stand::GroundSource>,
     Res<'w, crate::stub::stand::GroundComing>,
+    Res<'w, crate::stub::drive::RealmMedium>,
 );
 
 /// THE ONE PLACEMENT WRITER (the placement arc S2): at the head of every synced tick, author a
@@ -60,7 +62,7 @@ pub(crate) fn author_placements(
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
     // ★ REST BY LAW (S1.5): the standing book reads a child's ground again at the tick it rests.
     mut standing: ResMut<crate::stub::stand::Standing>,
-    (field, turn, level, ground, coming): RealmFacts,
+    (field, turn, level, ground, coming, medium): RealmFacts,
 ) {
     // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2).
     step_children(
@@ -69,7 +71,7 @@ pub(crate) fn author_placements(
         &mut regions,
         &mut driven,
         &mut standing,
-        (&field, &turn, &level, &ground, &coming),
+        (&field, &turn, &level, &ground, &coming, &medium),
     );
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
@@ -90,18 +92,20 @@ pub(crate) fn step_children(
     regions: &mut RealmRegions,
     driven: &mut crate::stub::authored::MovingChildren,
     standing: &mut crate::stub::stand::Standing,
-    (field, turn, level, ground, coming): (
+    (field, turn, level, ground, coming, medium): (
         &crate::stub::drive::RealmField,
         &crate::stub::drive::FrameTurn,
         &crate::stub::drive::RealmLevel,
         &crate::stub::stand::GroundSource,
         &crate::stub::stand::GroundComing,
+        &crate::stub::drive::RealmMedium,
     ),
 ) {
     let ambient = crate::stub::drive::Ambient {
         field: field.0.clone(),
         turn: turn.0,
         level_m: level.0,
+        medium: medium.0.clone(),
         now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
         ..ambient_of(config)
     };
@@ -145,7 +149,7 @@ pub(crate) fn live_arrivals(
     exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
     mut store: ResMut<crate::stub::exterior::RealmStore>,
     mut stats: ResMut<StubStats>,
-    (field, turn, level, ground, _): RealmFacts,
+    (field, turn, level, ground, _, medium): RealmFacts,
 ) {
     if driven.integrator_book().3.is_empty() {
         return;
@@ -154,6 +158,7 @@ pub(crate) fn live_arrivals(
         field: field.0.clone(),
         turn: turn.0,
         level_m: level.0,
+        medium: medium.0.clone(),
         now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
         ..ambient_of(&config)
     };
@@ -191,15 +196,16 @@ pub(crate) fn live_arrivals(
 /// own medium; nothing about the medium crosses in either direction"*).
 ///
 /// ★ THE PULL IS THE REALM'S FIELD (ruling B143), injected by the composition root and read by the
-/// writer above with the realm's own told turn; this states the rest — the medium, which is still
-/// owed: no realm states a density anywhere (D-MOVE-1's own "what this defers" list), so a driven child
-/// flies in a vacuum under its realm's pull.
+/// writer above with the realm's own told turn; ★ THE MEDIUM IS THE REALM'S [`crate::stub::drive::RealmMedium`] (W4.4,
+/// ruling B403: a body's air by the barometric law and its climate's wind), injected the same way; this states the uniform
+/// rest — no density where the realm states no medium (a vacuum).
 fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     crate::stub::drive::Ambient {
         field: None,
         turn: None,
         level_m: None,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     }
 }

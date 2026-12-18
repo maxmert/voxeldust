@@ -20,7 +20,7 @@ The binding texts stay as they are:
 |---|---|
 | 0. The design and the spike | Closed: the eighteen answers (PH-Q1 to PH-Q18). |
 | 1. Every body of the planet realm under one law | Built: S1.1–S1.6, S1.8 (★ ADDED by PH41's record), S1.9 parts 1 and 2, PH33, S1.9 part 3 (★ ADDED by PH43's record). Left: section 2. |
-| 2. The air | Not started. |
+| 2. The air | Not started on this track. ★ ADDED by PH54's record: a part of it came with the merge of the new `perf` (B403: the realm's medium, and the drag of a driven child against the air's velocity), COMMITTED AND PUSHED on PH55's word. |
 | 3. The true ground contact and the engine | Not started. |
 | 4. Water | Not started. |
 | 5. Air forces by attitude, and entry heat | Not started. |
@@ -414,6 +414,8 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   later topic, a player's durability in the shard.
 - Example: the galaxy's shard dies while a player flies into it, and the player logs out. With F6 the hand-over ends,
   and System 7 releases the body.
+- ★ ADDED (2026-12-18, PH55): F6 starts, its design and gates first (the step 1 plan's §3.86). Under the owner's
+  condition its cures act on every thing that crosses, a ship realm that falls into a planet's realm included.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -463,6 +465,11 @@ These are not the physics track's code. They are listed so that nothing is lost:
   (PH30's (l));
 - `frame_conversion_e2e`'s two reds, red before part 1 too (D-PHYS-1 (o));
 - clippy in two old vd-bins bench examples and in two old tests (`int_plus_one`, `assertions_on_constants`).
+- ★ ADDED (2026-12-18, PH54): vd-bins: three tests of the client's disk cache FAIL on the merged tree, `perf`'s own
+  since B399 (D-PHYS-1 (lllll)).
+- ★ ADDED (2026-12-18, PH54): `cargo fmt --check` finds 27 files of `perf` that need a change (13 examples of vd-bins,
+  and files of the client, its render crate, the terrain and the surface import); `perf`'s own copies need the same
+  change.
 
 ---
 
@@ -548,6 +555,16 @@ These are not the physics track's code. They are listed so that nothing is lost:
    yes, by a store that every machine can reach, behind the one seam `Store`, with the fence checked at the store; its
    form is P7's. NEXT, the track's recommendation: the move onto the new `perf` (section 6) on its own word, then F6
    (section 4.1).
+   ★ PH54 ("Agree, please roceed."): THE MOVE ONTO THE NEW `perf` is ONE MERGE in the work tree (the step 1 plan's
+   §3.85; NOT A RULING; COMMITTED AND PUSHED on PH55's word): five conflicts cured, B403's air inside the track's exact
+   step, the track's wire numbers 49 to 53 now 50 to 54 with the floor 50. NEXT: the owner's word on the commit and the
+   push of the merge; then F6 (section 4.1), as the track recommends.
+   ★ PH55 ("Yes, go. Then proceed according to the plan please. Remember, all only based on laws, extremely generic, so
+   it can be applied on any planet to any object, including realms (like falling ship realm, landing, etc)"): the merge
+   COMMITTED in one commit and PUSHED (forward from `63454aa3`, no rebase). THE OWNER'S CONDITION ON EVERY BUILD: only
+   by law, extremely generic, on any planet for any object, a realm included (a ship realm that falls, a landing; the
+   rulings' PH55 item 3 holds the track's reading). F6 STARTS (section 4.1), its design and gates first (the step 1
+   plan's §3.86). (iiiii) stays step 2's first item.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -580,6 +597,7 @@ These are not the physics track's code. They are listed so that nothing is lost:
   ★ ADDED: PH50 pushed `2890088d` (2b and 2c) with its own commit of parts 2d, 2e, 2f and 2g (`94af5bab`). PH51 pushed
   F4.
   ★ ADDED: PH53 pushed F5 and PH52 in one commit.
+  ★ ADDED: PH55 pushed PH54's merge of the new `perf` in one commit.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings
@@ -590,6 +608,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
   and its wire stays at minor 49 ((llll) stands). Its ruling B403 builds a part of step 2, the air: a realm's medium
   (the air's density by the barometric law from the told charter, and the climate's wind) in the drag of a driven child
   (`vd_core::law::MediumFn`, `stub::drive::RealmMedium`). The move brings it to this track before step 2 starts.
+  ★ ADDED (2026-12-18, PH54): the merge is done in the work tree, COMMITTED AND PUSHED on PH55's word (the step 1 plan's
+  §3.85). The track's wire numbers moved by one: the `stay` is minor 52, the re-solicit 53, the adopt's id 54, the
+  body's `G·M` 50, a thing's own bytes 51; the floor is 50. The texts above keep the numbers of their day.
 - **Runs** (B74): B142's owed gates, HR5's coverage, the cluster gates, the cluster session of section 5's item 5, and
   the window session.
 - **Tolerances:** each step's slice plan, before its gates run (PH-Q14).

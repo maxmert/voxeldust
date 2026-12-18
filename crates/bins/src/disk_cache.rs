@@ -22,6 +22,9 @@
 //! already in, drew the clouds with no record (MEASURED: the record's version 8 never reached the client). It is a few
 //! megabytes the wire brings at every login; parts of it kept by an older client are not read back either.
 //!
+//! **Nor is the far record** (ruling B398): the far lakes' list or the far ground, folded again by the shard under the same
+//! input word — it comes with the wire at every login (5.5 MB on the home planet).
+//!
 //! **Nor are the far shares** (ruling B247 item 3): the coast stream's parts after the mask carry the shard's fold of every
 //! node's ground, which, like the climate record, a new law folds again under the same digest — so only the mask's own
 //! parts are kept, and the far record comes with the wire at every login (2.2 MB on the home planet).
@@ -59,7 +62,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use vd_core::pose::RealmId;
-use vd_terrain::fine::tile::{RUNON_FOLD_LO, carries_runon_fold, owes_runon_fold};
+use vd_terrain::fine::tile::{
+    RUNON_FOLD_LO, carries_far_words, carries_runon_fold, owes_far_words, owes_runon_fold,
+};
 use vd_wire::channels::BulkMsg;
 
 /// The 128 m level's number in a fine tile's name (`BulkMsg::FineTilePart::level`): the level whose records carry the run-on fold.
@@ -102,6 +107,9 @@ pub type FineTile = (u8, u8, u32, u32);
 
 /// A fine tile's record on its way, by realm and tile: its parts by index and the step a part last came.
 type Assembling = BTreeMap<(RealmId, FineTile), (Vec<Option<Vec<u8>>>, u64)>;
+
+/// A plants piece on its way: its parts by index, by realm, tile and piece.
+type PlantsJoining = BTreeMap<(RealmId, PlantsTile, u8), Vec<Option<Vec<u8>>>>;
 
 /// What the cache did, for the client's log.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -155,7 +163,7 @@ pub struct DiskCache {
     climate_parts: BTreeMap<RealmId, Vec<Option<u64>>>,
     climate: BTreeMap<RealmId, u64>,
     /// A plants piece on its way, by realm, tile and piece: its parts by index.
-    plants_join: BTreeMap<(RealmId, PlantsTile, u8), Vec<Option<Vec<u8>>>>,
+    plants_join: PlantsJoining,
     /// What the stream carried of each 16 m tile's plants this run: its finest plane level and whether its standing trees.
     plants_held: BTreeMap<(RealmId, PlantsTile), (u8, bool)>,
     /// The plants' pieces to read, by realm, in order.
@@ -249,8 +257,11 @@ impl DiskCache {
                     if let Some((_, dir)) = self.heads.get(&realm).cloned() {
                         let name = record_name(tile, first);
                         // ★ A 128 m RECORD OF THE RUN-ON FORM TAKES THE PLACE OF AN OLDER ONE (ruling B377 §4): written again,
-                        // so a far level the disk kept without its fold does not stand beside the wire's new one.
-                        let kept = if (tile.0 == L1_LEVEL) & carries_runon_fold(&record) {
+                        // so a far level the disk kept without its fold does not stand beside the wire's new one — ★ and one of
+                        // the far words' form (ruling B399) so.
+                        let kept = if (tile.0 == L1_LEVEL)
+                            & (carries_runon_fold(&record) | carries_far_words(&record))
+                        {
                             self.keep_again(&dir, &name, &record)
                         } else {
                             self.keep(&dir, &name, &record)
@@ -660,7 +671,8 @@ impl DiskCache {
             };
             // ★ A 128 m RECORD OWING THE RUN-ON FOLD IS NOT FINAL (ruling B377 §4): the tile's far records are forgotten and the
             // tile is the wire's for this run — every level of it, the run-on form's far copies and the near levels they join.
-            if (tile.0 == L1_LEVEL) & owes_runon_fold(&record) {
+            // ★ (Ruling B399: so is one owing the far words.)
+            if (tile.0 == L1_LEVEL) & (owes_runon_fold(&record) | owes_far_words(&record)) {
                 self.forget_far(realm, &dir, tile);
                 self.held.insert((realm, tile), 0);
                 break;
@@ -885,8 +897,10 @@ fn realm_of(msg: &BulkMsg) -> Option<RealmId> {
         BulkMsg::ArtifactPyramid { realm, .. }
         | BulkMsg::ArtifactTile { realm, .. }
         | BulkMsg::ArtifactRecordPart { realm, .. }
-        | BulkMsg::ArtifactCoast { realm, .. }
-        | BulkMsg::ArtifactLakes { realm, .. } => Some(*realm),
+        | BulkMsg::ArtifactCoast { realm, .. } => Some(*realm),
+        // ★ (ruling B398) The far record — the far lakes' list or the far ground — is never kept: the shard folds it again
+        // under the same input word (the far ground from its stored tiles), and kept by its bytes an older record came back
+        // whole beside the new one and the client took the first. It comes with the wire at every login (5.5 MB home).
         _ => None,
     }
 }

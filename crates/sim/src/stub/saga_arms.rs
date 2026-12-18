@@ -448,7 +448,7 @@ fn register_and_spawn_source_ghost(
 /// D-37 forward re-home ADOPT (the journal gate + the ack, modelled on `on_saga_promote`). The fresh
 /// target RECEIVES a `ReHome` after the orchestrator re-homed a permanently-killed owner's committed
 /// entity here; ★ it RESTORES the entity as an Owned dot from the carried pose and the thing's own
-/// bytes (PH33; wire minor 50) — no pre-existing ghost to flip, unlike `Promote`'s `Ghost→Owned`, and
+/// bytes (PH33; wire minor 51) — no pre-existing ghost to flip, unlike `Promote`'s `Ghost→Owned`, and
 /// no thing built from a pose alone.
 ///
 /// THE ACK IS THE CLAIM "IT LANDED", so it is pushed only where that is true: a FIRST apply that
@@ -645,7 +645,7 @@ fn re_home_apply(
     }
 }
 
-/// The re-home's pose, with the thing's bytes where the saga held them (PH33; wire minor 50).
+/// The re-home's pose, with the thing's bytes where the saga held them (PH33; wire minor 51).
 fn re_home_payload(state: ReHomeState) -> (StampedPose, Option<Vec<u8>>) {
     match state {
         ReHomeState::PoseOnly(raw) => (raw, None),
@@ -669,7 +669,7 @@ fn re_home_occupant(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) -> bool {
-    // ★ THE THING'S OWN BYTES, WHERE THE SAGA HELD THEM (PH33; the step 1 plan's §3.33 item 3; wire minor 50), read whole
+    // ★ THE THING'S OWN BYTES, WHERE THE SAGA HELD THEM (PH33; the step 1 plan's §3.33 item 3; wire minor 51), read whole
     // by the thing's row of the table of kinds before anything lands: bytes that do not restore it refuse the re-home
     // (HR2: never a default). A saga that held no bytes ships the pose alone.
     let (raw, bytes) = re_home_payload(cmd.state);

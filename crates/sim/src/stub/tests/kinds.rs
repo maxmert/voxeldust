@@ -308,6 +308,7 @@ fn g_no_built_thing_d_the_law_steps_no_occupant_with_no_state() {
         turn: None,
         level_m: None,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     };
     let realm = WalkerRealm {

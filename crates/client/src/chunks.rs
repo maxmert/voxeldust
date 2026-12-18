@@ -194,7 +194,7 @@ pub struct ChunkGeometry {
     /// found missing (read by the 128 m level's law) or made before a neighbour landed; the lane builds it again once they are
     /// made ([`ChunkLane::upgradable`]). Never a reason for the login's loading screen to wait, nor an incomplete piece. Empty
     /// for a piece that read every plane it needed.
-    pub canopy_wait: Vec<vd_terrain::fine::l1::TileKey>,
+    pub canopy_wait: Vec<crate::canopy_ahead::PlaneKey>,
     /// ★ THE GROUND ITS OWN FIELD STOOD ON (the rungs' blending in time, 2026-12-12): the rough view (a fine tile it reads had
     /// not landed) or the coarse one (a 16 m tile had not), `None` on the whole ground. Its rebuild on a finer ground rises from
     /// the surface that view gives it ([`ChunkJob::before`], [`ChunkGeometry::previous_m`]).
@@ -2314,9 +2314,14 @@ pub fn geometry_with_thin(
     }
     geometry.field_level = field.as_deref().map_or(NO_FIELD, |f| f.level());
     // ★ A FAR PIECE WAITS FOR THE FAR LAKES (ruling B116 part 2): built on a pyramid level before the list is folded in.
-    geometry.far = geometry.field_level != NO_FIELD
+    geometry.far = (geometry.field_level != NO_FIELD
         && geometry.field_level >= 1
-        && artifact.is_some_and(|a| !a.far_applied());
+        && artifact.is_some_and(|a| !a.far_applied()))
+        // ★ …and a piece whose far texels drew before the far record (ruling B398 step 4: their canopy is its fold's).
+        || geometry
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.material.awaits_far);
     geometry.built_on = artifact.map(|a| a.head.digest);
     geometry.rough |= artifact
         .zip(body.macro_lattice())
@@ -3234,6 +3239,21 @@ impl<'a> WaterReader<'a> {
             return Some(self.sea_r + level_steps as f64 / vd_seed::ladder::STEPS_PER_M as f64);
         }
         let node = node_under(&self.lattice, dir);
+        // ★ THE FAR GROUND'S WATER (ruling B398: the far rungs the fold of the solved ground, the sea's far coast and the lakes'
+        // one rule): on the rows, a solved node's own majority class — under water where at least half of its 128 m ground is,
+        // at the level its wet cells hold, dry otherwise; on a coarser level, the folded block's water word. The 8 km mask
+        // answers only where the record carries nothing (the deep sea).
+        if self.artifact.far_ground() {
+            if self.field_level == 0
+                && let Some(r) = self.artifact.far_node(node)
+            {
+                return (2 * u32::from(r.share) >= 255 && r.level_m != vd_terrain::artifact::DRY_M)
+                    .then(|| self.metres_r(r.level_m));
+            }
+            if self.far_block(dir) {
+                return self.lake_r(dir);
+            }
+        }
         match vd_terrain::artifact::coast_side(self.mask, node) {
             Some(Side::Sea) => Some(self.sea_r),
             Some(_) if self.far_block(dir) => self.lake_r(dir),
@@ -4336,7 +4356,7 @@ pub struct ChunkLane {
     upgrading: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ THE RESIDENT PIECES WAITING FOR THEIR CANOPY PLANES (ruling B379, [`ChunkGeometry::canopy_wait`]) and the 16 m tiles
     /// each waits for.
-    canopy: BTreeMap<(RealmId, ChunkKey), Vec<vd_terrain::fine::l1::TileKey>>,
+    canopy: BTreeMap<(RealmId, ChunkKey), Vec<crate::canopy_ahead::PlaneKey>>,
     /// The canopy planes made when the lane last looked (`crate::ecotone::planes_made`): a new plane asks the walk again of
     /// every realm with a piece waiting for one.
     planes_seen: u64,
@@ -5899,7 +5919,7 @@ mod tests {
         lane.request(home, key, 5);
         let mut g =
             geometry_with(&home_planet(), None, home, key, &ParentCache::default()).expect("built");
-        g.canopy_wait = vec![tile];
+        g.canopy_wait = vec![(vd_terrain::fine::level::FineLevel::L2, tile)];
         shared
             .0
             .lock()
@@ -5907,7 +5927,10 @@ mod tests {
             .0
             .push(ChunkReady::of(home, g.clone()));
         assert_eq!(lane.poll(8).len(), 1);
-        assert_eq!(lane.canopy.get(&(home, key)), Some(&vec![tile]));
+        assert_eq!(
+            lane.canopy.get(&(home, key)),
+            Some(&vec![(vd_terrain::fine::level::FineLevel::L2, tile)])
+        );
         assert_eq!(lane.canopy_waiting(home), 1);
         assert!(lane.may_upgrade(home));
         assert!(!lane.upgradable(home, key), "no ground yet");
@@ -5963,13 +5986,16 @@ mod tests {
             .0
             .push(ChunkReady::of(home, g));
         assert_eq!(lane.poll(8).len(), 1);
-        assert!(lane.canopy.get(&(home, key)).is_none());
+        assert!(!lane.canopy.contains_key(&(home, key)));
         assert!(!lane.waits_for_planes(home));
         crate::ecotone::note_plane_made();
         let changes = lane.changes_of(home);
         assert!(lane.poll(8).is_empty());
         assert_eq!(lane.changes_of(home), changes, "no piece waits");
-        lane.canopy.insert((home, key), vec![tile]);
+        lane.canopy.insert(
+            (home, key),
+            vec![(vd_terrain::fine::level::FineLevel::L2, tile)],
+        );
         lane.release(home, key);
         assert_eq!(lane.canopy_waiting(home), 0);
     }

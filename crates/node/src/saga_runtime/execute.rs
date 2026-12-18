@@ -67,7 +67,7 @@ pub(crate) fn ack_to_event(ack: TransferControlAck) -> SagaEvent {
 /// `flush_pose` is the saga's stashed source pose (`Some` once `SourceFlushed` arrived); the
 /// `EmitCrossing` arm reads it. `epoch` stamps the emitted crossing envelope.
 ///
-/// ★ `adopt` is the adopt id that a loose hand-over's promote names (D10; ruling PH48; wire minor 53): the saga's
+/// ★ `adopt` is the adopt id that a loose hand-over's promote names (D10; ruling PH48; wire minor 54): the saga's
 /// newest one ([`super::LiveSaga::adopt`]), or 0 with none (the query, the step 1 plan's §3.62 item 4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_to_quiescence(
@@ -255,7 +255,7 @@ pub(crate) fn run_to_quiescence(
                         }),
                     );
                 }
-                // ★ D10 (ruling PH48; wire minor 53): the promote of one copy, named by its adopt id.
+                // ★ D10 (ruling PH48; wire minor 54): the promote of one copy, named by its adopt id.
                 SagaAction::EmitTransientPromote { fence } => {
                     outbox.push_flow(
                         ctx.dest,
@@ -311,7 +311,7 @@ pub(crate) fn run_to_quiescence(
                 // R-6d3c — the batch-lost-source-crash count is applied in `scan_deadlines` PRE-delivery
                 // (beside `source_unreachable_resolutions`), so this executor arm is a straight-line no-op.
                 SagaAction::CountBatchLostSourceCrash => {}
-                // ★ D5's RE-SOLICIT (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7): pure egress to
+                // ★ D5's RE-SOLICIT (ruling PH47; wire minor 53; the step 1 plan's §3.62 item 7): pure egress to
                 // ctx.source with the thing's key (the saga's subject) and the hand-over's destination as the grant
                 // named it — the node, the realm and the realm's fence (the go-token's `fence`). The source finds the
                 // thing by its key and ships the batch again, or ships it with no item (rule E-1's form).

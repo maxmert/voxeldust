@@ -86,7 +86,7 @@ pub enum TransientStatus {
     /// conservation count AND from rendering), tagged with its batch. Flips to `Held{outbound: None}`
     /// on the batch's `TransientDrop` (= PROMOTE; the transient twin of the ordered Ghost→Owned).
     ///
-    /// ★ ITS ADOPT ID (D10; ruling PH48, the SL6 yes; wire minor 53; the step 1 plan's §3.60 item 2 and §3.62): the
+    /// ★ ITS ADOPT ID (D10; ruling PH48, the SL6 yes; wire minor 54; the step 1 plan's §3.60 item 2 and §3.62): the
     /// id of the application of the batch that made this copy — this life's own id ([`AdoptIds`]), never 0. The
     /// acknowledgement, the promote and the discard of one copy name it, so a promote acts only on the copy that
     /// the orchestrator was told of. Example: the galaxy adopts a crate of batch B under the id a1; after a restart it
@@ -945,7 +945,7 @@ impl EmptyBatches {
     }
 }
 
-/// ★ THE LIFE'S DRAW (D10; ruling PH48, the SL6 yes; wire minor 53; the step 1 plan's §3.60 item 2.1): the one 64-bit
+/// ★ THE LIFE'S DRAW (D10; ruling PH48, the SL6 yes; wire minor 54; the step 1 plan's §3.60 item 2.1): the one 64-bit
 /// number that each life of a shard draws at its boot, before it adopts anything. Production draws it from the
 /// operating system's own random source; a rig states it. Refused as its source: a boot count in the realm's store
 /// (a shard with no store has none), the universe tick (0 until the first clock sync) and the realm's lease fence (an

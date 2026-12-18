@@ -6999,3 +6999,175 @@ next speed), (2) the mountain forms in the game's ground (B214's try, today a sh
 Step 4, (5) the base freeze. **Ruling** (the owner: **"2. im not sure it's needed for now. It looks good now. Start with 1 please"**):
 THE MOUNTAIN FORMS STAY A SWITCH (not in the game's ground for now; the ground as it is looks good); ITEM 1 NOW — the plants design
 finished.
+
+## B396 — THE NEAR GROUND'S GPU COST AT A LANDING FOUND FIRST (2026-12-13)
+
+**Context**: the rocks by the shard's field and one shared code built (B389), their count read by intensity matching the old law
+(~65 k clasts against ~60 k); every film with it (5 of 5) froze 3–7 s at the touchdown and the film's eye flew into the hill. The
+profile (a symbol build, `sample`) shows the frame waiting on the GPU (the capture's readbacks in Metal's `Device::wait`); the
+earlier good runs already drew 1–2 s frames under 300 m. **Ruling** (the owner: **"Find the GPU cost (Recommended)"**): MEASURE WHICH
+DRAWING PASSES TAKE THE SECONDS AT A LANDING (trees, rocks, grass, ground) AND CUT THEM BY LAW WITHOUT LOSING THE LOOK — the freeze
+is the game's, not the films'.
+
+## B397 — FIX ALL: THE CLIENT'S MEMORY, THE EYE FROM ORBIT, THE CLOUDS IN THE FILMS; EVERY FIX GENERIC (2026-12-13)
+
+**Context**: the landing film from 20 000 km (desc37's line) showed the planet blown white (the eye's meter averaging the whole view,
+black space 83 % of it: +17 stops), no clouds (the capture scripts' `VD_CLOUDS=0`), the far rungs in blocks, and the client's footprint
+at 22–26 GB with no record (the game's, not the capture's). **Ruling** (the owner: **"Fix all, Go"**, then **"Remember that all fixes
+should be fully generic and be applicable and used by all planets"**): every defect cured, each generic for every body:
+- THE CLIENT'S MEMORY: the packs' textures load for the GPU alone (−4.1 GB of CPU copies) and in BC7 (`surface-import`'s `pack_bc7`;
+  `nm/trees/glb7`, `nm/grass/glb5`, `nm/rocks/glb2`: the GPU's images 9.4 → 6.3 GB; the pairs at the stand alike); the standing lists
+  packed with fields as wide as each list needs (`StandingList`, every body); `VD_MEM_LOG=1` the reading.
+- THE EYE ADAPTS WHERE A VIEWER LOOKS AND ONLY TO WHAT IS VISIBLE (`vd_client::eye_adaptation::fixation_adapting`, amends B334's meter):
+  every 1° spot a fixation (Moon & Spencer 1945's adapting luminance, Ward Larson et al. 1997 eq. 8–9), weighted by Clarke & Tatler
+  2014's fixations on a screen, a spot under Crumey's threshold of its glare no fixation; from 20 000 km +0.5 stops (was ~+17), at the
+  stand a quarter stop darker; `VD_EYE_FIXATION=0` the control.
+- THE FILMS WITH THE CLOUDS ON (`CAP_CLOUDS=on`).
+
+## B398 — THE FAR RUNGS AS THE FOLD OF THE SOLVED GROUND; SL6 YES (2026-12-14)
+
+**Context**: the design `docs/investigation/2026-12-13/far_rungs_fold_design.md`: every land and shallow 128 m tile is solved
+(`examples/fine_census.rs`: 53 674 of 53 674), yet from ~3 000 km up every piece stands on the 8 km world (the piece tint all rough;
+the tiles serve rungs 7–12 only); rung 12 beside rung 13 in two shadings and two tones of sea along the pieces' straight edges (W16,
+B227, B233); over the deep sea rung 12 never builds. **Ruling** (the owner: **"Yes, build it (Recommended)"**): SL6 YES — THE PLANET'S
+SHARD FOLDS ITS SOLVED GROUND ONCE PER WORLD VERSION into one record per 8 km node (the mean visible surface, the wet share, the
+relief's shade, the materials from the fine level) and ONE BIT PER 128 m TILE (the advance's set), ~4–6 MB coded, kept in the player's
+disk cache; the client reads it from rung 13 up, and rung 12 over a tile the advance never solves reads the rows; ONE MACHINERY FOR
+EVERY PLANET AND MOON; the far lakes' list retires into it; stills at 20 000 km, 3 000 km and 400 km and the orbit film before and
+after.
+
+## B399 — THE FAR RUNGS' WORDS PER GEOMETRY CELL, COMPUTED BY THE SHARD; SL6 YES IN PLACE OF THE RUN-ON (2026-12-15)
+
+**Context**: the owner on the 3 000 km still: "quite a lot of parts are blurred … The only thing that should blur the view is the
+athmosphere" → "Yes, let's try that. Please remember, only generic solutions that works for any planets or objects". MEASURED (the far
+design §12): the relief's shade at the pixel at every height, the colours and the crowns 4–14 pixels wide from 400 km up (the material
+texel spans 3.875 geometry cells; the 8 km rows and the 32 km folds behind it), the rungs' seams 27–42/255 from rung 11. Asked who
+computes the far words per geometry cell, the owner: **"B"** (the planet's shard, once per world version; the client only draws).
+MEASURED for the ask (§13, all 55 358 stored 128 m tiles): the canopy law's seven parts, the bare rock placed by the soil law and the
+rock by the outcrop rule at each far copy cell (512 m–4 km) cost 41.9 KB a tile; the copies' run-on classes (63.2 KB of their 91.7 KB)
+have one reader on the client, the far canopy reading these words replace. **Ruling** (the owner: **"Yes, replace run-on
+(Recommended)"**): SL6 YES — THE PLANET'S SHARD COMPUTES EACH 128 m TILE'S FAR WORDS at its far copy levels from the stored copies
+(no tile solved again; 0.27 s a tile on one core) and keeps them in its store (+2.3 GB; the run-on stays there as their input); THEY
+CROSS INSIDE THE TILE'S FAR DATA IN PLACE OF THE RUN-ON CLASSES (a tile −23 %; the sharp 3 000 km view 17.5 MB against today's blurred
+19 MB); the client draws one word per geometry cell from rung 9 up, its own 128 m planes made ahead at rungs 7–8 (B379, no new data),
+the 32 km folds only past a 4 km cell under the pixel; ONE MACHINERY FOR EVERY BODY; the rung 8/9 seam (p95 crowns 6, grass 10, bare
+16 /255) and the stills before and after judged.
+
+## B400 — THE COVER'S KINDS CHOSEN PER COLUMN AT THE FAR RUNGS (2026-12-15)
+
+**Context**: B399's stills (`docs/investigation/2026-12-13/far_rungs_fold_design.md` §15; the report "Far ground per cell"): the
+2 500 km island's pale squares stood before B399 and after it. MEASURED one still a login: the grass's season read at the far copies'
+height (no change, kept), the clouds off (the same), the shard's far words' bare rock placed inside each node's square (a real defect,
+cured by B376's four-node blend and every tile's words computed again — the island the same), the bench's kind paint: THE COVER'S
+KIND (the grass beside the soils under the crowns) chosen per material texel (15.5 km at rung 12) while the crowns stand per 4 km
+column — the drawing keeps each class's two heaviest kinds over the four texels round a pixel, so the pair switches along the texel
+lattice. A shift of the plants' split per column inside the pair was tried and reverted (the squares unchanged, white specks).
+**Ruling** (the owner: **"(B) Kinds per column (Recommended)"**): EACH COLUMN'S OPEN PLANTS', LITTER'S AND SOIL'S SHARES (from the
+same sources as its crowns: the 16 m plane, the 128 m planes made ahead, the shard's far words) SCALE THE FOUR TEXELS' KIND WEIGHTS
+BEFORE THE TWO HEAVIEST ARE CHOSEN, against the same bilinear field the texels draw (one small plane a piece); pairs at 2 500 km,
+3 000 km and 63 km; if the squares stay, option (A) — the far texels' words at the columns' resolution — measured for its cost.
+**Measured before the build** (the design §15): the grass term off and the canopy paint's channels showed the squares are the
+CROWNS' KIND (broad-leaved beside conifers), a far column's kind code read at its nearest material texel — so B400 is built for the
+crowns' kind: each far column's kind by its own nodes, as the 16 m path names it; the squares gone in the pair.
+
+## B401 — A FINISHED TILE'S FAR WORDS FROM ITS OWN 128 m CELLS (2026-12-17)
+
+**Context**: the descent film with every §16 cure (`descent_orbit100on_to_landing.mp4`); the owner: "1:39-1:45 - the rung change
+still as wave. Can we blend it? In general, would the blend work better for all far rungs? The rest looks good for now". MEASURED
+(`docs/investigation/2026-12-13/far_rungs_fold_design.md` §17): the blend over each rung's whole territory left the pictures 0.7
+levels apart and the front the same; the rungs 7–8 words are the client's 128 m law, rung 9's the shard's 512 m law on the far copy
+(`examples/far_words_fine.rs`, 40 finished tiles: crowns p95 19/255, grass p95 18/255 at 512 m).
+**Ruling** (the owner: **"Shard folds 128 m (Recommended)"**): FOR EVERY FINISHED TILE THE SHARD COMPUTES THE FAR WORDS FROM ITS 128 m
+CELLS — the law the near rungs draw, the run-on routed over its finished neighbours' cells as the client's planes route it — AND
+FOLDS THEM by land to the far levels, so every rung shows one field, only coarser (B227); a tile with far copies alone keeps its
+copy's 512 m law; no new data form. The stated price: a tile's far view changes once when it becomes finished.
+**Built**: `tile_words` from any first level (`FirstLevel::level`, `FirstLevel::areas`), `examples/far_words.rs` (`--copies` the
+before, `--finished-only`, `--compare`); the home planet's 6 007 finished tiles rewritten (250 MB, 20 min). The front unchanged (§17).
+
+## B402 — COMMIT ALL; THE RUNG 8/9 WAVE DOCUMENTED FOR THE FUTURE FIX (2026-12-17)
+
+**Context**: the wave's carrier not found after four measured changes (§17: the territory blend, B401's words, the detail map's
+fine level never coarser than the piece's own, the mean levels asked farther).
+**The owner, after the first commit** (which had reverted the last): **"Also push. Let latest fixes be there, don't revert"** → "Push"
+— the mean levels' wider ask restored and kept (its bytes unmeasured, owed); the commits pushed.
+**Ruling** (the owner: **"Commit all, document for the future fix. What is next in our plan?"**): ONE LOCAL COMMIT of the work since
+`56158181` (B399–B401, the descent film's three cures with the clouds' anchor, wind epoch and fade, the far words' 128 m fold, the
+detail map's own-level fallback, the territory blend as a bench switch, the diagnostics); THE RUNG 8/9 WAVE OPEN, written up in
+§17 with its measurements, the tools and the next experiment.
+
+## B403 — THE FELT AIR UNDER THE SEA'S LEVEL READS THE BAROMETRIC LAW (WQ13; 2026-12-17)
+
+**Context.** The weather step's WP4 (the weather design §18): rain and snow on screen built (W4.1 the rain field from the record's
+cover by the convective law's inverse, W4.2 the near drops and flakes, W4.3 the far rain's medium; renders at a raining sea stand,
+films sent). W4.4 the wind on hulls needs the air in the planet's physics first — no realm states a medium today, every child flies
+in a vacuum. WQ13 asked whether the drag under the sea's level reads the barometric law or holds the sea level's density (B26 holds
+every drawn term at its sea-level value).
+**Ruling** (the owner: **"Barometric law (Recommended)"**): (a) THE DRAG READS THE BAROMETRIC LAW all the way down (a hull 4 km down
+in a dry basin feels about 1.6 times the sea's air); B26's hold stays a rule of the LOOK only. W4.4 builds the medium (the air's
+density by height from the told charter) and the wind (the climate's season wind by place) in the planet's physics.
+
+## B404 — THE WEATHER'S LOOK PORTED FROM PROVEN TECHNIQUES, THE BEST FOR EACH EFFECT (2026-12-17)
+
+**Context.** The owner asked for films of the weather on foot. The first films of today's own drawing, at the law's own rain
+(0.5–1 mm/h over the southern land) and snow (the northwest range), showed it falls short:
+- the near rain draws no streak a viewer sees;
+- the falling snow draws only a white veil, with no flake near the eye;
+- the rain's scene reads greyer and flatter.
+
+Two defects were cured on the way:
+- every capture since WP5 ran with the clouds off (`CAP_CLOUDS`), so the "dry" wet pairs were void;
+- the climate textures were read through the sampler's 8-bit weights, so the rain and wet fields ended at straight lines
+  kilometres long (B233). Every climate read is now gathered and weighted in full precision.
+
+The owner: *"Don't you want to use ready shaders which already proven a good quality for those effects?"* A survey (read-only;
+notes in the session's scratch `weather_fx_survey_notes.md`) found no complete open-source weather renderer of AAA quality under
+a licence the game can ship:
+- Unity's sample is Unity-only;
+- Unreal and CryEngine are under their EULAs;
+- Veloren is GPL;
+- Wicked Engine (MIT) is complete but demo-level.
+
+**Ruling** (the owner: **"Best proven per effect (Recommended)"**): THE WEATHER'S LOOK IS PORTED, THE BEST PROVEN TECHNIQUE FOR EACH
+EFFECT, into our own passes, with no plugin (as B106 and B132):
+- **The wet surfaces, puddles, ripples and splashes**: Sébastien Lagarde's Remember Me rain (a shipped AAA game), rewritten from
+  his published articles (his snippets carry no licence).
+- **The rain's streaks**: NVIDIA's rain technique (Tariq 2007). Its code is reusable with a notice; NVIDIA's art is not. The
+  streaks' look is baked by us from Garg & Nayar's published model; their database has no stated licence and is not shipped.
+- **The precipitation's shelter**: Wicked Engine's rain blocker (MIT).
+- **The snow's flakes**: on the same particle path.
+
+THE LAWS STAY THE INPUTS: where it rains, how hard, rain or snow, the wind, and how long the ground stays wet. A ported knob is
+bound to its published law where one exists (the drops' spectrum and fall, the ripples' dispersion, the splash threshold, the wet
+albedo); every licence is recorded in THIRD_PARTY_NOTICES.md. The order is the survey's ranking, judged by on-foot films.
+
+## B405 — THE WEATHER'S LOOK IS OVERCAST'S, PORTED WHOLE (2026-12-17; amends B404)
+
+**Context.** After B404 the owner: *"I'm sure there are a lot of good open source solutions"*. A wider search found:
+- Bevy: bevy_atmos (Bevy 0.19, MIT/Apache), bevy_elements (Bevy 0.20, MIT/Apache, AI-written by its README), bevy_weather (MIT);
+- Godot: Overcast (alanfischer/overcast, MIT), TCA Weather System, NIMBLUX Lite;
+- Unity: several MIT puddle and ripple shaders.
+
+All are new and small; the proven engines' weather (Unity, Unreal, CryEngine) is under licences the game cannot ship. The owner saw
+each project's own published pictures side by side.
+
+**Ruling** (the owner: **"Port Overcast whole (Recommended)"**): THE WEATHER'S LOOK IS OVERCAST'S, ported whole into our own
+passes and translated to WGSL, with no plugin (as B106 and B132):
+- its rain (the streaks, the far rain's haze, the splashes);
+- its snow (the flakes, the lying snow kept off under cover);
+- its wet ground, puddles and ripples;
+- its shelter (rain kept out from under roofs).
+
+It is changed only where our rules force: our sky, clouds and air stay takram's and the vendored Bevy's; the laws stay the inputs
+(where it rains, how hard, rain or snow, the wind, the drying). The MIT licence is recorded in THIRD_PARTY_NOTICES.md. B404's own
+particle pass (slice R1) is the control until Overcast's rain replaces it.
+
+## B406 — THE RAIN'S HAZE IS THE MEASURED LAW, NOT OVERCAST'S (2026-12-18; under B405)
+
+**Context.** Overcast's rain hazes the rain-filled air by `0.04 m⁻¹ × storm²` (its storm 0.55 at the lightest rain, one at a
+downpour), about 25× the measured rain extinction (Marshall & Palmer's second moment; Atlas 1953 measured visibility
+`11.6·R^−0.63` km). In drizzle that would cut visibility to ~150 m; at 10 mm/h the air is grey within ~25 m. The owner saw the
+same 10 mm/h downpour in the pine meadow both ways (the law's medium against Overcast's, the bench's `VD_RAIN_HAZE=overcast`).
+
+**Ruling** (the owner: **"Measured law (Recommended)"**): THE HAZE IS THE LAW'S FAR MEDIUM (W4.3), unchanged. Heavy rain reads
+by Overcast's streaks, far streaks, splashes, puddles and ripples; the distance stays as clear as measurements say.
+`VD_RAIN_HAZE=overcast` stays a bench switch only.

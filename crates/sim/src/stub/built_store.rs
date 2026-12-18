@@ -76,8 +76,8 @@ const _: () = assert!(COAST_PART_BYTES < vd_core::tlv::MAX_FIELD_BYTES);
 pub const FINE_PART_SCHEMA: SchemaId = SchemaId(41);
 /// ★ ONE PART OF A ROW TILE'S ROCK RECORD (S2; [`ARTIFACT_RECORD_PART`]).
 pub const ARTIFACT_RECORD_PART_SCHEMA: SchemaId = SchemaId(42);
-/// ★ A LOOSE THING AT REST's row (ruling PH52; the step 1 plan's §3.83 item 3; [`REST`]). 43 is free on this branch and
-/// on the new `perf`.
+/// ★ A LOOSE THING AT REST's row (ruling PH52; the step 1 plan's §3.83 item 3; [`REST`]). 43 is the next free schema
+/// id after the new `perf`'s.
 const REST_SCHEMA: SchemaId = SchemaId(43);
 /// A rock record part's bytes at most: half the field cap.
 pub const RECORD_PART_BYTES: usize = vd_core::tlv::MAX_FIELD_BYTES / 2;
@@ -187,11 +187,15 @@ const FAR_SHARES: u8 = 18;
 /// its rows in its tile row and its record cut into parts under the cap, one row a part. Append-only numbering.
 const ARTIFACT_RECORD_PART: u8 = 19;
 /// ★ THE PLANTS' RECORDS (rulings B386–B391; the plants' design §2): a finished 16 m tile's plants record
-/// (`vd_terrain::plants::record`), each a tile's parts, under the plants' own input word. Append-only numbering: 21 is next.
+/// (`vd_terrain::plants::record`), each a tile's parts, under the plants' own input word. Append-only numbering.
 const FINE_PLANTS: u8 = 20;
+/// ★ THE FAR WORDS (ruling B399): a 128 m tile's far words at its far copies' levels (`vd_terrain::plants::far_words`), each a
+/// tile's parts, under the tile's own input word — sent in place of the run-on fold. Append-only numbering: 22 is
+/// [`REST`].
+const FINE_FAR_WORDS: u8 = 21;
 /// ★ THE THINGS AT REST (ruling PH52; the step 1 plan's §3.83 item 3): one row per loose thing at rest in this realm,
-/// from its rest until it leaves the book's second part ([`StoredRest`]; `stub::rest_rows`). Tag 21 is the new
-/// `perf`'s (`FINE_FAR_WORDS`), so this family takes 22. Append-only numbering: 23 is next.
+/// from its rest until it leaves the book's second part ([`StoredRest`]; `stub::rest_rows`). Tag 21 is
+/// [`FINE_FAR_WORDS`]'s, so this family takes 22. Append-only numbering: 23 is next.
 const REST: u8 = 22;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
@@ -252,6 +256,8 @@ pub enum FineForm {
     Far,
     /// ★ A finished 16 m tile's plants record (B386–B391).
     Plants,
+    /// ★ A 128 m tile's far words (ruling B399).
+    FarWords,
 }
 
 /// ★ A FINE TILE's place in the store (B2): its form, the INPUT WORD it was solved from (the artifact's digest and the
@@ -282,6 +288,7 @@ fn fine_family(form: FineForm) -> u8 {
         FineForm::Finished => FINE_FINISHED,
         FineForm::Far => FINE_FAR,
         FineForm::Plants => FINE_PLANTS,
+        FineForm::FarWords => FINE_FAR_WORDS,
     }
 }
 
@@ -1608,6 +1615,10 @@ mod tests {
         assert_eq!(
             fine_word_range(FineForm::Plants, 7).0[0],
             super::FINE_PLANTS
+        );
+        assert_eq!(
+            fine_word_range(FineForm::FarWords, 7).0[0],
+            super::FINE_FAR_WORDS
         );
         let (from, to) = fine_word_range(FineForm::Raw, 7);
         assert_eq!(store.range(&from, &to, 10).len(), 2);

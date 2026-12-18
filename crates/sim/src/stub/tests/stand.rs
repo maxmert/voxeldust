@@ -571,6 +571,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         world.insert_resource(crate::stub::drive::RealmLevel(level));
         world.insert_resource(GroundSource(None));
         world.insert_resource(crate::stub::stand::GroundComing::default());
+        world.insert_resource(crate::stub::drive::RealmMedium::default());
         world.insert_resource(crate::stub::stand::Standing::default());
         let held = DrivenChild {
             state: AuthoredMotion::new(

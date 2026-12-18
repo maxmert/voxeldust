@@ -24,6 +24,10 @@
 // (`vd_terrain::seasons::cloud_heights`), metres — and the condensation level over the ground (w: the mixed layer's depth, the
 // thermals' own size); takram's column (no spread, 1 450 m deep, its 750 m base) with no record.
 @group(0) @binding(59) var cloud_column_tex: texture_2d<f32>;
+// ★ THE AIR UNDER THE CLOUDS (WP4, the weather design §18; `clouds.rs`'s `cloud_air`): on the floor's grid, the season's
+// surface air at the sea's level (x, °C), the surface humidity (y, a share) and the texel's ground over the sea's level (z, m);
+// one empty texel with no record.
+@group(0) @binding(62) var cloud_air_tex: texture_2d<f32>;
 @group(0) @binding(35) var coverage_lut: texture_2d<f32>;
 // ★ THE SKY BODY'S STORMS (WP3, ruling B147 item 3): its systems as the weather book draws them this frame (`GpuStorm` in
 // `clouds.rs`; one empty record when none), and the storm's cloud by its published composite (Field & Wood 2007's clear-sky
@@ -58,15 +62,20 @@ struct Storm {
 // drift or the storms have moved it on — so the march and the shadow map read the parent field, the climate and the storms
 // in one fetch (each sample used to sum the parent's octaves itself: 20 of the march's 24 ms).
 struct CoverMap {
-    // The cap's centre (the eye's foot), its east and its north, unit vectors in the planet's frame.
+    // The cap's centre (the eye's foot), its east and its north, unit vectors in the planet's frame; the centre's w the bake's
+    // seconds since the map's wind epoch (clouds.rs `COVER_EPOCH`).
     centre: vec4<f32>,
     east: vec4<f32>,
     north: vec4<f32>,
-    // x: the cap's angular radius; y: the seconds since the bake; z: one once baked; w: the body's radius, metres.
+    // x: the cap's angular radius; y: the seconds since the map's wind epoch; z: one once baked; w: the body's radius, metres.
     reach: vec4<f32>,
 }
 @group(0) @binding(52) var cover_map_tex: texture_2d<f32>;
 @group(0) @binding(53) var<uniform> cover_map: CoverMap;
+// ★ THE MAP BEFORE THE LAST BAKE WHILE THE NEW ONE FADES IN (clouds.rs `COVER_FADE`): its texture and its statement as the
+// map's, its reach's z the old map's weight (nought: no fade, the binding then the current map's).
+@group(0) @binding(60) var cover_prev_tex: texture_2d<f32>;
+@group(0) @binding(61) var<uniform> cover_prev: CoverMap;
 // ★ THE CLOUDS' DRIFT (ruling B153): every scale of the field stands on the air and is carried by the climate's wind, and
 // decorrelates over its own eddy's turnover — two independent draws of the scale, each carried since its own birth, turned
 // into each other by `(cos θ, sin θ)` so the field's mean and spread hold at every instant (the clouds.rs side states them).
@@ -95,7 +104,7 @@ struct CloudWater {
     condensation: vec4<f32>,
     // The droplets a m³ (x the sea's, y land's) and the spectrum's k = r_v³/r_e³ (z the sea's, w land's).
     droplets: vec4<f32>,
-    // x: the droplets' asymmetry (the slab law's g).
+    // x: the droplets' asymmetry (the slab law's g); y: the body's lapse, K/m (WP4).
     light: vec4<f32>,
 }
 @group(0) @binding(56) var<uniform> water: CloudWater;
@@ -251,9 +260,34 @@ fn climate_uv(n: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(lon / TWO_PI + 1.0, ((lat / PI_MEDIA + 0.5) * (height - 2.0) + 1.0) / height);
 }
 
+// ★ A CLIMATE TEXTURE BETWEEN ITS TEXELS IN FULL PRECISION (2026-12-17, the weather films): the sampler's own bilinear weights
+// hold eight bits — steps of a 256th of a cell, 860 m on the home planet (B153 found them in the wind) — so a law thresholding a
+// field read so (the rain's share by its cover, the snow's by the air's warmth, the wet film) drew its edge along a step: a
+// straight line kilometres long, kinked at a step's corner (MEASURED at a stand 1.5 km up: the rain and the wet ground ending at
+// straight lines, B233). The texel quad is gathered (the sampler's own quad and addressing) and weighted in full precision.
+fn gathered_mix(c: vec4<f32>, f: vec2<f32>) -> f32 {
+    // A gather's order: x (−u, +v), y (+u, +v), z (+u, −v), w (−u, −v).
+    return mix(mix(c.w, c.z, f.x), mix(c.x, c.y, f.x), f.y);
+}
+
+fn texel_fraction(t: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
+    return fract(uv * vec2<f32>(textureDimensions(t)) - 0.5);
+}
+
+fn full_bilinear(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let f = texel_fraction(t, uv);
+    return vec4<f32>(
+        gathered_mix(textureGather(0, t, cover_sampler, uv), f),
+        gathered_mix(textureGather(1, t, cover_sampler, uv), f),
+        gathered_mix(textureGather(2, t, cover_sampler, uv), f),
+        gathered_mix(textureGather(3, t, cover_sampler, uv), f),
+    );
+}
+
 // ★ THE CLIMATE'S COVER at a place (`position` in the planet's frame): the climate cells' cover, between their centres.
 fn climate_cover(position: vec3<f32>) -> f32 {
-    return textureSampleLevel(cover_tex, cover_sampler, climate_uv(normalize(position)), 0.0).r;
+    let uv = climate_uv(normalize(position));
+    return gathered_mix(textureGather(0, cover_tex, cover_sampler, uv), texel_fraction(cover_tex, uv));
 }
 
 // ★ THE CLIMATE'S WIND at a place (ruling B153; the record's year-mean lower-branch wind, the cover texture's second and third
@@ -293,7 +327,8 @@ fn wind_east_north(n: vec3<f32>, w: vec2<f32>) -> vec3<f32> {
 // ★ THE LAND'S SHARE at a place (ruling B157; the climate texture's fourth channel, folded by the client from its coast
 // counts): the droplets' air, the sea's or land's, between the cells' centres.
 fn land_share(position: vec3<f32>) -> f32 {
-    return clamp(textureSampleLevel(cover_tex, cover_sampler, climate_uv(normalize(position)), 0.0).w, 0.0, 1.0);
+    let uv = climate_uv(normalize(position));
+    return clamp(gathered_mix(textureGather(3, cover_tex, cover_sampler, uv), texel_fraction(cover_tex, uv)), 0.0, 1.0);
 }
 
 // ★ ONE PLACE'S READINGS (ruling B159's speed), read once for a sample and passed to each reader of them: the place's
@@ -317,12 +352,13 @@ fn floor_uv(n: vec3<f32>) -> vec2<f32> {
 // ★ THE CLOUDS' FLOOR at the unit direction `n` (ruling B161): the season's condensation level over the ground there, over the
 // sea's level; takram's 750 m with no record.
 fn cloud_floor_at(n: vec3<f32>) -> f32 {
-    return textureSampleLevel(cloud_floor_tex, cover_sampler, floor_uv(n), 0.0).r;
+    let uv = floor_uv(n);
+    return gathered_mix(textureGather(0, cloud_floor_tex, cover_sampler, uv), texel_fraction(cloud_floor_tex, uv));
 }
 
 // ★ THE CLOUDS' COLUMN at the unit direction `n` (ruling B162; `cloud_column_tex`).
 fn cloud_column_at(n: vec3<f32>) -> vec4<f32> {
-    return textureSampleLevel(cloud_column_tex, cover_sampler, floor_uv(n), 0.0);
+    return full_bilinear(cloud_column_tex, floor_uv(n));
 }
 
 // ★ TAKRAM'S PAIR OVER THE LAW'S COLUMN (ruling B162): the low layer (750–1 400 m) and the middle (1 000–2 200 m) keep their
@@ -428,7 +464,7 @@ fn here_with(position: vec3<f32>, floor: f32, column: vec4<f32>) -> Here {
 fn here_at(position: vec3<f32>) -> Here {
     var here: Here;
     here.n = normalize(position);
-    here.climate = textureSampleLevel(cover_tex, cover_sampler, climate_uv(here.n), 0.0);
+    here.climate = full_bilinear(cover_tex, climate_uv(here.n));
     here.map = vec3<f32>(0.0, 0.0, 2.0);
     if cover_map.reach.z > 0.5 {
         here.map = cover_map_uv(here.n);
@@ -610,12 +646,187 @@ fn place_cover_over(position: vec3<f32>, footprint_m: f32) -> f32 {
     return 1.0 - (1.0 - cover) * storms_clear(normalize(position));
 }
 
+// ★ THE RAIN (WP4 slice W4.1, the weather design §18). THE SEASON'S RAIN: the climate record's cover of a season IS its rain
+// by the convective law (Slingo 1987, as PlaSim states it: `C = 0.245 + 0.125·ln P`, P mm/day — `vd_terrain::seasons::cover`,
+// the record's `covers`), so the law's inverse reads the season's mean rain back from the cover the clouds draw, within the
+// byte's 3 % (no new data; past the law's 0.8 ceiling the rain reads its least, 85 mm/day, registered). WHERE IT RAINS: a
+// quarter of the cloud cover rains (King, Kummerow, van den Heever & Igel 2015, CloudSat: about 25 % of warm maritime clouds — a
+// NAMED Earth calibration; cross-check Trenberth & Zhang 2018, 11 % of the time over 60° N–60° S), under the DENSEST clouds:
+// the parent field's own share over the threshold the table gives for a quarter of the cover — inside the drawn clouds at
+// every point (the same field over a higher threshold) — at the rate that keeps the season's rain, `R = P/(0.25·C)`. RAIN OR
+// SNOW: the snow's share by the air at the ground and its humidity (Jennings, Winchell, Livneh & Molotch 2018, Nat. Commun. 9,
+// 1148: `1/(1 + e^(α + βT + γRH))`, T °C, RH %).
+const RAINING_SHARE: f32 = 0.25;
+const CONVECTIVE_AT_ONE_MM: f32 = 0.245;
+const CONVECTIVE_PER_EFOLD: f32 = 0.125;
+const SNOW_ALPHA: f32 = -10.04;
+const SNOW_BETA: f32 = 1.41;
+const SNOW_GAMMA: f32 = 0.09;
+
+struct Rain {
+    // The share of the place under rain (nought to one: the parent field's, at the reader's footprint).
+    share: f32,
+    // The rate where it rains, mm of water an hour.
+    rate_mm_h: f32,
+    // The share of it that falls as snow.
+    snow: f32,
+}
+
+// ★ THE SEASON'S MEAN RAIN, mm an hour, of the climate's cover `cover` (the convective law's inverse; none with no cover).
+fn season_rain_mm_h(cover: f32) -> f32 {
+    if cover <= 0.0 {
+        return 0.0;
+    }
+    return exp((cover - CONVECTIVE_AT_ONE_MM) / CONVECTIVE_PER_EFOLD) / 24.0;
+}
+
+// ★ THE SNOW'S SHARE at a place's air `air` (`cloud_air_tex`) at `height` metres over the sea's level.
+fn snow_share(air: vec4<f32>, height: f32) -> f32 {
+    let t_c = air.x - water.light.y * height;
+    return 1.0 / (1.0 + exp(SNOW_ALPHA + SNOW_BETA * t_c + SNOW_GAMMA * 100.0 * air.y));
+}
+
+// ★ THE RAIN AT A PLACE (`position` in the planet's frame) as a reader of footprint `footprint_m` sees it; the snow's share at
+// the ground under it. None under takram's cover (the bench's control) or with no record's air.
+fn rain_at(position: vec3<f32>, footprint_m: f32) -> Rain {
+    var out: Rain;
+    @if(TAKRAM_COVER)
+    return out;
+    let cover = climate_cover(position);
+    let mean = season_rain_mm_h(cover);
+    let raining = RAINING_SHARE * cover;
+    if mean <= 0.0 || raining <= 0.0 || textureDimensions(cloud_air_tex).x <= 1u {
+        return out;
+    }
+    let air = full_bilinear(cloud_air_tex, floor_uv(normalize(position)));
+    out.share = parent_cover(position, raining, footprint_m);
+    out.rate_mm_h = mean / raining;
+    out.snow = snow_share(air, air.z);
+    return out;
+}
+
+// ★ THE RAINING SHARE AS THE COVER MAP BAKES IT (W4.3): the parent field over a quarter of the cover's threshold at a place and
+// footprint — read once a map texel a bake (`clouds_cover_map.wesl`, the map's second channel), never once a ray's step.
+fn rain_share_over(position: vec3<f32>, footprint_m: f32) -> f32 {
+    @if(TAKRAM_COVER)
+    return 0.0;
+    let cover = climate_cover(position);
+    if season_rain_mm_h(cover) <= 0.0 {
+        return 0.0;
+    }
+    return parent_cover(position, RAINING_SHARE * cover, footprint_m);
+}
+
+// ★ THE GROUND WET BY THE RAIN THAT PASSED (WP5 slice W5.2, the weather design §7.5): the share of a place a surface film still
+// wets — the raining share now, and the rain that fell over the drying time `T`: the field carried by the wind (the air that rained
+// on a place `τ` ago now stands `U·τ` downwind of it — Taylor's frozen field, the field's own turnover registered), weighted by
+// what the film keeps, `e^(−τ/T)`, over two drying times. `T` the time a wet film of a millimetre (a named reading: a wet
+// ground's surface store, Lagarde 2013's damp-to-wet range) takes to evaporate at the season's open-water rate (Penman 1948;
+// `cloud_air_tex`'s fourth channel, mm/h); where nothing dries, the wind's reach stops at the parent field's break (the
+// synoptic scale, past which the frozen field holds nothing).
+const WET_FILM_MM: f32 = 1.0;
+const WET_STEPS: i32 = 4;
+
+fn wet_share_over(position: vec3<f32>, footprint_m: f32) -> f32 {
+    return wet_words_over(position, footprint_m).x;
+}
+
+// ★ HOW HEAVY THE RAIN AT A PLACE (Overcast's amount, ruling B405: 0 dry … 1 a downpour, as its own forecast reads a rate —
+// `√(mm/h ÷ 10)` — held at one): the place's rate where it rains, its season's rain over the raining share of its cover.
+fn rain_heaviness_at(position: vec3<f32>) -> f32 {
+    let cover = climate_cover(position);
+    let raining = RAINING_SHARE * cover;
+    if raining <= 0.0 {
+        return 0.0;
+    }
+    return clamp(sqrt(season_rain_mm_h(cover) / raining / 10.0), 0.0, 1.0);
+}
+
+// The raining share at a place weighted by its heaviness (the puddles' fill: Overcast's ground fills its puddles to the
+// rainfall's heaviness, so only a downpour fills them).
+fn rain_puddling_over(position: vec3<f32>, footprint_m: f32) -> vec2<f32> {
+    let share = rain_share_over(position, footprint_m);
+    return vec2<f32>(share, share * rain_heaviness_at(position));
+}
+
+// ★ THE WET AND THE PUDDLES (x the wet share, y the puddles' level, Overcast's `ground.puddles`): the rain that passed over the
+// drying time, each sample's raining share, and that share times its heaviness.
+fn wet_words_over(position: vec3<f32>, footprint_m: f32) -> vec2<f32> {
+    @if(TAKRAM_COVER || NO_WET)
+    return vec2<f32>(0.0);
+    @if(WET_HOLD)
+    return vec2<f32>(1.0);
+    let r = length(position);
+    let n = position / r;
+    let air = full_bilinear(cloud_air_tex, floor_uv(n));
+    let wind = climate_wind(n);
+    let u = length(wind);
+    let reach = max(drift.body.x, 1.0);
+    // The drying time, s; the farthest the wind carries the rain that is still drying, m.
+    let t_dry = select(1.0e12, WET_FILM_MM / max(air.w, 1.0e-12) * 3600.0, air.w > 0.0);
+    let far = min(2.0 * u * t_dry, reach);
+    var wet = rain_puddling_over(position, footprint_m);
+    if u > 0.0 {
+        for (var k = 0; k < WET_STEPS; k++) {
+            let s = (f32(k) + 0.5) / f32(WET_STEPS);
+            let along = s * far;
+            let tau = along / u;
+            let weight = exp(-tau / t_dry) * (far / u) / (f32(WET_STEPS) * t_dry);
+            wet += weight * rain_puddling_over(normalize(position + wind / u * along) * r, footprint_m);
+        }
+    }
+    return clamp(wet, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
+// ★ THE RAINING SHARE AT A PLACE FROM THE MAPS, as `local_cover_at` reads the cover (the same drift, the same fade); its own
+// past the map's rim.
+fn rain_share_at(position: vec3<f32>) -> f32 {
+    let wind = climate_wind(normalize(position));
+    let inner = cover_map_inner();
+    let source = cover_map_uv(normalize(position - wind * cover_map.reach.y));
+    if source.z >= inner {
+        return rain_share_over(position, 0.0);
+    }
+    let now = textureSampleLevel(cover_map_tex, cover_sampler, source.xy, 0.0).y;
+    let old_weight = cover_prev.reach.z;
+    if old_weight > 0.0 {
+        let old = map_uv(cover_prev, normalize(position - wind * cover_prev.reach.y));
+        if old.z < inner {
+            return mix(now, textureSampleLevel(cover_prev_tex, cover_sampler, old.xy, 0.0).y, old_weight);
+        }
+    }
+    return now;
+}
+
+// ★ THE RAIN AT A PLACE FROM THE MAPS (W4.2's eye, W4.3's steps): `rain_at` with its share read from the maps.
+fn rain_mapped(position: vec3<f32>) -> Rain {
+    var out: Rain;
+    @if(TAKRAM_COVER)
+    return out;
+    let cover = climate_cover(position);
+    let mean = season_rain_mm_h(cover);
+    let raining = RAINING_SHARE * cover;
+    if mean <= 0.0 || raining <= 0.0 || textureDimensions(cloud_air_tex).x <= 1u {
+        return out;
+    }
+    let air = full_bilinear(cloud_air_tex, floor_uv(normalize(position)));
+    out.share = rain_share_at(position);
+    out.rate_mm_h = mean / raining;
+    out.snow = snow_share(air, air.z);
+    return out;
+}
+
 // ★ THE COVER MAP'S PLACE of the unit direction `n`: its uv and its share of the cap's radius (one at the rim).
 fn cover_map_uv(n: vec3<f32>) -> vec3<f32> {
-    let alpha = 2.0 * asin(min(0.5 * length(n - cover_map.centre.xyz), 1.0));
-    let t = vec2<f32>(dot(n, cover_map.east.xyz), dot(n, cover_map.north.xyz));
+    return map_uv(cover_map, n);
+}
+
+// The place of the unit direction `n` on the map stated by `m`.
+fn map_uv(m: CoverMap, n: vec3<f32>) -> vec3<f32> {
+    let alpha = 2.0 * asin(min(0.5 * length(n - m.centre.xyz), 1.0));
+    let t = vec2<f32>(dot(n, m.east.xyz), dot(n, m.north.xyz));
     let s = length(t);
-    let r = alpha / cover_map.reach.x;
+    let r = alpha / m.reach.x;
     let dir = select(vec2<f32>(0.0), t / s, s > 1.0e-12);
     return vec3<f32>(0.5 + 0.5 * r * dir, r);
 }
@@ -628,6 +839,21 @@ fn cover_map_inner() -> f32 {
 // ★ THE COVER AT A PLACE (ruling B153): the cover map's where the air at `position` stood when the map was baked (the wind
 // carries the cover between bakes), else the place's own; at its readings `here` ([`here_of`]).
 fn local_cover_at(position: vec3<f32>, here: Here) -> f32 {
+    let now = map_cover_at(position, here);
+    // ★ A CHANGE OF THE MAP FADES IN (clouds.rs `COVER_FADE`): while the old map's weight stands, the cover is the two maps'
+    // mix where the old one holds the place, so a cloud at its threshold thins or grows over the fade instead of switching.
+    let old_weight = cover_prev.reach.z;
+    if old_weight > 0.0 {
+        let source = map_uv(cover_prev, normalize(position - here.wind * cover_prev.reach.y));
+        if source.z < cover_map_inner() {
+            return mix(now, textureSampleLevel(cover_prev_tex, cover_sampler, source.xy, 0.0).x, old_weight);
+        }
+    }
+    return now;
+}
+
+// The cover at a place by the current map alone (the place's own past its rim).
+fn map_cover_at(position: vec3<f32>, here: Here) -> f32 {
     let inner = cover_map_inner();
     if here.map.z < inner {
         let source = cover_map_uv(normalize(position - here.wind * cover_map.reach.y));

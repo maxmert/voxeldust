@@ -1854,6 +1854,7 @@ fn g_identical_a_driven_child_moves_by_the_same_bits_on_a_star_systems_shard_and
             accel_at: &accel_at,
             turn,
             drag_k: 0.0,
+            wind: vd_core::glam::DVec3::ZERO,
         };
         let end = 100 + i;
         let (travel, vel) = vd_core::law::split_step_between(

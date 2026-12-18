@@ -555,7 +555,7 @@ fn discard_of(batch: TransferId, adopt: u64) -> Inbound {
     )
 }
 
-/// ★ THE DISCARD OF ONE COPY, BY ITS ROUTE (D10; ruling PH48; wire minor 53; the step 1 plan's §3.62 item 9; ★ ADDED
+/// ★ THE DISCARD OF ONE COPY, BY ITS ROUTE (D10; ruling PH48; wire minor 54; the step 1 plan's §3.62 item 9; ★ ADDED
 /// with 2c's rules, written before its run). System 7's shard adopts the crate's hand-over B (id a1). Required, all
 /// exact:
 /// 1. The discard of (B, a1 + 7) removes nothing: the copy stays `Arriving { B, a1 }`, and the tick's re-drive
@@ -726,7 +726,7 @@ fn batch_out(items: Vec<TransientItem>) -> (NodeId, InterShardFlow) {
     )
 }
 
-/// ★ D5's TIER TABLE AT THE SOURCE (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7; ★ ADDED with 2c's
+/// ★ D5's TIER TABLE AT THE SOURCE (ruling PH47; wire minor 53; the step 1 plan's §3.62 item 7; ★ ADDED with 2c's
 /// rules, written before its run). System 7's shard holds the crate in one tier, and the orchestrator's re-solicit for
 /// the crate's hand-over B toward System 8 comes. Required, all exact, case by case:
 /// 1. `Crossing { B }`, `Held { Some(B) }` and `Departing { B }`: the batch ships again with the crate at its pose (one

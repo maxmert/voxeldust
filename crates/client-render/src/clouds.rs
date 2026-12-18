@@ -44,20 +44,23 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::{
     AddressMode, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-    BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer, BufferInitDescriptor,
-    BufferUsages, CachedComputePipelineId, CachedRenderPipelineId, ColorTargetState, ColorWrites,
-    ComputePassDescriptor, ComputePipelineDescriptor, Extent3d, FilterMode, FragmentState,
-    PipelineCache, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, ShaderType, SpecializedRenderPipeline,
-    SpecializedRenderPipelines, StorageTextureAccess, Texture, TextureDataOrder, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-    TextureViewDescriptor, TextureViewDimension, UniformBuffer, VertexState,
+    BlendComponent, BlendFactor, BlendOperation, BlendState, Buffer, BufferDescriptor,
+    BufferInitDescriptor, BufferUsages, CachedComputePipelineId, CachedRenderPipelineId,
+    ColorTargetState, ColorWrites, ComputePassDescriptor, ComputePipelineDescriptor, Extent3d,
+    FilterMode, FragmentState, PipelineCache, RenderPassDescriptor, RenderPipelineDescriptor,
+    Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType,
+    SpecializedRenderPipeline, SpecializedRenderPipelines, StorageTextureAccess, Texture,
+    TextureDataOrder, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, UniformBuffer,
+    VertexState,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::{CachedTexture, TextureCache};
-use bevy::render::view::{ExtractedView, ViewTarget, ViewUniformOffset, ViewUniforms};
+use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
-use vd_client::season::{season_base, season_column, season_cover, season_step, season_wind};
+use vd_client::season::{
+    season_air, season_base, season_column, season_cover, season_step, season_sun, season_wind,
+};
 use vd_seed::bend::Face;
 use vd_terrain::artifact::CoastCounts;
 
@@ -67,7 +70,10 @@ use vd_terrain::artifact::CoastCounts;
 /// cloud and their shadows kept, 11 the picture with every shadow cascade marched every frame (the map's whole cost), 12 the
 /// picture with the field standing still (no drift), 13 the ground coloured by the clouds' optical depth along the beam over it
 /// (blue under 2, cyan to 5, green to 10, yellow to 20, orange to 50, red past); 14 the march's steps (Step 2's measure:
-/// red those in a layer that found no cloud, green those lit in a cloud, blue those across gaps, each over 64); read once at start.
+/// red those in a layer that found no cloud, green those lit in a cloud, blue those across gaps, each over 64); 20 the ground
+/// coloured by the rain on it (WP4, W4.1: the share under rain times its rate — blue from 0.1 mm/h, cyan 0.5, green 1, yellow
+/// 2, orange 5, red 10 — magenta where most of it falls as snow); 21 the near rain's inputs over the whole picture (red the
+/// rain round the eye over 2 mm/h, green under the clouds' base and allowed, blue the snow's share); read once at start.
 static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     std::env::var("VD_CLOUDS_DEBUG")
         .ok()
@@ -108,6 +114,18 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     if std::env::var("VD_CLOUDS_NO_FOLD").is_ok_and(|v| v.trim() == "1") {
         defs.push("NO_FOLD".into());
     }
+    // ★ THE WET GROUND'S CONTROL (WP5 W5.2): `VD_WET=0` bakes no wetness (the ground dry as before); `VD_WET=hold` every place
+    // wet through (the bench's view of the wet look itself).
+    match std::env::var("VD_WET").as_deref().map(str::trim) {
+        Ok("0") => defs.push("NO_WET".into()),
+        Ok("hold") => defs.push("WET_HOLD".into()),
+        _ => {}
+    }
+    // ★ OVERCAST'S HAZE (ruling B405, the owner's word owed): `VD_RAIN_HAZE=overcast` hazes the rain-filled air by Overcast's
+    // own density (0.04 m⁻¹ × its storm², ~25× the measured extinction) in place of the law's — the bench's side for the owner.
+    if std::env::var("VD_RAIN_HAZE").is_ok_and(|v| v.trim() == "overcast") {
+        defs.push("OVERCAST_HAZE".into());
+    }
     // ★ THE SUN'S SHORT MARCH, OFF BY DEFAULT (ruling B270): `VD_CLOUDS_SUN_MARCH=1` marches takram's samples toward the sun
     // before the shadow map again (~13 ms under a full cumulus deck at the 2 km pose).
     if std::env::var(SUN_MARCH_ENV).is_ok_and(|v| v.trim() == "1") {
@@ -129,6 +147,11 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
                 "gapjump" => defs.push("COST_GAP_JUMP".into()),
                 "sunone" => defs.push("COST_SUN_ONE".into()),
                 "step15" => defs.push("COST_STEP_COARSE".into()),
+                // (2026-12-16, the descent's blinking cumulus: four times the samples over a layer's crossing — the march's
+                // undersampling of a thin layer seen from high up, measured against the default.)
+                "layer32" => defs.push("COST_LAYER_FINE".into()),
+                // (The same blinks: one jitter pattern every frame — the march's 64-frame cycle against the default.)
+                "jitterhold" => defs.push("COST_JITTER_HOLD".into()),
                 _ => {}
             }
         }
@@ -220,6 +243,109 @@ const COVER_MAP_SIZE: u32 = 1024;
 /// texel, or the climate's record changed.
 const COVER_MAP_EYE_TEXELS: f64 = 0.125;
 const COVER_MAP_DRIFT_TEXELS: f64 = 1.0;
+/// ★ THE COVER MAP STANDING ON THE GROUND (2026-12-16, the owner on the descent film: "clouds flickering from time to time when
+/// approaching"; `VD_CLOUDS_COVER_ANCHOR=1`, the bench's switch): MEASURED — a cluster of small cumulus on in one recorded
+/// frame of three at 140–70 km, steady under a still eye (90 frames at 100 km), the period one cover-map texel of the foot's
+/// travel (2.9 km at ~1 150 m/s: 2.5 s). The map re-centred on the foot every eighth of a texel slides its grid over the
+/// ground, and the octaves the fold keeps 1–4 texels wide are point-sampled at its centres, so a place's cover swings with
+/// the grid's phase and the clouds at their threshold switch. Under the switch the map keeps its centre until the foot has
+/// moved this share of the cap's reach, its own reach that share wider (the cap stays inside) over as many more texels (the
+/// texel today's): between re-centres every bake reads the same places, and a re-centre moves the map by whole texels of its
+/// own grid with its axes carried along ([`anchored_frame`]), so near the eye the new texels fall on the old. MEASURED (the
+/// descent 140 → 70 km, one session each, the final form `client-v22-rb47`): one-frame clouds 16 → 0 with the clock held,
+/// 12 → 1 on the live clock. Every bake had also marched all six shadow cascades again (~3 bakes a second at the foot's
+/// speed, now one a quarter reach) — the saving NOT measured: the capture's frame counts are its own writing's (one build
+/// read 135 and 261 ms a frame in two runs). On by default; `VD_CLOUDS_COVER_ANCHOR=0` the before (the map on the foot every
+/// eighth of a texel).
+const COVER_MAP_ANCHOR_SHARE: f64 = 0.25;
+static COVER_ANCHOR: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_ANCHOR").map_or(true, |v| v != "0"));
+
+/// ★ THE MAP'S WIND EPOCH (2026-12-16, the anchored map's live descent: a cloud pair gone between two recorded frames, the
+/// shadows' light changing two frames before, every other frame steady): a bake because the fastest wind has carried the
+/// cover a texel ([`COVER_MAP_DRIFT_TEXELS`]) samples the field again at the same ground points while the air has moved on, so
+/// the clouds slide up to a texel against the grid at each such bake — the eye's grid-phase swing again, driven by the wind.
+/// Under the anchor the map keeps the second its readers reckon the wind from (its epoch): the texel at `p` holds the place
+/// `x` the air that stood at `p` at the epoch has reached, `x = p + u(x)·(t − epoch)` (the readers' own step, solved in the
+/// bake), so a bake for the drift samples the same air and only the field's own change shows. The epoch moves on at a bake
+/// once the fastest wind's drift since it passes half the anchor's share of the reach (the margin holds the foot's wander and
+/// the drift together; hours at a still eye). `VD_CLOUDS_COVER_EPOCH=0` the before (the epoch every bake's own second).
+static COVER_EPOCH: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_EPOCH").map_or(true, |v| v != "0"));
+
+/// ★ A CHANGE OF THE MAP FADES IN (2026-12-16, the anchored map's live descent: the one cloud event left, a pair of small
+/// cumulus gone between two recorded frames, fell on the frame whose eye stood at the logged reach step, 106 374 m over the
+/// sea): every bake changes what a place reads — the reach's quarter-octave step changes the texel 19 % and with it the fold
+/// and the grid, a re-centre moves the far texels up to half a texel, the field's own change since the last bake lands at
+/// once — so a cloud at its threshold switches in a frame. Under the anchor a bake over a map now keeps the old one (two
+/// textures, alternating) and the readers mix the two, the old map's weight falling from one to nought over this many
+/// seconds of the display's own time (a breath, not a frame; the clouds' clock may be held or running fast), no bake starting
+/// before the fade ends; the shadows' cascades are marched again halfway and at the end. `VD_CLOUDS_COVER_FADE=0` the before.
+const COVER_MAP_FADE_S: f64 = 2.0;
+static COVER_FADE: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_COVER_FADE").map_or(true, |v| v != "0"));
+
+/// A map fading out ([`COVER_FADE`]): its bake, when the fade began, and whether the cascades were marched at its middle.
+struct CoverFade {
+    bake: CoverBake,
+    since: std::time::Instant,
+    halfway_marched: bool,
+}
+
+/// A cover map's statement for the readers at the clouds' second `now_s`: its frame, its reach, its seconds since its wind
+/// epoch, `weight` (the current map's one; an old map's its fading weight) and the body's `radius`.
+fn cover_uniform(b: &CoverBake, now_s: f64, weight: f32, radius: f64) -> CoverMapUniform {
+    CoverMapUniform {
+        centre: b.centre.as_vec3().extend((b.seconds - b.epoch) as f32),
+        east: b.east.as_vec3().extend(0.0),
+        north: b.centre.cross(b.east).as_vec3().extend(0.0),
+        reach: Vec4::new(
+            b.reach as f32,
+            (now_s - b.epoch) as f32,
+            weight,
+            radius as f32,
+        ),
+    }
+}
+
+/// The cover map's texels a side: under the anchor a quarter more, so its texel stays the cap's own.
+fn cover_map_size() -> u32 {
+    if *COVER_ANCHOR {
+        COVER_MAP_SIZE + COVER_MAP_SIZE / 4
+    } else {
+        COVER_MAP_SIZE
+    }
+}
+
+/// A cover map's east at its centre `centre` (unit, planet-centred): the plane's axis round the body's pole.
+fn cover_east(centre: DVec3) -> DVec3 {
+    DVec3::Z
+        .cross(centre)
+        .try_normalize()
+        .unwrap_or_else(|| DVec3::X.cross(centre).normalize())
+}
+
+/// ★ THE ANCHORED MAP'S CENTRE AND EAST for the foot `foot` (unit): the bake `b`'s own while the foot stays within `recentre`
+/// (radians) of its centre; past that moved toward the foot by whole texels `texel_rad` of its own grid (the texels' centres
+/// at half-texel offsets from it, so a whole-texel move keeps the lattice) along the great circle, the rotation that carries
+/// the centre carrying its axes — MEASURED (its test): up to 160 km from the eye the new texels lie within 0.001–0.044 of a
+/// texel of the old ones (a re-centre moves the map ~130 texels), toward the rim up to half a texel; a re-centre comes once a
+/// quarter of the reach travelled, against the before's new grid every eighth of a texel.
+fn anchored_frame(b: &CoverBake, foot: DVec3, recentre: f64, texel_rad: f64) -> (DVec3, DVec3) {
+    let alpha = b.centre.angle_between(foot);
+    let north = b.centre.cross(b.east);
+    let dir = DVec2::new(foot.dot(b.east), foot.dot(north)).try_normalize();
+    let steps = dir.map_or(DVec2::ZERO, |d| (d * alpha / texel_rad).round());
+    let a = steps.length() * texel_rad;
+    if alpha <= recentre || a <= 0.0 {
+        return (b.centre, b.east);
+    }
+    let bearing = steps / steps.length();
+    let towards = b.east * bearing.x + north * bearing.y;
+    let centre = (b.centre * a.cos() + towards * a.sin()).normalize();
+    let carried = DQuat::from_axis_angle(b.centre.cross(towards).normalize(), a) * b.east;
+    (centre, (carried - centre * carried.dot(centre)).normalize())
+}
 
 /// ★ THE EDDIES' TURNOVER (ruling B153): an eddy of size `l` turns over in `l / δu(l)`, its speed `δu(l) = U·(l/L)^H` — the
 /// parent field's own exponent (H = 1/3, Kolmogorov's: the same law that sets the field's spectrum sets its eddies'
@@ -456,7 +582,8 @@ struct CloudWater {
     condensation: Vec4,
     /// The droplets' number a m³ (x over the sea, y over land) and their spectrum's `k` (z the sea's, w the land's).
     droplets: Vec4,
-    /// x: the droplets' asymmetry, the slab law's `g` (the phase's mean cosine at the low layer's middle over the sea).
+    /// x: the droplets' asymmetry, the slab law's `g` (the phase's mean cosine at the low layer's middle over the sea); y: the
+    /// body's lapse, K/m (WP4: the rain's phase at a height).
     light: Vec4,
 }
 
@@ -493,7 +620,14 @@ impl CloudWater {
                 DROPLETS_K_SEA as f32,
                 DROPLETS_K_LAND as f32,
             ),
-            light: Vec4::new(droplet_asymmetry(d_um) as f32, 0.0, 0.0, 0.0),
+            light: Vec4::new(
+                droplet_asymmetry(d_um) as f32,
+                // ★ The body's lapse (WP4: the rain's phase at a height), K/m — the climate's own law.
+                vd_terrain::climate::lapse_rate_k_m(charter.gravity_mm_s2, charter.mu_q8).to_f64()
+                    as f32,
+                0.0,
+                0.0,
+            ),
         })
     }
 
@@ -513,7 +647,7 @@ impl CloudWater {
 /// client folds from its own mask (no byte crosses for it): the dry fine nodes and the lakes' (inland air) under the coarse
 /// nodes whose centres fall in each cell, over all of them — on the coarsest level whose nodes still stand four to a cell
 /// across. In the climate texture's order (`rows` bands south first, two columns a row, the first at longitude nought).
-fn land_shares(counts: &CoastCounts, edge: u32, rows: u32) -> Vec<f32> {
+pub(crate) fn land_shares(counts: &CoastCounts, edge: u32, rows: u32) -> Vec<f32> {
     let columns = 2 * rows;
     let mut k = 1;
     while edge >> (k + 1) >= 2 * rows && counts.count(k + 1, Face::PosX, 0, 0).is_some() {
@@ -681,6 +815,124 @@ fn cloud_column(rows: u32, columns: &[[f64; 3]], bases: &[f64]) -> Vec<[f32; 4]>
         .collect()
 }
 
+/// ★ THE AIR UNDER THE CLOUDS over each floor texel (WP4, the weather design §18: the rain's phase by Jennings et al. 2018):
+/// the season's surface air at the sea's level of the climate cells round it (`t_k`, kelvin) in degrees Celsius, their surface
+/// humidity (`rh`, 255ths) as a share, between the cells' centres, and the texel's ground over the sea's level (nought with no
+/// ground held) — the shader reads the air at a height by the body's lapse.
+fn cloud_air(
+    rows: u32,
+    t_k: &[f64],
+    rh: &[u8],
+    ground: Option<&Arc<Vec<f32>>>,
+    drying: Option<&Drying>,
+) -> Vec<[f32; 4]> {
+    let ground = ground.filter(|g| g.len() == CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS);
+    (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
+        .map(|i| {
+            let (lat, lon) = floor_texel_place(i);
+            let t_c = cell_bilinear(rows, &|c| t_k[c], lat, lon) - FREEZING_K;
+            let humidity = cell_bilinear(rows, &|c| f64::from(rh[c]), lat, lon) / 255.0;
+            let z = ground.map_or(0.0, |g| f64::from(g[i]));
+            let evaporation = drying.map_or(0.0, |d| {
+                penman_mm_h(
+                    t_c - d.words[2] * z,
+                    humidity,
+                    cell_bilinear(rows, &|c| d.sun[c], lat, lon),
+                    cell_bilinear(rows, &|c| d.wind[c], lat, lon),
+                    cell_bilinear(rows, &|c| d.cover[c], lat, lon),
+                    d.words[0] * (-z / d.words[1]).exp(),
+                )
+            });
+            [t_c as f32, humidity as f32, z as f32, evaporation as f32]
+        })
+        .collect()
+}
+
+/// ★ THE SEASON'S DRYING (WP5 W5.2): each climate cell's season sunlight at the surface (W/m²), wind (m/s) and cover, and the
+/// body's air words (`CloudFrame::air_words`).
+struct Drying {
+    sun: Vec<f64>,
+    wind: Vec<f64>,
+    cover: Vec<f64>,
+    words: [f64; 3],
+}
+
+/// ★ PENMAN'S OPEN-WATER EVAPORATION (Penman 1948, in FAO-56's units: Allen et al. 1998), mm an hour (nought or under: none),
+/// of the air at `t_c` °C and `rh`, the season's sunlight `sun` W/m², wind `wind` m/s and cover, at the pressure `p_pa`:
+/// `E = (Δ·R_n/λ + γ·f(u)·(e_s − e_a))/(Δ + γ)`, Penman's wind function `f(u) = 6.43·(1 + 0.536·u)` mm/day/kPa; `R_n` the
+/// shortwave a wet surface keeps (FAO-56's reference albedo 0.23, named) less FAO-56's net longwave
+/// `σT⁴·(0.34 − 0.14·√e_a)·(1.35·R_s/R_so − 0.35)`, the clear-sky ratio `R_s/R_so` read as `1 − 0.75·C` (a named proxy).
+fn penman_mm_h(t_c: f64, rh: f64, sun: f64, wind: f64, cover: f64, p_pa: f64) -> f64 {
+    const SIGMA_MJ: f64 = 4.903e-9;
+    const LAMBDA_MJ_KG: f64 = 2.45;
+    let e_s = 0.6108 * (17.27 * t_c / (t_c + 237.3)).exp();
+    let e_a = rh * e_s;
+    let delta = 4098.0 * e_s / ((t_c + 237.3) * (t_c + 237.3));
+    let gamma = 0.000_665 * p_pa / 1_000.0;
+    let r_s = sun * 0.0864;
+    let clear = 1.0 - 0.75 * cover;
+    let r_nl = SIGMA_MJ
+        * (t_c + FREEZING_K).powi(4)
+        * (0.34 - 0.14 * e_a.max(0.0).sqrt())
+        * (1.35 * clear - 0.35);
+    let r_n = 0.77 * r_s - r_nl;
+    let e_day = (delta * r_n / LAMBDA_MJ_KG + gamma * 6.43 * (1.0 + 0.536 * wind) * (e_s - e_a)) / (delta + gamma);
+    (e_day / 24.0).max(0.0)
+}
+
+/// Water's freezing point, kelvin (the air's Celsius in the rain's phase law).
+const FREEZING_K: f64 = 273.15;
+
+/// The census's lapse, K/m: Earth's 6.5 K/km — the census's snow share is a reading only (the shader reads the body's own
+/// lapse from its charter).
+static FREEZING_LAPSE: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| 0.0065);
+
+/// ★ THE RAIN'S CENSUS (WP4, W4.1; the weather design §18's M-RAIN reading): the share of the globe under rain (a quarter of the
+/// cover, area-weighted), the rate where it rains at the median and the ninetieth percentile of the raining area, and the snow's
+/// share of the raining area at each texel's ground (`clouds_media.wesl`'s `rain_at`, by the census's lapse), logged with each
+/// season's air.
+fn rain_census(rows: u32, cover: &[f32], air: &[[f32; 4]], lapse: f64) {
+    let (mut raining, mut area, mut snowing, mut rain_mm) = (0.0, 0.0, 0.0, 0.0);
+    let mut rates: Vec<(f64, f64)> = Vec::new();
+    for (i, a) in air.iter().enumerate() {
+        let (lat, lon) = floor_texel_place(i);
+        let w = lat.cos();
+        area += w;
+        let c = cell_bilinear(rows, &|k| f64::from(cover[k]), lat, lon);
+        if c <= 0.0 {
+            continue;
+        }
+        let mean = ((c - 0.245) / 0.125).exp() / 24.0;
+        let share = 0.25 * c;
+        let t_c = f64::from(a[0]) - lapse * f64::from(a[2]);
+        let snow = 1.0 / (1.0 + (-10.04 + 1.41 * t_c + 0.09 * 100.0 * f64::from(a[1])).exp());
+        raining += share * w;
+        snowing += share * snow * w;
+        rain_mm += mean * w;
+        rates.push((mean / share, share * w));
+    }
+    rates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total: f64 = rates.iter().map(|r| r.1).sum();
+    let at = |q: f64| {
+        let mut acc = 0.0;
+        rates
+            .iter()
+            .find(|r| {
+                acc += r.1;
+                acc >= q * total
+            })
+            .map_or(0.0, |r| r.0)
+    };
+    tracing::info!(
+        raining_share = raining / area.max(f64::MIN_POSITIVE),
+        rate_median_mm_h = at(0.5),
+        rate_p90_mm_h = at(0.9),
+        snow_share = snowing / raining.max(f64::MIN_POSITIVE),
+        mean_rain_mm_day = 24.0 * rain_mm / area.max(f64::MIN_POSITIVE),
+        "THE CLOUDS: the rain's census (WP4): a quarter of the cover rains at the season's rain"
+    );
+}
+
 /// ★ THE CLOUDS' FLOOR (ruling B161): over each floor texel the ground ([`cloud_ground`]) and the season's condensation level
 /// of the climate cells around it (`bases`, `rows` bands south first, between the cells' centres; the poles' rows held).
 fn cloud_floor(rows: u32, bases: &[f64], ground: &[f32]) -> Vec<f32> {
@@ -755,10 +1007,11 @@ fn floor_range(floor: &[f32], column: &[[f32; 4]], foot: DVec3, reach: f64) -> (
 /// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wesl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct CoverMapUniform {
+    /// The map's centre, and the bake's seconds since its epoch ([`COVER_EPOCH`]).
     centre: Vec4,
     east: Vec4,
     north: Vec4,
-    /// The cap's angular radius, the seconds since the bake, one once baked, the body's radius.
+    /// The cap's angular radius, the seconds since its epoch, one once baked, the body's radius.
     reach: Vec4,
 }
 
@@ -767,8 +1020,12 @@ struct CoverMapUniform {
 #[derive(Clone, Debug, PartialEq)]
 struct CoverBake {
     centre: DVec3,
+    /// The map's east at its centre (the plane's other axis `centre × east`): carried along a re-centre under the anchor.
+    east: DVec3,
     reach: f64,
     seconds: f64,
+    /// The second the readers reckon the wind's carry from ([`COVER_EPOCH`]; the bake's own second without it).
+    epoch: f64,
     storms: Vec<GpuStorm>,
     record: Option<CoverKey>,
 }
@@ -821,6 +1078,14 @@ pub(crate) struct CloudFrame {
     season: Option<f64>,
     /// ★ THE CLOUDS' WATER (ruling B157): the sky body's, from its charter's air; `None` for a body with no air stated.
     water: Option<CloudWater>,
+    /// ★ WHETHER THE NEAR RAIN MAY FALL ROUND THE EYE (WP4, W4.2): the eye stands in the sky's body's own realm (never in a child
+    /// realm's cabin, SL3) and over its water.
+    rain_allowed: bool,
+    /// ★ THE SEASON'S SNOW ROWS (ruling B405, Overcast's lying snow): the sky's body's band rows and its ladder radius, m.
+    season_snow: Option<(Vec<[f32; 4]>, f64)>,
+    /// ★ THE SKY BODY'S AIR for the wet ground's drying (WP5 W5.2): its surface pressure (Pa), its scale height (m) and its lapse
+    /// (K/m), from its charter; `None` for a body that states none.
+    air_words: Option<[f64; 3]>,
     /// ★ THE LAND'S SHARE of each climate cell (ruling B157), for the record and the coast counts it was folded from (their
     /// addresses); `None` before both are here.
     land: Option<(LandKey, Arc<Vec<f32>>)>,
@@ -897,6 +1162,9 @@ impl Plugin for CloudsPlugin {
         embedded_asset!(app, "clouds_cover.wesl");
         embedded_asset!(app, "clouds_cover_map.wesl");
         bevy::shader::load_shader_library!(app, "clouds_media.wesl");
+        bevy::shader::load_shader_library!(app, "rain_law.wesl");
+        embedded_asset!(app, "rain.wesl");
+        embedded_asset!(app, "rain_particles.wesl");
         app.init_resource::<CloudFrame>()
             .add_plugins(ExtractResourcePlugin::<CloudFrame>::default());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -952,6 +1220,18 @@ pub(crate) fn publish_cloud_frame(
         .iter()
         .find(|b| Some(b.realm) == terrain.sky_realm)
         .and_then(|b| CloudWater::of(&b.charter));
+    frame.air_words = terrain
+        .sky_bodies
+        .iter()
+        .find(|b| Some(b.realm) == terrain.sky_realm)
+        .and_then(|b| {
+            let c = &b.charter;
+            Some([
+                f64::from(c.p_surf_pa?),
+                f64::from(c.scale_height_m?),
+                vd_terrain::climate::lapse_rate_k_m(c.gravity_mm_s2, c.mu_q8).to_f64(),
+            ])
+        });
     let counts = terrain
         .sky_realm
         .and_then(|r| terrain.lane.artifact(r))
@@ -986,6 +1266,10 @@ pub(crate) fn publish_cloud_frame(
     frame.seconds = terrain.cloud_seconds;
     // ★ THE SEASON (ruling B155): the terrain's reading this frame (`terrain::read_season`).
     frame.season = terrain.season;
+    frame.season_snow = terrain.sky_season_snow();
+    frame.rain_allowed = terrain.picture_realm.is_some()
+        && terrain.picture_realm == terrain.sky_realm
+        && terrain.eye_water_depth_m.is_none_or(|d| d <= 0.0);
     let now = terrain.sky_placement();
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
@@ -1030,6 +1314,133 @@ struct ResolveUniform {
     /// ★ THE EXPOSURE'S STEP (ruling B334, `eye_adaptation.rs`): this frame's camera exposure over the history's.
     exposure_step: f32,
 }
+
+/// ★ WHAT THE CLIENT STATES TO THE RAIN EACH FRAME (WP4, W4.2): `RainInput` in `clouds_march.wesl`.
+#[derive(ShaderType, Clone, Copy, Default)]
+struct RainInput {
+    /// The air's velocity relative to the eye, render space, m/s; w the frame's wall seconds.
+    air: Vec4,
+    /// The planet's north axis in render space; w the eye's integration time, s.
+    north: Vec4,
+    /// x: one where the near rain may fall round the eye (`CloudFrame::rain_allowed`); y: where the near pass ends and the far
+    /// rain's medium begins, m ([`rain_hand_over_m`]; nought with the near pass off); z: the bench's held rate
+    /// ([`RAIN_HOLD_MM_H`]); w: one with the rain drawn ([`RAIN_ON`]).
+    flags: Vec4,
+}
+
+/// ★ THE NEAR RAIN'S VIEW (WP4, W4.2): `RainView` in `rain.wesl`.
+#[derive(ShaderType, Clone, Copy, Default)]
+struct RainView {
+    view_from_clip: Mat4,
+    world_from_view: Mat4,
+    /// x: one display pixel's angle, radians; zw: the display's size, pixels.
+    pixel: Vec4,
+    /// The unjittered projection times the view's inverse (the particles' quads, `rain_particles.wesl`).
+    clip_from_world: Mat4,
+}
+
+/// ★ THE RAIN HERE's size on the card (`RainHere` in `clouds_march.wesl`): twelve four-word rows.
+const RAIN_HERE_BYTES: u64 = 12 * 16;
+
+/// ★ THE RAIN'S DROPS AND THE SNOW'S FLAKES, OVERCAST'S (ruling B405; `rain_particles.wesl`): Overcast's falling drops and
+/// flakes ported whole. `VD_RAIN_PARTICLES=0` draws the sheets (W4.2) instead, the control; on by default.
+static RAIN_PARTICLES: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_RAIN_PARTICLES").map_or(true, |v| v.trim() != "0"));
+
+/// ★ THE SEASON'S LINE AND GAIN at a latitude whose sine is `sin_lat` (`ladder_fade.wesl`'s `season_snow_at` on the same
+/// rows: the header `[bands, …]`, then two bands a row `[line, gain, line, gain]`, each line held at the ground's top
+/// (`SEASON_TOP_M`), the bands blended between their centres); `None` with no bands.
+fn season_line_at(rows: &[[f32; 4]], sin_lat: f64) -> Option<(f64, f64)> {
+    let bands = rows.first()?[0] as usize;
+    if bands < 2 || rows.len() < 1 + bands.div_ceil(2) {
+        return None;
+    }
+    let band = |i: usize| {
+        let row = rows[1 + i / 2];
+        let (line, gain) = if i % 2 == 1 { (row[2], row[3]) } else { (row[0], row[1]) };
+        (f64::from(line), f64::from(gain))
+    };
+    let x = ((sin_lat.clamp(-1.0, 1.0).asin() / std::f64::consts::PI + 0.5) * bands as f64 - 0.5)
+        .clamp(0.0, (bands - 1) as f64);
+    let i = x.floor() as usize;
+    let j = (i + 1).min(bands - 1);
+    let ((la, ga), (lb, gb)) = (band(i), band(j));
+    let (la, lb) = (la.min(SEASON_TOP_M), lb.min(SEASON_TOP_M));
+    let w = x - i as f64;
+    Some((la + (lb - la) * w, ga + (gb - ga) * w))
+}
+
+/// The ground's top for the season's line, m over the ladder radius (`ladder_fade.wesl`'s `SEASON_TOP_M`).
+const SEASON_TOP_M: f64 = 9_100.0;
+
+/// ★ THE WEATHER'S LATTICE PERIOD, m (ruling B405; `pbr_functions.wesl`'s `WEATHER_PERIOD_M`): the skewed lattice the puddles'
+/// noise and the rain's ripples stand on, its unit cell about a third of a metre (Overcast's ripples' three cells a metre).
+const WEATHER_PERIOD_M: f64 = 1.2;
+
+/// Overcast's drops' and flakes' boxes, m a side (`rain_particles.wesl`'s `DROP_BOX`, `FLAKE_BOX`: the eye in each's middle).
+const RAIN_DROP_BOX_M: f64 = 36.0;
+const RAIN_FLAKE_BOX_M: f64 = 24.0;
+
+/// The most drops and flakes drawn together (Overcast's downpour and blizzard with the cubes' extra height, and past them).
+const RAIN_DROPS_MOST: u32 = 1 << 18;
+
+/// The size of `Falling` in `rain_particles.wesl`: four words and five four-word rows.
+const RAIN_FALLING_BYTES: u64 = 16 + 5 * 16;
+
+/// The draws' indirect words: the drops and flakes, then Overcast's splashes (`rain_particles.wesl`'s `draw_args`).
+const RAIN_DRAW_ARGS_BYTES: u64 = 2 * 16;
+
+/// ★ THE CLIENT'S WORDS each frame (`RainBox` in `rain_particles.wesl`).
+#[derive(ShaderType, Clone, Copy, Default)]
+struct RainBox {
+    /// xyz: the eye's place in the planet's frame modulo the drops' box; w: one when the drops draw.
+    eye_mod: Vec4,
+    /// xyz: the climate's wind at the eye, the planet's frame, m/s; w: the frame's step, s.
+    wind: Vec4,
+    /// xyz: the eye's down, the planet's frame; w: the wall clock, s (wrapped).
+    down: Vec4,
+    /// xyz: the eye's place modulo the flakes' box; w: the most instances drawn.
+    eye_mod_flakes: Vec4,
+    /// The rotation from the planet's frame into render space.
+    render_from_planet: Mat4,
+    /// xyz: the eye's own velocity over the planet, the planet's frame, m/s (the far rain's grid stays in the world).
+    eye_velocity: Vec4,
+}
+
+/// ★ THE EYE'S INTEGRATION TIME, s (WP4, the weather design §18): the time over which the eye sums a moving drop into a
+/// streak — Bloch's critical duration at daylight levels, ~20–30 ms (Webvision after Hart 1987; perceived smear grows to ~40
+/// ms, Burr 1980), a NAMED reading until Barlow 1958 is read at source; its rise toward ~100 ms in the dark (rod vision) by the
+/// eye's adaptation is owed.
+const EYE_INTEGRATION_S: f32 = 0.025;
+
+/// ★ THE NEAR PASS'S LAYERS (`rain.wesl`'s `CELL_DENSITY`, `CELL_ALONG_M`, `LAYER_RATIO`, `CELL_LEAST_PIXELS`): the layer whose
+/// cells across reach two display pixels ends the near pass, `d = √(1/(n·c·(q − 1)·2·δ))` for a pixel of `δ` radians — where the far
+/// rain's medium begins (W4.3).
+fn rain_hand_over_m(pixel_rad: f32) -> f32 {
+    const CELL_DENSITY: f32 = 300.0;
+    const CELL_ALONG_M: f32 = 0.3;
+    const LAYER_RATIO: f32 = 1.25;
+    const CELL_LEAST_PIXELS: f32 = 2.0;
+    (1.0 / (CELL_DENSITY
+        * CELL_ALONG_M
+        * (LAYER_RATIO - 1.0)
+        * CELL_LEAST_PIXELS
+        * pixel_rad.max(1.0e-9)))
+    .sqrt()
+}
+
+/// ★ THE BENCH'S HELD RAIN ROUND THE EYE (`VD_RAIN_HOLD_MM_H=<mm/h>`): the near pass drawn at a stated rate in place of the
+/// law's (a bench's control, to judge the drawing at heavier rain than a calm body gives); nought, the default, the law's.
+static RAIN_HOLD_MM_H: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
+    std::env::var("VD_RAIN_HOLD_MM_H")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0.0)
+});
+
+/// ★ THE RAIN'S SWITCH (`VD_RAIN=0` draws no rain, near or far: the bench's control; on by default).
+static RAIN_ON: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_RAIN").map_or(true, |v| v.trim() != "0"));
 
 /// takram's `temporalAlpha`: the share of this frame's march in the resolve's blend.
 const TEMPORAL_ALPHA: f32 = 0.1;
@@ -1173,6 +1584,16 @@ struct CloudsPipeline {
     /// ★ THE CLOUDS IN THE SKY'S LIGHT (ruling B157): the march's bindings and the air's sky-light cube, read and written.
     sky_light_layout: BindGroupLayoutDescriptor,
     sky_light: CachedComputePipelineId,
+    /// ★ THE RAIN HERE (WP4, W4.2): the march's bindings, one thread a frame.
+    rain_here: CachedComputePipelineId,
+    /// ★ THE NEAR RAIN (WP4, W4.2): its layout and shader (its pipeline a view's format's, `CloudsViews::rain_pipelines`).
+    rain_layout: BindGroupLayoutDescriptor,
+    rain_shader: Handle<Shader>,
+    /// ★ THE RAIN AS PARTICLES (ruling B404, slice R1): the step's layout and pipeline, the draw's layout and shader.
+    drops_step_layout: BindGroupLayoutDescriptor,
+    drops_step: CachedComputePipelineId,
+    drops_layout: BindGroupLayoutDescriptor,
+    drops_shader: Handle<Shader>,
     composite_shader: Handle<Shader>,
     fullscreen: VertexState,
     textures: CloudTextures,
@@ -1325,6 +1746,11 @@ fn init_clouds(
                 texture_2d(TextureSampleType::Float { filterable: true }),
             ),
             (53, uniform_buffer::<CoverMapUniform>(false)),
+            (
+                60,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (61, uniform_buffer::<CoverMapUniform>(false)),
             (54, uniform_buffer::<CloudsDrift>(false)),
             (56, uniform_buffer::<CloudWater>(false)),
             (
@@ -1335,6 +1761,12 @@ fn init_clouds(
                 59,
                 texture_2d(TextureSampleType::Float { filterable: true }),
             ),
+            (
+                62,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (63, storage_buffer_sized(false, None)),
+            (64, uniform_buffer::<RainInput>(false)),
         ),
     ));
     let march_layout = BindGroupLayoutDescriptor::new("vd_clouds_march_layout", &march_entries);
@@ -1459,6 +1891,11 @@ fn init_clouds(
                     texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
                 (53, uniform_buffer::<CoverMapUniform>(false)),
+                (
+                    60,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (61, uniform_buffer::<CoverMapUniform>(false)),
                 (54, uniform_buffer::<CloudsDrift>(false)),
                 (56, uniform_buffer::<CloudWater>(false)),
                 (
@@ -1523,6 +1960,59 @@ fn init_clouds(
         entry_point: Some("march".into()),
         ..default()
     });
+    let rain_here = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("vd_clouds_rain_here".into()),
+        layout: vec![march_layout.clone()],
+        shader_defs: cover_defs(),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wesl"),
+        entry_point: Some("rain_here_now".into()),
+        ..default()
+    });
+    let rain_layout = BindGroupLayoutDescriptor::new(
+        "vd_rain_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::FRAGMENT,
+            (
+                (0, uniform_buffer::<ViewUniform>(true)),
+                (1, storage_buffer_read_only_sized(false, None)),
+                (2, uniform_buffer::<RainView>(false)),
+                (3, texture_depth_2d()),
+            ),
+        ),
+    );
+    let drops_step_layout = BindGroupLayoutDescriptor::new(
+        "vd_rain_drops_step_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (1, storage_buffer_read_only_sized(false, None)),
+                (3, uniform_buffer::<RainBox>(false)),
+                (4, storage_buffer_sized(false, None)),
+                (8, storage_buffer_sized(false, None)),
+            ),
+        ),
+    );
+    let drops_step = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("vd_rain_drops_step".into()),
+        layout: vec![drops_step_layout.clone()],
+        shader: load_embedded_asset!(assets.as_ref(), "rain_particles.wesl"),
+        entry_point: Some("advance_drops".into()),
+        ..default()
+    });
+    let drops_layout = BindGroupLayoutDescriptor::new(
+        "vd_rain_drops_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::VERTEX_FRAGMENT,
+            (
+                (0, uniform_buffer::<ViewUniform>(true)),
+                (1, storage_buffer_read_only_sized(false, None)),
+                (3, uniform_buffer::<RainBox>(false)),
+                (5, uniform_buffer::<RainView>(false)),
+                (6, texture_depth_2d()),
+                (9, storage_buffer_read_only_sized(false, None)),
+            ),
+        ),
+    );
     let resolve = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_clouds_resolve".into()),
         layout: vec![resolve_layout.clone()],
@@ -1671,6 +2161,11 @@ fn init_clouds(
                 (
                     55,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
+                // (WP5 W5.2) the air under the clouds: the season's drying for the wet ground's bake.
+                (
+                    62,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
         ),
@@ -1869,7 +2364,7 @@ fn init_clouds(
         min_filter: FilterMode::Linear,
         ..default()
     });
-    commands.insert_resource(CloudCover::of(&device, &queue, None, None, None, None));
+    commands.insert_resource(CloudCover::of(&device, &queue, None, None, None, None, None));
     commands.insert_resource(CloudStorms::of(&device, &[]));
     commands.insert_resource(CloudsPipeline {
         out3d_layout,
@@ -1905,6 +2400,13 @@ fn init_clouds(
         cover_map,
         sky_light_layout,
         sky_light,
+        rain_here,
+        rain_layout,
+        rain_shader: load_embedded_asset!(assets.as_ref(), "rain.wesl"),
+        drops_step_layout,
+        drops_step,
+        drops_layout,
+        drops_shader: load_embedded_asset!(assets.as_ref(), "rain_particles.wesl"),
         composite_shader: load_embedded_asset!(assets.as_ref(), "clouds_composite.wesl"),
         fullscreen: fullscreen.to_vertex_state(),
         textures: CloudTextures {
@@ -1990,6 +2492,102 @@ impl SpecializedRenderPipeline for CloudsPipeline {
             }),
             ..default()
         }
+    }
+}
+
+/// ★ THE NEAR RAIN'S PIPELINE (WP4, W4.2; `rain.wesl`) for a view's format: one full-screen triangle over the display picture,
+/// premultiplied — the picture times what the drops let through, plus their light; the picture's alpha kept.
+fn rain_descriptor(pipeline: &CloudsPipeline, format: TextureFormat) -> RenderPipelineDescriptor {
+    RenderPipelineDescriptor {
+        label: Some("vd_rain".into()),
+        layout: vec![pipeline.rain_layout.clone()],
+        vertex: pipeline.fullscreen.clone(),
+        fragment: Some(FragmentState {
+            shader: pipeline.rain_shader.clone(),
+            shader_defs: {
+                let mut defs = Vec::new();
+                if *CLOUDS_DEBUG == 21 {
+                    defs.push("RAIN_DEBUG".into());
+                }
+                // The particles draw the rain (R1); the sheets keep the snow's flakes until slice R6.
+                if *RAIN_PARTICLES {
+                    defs.push("NO_RAIN_SHEETS".into());
+                }
+                defs
+            },
+            entry_point: Some("rain_fragment".into()),
+            constants: Default::default(),
+            targets: vec![Some(ColorTargetState {
+                format,
+                blend: Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::OneMinusSrcAlpha,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                }),
+                write_mask: ColorWrites::ALL,
+            })],
+        }),
+        ..default()
+    }
+}
+
+/// ★ THE RAIN'S DROPS' PIPELINE (ruling B404, slice R1; `rain_particles.wesl`) for a view's format: six vertices a drop, no
+/// vertex buffer, premultiplied as the sheets' — the picture times what the drops let through, plus their light.
+fn drops_descriptor(
+    pipeline: &CloudsPipeline,
+    format: TextureFormat,
+    kind: usize,
+) -> RenderPipelineDescriptor {
+    // 0 the drops and flakes, 1 the splashes, 2 the far rain (a full-screen triangle).
+    let (label, vertex, fragment) = [
+        ("vd_rain_drops", "drop_vertex", "drop_fragment"),
+        ("vd_rain_splashes", "splash_vertex", "splash_fragment"),
+        ("vd_rain_far", "", "far_fragment"),
+    ][kind];
+    RenderPipelineDescriptor {
+        label: Some(label.into()),
+        layout: vec![pipeline.drops_layout.clone()],
+        vertex: if kind == 2 {
+            pipeline.fullscreen.clone()
+        } else {
+            VertexState {
+                shader: pipeline.drops_shader.clone(),
+                shader_defs: Vec::new(),
+                entry_point: Some(vertex.into()),
+                buffers: Vec::new(),
+                constants: Default::default(),
+            }
+        },
+        fragment: Some(FragmentState {
+            shader: pipeline.drops_shader.clone(),
+            shader_defs: Vec::new(),
+            entry_point: Some(fragment.into()),
+            constants: Default::default(),
+            targets: vec![Some(ColorTargetState {
+                format,
+                blend: Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::OneMinusSrcAlpha,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                }),
+                write_mask: ColorWrites::ALL,
+            })],
+        }),
+        ..default()
     }
 }
 
@@ -2160,11 +2758,15 @@ struct ShadowMap {
     marched_at: [f64; SHADOW_CASCADES as usize],
     mask: UniformBuffer<UVec4>,
     statement: UniformBuffer<CloudShadowUniform>,
-    /// ★ THE VIEW'S COVER MAP (ruling B153): its texture, its statement and what it was last baked for.
-    _cover_texture: Texture,
-    cover_view: TextureView,
+    /// ★ THE VIEW'S COVER MAP (ruling B153): its texture, its statement and what it was last baked for — two textures,
+    /// the current one `cover_cur` and the one before it while it fades out ([`COVER_FADE`]), with its statement.
+    _cover_textures: [Texture; 2],
+    cover_views: [TextureView; 2],
+    cover_cur: usize,
     cover_statement: UniformBuffer<CoverMapUniform>,
+    cover_prev_statement: UniformBuffer<CoverMapUniform>,
     cover_baked: Option<CoverBake>,
+    cover_fade: Option<CoverFade>,
 }
 
 impl ShadowMap {
@@ -2188,21 +2790,26 @@ impl ShadowMap {
             dimension: Some(TextureViewDimension::D2Array),
             ..default()
         });
-        let cover_texture = device.create_texture(&TextureDescriptor {
-            label: Some("vd_clouds_cover_map"),
-            size: Extent3d {
-                width: COVER_MAP_SIZE,
-                height: COVER_MAP_SIZE,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba16Float,
-            usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let cover_view = cover_texture.create_view(&TextureViewDescriptor::default());
+        let cover_texture = || {
+            device.create_texture(&TextureDescriptor {
+                label: Some("vd_clouds_cover_map"),
+                size: Extent3d {
+                    width: cover_map_size(),
+                    height: cover_map_size(),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let cover_textures = [cover_texture(), cover_texture()];
+        let cover_views = cover_textures
+            .each_ref()
+            .map(|t| t.create_view(&TextureViewDescriptor::default()));
         ShadowMap {
             _texture: texture,
             view,
@@ -2210,10 +2817,13 @@ impl ShadowMap {
             marched_at: [f64::NEG_INFINITY; SHADOW_CASCADES as usize],
             mask: UniformBuffer::default(),
             statement: UniformBuffer::default(),
-            _cover_texture: cover_texture,
-            cover_view,
+            _cover_textures: cover_textures,
+            cover_views,
+            cover_cur: 0,
             cover_statement: UniformBuffer::default(),
+            cover_prev_statement: UniformBuffer::default(),
             cover_baked: None,
+            cover_fade: None,
         }
     }
 }
@@ -2326,6 +2936,11 @@ struct CloudCover {
     column_view: TextureView,
     _column_texture: Texture,
     column: Vec<[f32; 4]>,
+    /// ★ THE AIR UNDER THE CLOUDS (WP4, the weather design §18: the rain's phase): its texture on the floor's grid — the
+    /// season's surface air at the sea's level (°C), the surface humidity (nought to one) and the ground under the texel (metres
+    /// over the sea's level) — one empty texel with no record's air.
+    air_view: TextureView,
+    _air_texture: Texture,
 }
 
 /// An f32 as IEEE half-float bits, rounded to nearest (the climate's values lie well inside a half's range).
@@ -2442,6 +3057,7 @@ impl CloudCover {
         season: Option<f64>,
         land: Option<&Arc<Vec<f32>>>,
         ground: Option<&Arc<Vec<f32>>>,
+        air_words: Option<[f64; 3]>,
     ) -> CloudCover {
         let step = record.zip(season).map(|(r, l)| season_step(l, r.seasons));
         let year = record.and_then(|r| {
@@ -2454,7 +3070,7 @@ impl CloudCover {
         let winds = record.and_then(|r| step.and_then(|k| season_wind(r, k)));
         let (mut mean_wind, mut max_wind) = (0.0, 0.0);
         let mut cell_winds = Vec::new();
-        let (width, height, data) = match year {
+        let (width, height, data) = match year.as_ref() {
             Some((r, cover)) => {
                 let (rows, columns) = (r.rows as usize, 2 * r.rows as usize);
                 let mut cells = Vec::with_capacity(cover.len());
@@ -2607,6 +3223,62 @@ impl CloudCover {
             TextureDataOrder::LayerMajor,
             &column_data,
         );
+        // ★ THE AIR UNDER THE CLOUDS (WP4, the weather design §18): the season's surface air at the sea's level and the
+        // surface humidity of the climate cells round each floor texel, between their centres, and the texel's ground.
+        // ★ (WP5 W5.2) and the drying of wet ground there: Penman's open-water evaporation of the season (its fourth channel).
+        let drying = match (
+            step.zip(record).and_then(|(k, r)| season_sun(r, k)),
+            winds.as_ref(),
+            year.as_ref(),
+            air_words,
+        ) {
+            (Some(sun), Some(w), Some((_, cover)), Some(words)) => Some(Drying {
+                sun,
+                wind: w.iter().map(|(e, n)| e.hypot(*n)).collect(),
+                cover: cover.iter().map(|c| f64::from(*c)).collect(),
+                words,
+            }),
+            _ => None,
+        };
+        let air = match (record, step.zip(record).and_then(|(k, r)| season_air(r, k))) {
+            (Some(r), Some(t_k)) if r.rh.len() == t_k.len() => {
+                cloud_air(r.rows, &t_k, &r.rh, ground, drying.as_ref())
+            }
+            _ => Vec::new(),
+        };
+        if let (false, Some((r, cover))) = (air.is_empty(), year.as_ref()) {
+            rain_census(r.rows, cover, &air, *FREEZING_LAPSE);
+        }
+        let (air_width, air_height, air_data) = if air.is_empty() {
+            (1, 1, vec![0u8; 8])
+        } else {
+            (
+                CLOUD_FLOOR_COLUMNS as u32,
+                CLOUD_FLOOR_ROWS as u32,
+                air.iter()
+                    .flat_map(|c| c.iter().flat_map(|v| half_bits(*v).to_le_bytes()))
+                    .collect(),
+            )
+        };
+        let air_texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("vd_clouds_air"),
+                size: Extent3d {
+                    width: air_width,
+                    height: air_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            &air_data,
+        );
         let floor_texture = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
@@ -2647,6 +3319,8 @@ impl CloudCover {
             column_view: column_texture.create_view(&TextureViewDescriptor::default()),
             _column_texture: column_texture,
             column,
+            air_view: air_texture.create_view(&TextureViewDescriptor::default()),
+            _air_texture: air_texture,
         }
     }
 }
@@ -2661,6 +3335,27 @@ struct CloudsViews {
     /// ★ THE DRIFT'S STATEMENT this frame (ruling B153), one for every view.
     drift: UniformBuffer<CloudsDrift>,
     frame: u32,
+    /// ★ THE RAIN (WP4, W4.2), each view's: what the client states to it, the rain here (written by the card, read by the near
+    /// pass), the near pass's view, and the eye's last place on the planet with its wall instant (the eye's own motion).
+    rains: std::collections::BTreeMap<Entity, ViewRain>,
+    /// The near rain's pipeline for each view format met.
+    rain_pipelines: Vec<(TextureFormat, CachedRenderPipelineId)>,
+    /// The rain's drops', splashes' and far rain's pipelines for each view format met (ruling B405).
+    drop_pipelines: Vec<(TextureFormat, [CachedRenderPipelineId; 3])>,
+}
+
+/// ★ A VIEW'S RAIN (WP4, W4.2).
+struct ViewRain {
+    input: UniformBuffer<RainInput>,
+    here: Buffer,
+    view: UniformBuffer<RainView>,
+    last_eye: Option<(DVec3, std::time::Instant)>,
+    /// ★ THE DROPS AND FLAKES (ruling B405): what has fallen (the card's, kept between frames), the draw's indirect words (the
+    /// step's), the client's words this frame, and the wall clock's start.
+    falling: Buffer,
+    draw_args: Buffer,
+    rain_box: UniformBuffer<RainBox>,
+    started: std::time::Instant,
 }
 
 /// A view's textures and composite pipeline this frame: the march, the motion, the resolve this frame writes and the one it
@@ -2676,9 +3371,22 @@ struct CloudsView {
     shadow_mask: u32,
     /// ★ The view's cover map (ruling B153), and whether the shadow's pass bakes it this frame.
     cover_map: TextureView,
+    /// The map before the last bake ([`COVER_FADE`]; read only while it fades out).
+    cover_prev: TextureView,
     bake_cover: bool,
     size: UVec2,
     composite: CachedRenderPipelineId,
+    /// ★ THE RAIN (WP4, W4.2): the rain here (the card's), what the client states to it, the near pass's view and pipeline.
+    rain_here: Buffer,
+    rain_input: Buffer,
+    rain_view: Buffer,
+    rain_pipeline: Option<CachedRenderPipelineId>,
+    /// ★ THE DROPS AND FLAKES (ruling B405): what has fallen, the draw's words, the client's words and the draw's pipeline.
+    falling: Buffer,
+    draw_args: Buffer,
+    rain_box: Buffer,
+    /// The drops' and flakes' pipeline, the splashes', the far rain's.
+    drop_pipeline: Option<[CachedRenderPipelineId; 3]>,
 }
 
 /// A march-sized texture of this pass from the cache, by its label (a distinct label keeps its texture frame to frame).
@@ -2770,7 +3478,7 @@ fn prepare_clouds(
         )
     });
     if address != cover.from {
-        *cover = CloudCover::of(&device, &queue, record, frame.season, land, ground);
+        *cover = CloudCover::of(&device, &queue, record, frame.season, land, ground, frame.air_words);
         for map in state.shadow_maps.values_mut() {
             map.marched = None;
         }
@@ -2892,15 +3600,36 @@ fn prepare_clouds(
                 "THE CLOUDS: the shell over the eye's cap (ruling B161)"
             );
         }
-        let texel_rad = 2.0 * reach / f64::from(COVER_MAP_SIZE);
+        // (Under the anchor the map's own reach is the cap's and the share the foot may wander: `COVER_MAP_ANCHOR_SHARE`.)
+        let cap_reach = reach;
+        let reach = if *COVER_ANCHOR {
+            reach * (1.0 + COVER_MAP_ANCHOR_SHARE)
+        } else {
+            reach
+        };
+        let texel_rad = 2.0 * reach / f64::from(cover_map_size());
+        let recentre = if *COVER_ANCHOR {
+            COVER_MAP_ANCHOR_SHARE * cap_reach
+        } else {
+            COVER_MAP_EYE_TEXELS * texel_rad
+        };
         let cover_ready = shadow_ready
             && cache.get_compute_pipeline(pipeline.cover_map).is_some()
             && cache.get_compute_pipeline(pipeline.parent_sample).is_some()
             && cache.get_compute_pipeline(pipeline.parent_table).is_some();
+        // The fastest wind's carry since a second `since`, radians (the epoch's share of the anchor's margin).
+        let epoch_on = *COVER_ANCHOR && *COVER_EPOCH;
+        let drift_rad = |since: f64| {
+            if epoch_on {
+                cover.max_wind * (now_s - since).max(0.0) / radius
+            } else {
+                0.0
+            }
+        };
         let stale = shadow_map.cover_baked.as_ref().is_none_or(|b| {
             b.reach != reach
                 || b.record != cover.from
-                || b.centre.angle_between(foot) > COVER_MAP_EYE_TEXELS * texel_rad
+                || b.centre.angle_between(foot) + drift_rad(b.epoch) > recentre
                 || now_s < b.seconds
                 || cover.max_wind * (now_s - b.seconds)
                     > COVER_MAP_DRIFT_TEXELS * texel_rad * radius
@@ -2932,36 +3661,58 @@ fn prepare_clouds(
             }
             // (16: baked every frame where it stands — the bake's own repeatability.)
             16 => (cover_ready, foot, reach),
-            _ => (stale && cover_ready, foot, reach),
+            // ([`COVER_FADE`]: no bake while the last one fades in.)
+            _ => (
+                stale && cover_ready && shadow_map.cover_fade.is_none(),
+                foot,
+                reach,
+            ),
         };
+        // Under the anchor a bake of the same reach keeps the map's centre and axes, or moves them by whole texels
+        // ([`anchored_frame`]); a new reach, the bench's views and the before stand the map on the foot.
+        // ([`COVER_EPOCH`]: the epoch kept while its drift is within half the margin, the re-centre then taking the rest.)
+        let (centre, east, epoch) = match &shadow_map.cover_baked {
+            Some(b) if *COVER_ANCHOR && b.reach == reach && centre == foot => {
+                let epoch = if epoch_on && now_s >= b.epoch && drift_rad(b.epoch) <= 0.5 * recentre
+                {
+                    b.epoch
+                } else {
+                    now_s
+                };
+                let (centre, east) =
+                    anchored_frame(b, foot, recentre - drift_rad(epoch), texel_rad);
+                (centre, east, epoch)
+            }
+            _ => (centre, cover_east(centre), now_s),
+        };
+        // ([`COVER_FADE`]: a bake over a map writes the other texture and keeps the old map fading out; the bench's every-frame
+        // views and the before bake in place.)
+        let fade_on = *COVER_FADE && *COVER_ANCHOR && !matches!(*CLOUDS_DEBUG, 14..=16);
+        let mut fade_began = false;
+        if bake_cover && fade_on {
+            if let Some(old) = shadow_map.cover_baked.take() {
+                shadow_map.cover_fade = Some(CoverFade {
+                    bake: old,
+                    since: std::time::Instant::now(),
+                    halfway_marched: false,
+                });
+                fade_began = true;
+            }
+            shadow_map.cover_cur ^= 1;
+        }
         if bake_cover {
             shadow_map.cover_baked = Some(CoverBake {
                 centre,
+                east,
                 reach,
                 seconds: now_s,
+                epoch,
                 storms: frame.storms.clone(),
                 record: cover.from,
             });
         }
         let cover_statement = match &shadow_map.cover_baked {
-            Some(b) => {
-                let mut east = DVec3::Z.cross(b.centre);
-                if east.length_squared() < 1.0e-12 {
-                    east = DVec3::X.cross(b.centre);
-                }
-                let east = east.normalize();
-                CoverMapUniform {
-                    centre: b.centre.as_vec3().extend(0.0),
-                    east: east.as_vec3().extend(0.0),
-                    north: b.centre.cross(east).as_vec3().extend(0.0),
-                    reach: Vec4::new(
-                        b.reach as f32,
-                        (now_s - b.seconds) as f32,
-                        1.0,
-                        radius as f32,
-                    ),
-                }
-            }
+            Some(b) => cover_uniform(b, now_s, 1.0, radius),
             None => CoverMapUniform {
                 reach: Vec4::new(reach as f32, 0.0, 0.0, radius as f32),
                 ..default()
@@ -2969,6 +3720,35 @@ fn prepare_clouds(
         };
         shadow_map.cover_statement.set(cover_statement);
         shadow_map.cover_statement.write_buffer(&device, &queue);
+        // ★ THE OLD MAP'S FADE ([`COVER_FADE`]): its weight by the display's time since the bake; the cascades marched again
+        // halfway and as it ends (the shadows of the mixed cover), the fade then dropped.
+        let mut fade_remarch = false;
+        let old_weight = match &mut shadow_map.cover_fade {
+            Some(f) => {
+                let w = 1.0 - (f.since.elapsed().as_secs_f64() / COVER_MAP_FADE_S).clamp(0.0, 1.0);
+                if w <= 0.5 && !f.halfway_marched {
+                    f.halfway_marched = true;
+                    fade_remarch = true;
+                }
+                w
+            }
+            None => 0.0,
+        };
+        if shadow_map.cover_fade.is_some() && old_weight <= 0.0 {
+            shadow_map.cover_fade = None;
+            fade_remarch = true;
+        }
+        let prev_statement = match &shadow_map.cover_fade {
+            Some(f) => cover_uniform(&f.bake, now_s, old_weight as f32, radius),
+            None => CoverMapUniform {
+                reach: cover_statement.reach.with_z(0.0),
+                ..cover_statement
+            },
+        };
+        shadow_map.cover_prev_statement.set(prev_statement);
+        shadow_map
+            .cover_prev_statement
+            .write_buffer(&device, &queue);
         // ★ THE MAP: its geometry over this eye in the planet's frame, the cascades that moved since their last march (all
         // of them under a new sun or a new cover map; ruling B153: each by its own texel's drift since its own march), and
         // the readers' statement — no cascades without a sun.
@@ -2994,8 +3774,9 @@ fn prepare_clouds(
                                 > SHADOW_DRIFT_TEXELS * geometry.texel(i)
                     })
                     .fold(0, |mask, i| mask | 1 << i);
-                // (The bench's view 11 marches every cascade every frame: the map's whole cost.)
-                let mask = if bake_cover || *CLOUDS_DEBUG == 11 {
+                // (The bench's view 11 marches every cascade every frame: the map's whole cost. Under [`COVER_FADE`] a bake
+                // that begins a fade waits for its middle and its end.)
+                let mask = if (bake_cover && !fade_began) || fade_remarch || *CLOUDS_DEBUG == 11 {
                     (1 << SHADOW_CASCADES) - 1
                 } else {
                     geometry.changed_since(shadow_map.marched.as_ref()) | drifted
@@ -3029,6 +3810,26 @@ fn prepare_clouds(
             }
             None => (CloudShadowUniform::default(), 0),
         };
+        // ★ THE WET GROUND'S MAP (WP5 W5.2): the cover map's frame this frame (its third channel the wetness the ground reads).
+        let mut statement = statement;
+        statement.wet_centre = cover_statement.centre;
+        statement.wet_east = cover_statement.east;
+        statement.wet_north = cover_statement.north;
+        statement.wet_reach = cover_statement.reach;
+        // ★ THE WEATHER'S LATTICE AT THE EYE (ruling B405, Overcast's puddles and ripples): the eye's place split in f64 on each
+        // body plane, so the lighting adds each pixel's small offset from the eye and every cell is the world's own.
+        let [wx, wy, wz] = vd_client::ground_lattice::split(eye.to_array(), WEATHER_PERIOD_M).map(|p| UVec4::from_array(p.words()));
+        statement.weather_x = wx;
+        statement.weather_y = wy;
+        statement.weather_z = wz;
+        // ★ THE SNOW LYING (ruling B405, Overcast's `snow.gdshaderinc`): the season's line at the eye's latitude as a radius
+        // from the body's centre, m, and the depth a metre over it — the ground's own rows (`ladder_fade.wesl`'s
+        // `season_snow_at`); each lit surface reads its own height against them.
+        statement.snow_line = frame
+            .season_snow
+            .as_ref()
+            .and_then(|(rows, ladder)| season_line_at(rows, eye.z / eye.length()).map(|(line, gain)| (line, gain, *ladder)))
+            .map_or(Vec4::ZERO, |(line, gain, ladder)| Vec4::new((ladder + line) as f32, gain as f32, 1.0, 0.0));
         shadow_map.statement.set(statement);
         shadow_map.statement.write_buffer(&device, &queue);
         shadow_map.mask.set(UVec4::new(shadow_mask, 0, 0, 0));
@@ -3037,10 +3838,12 @@ fn prepare_clouds(
             commands.entity(entity).insert(ViewCloudShadow {
                 texture: shadow_map.view.clone(),
                 uniform: buffer.clone(),
+                wet: shadow_map.cover_views[shadow_map.cover_cur].clone(),
             });
         }
         let shadow_view = shadow_map.view.clone();
-        let cover_map = shadow_map.cover_view.clone();
+        let cover_map = shadow_map.cover_views[shadow_map.cover_cur].clone();
+        let cover_prev = shadow_map.cover_views[shadow_map.cover_cur ^ 1].clone();
         let uniform = state.uniforms.entry(entity).or_default();
         uniform.set(CloudsUniform {
             view_from_clip: projection.inverse(),
@@ -3086,6 +3889,143 @@ fn prepare_clouds(
         *last_exposure = camera.exposure;
         *resolved_frames = if continues { *resolved_frames + 1 } else { 1 };
         let composite = composites.specialize(&cache, &pipeline, view.target_format);
+        // ★ THE RAIN (WP4, W4.2): the air's velocity relative to the eye (the climate's wind there less the eye's own motion on
+        // the planet, by the wall clock), the planet's north and the eye's integration time for the card's rain here; the near
+        // pass's unjittered rays at the display's pixel.
+        let wall = std::time::Instant::now();
+        let rain = state.rains.entry(entity).or_insert_with(|| ViewRain {
+            input: UniformBuffer::default(),
+            here: device.create_buffer(&BufferDescriptor {
+                label: Some("vd_rain_here"),
+                size: RAIN_HERE_BYTES,
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
+            view: UniformBuffer::default(),
+            last_eye: None,
+            falling: device.create_buffer(&BufferDescriptor {
+                label: Some("vd_rain_falling"),
+                size: RAIN_FALLING_BYTES,
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
+            started: wall,
+            draw_args: device.create_buffer(&BufferDescriptor {
+                label: Some("vd_rain_draw_args"),
+                size: RAIN_DRAW_ARGS_BYTES,
+                usage: BufferUsages::STORAGE | BufferUsages::INDIRECT,
+                mapped_at_creation: false,
+            }),
+            rain_box: UniformBuffer::default(),
+        });
+        let (eye_velocity, dt) = match rain.last_eye {
+            Some((last, at)) => {
+                let dt = wall.duration_since(at).as_secs_f64();
+                if dt > 0.0 && dt < 1.0 {
+                    ((eye - last) / dt, dt)
+                } else {
+                    (DVec3::ZERO, 0.0)
+                }
+            }
+            None => (DVec3::ZERO, 0.0),
+        };
+        rain.last_eye = Some((eye, wall));
+        let air_render = facing * (cover.wind_at(eye) - eye_velocity);
+        let north_render = facing * DVec3::Z;
+        rain.input.set(RainInput {
+            air: air_render.as_vec3().extend(dt as f32),
+            north: north_render.as_vec3().extend(EYE_INTEGRATION_S),
+            flags: Vec4::new(
+                f32::from(u8::from(frame.rain_allowed)),
+                if !*RAIN_ON {
+                    0.0
+                } else if *RAIN_PARTICLES {
+                    // Overcast's drops and flakes are the near rain's elements; the law's medium runs from the eye.
+                    1.0
+                } else {
+                    rain_hand_over_m(2.0 / (projection.y_axis.y * target_size.y as f32))
+                },
+                *RAIN_HOLD_MM_H,
+                f32::from(u8::from(*RAIN_ON)),
+            ),
+        });
+        rain.input.write_buffer(&device, &queue);
+        rain.view.set(RainView {
+            view_from_clip: projection.inverse(),
+            world_from_view: view.world_from_view.to_matrix(),
+            pixel: Vec4::new(
+                2.0 / (projection.y_axis.y * target_size.y as f32),
+                0.0,
+                target_size.x as f32,
+                target_size.y as f32,
+            ),
+            clip_from_world: projection * view.world_from_view.to_matrix().inverse(),
+        });
+        rain.view.write_buffer(&device, &queue);
+        // ★ THE DROPS' AND FLAKES' BOXES (ruling B405): the eye's place modulo each box in the planet's frame (f64 before the
+        // cast, so a drop keeps its place in the world at any distance from the planet's centre), the wind, the eye's down, the
+        // clock for the flakes' sway (wrapped at an hour: a flake's sway jumps once an hour, registered).
+        let modulo = |side: f64| DVec3::new(eye.x.rem_euclid(side), eye.y.rem_euclid(side), eye.z.rem_euclid(side));
+        let clock = wall.duration_since(rain.started).as_secs_f64() % 3_600.0;
+        rain.rain_box.set(RainBox {
+            eye_mod: modulo(RAIN_DROP_BOX_M)
+                .as_vec3()
+                .extend(f32::from(u8::from(*RAIN_ON && *RAIN_PARTICLES))),
+            wind: cover.wind_at(eye).as_vec3().extend(dt as f32),
+            down: (-eye.normalize()).as_vec3().extend(clock as f32),
+            eye_mod_flakes: modulo(RAIN_FLAKE_BOX_M)
+                .as_vec3()
+                .extend(RAIN_DROPS_MOST as f32),
+            render_from_planet: Mat4::from_quat(facing.as_quat()),
+            eye_velocity: eye_velocity.as_vec3().extend(0.0),
+        });
+        rain.rain_box.write_buffer(&device, &queue);
+        // (Overcast's drops and flakes, ruling B405, draw both kinds; the sheets only as the control.)
+        let rain_pipeline = if *RAIN_ON && !*RAIN_PARTICLES {
+            let format = view.target_format;
+            Some(
+                match state.rain_pipelines.iter().find(|(f, _)| *f == format) {
+                    Some((_, id)) => *id,
+                    None => {
+                        let id = cache.queue_render_pipeline(rain_descriptor(&pipeline, format));
+                        state.rain_pipelines.push((format, id));
+                        id
+                    }
+                },
+            )
+        } else {
+            None
+        };
+        let drop_pipeline = if *RAIN_ON && *RAIN_PARTICLES {
+            let format = view.target_format;
+            Some(
+                match state.drop_pipelines.iter().find(|(f, _)| *f == format) {
+                    Some((_, ids)) => *ids,
+                    None => {
+                        let ids = [0, 1, 2]
+                            .map(|k| cache.queue_render_pipeline(drops_descriptor(&pipeline, format, k)));
+                        state.drop_pipelines.push((format, ids));
+                        ids
+                    }
+                },
+            )
+        } else {
+            None
+        };
+        let (rain_here, rain_input, rain_view, falling, draw_args, rain_box) = {
+            let rain = &state.rains[&entity];
+            (
+                rain.here.clone(),
+                rain.input.buffer().cloned(),
+                rain.view.buffer().cloned(),
+                rain.falling.clone(),
+                rain.draw_args.clone(),
+                rain.rain_box.buffer().cloned(),
+            )
+        };
+        let (Some(rain_input), Some(rain_view), Some(rain_box)) = (rain_input, rain_view, rain_box) else {
+            continue;
+        };
         once(&PREPARED, || {
             tracing::info!(
                 ?size,
@@ -3102,13 +4042,23 @@ fn prepare_clouds(
             shadow_map: shadow_view,
             shadow_mask,
             cover_map,
+            cover_prev,
             bake_cover,
             size,
             composite,
+            rain_here,
+            rain_input,
+            rain_view,
+            rain_pipeline,
+            falling,
+            draw_args,
+            rain_box,
+            drop_pipeline,
         });
         seen.insert(entity);
     }
     state.uniforms.retain(|entity, _| seen.contains(entity));
+    state.rains.retain(|entity, _| seen.contains(entity));
     state.resolves.retain(|entity, _| seen.contains(entity));
     state.shadow_maps.retain(|entity, _| seen.contains(entity));
 }
@@ -3422,6 +4372,7 @@ fn march_group<'w>(
     let map = state.shadow_maps.get(&view_entity)?;
     let shadow = map.statement.binding()?;
     let cover_map = map.cover_statement.binding()?;
+    let cover_prev = map.cover_prev_statement.binding()?;
     let drift = state.drift.binding()?;
     let clouds_view = inputs.clouds_view;
     let air = inputs.air;
@@ -3462,10 +4413,15 @@ fn march_group<'w>(
     entries.extend_from_slice(&BindGroupEntries::with_indices((
         (52, &clouds_view.cover_map),
         (53, cover_map),
+        (60, &clouds_view.cover_prev),
+        (61, cover_prev),
         (54, drift),
         (56, textures.water.as_entire_binding()),
         (58, &cover.floor_view),
         (59, &cover.column_view),
+        (62, &cover.air_view),
+        (63, clouds_view.rain_here.as_entire_binding()),
+        (64, clouds_view.rain_input.as_entire_binding()),
     )));
     let layout = match cube {
         Some(cube) => {
@@ -3626,12 +4582,13 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
     {
         return;
     }
-    let Some((Some(statement), Some(mask), Some(cover_map), Some(drift))) =
+    let Some((Some(statement), Some(mask), Some(cover_map), Some(cover_prev), Some(drift))) =
         state.shadow_maps.get(&view_entity).map(|m| {
             (
                 m.statement.binding(),
                 m.mask.binding(),
                 m.cover_statement.binding(),
+                m.cover_prev_statement.binding(),
                 state.drift.binding(),
             )
         })
@@ -3661,6 +4618,7 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
                 (53, cover_map.clone()),
                 (54, drift.clone()),
                 (55, &clouds_view.cover_map),
+                (62, &cover.air_view),
             )),
         );
         let diagnostics = ctx.diagnostic_recorder();
@@ -3674,7 +4632,7 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
         let span = diagnostics.pass_span(&mut pass, "vd_clouds_cover_map");
         pass.set_pipeline(bake);
         pass.set_bind_group(0, &group, &[]);
-        let groups = COVER_MAP_SIZE.div_ceil(MARCH_GROUP);
+        let groups = cover_map_size().div_ceil(MARCH_GROUP);
         pass.dispatch_workgroups(groups, groups, 1);
         span.end(&mut pass);
     }
@@ -3703,6 +4661,8 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
             (50, &textures.parent_table),
             (52, &clouds_view.cover_map),
             (53, cover_map),
+            (60, &clouds_view.cover_prev),
+            (61, cover_prev),
             (54, drift),
             (56, textures.water.as_entire_binding()),
             (58, &cover.floor_view),
@@ -3893,6 +4853,52 @@ fn clouds_pass(
             tracing::info!(size = ?clouds_view.size, "THE CLOUDS: the first march dispatched");
         });
     }
+    // ★ THE RAIN HERE (WP4, W4.2): one thread on the march's bindings, after the march (the shadow map already marched).
+    if let (true, Some(rain_here)) = (*RAIN_ON, cache.get_compute_pipeline(pipeline.rain_here)) {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_clouds_rain_here"),
+                timestamp_writes: None,
+            });
+        pass.set_pipeline(rain_here);
+        pass.set_bind_group(
+            0,
+            &march_group,
+            &[
+                air_index.index(),
+                settings_index.index(),
+                view_offset.offset,
+                lights_offset.offset,
+            ],
+        );
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    // ★ THE DROPS' STEP (ruling B404, slice R1): after the rain here (their rate), each drop moved and the draw's count written.
+    if let (true, Some(step)) = (
+        clouds_view.drop_pipeline.is_some(),
+        cache.get_compute_pipeline(pipeline.drops_step),
+    ) {
+        let group = device.create_bind_group(
+            "vd_rain_drops_step_group",
+            &cache.get_bind_group_layout(&pipeline.drops_step_layout),
+            &BindGroupEntries::with_indices((
+                (1, clouds_view.rain_here.as_entire_binding()),
+                (3, clouds_view.rain_box.as_entire_binding()),
+                (4, clouds_view.draw_args.as_entire_binding()),
+                (8, clouds_view.falling.as_entire_binding()),
+            )),
+        );
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_rain_drops_step"),
+                timestamp_writes: None,
+            });
+        pass.set_pipeline(step);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
     // ★ THE RESOLVE (step K4): this frame's march over the planet-carried history.
     let Some(resolve_uniform) = state
         .resolves
@@ -3938,6 +4944,58 @@ fn clouds_pass(
             (1, &textures.march_sampler),
         )),
     );
+    // ★ THE NEAR RAIN (WP4, W4.2): its group, drawn in the composite's pass after the clouds.
+    let rain = clouds_view
+        .rain_pipeline
+        .and_then(|id| cache.get_render_pipeline(id))
+        .zip(
+            world
+                .get_resource::<ViewUniforms>()
+                .and_then(|v| v.uniforms.binding()),
+        )
+        .map(|(rain_pipeline, view_binding)| {
+            let group = device.create_bind_group(
+                "vd_rain_group",
+                &cache.get_bind_group_layout(&pipeline.rain_layout),
+                &BindGroupEntries::with_indices((
+                    (0, view_binding),
+                    (1, clouds_view.rain_here.as_entire_binding()),
+                    (2, clouds_view.rain_view.as_entire_binding()),
+                    (3, depth),
+                )),
+            );
+            (rain_pipeline, group)
+        });
+    // ★ THE DROPS (ruling B404, slice R1): their group, drawn after the sheets in the composite's pass.
+    let drops = clouds_view
+        .drop_pipeline
+        .and_then(|[a, b, f]| {
+            cache
+                .get_render_pipeline(a)
+                .zip(cache.get_render_pipeline(b))
+                .zip(cache.get_render_pipeline(f))
+        })
+        .zip(
+            world
+                .get_resource::<ViewUniforms>()
+                .and_then(|v| v.uniforms.binding()),
+        )
+        .map(|(drop_pipeline, view_binding)| {
+            let group = device.create_bind_group(
+                "vd_rain_drops_group",
+                &cache.get_bind_group_layout(&pipeline.drops_layout),
+                &BindGroupEntries::with_indices((
+                    (0, view_binding),
+                    (1, clouds_view.rain_here.as_entire_binding()),
+                    (3, clouds_view.rain_box.as_entire_binding()),
+                    (5, clouds_view.rain_view.as_entire_binding()),
+                    (6, depth),
+                    (9, clouds_view.falling.as_entire_binding()),
+                )),
+            );
+            (drop_pipeline, group)
+        });
+    let drops = drops.map(|(((drops, splashes), far), group)| (drops, splashes, far, group));
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("vd_clouds_composite"),
         color_attachments: &[Some(target.get_color_attachment())],
@@ -3951,6 +5009,27 @@ fn clouds_pass(
     pass.set_bind_group(0, &composite_group, &[]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
+    if let Some((rain_pipeline, group)) = rain.as_ref() {
+        let span = diagnostics.pass_span(&mut pass, "vd_rain");
+        pass.set_render_pipeline(rain_pipeline);
+        pass.set_bind_group(0, group, &[view_offset.offset]);
+        pass.draw(0..3, 0..1);
+        span.end(&mut pass);
+    }
+    if let Some((drop_pipeline, splash_pipeline, far_pipeline, group)) = drops.as_ref() {
+        let span = diagnostics.pass_span(&mut pass, "vd_rain_drops");
+        // Overcast's order: the far rain under the near drops and splashes.
+        pass.set_render_pipeline(far_pipeline);
+        pass.set_bind_group(0, group, &[view_offset.offset]);
+        pass.draw(0..3, 0..1);
+        pass.set_render_pipeline(splash_pipeline);
+        pass.set_bind_group(0, group, &[view_offset.offset]);
+        pass.draw_indirect(&clouds_view.draw_args, 16);
+        pass.set_render_pipeline(drop_pipeline);
+        pass.set_bind_group(0, group, &[view_offset.offset]);
+        pass.draw_indirect(&clouds_view.draw_args, 0);
+        span.end(&mut pass);
+    }
 }
 
 #[cfg(test)]
@@ -3970,6 +5049,82 @@ mod tests {
 
     /// A star's disc as wide as the Sun's from Earth, radians.
     const DISC: f64 = 0.0093;
+
+    /// A place's texel coordinates in a cover map of centre `c`, east `e` and texel `texel` (radians): the azimuthal
+    /// equidistant plane's, in texels from the centre.
+    fn texel_of(c: DVec3, e: DVec3, texel: f64, n: DVec3) -> DVec2 {
+        let north = c.cross(e);
+        let t = DVec2::new(n.dot(e), n.dot(north));
+        t.normalize_or_zero() * c.angle_between(n) / texel
+    }
+
+    /// ★ THE ANCHORED MAP (2026-12-16, the descent's blinking cumulus): within the re-centre distance a bake keeps its centre
+    /// and axes; past it the map moves by whole texels and its new texels' centres fall on the old grid's — MEASURED for a
+    /// 1 500 km cap moved 1.3 times the re-centre distance, at three latitudes and bearings: within 0.001–0.044 of a texel
+    /// up to 160 km from the new centre, 0.18–0.55 at 1 100–1 700 km (the azimuthal plane is not the same plane moved).
+    #[test]
+    fn anchored_map_moves_by_whole_texels_on_its_own_grid() {
+        let reach = 1.5e6 / RADIUS;
+        let texel = 2.0 * reach * 1.25 / f64::from(COVER_MAP_SIZE + COVER_MAP_SIZE / 4);
+        let recentre = COVER_MAP_ANCHOR_SHARE * reach;
+        for (lat, lon, bearing) in [
+            (0.3_f64, 1.1_f64, 0.4_f64),
+            (-1.2, -2.0, 2.5),
+            (1.45, 0.2, -1.0),
+        ] {
+            let centre = DVec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+            let east = cover_east(centre);
+            let b = CoverBake {
+                centre,
+                east,
+                reach: reach * 1.25,
+                seconds: 0.0,
+                epoch: 0.0,
+                storms: Vec::new(),
+                record: None,
+            };
+            let north = centre.cross(east);
+            let toward = east * bearing.cos() + north * bearing.sin();
+            let near =
+                (centre * (0.5 * recentre).cos() + toward * (0.5 * recentre).sin()).normalize();
+            assert_eq!(anchored_frame(&b, near, recentre, texel), (centre, east));
+            let far =
+                (centre * (1.3 * recentre).cos() + toward * (1.3 * recentre).sin()).normalize();
+            let (c2, e2) = anchored_frame(&b, far, recentre, texel);
+            assert!(
+                c2.angle_between(far) < texel,
+                "the new centre within a texel of the foot"
+            );
+            assert!(
+                e2.dot(c2).abs() < 1.0e-12,
+                "the carried east on the new tangent plane"
+            );
+            let moved = texel_of(centre, east, texel, c2);
+            assert!(
+                (moved - moved.round()).length() < 1.0e-6,
+                "a whole-texel move: {moved}"
+            );
+            let n2 = c2.cross(e2);
+            let off_grid = |i: f64, j: f64| {
+                let off = DVec2::new(i, j) * texel;
+                let a = off.length();
+                let d = (e2 * off.x + n2 * off.y) / a;
+                let place = (c2 * a.cos() + d * a.sin()).normalize();
+                let old = texel_of(centre, east, texel, place) - DVec2::splat(0.5);
+                (old - old.round()).length()
+            };
+            let near = [(10.5, -3.5), (-24.5, 17.5), (30.5, 30.5)].map(|(i, j)| off_grid(i, j));
+            let far = [(300.5, -100.5), (-400.5, 250.5)].map(|(i, j)| off_grid(i, j));
+            assert!(
+                near.iter().all(|&d| d < 0.05),
+                "the new grid on the old near the eye: {near:?}"
+            );
+            assert!(
+                far.iter().all(|&d| d < 0.6),
+                "the new grid on the old toward the rim: {far:?}"
+            );
+        }
+    }
 
     /// The finest square holding `p` (render axes) as the vendored reader picks it — half a texel inside its edge, a metre
     /// of slack for f32 places at the planet's radius — or `None` past the map.

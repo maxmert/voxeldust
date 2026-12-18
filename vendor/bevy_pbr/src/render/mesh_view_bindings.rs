@@ -469,6 +469,11 @@ fn layout_entries(
                 texture_2d_array(TextureSampleType::Float { filterable: true }),
             ),
             (40, uniform_buffer::<crate::atmosphere::cloud_shadow::CloudShadowUniform>(false)),
+            // VOXELDUST PATCH (WP5 W5.2, 2026-12-17): the wet ground's map (the clouds' cover map).
+            (
+                41,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
         ));
     }
 
@@ -847,9 +852,13 @@ pub fn prepare_mesh_view_bind_groups(
             {
                 layout_key |= MeshPipelineViewLayoutKey::ATMOSPHERE;
                 // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the view's map, or the fallback's none.
-                let (cloud_shadow_texture, cloud_shadow_uniform) = cloud_shadow.map_or(
-                    (&cloud_shadow_fallback.texture, &cloud_shadow_fallback.uniform),
-                    |s| (&s.texture, &s.uniform),
+                let (cloud_shadow_texture, cloud_shadow_uniform, cloud_wet) = cloud_shadow.map_or(
+                    (
+                        &cloud_shadow_fallback.texture,
+                        &cloud_shadow_fallback.uniform,
+                        &cloud_shadow_fallback.wet,
+                    ),
+                    |s| (&s.texture, &s.uniform, &s.wet),
                 );
                 entries = entries.extend_with_indices((
                     (31, &atmosphere_textures.transmittance_lut.default_view),
@@ -857,6 +866,7 @@ pub fn prepare_mesh_view_bind_groups(
                     (33, atmosphere_buffer_binding),
                     (39, cloud_shadow_texture),
                     (40, cloud_shadow_uniform.as_entire_binding()),
+                    (41, cloud_wet),
                 ));
             }
 

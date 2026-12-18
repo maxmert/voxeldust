@@ -76,7 +76,7 @@ pub(crate) struct LiveSaga {
     /// freeze), so no discard can fire until fresh notices re-accrue, and the dest's per-tick `BatchAdopted`
     /// re-drive re-establishes the latch long before then.
     ///
-    /// ★ THE ADOPT ID IN PLACE OF THE FLAG (D10; ruling PH48; wire minor 53; the step 1 plan's §3.60 item 2.4 and
+    /// ★ THE ADOPT ID IN PLACE OF THE FLAG (D10; ruling PH48; wire minor 54; the step 1 plan's §3.60 item 2.4 and
     /// §3.62 item 6.1): the adopt id of the newest acknowledgement ([`TransferAck::CopyAdopted`]) from the saga's
     /// destination; `None` while no acknowledgement came in this life of the orchestrator (the flag's `false`). The
     /// promote names it (0 with none: the query). RAM-ONLY, as the flag was: a restarted orchestrator learns it again
@@ -346,7 +346,7 @@ pub struct SagaRuntimeRes {
     /// Slice 3f-C: transient `TransientCrossingRequest`s whose dest `Realm` head was UNRESOLVED — no grant
     /// emitted (the source re-requests; the grant is idempotent, so a later-resolving realm still grants).
     pub(crate) transient_dest_unresolved: u64,
-    /// ★ D10 (ruling PH48; wire minor 53): the loose hand-over's old acknowledgements received — `BatchAdopted` and
+    /// ★ D10 (ruling PH48; wire minor 54): the loose hand-over's old acknowledgements received — `BatchAdopted` and
     /// the promote's `DropApplied` (step 12), which name no copy. This build no longer sends them, so they move no
     /// saga: counted only (a shard of an older build in the cluster, D-31).
     pub(crate) transient_old_acks: u64,

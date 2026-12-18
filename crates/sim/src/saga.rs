@@ -775,7 +775,7 @@ pub enum SagaAction {
     ClearTransferLock,
     /// The saga reached a terminal state; the wrapper may GC after tombstoning.
     Tombstone,
-    /// ★ D5's RE-SOLICIT (ruling PH47; wire minor 52; the step 1 plan's §3.62 item 7): ask the SOURCE to ship the
+    /// ★ D5's RE-SOLICIT (ruling PH47; wire minor 53; the step 1 plan's §3.62 item 7): ask the SOURCE to ship the
     /// hand-over's batch again to its destination, as the grant named it (the node, the realm and the realm's
     /// `fence`, the go-token's fence). Emitted on `AwaitPromote+DestHoldsNoCopy`. The source acts by its state (it
     /// journals no step), so a re-emit is harmless: the destination's row of the batch step refuses a second copy in

@@ -1485,6 +1485,7 @@ fn a_coasting_hull_and_a_loose_thing_drift_alike_on_the_records_grids() {
         turn: None,
         level_m: None,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     };
     let place = Place {

@@ -777,7 +777,7 @@ pub struct StubStats {
     /// of another hand-over, or in the stay that this batch began. They are never adopted again; the batch is still
     /// acknowledged.
     pub transient_items_already_here: u64,
-    /// ★ D10 (ruling PH48; wire minor 53): the loose hand-over's old promote (`TransientDrop`, no adopt id) received.
+    /// ★ D10 (ruling PH48; wire minor 54): the loose hand-over's old promote (`TransientDrop`, no adopt id) received.
     /// This build no longer sends it, so it does nothing here: counted only (a shard of an older build in the
     /// cluster, D-31).
     pub transient_old_promotes: u64,
@@ -787,7 +787,7 @@ pub struct StubStats {
     /// ★ D10 (§3.62 item 2): a promote that found only a copy of its batch with another adopt id here (an `Arriving`
     /// copy or a kept batch). It sends no proof; the re-drive gives the newer id to the saga.
     pub transient_promote_other_copy: u64,
-    /// ★ D5 (ruling PH47; wire minor 52; §3.62 item 7): re-solicits that shipped the batch again with the thing.
+    /// ★ D5 (ruling PH47; wire minor 53; §3.62 item 7): re-solicits that shipped the batch again with the thing.
     pub transient_re_solicits_reshipped: u64,
     /// ★ D5: re-solicits that shipped the batch with no item — this source does not hold the thing in that hand-over,
     /// or its conversion refused (rule E-1). ★ CORRECTED by R1 (§3.64): rule E-1 only for a copy that no batch carried

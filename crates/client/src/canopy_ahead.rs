@@ -14,6 +14,10 @@
 //! - **THE PIECES' SWITCH**: [`running`] — only while a builder runs does a piece's build read ahead, so a host with no builder
 //!   (a bench, a test) builds as before.
 //!
+//! ★ AND THE 128 m LEVEL'S (ruling B399, rungs 7–8): every 128 m tile the realm's book holds at its finest level gets its plane too,
+//! so a rung-7 or rung-8 piece draws the canopy and the bare rock at its own columns (the far rungs' words come from the shard).
+//! A plane is named by its level and its tile ([`PlaneKey`]).
+//!
 //! Client-only: no wire, no store, no world change; the planes are the same planes.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -23,12 +27,16 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use vd_core::pose::RealmId;
 use vd_terrain::BodyDefinition;
 use vd_terrain::fine::l1::TileKey;
+use vd_terrain::fine::level::FineLevel;
 use vd_terrain::substance::SubstanceWords;
 
 use crate::artifact_book::ArtifactCache;
 
 /// The builders by default (ruling B379: one or two, under the terrain builders).
 pub const DEFAULT_THREADS: usize = 2;
+
+/// ★ A CANOPY PLANE'S NAME (ruling B399): its fine level and its tile on that level.
+pub type PlaneKey = (FineLevel, TileKey);
 
 /// ★ A REALM'S GROUND AS THE BUILDER AHEAD READS IT: its body, its newest artifact and its substance words (the plane's
 /// [`crate::ecotone::Field`]'s inputs).
@@ -47,12 +55,12 @@ struct Queue {
     /// The realms whose ground changed since the builders last read which tiles it holds.
     fresh: BTreeSet<RealmId>,
     /// The tiles each realm's book was seen holding at its finest level (each queued once on landing).
-    seen: BTreeMap<RealmId, BTreeSet<TileKey>>,
+    seen: BTreeMap<RealmId, BTreeSet<PlaneKey>>,
     /// The planes the pieces asked for, in the order asked, and the set of them.
-    asked: VecDeque<(RealmId, TileKey)>,
-    asked_set: BTreeSet<(RealmId, TileKey)>,
+    asked: VecDeque<(RealmId, PlaneKey)>,
+    asked_set: BTreeSet<(RealmId, PlaneKey)>,
     /// The landed tiles not yet built, in the order seen.
-    landed: Vec<(RealmId, TileKey)>,
+    landed: Vec<(RealmId, PlaneKey)>,
     /// Each realm's drawn eye in its body's frame (m).
     eyes: BTreeMap<RealmId, [f64; 3]>,
     closed: bool,
@@ -139,7 +147,7 @@ pub fn state(
 }
 
 /// ★ A PLANE A PIECE'S BUILD WAITS FOR (missing, or made before a neighbour landed): asked once until a builder takes it.
-pub fn ask(realm: RealmId, key: TileKey) {
+pub fn ask(realm: RealmId, key: PlaneKey) {
     if !running() {
         return;
     }
@@ -195,13 +203,13 @@ pub fn run_builder() {
 /// ★ ONE PLANE TO MAKE: a tile of a realm's newest ground.
 pub struct AheadJob {
     ctx: Arc<AheadContext>,
-    key: TileKey,
+    key: PlaneKey,
 }
 
 impl AheadJob {
-    /// The tile.
+    /// The plane's level and tile.
     #[must_use]
-    pub fn key(&self) -> TileKey {
+    pub fn key(&self) -> PlaneKey {
         self.key
     }
 
@@ -243,16 +251,23 @@ fn landed(q: &mut Queue) {
         let Some(ctx) = q.contexts.get(&realm).cloned() else {
             continue;
         };
-        let Some(book) = ctx.artifact.finer() else {
-            continue;
-        };
         let seen = q.seen.entry(realm).or_default();
-        let new: Vec<TileKey> = book
-            .keys()
-            .filter(|k| book.held_from(*k) == Some(0) && !seen.contains(k))
-            .collect();
-        seen.extend(new.iter().copied());
-        q.landed.extend(new.into_iter().map(|k| (realm, k)));
+        // ★ Each level's book (ruling B399: the 128 m level's finished tiles too).
+        for (level, book) in [
+            (FineLevel::L2, ctx.artifact.finer()),
+            (FineLevel::L1, ctx.artifact.fine()),
+        ] {
+            let Some(book) = book else {
+                continue;
+            };
+            let new: Vec<PlaneKey> = book
+                .keys()
+                .filter(|k| book.held_from(*k) == Some(0) && !seen.contains(&(level, *k)))
+                .map(|k| (level, k))
+                .collect();
+            seen.extend(new.iter().copied());
+            q.landed.extend(new.into_iter().map(|k| (realm, k)));
+        }
     }
 }
 
@@ -298,9 +313,12 @@ fn closeness(eye: [f64; 3], dir: Option<[f64; 3]>) -> f64 {
     (eye[0] * d[0] + eye[1] * d[1] + eye[2] * d[2]) / len
 }
 
-/// The unit direction of a 16 m tile's centre on a realm's ground; `None` with no 16 m book.
-fn tile_dir(ctx: &AheadContext, key: TileKey) -> Option<[f64; 3]> {
-    let book = ctx.artifact.finer()?;
+/// The unit direction of a plane's tile's centre on a realm's ground; `None` with no book of its level.
+fn tile_dir(ctx: &AheadContext, (level, key): PlaneKey) -> Option<[f64; 3]> {
+    let book = match level {
+        FineLevel::L1 => ctx.artifact.fine()?,
+        FineLevel::L2 => ctx.artifact.finer()?,
+    };
     Some(tile_centre_dir(
         key,
         book.side() as f64,
@@ -392,26 +410,27 @@ mod tests {
         q.contexts.insert(realm, ground(realm, &[(0, 0), (1, 1)]));
         q.fresh.insert(realm);
         landed(&mut q);
-        assert_eq!(q.landed, vec![(realm, key(0, 0)), (realm, key(1, 1))]);
+        let l2 = |tx, ty| (FineLevel::L2, key(tx, ty));
+        assert_eq!(q.landed, vec![(realm, l2(0, 0)), (realm, l2(1, 1))]);
         q.fresh.insert(realm);
         landed(&mut q);
         assert_eq!(q.landed.len(), 2, "each tile queued once");
-        q.asked = VecDeque::from([(RealmId::Planet(6), key(9, 9)), (realm, key(0, 0))]);
-        assert_eq!(pick(&mut q).map(|j| j.key()), Some(key(0, 0)), "the ask");
+        q.asked = VecDeque::from([(RealmId::Planet(6), l2(9, 9)), (realm, l2(0, 0))]);
+        assert_eq!(pick(&mut q).map(|j| j.key()), Some(l2(0, 0)), "the ask");
         let eye = tile_centre_dir(key(1, 1), 8.0, 16.0).map(|c| c * 7.0e6);
         q.eyes.insert(realm, eye);
         assert_eq!(
             pick(&mut q).map(|j| j.key()),
-            Some(key(1, 1)),
+            Some(l2(1, 1)),
             "the nearest"
         );
         q.eyes.clear();
-        assert_eq!(pick(&mut q).map(|j| j.key()), Some(key(0, 0)));
+        assert_eq!(pick(&mut q).map(|j| j.key()), Some(l2(0, 0)));
         assert!(pick(&mut q).is_none());
         // A ground that cannot read the law (no charter, no climate record) makes nothing.
         let job = AheadJob {
             ctx: ground(realm, &[(0, 0)]),
-            key: key(0, 0),
+            key: l2(0, 0),
         };
         assert!(!job.build());
     }

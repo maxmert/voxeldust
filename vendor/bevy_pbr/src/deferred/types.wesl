@@ -1,6 +1,6 @@
 import package::render::{
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    pbr_types::{STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_UNLIT_BIT},
+    pbr_types::{STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT},
 };
 
 // Maximum of 8 bits available
@@ -10,12 +10,15 @@ const DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT: u32  = 1u << 2u;
 // VOXELDUST PATCH (the water's coat, slice V4): the pixel carries a water coat — its emissive word the coat's normal (oct24)
 // and strength (8 bits), its metallic byte the coat's perceptual roughness (`deferred::functions`); no emission, no metal.
 const DEFERRED_FLAGS_WATER_COAT_BIT: u32            = 1u << 3u;
+// VOXELDUST PATCH (ruling B405): the rain's wet look leaves the pixel as it is (`STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT`).
+const DEFERRED_FLAGS_RAIN_DRY_BIT: u32              = 1u << 4u;
 
 fn deferred_flags_from_mesh_material_flags(mesh_flags: u32, mat_flags: u32) -> u32 {
     var flags = 0u;
     flags |= u32((mesh_flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) * DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
     flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) * DEFERRED_FLAGS_FOG_ENABLED_BIT;
     flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) * DEFERRED_FLAGS_UNLIT_BIT;
+    flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT) != 0u) * DEFERRED_FLAGS_RAIN_DRY_BIT;
     return flags;
 }
 
@@ -25,6 +28,7 @@ fn mesh_material_flags_from_deferred_flags(deferred_flags: u32) -> vec2<u32> {
     mesh_flags |= u32((deferred_flags & DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) * MESH_FLAGS_SHADOW_RECEIVER_BIT;
     mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_FOG_ENABLED_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_UNLIT_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
+    mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_RAIN_DRY_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT;
     return vec2(mesh_flags, mat_flags);
 }
 

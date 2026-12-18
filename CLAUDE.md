@@ -560,6 +560,30 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     is a larger change that the design defers (§5.1); D-PHYS-1 (eeeee); FOUND AT THE FETCH: the remote `perf` is at
     `e2e78889`, and its B403 builds a part of step 2, the air (a realm's medium in the drag of a driven child); the
     dwell stays the track's 60 s (PH30); not a "proceed".
+    ★ PH54 (2026-12-18, "Agree, please roceed."): THE MOVE ONTO THE NEW `perf` IS ONE MERGE IN THE WORK TREE (the step 1
+    plan's §3.85; NOT A RULING; COMMITTED AND PUSHED on PH55's word): the remote `perf` at `e2e78889` merged over
+    `63454aa3` (not a rebase); five files in conflict cured by the track's decisions under PH30 (the law keeps both
+    sides; the realm's store keeps tag 21, the far words, and 22, the things at rest; THE REALM'S MEDIUM JOINS
+    `RealmFacts`; the track's split step takes B403's air); B403's AIR IN THE TRACK'S EXACT STEP (the drag acts on the
+    velocity relative to the air, `vd_core::law::drag_over_in`, the exact solution in a steady wind; the air read once a
+    step); THE WIRE: `perf`'s 49 (the far words) stays, the track's 49 to 53 become 50 to 54, `PROTO_MINOR` 54, the
+    floor 50 ((llll) closed); `perf`'s medium test CORRECTED to the exact drag (0.012039 against 0.012054 m/s, within
+    one write of the velocity grid); TWO PREDICTIONS FAILED AS WRITTEN: 17 tests on test worlds built by hand with no
+    medium (cured in the fixtures, then PASS) and 3 tests of the client's disk cache, `perf`'s own since B399 (D-PHYS-1
+    (lllll), the terrain track's); the other targeted runs PASS, the matrix 44 PASS and M4 (f) as registered, clippy
+    clean; registered (iiiii) a walker and a loose thing feel no air, (jjjjj) a change of the air wakes no body at rest,
+    (kkkkk) the air read once a step; owed: HR5's coverage, the cluster gates.
+    ★ PH55 (2026-12-18, "Yes, go. Then proceed according to the plan please. Remember, all only based on laws, extremely
+    generic, so it can be applied on any planet to any object, including realms (like falling ship realm, landing,
+    etc)"): THE MERGE COMMITTED in one commit and PUSHED to the track's own branch, forward from `63454aa3` with no
+    rebase; each "NOT COMMITTED" of PH54 now reads "committed and pushed on PH55's word"; ★★ THE OWNER'S CONDITION ON
+    EVERY BUILD: ONLY BY LAW, EXTREMELY GENERIC — any planet, any object, a realm included (a ship realm that falls, a
+    landing); the track's reading, NOT RULED: no step names a kind of thing, a kind of realm or a body; a law reads only
+    what a thing states about itself and what its realm is told (a body's constants from its told charter, an Earth
+    number only as a named calibration); a hull falls, lands, rests and crosses by the same code as a walker and a
+    crate; (iiiii) is the gap under it (the drag's law is generic, but only a hull states drag facts), cured in step 2;
+    PROCEED BY THE PLAN: F6, THE OPEN ENDS OF A HAND-OVER IN AN OUTAGE (the physics plan's section 4.1), its design and
+    gates first (the step 1 plan's §3.86), its cures by the crossing's own facts for every thing that crosses.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to
@@ -2052,6 +2076,45 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B395 (2026-12-13, "2. im not sure it's needed for now. It looks good now. Start with 1 please"): THE MOUNTAIN FORMS STAY A
     SWITCH (B214's try, not in the game's ground for now); THE PLANTS DESIGN FINISHED NOW (step 5's lead, step 6's one source, the
     disk cache, the record's speed).
+    ★ B396 (2026-12-13, "Find the GPU cost (Recommended)"): THE NEAR GROUND'S GPU COST AT A LANDING FOUND FIRST (5 of 5 films froze
+    3–7 s at the touchdown on the GPU; the good runs 1–2 s frames under 300 m) — which passes, then cut by law, the look kept.
+    ★ B397 (2026-12-13, "Fix all, Go"; "all fixes should be fully generic and be applicable and used by all planets"): THE CLIENT'S
+    MEMORY (the packs' textures GPU-only and in BC7 — `nm/trees/glb7`, `grass/glb5`, `rocks/glb2` —, the standing lists packed by
+    their own widths; `VD_MEM_LOG=1`); THE EYE ADAPTS WHERE A VIEWER LOOKS AND ONLY TO WHAT IS VISIBLE (Moon & Spencer, Clarke &
+    Tatler, Crumey's threshold; amends B334's meter; `VD_EYE_FIXATION=0`); the films with the clouds on; every fix generic.
+    ★ B398 (2026-12-14, "Yes, build it (Recommended)"): THE FAR RUNGS AS THE FOLD OF THE SOLVED GROUND — SL6 YES: the shard folds its
+    solved ground per world version into one record per 8 km node (surface, wet share, the relief's shade, the materials) and one bit
+    per 128 m tile, ~4–6 MB coded, disk-cached; read from rung 13 up; rung 12 over an unsolved tile reads the rows; every body.
+    ★ B399 (2026-12-15, "B" / "Yes, replace run-on (Recommended)"): THE FAR RUNGS' WORDS PER GEOMETRY CELL — SL6 YES: the planet's
+    shard computes each 128 m tile's far words at its far copy levels (the canopy law's parts, the bare rock by the soil law, the rock by
+    the outcrop rule; 41.9 KB a tile, store +2.3 GB, no tile solved again) and they cross in its far data IN PLACE OF THE RUN-ON CLASSES
+    (a tile −23 %); the client draws one word per geometry cell from rung 9, its own 128 m planes ahead at rungs 7–8; every body.
+    ★ B400 (2026-12-15, "(B) Kinds per column (Recommended)"): the 2 500 km island's pale squares MEASURED as the cover's kind chosen
+    per 15.5 km material texel (the pair of two heaviest kinds switching along the texel lattice) while the crowns stand per column —
+    EACH COLUMN'S OPEN PLANTS', LITTER'S AND SOIL'S SHARES SCALE THE FOUR TEXELS' KIND WEIGHTS BEFORE THE PAIR IS CHOSEN, against the
+    texels' own bilinear field; pairs at three heights; option (A), the far texels at the columns' resolution, measured if it fails.
+    MEASURED before the build: the squares are the CROWNS' KIND (broad-leaved beside conifers) a far column read at its nearest
+    texel — built as each far column's kind by its own nodes (`ecotone::Field::column_code`, `VD_FAR_COLUMN_KIND=0` the before).
+    ★ B401 (2026-12-17, the descent film: "the rung change still as wave. Can we blend it?" → "Shard folds 128 m (Recommended)"): the
+    blend over each rung's whole territory MEASURED no change (a bench switch, `VD_DETAIL_TERRITORY=1`); A FINISHED TILE'S FAR WORDS
+    FROM ITS OWN 128 m CELLS, folded to the far levels (the near rungs' law; a far-copy tile keeps its 512 m law; no new form) —
+    built, the home planet's 6 007 finished tiles rewritten.
+    ★ B402 (2026-12-17, "Commit all, document for the future fix" → "Also push. Let latest fixes be there, don't revert"): committed
+    and pushed, every fix kept (the mean levels' wider ask too, its bytes owed a measurement); THE RUNG 8/9 WAVE OPEN — its carrier
+    not the detail map's finer half, the plants' words or the far words' law (the far design §17: measurements, tools, next step).
+    ★ B403 (2026-12-17, WQ13 "Barometric law (Recommended)"): THE FELT AIR UNDER THE SEA'S LEVEL READS THE BAROMETRIC LAW (the drag; B26's
+    hold stays a rule of the look); W4.4 builds the planet's medium (density by height from the told charter) and the wind on hulls.
+    ★ B404 (2026-12-17, the owner on the weather's first on-foot films: "Don't you want to use ready shaders which already proven
+    a good quality for those effects?" → "Best proven per effect (Recommended)"): THE WEATHER'S LOOK PORTED, THE BEST PROVEN FOR EACH
+    EFFECT, into our own passes (no plugin) — Lagarde's Remember Me rain (wet surfaces, puddles, ripples, splashes; rewritten from
+    his articles), NVIDIA's streak technique (Tariq 2007; the streaks' look baked by us from Garg & Nayar's model), Wicked Engine's
+    rain blocker (MIT), the snow's flakes on the same path; THE LAWS STAY THE INPUTS (where, how hard, rain or snow, wind, drying);
+    the climate textures read in full precision (the rain's and wet ground's straight edges, B233).
+    ★ B405 (2026-12-17, the owner: "I'm sure there are a lot of good open source solutions" → "Port Overcast whole
+    (Recommended)"; amends B404): THE WEATHER'S LOOK IS OVERCAST'S (alanfischer/overcast, Godot 4, MIT), PORTED WHOLE into our
+    passes in WGSL — its rain, snow, wet ground, puddles, ripples and shelter; our sky, clouds and air stay; the laws the inputs.
+    ★ B406 (2026-12-18, "Measured law (Recommended)"): THE RAIN'S HAZE IS THE MEASURED LAW (W4.3's far medium), not Overcast's
+    0.04 m⁻¹ × storm² (~25× thicker); `VD_RAIN_HAZE=overcast` a bench switch only.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

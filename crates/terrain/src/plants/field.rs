@@ -178,6 +178,18 @@ impl<'a> LawField<'a> {
         self.lattice
     }
 
+    /// The body's sea, whole metres from the ladder radius (the rows' own unit).
+    #[must_use]
+    pub fn sea_m(&self) -> i16 {
+        self.sea_m
+    }
+
+    /// ★ A NODE'S LANDSLIDES' BARE SHARE (rulings B375–B376: the node law's own rock shares; nought for water or a row not held) —
+    /// what the far words place over a tile's cells (ruling B399).
+    pub fn landslide_share(&mut self, node: u32) -> f64 {
+        self.landslide_e(node)
+    }
+
     /// ★ A SIBLING FIELD (B392: a record's blocks on several threads): the same laws, lattice, rows and words, the planes this
     /// field holds shared, its own nodes read afresh.
     #[must_use]
@@ -482,11 +494,17 @@ impl<'a> LawField<'a> {
             return *t;
         }
         let (face, i, j) = self.lattice.split(node);
-        let rank = self.rank(book, face, i, j)?;
+        // ★ The node's own cells in its tile (ruling B399: a 128 m tile holds 8 × 8 nodes; a 16 m tile is one node), the tile's
+        // outermost ring left out as before.
+        let shift = book.level().tile_nodes_shift();
         let side = book.side();
-        let (mut cells, mut all) = (Vec::with_capacity(side * side), 0.0);
-        for y in 1..side - 1 {
-            for x in 1..side - 1 {
+        let per = side >> shift;
+        let rank = self.rank(book, face, i >> shift, j >> shift)?;
+        let inner = (1i32 << shift) - 1;
+        let (x0, y0) = (((i & inner) as usize) * per, ((j & inner) as usize) * per);
+        let (mut cells, mut all) = (Vec::with_capacity(per * per), 0.0);
+        for y in y0.max(1)..(y0 + per).min(side - 1) {
+            for x in x0.max(1)..(x0 + per).min(side - 1) {
                 let c = y * side + x;
                 all += 1.0;
                 let p = rank.potential[c];
@@ -1459,6 +1477,7 @@ impl LawField<'_> {
         let side = book.side();
         let n = i64::from(book.edge_cells());
         let rung = book.level().rung();
+        let to_16 = f64::from(1u32 << (2 * u32::from(rung.saturating_sub(crate::fine::level::FineLevel::L2.rung()))));
         // ★ ONE SOIL (B362): the tile's cells' bare rock by its own steady-soil law ([`Rank`]), the crowns on what it leaves.
         let slide = true;
         let soil_rank = if false || slide {
@@ -1478,7 +1497,7 @@ impl LawField<'_> {
             if gx >= n || gy >= n {
                 return None;
             }
-            let ground = tile_cell_ground(
+            let (z, upslope, cap, dry) = tile_cell_ground(
                 book,
                 face,
                 (gx, gy),
@@ -1488,6 +1507,8 @@ impl LawField<'_> {
                     capacity.as_deref().map(Vec::as_slice),
                 ),
             )?;
+            // ★ The upslope area in 16 m cells, the law's own (ruling B371: a 128 m cell holds 64; ruling B399's 128 m planes).
+            let ground = (z, upslope * to_16, cap, dry);
             let nodes = crate::forest::nodes_around(lattice, face, rung, (gx as i32, gy as i32))
                 .map(|(nd, w)| (w.to_f64(), nd));
             Some((ground, nodes))
@@ -1715,5 +1736,175 @@ impl LawField<'_> {
         let (c_t, g_open, woody, cold) = self.walter(node, input, t, (w1, water), None);
         let (_, wl, ll) = self.green_parts(node, input, t, water);
         [c_t, g_open, woody, cold, wl.to_f64(), ll.to_f64()]
+    }
+}
+
+/// ★ A SPECIES' GROUP IN THE CROWNS' TABLE (moved from the client's `ecotone` for the far canopy's fold, B398 step 4: one code):
+/// fir and spruce 0, pine 1, beech 2, the broad-leaved evergreens 3 (holm oak and the tropical trees); the shrubs (B319) with their
+/// own leaves' group.
+#[must_use]
+pub fn species_group(species: crate::forest::Species) -> u8 {
+    use crate::forest::Species;
+    match species {
+        Species::Spruce | Species::Fir => 0,
+        // (★ B319: the dwarf pines with the pines, the summergreen willows with the beeches.)
+        Species::Pine | Species::DwarfPine => 1,
+        Species::Beech | Species::Willow => 2,
+        Species::HolmOak | Species::TropicalEvergreen | Species::TropicalPioneer => 3,
+    }
+}
+
+/// ★ A STAND'S TRUNK SPACE OVER ITS CROWNS' DEPTH (B302; moved from the client, B398 step 4): its top over its crown's diameter, less
+/// one — the floor stands that many crown depths under the crowns. E.g. a 25 m beech with a 9 m crown: 1.8.
+#[must_use]
+pub fn trunk_space(stand: &crate::forest::Stand) -> f64 {
+    (stand.top_m.to_f64() / stand.crown_m.to_f64().fmax(0.5) - 1.0).fmax(0.0)
+}
+
+/// ★ The canopy word's code of a shrub texel (B321): past the trees' four groups' codes (1–4) — the crowns' table's shrub kind.
+pub const SHRUB_CODE: f64 = 5.0;
+/// ★ The canopy word's code of a TALL shrubs' texel (B370): LPJ-GUESS's tall shrubs' 4 m² crowns.
+pub const TALL_SHRUB_CODE: f64 = 6.0;
+
+/// The canopy code of a shrub stand (moved from the client, B398 step 4): the tall shrubs' where its crowns are LPJ-GUESS's tall
+/// ones, else the low shrubs'.
+#[must_use]
+pub fn shrub_code(stand: &crate::forest::Stand) -> f64 {
+    shrub_code_of(stand.crown_m.to_f64())
+}
+
+/// The canopy code of shrubs whose crowns are `crown_m` across ([`shrub_code`]).
+#[must_use]
+pub fn shrub_code_of(crown_m: f64) -> f64 {
+    let area = std::f64::consts::PI * (crown_m / 2.0) * (crown_m / 2.0);
+    let mid = 0.5 * (crate::forest::LOW_SHRUB_CROWN_M2 + crate::forest::TALL_SHRUB_CROWN_M2);
+    if area > mid {
+        TALL_SHRUB_CODE
+    } else {
+        SHRUB_CODE
+    }
+}
+
+/// ★ THE CANOPY LAW'S PARTS OVER A PLACE'S RUN-ON CLASSES (B398 step 4; the client's `Field::canopy_parts` and `shrub_of` on its
+/// `Ground::Classes`, B377): the trees' canopy on the soil the landslides' rock leaves, the open green, the herbs, the grass, the
+/// shrubs, whether the wet classes weigh half or more, and the shrubs' height — each class's law at its representative area,
+/// weighted by its share.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClassParts {
+    pub trees: f64,
+    pub open: f64,
+    pub herbs: f64,
+    pub grass: f64,
+    pub shrubs: f64,
+    pub wet: bool,
+    pub shrub_h: f64,
+}
+
+/// ★ A NODE'S FACTS THE CANOPY'S WORDS READ (B398 step 4; the client's `Field::texel` reads them by node): its tree stand by the
+/// water (the group's code — one more than [`species_group`] —, its stems a hectare, broad-leaved or not, its trunk space), its
+/// shrubs' code where a shrub stand holds it, its open ground's life form and the grass's green seasons at its own air.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NodeCanopy {
+    pub stand: Option<(u8, f64, bool, f64)>,
+    pub shrub_code: Option<f64>,
+    pub open_form: Option<usize>,
+    pub seasons: Option<u32>,
+}
+
+impl LawField<'_> {
+    /// ★ THE LAW OVER A PLACE'S RUN-ON CLASSES (B398 step 4): `classes` each `(share, area in 16 m cells)`, the place's height
+    /// over the sea `z` and its dry share, under its nodes — [`ClassParts`]; `None` where a class's law does not answer (as the
+    /// client's `parts_of` and `shrub_of`).
+    pub fn class_parts(
+        &mut self,
+        (z, dry): (f64, f64),
+        classes: &[(f64, f64)],
+        nodes: &[(f64, u32)],
+    ) -> Option<ClassParts> {
+        let mut p = ClassParts::default();
+        let mut wet = 0.0;
+        for &(w, a) in classes {
+            if w <= 0.0 {
+                continue;
+            }
+            let (t, o, h, g) = self.parts_on((z, a, None, dry), nodes)?;
+            p.trees += w * t;
+            p.open += w * o;
+            p.herbs += w * h;
+            p.grass += w * g;
+        }
+        for &(w, a) in classes {
+            if w <= 0.0 {
+                continue;
+            }
+            let (s, is_wet, h) = self.shrub_on((z, a, None, dry), nodes)?;
+            p.shrubs += w * s;
+            wet += w * f64::from(u8::from(is_wet));
+            p.shrub_h = h;
+        }
+        p.wet = wet >= 0.5;
+        // (B376: the crowns on the soil the landslides' rock leaves — the lesser of the law's and the soil's share.)
+        let (mut sum, mut tot) = (0.0, 0.0);
+        for &(w, nd) in nodes {
+            sum += w * self.landslide_e(nd);
+            tot += w;
+        }
+        let bare = (sum / tot.fmax(1.0e-12)).clamp(0.0, 1.0);
+        p.trees = p.trees.fmin(1.0 - bare);
+        Some(p)
+    }
+
+    /// ★ A NODE'S OPEN GROUND'S FORM (B297; moved from the client's `Field::open_form`): BIOME1 at its row's air and today's α
+    /// (`min(1, P/PET)`), a forest form's open ground read as grass; `None` for water or bare ground.
+    pub fn open_form(&mut self, node: u32) -> Option<usize> {
+        use crate::substance::LifeForm;
+        let input = self.node_in(node)?;
+        let (sea_air, z) = self.node_air(node)?;
+        let t = Gf::from_f64(sea_air - self.laws.air.lapse_k_m.to_f64() * z);
+        let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+        let alpha = if input.pet > 0.0 {
+            (input.rain / input.pet).fmin(1.0)
+        } else {
+            1.0
+        };
+        match kept_types(&climate, Gf::from_f64(alpha)).0 {
+            LifeForm::Bare => None,
+            LifeForm::Broadleaf | LifeForm::Conifer => Some(LifeForm::Grass as usize),
+            f => Some(f as usize),
+        }
+    }
+
+    /// ★ THE GRASS'S GREEN SEASONS AT A NODE'S OWN AIR (B315; the client's `Field::grass_seasons` for one node at its row's
+    /// height): bit `s` the record's season `s`.
+    pub fn grass_mask(&mut self, node: u32) -> Option<u32> {
+        let (input, sea_air) = self.node_input(node)?;
+        let (_, z) = self.node_air(node)?;
+        let t = sea_air - self.laws.air.lapse_k_m.to_f64() * z;
+        let seasons = input.place.anomaly_k.len().max(1);
+        Some(eco::grass_green_seasons(
+            &input.place,
+            Gf::from_f64((t * 4.0).round() / 4.0),
+            (Gf::from_f64(input.rain), Gf::from_f64(input.pet)),
+            eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)),
+            self.laws.year_days / Gf::from_i64(seasons as i64),
+        ))
+    }
+
+    /// ★ A NODE'S CANOPY FACTS ([`NodeCanopy`]).
+    pub fn node_canopy(&mut self, node: u32) -> NodeCanopy {
+        let stand = self.water_stand(node).map(|st| {
+            (
+                species_group(st.species) + 1,
+                st.stems_ha.to_f64().fmax(1.0e-9),
+                st.zone.broad_leaved(),
+                trunk_space(&st),
+            )
+        });
+        NodeCanopy {
+            stand,
+            shrub_code: self.shrub_stand(node).map(|s| shrub_code(&s)),
+            open_form: self.open_form(node),
+            seasons: self.grass_mask(node),
+        }
     }
 }

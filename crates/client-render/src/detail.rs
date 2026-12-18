@@ -481,13 +481,34 @@ pub(crate) fn words_shader_on() -> bool {
 /// record carries the ground its map's fine level stood on, whether it is incomplete, whether its words wait for canopy planes,
 /// and the shader tints it by them (`ladder_fade.wesl`'s `piece_tint`); a piece with no map draws cyan. Never a picture's path.
 pub(crate) fn piece_state_debug() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VD_DEBUG_PIECE_STATE").is_ok_and(|v| v.trim() == "1"))
+    piece_state_mode() > 0
+}
+
+/// The tint's mode: 0 off, 1 the pieces' state, 2 the pieces' rung (`VD_DEBUG_PIECE_STATE=2`, the far rungs' reading,
+/// 2026-12-14: which rung draws which part of a far view).
+fn piece_state_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        match std::env::var("VD_DEBUG_PIECE_STATE")
+            .as_deref()
+            .map(str::trim)
+        {
+            Ok("1") => 1,
+            Ok("2") => 2,
+            Ok("3") => 3,
+            _ => 0,
+        }
+    })
 }
 
 /// ★ A PIECE'S STATE IN ITS RECORD'S FOURTH WORD (`piece_state_debug`), past the words' own flags: the mark (bit 15), the
-/// map's fine ground (bits 8–9: whole, coarse, rough, own), incomplete (bit 12), its words waiting for canopy planes (bit 13).
-pub(crate) fn piece_state_bits(map: &vd_client::detail::DetailMap, incomplete: bool) -> u32 {
+/// map's fine ground (bits 8–9: whole, coarse, rough, own), incomplete (bit 12), its words waiting for canopy planes (bit 13),
+/// the tint by rung (bit 14, mode 2), the tint by face (bit 10, mode 3), the piece's rung (bits 16–20) and its face (bits 21–23).
+pub(crate) fn piece_state_bits(
+    map: &vd_client::detail::DetailMap,
+    incomplete: bool,
+    (rung, face): (u8, u8),
+) -> u32 {
     let ground = match map.fine_ground {
         vd_client::detail::FineGround::Whole => 0,
         vd_client::detail::FineGround::Coarse => 1,
@@ -498,6 +519,10 @@ pub(crate) fn piece_state_bits(map: &vd_client::detail::DetailMap, incomplete: b
         | (ground << 8)
         | (u32::from(incomplete) << 12)
         | (u32::from(!map.material.canopy_wait.is_empty()) << 13)
+        | (u32::from(piece_state_mode() == 2) << 14)
+        | (u32::from(piece_state_mode() == 3) << 10)
+        | (u32::from(rung & 31) << 16)
+        | (u32::from(face & 7) << 21)
 }
 
 /// ★ THE RECORD'S FOURTH WORD FOR AN OLD BUILD PAINTED PLAIN (2026-12-12): a rebuilt piece whose old build drew no detail map

@@ -48,6 +48,7 @@ pub(super) fn home_ambient() -> Ambient {
         turn: Some(home_turn()),
         level_m: Some(HOME_LEVEL_M),
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     }
 }
@@ -161,7 +162,7 @@ fn law_pass(
     mut regions: ResMut<RealmRegions>,
     mut driven: ResMut<MovingChildren>,
     mut standing: ResMut<Standing>,
-    (field, turn, level, ground, coming): crate::stub::placement::RealmFacts,
+    (field, turn, level, ground, coming, medium): crate::stub::placement::RealmFacts,
 ) {
     crate::stub::placement::step_children(
         &config,
@@ -169,7 +170,7 @@ fn law_pass(
         &mut regions,
         &mut driven,
         &mut standing,
-        (&field, &turn, &level, &ground, &coming),
+        (&field, &turn, &level, &ground, &coming, &medium),
     );
 }
 
@@ -225,6 +226,8 @@ impl Rig {
         world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
         world.insert_resource(GroundSource(Some(ground)));
         world.insert_resource(crate::stub::stand::GroundComing::default());
+        // ★ THE REALM'S MEDIUM (ruling B403; the merge of PH54): one of the facts the one law reads of its realm. None here.
+        world.insert_resource(crate::stub::drive::RealmMedium::default());
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),

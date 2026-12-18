@@ -53,6 +53,36 @@ pub fn gm_of_word(gm_m3_s2: u64) -> f64 {
     gm_m3_s2 as f64
 }
 
+/// ★ THE MEDIUM AT A POINT (the weather design §18, W4.4; ruling B403): how thick the air is there (kg/m³) and how it moves
+/// in the realm's own frame (m/s) — what a hull's drag reads, against its velocity relative to the air.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Medium {
+    /// The air's density, kg/m³ (nought in a vacuum).
+    pub density_kgpm3: f64,
+    /// The air's velocity in the realm's own frame, m/s (the wind).
+    pub wind_mps: DVec3,
+}
+
+/// ★ A REALM'S MEDIUM: a point in the realm's own frame and an instant give the [`Medium`] there — opaque, as [`FieldFn`] is:
+/// the composition root builds it from what the realm IS (its told charter's air, its own climate's wind), the integrators run
+/// it and never name how it was made. The realm's own (D-MOVE-1 M2a: nothing about the medium crosses).
+#[derive(Clone)]
+pub struct MediumFn(pub Arc<dyn Fn(DVec3, f64) -> Medium + Send + Sync>);
+
+impl MediumFn {
+    /// The medium at `at` and `secs`.
+    #[must_use]
+    pub fn at(&self, at: DVec3, secs: f64) -> Medium {
+        (self.0)(at, secs)
+    }
+}
+
+impl std::fmt::Debug for MediumFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediumFn(..)")
+    }
+}
+
 /// The pull of a point mass of standard gravitational parameter `gm` (m³/s²) at `r` from its centre: `−G·M·r̂/|r|²`.
 /// Nought at the centre itself (a point there has no direction to fall).
 #[must_use]
@@ -737,6 +767,18 @@ pub fn drag_over(v: DVec3, k: f64, h: f64) -> DVec3 {
     v / (1.0 + k * v.length() * h)
 }
 
+/// ★ THE DRAG OVER A TIME `h` IN A STEADY WIND, EXACTLY (ruling B403 in the split step): the solution of
+/// `dv/dt = −k·|v − w|·(v − w)` for the air's velocity `w`, `v(h) = v/(1 + s) + w·(1 − 1/(1 + s))` with `s = k·|v − w|·h`
+/// — [`drag_over`] on the velocity relative to the air. Still air (`w` = 0) gives [`drag_over`]'s value, no drag (`k` = 0)
+/// gives the velocity back, and a drag past any finite number gives the wind's own velocity.
+///
+/// **Example.** A hull at rest in a 10 m/s wind with `k` = 1.2 × 10⁻⁴ /m: after 1 s it moves downwind at 0.012 m/s.
+#[must_use]
+pub fn drag_over_in(v: DVec3, w: DVec3, k: f64, h: f64) -> DVec3 {
+    let s = k * (v - w).length() * h;
+    v / (1.0 + s) + w * (1.0 - 1.0 / (1.0 + s))
+}
+
 /// ★ WHAT A REALM GIVES ITS SPLIT STEP (the design's §3.1 and §5.1): the accelerations that depend on the place, the
 /// frame's turn and the drag. The composition root builds them from the realm's told facts; the step never names a planet,
 /// a hull or a station (HR3).
@@ -749,6 +791,9 @@ pub struct LoneFacts<'a> {
     pub turn: DVec3,
     /// The drag's `k = ρ·C_d·A/(2m)`, 1/m (nought in a vacuum or for a body whose facts have not landed).
     pub drag_k: f64,
+    /// ★ The air's velocity in the frame (its wind; W4.4, ruling B403), m/s: the drag acts on the velocity relative to it.
+    /// Nought in still air or a vacuum. The drag's `k` and the wind hold over the whole step: the caller reads its air once.
+    pub wind: DVec3,
 }
 
 /// ★ ONE STEP OF A BODY THAT IS ALONE (ruling PH2: our code moves it; the design's §5.1): a symmetric split, each part by
@@ -797,9 +842,9 @@ pub fn split_step_between(
         ((facts.accel_at)(at, t) + centrifugal(facts.turn, at)) * h
     };
     let v = vel + kick(pos, t0);
-    let v = drag_over(coriolis_turn(facts.turn, v, h), facts.drag_k, h);
+    let v = drag_over_in(coriolis_turn(facts.turn, v, h), facts.wind, facts.drag_k, h);
     let p = pos + v * dt;
-    let v = coriolis_turn(facts.turn, drag_over(v, facts.drag_k, h), h);
+    let v = coriolis_turn(facts.turn, drag_over_in(v, facts.wind, facts.drag_k, h), h);
     (p, v + kick(p, t1))
 }
 
@@ -881,6 +926,19 @@ mod tests {
             0.0,
             "a body that states no mass states no pull"
         );
+    }
+
+    #[test]
+    fn a_medium_answers_its_air_at_a_point() {
+        let medium = MediumFn(Arc::new(|at: DVec3, secs| Medium {
+            density_kgpm3: 1.2,
+            wind_mps: DVec3::new(at.x * 0.0 + secs, 0.0, 0.0),
+        }));
+        let m = medium.at(DVec3::new(1.0, 2.0, 3.0), 5.0);
+        assert_eq!(m.density_kgpm3, 1.2);
+        assert_eq!(m.wind_mps, DVec3::new(5.0, 0.0, 0.0));
+        assert_eq!(format!("{medium:?}"), "MediumFn(..)");
+        assert_eq!(Medium::default().density_kgpm3, 0.0);
     }
 
     #[test]
@@ -1474,6 +1532,31 @@ mod tests {
         assert!((centrifugal(turn, DVec3::new(1.0e6, 0.0, 0.0)) - outward).length() < 1.0e-17);
     }
 
+    /// ★ THE DRAG IN A WIND (ruling B403 in the split step): still air gives the drag's own value, no drag gives the
+    /// velocity back, a body at rest is carried downwind by the exact law, two halves equal one whole, a body that moves
+    /// with the air feels nothing, and a drag past any finite number gives the wind's own velocity.
+    #[test]
+    fn the_drag_in_a_wind_acts_on_the_velocity_relative_to_the_air() {
+        let into = DVec3::new(0.0, 0.0, -300.0);
+        assert_eq!(
+            drag_over_in(into, DVec3::ZERO, 0.25, 0.02),
+            drag_over(into, 0.25, 0.02)
+        );
+        let wind = DVec3::new(10.0, 0.0, 0.0);
+        let v = DVec3::new(3.0, -7.5, 0.25);
+        assert_eq!(drag_over_in(v, wind, 0.0, 0.02), v);
+        // At rest in a 10 m/s wind, k = 1.2 × 10⁻⁴ /m, one second: 10 − 10/(1 + k·10·1) downwind.
+        let k = 1.2e-4;
+        let carried = drag_over_in(DVec3::ZERO, wind, k, 1.0);
+        let exact = 10.0 - 10.0 / (1.0 + k * 10.0);
+        assert!((carried.x - exact).abs() < 1.0e-15, "{carried}");
+        assert_eq!(carried.y, 0.0);
+        let halves = drag_over_in(drag_over_in(v, wind, k, 0.5), wind, k, 0.5);
+        assert!((halves - drag_over_in(v, wind, k, 1.0)).length() < 1.0e-14);
+        assert_eq!(drag_over_in(wind, wind, k, 1.0), wind);
+        assert_eq!(drag_over_in(v, wind, f64::MAX, 1.0), wind);
+    }
+
     #[test]
     fn the_level_part_holds_the_sea_level_and_is_nought_at_the_centre_and_with_no_turn() {
         let turn = DVec3::new(0.0, 0.0, 2.420_361e-5);
@@ -1508,6 +1591,7 @@ mod tests {
             accel_at: &nothing,
             turn: DVec3::ZERO,
             drag_k: 0.0,
+            wind: DVec3::ZERO,
         };
         let (p, v) = split_step(
             &facts,
@@ -1525,6 +1609,7 @@ mod tests {
             accel_at: &push,
             turn: DVec3::ZERO,
             drag_k: 0.0,
+            wind: DVec3::ZERO,
         };
         let (p, v) = split_step(&pushed, DVec3::ZERO, DVec3::ZERO, DVec3::ZERO, 0.0, 0.02);
         assert!((p - DVec3::new(0.0, 0.5 * 0.02 * 0.02, 0.0)).length() < 1.0e-18);
@@ -1541,6 +1626,7 @@ mod tests {
             accel_at: &the_instant,
             turn: DVec3::ZERO,
             drag_k: 0.0,
+            wind: DVec3::ZERO,
         };
         // Half a kick at 1 s (h = 0.25 s): 0.25 m/s; the drift over 0.5 s: 0.125 m; half a kick at 3 s: + 0.75 m/s.
         let (p, v) = split_step_between(
@@ -1559,6 +1645,7 @@ mod tests {
             accel_at: &pull,
             turn: DVec3::new(0.0, 0.0, 7.3e-5),
             drag_k: 1.0e-4,
+            wind: DVec3::ZERO,
         };
         let (origin, pos, vel) = (
             DVec3::new(6.4e6, 0.0, 0.0),

@@ -147,7 +147,7 @@ fn locks_directory_key(class: vd_core::entity_kind::DurabilityClass) -> bool {
 /// CA-1 S3/S4 PRE-SCAN latch pass. Sets the adopt id of every live saga whose dest's
 /// acknowledgement is present in THIS tick's inbox, BEFORE `scan_deadlines` runs.
 ///
-/// ★ D10 (ruling PH48; wire minor 53): the latch reads [`TransferAck::CopyAdopted`] and keeps its adopt id
+/// ★ D10 (ruling PH48; wire minor 54): the latch reads [`TransferAck::CopyAdopted`] and keeps its adopt id
 /// ([`LiveSaga::adopt`]). ★ THE SENDER'S RULE (the step 1 plan's §3.62 item 6.2; ★ CORRECTS the stage before the rules,
 /// in which any sender's acknowledgement set it): only the saga's destination sets it, and only before the promote's
 /// proof ([`takes_adopt_id`]); the inbox's own arm answers any other acknowledgement. This is the intra-tick
@@ -211,7 +211,7 @@ pub(crate) fn takes_adopt_id(live: &LiveSaga, from: NodeId) -> bool {
     (live.ctx.dest == from) & before_proof(live.state)
 }
 
-/// ★ D10's ACKNOWLEDGEMENT (ruling PH48; wire minor 53; the step 1 plan's §3.62 item 6.2): an acknowledgement (B, a)
+/// ★ D10's ACKNOWLEDGEMENT (ruling PH48; wire minor 54; the step 1 plan's §3.62 item 6.2): an acknowledgement (B, a)
 /// from node n. A live saga B whose destination is n, before its proof, takes the id a (the newest acknowledgement;
 /// the re-drive's next one replaces a late one), and the call returns whether the saga also takes `BatchAdopted` (only
 /// in `AwaitAdopt`). Any other acknowledgement — after the proof, from a node that is not the destination, or for a
@@ -256,7 +256,7 @@ pub(crate) fn adopt_for(
     }
 }
 
-/// ★ D10's PROOF (ruling PH48; wire minor 53; the step 1 plan's §3.62 item 6.4): a proof (B, a, outcome) from node n.
+/// ★ D10's PROOF (ruling PH48; wire minor 54; the step 1 plan's §3.62 item 6.4): a proof (B, a, outcome) from node n.
 /// While the live saga B waits for its proof ([`awaits_proof`]) and n is its destination:
 /// - "promoted" or "ended", for any id, is the destination's proof (`DestDropApplied`): each states a fact about the
 ///   past (a copy with the stay B is held there, or the batch that moved no thing ended there), so an older id's proof
@@ -309,7 +309,7 @@ fn proof_event(outcome: CopyOutcome, own_id: bool) -> Option<SagaEvent> {
 /// thing (its subject) and the saga's destination realm (as the realm the thing leaves), and carries the saga's id as
 /// its stay — while the saga waits for its proof. Only a counted copy asks (fact 1.1), and only that hand-over's adopt
 /// gave the copy that stay at that node (fact 1.3). One lookup by the stay; no walk. No new data: the request carries the
-/// stay since minor 51.
+/// stay since minor 52.
 ///
 /// Example: the galaxy promoted a crate from System 7 in hand-over B, and the proof was lost. The crate flies on toward
 /// System 8, and its request names the stay B. The saga of B takes the request as its proof first.
@@ -432,7 +432,7 @@ pub fn drive_sagas_core(
             // the LIVE saga's `BatchHandoff` tail (`AwaitAdopt→AwaitRelease`, emitting `TransientRelease`
             // to the source). Routing through `deliver` (not the old read-only handler) is what keeps the
             // saga alive across the handoff so `scan_deadlines` can resolve a stranded item (D-7d kills).
-            // ★ D10 (ruling PH48; wire minor 53): the acknowledgement names the copy's adopt id, which the saga keeps
+            // ★ D10 (ruling PH48; wire minor 54): the acknowledgement names the copy's adopt id, which the saga keeps
             // for its promote. ★ THE SENDER'S RULE (§3.62 item 6.2; ★ CORRECTS the stage before the rules): see
             // [`adopt_for`] — only `AwaitAdopt` also takes `BatchAdopted`, so an acknowledgement in a later phase
             // stages no snapshot of an unchanged saga.

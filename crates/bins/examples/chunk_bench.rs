@@ -1019,6 +1019,13 @@ fn main() {
         let mut per_rung: BTreeMap<u8, (u64, u64, u64, u64)> = BTreeMap::new();
         let mut cpu = 0u64;
         let mut vertices = 0usize;
+        // ★ THE SEA BY RUNG (2026-12-16, the descent film's lighter sea pieces — rung 12 drew the bay lighter than rung 11 replacing
+        // it): every built sheet vertex binned by its 8 km node (its radial's face and face coordinates), each rung's mean depth,
+        // slope variance and wind speed a bin, and for each pair of rungs the bins both hold — the depth, the variance and the wind
+        // one rung reads against the other over the same water (`--sea-rungs`).
+        if args.iter().any(|a| a == "--sea-rungs") && round + 1 == rounds {
+            sea_rungs(&built, lattice.edge);
+        }
         let step_census = args.iter().any(|a| a == "--step-census") && round + 1 == rounds;
         let mut steps: Vec<(u8, f64, f64, usize)> = Vec::new();
         // ★ THE DETAIL MAPS (ruling B124): pieces with one, the distinct maps, their bytes, and the ground each fine level
@@ -2801,4 +2808,77 @@ fn bench_season(cache: &vd_client::artifact_book::ArtifactCache) -> Option<i64> 
     cache
         .wind()
         .map(|w| vd_client::season::season_step(0.0, w.seasons))
+}
+
+/// ★ THE SEA BY RUNG (`--sea-rungs`): the built sheets' vertices binned by node, each rung's means a bin, and the shared bins
+/// of each pair of rungs compared (the median and the quartiles of the finer rung's depth over the coarser's, and the slope
+/// variances' and winds' ratios).
+fn sea_rungs(built: &[(usize, ChunkKey, u64, Option<ChunkGeometry>)], edge: u32) {
+    use vd_seed::bend::{face_coords, face_of, unbend};
+    // (rung, face, i, j) -> (sum depth, sum variance, sum wind speed, count, deep count)
+    let mut bins: BTreeMap<(u8, u8, i32, i32), (f64, f64, f64, usize, usize)> = BTreeMap::new();
+    for (_, key, _, g) in built {
+        let Some(g) = g else { continue };
+        let sea = &g.sea;
+        for (k, r) in sea.radials.iter().enumerate() {
+            let d = [f64::from(r[0]), f64::from(r[1]), f64::from(r[2])];
+            let face = face_of(d);
+            let (t, s) = face_coords(face, d);
+            let at = |x: f64| (((unbend(x) + 1.0) / 2.0) * f64::from(edge)).floor() as i32;
+            let depth = f64::from(sea.depth_m.get(k).map_or(0.0, |v| v[0]));
+            let var = f64::from(sea.slope_var.get(k).copied().unwrap_or(0.0));
+            let w = sea.wind.get(k).map_or(0.0, |w| f64::from(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt());
+            let e = bins.entry((key.rung, face.index(), at(t), at(s))).or_default();
+            e.0 += depth;
+            e.1 += var;
+            e.2 += w;
+            e.3 += 1;
+            e.4 += usize::from(depth > 200.0);
+        }
+    }
+    let rungs: std::collections::BTreeSet<u8> = bins.keys().map(|k| k.0).collect();
+    for &r in &rungs {
+        let n: usize = bins.iter().filter(|(k, _)| k.0 == r).map(|(_, v)| v.3).sum();
+        let d: f64 = bins.iter().filter(|(k, _)| k.0 == r).map(|(_, v)| v.0).sum();
+        println!("SEA rung {r}: {n} sheet vertices, mean depth {:.1} m", d / n.max(1) as f64);
+    }
+    let q = |mut v: Vec<f64>, p: f64| -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(f64::total_cmp);
+        v[((v.len() - 1) as f64 * p).round() as usize]
+    };
+    for &r in &rungs {
+        let f = r.saturating_sub(1);
+        if !rungs.contains(&f) || f == r {
+            continue;
+        }
+        let (mut dr, mut vr, mut wr, mut shallow) = (Vec::new(), Vec::new(), Vec::new(), (0usize, 0usize));
+        for (k, c) in bins.iter().filter(|(k, _)| k.0 == r) {
+            let Some(fine) = bins.get(&(f, k.1, k.2, k.3)) else { continue };
+            let (cd, fd) = (c.0 / c.3 as f64, fine.0 / fine.3 as f64);
+            if fd > 1.0 {
+                dr.push(cd / fd);
+            }
+            if fine.1 > 0.0 {
+                vr.push((c.1 / c.3 as f64) / (fine.1 / fine.3 as f64));
+            }
+            if fine.2 > 0.0 {
+                wr.push((c.2 / c.3 as f64) / (fine.2 / fine.3 as f64));
+            }
+            shallow.0 += usize::from(cd < 50.0 && fd > 200.0);
+            shallow.1 += 1;
+        }
+        println!(
+            "SEA rung {r} over rung {f}: {} shared bins; depth ratio p25 {:.3} median {:.3} p75 {:.3}; slope variance ratio median {:.3}; wind ratio median {:.3}; bins under 50 m at rung {r} but over 200 m at rung {f}: {}",
+            shallow.1,
+            q(dr.clone(), 0.25),
+            q(dr.clone(), 0.5),
+            q(dr, 0.75),
+            q(vr, 0.5),
+            q(wr, 0.5),
+            shallow.0
+        );
+    }
 }

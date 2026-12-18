@@ -19,6 +19,15 @@ below. Their licences ask that these notices travel with the code. No texture, s
 - Copyright (c) 2024 Ethan Truong. Licence: MIT.
 - Used for: the TMA wave spectrum with Hasselmann's directional spread and the finite-depth dispersion.
 
+## Overcast (the weather's look, ruling B405)
+- Source: https://github.com/alanfischer/overcast (commit fbaa5bf3, 2026-12-12)
+- Copyright (c) 2026 Alan Fischer. Licence: MIT (the licence text below).
+- Used for: the rain's drops and the snow's flakes in a box round the eye, their splashes, the far rain's streak columns, the
+  wet ground's roughness, its puddles and the rain's ripples on them (`crates/client-render/src/rain_particles.wesl`,
+  `vendor/bevy_pbr/src/render/pbr_functions.wesl`), translated from its Godot shaders (`falling.gdshaderinc`, `rain.gdshader`,
+  `snow.gdshader`, `splash.gdshader`, `rain_haze.gdshader`, `wet.gdshaderinc`) and its weather node's constants. Its sounds,
+  textures and star catalogue are not shipped.
+
 ## takram three-geospatial: three-clouds (the clouds, ruling B132)
 - Source: https://github.com/takram-design-engineering/three-geospatial (`packages/clouds`, commit b012ad0 of 2026-05-27)
 - Copyright (c) 2024 Shota Matsuda. Licence: MIT (the repository's and the package's `LICENSE`).
@@ -61,6 +70,12 @@ below. Their licences ask that these notices travel with the code. No texture, s
 - Wrenninge, Kulla and Lundqvist (2013), *Oz: The Great and Volumetric*, SIGGRAPH Talks: the octaves of multiple scattering.
 - Jendersie and d'Eon (2023), *An Approximate Mie Scattering Function for Fog and Cloud Rendering*, SIGGRAPH Talks: the
   droplets' phase function.
+- Tariq (2007), *Rain*, NVIDIA Direct3D 10 SDK sample and white paper: the rain as GPU particles round the eye, each expanded
+  to a streak quad along its motion and lit per drop (`crates/client-render/src/rain_particles.wesl`, ruling B404). Written
+  from the white paper; no SDK code or art is copied.
+- Garg and Nayar (2003), *Photometric Model of a Rain Drop*, Columbia University technical report, and (2007), *Vision and
+  Rain*, International Journal of Computer Vision 75(1): a drop's radiance from its field of view and a streak's share of a
+  pixel. Their rain-streak database is not shipped.
 
 ## The MIT licence text
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

@@ -140,6 +140,7 @@ fn run(
         accel_at: &accel_at,
         turn: turn(),
         drag_k: 0.0,
+        wind: DVec3::ZERO,
     };
     let (mut p, mut v) = start;
     for tick in 1..=ticks {
@@ -256,6 +257,7 @@ fn g_drag_a_hull_meets_the_sea_at_300_m_s_and_moves_at_120_m_s_after_one_tick_th
         accel_at: &nothing,
         turn: DVec3::ZERO,
         drag_k: 0.25,
+        wind: DVec3::ZERO,
     };
     let into = DVec3::new(0.0, 0.0, -300.0);
     let (_, one) = split_step(&facts, DVec3::ZERO, DVec3::ZERO, into, 0.0, TICK);

@@ -14014,6 +14014,83 @@ OWED:
   braided or anabranching form for a wide fine-bed river has no law in the game yet.
 - 🟥 NOT YET BUILT: the world move.
 
+### D-TERRAIN-26 🟨 THE FAR WORDS PER GEOMETRY CELL (ruling B399, 2026-12-15; `docs/investigation/2026-12-13/far_rungs_fold_design.md` §13–§15)
+
+Built: the generator's far words (`vd_terrain::plants::far_words`: the canopy law's seven parts over each far copy cell's run-on classes,
+the bare rock placed by the soil law, the rock by the outcrop rule; levels 2–5; the masked Rice code), kept per 128 m tile under
+`FineForm::FarWords`, sent by the planet's shard in place of the run-on fold (`fine::tile::WORDS_RANGE_FORM`, `fine_source::parts`;
+wire minor 49, the floor 49), held by the client's book per level (`FineBook::word_at`), read by the far forest's reading
+(`ecotone::Ground::Words`) and drawn per geometry cell at rungs 9–14 in the fine plants word (`substance::far_word`);
+`VD_FAR_WORDS=0` (shard and client) the "before", `VD_FAR_WORD_CELLS=0` (client) the texels' resolution for a pair in one login.
+- 🟧 **THE WORDS BY A TOOL**: `examples/far_words.rs` folds them from the store (cluster down, ~36 min the home planet on ten cores),
+  as `examples/far_ground.rs` folds the far ground — the shard's own pass at each world version (after the advance) owed.
+- 🟨 **RUNGS 7–8**: the 128 m and 256 m words (471 and 128 KB a tile, too large to send) are the client's own planes made ahead from
+  the finished tiles it holds (B379's machinery: `canopy_ahead`'s `PlaneKey`, `Field::l1_column`) — BUILT (2026-12-15); no change
+  seen at 63 km (0.01 % of pixels), a 9 km pair owed.
+- 🟩 **THE BARE ROCK'S NODE SQUARES**: the far words placed each node's landslides' share inside its own square alone — now B376's
+  blend of the four nodes' verdicts (`far_words::blended_bare`, the margin `soil_margin`); every tile's words computed again
+  (2 329 MB). Not the island's squares (the render after it the same).
+- 🟩 **THE ISLAND'S PALE SQUARES = THE CROWNS' KIND AT THE TEXELS** (B400; MEASURED by the canopy paint: broad-leaved crowns
+  beside conifers, a far column's kind code read at its nearest material texel): each far column's kind by its own nodes
+  (`Field::column_code`; `VD_FAR_COLUMN_KIND=0` the before) — the squares gone in the pair. The cover's kinds stay the texels'
+  (no still has shown them since).
+- 🟨 **THE GRASS'S SEASON PAST THE FINEST LEVEL**: read at the books' finest held coarser height (`ecotone::Field::grass_seasons`,
+  `VD_SEASON_FAR_HEIGHT=0` the before) — no change seen at the island (not the squares' cause); the nodes' vote between different
+  climates stays (a texel's own `Place::at` its cure if a picture shows the nodes' midlines).
+- 🟥 **THE ALL-LAKE TEXELS**: a texel whose four nodes are all lake draws today's paint (`substance::TODAY`, the weathered face's orange
+  in zig-zag steps beside small lakes) where the finer ground draws land; the far fold folds the same nodes and cannot fill it — the
+  cure proposed: such a texel reads its words from its nearest land nodes.
+- 🟨 **GRASS AND ROCK AT THE TEXELS**: the stills showed the grass's (the island's squares): the open plants' share per column built
+  (above); the rock's kind per column still the material texels' (owed if a still shows it).
+- 🟧 **A BODY WITHOUT A CLIMATE RECORD**: the tool needs the canopy's laws (the climate record), so a lifeless body has no far words;
+  its bare rock and rock per cell owed with the words' laws read without the canopy.
+- 🟧 **THE TREES' KIND** stays the nodes' facts at the material texel (the far canopy's 32 km cells past the row square).
+- 🟩 **THE LIGHT WATER ON THE DESCENT** (2026-12-16, the owner: "tiles becoming lighter and then becoming normal again"; §16): a piece's
+  sea sheet and floor kept their landing tag when its quarter opened over a pending finer piece, so its ground stood while its sea sank
+  by the rung's sink (≥ 6 km at rung 12) under the sea-level air — every tag rewrite now reaches the piece's riders (`Drawn::retag`,
+  `VD_RIDERS_RETAG=0` the before); the pair: the light rectangles gone at every height.
+- 🟩 **THE WORDS' BAND** (2026-12-16, the owner: "details are not blended but loaded like a wave"; §16): the plants word had no fade-out
+  band, so each rung's edge stepped from its words to the coarser's (the rung-8 ring's gully forests sweeping over rung 9's on the
+  descent) — the words now go to their own two-by-two fold across the band and over the arrival, as the detail map's normals do
+  (`ladder_fade.wesl`'s `fine_plants`; `VD_SURFACE_PARTS_OFF=4096` the before); the pair (one session, the clouds held): the ground's
+  sudden detail 58 → 13 tiles (by twice 8 → 0); the young ring reads softer while its pieces stand in their band (the price, stated).
+  The band is built; the wave the owner sees is not gone — 🟥 THE RUNG 8/9 WAVE below.
+- 🟩 **THE CLOUDS' BLINK ON THE DESCENT** (2026-12-16, the owner: "clouds flickering from time to time when approaching"; §16): a cluster of
+  small cumulus on one recorded frame in three (~2.5 s) at 140–70 km, steady under a still eye — the cover map re-centred on the foot
+  each eighth of a texel slid its grid over the ground, its kept octaves 1–4 texels wide point-sampled, so a place's cover swung with
+  the grid's phase. THE MAP STANDS ON THE GROUND (`COVER_ANCHOR`, `VD_CLOUDS_COVER_ANCHOR=0` the before): re-centred a quarter of the
+  reach on, by whole texels with its axes carried; the final form (1 280 texels, on by default): one-frame clouds 16 → 0 (the clock
+  held) and 12 → 1 (live); the shadow cascades no longer marched again at every bake (the saving not measured: the capture's frame
+  rate is its own writing's).
+- 🟨 **THE MAP'S CHANGES FADE IN AND ITS BAKES FOLLOW THE AIR** (2026-12-16, §16's live residuals; built, on by default, the benefit
+  not yet shown on a film): the live run's one event left was the reach's quarter-octave step (a cumulus pair gone at the logged
+  step); a bake for the wind's drift slid the clouds up to a texel against the grid (every ~4 min at 100 km, ~30–60 s on the
+  ground). THE WIND EPOCH (`COVER_EPOCH`, `VD_CLOUDS_COVER_EPOCH=0`): each texel holds the air that stood on it at the map's epoch, so
+  a drift bake samples the same air; THE FADE (`COVER_FADE`, `VD_CLOUDS_COVER_FADE=0`): every bake over a map fades the old one out
+  over 2 s (two textures; no bake during a fade) — reach steps, re-centres (THE ANCHORED MAP'S RIM, 0.18–0.55 of a texel at
+  1 100–1 700 km), season steps and the field's change between bakes. Not breaking (the 60× time-lapse descents alike; the held run with the fade: no one-frame cloud, no step);
+  OWED: a film whose cloud sits at its threshold at a bake (the populations tried held none), and a glide for the re-centres.
+- 🟧 **THE CLOUDS' LIGHTING STEP AT ~109–110 km** (2026-12-16, §16): a cluster's self-shadow shading appears in one frame (the live
+  run on `rb47` 34 → 35 and the held run with the fade off 17 → 18, both ~109–110 km over the sea; nothing logged there — the
+  reach and shell step stands at 106.4 km); the cause not pinned (a shadow cascade's own extent step, or a bake's march of all six
+  cascades); the two runs with the fade on show none. A film at that height with the fade on is the check.
+- 🟥 **THE RUNG 8/9 WAVE** (2026-12-17, the owner on the descent film: "1:39-1:45 - the rung change still as wave"; rulings B401–B402;
+  the far design §17): on the plains a fine gully network appears at the rung 8/9 edge as it sweeps outward (rung 9's side smooth,
+  even at a still eye). NOT its carrier, each measured on the same descent: the detail map's finer half and the plants' words
+  handed over across the whole territory (`VD_DETAIL_TERRITORY=1`, kept as a switch), the far words as the 128 m law's fold (B401,
+  kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (kept, B402;
+  its added bytes unmeasured, owed).
+  THE CARRIER FOUND (session 105, the hover at 103 km): with `VD_CANOPY=0` the pale dendritic network is gone at both rungs — it is
+  THE CANOPY LAW'S OPEN LINES ALONG THE CHANNELS (hundreds of metres wide drawn, far wider than their streams), resolved only by the
+  level that holds the lines; a far-copy tile's 512 m law reads closed forest (§17's answer).
+  NEXT (to measure and price): the channel's own share of a cell (its width from the river list) against the open share the words
+  give it, and the far fold of that share at every rung (the lines fading in by the pixel, B227); pairs. ALSO OWED: a version on the far record (a client's disk keeps old
+  far words under the same input word).
+- 🟥 **THE CROWNS' KINDS ON THE NODE LATTICE** (2026-12-16, the canopy paint on the descent): broad-leaved against conifer in blocks with
+  straight stepped edges — the two heaviest groups by the nodes' bilinear weights (`Field::stand_pair`) switch where those sums cross;
+  not seen in the default picture at 75–130 km; a still owed (B233).
+- 🟥 **HR5**: the new code's coverage not run (B74).
+
 ### D-SOLVE-SPEED 🟥 A VERY FAST WORLD SOLVE (rulings B356–B358, 2026-12-04; `docs/investigation/2026-12-04/world_solve_speed.md`)
 - WHAT: the owner — "we will need to have very fast solve of the world". Today one planet: the 8 km first solve 140 min, the 128 m
   precompute ~1½–2 days on this Mac after B357's B + D (a land tile 12.7 s on ten threads; ~2½ days before), a 16 m tile 5–6 s on
@@ -15046,6 +15123,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   program of one line may join a cluster of the other: the handshake accepts the pair, and each side means another
   change by 49. Example: a window built on `perf` joins this track's cluster, and the two disagree about the planet's
   charter by one word.
+  ✅ (llll) CLOSED (2026-12-18, PH54; the step 1 plan's §3.85; COMMITTED AND PUSHED on PH55's word): the merge of the new
+  `perf` in the work tree keeps `perf`'s 49 (the far words) and makes the track's 49 to 53 into 50 to 54, with
+  `PROTO_MINOR` 54 and the floor 50. The ledger, the version tests and 57 code comments changed with them; the older
+  records keep the numbers of their day.
   ✅ SLICE 2, PART 2e BUILT AND RUN (2026-12-17, PH46 and PH48; the step 1 plan's §3.71–§3.72; NOT A RULING;
   COMMITTED AND PUSHED on PH50's word): A GO-TOKEN LIVES EXACTLY AS LONG AS ITS HAND-OVER. The step that removes a loose
   hand-over's saga removes its token, and one write deletes both store records. A boot loads a token only with its live
@@ -15185,6 +15266,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (zzzz) THE GATEWAY'S INDEX OF PLAYERS AND P7: it holds one session for each player, and today each login makes a new
   player. Where a player can come back with a second session, the end of the first one must not take the second one's
   row.
+  ★ ADDED (2026-12-18, PH55): F6 STARTS by the plan, its design and gates first (the step 1 plan's §3.86), under the
+  owner's condition (only by law, extremely generic): each cure acts on every thing that crosses, a ship realm that
+  falls into a planet's realm included; where a part needs a player's session (the gateway's side), its design says why.
   ⬜ STILL OPEN from 2c: (aaaa), the anchor after a real restart of the destination.
   ⬜ NOT RUN: HR5's coverage of 2b to 2g and of F4, and the cluster gates (B74).
   ⬜ NOT RUN: HR5's coverage run of the two new `law` functions (their unit test covers each value), the cluster gates
@@ -15236,9 +15320,50 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ⬜ NOT RULED: the dwell's length (60 s, the track's reading of "quite some time"). (bbbbb) and (ccccc) apply under form
   2 too: in G-DORMANT-DWELL the demand for the hull stops in the tick in which the crate goes dormant, with no grace.
   ⬜ NOT RUN: HR5's coverage of PH52, and the cluster gates (B74).
+  ✅ THE MOVE ONTO THE NEW `perf`, ONE MERGE IN THE WORK TREE (2026-12-18, PH54; the step 1 plan's §3.85; NOT A RULING;
+  COMMITTED AND PUSHED on PH55's word): the remote `perf` at `e2e78889` merged over `63454aa3` (not a rebase); five
+  files in conflict cured by the track's decisions under PH30; B403's AIR IN THE TRACK'S EXACT STEP (the drag acts on
+  the velocity relative to the air, `vd_core::law::drag_over_in`, the exact solution in a steady wind; the realm's
+  medium in `RealmFacts`); THE WIRE: `perf`'s 49 stays, the track's 49 to 53 become 50 to 54, `PROTO_MINOR` 54, the
+  floor 50 ((llll) closed). Two predictions FAILED as written, each with a known cause: 17 tests stopped on test worlds
+  built by hand with no medium (cured in those fixtures, then PASS), and 3 tests of the client's disk cache are `perf`'s
+  own ((lllll)). The other targeted runs PASS, the matrix 44 PASS and M4 (f) FAILED as registered, and clippy is clean.
+  No new field and no new arm.
+  ⬜ REGISTERED by PH54 (NOT CURED):
+  (iiiii) A WALKER AND A LOOSE THING FEEL NO AIR: B403's medium reaches their realm's ambient, but their steps read no
+  drag, because they state no drag facts (a cross-section and a drag coefficient; a loose thing is a point body). B143's
+  one law gives every occupant the same law, so this is a gap of step 2, the air. Example: a player with the suit off
+  falls from a hull 2 km over the home planet's sea; the air does not slow the player, who meets the sea at about
+  198 m/s in place of a terminal speed near 50 m/s (C5's G-TERMINAL).
+  (jjjjj) A CHANGE OF THE AIR WAKES NO BODY AT REST: the rest test reads the wind's push when a body comes to rest, and
+  a body at rest is not visited (rest by law, S1.5), so a stronger wind later does not wake it. Today's medium does not
+  change with time (the year-mean wind), so nothing is missed now; a season's wind or a storm's wind needs a wake rule,
+  as a change of the ground has. Example: a gale rises over a parked hull, and the hull stays at rest where the wind's
+  push passes its grip.
+  (kkkkk) THE AIR IS READ ONCE A STEP: the split step reads the medium at the step's start place and instant, so the
+  drag's density and wind hold over the step. The step stays second order in the field and the turn, and first order in
+  the air's change along the step: over one step a hull at 100 m/s moves 2 m, one part in 4 200 of the 8.4 km scale
+  height (NOT MEASURED as a path's error). A read at both ends costs one more read of the medium a step.
+  (lllll) THREE TESTS OF THE CLIENT'S DISK CACHE FAIL, `perf`'s OWN (another track's item; NOT CURED here):
+  `disk_cache::tests::the_head_brings_the_artifact_and_the_needs_bring_the_records_coarse_first`,
+  `a_wire_record_on_its_way_holds_its_tile_and_the_budget_stops_a_step` and
+  `an_older_far_record_is_asked_of_the_wire_again`. The file is `perf`'s, byte for byte, and the track changes nothing
+  in vd-terrain. `perf`'s B399 (`dbf1dba6`) made a 128 m record of the run-on form (8) owe the far words, so the disk
+  forgets it and the wire is asked again; the three tests still keep form 8 as the newest form and expect it back from
+  the disk (read in the code; run alone on the merged tree, 5 pass and 3 FAIL; NOT RUN on `perf` alone). Example: a test
+  plans tile 3 at level 2 and expects its two records from the disk; the cache reads nothing, because both records owe
+  the far words. WHEN: the terrain track's cure.
+  ⬜ NOT RUN: HR5's coverage of the merged code, the 9 slow tests of vd-bins's library, the other 18 files of vd-tests,
+  the client's tests and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
+  ★ ADDED (PH54; COMMITTED AND PUSHED on PH55's word): a part of this step is BUILT on the weather track (B403, W4.4)
+  and comes to this track with the merge: the medium function (the air's density by the barometric law from the told
+  charter, the climate's year-mean wind at every height) and the drag of a driven child against the air's velocity, now
+  inside the track's exact step (the step 1 plan's §3.85). Still owed here: the drag of a walker and a loose thing
+  ((iiiii)), a change of the air that wakes a body at rest ((jjjjj)), the wind's profile and the air aloft, the air
+  column on the sea's datum, buoyancy in air.
 - 🟥 **STEP 3 — THE TRUE GROUND CONTACT AND THE ENGINE** (PH2, PH4). ITS FIRST ACTION: the measurement INSIDE the
   workspace (the features that each shared crate gains, the client's frame, the pins) — a feature that changes a shared
   crate's arithmetic stops the step. Then the wrapper crate behind a seam (only `vd-bins` links it), the tiles, an index
@@ -15462,3 +15587,35 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   `OnceLock`) — so the client's network thread, which built them as tiles landed (slow steps to 629 ms), no longer does. AFTER: the
   planet's tick 5.6–20 ms mean, no incomplete picture in a run. OWED: the reasons' churn itself (finished tiles dropped and read
   back every few seconds at a still stand), the rare 49–136 ms ticks left, and the client's remaining slow core steps (22 a run).
+
+### D-WEATHER-WP4 🟨 RAIN AND SNOW ON SCREEN (the weather design §18, the owner: "Agree with the plan, please proceed", 2026-12-17)
+- BUILT: W4.1 the rain field (`clouds_media.wesl`'s `rain_at`: the season's rain read back from the record's cover by the convective
+  law's inverse, a quarter of the cover raining under the densest clouds, the snow's share by Jennings et al. 2018; the air under the
+  clouds on the floor's grid, binding 62; the census `rain_census`; the bench's view 20). W4.2 the near pass (`rain.wesl`,
+  `rain_law.wesl`, `clouds_march.wesl`'s `rain_here_now`; the bench's view 21 its inputs; `VD_RAIN_HOLD_MM_H` a held rate).
+  W4.3 the far rain's medium in the march (`far_rain`: from the near pass's last layer to the scene or the sea's surface, through
+  the rain's own layer under the base, δ-scaled; the raining share baked into the cover map's second channel). `VD_RAIN=0` turns
+  all of it off. No new data crosses. Renders at a raining sea stand (the design §18.2; films 2026-12-17).
+- BUILT (ruling B403, WQ13 (a)): W4.4 THE AIR IN THE PHYSICS — `vd_core::law::MediumFn`, `vd_sim::stub::drive::RealmMedium`, the
+  drag against the air's own velocity; `vd_bins::air` builds the body's air from its told charter by the barometric law (over and
+  under the sea's level, no cap) and its climate's year-mean wind (the design §18.3).
+- BUILT (2026-12-17, WP5; the design §18.4): W5.1 THE SEASON'S SNOW PACK (`vd_client::season_snow`: a bucket a 100 m level a
+  climate cell through the year by the energy balance; the season's line by latitude band over land in the band table's last block,
+  the ground taking the larger of the year-round cover and the pack; `VD_SEASON_SNOW=0`); W5.2 THE GROUND WET BY THE RAIN THAT PASSED
+  (the cover map's third channel by the frozen-field downwind integral over Penman's drying time; the vendored lighting wets every
+  lit surface by Lekner & Dorf's law, binding 41; `VD_WET=0`, `VD_WET=hold`, view 22). The season set from orbit judged; THE WET
+  LOOK NOT YET SEEN in a picture (the stands where the law wets land need a capture with the disk over its guard).
+- BUILT (2026-12-17, rulings B404 → B405): THE WEATHER'S LOOK IS OVERCAST'S, ported whole (the design §19.3): its drops,
+  flakes, far streaks, splashes, wet roughness, puddles and ripples, the law's rate and snow share its inputs
+  (`rain_particles.wesl`, the vendored lighting); `VD_RAIN_PARTICLES=0` the sheets (W4.2) as the control. The climate
+  textures read in full precision (the rain's and wet ground's straight edges); precipitation round an eye inside its cloud.
+- 🟥 OWED (Overcast's haze ruled: the measured law, B406): O5's lying snow's field and drifts; O6
+  the shelter (rain floor), ice, dust, lightning, sound; the splash's ring; per-place season lines; WP6. M-RAIN's cost (walking and 528 m/s) and G-RAIN-R9 (the
+  bands' hand-over) unmeasured; the air's season wind, its profile with height and the storms' winds; HR5 of the new code.
+- 🟧 REGISTERED interims (§18.1): Earth's air in the fall speeds (Beard 1976 per body); the eye's integration time fixed at 25 ms (its
+  rise in the dark); a flake's bulk density 100 kg/m³ and no flutter; no drop along the sheets' axis; streaks cut at seven cells; one
+  fall speed a kind for the streaks' length; no glints or rainbow; the climate's lower-branch wind at the eye (no surface profile);
+  no shelter under roofs (a top-down depth map with the built world); past the convective law's 0.8 ceiling the rain reads its least;
+  the storms' rain (WM7) not yet read; the drops' environment light an estimate (the cloud's two-stream slab, half sky half ground),
+  not the sky-light cube the ground reads; the raining share is the field's (the cover map's texel), so rain may fall from a drawn
+  gap in the clouds overhead; a far place's higher base cut at the eye's own; the far rain under the held rate stays the law's.

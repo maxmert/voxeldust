@@ -178,6 +178,7 @@ fn home_realm() -> (vd_sim::stub::drive::Ambient, DVec3) {
         turn: Some(turn),
         level_m: Some(level),
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     };
     (ambient, turn)
@@ -269,6 +270,7 @@ fn home_fall(ambient: &vd_sim::stub::drive::Ambient, turn: DVec3, lat: f64, dt: 
         accel_at: &accel_at,
         turn,
         drag_k: 0.0,
+        wind: DVec3::ZERO,
     };
     let (mut p, mut v) = (on_sphere(level + 100.0, lat, 0.0), DVec3::ZERO);
     for tick in 1..=10_000_u64 {
@@ -383,6 +385,7 @@ fn home_orbit_day(ambient: &vd_sim::stub::drive::Ambient, turn: DVec3, dt: f64) 
         accel_at: &accel_at,
         turn,
         drag_k: 0.0,
+        wind: DVec3::ZERO,
     };
     let c0 = home_jacobi(turn, p, v);
     let every = (1.0 / dt).round() as u64;
@@ -544,11 +547,14 @@ fn a_giant() -> (RealmId, u64, f64, vd_core::look::BodyCharter) {
 }
 
 /// A shard world that holds the resources `start_body` writes for a body with no solid surface (it reads no store): the
-/// realm's field, its level and its configuration.
+/// realm's field, its level, its medium and its configuration.
 fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world::World {
     let mut world = bevy_ecs::world::World::new();
     world.insert_resource(vd_sim::stub::drive::RealmField::default());
     world.insert_resource(vd_sim::stub::drive::RealmLevel::default());
+    // ★ The realm's medium (ruling B403; merged at PH54): `start_body` writes the body's air into it, as the shard's
+    // registration inserts it.
+    world.insert_resource(vd_sim::stub::drive::RealmMedium::default());
     // The boot's fact (the track's decision after PH22): a body's frame with an outline radius.
     world.insert_resource(vd_sim::stub::stand::GroundComing(true));
     world.insert_resource(vd_sim::stub::StubConfig {
@@ -702,6 +708,7 @@ fn g_level_a_giant_past_the_ladders_edge_stands_level_at_its_drawn_radius() {
         turn: Some(turn),
         level_m,
         density_kgpm3: 0.0,
+        medium: None,
         now_s: 0.0,
     };
     let sideways = |ambient: &vd_sim::stub::drive::Ambient, r: DVec3| {
@@ -857,6 +864,7 @@ fn g_level_every_body_with_no_solid_surface_stands_level_at_its_drawn_radius() {
             turn: Some(turn),
             level_m,
             density_kgpm3: 0.0,
+            medium: None,
             now_s: 0.0,
         };
         let sideways = |ambient: &vd_sim::stub::drive::Ambient, r: DVec3| {

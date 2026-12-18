@@ -209,7 +209,7 @@ pub(crate) fn scan_deadlines(
 /// (D-7d). Total over the two steps a SOURCE's `DropApplied` carries — RELEASE (the SOURCE went
 /// `Held→Departing`), else COMPLETE (the SOURCE retired its retained `Departing` copy) — each emitted by
 /// exactly ONE producer, so both arms are reachable and the `else` is the COMPLETE case, NOT an
-/// unexpected-step catch-all (HR5). ★ D10 (ruling PH48; wire minor 53; the step 1 plan's §3.62 item 6.5): the
+/// unexpected-step catch-all (HR5). ★ D10 (ruling PH48; wire minor 54; the step 1 plan's §3.62 item 6.5): the
 /// destination's promote is proven by `TransferAck::PromoteProof`, and the old `DropApplied` of the promote's step
 /// is counted by the inbox's own arm before this map, so its arm is gone from here. The egress that used to
 /// live in the old `handle_drop_applied`/`handle_batch_adopted` is now in the saga's `Emit*` executors

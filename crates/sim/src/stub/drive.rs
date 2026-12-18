@@ -120,8 +120,12 @@ pub struct Ambient {
     /// metres from its centre; `None` for a realm with no level surface (a hull, a station, a star system).
     pub level_m: Option<f64>,
     /// How thick the medium is, in kilograms per cubic metre. Zero in space, which makes the drag term
-    /// below exactly zero without a special case.
+    /// below exactly zero without a special case. Read where the realm states no [`Ambient::medium`].
     pub density_kgpm3: f64,
+    /// ★ THE REALM'S MEDIUM (the weather design §18, W4.4; ruling B403): its air's density and wind at a point and an instant,
+    /// injected by the composition root once the realm knows what it is (a body's told charter, its climate's wind); in place
+    /// of the uniform density where present. `None` where the realm states none.
+    pub medium: Option<vd_core::law::MediumFn>,
     /// The instant the field is read at, seconds since the universe's epoch.
     pub now_s: f64,
 }
@@ -137,6 +141,7 @@ impl Ambient {
             turn: None,
             level_m: None,
             density_kgpm3,
+            medium: None,
             now_s: 0.0,
         }
     }
@@ -286,8 +291,8 @@ pub fn advance_driven_at(
 ///
 /// - A child that nothing touches moves by the split step ([`vd_core::law::split_step_between`]): its own push and the
 ///   realm's pull (the field and its level part) read at `t0` and `t1`, the realm's told turn as an exact turn, the
-///   medium's drag exactly. The step's length `dt_s` is the tick's times the shard's time factor: the time factor dilates
-///   the step, never the clock.
+///   medium's drag exactly, against the air's own velocity (its wind; W4.4, ruling B403). The step's length `dt_s` is the
+///   tick's times the shard's time factor: the time factor dilates the step, never the clock.
 /// - ★ THE CONTACT RULE. A child that touches its floor at the step's start (within [`vd_core::law::CONTACT_SLOP_M`])
 ///   takes the floor step ([`vd_core::law::step_with_contact`], every acceleration read at `t1`, the floor's own normal at
 ///   the start and the floor read again at the end). A split step that ends under the floor at its end place is done
@@ -324,6 +329,14 @@ pub fn advance_driven_between(
     // ruling: gravity never needed a child's mass); only DRAG needs what the child IS. So a child
     // whose facts are not here yet coasts and is pushed, and feels drag the tick its facts land.
     let at = state.metres();
+    // ★ THE AIR WHERE THE CHILD IS (W4.4; ruling B403): the realm's medium at the step's start place and instant. Its
+    // density sets the drag's `k`, and its wind is the velocity that the drag acts against. One read a step, as the old
+    // step read it, and only for a child whose facts have landed: with no facts it feels no drag (the track's decision
+    // under PH30).
+    let (k, wind) = facts.map_or((0.0, glam::DVec3::ZERO), |f| {
+        let air = medium_at(ambient, at, t0);
+        (drag_k(f, air.density_kgpm3), air.wind_mps)
+    });
     let lone = || {
         // ★ THE ONE LAW (B143, PH-Q2): the push and the field with its level part at each point and instant, the
         // frame's own told turn, the medium's drag.
@@ -331,7 +344,8 @@ pub fn advance_driven_between(
         let facts_of_step = vd_core::law::LoneFacts {
             accel_at: &accel_at,
             turn: ambient.turn.unwrap_or(glam::DVec3::ZERO),
-            drag_k: facts.map_or(0.0, |f| drag_k(f, ambient.density_kgpm3)),
+            drag_k: k,
+            wind,
         };
         vd_core::law::split_step_between(
             &facts_of_step,
@@ -399,7 +413,8 @@ fn floor_step(
 ) -> (glam::DVec3, glam::DVec3) {
     let at = state.metres();
     let drag = facts.map_or(glam::DVec3::ZERO, |f| {
-        drag_accel(state.vel_mps(), f, ambient.density_kgpm3)
+        let air = medium_at(ambient, at, t1);
+        drag_accel(state.vel_mps() - air.wind_mps, f, air.density_kgpm3)
     });
     let pull = ambient.pull_at_time(at, t1);
     let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
@@ -447,6 +462,23 @@ fn drag_accel(vel: glam::DVec3, facts: &BodyFacts, density: f64) -> glam::DVec3 
     let a = -vel.normalize_or_zero() * magnitude;
     if a.is_finite() { a } else { glam::DVec3::ZERO }
 }
+
+/// ★ THE AIR AT A POINT AND AN INSTANT of the realm's frame (W4.4; ruling B403): its stated medium there, or the uniform
+/// density and still air. The split step reads it at the step's start, the floor step and the rest test at its end.
+fn medium_at(ambient: &Ambient, at: glam::DVec3, t: f64) -> vd_core::law::Medium {
+    ambient.medium.as_ref().map_or(
+        vd_core::law::Medium {
+            density_kgpm3: ambient.density_kgpm3,
+            wind_mps: glam::DVec3::ZERO,
+        },
+        |m| m.at(at, t),
+    )
+}
+
+/// ★ THE REALM'S MEDIUM as the shard holds it (W4.4; ruling B403): injected by the composition root once the realm knows its
+/// air (a body's told charter) and again when its climate's wind lands; `None` until then.
+#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+pub struct RealmMedium(pub Option<vd_core::law::MediumFn>);
 
 /// The facing after one tick of spin. A zero spin returns the facing unchanged rather than building a
 /// rotation about an undefined axis.
@@ -1165,7 +1197,8 @@ pub(crate) fn rests_at_end(
     };
     let vel = state.vel_mps();
     let drag = facts.map_or(glam::DVec3::ZERO, |f| {
-        drag_accel(vel, f, ambient.density_kgpm3)
+        let air = medium_at(ambient, at, t1);
+        drag_accel(vel - air.wind_mps, f, air.density_kgpm3)
     });
     let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
         vd_core::law::turning_terms(w, at, vel)
@@ -1628,6 +1661,7 @@ mod tests {
             turn,
             level_m: None,
             density_kgpm3: 0.0,
+            medium: None,
             now_s: 0.0,
         }
     }
@@ -1767,6 +1801,7 @@ mod tests {
             accel_at: &pull,
             turn,
             drag_k: 0.0,
+            wind: glam::DVec3::ZERO,
         };
         let pure_step = |m: AuthoredMotion, instants: (f64, f64)| {
             let (travel, vel) = vd_core::law::split_step_between(
@@ -1860,6 +1895,42 @@ mod tests {
             after.vel_mps(),
             moving.vel_mps(),
             "a coasting ship in vacuum keeps its speed exactly"
+        );
+    }
+
+    /// ★ W4.4 (ruling B403): a hull at rest in a stated wind is pushed downwind by the air's own density there, and one
+    /// moving with the wind feels none; the medium's density stands in for the uniform one. ★ CORRECTED at the merge of
+    /// the new `perf` (the track's decision under PH30): the known answer is the exact drag that the track's split step
+    /// solves, `10 − 10/(1 + k·10·1)`, within one write of the record's velocity grid, in place of the old step's
+    /// explicit one, `k·10²`.
+    #[test]
+    fn the_medium_pushes_a_hull_at_rest_downwind_and_spares_one_moving_with_it() {
+        let wind = DVec3::new(10.0, 0.0, 0.0);
+        let windy = Ambient {
+            medium: Some(vd_core::law::MediumFn(std::sync::Arc::new(move |_, _| {
+                vd_core::law::Medium {
+                    density_kgpm3: 1.225,
+                    wind_mps: wind,
+                }
+            }))),
+            ..vacuum()
+        };
+        let after = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &windy, 1.0);
+        // k = ½·ρ·Cd·A/m = ½·1.225·0.82·12/50 000 per metre; downwind 10 − 10/(1 + k·10·1) m/s.
+        let k = 0.5 * 1.225 * 0.82 * 12.0 / 50_000.0;
+        let expected = 10.0 - 10.0 / (1.0 + k * 10.0);
+        let vel = after.vel_mps();
+        assert!(
+            (vel.x - expected).abs() <= vd_core::law::record_velocity_bound_mps(1),
+            "{vel:?} against {expected}"
+        );
+        assert_eq!(vel.y, 0.0);
+        let riding = at_rest().with_velocity(wind);
+        let carried = advance_driven(&riding, [0; 3], [0; 3], Some(&hull()), &windy, 1.0);
+        assert_eq!(
+            carried.vel_mps(),
+            wind,
+            "a hull moving with the air feels no drag"
         );
     }
 

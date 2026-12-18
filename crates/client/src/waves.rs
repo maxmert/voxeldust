@@ -1344,7 +1344,7 @@ mod tests {
         assert_eq!(river[0][0], RIVER_PERIOD_M as f32);
         let count = river[0][1] as usize;
         assert!(
-            count >= 20 && count <= RIVER_DIRECTIONS,
+            (20..=RIVER_DIRECTIONS).contains(&count),
             "{count} directions"
         );
         for k in 0..count {

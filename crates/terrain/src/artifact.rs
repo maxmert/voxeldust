@@ -1337,6 +1337,21 @@ pub const STENCIL_CELLS: f64 = 4.0;
 /// the group reaches one edge and a half past any of them. A rung's own chunks stand inside that too.
 pub const PARENT_GROUP_EDGES: f64 = 1.5;
 
+/// ★ THE NEXT COARSER RUNG'S PIECE, in this rung's chunk edges along each axis (2026-12-17): a coarser piece's detail map reads
+/// the finer rung's ground over its whole footprint (ruling B124), two of the finer rung's chunk edges a side.
+pub const COARSER_PIECE_EDGES: f64 = 2.0;
+
+/// ★ HOW FAR A MEAN LEVEL IS READ PAST ITS RUNG'S ASK EDGE (`(chunk, stencil)` for [`fine_reach_m`]), for a rung of `cell_m`
+/// cells: the larger of a finer chunk's parents' group ([`PARENT_GROUP_EDGES`]) and the next coarser rung's whole piece
+/// ([`COARSER_PIECE_EDGES`], its detail map's fine level), and the chunk's stencil past it.
+#[must_use]
+pub fn fine_level_margin_m(cell_m: f64) -> (f64, f64) {
+    let group = PARENT_GROUP_EDGES * crate::chunk::CHUNK_EDGE as f64 * cell_m;
+    let coarser = COARSER_PIECE_EDGES * crate::chunk::CHUNK_EDGE as f64 * cell_m;
+    // The comparison is written out: `f64::max` is disallowed here (SL10 clause 4).
+    (if coarser > group { coarser } else { group }, STENCIL_CELLS * cell_m)
+}
+
 /// ★ THE FINE TILES OF `level` A VIEW READS, EACH WITH THE FINEST MEAN LEVEL IT READS THEM AT (rulings B86 item 3 and
 /// B87: by the distance alone, whatever realm the viewer stands in; ruling B95: one rule for every fine level) — ONE HOME
 /// for the realm's shard, which names, solves and answers them, and the gateway, which serves each session from its
@@ -1417,16 +1432,19 @@ fn level_reaches(
         // and the parents on the sides it faces — a 2 × 2 group of this rung's chunks around the corner it sits at, which
         // stands up to one and a half of their edges past the child along each axis. MEASURED with one chunk's diagonal
         // 22 km over a face's edge: three far copies 1 460 km out that rung-12 parents read were named short.
+        // ★ …AND THE WHOLE PIECE OF THE NEXT COARSER RUNG (2026-12-17, the descent film's wave at the rung 8/9 switch): that
+        // rung's detail map reads this level as its fine level over its whole footprint (ruling B124), and a piece at its
+        // ring's edge stands up to its own diagonal past it — two of this rung's chunk edges along each axis, more than the
+        // parent's group ([`fine_level_margin_m`]). MEASURED (`VD_DEBUG_DETAIL_GROUND=1`, the descent 140 → 70 km): a third of
+        // rung 9's maps without the 256 m level under them, 244 before and 240 after — the finer ground had not landed yet, not
+        // never asked; kept on the owner's word (ruling B402: "Let latest fixes be there, don't revert").
         fine_reach_m(
             rung,
             (ground_m, top_m),
             relief_m,
             radial_m,
             pixel_rad,
-            (
-                PARENT_GROUP_EDGES * crate::chunk::CHUNK_EDGE as f64 * cell_m,
-                STENCIL_CELLS * cell_m,
-            ),
+            fine_level_margin_m(cell_m),
             handover_step_m(body, lattice, levels, rung),
         )
     };
@@ -3925,10 +3943,7 @@ mod tests {
                     relief,
                     radial,
                     pixel,
-                    (
-                        PARENT_GROUP_EDGES * CHUNK_EDGE as f64 * cell_m,
-                        STENCIL_CELLS * cell_m,
-                    ),
+                    fine_level_margin_m(cell_m),
                     handover_step_m(&body, &lattice, levels, rung),
                 )
             };

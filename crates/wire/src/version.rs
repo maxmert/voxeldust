@@ -421,13 +421,19 @@ pub const PROTO_MAJOR: u16 = 1;
 /// by shard", each piece's size measured — the plants' design §7a): a new `BulkMsg::PlantsPart` (disc 12) carries one part of one
 /// piece of a 16 m tile's plants record (a plane level, or the standing plants). APPENDED, so the floor does not move: a gateway
 /// relays the parts only to a session that negotiated 48, and an older client makes its plants as before.
-/// **49** — THE BODY'S `G·M` (owner-approved 2026-12-12 under SL6, ruling PH15: "If in your recommendation the realm or body
+/// **49** — THE FAR WORDS (owner-approved 2026-12-15 under SL6, ruling B399: "Yes, replace run-on (Recommended)"): the 128 m tiles'
+/// levels' records on the existing bulk arms carry a new FORM, `WORDS_RANGE_FORM` (`vd_terrain::fine::tile`) — each level from 2
+/// with the tile's far words' block (`vd_terrain::plants::far_words`: the canopy law's parts, the bare rock, the rock) in place of
+/// the run-on fold's planes. No arm and no field changes, but a minor-48 client refuses the new form and would hold no far 128 m
+/// ground, so [`PROTO_MINOR_FLOOR`] moves to 49: it is refused at the handshake.
+/// **50** — THE BODY'S `G·M` (owner-approved 2026-12-12 under SL6, ruling PH15: "If in your recommendation the realm or body
 /// doesn't calculate it's own position, then I'd agree"): `vd_core::look::BodyCharter` gains `gm_m3_s2`, the body's `G·M` in
 /// whole m³/s² (8 bytes), APPENDED after `flags` in the charter's `TAG_CHARTER` field — the one number the body's realm and
-/// its parent's field read. No arm changes, but a minor-48 charter lacks the word and a newer reader refuses it, so
-/// [`PROTO_MINOR_FLOOR`] moves to 49: a minor-48 peer is refused at the handshake. (Built as 47 on the physics track before
-/// it moved onto `perf`, where 47 and 48 were taken: renumbered at the move, 2026-12-13.)
-/// **50** — A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35 — PH35: "Yes, let's
+/// its parent's field read. No arm changes, but a minor-49 charter lacks the word and a newer reader refuses it, so
+/// [`PROTO_MINOR_FLOOR`] moves to 50: a minor-49 peer is refused at the handshake. (Built as 47 on the physics track before
+/// it moved onto `perf`, where 47 and 48 were taken: renumbered 49 at the move, 2026-12-13. Renumbered 50 at the merge of
+/// the new `perf`, 2026-12-18, where B399 took 49; the track's 50 to 53 became 51 to 54 with it.)
+/// **51** — A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35 — PH35: "Yes, let's
 /// keep what we have today", the measured size confirmed; PH33 read by the track as the yes to PH32's one question: "The
 /// player should be transferred or restored … We can't build the player and give something to it. So the player should be
 /// just an any other object that we're passing between realms"): the forward re-home's payload gains
@@ -435,21 +441,21 @@ pub const PROTO_MAJOR: u16 = 1;
 /// a player's records, 104 bytes with a suit, 78 without; bounded by the kind's cap; once a re-home); and an occupant's
 /// `SourceFlushed.state` / `StubCrossing.state` now carry its records (the kind's TLV blob; empty before). Mesh-only — no
 /// shard link negotiates a minor (the note at minor 3) and no client sees either — so the floor does not move.
-/// **51** — EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46: "Build it
+/// **52** — EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46: "Build it
 /// please", the word on the question "May I add the one field to the crossing request (the id of the crossing that began
 /// the thing's current stay, about 18 bytes, wire version 51)"): `TransientCrossingRequest` gains `stay`, APPENDED after
 /// `to_parent` — the id of the hand-over that began the thing's stay at its source (`GENESIS_STAY` for a thing that never
 /// crossed). The orchestrator mints the batch's id from it (`transient_batch_id`), so two hand-overs of one thing never
 /// share an id (D-PHYS-1 (jjj)). Mesh-only — no shard link negotiates a minor (the note at minor 3) and no client sees it
 /// — so the floor does not move, as when the `to_parent` field was appended to this same request.
-/// **52** — THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47: "Please commit and push. I
+/// **53** — THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47: "Please commit and push. I
 /// agree with your recommendation while it's robust, scalable and going along with the ground rules and laws. Also it
 /// should be generic and support everything that can cross", the word on the track's question for the re-solicit's new
 /// arm): `InterShardFlow::TransientReSolicit` (disc 46), APPENDED — the orchestrator asks a loose hand-over's source to
 /// ship the hand-over's batch again, naming the saga's id, the thing's key and the hand-over's destination (the node,
 /// the realm and the realm's fence) as the grant named them, so the source finds the thing by its key with no walk.
 /// Mesh-only — no shard link negotiates a minor (the note at minor 3) and no client sees it — so the floor does not move.
-/// **53** — EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48: "Ok,
+/// **54** — EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48: "Ok,
 /// agree with the recommendation. Please make sure that we're durable and scalable with that approach. Proceed with th
 /// eimplementations", the word on choice (a), the adopt's id on four messages): `TransferAck::CopyAdopted` and
 /// `TransferAck::PromoteProof` (its outcome one byte, `CopyOutcome`), APPENDED, and `InterShardFlow::TransientPromote`
@@ -457,7 +463,7 @@ pub const PROTO_MAJOR: u16 = 1;
 /// each names the adopt id of one copy (8 bytes), so a late copy of an ended hand-over never makes a second holder
 /// (D-PHYS-1 (jjj)'s late double, G-LATE-7). `BatchAdopted`, the promote's `DropApplied` and `TransientDrop` stay
 /// readable and are no longer sent. Mesh-only, so the floor does not move.
-pub const PROTO_MINOR: u16 = 53;
+pub const PROTO_MINOR: u16 = 54;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -496,9 +502,11 @@ pub const PROTO_MINOR: u16 = 53;
 /// ledger entry above names it.
 /// **47**: the 128 m records' run-on forms (ruling B377) — a minor-46 peer refuses the records it would be sent. The ledger
 /// entry above names it.
-/// **49** (the current floor): the charter's `gm_m3_s2` (ruling PH15) — a field append inside the charter's field, so a
-/// minor-48 charter decodes one word short. The ledger entry above names it.
-pub const PROTO_MINOR_FLOOR: u16 = 49;
+/// **49**: the 128 m records' far words' form (ruling B399) — a minor-48 peer refuses the records it would be
+/// sent. The ledger entry above names it.
+/// **50** (the current floor): the charter's `gm_m3_s2` (ruling PH15) — a field append inside the charter's field, so a
+/// minor-49 charter decodes one word short. The ledger entry above names it.
+pub const PROTO_MINOR_FLOOR: u16 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoVersion {
@@ -654,10 +662,11 @@ mod tests {
         // hunting a version generation mismatch when the real answer is "your client is stale".
         // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36; restated
         // 2026-11-19 at 45 (the rock record's flag, ruling B263); 2026-12-02 at 46 (the river list's forms, ruling B342); 2026-12-09
-        // at 47 (the run-on fold's forms, ruling B377); 2026-12-13 at 49 (the charter's G·M word, ruling PH15).
+        // at 47 (the run-on fold's forms, ruling B377); 2026-12-13 at 49 (the charter's G·M word, ruling PH15); 2026-12-18 at
+        // 50 (the same word, renumbered at the merge of the new `perf`, where the far words took 49, ruling B399).
         assert_eq!(
             ours.refusal_reason(below),
-            "protocol minor below the floor (49): the scene is server-composed from v1.49"
+            "protocol minor below the floor (50): the scene is server-composed from v1.50"
         );
         assert_eq!(
             ours.refusal_reason(ProtoVersion::speaking(PROTO_MAJOR + 1, PROTO_MINOR)),
@@ -734,12 +743,13 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 53,
-            "minor 53 is EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48): CopyAdopted and PromoteProof on TransferAck, TransientPromote (disc 47) and TransientDiscardCopy (disc 48) on InterShardFlow, each with the copy's adopt id, appended, mesh-only, the floor unmoved; \
-             minor 52 is THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47): TransientReSolicit (disc 46) on InterShardFlow with the thing's key and the hand-over's destination, appended, mesh-only, the floor unmoved; \
-             minor 51 is EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46): TransientCrossingRequest carries stay after to_parent, the batch's id minted from it, mesh-only, the floor unmoved; \
-             minor 50 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
-             minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
+            PROTO_MINOR, 54,
+            "minor 54 is EACH ADOPT OF A LOOSE THING'S BATCH HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH48): CopyAdopted and PromoteProof on TransferAck, TransientPromote (disc 47) and TransientDiscardCopy (disc 48) on InterShardFlow, each with the copy's adopt id, appended, mesh-only, the floor unmoved; \
+             minor 53 is THE RE-SOLICIT NAMES ITS THING (owner-approved 2026-12-16 under SL6, ruling PH47): TransientReSolicit (disc 46) on InterShardFlow with the thing's key and the hand-over's destination, appended, mesh-only, the floor unmoved; \
+             minor 52 is EACH HAND-OVER OF A LOOSE THING HAS ITS OWN ID (owner-approved 2026-12-16 under SL6, ruling PH46): TransientCrossingRequest carries stay after to_parent, the batch's id minted from it, mesh-only, the floor unmoved; \
+             minor 51 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, rulings PH33 and PH35): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
+             minor 50 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 50; \
+             minor 49 is THE FAR WORDS (owner-approved 2026-12-15 under SL6, ruling B399): the 128 m levels' records' WORDS_RANGE_FORM carries each far level's words in place of its run-on fold, no arm or field, the floor at 49; \
              minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
              minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
              minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
@@ -851,10 +861,12 @@ mod tests {
              minor 2 OwnEntity, minor 1 UniverseRate"
         );
         assert_eq!(
-            PROTO_MINOR_FLOOR, 49,
-            "the floor tracks the last break a peer cannot be served across, and minor 49 IS one \
-             (owner-approved 2026-12-12, ruling PH15): the charter's gm_m3_s2, which a minor-48 charter \
-             lacks. Minor 47 was one too \
+            PROTO_MINOR_FLOOR, 50,
+            "the floor tracks the last break a peer cannot be served across, and minor 50 IS one \
+             (owner-approved 2026-12-12, ruling PH15): the charter's gm_m3_s2, which a minor-49 charter \
+             lacks. Minor 49 was one too \
+             (owner-approved 2026-12-15, ruling B399): the 128 m levels' records' far words' form, which a \
+             minor-48 peer refuses. Minor 47 was one too \
              (owner-approved 2026-12-09, ruling B377): the 128 m records' run-on forms, which a \
              minor-46 peer refuses. Minor 46 was one too \
              (owner-approved 2026-12-01, rulings B338 Q3 and B342): the fine records' river forms, \
@@ -881,7 +893,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.53");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.54");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

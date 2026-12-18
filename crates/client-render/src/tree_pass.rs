@@ -150,6 +150,9 @@ pub(crate) struct TreeBatch {
     /// ★ A far tile's pictures' reach (metres; nought for every other batch): the batch is not queued in a view whose eye stands
     /// farther from its bound (its trees all under their least pixels there).
     pub(crate) reach_m: f32,
+    /// ★ A rocks batch's largest clast, its b-axis in metres (nought for every other batch, B396): the batch casts into no cascade
+    /// whose texel is wider — a shadow under one texel shows in none of the map's.
+    pub(crate) size_max_m: f32,
     /// ★ Its variant's crowns' own shade (B367, `try_trees::own_shade_table`; `None`: one — the grass, the rocks).
     pub(crate) own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
     /// ★ THE FADE IN (the rungs' blending in time, 2026-12-12; the owner: "Let's try"; `VD_OBJECT_FADE=1`): its tile's age over the
@@ -184,6 +187,7 @@ pub(crate) struct ExtractedTreeBatch {
     season: bevy::math::Vec2,
     gust: [Vec4; 4],
     reach_m: f32,
+    size_max_m: f32,
     own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
     fade: f32,
 }
@@ -221,6 +225,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             season: batch.season,
             gust: batch.gust,
             reach_m: batch.reach_m,
+            size_max_m: batch.size_max_m,
             own: batch.own.clone(),
             fade: batch.fade,
         })
@@ -1148,6 +1153,16 @@ fn queue_trees(
             {
                 // (`VD_GRASS_SHADOWS=0`: the grass casts none — a measurement of its shadow map's share of its tone.)
                 continue;
+            }
+            // ★ A ROCKS BATCH CASTS INTO NO CASCADE WIDER A TEXEL THAN ITS LARGEST CLAST (B396, MEASURED: the rocks the landing's
+            // GPU cost — desc36 with the rocks off drew 84–350 ms frames under 300 m against 1.2–2 s with them): a shadow under one
+            // texel shows in none of the map's. The cascade's texel off its own view: its orthographic width over its picture's.
+            if batch.rock && batch.size_max_m > 0.0 {
+                let width_m = 2.0 / view.clip_from_view.x_axis.x.abs().max(f32::MIN_POSITIVE);
+                let texel_m = width_m / (view.viewport.z.max(1) as f32);
+                if batch.size_max_m < texel_m {
+                    continue;
+                }
             }
             if let Some(&(view_from_world, near, far, to_sun)) = slices.get(&light_view) {
                 // The shadow's reach along the ground: the batch's height over the sun's slope (none culled under 3°).

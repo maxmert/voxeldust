@@ -181,7 +181,7 @@ fn inbound_from(from: NodeId, flow: &InterShardFlow) -> Inbound {
     }
 }
 
-/// ★ D10 (ruling PH48; wire minor 53): the adopt id that the rig's destination names in its acknowledgements (the
+/// ★ D10 (ruling PH48; wire minor 54): the adopt id that the rig's destination names in its acknowledgements (the
 /// first id of a shard's life whose draw is the test rig's).
 const DEST_ADOPT: u64 = 0x5eed_0000_0000_0001;
 

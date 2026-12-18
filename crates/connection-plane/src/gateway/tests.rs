@@ -13587,6 +13587,60 @@ fn one_budget_a_beat_serves_the_sessions_realms_in_turn() {
     assert_eq!(sent.values().copied().collect::<Vec<u32>>(), vec![4, 4, 4]);
 }
 
+/// ★ THE FAR RECORD GOES PART BY PART IN THE BEATS' BUDGET (ruling B116 part 2; B398's far ground; MEASURED 2026-12-14: the
+/// 5.5 MB record in one beat passed the client link's 4 MB retry buffer): once the session holds the realm's artifact, five
+/// parts of two fifths of a beat go two and a third begun inside the budget, then the last two, then nothing; the session's
+/// record names the artifact's digest and the parts sent.
+#[test]
+fn the_far_record_is_served_part_by_part_in_the_beats_budget() {
+    let r0 = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    cache_whole(&mut sessions, r0, [1, 2], 1, 100);
+    let mut session = session_drawing(r0, &[]);
+    session.negotiated_minor = super::artifact::LAKES_MINOR;
+    sessions.by_session.insert(SessionId(1), session);
+    let drawn = BTreeMap::from([(r0, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    // The artifact first; the far record waits for the session to hold it.
+    assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25).len(), 2);
+    let part = |k: u8| {
+        let mut p = vec![0xFA, k];
+        p.resize(two_fifths_of_a_beat(), 0);
+        p
+    };
+    sessions
+        .artifacts
+        .get_mut(&r0)
+        .expect("the realm's cache")
+        .lakes = (0..5).map(|k| Some(part(k))).collect();
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 50).is_empty());
+    sessions
+        .by_session
+        .get_mut(&SessionId(1))
+        .expect("the session")
+        .artifact_held
+        .insert(r0, [1, 2]);
+    let far = |sent: Vec<Vec<u8>>| -> Vec<u8> {
+        sent.into_iter()
+            .filter(|b| b[0] == 0xFA)
+            .map(|b| b[1])
+            .collect()
+    };
+    assert_eq!(
+        far(serve_beat(&mut sessions, &mut stats, &drawn, 75)),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        far(serve_beat(&mut sessions, &mut stats, &drawn, 100)),
+        vec![3, 4]
+    );
+    assert!(far(serve_beat(&mut sessions, &mut stats, &drawn, 125)).is_empty());
+    assert_eq!(
+        sessions.by_session[&SessionId(1)].lakes_sent.get(&r0),
+        Some(&([1, 2], 5))
+    );
+}
+
 /// ★ THE RE-DRIVE: a shed toward the client holds its serve for a beat, then every realm it was
 /// served and has not stated whole gets one more pass from the head, and the tiles it was served
 /// from a view are forgotten (so they go out again; ruling B88: every tile comes from a realm's

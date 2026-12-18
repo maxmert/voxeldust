@@ -175,6 +175,7 @@ pub fn register_stub_shard(
     world.insert_resource(crate::stub::drive::FrameTurn::default());
     world.insert_resource(crate::stub::drive::RealmLevel::default());
     world.insert_resource(crate::stub::drive::RealmField::default());
+    world.insert_resource(crate::stub::drive::RealmMedium::default());
     world.insert_resource(crate::stub::almanac::Almanac::default());
     world.insert_resource(crate::stub::weather::WeatherSource::default());
     world.insert_resource(crate::stub::weather::WeatherList::default());
