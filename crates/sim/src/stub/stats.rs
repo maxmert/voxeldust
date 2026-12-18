@@ -110,6 +110,10 @@ pub struct StubStats {
     /// no-op (the idempotency guard's taken arm). 1d.4b retains the source as a Ghost instead of
     /// `dots.remove`, so a second foreign-owner reply must NOT re-demote; this proves the guard.
     pub self_fence_skipped: u64,
+    /// ★ F6-1, THE SHARD'S GUARD (ruling PH55; the step 1 plan's §3.86 item 4): Demotes that met a copy that does not
+    /// simulate here at an older fence, so the copy took the Demote's fence (a Promote or a crossing of an older fence
+    /// is late after it). `0` in a run where no order to demote comes before a held Promote.
+    pub ghosts_fenced_by_demote: u64,
     /// SOURCE saga-pushed `Demote` (1d.5b.1) received for a NON-Entity subject (Realm/Session/Ship)
     /// — there is no local Entity dot to demote, so the flip is skipped (the `DemoteAck` is still
     /// sent). 0 in a healthy Entity-transfer run (the stub's transfer subject is always an Entity).

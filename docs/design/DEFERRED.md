@@ -15241,6 +15241,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   It ends when the player flies into the galaxy again, and the client never draws it (RUN, §3.80 item 7). It is the
   player's form of (ll) (F1c). An idea with no new data: the former destination gets the directory's head too, and ends
   its copy.
+  ★ CURED by F6-1 (2026-12-18, PH55; the step 1 plan's §3.86 item 4; COMMITTED LOCALLY on PH56's word), by the
+  hand-over's own order to demote and not by the idea above: the re-home's commit orders the galaxy to demote at the
+  re-home's fence, so the held promote finds a fenced copy that never simulates (G-FORMER-HOLDER: two holders in 0 of
+  600 ticks and no ghost; without the order 600 of 600). A hull flown the same way is cured too (G-FORMER-HULL). (ll), a
+  realm whose own lease lapses while it is cut off, stays open (F1c).
   (vvvv) THE WAIT FOR THE PICTURE ASKS THE WRONG QUESTION (read in the code, NOT RUN): a hand-over counts its picture as
   delivered when every session that watches the destination's shard got a frame, not when this player's session did.
   Example: 1 000 players stand in the galaxy when a player flies in: their frames count for it before its own picture is
@@ -15355,6 +15360,37 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the far words. WHEN: the terrain track's cure.
   ⬜ NOT RUN: HR5's coverage of the merged code, the 9 slow tests of vd-bins's library, the other 18 files of vd-tests,
   the client's tests and the cluster gates (B74).
+  ✅ F6-1 BUILT AND RUN, THE LATE SECOND HOLDER (2026-12-18, PH55; the step 1 plan's §3.86 items 1 to 4; NOT A RULING;
+  COMMITTED LOCALLY on PH56's word): EACH COMMIT THAT MOVES A THING AWAY FROM A SHARD ORDERS THAT SHARD TO DEMOTE at the
+  commit's fence; a re-home's commit also orders the first destination and the holder that the directory named before
+  it, where it is not the re-home's target (`SagaAction::DemoteFormer`), and each re-drive orders the first destination
+  again; in `Promoting` only the promoter's `PromoteAck` moves the hand-over; A SHARD FENCES A COPY THAT NEVER SIMULATED
+  THERE, so a held promote of the older fence comes late; A HOLD ONLY AT THE SOURCE. The rule reads only the hand-over's
+  facts, so it acts on every thing that crosses; a player and a hull (a ship realm) run its gates ((uuuu) above).
+  G-DEMOTE-FIRST (six cases on two shard kinds), G-DEMOTE-FORMER (the saga's and vd-node's), G-OWN-PROMOTE-ACK,
+  G-FORMER-HOLDER, G-FORMER-HOLDER b and G-FORMER-HULL PASS; each of the eight controls FAILED as predicted; vd-sim 899,
+  vd-node 246, the matrix 45 and 13 scenario files PASS, and M4 (f) FAILED as registered; clippy is clean. A crash loses
+  nothing more than before; the cost is one message more at a re-home's commit and at each re-drive, and nothing a tick.
+  No new field and no new arm.
+  ⬜ REGISTERED by F6-1 (NOT CURED):
+  (mmmmm) A FENCED COPY STAYS AS A TOMBSTONE (read in the code, NOT RUN): the galaxy's fenced ghost of the player stays
+  in its map of copies, where it makes the late steps of the older hand-over late, until a return lands on it or the
+  session ends. It costs one copy for each such event, in each pass over the copies. Example: 100 players come back to
+  System 7 from a galaxy whose links were cut; the galaxy keeps 100 fenced copies until each player flies into it again
+  or logs out.
+  (nnnnn) THE B-CELL'S STEP (RUN): the largest drawn step in G-FORMER-HOLDER b is 0.30 m with F6-1 and 0.10 m before
+  F6-1 (the tolerance 0.5 m), as in the runs where the galaxy's copy was not fenced but simulated at fence 2 (the
+  controls (1) and (4b)). So the step follows the fenced copy that the second hand-over lands on (inferred from the
+  controls; its cause NOT read). Example: the player flies into the galaxy again after the repair of the links, and the
+  client draws one jump of 0.30 m from one tick to the next.
+  (ooooo) TWO WINDOWS (read in the code, NOT RUN): an order that comes to a former destination more than W ticks (256)
+  after its hand-over's last new row there opens a hold as before; and where the orchestrator dies between the late
+  promote and the order on one lane after its saga ended, no order comes, and the second holder of (uuuu) stays.
+  (ppppp) THE TRANSPORT'S ORDER END TO END (NOT RUN): the test fabric does not keep the order of a lane through a cut,
+  so no matrix run put the late promote before the order. That order is RUN in vd-sim only (G-DEMOTE-FIRST (d) and (e));
+  there the galaxy's copy simulates at fence 2 for a moment before the order (within G-FORMER-HOLDER's bound of 2
+  ticks). Its run end to end needs a test fabric that keeps a lane's order through a cut.
+  ⬜ NOT RUN: HR5's coverage of F6-1, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

@@ -298,6 +298,232 @@ fn g_d1_ghost_a_promote_again_after_the_player_left_again_does_not_stop_the_shar
     ));
 }
 
+/// What ★ G-DEMOTE-FIRST reads at one shard kind (F6-1; ruling PH55; the step 1 plan's §3.86 item 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DemoteFirstReading {
+    /// The fence of the player's copy at the end.
+    fence: Fence,
+    /// Whether the copy simulated at any tick.
+    simulated: bool,
+    /// Whether the shard held a hold as the player's source at any tick (a hold makes a ghost emit, and makes the realm
+    /// speak for the player).
+    held: bool,
+    /// (promotes late, copies fenced by a demote, demotes late).
+    counts: (u64, u64, u64),
+    /// (crossings applied, crossings late).
+    crossings: (u64, u64),
+    /// (the DemoteAck of the hand-over that demotes, the PromoteAck of the hand-over with id 7).
+    acks: (bool, bool),
+}
+
+/// The order to demote `entity` at `new_owner_fence` in the hand-over `transfer`. Example: G-DEMOTE-FIRST's true source
+/// gets the order of the hand-over with id 8, after the player came in by the hand-over with id 7.
+fn demote_in(transfer: TransferId, entity: EntityId, new_owner_fence: Fence) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::Demote(DemoteCmd {
+            transfer,
+            subject: DirectoryKey::Entity(entity),
+            new_owner_fence,
+            step_id: DEMOTE_STEP,
+        }),
+    )
+}
+
+/// The authority of the player's copy at the rig's shard, where a copy is here.
+fn subject_copy(rig: &Rig) -> Option<Authority> {
+    rig.world
+        .resource::<Dots>()
+        .0
+        .values()
+        .find(|d| d.entity == SUBJECT)
+        .map(|d| d.authority)
+}
+
+/// G-DEMOTE-FIRST's run at a shard of the kind `kind`: each of `messages` in a tick of its own; `demoted` is the id of
+/// the hand-over whose order to demote comes. ★ CORRECTED after the third run, before the controls (the step 1 plan's
+/// §3.86 item 4): the hand-over hold is armed as the shipped configuration arms it (the unit rig's configuration
+/// disarms it, so no hold could open), and the copy is found by its thing (a re-home's copy has a key of its own).
+fn demote_first_run(
+    kind: NodeKind,
+    demoted: TransferId,
+    messages: Vec<Inbound>,
+) -> DemoteFirstReading {
+    let armed = StubConfig {
+        handoff_hold_ttl_ticks: 1_000,
+        ..config()
+    };
+    let mut rig = Rig::with_config_and_kind(armed, kind);
+    rig.grant_realm();
+    let (mut simulated, mut held, mut sent) = (false, false, Vec::new());
+    for message in messages {
+        sent.extend(rig.tick(vec![message]));
+        simulated |= subject_copy(&rig).is_some_and(|authority| authority.simulates());
+        held |= rig
+            .world
+            .resource::<HandoffHolds>()
+            .0
+            .contains_key(&(SUBJECT, HoldRole::Source));
+    }
+    let stats = rig.world.resource::<StubStats>();
+    DemoteFirstReading {
+        fence: subject_copy(&rig)
+            .expect("a copy of the player is here at the end")
+            .fence(),
+        simulated,
+        held,
+        counts: (
+            stats.promotes_late,
+            stats.ghosts_fenced_by_demote,
+            stats.demotes_late,
+        ),
+        crossings: (stats.crossings_applied, stats.crossings_late),
+        acks: (
+            saga_ack_to_orch(&sent, TransferControlAck::DemoteAck { transfer: demoted }),
+            saga_ack_to_orch(
+                &sent,
+                TransferControlAck::PromoteAck {
+                    transfer: TransferId(7),
+                },
+            ),
+        ),
+    }
+}
+
+/// ★ G-DEMOTE-FIRST (F6-1, the shard's guard; ruling PH55; the step 1 plan's §3.86 item 4, as its corrections after the
+/// red run and after the build's first and second runs state it; written before its run). The galaxy's shard holds a
+/// player's arrival that it never promoted, and the order to demote at fence 3 (a re-home took the player back to
+/// System 7) comes before the held messages of the first hand-over at fence 2. The test fabric does not keep the order of
+/// two held messages on one lane, so the guard must not need it. Two orders, each on a star system's and a planet's shard
+/// kind with equal readings (HR4):
+/// - (a) THE GRANTED ARRIVAL: the grant and the crossing came; then the order to demote at fence 3, the promote at fence
+///   2 and a copy of the crossing. The copy keeps its crossing's row, so the copy of the crossing is a redelivery.
+/// - (b) THE ARRIVAL BEFORE ITS GRANT: the crossing waits for the grant; then the order to demote at fence 3, the grant
+///   at fence 2 and the promote at fence 2. The crossing that the grant drains is late.
+///
+/// Required in each order: the copy holds fence 3 at the end and never simulates; the shard never holds a hold as the
+/// player's source (★ ADDED after the build's second run: a hold made the galaxy draw a ghost of the player at its
+/// centre, where an arrival is made, for 55 ticks); one promote late and one copy fenced, no demote late; one crossing
+/// applied and none late in (a), none applied and one late in (b); the DemoteAck and the PromoteAck sent.
+///
+/// Predicted: PASS on the build. The controls: with the guard off, the copy simulates at fence 2 in both orders; with the
+/// arrival's finder off, it simulates in (b) only; with a hold for a fenced copy, `held` is true in both orders.
+///
+/// ★ CORRECTED after the third run, before the controls (the step 1 plan's §3.86 item 4, the third correction; written
+/// before its run): the hold is armed in every case (it was disarmed, so the hold's clause could not fail), and four cases
+/// are ADDED:
+/// - (c) A REPEATED ORDER BEFORE THE GRANT: order (b) with the order to demote twice (the saga sends it again at each
+///   re-drive). Required as in (b).
+/// - (d) THE TRANSPORT'S ORDER (one lane keeps its order): the grant, the crossing and the promote at fence 2, then the
+///   order at fence 3. Required: the copy simulates before the order, then holds fence 3; no hold; no promote late, no
+///   copy fenced, no order late; one crossing applied; both acknowledgements.
+/// - (e) A RE-HOME'S REPLACED TARGET: a re-home at fence 2 and its head place the player here, then a second re-home's
+///   order at fence 3. Required as in (d), with no crossing.
+/// - (f) THE TRUE SOURCE: the player came here by the hand-over with id 7 at fence 2 and leaves by the hand-over with id 8
+///   at fence 3. Required as in (d), but the hold opens (the anti-vacuity of the hold's clause).
+///
+/// Predicted before the third cure: (a), (b) and (f) PASS, (c), (d) and (e) FAIL by the hold. After it: every case PASS.
+#[test]
+fn g_demote_first_a_demote_before_a_held_promote_fences_the_copy() {
+    let pose = crossing_pose();
+    let granted = || {
+        vec![
+            open_input_slot(SESSION, GATEWAY, 5),
+            adopted_head(Fence(2)),
+            crossing_msg(TransferId(7), Fence(2), pose),
+            demote_msg(SUBJECT, Fence(3)),
+            promote_msg(Fence(2), NodeId(99)),
+            crossing_msg(TransferId(7), Fence(2), pose),
+        ]
+    };
+    let before_grant = || {
+        vec![
+            open_input_slot(SESSION, GATEWAY, 5),
+            crossing_msg(TransferId(7), Fence(2), pose),
+            demote_msg(SUBJECT, Fence(3)),
+            adopted_head(Fence(2)),
+            promote_msg(Fence(2), NodeId(99)),
+        ]
+    };
+    let repeated = || {
+        vec![
+            open_input_slot(SESSION, GATEWAY, 5),
+            crossing_msg(TransferId(7), Fence(2), pose),
+            demote_msg(SUBJECT, Fence(3)),
+            demote_msg(SUBJECT, Fence(3)),
+            adopted_head(Fence(2)),
+            promote_msg(Fence(2), NodeId(99)),
+        ]
+    };
+    let transport = || {
+        vec![
+            open_input_slot(SESSION, GATEWAY, 5),
+            adopted_head(Fence(2)),
+            crossing_msg(TransferId(7), Fence(2), pose),
+            promote_msg(Fence(2), NodeId(99)),
+            demote_msg(SUBJECT, Fence(3)),
+        ]
+    };
+    let replaced = || {
+        vec![
+            re_home_msg(Fence(2), NodeId(99), DirectoryKey::Entity(SUBJECT)),
+            head(DirectoryKey::Entity(SUBJECT), SHARD, Fence(2)),
+            demote_msg(SUBJECT, Fence(3)),
+        ]
+    };
+    let true_source = || {
+        vec![
+            open_input_slot(SESSION, GATEWAY, 5),
+            adopted_head(Fence(2)),
+            crossing_msg(TransferId(7), Fence(2), pose),
+            promote_msg(Fence(2), NodeId(99)),
+            demote_in(TransferId(8), SUBJECT, Fence(3)),
+        ]
+    };
+    let fenced = |crossings| DemoteFirstReading {
+        fence: Fence(3),
+        simulated: false,
+        held: false,
+        counts: (1, 1, 0),
+        crossings,
+        acks: (true, true),
+    };
+    let demoted = |held, crossings| DemoteFirstReading {
+        fence: Fence(3),
+        simulated: true,
+        held,
+        counts: (0, 0, 0),
+        crossings,
+        acks: (true, true),
+    };
+    let readings = [system_kind(), planet_kind()].map(|kind| {
+        [
+            demote_first_run(kind, TransferId(7), granted()),
+            demote_first_run(kind, TransferId(7), before_grant()),
+            demote_first_run(kind, TransferId(7), repeated()),
+            demote_first_run(kind, TransferId(7), transport()),
+            demote_first_run(kind, TransferId(7), replaced()),
+            demote_first_run(kind, TransferId(8), true_source()),
+        ]
+    });
+    let required = [
+        fenced((1, 0)),
+        fenced((0, 1)),
+        fenced((0, 1)),
+        demoted(false, (1, 0)),
+        demoted(false, (0, 0)),
+        demoted(true, (1, 0)),
+    ];
+    assert_eq!(
+        readings,
+        [required.clone(), required],
+        "(a star system's shard kind, a planet's shard kind) x (a) the granted arrival and (b) the arrival before its \
+         grant take fence 3, and the promote at fence 2 is late; (c) a repeated order opens no hold; (d) a copy that the \
+         hand-over promoted here and (e) a copy that a re-home placed here open no hold; (f) the true source holds"
+    );
+}
+
 /// The hull that the D1 gates adopt: a ship's exterior key on [`OWN_REALM`]'s own forest.
 fn hull_rig() -> (Rig, RealmId, EntityId) {
     let entity = EntityId::pack(EntityKind::Ship, 1, 1, 0);

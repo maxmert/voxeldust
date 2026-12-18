@@ -230,6 +230,16 @@ fn ack(a: TransferControlAck) -> Inbound {
     wire(GATEWAY, &InterShardFlow::SagaAck(a))
 }
 
+/// ★ CORRECTED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4; found by reading before the run): the promote's
+/// acknowledgement, as the destination's shard ships it back. In production only the promoter sends it
+/// (`on_saga_promote`), and the orchestrator now reads its sender; before, this test sent it from the gateway, as [`ack`].
+fn promote_ack() -> Inbound {
+    wire(
+        DEST,
+        &InterShardFlow::SagaAck(TransferControlAck::PromoteAck { transfer: XFER }),
+    )
+}
+
 /// The source shard shipping its authoritative pose (the second half of the pose-before-promote gate).
 fn source_flush() -> Inbound {
     wire(
@@ -568,7 +578,7 @@ fn a_healthy_crossing_keeps_the_planet_alive_all_the_way_to_done() {
     // The control: the SAME fixture with the promote delivered settles cleanly and never reaps. This is
     // what makes the failing test above a race rather than a broken fixture.
     let mut rig = crossing_parked_after_commit();
-    rig.tick(vec![ack(TransferControlAck::PromoteAck { transfer: XFER })]);
+    rig.tick(vec![promote_ack()]);
     rig.tick(vec![ack(TransferControlAck::DeliveredToObservers {
         transfer: XFER,
     })]);

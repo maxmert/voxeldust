@@ -32,6 +32,22 @@ use vd_wire::intershard::{
 use vd_wire::seams::directory::DirectoryKey;
 use vd_wire::seams::transfer_control::TransferControlAck;
 
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, the third correction): what an order to demote met at this
+/// shard, so that only the hand-over's own source ends its request and holds its copy. Example: the galaxy's shard, cut
+/// off, meets a re-home's order at fence 3; its copy never simulated (`AsIs`), or it simulated only by the hand-over's
+/// own late promote (`Flipped`, with the promote's row here), and the galaxy opens no hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DemoteMet {
+    /// No copy of the thing is here.
+    NoCopy,
+    /// The order came late, or it only fenced a copy that never simulated here.
+    AsIs,
+    /// A ghost at the order's own fence: the order came again.
+    Again,
+    /// The copy simulated here, and the order made it a ghost.
+    Flipped,
+}
+
 /// The SOURCE self-fence machinery (1c.8/1d.4b): DEMOTE the local granted, non-departing holder of
 /// `entity` to a RETAINED Ghost (`Owned→Frozen→Ghost`) at `new_owner_fence` (the post-CAS owner
 /// fence, strictly newer than the source's own grant fence — the directory CAS is fence-monotone),
@@ -53,9 +69,16 @@ use vd_wire::seams::transfer_control::TransferControlAck;
 /// ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): a Demote keeps no row, so a
 /// copy of it can come after the thing came back to this shard at the Demote's fence or a newer one, or after it left
 /// again at a newer one ([`Authority::step_is_late`]). Such a Demote is a counted no-op (`demotes_late`): no demote and
-/// no panic. Returns whether the Demote came late, so the caller leaves the crossing latch and the hold as they are.
+/// no panic. Returns what the order met ([`DemoteMet`]; ★ CORRECTED by F6-1's third cure, it returned whether the
+/// Demote came late), so the caller leaves the crossing latch and the hold as they are where it came late.
 /// Example: a player leaves System 7 at fence 2 and comes back at fence 3; a copy of the first Demote at fence 2 comes
 /// after that, and the player stays owned in System 7.
+///
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's second run): it also returns
+/// `AsIs` where the Demote only fenced a copy that never simulated here (the guard below). That copy was never the source of
+/// this hand-over, so it opens no hold: a hold makes a ghost emit and makes the realm speak for the thing. Example: the
+/// galaxy's arrival of a player takes fence 3 before its late grant; without a hold the galaxy draws no ghost of the
+/// player at the galaxy's centre, where the arrival was made.
 fn self_fence_foreign_entity(
     dots: &mut BTreeMap<SessionId, Dot>,
     entity: EntityId,
@@ -63,26 +86,54 @@ fn self_fence_foreign_entity(
     transfer: TransferId,
     at_tick: TickId,
     stats: &mut StubStats,
-) -> bool {
+) -> DemoteMet {
+    // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's first run): where no granted copy
+    // is here, an arrival that waits for its grant is the copy that the guard below fences.
     let Some(session) = dots
         .iter()
         .find(|(_, d)| foreign_takeover_target(d, entity))
+        .or_else(|| dots.iter().find(|(_, d)| arrival_before_grant(d, entity)))
         .map(|(session, _)| *session)
     else {
-        return false; // no matching dot: never held here — a clean no-op
+        return DemoteMet::NoCopy; // no matching dot: never held here — a clean no-op
     };
     let dot = dots
         .get_mut(&session)
-        .expect("foreign_takeover_target just matched this session");
+        .expect("a finder above just matched this session");
     if dot.authority.step_is_late(new_owner_fence) {
         stats.demotes_late += 1;
-        return true;
+        return DemoteMet::AsIs;
     }
     // Idempotency WITHOUT relying on IllegalTransition as control flow: only an Owned source
     // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm).
     if !dot.authority.simulates() {
         stats.self_fence_skipped += 1;
-        return false;
+        // ★ F6-1, THE SHARD'S GUARD (ruling PH55; the step 1 plan's §3.86 item 4, corrected after its red run): a copy
+        // that does not simulate here takes the Demote's fence, never a lower one, so a Promote or a crossing of an older
+        // fence that comes after the Demote is late ([`Authority::step_is_late`]). Two held messages on one lane can
+        // come in either order through a cut, so the guard needs no order. Example: the galaxy holds a player's arrival
+        // as a ghost that it never promoted; a re-home brought the player back to System 7 at fence 3, and the order to
+        // demote at fence 3 comes before the held Promote at fence 2. The ghost takes fence 3, and the Promote is late.
+        // ★ CORRECTED after the build's first run: the copy can also be an arrival that waits for its grant
+        // ([`arrival_before_grant`]); its late grant leaves the fence as it is, so its late Promote is late too.
+        // ★ CORRECTED after the build's second run: a copy that the guard fences was never this hand-over's source, so
+        // the caller leaves the latch and the hold as they are (`AsIs`). ★ CORRECTED by the third cure: a copy at the
+        // Demote's own fence is the order that came again (`Again`): at the source its hold is open already, and at a
+        // copy that the guard fenced no hold may open.
+        let fenced = dot.authority.fence() < new_owner_fence;
+        if fenced {
+            dot.authority = dot
+                .authority
+                .apply(AuthorityCmd::GhostRefresh {
+                    source_fence: new_owner_fence,
+                })
+                .expect(
+                    "a copy that does not simulate is a ghost, and a ghost takes a newer fence",
+                );
+            stats.ghosts_fenced_by_demote += 1;
+            return DemoteMet::AsIs;
+        }
+        return DemoteMet::Again;
     }
     // Owned → Frozen (always legal) → Ghost (the foreign CAS fence is strictly newer than the
     // source's own grant fence — the directory CAS is fence-monotone). An Err here is a real
@@ -103,7 +154,7 @@ fn self_fence_foreign_entity(
     // KEEP the dot (no remove) and KEEP `granted` == true — it survives as the retained Ghost, holding
     // the pose it last had under this shard's authority. That dot IS the subject's pose truth across the
     // hand-off (FG-2), which is why the hand-off hold stores no pose of its own.
-    false
+    DemoteMet::Flipped
 }
 
 /// SOURCE consumer of the saga-pushed ordered `Demote` (1d.5b.1, D-2): the binding fence-enforced
@@ -120,6 +171,8 @@ pub(crate) fn on_saga_demote(
     config: &StubConfig,
     clock: &ClockSample,
     dots: &mut Dots,
+    // ★ F6-1's third cure (ruling PH55): the journal tells a former destination from the hand-over's source.
+    applied: &AppliedSteps,
     in_flight: &mut RequestInFlight,
     holds: &mut HandoffHolds,
     release: crate::stub::exterior::ReleaseSide<'_>,
@@ -152,7 +205,7 @@ pub(crate) fn on_saga_demote(
     }
     match cmd.subject.transfer_subject_entity() {
         Some(entity) => {
-            let late = self_fence_foreign_entity(
+            let met = self_fence_foreign_entity(
                 &mut dots.0,
                 entity,
                 cmd.new_owner_fence,
@@ -160,17 +213,29 @@ pub(crate) fn on_saga_demote(
                 clock.local_tick,
                 stats,
             );
-            // ★ D1 (slice 2): a late Demote leaves the latch of the thing's newer crossing and its hold as they are.
-            if !late {
-                // Slice 3e: the durable COMMIT terminal at the source — POSITIVELY clear the crossing
-                // latch (the triggered durable crossing committed; the entity may trigger again). A latch
-                // present-and-removed increments the cleared counter; an absent latch is a clean no-op.
-                if in_flight.0.remove(&entity).is_some() {
-                    stats.crossing_latches_cleared += 1;
-                }
-                // THIS TICK is where the shard used to go silent: the demote it just applied is what stops it
-                // relaying the occupant to its parent and what empties its own occupant set. Open a hold so it
-                // keeps doing both until the take-over lands (`GhostFlow::Spawn`) or the budget runs out.
+            // ★ F6-1's THIRD CURE (ruling PH55; the step 1 plan's §3.86 item 4, the third correction): a copy that this
+            // hand-over placed here, by its promote or by its re-home, is a former destination, never the source. A source
+            // never promotes and never re-homes in its own hand-over, and its own order comes before any re-home.
+            let at_source = !(applied.is_applied(cmd.transfer, PROMOTE_STEP)
+                | applied.is_applied(cmd.transfer, RE_HOME_STEP));
+            // ★ D1 (slice 2): a late order leaves the latch of the thing's newer crossing and its hold as they are.
+            // ★ F6-1 (ruling PH55): so do an order that only fenced a copy that never simulated here, a repeated order and
+            // an order at a former destination. Slice 3e: the durable COMMIT terminal at the source — POSITIVELY clear the
+            // crossing latch (the triggered durable crossing committed; the entity may trigger again). A latch
+            // present-and-removed increments the cleared counter; an absent latch is a clean no-op.
+            let ends_request =
+                ((met == DemoteMet::Flipped) | (met == DemoteMet::NoCopy)) & at_source;
+            if ends_request && in_flight.0.remove(&entity).is_some() {
+                stats.crossing_latches_cleared += 1;
+            }
+            // THIS TICK is where the shard used to go silent: the demote it just applied is what stops it relaying the
+            // occupant to its parent and what empties its own occupant set. Open a hold so it keeps doing both until the
+            // take-over lands (`GhostFlow::Spawn`) or the budget runs out. ★ F6-1 (ruling PH55): only where the order
+            // stopped the source's own simulation of the thing. A hold of no copy has nothing to draw, and a hold of a
+            // copy that was not the source makes its ghost emit and makes the realm speak for the thing. Example: the
+            // galaxy's shard, cut off, promoted a player late at fence 2, and a re-home's order at fence 3 comes right
+            // behind it; the galaxy opens no hold, so it draws no frozen ghost of the player at the seam.
+            if (met == DemoteMet::Flipped) & at_source {
                 open_hold(
                     holds,
                     (entity, HoldRole::Source),
@@ -864,6 +929,15 @@ fn re_home_occupant(
 #[must_use]
 fn foreign_takeover_target(dot: &Dot, entity: EntityId) -> bool {
     (dot.entity == entity) & dot.granted & !dot.departing
+}
+
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's first run): whether `dot` is an arrival
+/// of `entity` that waits for its grant — a crossing's envelope landed it (`adopting`), the directory's answer that grants
+/// it has not come, and it does not depart. A login's copy is not an arrival: its grant promotes it at its own fence.
+/// Example: the galaxy's copy of a player waits for its grant; the answer and the promote at fence 2 are held on a cut
+/// link, and the order to demote at fence 3 comes first. The guard fences this copy, so the late promote is refused.
+fn arrival_before_grant(dot: &Dot, entity: EntityId) -> bool {
+    (dot.entity == entity) & dot.adopting & !dot.granted & !dot.departing
 }
 
 /// SOURCE side of the 1d.1 pose flush: ship the authoritative pose of the held subject dot back to

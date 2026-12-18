@@ -712,6 +712,15 @@ pub enum SagaAction {
         new_fence: Fence,
         target: NodeId,
     },
+    /// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): push the ordered `Demote` to `node`, a shard that a re-home
+    /// moves the subject away from, at the re-home's fence. Emitted beside each `ReHomeAdopt` toward the hand-over's
+    /// first destination (`SagaCtx.dest`) where it is not the target ([`demote_first_destination`]), so the commit and
+    /// each re-drive send it. The shard ends its copy by the existing arm (D1 and its guard); its `DemoteAck` changes no
+    /// state of the re-home. UNIT: the wrapper resolves the step (`DEMOTE_STEP`).
+    DemoteFormer {
+        node: NodeId,
+        new_owner_fence: Fence,
+    },
     /// Issue the BATCHED `TransientGo` go-token (commit point for a TRANSIENT
     /// subject) — the same Fence-CAS amortized across a batch (HR2). Present and
     /// classified now; the batched transient flow is driven at P3.
@@ -851,6 +860,32 @@ pub fn start(ctx: &SagaCtx) -> (SagaState, Vec<SagaAction>) {
             }
         }
     }
+}
+
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the actions of a re-home's adopt at `new_fence` on `target` —
+/// the adopt, and the order to demote toward the hand-over's first destination where that shard is not the target
+/// ([`demote_first_destination`]). Emitted at the re-home's commit and at each re-drive.
+///
+/// Example: a player's commit named the galaxy at fence 2, and the galaxy's shard was cut off. The re-home brings the
+/// player back to System 7 at fence 3, so the galaxy is ordered to demote at fence 3 at the commit and at each re-drive.
+fn re_home_adopt(ctx: &SagaCtx, new_fence: Fence, target: NodeId) -> Vec<SagaAction> {
+    let mut actions = vec![SagaAction::ReHomeAdopt { new_fence, target }];
+    actions.extend(demote_first_destination(ctx, new_fence, target));
+    actions
+}
+
+/// ★ F6-1: the order to demote toward the hand-over's first destination (`ctx.dest`) at a re-home's `new_fence`, where
+/// that shard is not the re-home's `target`; `None` where it is (a standing re-home parks with its dead owner as both).
+#[must_use]
+pub fn demote_first_destination(
+    ctx: &SagaCtx,
+    new_fence: Fence,
+    target: NodeId,
+) -> Option<SagaAction> {
+    (ctx.dest != target).then_some(SagaAction::DemoteFormer {
+        node: ctx.dest,
+        new_owner_fence: new_fence,
+    })
 }
 
 /// D-37 Slice 3: the initial state for a STANDING forward re-home — a saga created OUTSIDE a transfer
@@ -1369,7 +1404,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 rehome_target,
             },
             match rehome_target {
-                Some(target) => vec![A::ReHomeAdopt { new_fence, target }],
+                // ★ F6-1 (ruling PH55): each re-drive orders the first destination to demote too.
+                Some(target) => re_home_adopt(ctx, new_fence, target),
                 // Stage B2 (§4v cure 2, the recovery the promote-defer comment prescribes): a normal
                 // Promoting re-drive re-emits the CROSSING beside the Promote — re-driving the Promote
                 // alone can never cure a lost/undrained crossing (the dest defers until
@@ -1416,7 +1452,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 // adopt HERE, not Promote to the dead dest — the re-home's self-sufficient re-drive.
                 rehome_target: Some(target),
             },
-            vec![A::ReHomeAdopt { new_fence, target }],
+            // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the commit orders the first destination to demote.
+            re_home_adopt(ctx, new_fence, target),
         ),
         // The re-home CAS LOST (rule 3): some other writer moved the fence past `prev_fence` — this saga
         // is the loser and no-ops. The entity is alive at the CAS winner; no compensation (the re-home
@@ -3312,12 +3349,21 @@ mod tests {
                 rehome_target: Some(NodeId(9)),
             }
         );
+        // ★ CORRECTED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4; predicted before the run): the adopt also
+        // orders the hand-over's first destination (`ctx.dest`, NodeId(20)) to demote at the re-home's fence, because it
+        // is not the target.
         assert_eq!(
             acts,
-            vec![SagaAction::ReHomeAdopt {
-                new_fence: Fence(7),
-                target: NodeId(9),
-            }]
+            vec![
+                SagaAction::ReHomeAdopt {
+                    new_fence: Fence(7),
+                    target: NodeId(9),
+                },
+                SagaAction::DemoteFormer {
+                    node: NodeId(20),
+                    new_owner_fence: Fence(7),
+                },
+            ]
         );
         // CasLost from ReHoming → a clean terminal no-op (rule 3; the entity is alive at the CAS winner).
         let (state, acts) = step(
@@ -3398,13 +3444,68 @@ mod tests {
         };
         let (state, acts) = step(&c, rehomed, SagaEvent::Timeout);
         assert_eq!(state, rehomed, "the re-home target survives the re-drive");
+        // ★ CORRECTED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4; predicted before the run): each re-drive also
+        // orders the first destination to demote at the re-home's fence, because a lost order would leave its copy.
         assert_eq!(
             acts,
-            vec![SagaAction::ReHomeAdopt {
-                new_fence: Fence(7),
-                target: NodeId(9),
-            }],
+            vec![
+                SagaAction::ReHomeAdopt {
+                    new_fence: Fence(7),
+                    target: NodeId(9),
+                },
+                SagaAction::DemoteFormer {
+                    node: NodeId(20),
+                    new_owner_fence: Fence(7),
+                },
+            ],
             "a re-homed Promoting Timeout re-drives the adopt to the live target, not Promote to the dead dest"
+        );
+    }
+
+    /// ★ G-DEMOTE-FORMER, THE MACHINE'S PART (F6-1; ruling PH55; the step 1 plan's §3.86 item 4; written before its run):
+    /// a re-home's adopt orders the hand-over's first destination to demote at the re-home's fence only where that shard
+    /// is not the re-home's target. Where the re-home's target is the first destination (its shard came back in time),
+    /// the commit and each re-drive give the adopt alone. Example: the galaxy's shard comes back before the budget ends,
+    /// and the orchestrator re-homes the player to the galaxy itself; no order to demote goes there.
+    #[test]
+    fn g_demote_former_only_a_first_destination_that_is_not_the_target_demotes() {
+        let c = ctx(false);
+        assert_eq!(
+            demote_first_destination(&c, Fence(7), NodeId(9)),
+            Some(SagaAction::DemoteFormer {
+                node: NodeId(20),
+                new_owner_fence: Fence(7),
+            }),
+            "the first destination is not the target: it demotes at the re-home's fence"
+        );
+        assert_eq!(
+            demote_first_destination(&c, Fence(7), NodeId(20)),
+            None,
+            "the first destination is the target: no order to demote"
+        );
+        let to_itself = SagaState::ReHoming {
+            target: NodeId(20),
+            prev_fence: Fence(6),
+        };
+        let (state, acts) = step(
+            &c,
+            to_itself,
+            SagaEvent::CasWon {
+                new_fence: Fence(7),
+            },
+        );
+        let adopt = vec![SagaAction::ReHomeAdopt {
+            new_fence: Fence(7),
+            target: NodeId(20),
+        }];
+        assert_eq!(
+            acts, adopt,
+            "the commit to the first destination: the adopt alone"
+        );
+        assert_eq!(
+            step(&c, state, SagaEvent::Timeout),
+            (state, adopt),
+            "a re-drive to the first destination: the adopt alone"
         );
     }
 
@@ -3752,10 +3853,19 @@ mod exterior_walk_tests {
                     dest_delivered: true,
                     rehome_target: Some(NodeId(2)),
                 },
-                vec![SagaAction::ReHomeAdopt {
-                    new_fence: Fence(3),
-                    target: NodeId(2)
-                }]
+                vec![
+                    SagaAction::ReHomeAdopt {
+                        new_fence: Fence(3),
+                        target: NodeId(2)
+                    },
+                    // ★ CORRECTED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4; found by reading after the
+                    // design's correction, predicted before the run): the galaxy (`ctx.dest`, NodeId(3)) is not the
+                    // target, so it is ordered to demote at the re-home's fence and releases a copy of the hull.
+                    SagaAction::DemoteFormer {
+                        node: NodeId(3),
+                        new_owner_fence: Fence(3)
+                    },
+                ]
             ),
             "the hull's re-home has no observer to wait on"
         );

@@ -584,6 +584,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     crate; (iiiii) is the gap under it (the drag's law is generic, but only a hull states drag facts), cured in step 2;
     PROCEED BY THE PLAN: F6, THE OPEN ENDS OF A HAND-OVER IN AN OUTAGE (the physics plan's section 4.1), its design and
     gates first (the step 1 plan's §3.86), its cures by the crossing's own facts for every thing that crosses.
+    ★ PH55's BUILD, F6-1 (2026-12-18; the step 1 plan's §3.86 items 1–4; NOT A RULING; COMMITTED LOCALLY on PH56's word;
+    no new field or arm): THE LATE SECOND HOLDER CURED (D-PHYS-1 (uuuu)) — EACH COMMIT THAT MOVES A THING AWAY FROM A
+    SHARD ORDERS THAT SHARD TO DEMOTE at the commit's fence; a re-home's commit also orders the first destination and
+    the holder that the directory named before (`SagaAction::DemoteFormer`, again at each re-drive); only the promoter's
+    `PromoteAck` moves a promoting hand-over; A SHARD FENCES A COPY THAT NEVER SIMULATED THERE (a held promote of the
+    older fence comes late); A HOLD ONLY AT THE SOURCE; a player and a hull run its gates (G-DEMOTE-FIRST, six cases on
+    two shard kinds; G-DEMOTE-FORMER; G-OWN-PROMOTE-ACK; G-FORMER-HOLDER with no ghost; G-FORMER-HOLDER b;
+    G-FORMER-HULL); each of the eight controls FAILED as predicted; vd-sim 899, vd-node 246, the matrix 45 and M4 (f) as
+    registered; nothing a tick; registered D-PHYS-1 (mmmmm)–(ppppp); owed: HR5's coverage, the cluster gates; NEXT F6-2
+    ((rrrr), the log-out after the commit), its red run first.
+    ★ PH56 (2026-12-18, "COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit, NOT PUSHED (PH56 named no push);
+    each "NOT COMMITTED" of F6-1 now reads "committed locally on PH56's word"; PROCEED: F6-2, the log-out after the
+    commit (D-PHYS-1 (rrrr); the step 1 plan's §3.86 item 5), its red run first.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

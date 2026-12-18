@@ -496,6 +496,26 @@ impl Rig {
         self.settle();
     }
 
+    /// ★ CORRECTED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4; found by reading before the run): the DEST acks
+    /// its promote of `transfer`. A `PromoteAck` comes from the destination's shard, the node that sends it in production
+    /// (`on_saga_promote`), and the orchestrator now reads its sender ([`ack_moves_its_saga`]). Before, the rig sent it
+    /// from the gateway's endpoint, as every other acknowledgement ([`Rig::ack`]).
+    fn promote_ack(&mut self, transfer: TransferId) {
+        self.dest
+            .send(
+                ORCH,
+                MsgClass::Saga,
+                vd_sim::io::bytes(
+                    postcard::to_allocvec(&InterShardFlow::SagaAck(
+                        TransferControlAck::PromoteAck { transfer },
+                    ))
+                    .expect("encode"),
+                ),
+            )
+            .expect("sent");
+        self.settle();
+    }
+
     /// The DEST acks `CopyAdopted` (D-7; ★ D10: the new arm names the copy's adopt id, [`DEST_ADOPT`]) — it now holds
     /// the batch as `Arriving`. Drives the orchestrator's D-7b adopt-before-drop `TransientRelease` egress to the
     /// source.
@@ -869,7 +889,7 @@ fn durable_happy_path_drives_the_gateway_through_the_direct_commit() {
     assert_eq!(rig.live(), 1);
 
     // PromoteAck alone holds; DeliveredToObservers completes the seamless gate → ReleaseSubscribe.
-    rig.ack(TransferControlAck::PromoteAck { transfer: XFER });
+    rig.promote_ack(XFER);
     assert!(
         rig.drain_gateway().is_empty(),
         "promote-ack alone does not release — the delivery half is still pending"
@@ -954,7 +974,7 @@ fn early_delivery_in_demoting_is_carried_into_promoting_and_never_lost() {
 
     // PromoteAck ALONE now completes the gate (the early delivery was carried forward) →
     // ReleaseSubscribe — proving the watermark was never lost across the Demoting→Promoting edge.
-    rig.ack(TransferControlAck::PromoteAck { transfer: XFER });
+    rig.promote_ack(XFER);
     assert_eq!(
         rig.drain_gateway(),
         vec![saga_wire(TransferControl::ReleaseSubscribe {
@@ -3230,10 +3250,13 @@ fn a_rehomed_promoting_redrives_the_adopt_to_the_live_target_via_scan_deadlines(
         "the re-drive re-sent the dedicated ReHome adopt to the live target: {:?}",
         outbox.0
     );
-    // NOT a Promote at the (dead) original dest — the explicit regression guard for the Some-arm.
-    assert!(
-        flows_to_node(&outbox, DEST).is_empty(),
-        "the re-drive does NOT aim a Promote at the dead original dest: {:?}",
+    // NOT a Promote at the (dead) original dest — the explicit regression guard for the Some-arm. ★ CORRECTED by F6-1
+    // (ruling PH55; the step 1 plan's §3.86 item 4; predicted before the run): the one message there is the order to
+    // demote at the re-home's fence, so a copy that the dead dest kept stops if its shard comes back.
+    assert_eq!(
+        flows_to_node(&outbox, DEST),
+        vec![demote_flow(Fence(2))],
+        "the re-drive does NOT aim a Promote at the dead original dest, only the order to demote: {:?}",
         outbox.0
     );
     // Re-driving the ADOPT re-bumps nothing; the saga stays live (forward-only re-drive).
@@ -3243,6 +3266,180 @@ fn a_rehomed_promoting_redrives_the_adopt_to_the_live_target_via_scan_deadlines(
         "re-driving the adopt does not re-bump the fence (only ReHomeCommit bumps)"
     );
     assert_eq!(runtime.live(), 1, "the re-drive keeps the saga live");
+}
+
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the ordered `Demote` of the test's subject at `fence`, as the
+/// orchestrator sends it.
+fn demote_flow(fence: Fence) -> InterShardFlow {
+    InterShardFlow::Demote(vd_wire::intershard::DemoteCmd {
+        transfer: XFER,
+        subject: subject(),
+        new_owner_fence: fence,
+        step_id: vd_wire::intershard::DEMOTE_STEP,
+    })
+}
+
+/// ★ F6-1: the re-home's adopt of the test's subject at `fence`, from the stashed pose.
+fn re_home_flow(fence: Fence) -> InterShardFlow {
+    InterShardFlow::ReHome(ReHomeCmd {
+        transfer: XFER,
+        universe_epoch: EpochId(1),
+        subject: subject(),
+        new_fence: fence,
+        step_id: RE_HOME_STEP,
+        state: ReHomeState::PoseOnly(flushed_pose()),
+        source: SOURCE,
+    })
+}
+
+/// ★ G-DEMOTE-FORMER (F6-1; ruling PH55; the step 1 plan's §3.86 item 4; written before its run): a re-home moves the
+/// player away from the shards that its hand-over named, and the orchestrator orders each of them to demote at the
+/// re-home's fence, once at each commit:
+/// 1. A first re-home: the commit named the first destination (DEST) at fence 1. The re-home to NodeId(9) orders DEST to
+///    demote at fence 2, and nothing else goes to DEST. The target gets the adopt and no order to demote.
+/// 2. A second re-home: the first re-home's target (NodeId(9)) died too. The re-home to NodeId(11) orders NodeId(9) and
+///    DEST to demote at fence 3, one order each. The new target gets the adopt and no order to demote.
+///
+/// Example: a player's commit named the galaxy; the galaxy's links were cut; a re-home took the player back to System 7.
+#[test]
+fn g_demote_former_a_re_home_orders_each_former_holder_to_demote() {
+    let (first, second) = (NodeId(9), NodeId(11));
+    let re_home = |named: NodeId, fence: Fence, rehome_target: Option<NodeId>, target: NodeId| {
+        let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
+        let mut dir = DirectoryCore::new(DirectoryTuning {
+            lease_ttl_ticks: 10_000,
+            ..DirectoryTuning::default()
+        });
+        let _ = dir.grant(
+            subject(),
+            AuthorityRef::Shard(named),
+            fence,
+            UniverseTick(0),
+        );
+        inject_saga(
+            &mut runtime,
+            SagaState::Promoting {
+                new_fence: fence,
+                promote_acked: false,
+                dest_delivered: false,
+                rehome_target,
+            },
+            UniverseTick(0),
+        );
+        stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+        let mut outbox = OutboundBox::default();
+        deliver(
+            &mut runtime,
+            &mut dir,
+            &mut outbox,
+            EpochId(1),
+            UniverseTick(5),
+            XFER,
+            SagaEvent::ReHomeTo { target },
+        );
+        outbox
+    };
+    let once = re_home(DEST, Fence(1), None, first);
+    assert_eq!(
+        flows_to_node(&once, DEST),
+        vec![demote_flow(Fence(2))],
+        "1. the first destination is ordered to demote at the re-home's fence, once: {:?}",
+        once.0
+    );
+    assert_eq!(
+        (
+            flows_to_node(&once, first).contains(&re_home_flow(Fence(2))),
+            flows_to_node(&once, first).contains(&demote_flow(Fence(2))),
+        ),
+        (true, false),
+        "1. (the adopt, an order to demote) at the target: {:?}",
+        once.0
+    );
+    let twice = re_home(first, Fence(2), Some(first), second);
+    assert_eq!(
+        (flows_to_node(&twice, first), flows_to_node(&twice, DEST)),
+        (vec![demote_flow(Fence(3))], vec![demote_flow(Fence(3))]),
+        "2. the first re-home's target and the first destination are each ordered to demote once: {:?}",
+        twice.0
+    );
+    assert_eq!(
+        (
+            flows_to_node(&twice, second).contains(&re_home_flow(Fence(3))),
+            flows_to_node(&twice, second).contains(&demote_flow(Fence(3))),
+        ),
+        (true, false),
+        "2. (the adopt, an order to demote) at the new target: {:?}",
+        twice.0
+    );
+}
+
+/// ★ G-OWN-PROMOTE-ACK (F6-1; ruling PH55; the step 1 plan's §3.86 item 4; written before its run): in `Promoting`, only
+/// the promoter's `PromoteAck` moves the saga: the re-home's target where the hand-over re-homed, else its first
+/// destination. Another node's `PromoteAck` there moves nothing and is counted. Every other acknowledgement, and a
+/// `PromoteAck` in another state or with no saga, goes on as before. Example: a player's commit named the galaxy (DEST);
+/// a re-home took the player back to System 7 (NodeId(9)); the galaxy's late acknowledgement of its promote moves
+/// nothing, and System 7's acknowledgement of its adopt moves the saga.
+#[test]
+fn g_own_promote_ack_only_the_promoter_moves_its_saga() {
+    let promote_ack = TransferControlAck::PromoteAck { transfer: XFER };
+    let promoting = |rehome_target| SagaState::Promoting {
+        new_fence: Fence(2),
+        promote_acked: false,
+        dest_delivered: false,
+        rehome_target,
+    };
+    let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
+    inject_saga(&mut runtime, promoting(Some(NodeId(9))), UniverseTick(0));
+    assert_eq!(
+        (
+            ack_moves_its_saga(&mut runtime, DEST, &promote_ack),
+            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+            ack_moves_its_saga(
+                &mut runtime,
+                DEST,
+                &TransferControlAck::DemoteAck { transfer: XFER }
+            ),
+        ),
+        (false, true, true),
+        "(the first destination's PromoteAck, the target's, a DemoteAck): a re-homed saga moves on its target's only"
+    );
+    inject_saga(&mut runtime, promoting(None), UniverseTick(0));
+    assert_eq!(
+        (
+            ack_moves_its_saga(&mut runtime, DEST, &promote_ack),
+            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+        ),
+        (true, false),
+        "(the first destination's PromoteAck, another node's): a saga that did not re-home moves on its first \
+         destination's only"
+    );
+    inject_saga(
+        &mut runtime,
+        SagaState::Demoting {
+            new_fence: Fence(2),
+            dest_delivered: false,
+        },
+        UniverseTick(0),
+    );
+    assert_eq!(
+        (
+            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+            ack_moves_its_saga(
+                &mut runtime,
+                DEST,
+                &TransferControlAck::PromoteAck {
+                    transfer: TransferId(5)
+                }
+            ),
+        ),
+        (true, true),
+        "(a PromoteAck in Demoting, a PromoteAck with no saga): they go on as before"
+    );
+    assert_eq!(
+        runtime.promote_acks_foreign(),
+        2,
+        "the two foreign PromoteAcks are counted"
+    );
 }
 
 #[test]
@@ -5858,7 +6055,7 @@ fn an_exterior_request_starts_a_session_less_saga_that_walks_to_done_without_a_g
         )),
         "the destination is promoted"
     );
-    rig.ack(TransferControlAck::PromoteAck { transfer: latched });
+    rig.promote_ack(latched);
     assert_eq!(rig.live(), 0, "done at the promote ack");
     assert!(rig.drain_gateway().is_empty(), "no release at a gateway");
     // ★ THE REPARENT NOTE IS TAKEN FROM THE IN-PROCESS COMMIT — the shipped path. MEASURED on the

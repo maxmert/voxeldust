@@ -2767,3 +2767,67 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   planet's sea and once over a planet with a thinner air. After step 2 each one falls by the one law in the air of its
   own planet, and no line of the code names the crate, the walker, the ship or the planet. Today only the ship feels the
   air ((iiiii)).
+
+### PH55's build: F6-1, the late second holder (2026-12-18; NOT A RULING; COMMITTED LOCALLY on PH56's word)
+
+- Built by the track's decisions under PH30, in the order of the step 1 plan's §3.86 (items 1 to 4, with three
+  corrections and the record of the runs). No new field and no new arm, so no SL6 question.
+  COMMITTED LOCALLY on PH56's word.
+- ★ THE RULE: each commit that moves a thing away from a shard orders that shard to demote, at the commit's fence. A
+  re-home's commit also orders the first destination and the holder that the directory named before it (where it is not
+  the re-home's target), and each re-drive sends the order to the first destination again. The rule reads only the
+  hand-over's facts, so it acts on every thing that crosses; a player and a hull (a ship realm) run its gates.
+- ★ THE PROMOTE'S OWN ACKNOWLEDGEMENT: in `Promoting` only the promoter's `PromoteAck` moves the hand-over; another
+  node's is counted and changes nothing.
+- ★ THE SHARD'S GUARD: an order to demote at a newer fence fences a copy that never simulated here (a granted arrival,
+  or an arrival that waits for its grant), so a held promote or crossing of the older fence comes late. Two held
+  messages on one lane can come in either order through a cut, so the guard needs no order.
+- ★ A HOLD ONLY AT THE SOURCE: the order opens a hand-over hold, and clears the latch, only where it stops the source's
+  own simulation of the thing: a copy that simulated here and that the hand-over did not place here (no row of its
+  promote or of its re-home is here). Without it the galaxy drew a frozen ghost of the player for 55 ticks and spoke for
+  the player.
+- The gates PASS: G-DEMOTE-FIRST (six cases on two shard kinds), the saga's G-DEMOTE-FORMER, G-DEMOTE-FORMER and
+  G-OWN-PROMOTE-ACK (vd-node), and in the matrix G-FORMER-HOLDER (with no ghost), G-FORMER-HOLDER b and G-FORMER-HULL.
+  (uuuu) was RUN by F4 (a second holder 600 ticks later). The build's first run passed 0 of 3 cells; each cure after it
+  had its red run first. Each of the eight controls FAILED as predicted. vd-sim 899, vd-node 246, the matrix 45 and M4
+  (f) as registered, and 13 scenario files PASS; clippy is clean.
+- ★ FOUND BY READING AND CURED (§3.86 item 4): the arrival that waits for its grant; four older tests that sent the
+  promote's acknowledgement from the gateway's node; the ghost of a fenced copy; a hold at a former destination in the
+  transport's own order and at a repeated order; and the hold's clause of the unit gate, which could not fail because
+  the unit rig disarms the hold.
+- What a crash loses: nothing more than before (the orders are the saga's own messages, and a live saga sends the order
+  again at each re-drive). The cost: one message more at a re-home's commit and one at each re-drive, one comparison at
+  each promote's acknowledgement, two reads of the journal at each order; nothing a tick.
+- What stays open (registered D-PHYS-1 (mmmmm) to (ppppp)): a fenced copy stays as a tombstone until a return lands on
+  it or the session ends; the drawn step of 0.30 m in G-FORMER-HOLDER b (0.10 m before F6-1; the tolerance 0.5 m; its
+  cause NOT read); two narrow windows where the hold or the second holder comes back; the transport's order RUN in
+  vd-sim only. HR5's coverage and the cluster gates are NOT RUN.
+- Example: a player flies from System 7 into the galaxy, and the galaxy's links are cut for 6 s. The orchestrator brings
+  the player back to System 7 at fence 3. When the links are good again, the galaxy gets its held orders: its copy of
+  the player becomes a ghost at fence 3 and never simulates, and the galaxy draws no ghost of the player. One shard
+  holds the player in each tick. A hull flown the same way is released by the galaxy, and it stays at its berth in
+  System 7.
+
+## PH56. COMMIT AND PROCEED (2026-12-18)
+
+- The owner, after the track's report on PH55's build (F6-1, the late second holder) and its question ("May I commit
+  F6-1 (the code, the tests and the records) as one commit on the branch `mc/native-6073641305012099-1797002629876`, and
+  push that commit to the same branch on the remote?"): *"COmmit and proceed"*
+  1. ★ COMMIT: PH55's build, F6-1 (the step 1 plan's §3.86 items 1 to 4), with D-PHYS-1 (mmmmm) to (ppppp) registered,
+     is COMMITTED LOCALLY in one commit. The track reads no push in the word (as PH45 and PH49): the commit stays on
+     this machine until the owner's word on a push.
+  2. ★ THE MARKERS: in the records of F6-1, each "not committed" now reads "committed locally on PH56's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED: the track reads "proceed" as the start of the item that its report named: F6-2, D-PHYS-1 (rrrr), the
+     log-out after the commit (the step 1 plan's §3.86 item 5). Its red run comes first, on today's code, then the
+     build. Under PH55's condition the cure ends a hand-over by the crossing's own facts. The design says why the one
+     part that reads a session acts only on a thing with a client: only a client holds a stick and watches a picture, so
+     only the end of a session can leave a hand-over that waits for a gateway.
+  4. What the word does not answer (the track's reading, NOT RULED): the push, HR5's coverage of F6-1 and the cluster
+     gates (B74). The plan's items 5 to 7 still wait for their own words.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: a player flies from System 7 into the galaxy, and the galaxy's shard dies after the commit. The player logs
+  out 5 ticks later, and the log-out goes to the dead shard. The re-home lands the player's body in System 7 with no
+  client. Today the hand-over stays open, and the body flies on in System 7 with nobody at its stick ((rrrr)). With F6-2
+  the hand-over ends at its next deadline, and System 7 removes the body, as a log-out does.

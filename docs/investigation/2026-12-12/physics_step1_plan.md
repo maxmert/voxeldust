@@ -9639,6 +9639,436 @@ track's step gave it no drag. Now the air slows it by about 1.46 m/s². When the
 pushes it with about 0.012 m/s², and the ground's grip (about 8.35 m/s²) holds it at rest.
 
 
+### 3.86 PH55: F6, the open ends of a hand-over in an outage: the design and the gates before the code (2026-12-18; ruling PH55; the track's decisions under PH30; NOT A RULING)
+
+NOT A RULING. The owner said "proceed according to the plan" (PH55), and the plan's next item is F6 (the physics plan's
+section 4.1): the open ends of a hand-over in an outage, D-PHYS-1 (rrrr), (ssss), (tttt), (uuuu), (vvvv), (wwww) and
+(yyyy). This section is the design and its gates, written before the code. Each item is read in the code and NOT RUN,
+unless it says RUN. No part adds a field, an arm or a minor on the wire, and no part adds a row to a store, so no part
+asks SL6.
+
+**1. The owner's condition, and how F6 meets it.**
+- *"Remember, all only based on laws, extremely generic, so it can be applied on any planet to any object, including
+  realms (like falling ship realm, landing, etc)"*
+- The track reads it as PH55 item 3 states (NOT RULED). F6 changes no law of motion. It changes the crossing machinery,
+  which never reads how a thing moves (SL4). Each part reads only the facts of the hand-over: the directory's head, the
+  fence of each commit, the shard that each commit named, the session that the hand-over names, and the point that the
+  scan asked about. No part names a kind of thing, a kind of realm or a body.
+- Each part that a hull can meet runs its gate on a player AND on a hull (a ship realm). Each part that changes a shard
+  runs its gate on two shard kinds (HR4).
+- F6-2 and F6-4 read a client's session, because only a client holds a stick and watches a picture. A hand-over that
+  names no session does not change by them. Example: a pilot flies a hull from System 7 into the galaxy. The hull's
+  hand-over names no session, and the pilot stays in the hull's realm and crosses nothing.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) Each commit tells its source to demote (`SagaAction::Demote`, to `ctx.source`). A re-home's commit
+  (`ReHomeCommit`) tells its target to adopt (`ReHome`), and F4 tells the gateway the head. NOTHING tells the shard that
+  the earlier commit named, and that shard can be alive: the orchestrator takes a shard as dead from its silence. The
+  shard's head arm ignores a head that names another owner, and a renewal of a lease gets no reply.
+- (b) The existing `Demote` already ends a copy at its fence (`on_saga_demote`): an owned copy becomes a retained ghost
+  at the newer fence, and the later orders of the older fence are late (D1); a ghost is only counted; a hull is released
+  whole, unless the shard holds it at that fence or at a newer one.
+- (c) An order toward a live shard waits on its lane through a cut, in its order. The test fabric's flap keeps it and
+  delivers it after the window. The production mesh keeps each frame that has no acknowledgement in its retry buffer
+  (`DEFAULT_RETRY_BUFFER_MAX_BYTES`, 4 MiB a lane) and tries it again; its report of an unreachable peer does not drop
+  the frame. So an order that the orchestrator sends during the cut comes after the late promote.
+- (d) The orchestrator routes each acknowledgement by the id of its hand-over alone (`deliver`), and it does not read
+  the sender. So a late `PromoteAck` of the shard that the first commit named can count for a re-homed hand-over, before
+  its target landed the thing.
+- (e) A log-out (`end_session_of`) removes the session, sends `DetachSession` to the session's home shard, and revokes
+  the session's head. The home shard marks its copy as departing, and it sends the revoke of the thing's record again
+  until the directory agrees; the head with no record then removes the copy. The gateway answers no command of a
+  hand-over whose session it does not hold (`transfer_unroutable`). Before the commit, a hand-over waits for the gateway
+  (its preparation, its cut) and for the source (its freeze); its deadline aborts it, and the abort then waits for the
+  gateway's two acknowledgements (`SourceThawed`, `DestAborted`) without end. After the commit, it waits for the
+  gateway's `DeliveredToObservers` and `Released` without end (RUN by F4 as (rrrr)).
+- (f) A hull's hand-over and a loose thing's hand-over name no session (`SessionId::NONE`).
+- (g) The source checks its flush again (`flush_stale_exit`): when its own region still holds the thing's place (the
+  point half of the scan's band rule), it ships nothing, keeps the flush, and tries it again at each tick within the
+  request's life (`retry_pending_flushes`). The hand-over then aborts at its deadline. A hull skips the check: its scan
+  asks about its place led by its velocity over the request's life (the early start, `led_pose`), so its flush ships
+  while it is still inside. RUN by F4 as (yyyy).
+
+**3. The parts and their order** (the track's decisions under PH30). Each part has its red run first, then its build,
+its controls and its records.
+
+| Part | What it cures | Today | Data on the wire |
+|---|---|---|---|
+| F6-1 | (uuuu); the hull's form of (ll) after the repair of the links; the late acknowledgement of item 2 (d) | (uuuu) RUN; the hull NOT RUN | none: the existing `Demote` |
+| F6-2 | (rrrr) (a) and (b); D-23's WEDGE-1 after the commit; its twin before the commit | (rrrr) RUN; the twin NOT RUN | none |
+| F6-3 | (yyyy): the quick turn of a player and of a hull; a late copy of a request | the quick turn RUN; the copy NOT RUN | none: the existing `Rejected` |
+| F6-4 | (vvvv): the wait for the picture asks about its own session, with no pass over all sessions | NOT RUN | none |
+| F6-5 | (ssss), (tttt), (wwww): the red run of each first, then its design | NOT RUN | stated at its design |
+
+**4. F6-1: the re-home orders the shard that the earlier commit named to demote.**
+- THE RULE: each commit that moves a thing away from a shard orders that shard to demote, at the commit's fence. The
+  first commit orders its source, as today. A re-home's commit also orders the shard that the directory named before it
+  (read in the same step, before the commit), when that shard is not the re-home's target. Each re-drive of the re-home
+  sends the same order again to the hand-over's first destination, when the target is another shard. So the order is not
+  lost where the orchestrator stops after its commit and before its send.
+- The shard does not change: the existing `Demote` ends the copy (item 2 (b)). The order goes on the lane after the late
+  promote, so it comes after it (item 2 (c)).
+- THE PROMOTE'S OWN ACKNOWLEDGEMENT: a `PromoteAck` counts only from the shard that the hand-over's promote went to (the
+  re-home's target, else the destination). The acknowledgement of another sender changes nothing, and it is counted.
+  Only the `PromoteAck` needs this check: the former holder's `DemoteAck` comes in a state where it changes nothing.
+- EXAMPLE: a player flies from System 7 into the galaxy, and the commit names the galaxy at fence 2. The galaxy's links
+  are cut. The orchestrator takes the galaxy's shard as dead, and the re-home brings the player back to System 7 at
+  fence 3. Then the links are good again. The held order to promote comes, and after it the order to demote at fence 3.
+  The galaxy's copy becomes a ghost at fence 3 and stops. A hull goes the same way: the galaxy releases it.
+- THE GATES AND THE PREDICTIONS (written before the run):
+  - G-FORMER-HOLDER becomes a requirement: from the repair of the links, over 600 ticks, two shards simulate the player
+    in at most 2 ticks (the fabric's delay between two held messages on one lane). Before F6-1: in each tick from the
+    late promote to the end of the run (RUN as (uuuu)).
+  - G-FORMER-HOLDER b: predicted PASS. Its clause "the older body stands apart from the player" is a clause of the
+    fixture, and F6-1 removes that body. ★ CORRECTED with F6-1: the clause becomes the requirement above (the older body
+    simulates in at most 2 ticks), and its distance is read only where the body exists. The clause on the drawn steps
+    stays.
+  - G-FORMER-HULL (NEW): the same cut on a hull that its pilot flies from System 7 into the galaxy (`a_hull_leaves`).
+    Before F6-1: the galaxy still carries the hull 600 ticks after the repair. After: from the repair on, the galaxy
+    carries or simulates the hull in at most 2 ticks, System 7 alone holds it, and the hull's head names System 7 at
+    fence 3.
+  - G-DEMOTE-FORMER (vd-node): a re-home's commit sends a `Demote` at the re-home's fence to the shard that the head
+    named before the commit, and each re-drive sends it to the first destination; no order goes where that shard is the
+    target.
+  - G-OWN-PROMOTE-ACK (vd-node): a `PromoteAck` from another sender changes no state, and it is counted.
+  - The controls: each of the three parts off; each one fails its gate.
+  - A READING, not a requirement: in how many ticks the galaxy's frames carry the player's ghost after the demote.
+    Predicted: at most the life of the hand-over hold (`handoff_hold_ttl_ticks`: each launcher of an armed world derives
+    it from the arrival shield, and the test rigs derive it in the same way); the run reads its number.
+- THE LIMITS (registered):
+  - During the cut, both shards hold a hull: the galaxy landed it at its envelope before the cut, and the re-home plants
+    it in System 7. That is the partition's form of (ll); its cure is F1c (D-3's self-fence), NOT BUILT. A player's copy
+    does not simulate in the galaxy during the cut, because its order to promote waits on the lane.
+  - A cut whose backlog fills the lane's retry buffer (4 MiB) sheds the order, and the copy stays until F1c.
+  - A second re-home (the first target dies too): each re-drive sends its order to the first destination only, so the
+    first target gets its order at the second re-home's commit alone.
+  - The retained ghost: the demote opens the hand-over hold, so the galaxy's frames carry the ghost (its last place,
+    still) to the galaxy's watchers for the life of the hold. The player's own client does not draw it (F4's rule, RUN
+    in §3.80 item 7).
+- THE COST AND A CRASH (PH35): one message for each re-home's commit and for each of its re-drives, one head read for
+  each re-home's commit, and one comparison for each `PromoteAck`; no per-tick path. A crash of the former holder loses
+  its copy of a player (a player is not stored before P7), and its boot releases a stale copy of a hull (F1b). A crash
+  of the orchestrator after its commit and before its send: the re-drive sends the order again.
+
+- ★ CORRECTED after the red run, before the code (2026-12-18; the track's decisions under PH30). The red run, the order
+  of two held messages, a third part of F6-1 and a correction of the hull's cell:
+  - THE RED RUN, on today's code (RUN; 0 passed, 3 failed). G-FORMER-HOLDER FAILED as predicted: two shards simulate the
+    player in 600 of 600 ticks, and the galaxy's frames carry no ghost of it. G-FORMER-HOLDER b FAILED as predicted: the
+    older body simulates in 34 ticks, and the player is in the galaxy again after 43 ticks. G-FORMER-HULL FAILED, and
+    its prediction FAILED AS WRITTEN: two shards hold the hull in 175 of the 600 ticks, not in each of them, and at the
+    end the galaxy alone holds the hull, at fence 6.
+  - WHAT THE HULL DID (RUN, by a trace of each tick that is not kept). The cell's stick (-1 from the return to the end
+    of the cut, and then held) drove the hull back through System 7 at up to 18.4 m/s. The hull left System 7 at its far
+    side by a lawful crossing (fence 4), and its envelope took the place of the galaxy's stale copy. Then the galaxy
+    sent the hull back into System 7 (fence 5), and System 7 sent it out again (fence 6), all in 10 ticks. Why the hull
+    went back in (read in the code, NOT RUN): the galaxy's scan kept the stale copy's last led place as the hull's swept
+    prior (`ExteriorScan`), and the line from that place to the new one passed through System 7. That is a second defect
+    of the stale copy. F6-1 removes it with the copy: a released hull leaves the scan's live set, so its rows leave at
+    the next scan.
+  - THE CORRECTION OF THE HULL'S CELL: the pilot stops the hull inside System 7. A pilot of the fixture reads the hull's
+    speed along its way out on System 7's shard at each tick of the watch. It pushes against that speed while the speed
+    is more than half a push step (0.05 m/s: 2 m/s² for one tick of 0.05 s), and then it lets the stick go. The way out
+    is the direction of the hull's velocity before the hull leaves. The cell watches 600 ticks, as before. THE
+    PREDICTION for the corrected cell, written before its run: before F6-1, two shards hold the hull in each of the 600
+    ticks (the galaxy's stale copy flies on), both hold it at the end, and the head names System 7 at fence 3; after
+    F6-1, two shards hold it in at most 2 ticks, System 7 alone holds it at the end, and the head is the same.
+  - THE ORDER OF TWO HELD MESSAGES (read in the code, NOT RUN). Fact 2 (c) is half wrong, and it is ★ CORRECTED here.
+    The test fabric does not keep the order of two held messages on one lane through a flap: it tries each one again on
+    its own beat (`FaultFabric::pump` and `deliver_attempt`: a refused try is tried again `retry_delay_ticks` later), so
+    the later message can come first. The transport's contract promises the order on one lane (`Transport`, its item 3),
+    and the production mesh keeps it, but a cure that holds in both orders needs no such promise. So in the galaxy the
+    order to demote at fence 3 can come before the held promote at fence 2. The galaxy's copy is then a ghost that it
+    never promoted, so the demote changes nothing (`self_fence_skipped`). The promote then flips the ghost, and two
+    shards simulate the player for ever.
+  - THE THIRD PART, THE SHARD'S GUARD: a demote that meets a copy that does not simulate on this shard takes the copy's
+    fence up to the demote's fence, never down (`AuthorityCmd::GhostRefresh`). A promote or a crossing of an older fence
+    that comes after it is then late (D1, `Authority::step_is_late`), and the shard only acknowledges it. The rest of
+    the arm stays as it is: the hold, the latch and the acknowledgement. "The shard does not change" is ★ CORRECTED: the
+    shard changes in this one arm, and its gate runs on two shard kinds (HR4). A hull needs no guard: a hull's promote
+    only acknowledges its envelope, and a late envelope waits for its head (part 2d-1). Example: the galaxy holds the
+    player's arrival as a ghost that it never promoted. The order to demote at fence 3 comes first, and the ghost takes
+    fence 3. The held promote at fence 2 comes next, and it is late. The player stays in System 7 alone.
+  - THE NEW GATE G-DEMOTE-FIRST (vd-sim, on two shard kinds): a copy that landed as a ghost takes the order to demote at
+    fence 3 first, and then the promote and a copy of the crossing at fence 2. The ghost holds fence 3, the promote and
+    the crossing are late, and the copy never simulates. The control: with the guard off, the promote flips the copy at
+    fence 2. The controls of F6-1 become four, one for each part.
+  - THE TWO DEMOTES OF A RE-HOME, made exact: the re-home's adopt (at its commit and at each re-drive) orders the
+    hand-over's first destination to demote, when that shard is not the target. The re-home's commit also orders the
+    shard that the head named before it, when that shard is neither the target nor the first destination (a second
+    re-home). So no shard gets two orders at one commit. G-DEMOTE-FORMER runs both: a first re-home, and a second one
+    whose first target died too.
+  - THE PROMOTE'S OWN ACKNOWLEDGEMENT, made exact: the check reads the state that a `PromoteAck` changes (`Promoting`).
+    There the promoter is the re-home's target, else the first destination. In any other state the acknowledgement
+    changes nothing already, so the check passes it on.
+  - AN OLDER TEST CORRECTED WITH F6-1 (predicted before the run):
+    `a_rehomed_promoting_redrives_the_adopt_to_the_live_target_via_scan_deadlines` asserts that a re-drive sends nothing
+    to the first destination. F6-1 sends it the order to demote. So the assert is ★ CORRECTED to its own intent: no
+    promote goes there, and the one message there is the order to demote at the re-home's fence.
+  - A READING with G-DEMOTE-FIRST: a ghost that never simulated and takes the demote's fence emits for the life of the
+    hold, as a demoted copy does (`emits`). So the galaxy's watchers see it still at its arrival place for that life.
+    The e2e cells read the number of those ticks (the ghost reading above).
+  - REGISTERED (read in the code, NOT RUN): a hull's envelope that lands beside an older copy of the same hull keeps the
+    older copy's rows of the scan (its swept prior, its membership and its latch). After F6-1 only a lost order to
+    demote (a shed lane, the limit above) or an order that comes after the new envelope leaves such a copy.
+
+- ★ CORRECTED after the build's first and second runs (2026-12-18; the track's decisions under PH30). Two runs of the
+  three cells, a fault of the guard that the second run showed, the fixtures of the promote's acknowledgement, and the
+  predictions of the gates and the controls:
+  - THE BUILD'S FIRST RUN (RUN; 0 passed, 3 failed). G-FORMER-HOLDER FAILED: two shards hold the player in 600 of 600
+    ticks. The cause (RUN, by a trace of each tick that is not kept): the order to demote at fence 3 came to the galaxy
+    before the held head and the held promote at fence 2. The galaxy's copy was then an arrival that waited for its
+    grant (a ghost at the genesis fence, not granted), and the guard's finder looked only for a granted copy. So the
+    guard did nothing; the late head granted the copy, and the late promote made it simulate at fence 2. G-FORMER-HOLDER
+    b FAILED by the same cause (the older body simulated). G-FORMER-HULL FAILED, and the braking pilot's prediction
+    FAILED AS WRITTEN: the re-home put the hull back 71 m out along its way out, past System 7's shell of 60 m, and the
+    pilot stopped it at 70.2 m. 29 ticks after the repair of the links, System 7 sent the hull into the galaxy by a
+    lawful crossing at fence 4. The galaxy had released its stale copy (two holders in 0 ticks), so F6-1 worked for the
+    hull, and the fixture did not.
+  - THE CURES OF THE FIRST RUN. (1) THE ARRIVAL'S FINDER: where no granted copy is here, the guard fences an arrival
+    that waits for its grant (`arrival_before_grant`: the thing, an adopt, not granted, not departing). Its late grant
+    leaves the fence as it is, so its late crossing and its late promote are late too. A login's copy is never an
+    arrival, so the guard never fences a login. (2) THE HULL'S PILOT brings the hull back to the berth's place, 30 m
+    along its way out, and stops it there (`Leaver::bring_back`): it flies toward that place no faster than the speed
+    from which half the push stops it there, and it lets the stick go within half a push step of that speed.
+  - THE BUILD'S SECOND RUN (RUN; 2 passed, 1 failed). G-FORMER-HOLDER b PASS. G-FORMER-HULL PASS: two shards hold the
+    hull in 0 of 600 ticks, at the end System 7 alone holds it, the head names System 7 at fence 3, and the hull stands
+    29.82 m out at -0.6 m/s (the berth at 30 m; the pilot swings it within about 0.3 m of the berth, because the stick
+    reads a record one tick old). G-FORMER-HOLDER: two shards hold the player in 0 of 600 ticks, so its requirement
+    PASS; but its clause "the gateway refuses one word of a former holder" FAILED AS WRITTEN (0 refused): the galaxy's
+    copy never promotes now, so it says no word. ★ CORRECTED: the clause requires no word (0). F4's rule keeps its own
+    tests in the gateway's crate. The third run, with the clause corrected and no other change (RUN): 3 of 3 PASS.
+  - A FAULT OF THE GUARD (read in the code after the third run, and shown by the first run's trace). The second run read
+    "the galaxy's frames carry the player's ghost in 55 ticks". The demote's arm opens a hand-over hold after the guard,
+    as after a source's demote. In the order of the runs (the demote before the grant), the late crossing then came late
+    and landed no pose and no state. So after its late grant the fenced arrival emitted as a retained ghost at the place
+    where an arrival is made, the galaxy's centre, for 55 ticks. The hold also made the galaxy speak for the player. The
+    first correction's reading ("its arrival place") is ★ CORRECTED: that is the place in order (a) only. ★ THE CURE: a
+    demote that only fences a copy that never simulated here leaves the latch and the hold as they are, as a late demote
+    does. That copy was never the hand-over's source, so it has nothing to relay. A copy at the demote's own fence is a
+    redelivery at the source, and its hold opens as before. ★ ADDED to G-FORMER-HOLDER: the galaxy's frames carry no
+    ghost of the player (0 ticks), a requirement now.
+  - THE FIXTURES OF THE PROMOTE'S ACKNOWLEDGEMENT (found by reading before the runs). Four older tests sent a promote's
+    acknowledgement from the gateway's node: three through the vd-node rig's `Rig::ack`
+    (`durable_happy_path_drives_the_gateway_through_the_direct_commit`,
+    `early_delivery_in_demoting_is_carried_into_promoting_and_never_lost`,
+    `an_exterior_request_starts_a_session_less_saga_that_walks_to_done_without_a_gateway`) and one in `arrival_race_e2e`
+    (`a_healthy_crossing_keeps_the_planet_alive_all_the_way_to_done`). In production only the promoter sends it
+    (`on_saga_promote`, the re-home's arm). With F6-1's check of the sender these tests would wait for ever. ★ CORRECTED
+    before the runs: they send it from the destination's node (`Rig::promote_ack`, `promote_ack`).
+  - THE GATES, as written before their runs. G-DEMOTE-FIRST (vd-sim; a star system's and a planet's shard kind, HR4):
+    two orders. (a) THE GRANTED ARRIVAL: the grant and the crossing came, then the order to demote at fence 3, the
+    promote at fence 2 and a copy of the crossing (a redelivery: the row stays). (b) THE ARRIVAL BEFORE ITS GRANT: the
+    crossing waits, then the order to demote at fence 3, the grant and the promote at fence 2. Required in each order:
+    the copy holds fence 3 and never simulates, the shard never holds a hold as the player's source, one promote late,
+    one copy fenced and no demote late, one crossing applied in (a) and one late in (b), and both acknowledgements sent.
+    The saga's G-DEMOTE-FORMER (the machine's part): an order to demote goes only to a first destination that is not the
+    target, at the commit and at each re-drive. G-DEMOTE-FORMER (vd-node): a first re-home orders the first destination
+    once, and a second re-home orders the first re-home's target and the first destination once each, and no target gets
+    an order. G-OWN-PROMOTE-ACK (vd-node): in `Promoting` only the promoter's acknowledgement moves the saga, another
+    node's is counted, and every other acknowledgement goes on.
+  - THE PREDICTIONS, written before the runs: every gate above PASS; the three corrected saga tests, the corrected
+    re-drive test and the four corrected fixture tests PASS; G-FORMER-HOLDER: two holders in 0 ticks, the ghost in 0
+    ticks, no word refused; G-FORMER-HOLDER b and G-FORMER-HULL as in the second run; the matrix's other 43 cells as
+    before (42 pass, M4 (f) as registered).
+  - THE CONTROLS, one for each part, each a change of the work tree that is undone after its run. (1) No order to the
+    first destination (`demote_first_destination` gives nothing): the saga gate fails, and G-FORMER-HOLDER and
+    G-FORMER-HULL fail (predicted: two shards hold the player and the hull in each of the 600 ticks, both hold the hull
+    at the end, and the head names System 7 at fence 3). (2) No order to the replaced holder: G-DEMOTE-FORMER fails in
+    its second case. (3) No check of the sender: G-OWN-PROMOTE-ACK fails. (4a) No guard: G-DEMOTE-FIRST fails in both
+    orders. (4b) No arrival's finder: G-DEMOTE-FIRST fails in order (b) only, and G-FORMER-HOLDER fails. (5) A hold for
+    a fenced copy: G-DEMOTE-FIRST fails in both orders (the hold), and G-FORMER-HOLDER fails by its ghost.
+
+- ★ CORRECTED after the third run, before the controls (2026-12-18; the track's decisions under PH30). Three holes found
+  by reading, the third cure, its gates and the predictions:
+  - THE TRANSPORT'S ORDER (read in the code; NOT RUN before this block). The production transport keeps the order of one
+    lane (one peer, one class of message); the test fabric does not. In that order the galaxy gets the held head,
+    crossing and promote at fence 2 before the re-home's order to demote at fence 3. Its copy then simulates at fence 2
+    for a moment (within G-FORMER-HOLDER's bound of 2 ticks), and the order then demotes it as at a source: the arm
+    opens a hand-over hold, so the galaxy draws a frozen ghost of the player at the seam for the hold's life and speaks
+    for the player. A re-home's replaced target (a copy that a first re-home placed there) does the same at a second
+    re-home.
+  - A REPEATED ORDER (read in the code; NOT RUN before this block). The saga sends its order to the first destination
+    again at each re-drive. A second order at the fence that the guard gave the copy is a redelivery to the guard, so
+    the arm opens a hold: the fault of the second run comes back where the saga re-drives during a cut.
+  - THE HOLD'S CLAUSE OF G-DEMOTE-FIRST WAS VACUOUS (read in the test). The unit rig's configuration disarms the
+    hand-over hold (`handoff_hold_ttl_ticks: 0`), so no hold opened in its runs, and the second correction's control (5)
+    predicted a failure that could not come. ★ CORRECTED before any run: the gate's runner arms the hold as the shipped
+    configuration does (1 000 ticks), and a case of a true source requires the hold.
+  - ★ THE THIRD CURE: A HOLD OPENS ONLY WHERE THE ORDER STOPS THE SOURCE'S OWN SIMULATION. The demote's arm opens the
+    hold and clears the latch only where (1) the order makes a ghost of a copy that simulated here (a copy that the
+    guard fences, a late order and a repeated order leave both as they are; an order that finds no copy clears the latch
+    as before and opens no hold, because a hold of no copy has nothing to draw), and (2) the hand-over did not place the
+    thing here: no row of its promote and no row of its re-home is in this shard's journal under the hand-over's id. A
+    source never promotes and never re-homes in its own hand-over, and the source's own order comes before any re-home
+    (the demote before the promote), so the rule needs no new data, no field and no arm. It reads only the copy's own
+    authority and the hand-over's own rows, and it names no kind of thing and no kind of realm. A hull's arm (its
+    exterior key) is not changed: it releases the hull's exterior and has no hold.
+  - THE COST AND A CRASH. Two reads of the journal's ordered set at each order (logarithmic in its rows), nothing a
+    tick, no pass over things, rows, sagas or children. A crash of the former destination loses its copy (PH35's limit);
+    after its restart the order finds no copy, so it opens no hold. THE LIMIT: a row stays W ticks after the last new
+    row of its hand-over (256 ticks); an order that comes to a former destination later than that opens a hold as
+    before. In the transport's order the order comes right behind the promote, and a copy that simulated W ticks fails
+    G-FORMER-HOLDER's bound first.
+  - THE GATES, written before their runs. G-DEMOTE-FIRST gets four cases more, on both shard kinds, the hold armed in
+    all six: (c) A REPEATED ORDER BEFORE THE GRANT: order (b) with the order to demote twice; required as in (b). (d)
+    THE TRANSPORT'S ORDER: the grant, the crossing and the promote at fence 2, then the order at fence 3; required: the
+    copy simulates (before the order), then holds fence 3, no hold, no promote late, no copy fenced, no order late, one
+    crossing applied, both acknowledgements. (e) A RE-HOME'S REPLACED TARGET: a re-home at fence 2 and its head place
+    the player here, then a second re-home's order at fence 3; required as in (d) with no crossing (the re-home's
+    acknowledgement is a promote's). (f) THE TRUE SOURCE (the anti-vacuity of the hold's clause): the player came here
+    by a hand-over with id 7 at fence 2 and leaves by another with id 8 at fence 3; required as in (d), but THE HOLD
+    OPENS.
+  - THE PREDICTIONS, written before the runs. On the work tree before the third cure, the hold armed: (a), (b) and (f)
+    PASS; (c), (d) and (e) FAIL by the hold. After the cure every case PASS, and the older tests of the demote's arm as
+    before (`the_saga_demote_flips_the_source_to_ghost_and_acks_unconditionally`, the hold's own tests and the matrix).
+    The matrix does not reach (d) and (e): the test fabric's order put the order before the promote in the runs, so its
+    readings stay as in the third run.
+  - THE CONTROLS, in addition to (1)–(5). (5) now fails G-DEMOTE-FIRST in (a), (b) and (c). (6) A hold where the
+    hand-over placed the thing (the cure's condition (2) off): G-DEMOTE-FIRST fails in (d) and (e) only. (7) A hold at a
+    repeated order (the cure's condition (1) off for a ghost at the order's own fence): it fails in (c) only.
+
+- ★ RUN after the third cure (2026-12-18; COMMITTED LOCALLY on PH56's word). The red run of the third cure, the runs
+  after it, the controls, what a crash loses and the cost, and the limits:
+  - THE THIRD CURE'S RED RUN (RUN, on the work tree before the cure, the hold armed): (a), (b) and (f) PASS; (c), (d)
+    and (e) FAILED by the hold alone, on both shard kinds, as predicted. In (c) the repeated order opened a hold at the
+    fenced copy; in (d) the copy that the hand-over promoted here kept a hold after the order; in (e) the copy that the
+    re-home placed here did the same.
+  - THE RUNS AFTER THE CURE (RUN). G-DEMOTE-FIRST PASS in its six cases on both shard kinds. vd-sim 899 PASS (17
+    ignored), vd-node 246 PASS. The matrix 45 PASS, and M4 (f) FAILED as registered. G-FORMER-HOLDER: two shards hold
+    the player in 0 of 600 ticks, the galaxy's frames carry no ghost (0 ticks; 55 before the second correction), no word
+    refused, the route and the head System 7 (at fence 3), no saga left. G-FORMER-HOLDER b: the player in the galaxy
+    again 44 ticks after the repair of the links, the head the galaxy at fence 4, the client drew it from 35.15 to
+    39.45 m out, the largest step 0.30 m from one tick to the next (the tolerance 0.5 m). G-FORMER-HULL: two shards hold
+    the hull in 0 of 600 ticks, no ghost, at the end System 7 alone holds it, 29.82 m out at -0.6 m/s (the berth at
+    30 m), the head System 7 at fence 3, no saga left. The 13 scenario files PASS: `arrival_race_e2e` 6,
+    `p2_transfer_gates` 8, `p3_crash_matrix` 6, `p3_orch_kill` 7, `p3_transient` 13, `hull_crossing_e2e` 3,
+    `crossing_e2e` 7, `crossing_same_node_e2e` 3, `crossing_nesting_e2e` 2, `three_shard_round_trip_e2e` 4,
+    `three_shard_round_trip_durable_e2e` 1, `realm_lifecycle_e2e` 12, `ship_flight_e2e` 1. Clippy is clean on vd-sim,
+    vd-node and the two changed test files, and the format holds. Each prediction of the three corrections HOLDS, with
+    the additions below.
+  - THE CONTROLS (RUN), each a change of the work tree that is undone after its run (each file compared before and
+    after). (1) No order to the first destination: the saga gate FAILED, G-DEMOTE-FORMER (vd-node) FAILED in its first
+    case, G-FORMER-HOLDER FAILED (two holders in 600 of 600 ticks, one word refused), G-FORMER-HULL FAILED (600 of 600;
+    at the end both shards hold the hull; the head System 7 at fence 3), as predicted; G-FORMER-HOLDER b FAILED too (the
+    older body simulated in 34 ticks, 12.3 m from the player). (2) No order to the replaced holder: G-DEMOTE-FORMER
+    FAILED in its second case, as predicted. (3) No check of the sender: G-OWN-PROMOTE-ACK FAILED (the first
+    destination's PromoteAck moved the re-homed saga), as predicted. (4a) No guard: G-DEMOTE-FIRST FAILED in (a), (b)
+    and (c) (the copy simulated at fence 2), as predicted for (a) and (b). (4b) No arrival's finder: G-DEMOTE-FIRST
+    FAILED in (b) and (c), as predicted for (b); G-FORMER-HOLDER FAILED (600 of 600), as predicted, and G-FORMER-HOLDER
+    b FAILED too. (5) A hold for a fenced copy: G-DEMOTE-FIRST FAILED in (a), (b) and (c) by the hold, and
+    G-FORMER-HOLDER FAILED by its ghost (55 ticks), as predicted. (6) A hold where the hand-over placed the thing:
+    G-DEMOTE-FIRST FAILED in (d) and (e) only, as predicted. (7) A hold at a repeated order: G-DEMOTE-FIRST FAILED in
+    (c) only, as predicted.
+  - WHAT A CRASH LOSES AND THE COST (PH35, PH48). A crash loses nothing more than before: the orders are the saga's own
+    messages on its reliable lane, the saga keeps its state in the orchestrator's snapshot, and a live saga sends the
+    order to the first destination again at each re-drive after a restart. The cost: one message more at a re-home's
+    commit and one at each re-drive, only where the target is not the first destination; one comparison at each
+    promote's acknowledgement; at a shard, two reads of the journal at each order. Nothing a tick, and no pass over
+    things, rows, sagas or children.
+  - THE LIMITS, registered (D-PHYS-1 (mmmmm) to (ppppp)). (mmmmm) A FENCED COPY STAYS AS A TOMBSTONE (read in the code,
+    NOT RUN): the galaxy's fenced ghost of the player stays in its map of copies, where it makes the late steps of the
+    older hand-over late, until a return lands on it or the session ends; one copy for each such event, in each pass
+    over the copies. (nnnnn) THE B-CELL'S STEP (RUN): the largest drawn step in G-FORMER-HOLDER b is 0.30 m with F6-1
+    and before F6-1 0.10 m, as in the runs where the galaxy's copy was not fenced but simulated at fence 2 (the controls
+    (1) and (4b)); so the step follows the fenced copy that the second hand-over lands on (inferred from the controls;
+    its cause NOT read). (ooooo) TWO WINDOWS (read in the code, NOT RUN): an order that comes to a former destination
+    more than W ticks (256) after its hand-over's last new row there opens a hold as before; and where the orchestrator
+    dies between the late promote and the order on one lane after its saga ended, no order comes, and the second holder
+    of (uuuu) stays. (ppppp) THE TRANSPORT'S ORDER END TO END (NOT RUN): the test fabric does not keep the order of a
+    lane through a cut, so no matrix run put the late promote before the order; that order is RUN in vd-sim only
+    (G-DEMOTE-FIRST (d) and (e)). There the galaxy's copy simulates at fence 2 for a moment before the order (within
+    G-FORMER-HOLDER's bound of 2 ticks).
+  - OWED: HR5's coverage of F6-1 and the cluster gates (B74). NEXT: the owner's word on F6-1's commit; then F6-2 (item
+    5), its red run first.
+- ★ PH56 (2026-12-18, "COmmit and proceed"): items 1 to 4 (F6-1, with this record) are COMMITTED LOCALLY in one commit
+  and NOT PUSHED (the word names no push). F6-2 (item 5) starts, its red run first.
+
+**5. F6-2: a hand-over whose session ended ends as a log-out ends.**
+- THE RULE AT THE ORCHESTRATOR: at each deadline of a hand-over that names a session, the orchestrator reads the
+  session's head. When there is none (the client logged out, or the lease of its gateway lapsed), the hand-over takes
+  the new event `SessionEnded`, and it does not wait for the gateway again:
+  - before the commit (it waits for the gateway's preparation, its cut or the source's freeze, or for the two
+    acknowledgements of its abort): it aborts at once and clears its lock, with no thaw through the gateway, because no
+    input is left to give back;
+  - after the commit (the swap of the route, the demote, the promote, a re-homed one too, or the release): it is done.
+- Then the orchestrator ends the log-out where nobody else can: it revokes the thing's record where the record still
+  stands at the fence that this hand-over left (before the commit, the source's fence; after it, the commit's or the
+  re-home's), and it sends the head (no record) to each shard that the hand-over named (the source, the destination, the
+  re-home's target). Where the record moved on (a newer hand-over took it), it does nothing; that hand-over meets the
+  same rule.
+- THE RULE AT THE SHARD: a head that says that a thing has no record removes each granted copy of the thing, not only a
+  departing one, and it sends `EntityRemoved` to the shard's watchers once. A copy that is not granted does not change
+  (a login's race). `SessionDetached` goes only for a copy that has a client.
+- WHY A SESSION: only a client holds a stick and watches a picture, so only the end of a session can leave a hand-over
+  that waits for a gateway. A hull and a loose thing name none (item 2 (f)), and the rule never acts on them.
+- THE END STATE is the end state of a log-out today (B145's interim: a log-out removes the player). At P7 the same point
+  saves the player's records first.
+- A GATEWAY THAT DIES: its leases lapse, and the reaper revokes the heads of its sessions. A hand-over of such a session
+  then ends by this rule, and its player is removed. A player of that gateway outside a hand-over stays where it is,
+  with no client, as today: an older fault, registered with F6-2 and NOT CURED by it.
+- EXAMPLE: a player flies into the galaxy, and the galaxy's shard dies after the commit. The player logs out 5 ticks
+  later, and the log-out goes to the dead shard. The re-home lands the player's body in System 7 with no client. At the
+  next deadline of the hand-over the session has no head: the hand-over ends, the record is revoked, and System 7
+  removes the body.
+- THE GATES AND THE PREDICTIONS:
+  - G-LOG-OUT-OUTAGE: the RUN cell of (rrrr) turns round. 600 ticks after the log-out: no body, no session and no open
+    hand-over (before: a body, 0 sessions and 1 open hand-over).
+  - New cells: (b) a log-out after the re-home landed; (c) a log-out after the commit, with every shard alive (before:
+    WEDGE-1, the hand-over open without end); (d) a log-out before the commit (before: the abort waits without end;
+    NOT RUN today). In each one: no body, no session and no open hand-over within one deadline after the log-out.
+  - G-SESSION-ENDED (vd-node): each state takes `SessionEnded` as above; a hand-over whose session has a head does not
+    change; a hand-over that names no session never reads a head.
+  - G-NONE-HEAD (vd-sim, two shard kinds): a head with no record removes a granted copy once; a copy that is not granted
+    stays.
+  - The controls: the event off, the revoke off, the shard's rule off.
+- THE COST AND A CRASH: one directory read for each deadline of a hand-over that names a session (a deadline comes once
+  in each period of a re-drive or of an abort, never at each tick of a thing), and one revoke and at most three heads,
+  once. A crash of the orchestrator after the revoke's commit and before its heads loses the heads, and a copy then
+  stays with no client; the net is the head in answer to a refused renewal (D-3), NOT BUILT, registered.
+
+**6. F6-3: the flush asks the scan's own question again.**
+- THE RULE AT THE SOURCE: at the flush, the source asks the band rule about the same point that its scan asked about:
+  the place of a dot and of a loose thing, and the place of a driven child led over the request's life (the early start;
+  today a hull skips the check). When its own region still holds that point (the member side), the departure is not true
+  any more: the source answers at once with the existing `TransferAck::Rejected` at the flush's step
+  (`SpatialPrecondition`), and it keeps no flush to try again.
+- A refused ENTRY keeps its retry, as today: a walking pilot that boards a moving hull can stand outside the hull's band
+  for a tick or two (D-TERRAIN-5 item 15).
+- THE RULE AT THE ORCHESTRATOR: a `Rejected` at the flush's step from the hand-over's source is the event `Cancel`
+  (before the commit only: the freeze aborts with its thaw, and an exterior's walk aborts as at its deadline). A
+  `Rejected` from another shard, or at another step, changes nothing, as today.
+- EXAMPLE: a player flies out of System 7 and turns back in the tick after its shard asked for the hand-over. At the
+  flush it is inside again. The source answers at once, and the hand-over aborts. Before: the player's stick was cut for
+  32 ticks. A pilot turns a hull back in the same way: before, the hull went into the galaxy and came back (two
+  crossings); after, it never leaves System 7.
+- THE GATES AND THE PREDICTIONS:
+  - The quick turn of a player: its hand-over ends within 3 ticks of the flush, and its stick answers within 6 ticks of
+    the turn (before: 32 and 28 ticks, RUN).
+  - The quick turn of a hull: no crossing, and the hull stays at one fence (before: two crossings, RUN).
+  - G-FLUSH-REFUSED (vd-sim, two shard kinds): a refused exit answers at once and keeps nothing; a refused entry keeps
+    its retry; the boarding's test (D-TERRAIN-5 item 15) passes.
+  - G-FLUSH-REJECT (vd-node): a `Rejected` from the source at the flush's step aborts the hand-over; from another sender
+    it changes nothing.
+  - The controls: the answer off, the led point off (the old skip), the orchestrator's rule off.
+- THE COST: one band question at each flush (the flush of a dot asks it today), and one message for each refusal.
+
+**7. F6-4: the wait for the picture asks about its own session** ((vvvv); designed at its turn, after the gateway is
+read again). The proposal: the gateway answers `DeliveredToObservers` for a hand-over when the crossing session's own
+subscription to the destination's shard got a frame after the commit, and it keeps an index of the sessions with a
+hand-over in flight, so no tick passes over all sessions. The prediction to measure: under 50 µs a tick for 100
+hand-overs among 10 000 sessions. The question to settle at its turn: what the other watchers of the destination need,
+because today's rule also waits for their frames (1d.5a).
+
+**8. F6-5: (ssss), (tttt) and (wwww).** Each one gets its red run first, and its design follows the run under the same
+condition. (ssss): the read also checks whether the release of the older hand-over can close a subscription that a newer
+hand-over back to the same shard uses.
+
+**9. The wire and the stores.** No new field, no new arm, no new minor, and no new row in a store. The `Demote`, the
+head and the `Rejected` exist. So there is no SL6 question.
+
+**10. The runs.** Targeted only (B74): the cells of the matrix that each part names, the unit gates of vd-node and
+vd-sim, and each control. HR5's coverage and the cluster gates stay owed.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

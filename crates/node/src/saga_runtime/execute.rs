@@ -14,7 +14,7 @@ use super::{
 };
 use std::collections::VecDeque;
 use vd_core::pose::{RealmId, StampedPose};
-use vd_core::{BatchId, EpochId, NodeId, TransferId, UniverseTick};
+use vd_core::{BatchId, EpochId, Fence, NodeId, TransferId, UniverseTick};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
@@ -50,6 +50,38 @@ pub(crate) fn ack_to_event(ack: TransferControlAck) -> SagaEvent {
         TransferControlAck::DemoteAck { .. } => SagaEvent::DemoteAcked,
         TransferControlAck::PromoteAck { .. } => SagaEvent::PromoteAcked,
         TransferControlAck::DeliveredToObservers { .. } => SagaEvent::DestDelivered,
+    }
+}
+
+/// Push the ordered `Demote` of `ctx`'s subject to `node` at `new_owner_fence` (1d.5b.1, D-2): the source's demote, and
+/// ★ F6-1's order to a shard that a re-home moves the subject away from. Pure egress; its `DemoteAck` rides `SagaAck`.
+fn order_demote(ctx: &SagaCtx, node: NodeId, new_owner_fence: Fence, outbox: &mut OutboundBox) {
+    outbox.push_flow(
+        node,
+        MsgClass::Saga,
+        &InterShardFlow::Demote(DemoteCmd {
+            transfer: ctx.transfer,
+            subject: ctx.subject,
+            new_owner_fence,
+            step_id: DEMOTE_STEP,
+        }),
+    );
+}
+
+/// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): order the holder that a re-home's commit `replaced` to demote
+/// at the commit's fence, where it is neither the re-home's `target` nor the hand-over's first destination (the FSM
+/// orders that one beside each adopt, [`saga::demote_first_destination`]). So the first target of a second re-home is
+/// ordered once, at the second re-home's commit. Example: a player's commit named the galaxy; a re-home took it to
+/// System 7, whose shard was cut off too; a second re-home takes it to System 8, and System 7 is ordered to demote.
+fn demote_replaced(
+    ctx: &SagaCtx,
+    replaced: Option<NodeId>,
+    target: NodeId,
+    new_owner_fence: Fence,
+    outbox: &mut OutboundBox,
+) {
+    if let Some(node) = replaced.filter(|node| (*node != target) & (*node != ctx.dest)) {
+        order_demote(ctx, node, new_owner_fence, outbox);
     }
 }
 
@@ -132,16 +164,15 @@ pub(crate) fn run_to_quiescence(
                 // Owned→Frozen→Ghost that REPLACES the 1c.8 poll. Pure egress to ctx.source (its
                 // DemoteAck rides InterShardFlow::SagaAck back); no synchronous feedback (FF-1).
                 SagaAction::Demote { new_owner_fence } => {
-                    outbox.push_flow(
-                        ctx.source,
-                        MsgClass::Saga,
-                        &InterShardFlow::Demote(DemoteCmd {
-                            transfer: ctx.transfer,
-                            subject: ctx.subject,
-                            new_owner_fence,
-                            step_id: DEMOTE_STEP,
-                        }),
-                    );
+                    order_demote(ctx, ctx.source, new_owner_fence, outbox);
+                }
+                // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the same ordered Demote, to a shard that a
+                // re-home moves the subject away from (the FSM names it).
+                SagaAction::DemoteFormer {
+                    node,
+                    new_owner_fence,
+                } => {
+                    order_demote(ctx, node, new_owner_fence, outbox);
                 }
                 // Push the ORDERED Promote to the DEST shard (1d.5b.1, D-2), emitted only after
                 // DemoteAcked (demote-before-promote). Pure egress to ctx.dest (its PromoteAck rides
@@ -183,12 +214,17 @@ pub(crate) fn run_to_quiescence(
                 // `cas_next` bump (`expected` → `expected+1`) atomically names `target`, clears the lock,
                 // and strictly stales the dead owner's claim (the fence-monotone no-double-owner property).
                 // Feeds `CasWon`/`CasLost` back exactly like `IssueCommitCas` (FF-1: one feedback event).
+                // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the commit reads the holder that it replaces, in the
+                // same step, and orders it to demote where it is neither the target nor the first destination (whose order
+                // rides beside each adopt): the first target of a second re-home.
                 SagaAction::ReHomeCommit { expected, target } => {
+                    let replaced = dir.head(ctx.subject).map(|record| record.authority.node());
                     let outcome =
                         dir.commit_cas(ctx.subject, expected, AuthorityRef::Shard(target), now);
                     events.push_back(match outcome {
                         CasOutcome::Won { new_fence } => {
                             cas_won = true;
+                            demote_replaced(ctx, replaced, target, new_fence, outbox);
                             SagaEvent::CasWon { new_fence }
                         }
                         CasOutcome::Lost { current } => SagaEvent::CasLost { current },

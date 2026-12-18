@@ -416,6 +416,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   and System 7 releases the body.
 - ★ ADDED (2026-12-18, PH55): F6 starts, its design and gates first (the step 1 plan's §3.86). Under the owner's
   condition its cures act on every thing that crosses, a ship realm that falls into a planet's realm included.
+- ★ F6-1 BUILT AND RUN (2026-12-18, PH55; the step 1 plan's §3.86 items 1 to 4; NOT A RULING;
+  COMMITTED LOCALLY on PH56's word): (uuuu), THE LATE SECOND HOLDER. Each commit that moves a thing away from a shard
+  orders that shard to demote; a re-home's commit also orders the first destination; a shard fences a copy that never
+  simulated there; a hold only at the source. A player and a hull (a ship realm) run its gates, and each control FAILED
+  as predicted. No new field and no new arm; nothing a tick. Its limits: D-PHYS-1 (mmmmm) to (ppppp). NEXT: F6-2, (rrrr)
+  the log-out after the commit, its red run first.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -565,6 +571,12 @@ These are not the physics track's code. They are listed so that nothing is lost:
    by law, extremely generic, on any planet for any object, a realm included (a ship realm that falls, a landing; the
    rulings' PH55 item 3 holds the track's reading). F6 STARTS (section 4.1), its design and gates first (the step 1
    plan's §3.86). (iiiii) stays step 2's first item.
+   ★ PH55's BUILD, F6-1 (the step 1 plan's §3.86 items 1 to 4; NOT A RULING; COMMITTED LOCALLY on PH56's word): the late
+   second holder ((uuuu)) is cured for a player and a hull by the hand-over's own order to demote (section 4.1). NEXT:
+   the owner's word on F6-1's commit; then F6-2.
+   ★ PH56 ("COmmit and proceed"): F6-1 COMMITTED LOCALLY in one commit and NOT PUSHED (the word names no push, as PH45
+   and PH49). F6-2 STARTS (section 4.1; the step 1 plan's §3.86 item 5): (rrrr), the log-out after the commit, its red
+   run first.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
@@ -598,6 +610,7 @@ These are not the physics track's code. They are listed so that nothing is lost:
   F4.
   ★ ADDED: PH53 pushed F5 and PH52 in one commit.
   ★ ADDED: PH55 pushed PH54's merge of the new `perf` in one commit.
+  ★ ADDED: PH56 committed F6-1 locally in one commit; its push waits for the owner's word.
 - **Merges into `perf`** (PH7): step 1's close, each move of PH-Q17 part 1, and the move of the wet ground and the
   gully snow.
 - **The move onto the new `perf`.** ★ ADDED (2026-12-17): the remote `perf` is four commits ahead (`c618ddb3`, rulings

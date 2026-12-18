@@ -24,6 +24,7 @@ use vd_wire::intershard::{
     CopyOutcome, InterShardFlow, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP, TransferAck,
     TransientCopy, TransientCrossingRequest,
 };
+use vd_wire::seams::transfer_control::TransferControlAck;
 
 /// Process the create-on-trigger queue: per-key-serialize via `lock_transfer`, `start` the
 /// FSM, and run its initial actions to quiescence.
@@ -295,6 +296,39 @@ pub(crate) fn proof_for(
     found.map(|(event, _)| event)
 }
 
+/// ★ F6-1, THE PROMOTE'S OWN ACKNOWLEDGEMENT (ruling PH55; the step 1 plan's §3.86 item 4): whether an acknowledgement
+/// from node `from` moves its saga. In `Promoting`, the state that a `PromoteAck` changes, only the promoter's
+/// `PromoteAck` moves the saga ([`promoter`]); a `PromoteAck` of another node there moves nothing and is counted
+/// (`promote_acks_foreign`). Every other acknowledgement, and a `PromoteAck` in any other state, goes on as before: there
+/// it changes nothing already. One lookup; no walk.
+///
+/// Example: a player's commit names the galaxy at fence 2, the galaxy's links are cut, and a re-home brings the player
+/// back to System 7 at fence 3. When the links are good again, the galaxy's late acknowledgement of the promote at fence
+/// 2 comes. The saga waits for System 7's acknowledgement, so the galaxy's one moves nothing and is counted.
+pub(crate) fn ack_moves_its_saga(
+    runtime: &mut SagaRuntimeRes,
+    from: NodeId,
+    ack: &TransferControlAck,
+) -> bool {
+    let foreign = match (ack, runtime.sagas.get(&ack.transfer())) {
+        (TransferControlAck::PromoteAck { .. }, Some(live)) => {
+            promoter(live).is_some_and(|node| node != from)
+        }
+        _ => false,
+    };
+    runtime.promote_acks_foreign += u64::from(foreign);
+    !foreign
+}
+
+/// ★ F6-1: the node whose `PromoteAck` moves `live` — in `Promoting`, the re-home's target where the hand-over re-homed,
+/// else its first destination; `None` in any other state.
+fn promoter(live: &LiveSaga) -> Option<NodeId> {
+    match live.state {
+        SagaState::Promoting { rehome_target, .. } => Some(rehome_target.unwrap_or(live.ctx.dest)),
+        _ => None,
+    }
+}
+
 /// ★ D10: the event of a proof whose sender and phase pass ([`proof_for`]); `own_id` says whether it names the saga's
 /// own id (0 for the query).
 fn proof_event(outcome: CopyOutcome, own_id: bool) -> Option<SagaEvent> {
@@ -397,16 +431,19 @@ pub fn drive_sagas_core(
         // DEST's crossing ack is decoded-and-dropped (1d.1 — see below). Directory ops are
         // `serve_directory`'s; Saga commands / FlushSource flow OUT, never in.
         match postcard::from_bytes::<InterShardFlow>(bytes) {
+            // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): a `PromoteAck` moves only its promoter's saga.
             Ok(InterShardFlow::SagaAck(ack)) => {
-                deliver(
-                    &mut runtime,
-                    &mut dir.0,
-                    &mut outbox,
-                    epoch,
-                    now,
-                    ack.transfer(),
-                    ack_to_event(ack),
-                );
+                if ack_moves_its_saga(&mut runtime, from, &ack) {
+                    deliver(
+                        &mut runtime,
+                        &mut dir.0,
+                        &mut outbox,
+                        epoch,
+                        now,
+                        ack.transfer(),
+                        ack_to_event(ack),
+                    );
+                }
             }
             Ok(InterShardFlow::TransferAck(TransferAck::SourceFlushed {
                 transfer_id,

@@ -328,6 +328,11 @@ pub struct SagaRuntimeRes {
     /// the same request, as for a destination with no head. ★ A LOOSE THING'S REQUEST TOO (slice 2's part 2f; §3.73
     /// item 5): no grant goes out and no saga starts, and a live hand-over toward a dead shard gets no second grant.
     pub(crate) crossing_dest_dead: u64,
+    /// ★ F6-1, THE PROMOTE'S OWN ACKNOWLEDGEMENT (ruling PH55; the step 1 plan's §3.86 item 4): `PromoteAck`s from a node
+    /// that is not the promoter of their saga in `Promoting` (the re-home's target, else the first destination). They
+    /// move nothing. Example: the galaxy's late acknowledgement of a promote at fence 2, after a re-home brought the
+    /// player back to System 7 at fence 3.
+    pub(crate) promote_acks_foreign: u64,
     /// ★ THE LATE REQUEST (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 5): durable and exterior crossing
     /// requests at a fence older than their subject's head. The thing moved on after the request, so no saga starts.
     /// Example: a copy of a player's first request out of System 7, at fence 1, comes after the player went into the
@@ -666,6 +671,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn crossing_dest_dead(&self) -> u64 {
         self.crossing_dest_dead
+    }
+
+    /// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): `PromoteAck`s from a node that is not their saga's promoter.
+    /// They moved nothing.
+    #[must_use]
+    pub fn promote_acks_foreign(&self) -> u64 {
+        self.promote_acks_foreign
     }
 
     /// ★ Slice 2's part 2d (the step 1 plan's §3.68 item 5): crossing requests refused because their subject's head is

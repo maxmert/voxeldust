@@ -755,6 +755,7 @@ pub(crate) fn on_directory_reply(
                 config,
                 clock,
                 dots,
+                applied,
                 in_flight,
                 holds,
                 crate::stub::exterior::ReleaseSide {

@@ -3615,9 +3615,12 @@ fn g_late_head_an_older_head_does_not_take_the_stick_away() {
 struct CutOff {
     /// From the start to the commit that names the far shard.
     committed: Option<u64>,
+    /// The fence of that commit (★ ADDED by F6-1, ruling PH55: a re-home's fence is the next one).
+    left_at: Option<Fence>,
     /// From the commit to the order to promote.
     ordered: Option<u64>,
-    /// From the cut until the home shard holds the player and the directory names it.
+    /// From the cut until the home shard holds the thing and the directory names it (★ CHANGED by F6-1: "holds" is
+    /// [`Leaver::holds_on`], so a hull that the home shard carries counts as a player that it simulates does).
     back: Option<u64>,
 }
 
@@ -3627,8 +3630,8 @@ impl Leaver {
     /// dead and gives the player back; the player then holds its stick at `stick`; and the links are good again after
     /// [`CUT_OFF_TICKS`], so the promote that waited on them reaches the far shard.
     fn cut_off(&mut self, stick: i32) -> CutOff {
-        let (committed, _) = self.fly_to_the_commit();
-        let (home, far, thing) = (self.home.node, self.far.node, self.thing);
+        let (committed, left_at) = self.fly_to_the_commit();
+        let (home, far) = (self.home.node, self.far.node);
         let ordered = self.until(40, |run| {
             saga_states(&mut run.topo)
                 .iter()
@@ -3640,7 +3643,7 @@ impl Leaver {
         hold_link(&self.fabric, far, ORCH, true);
         let back = self.until(CUT_OFF_TICKS, |run| {
             let named = head_of(&mut run.topo, run.key).map(|record| record.authority.node());
-            (named == Some(home)) & simulates_on(&mut run.topo, home, thing)
+            (named == Some(home)) & run.holds_on(home)
         });
         self.stick.set(stick);
         while self.topo.tick().0 < cut_at.0 + CUT_OFF_TICKS {
@@ -3649,9 +3652,98 @@ impl Leaver {
         hold_link(&self.fabric, far, ORCH, false);
         CutOff {
             committed,
+            left_at,
             ordered,
             back,
         }
+    }
+
+    /// Whether `node` holds the thing: it simulates it, or it carries it as a driven child (a hull). ★ ADDED by F6-1
+    /// (ruling PH55; the step 1 plan's §3.86 item 4), from [`Leaver::is_at`]'s own question.
+    fn holds_on(&mut self, node: NodeId) -> bool {
+        let carries = world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .moves(RealmId::Ship(self.thing));
+        carries | simulates_on(&mut self.topo, node, self.thing)
+    }
+
+    /// How many live shards hold the thing at this tick ([`Leaver::holds_on`]).
+    fn holders(&mut self) -> usize {
+        self.live_shards()
+            .into_iter()
+            .filter(|node| self.holds_on(*node))
+            .count()
+    }
+
+    /// Whether `node`'s frames carry the thing as a retained ghost: a copy that a demote made, granted and not departing,
+    /// whose hand-over hold as a source is still open (the shard's own emit rule, read from the outside).
+    fn shows_a_ghost_on(&mut self, node: NodeId) -> bool {
+        let thing = self.thing;
+        let ghost = world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::Dots>()
+            .0
+            .values()
+            .any(|dot| {
+                let retained = matches!(
+                    dot.authority,
+                    vd_sim::authority::Authority::Ghost { source_fence, .. } if source_fence != Fence::GENESIS
+                );
+                (dot.entity == thing) & retained & dot.granted & !dot.departing
+            });
+        let held = world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::HandoffHolds>()
+            .0
+            .contains_key(&(thing, vd_sim::stub::HoldRole::Source));
+        ghost & held
+    }
+
+    /// ★ F6-1's count (ruling PH55; the step 1 plan's §3.86 item 4): step `ticks` ticks, and count the ticks in which two
+    /// or more live shards hold the thing, and the ticks in which `node`'s frames carry its retained ghost. `pilot` moves
+    /// the stick after each tick (★ ADDED with the hull cell's correction).
+    fn count_holders(
+        &mut self,
+        ticks: u64,
+        node: NodeId,
+        pilot: impl Fn(&mut Leaver),
+    ) -> (u64, u64) {
+        let doubled = std::cell::Cell::new(0_u64);
+        let ghost = std::cell::Cell::new(0_u64);
+        let _ = self.until(ticks, |run| {
+            doubled.set(doubled.get() + u64::from(run.holders() >= 2));
+            ghost.set(ghost.get() + u64::from(run.shows_a_ghost_on(node)));
+            pilot(run);
+            false
+        });
+        (doubled.get(), ghost.get())
+    }
+
+    /// The thing's velocity on `node`: a driven child that `node` carries (a hull), or a body that it simulates. ★ ADDED
+    /// with the hull cell's correction (F6-1; ruling PH55; the step 1 plan's §3.86 item 4).
+    fn velocity_of(&mut self, node: NodeId) -> Option<DVec3> {
+        let carried = world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .motion_of(RealmId::Ship(self.thing))
+            .map(|motion| motion.vel_mps());
+        carried.or_else(|| self.velocity_on(node))
+    }
+
+    /// ★ THE FIXTURE'S PILOT THAT BRINGS THE HULL BACK AND STOPS IT (F6-1's hull cell, corrected after its red run and
+    /// again after the build's first run; ruling PH55; the step 1 plan's §3.86 item 4): one stick for the next tick, from
+    /// the place and the speed along `out` that `node` authors for the hull. It flies toward the place `stop_m` along
+    /// `out`, no faster than the speed from which half the engine's push stops it there, and it lets the stick go within
+    /// half a push step of that speed ([`HALF_PUSH_STEP_MPS`]). No stick where `node` does not carry the hull.
+    fn bring_back(&mut self, node: NodeId, out: DVec3, stop_m: f64) {
+        let stick = world_of(&mut self.topo, node)
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .motion_of(RealmId::Ship(self.thing))
+            .map_or(0, |motion| {
+                let off_m = motion.metres().dot(out) - stop_m;
+                let speed = motion.vel_mps().dot(out);
+                let wanted = -off_m.signum() * (RIG_PUSH_MPS2 * off_m.abs()).sqrt();
+                i32::from(speed < wanted - HALF_PUSH_STEP_MPS)
+                    - i32::from(speed > wanted + HALF_PUSH_STEP_MPS)
+            });
+        self.stick.set(stick);
     }
 
     /// The shard that the gateway's route of the player names.
@@ -3668,6 +3760,23 @@ impl Leaver {
 /// 2 m/s), with a margin.
 const CUT_OFF_TICKS: u64 = 120;
 
+/// How long F6-1's cells watch the holders after the repair of the links (★ ADDED by F6-1, ruling PH55): the span of the
+/// reading that ran as D-PHYS-1 (uuuu).
+const FORMER_HOLDER_WATCH_TICKS: u64 = 600;
+
+/// The push of the hull rig's engine, in m/s² ([`a_piloted_hull`]; ★ ADDED with the hull cell's correction, F6-1). The
+/// fixture's pilot brakes on half of it: from a speed `v`, half the push stops the hull in `v² / RIG_PUSH_MPS2` metres.
+const RIG_PUSH_MPS2: f64 = 2.0;
+
+/// Half of one push step of the hull rig's pilot (★ ADDED with the hull cell's correction, F6-1): the engine's push for
+/// one tick ([`TICK_S`]), halved. The fixture's pilot lets the stick go within it ([`Leaver::bring_back`]).
+const HALF_PUSH_STEP_MPS: f64 = RIG_PUSH_MPS2 * TICK_S / 2.0;
+
+/// ★ F6-1's bound (ruling PH55; the step 1 plan's §3.86 item 4): the most ticks in which two shards may hold the thing
+/// after the repair of the links. The late promote and the demote after it wait on one lane, and the fabric tries each
+/// held message again on its own schedule, so the two can land at most its retry delay apart (2 ticks in these rigs).
+const FORMER_HOLDER_DOUBLE_TICKS: u64 = 2;
+
 /// ★ G-FORMER-HOLDER, THE READING (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 5, 9 and 10): the galaxy's shard
 /// was only cut off ([`Leaver::cut_off`]), and the player stays in System 7. What F4 cures: the galaxy's word "the player
 /// is here" then moves nothing at the gateway. What it does not cure, and the reading states: the galaxy simulates a
@@ -3678,23 +3787,29 @@ const CUT_OFF_TICKS: u64 = 120;
 ///
 /// ★ ADDED after the controls: the pictures, the chain of realms and the one refused word. Without them this cell passed
 /// with the gateway's rule off, because the old word changed the chain only, and the stick stayed right.
+///
+/// ★ CHANGED by F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): THE READING BECOMES A REQUIREMENT. The re-home orders
+/// the shard that the first commit named to demote, so the galaxy's copy stops after the late promote. THE PREDICTION,
+/// written before the run: from the repair of the links, over [`FORMER_HOLDER_WATCH_TICKS`] ticks, two shards hold the
+/// player in at most [`FORMER_HOLDER_DOUBLE_TICKS`] ticks; before F6-1, in each tick from the late promote to the end
+/// (RUN as D-PHYS-1 (uuuu)). The ticks in which the galaxy's frames carry the player's ghost are a reading only.
+///
+/// ★ CORRECTED after the build's first run (§3.86 item 4): the clause "the gateway refuses the galaxy's word" FAILED AS
+/// WRITTEN, because F6-1 removes that word (the galaxy's copy never promotes). The clause now requires no word.
+///
+/// ★ ADDED after the build's second run (§3.86 item 4): THE GHOST BECOMES A REQUIREMENT. In that run the galaxy's frames
+/// carried a ghost of the player in 55 ticks, at the galaxy's centre, where an arrival is made: the demote opened a hold
+/// for a copy that it only fenced. Required now: the galaxy's frames carry no ghost of the player (0 ticks).
 #[test]
 fn g_former_holder_the_galaxys_late_word_does_not_move_the_player() {
     let label = "G-FORMER-HOLDER";
     let mut run = a_player_leaves();
     let (first_pictures, first_chain) = pictures_and_chain(&mut run.topo);
-    let (home, far, thing) = (run.home.node, run.far.node, run.thing);
+    let (home, far) = (run.home.node, run.far.node);
     let (_, stick_before) = run.stick_at_home();
     let cut = run.cut_off(-1);
-    let first_double = run.until(100, |run| {
-        simulates_on(&mut run.topo, far, thing) & simulates_on(&mut run.topo, home, thing)
-    });
     run.stick.set(0);
-    let double_ended = first_double.and_then(|_| {
-        run.until(600, |run| {
-            !(simulates_on(&mut run.topo, far, thing) & simulates_on(&mut run.topo, home, thing))
-        })
-    });
+    let (doubled, ghost) = run.count_holders(FORMER_HOLDER_WATCH_TICKS, far, |_| ());
     let refused = gateway_stats(&mut run.topo).former_holder_words_refused;
     let (pictures, chain) = pictures_and_chain(&mut run.topo);
     let route = run.route();
@@ -3707,11 +3822,11 @@ fn g_former_holder_the_galaxys_late_word_does_not_move_the_player() {
         .map_or(DVec3::ZERO, |vel| vel / CRUISE_MPS);
     let stick_after = run.stick_answers(home, out);
     println!(
-        "[{label}] reading: {cut:?}, cut off for {CUT_OFF_TICKS} ticks; after the links are good again: two shards \
-         simulate the player first after {first_double:?} ticks, and not any more after {double_ended:?} more (at most {} \
-         at one tick); the words of a former holder refused {refused}; the route {route:?}, the pictures {pictures:?}, the \
-         chain {chain:?}; outward again after {outward:?} ticks; the stick before {stick_before:?} and after \
-         {stick_after:?}; the head {:?}; the sagas {:?}",
+        "[{label}] reading: {cut:?}, cut off for {CUT_OFF_TICKS} ticks; after the links are good again: two shards hold \
+         the player in {doubled} of {FORMER_HOLDER_WATCH_TICKS} ticks (at most {} at one tick), and the galaxy's frames \
+         carry its ghost in {ghost} ticks; the words of a former holder refused {refused}; the route {route:?}, the \
+         pictures {pictures:?}, the chain {chain:?}; outward again after {outward:?} ticks; the stick before \
+         {stick_before:?} and after {stick_after:?}; the head {:?}; the sagas {:?}",
         run.most,
         head_of(&mut run.topo, run.key),
         saga_states(&mut run.topo),
@@ -3721,14 +3836,26 @@ fn g_former_holder_the_galaxys_late_word_does_not_move_the_player() {
         "[{label}] the fixture: the player leaves, the galaxy's shard is ordered to promote it, the orchestrator takes \
          that shard as dead, and the player is back in System 7: {cut:?}",
     );
+    assert!(
+        doubled <= FORMER_HOLDER_DOUBLE_TICKS,
+        "[{label}] ★ F6-1: from the repair of the links, two shards hold the player in at most \
+         {FORMER_HOLDER_DOUBLE_TICKS} ticks: {doubled} of {FORMER_HOLDER_WATCH_TICKS}",
+    );
+    assert_eq!(
+        ghost, 0,
+        "[{label}] ★ F6-1: the galaxy's frames carry no ghost of the player, because a fenced copy opens no hold",
+    );
     assert_eq!(
         route,
         Some(home),
         "[{label}] the route names System 7's shard, the one that the directory names",
     );
+    // ★ CORRECTED by F6-1's run (ruling PH55; the step 1 plan's §3.86 item 4): before F6-1 the galaxy's late promote
+    // made its copy say "the player is here", and the gateway refused that word (F4's rule, which keeps its own tests in
+    // the gateway's crate). Now the galaxy's copy never promotes, so it says no word.
     assert_eq!(
-        refused, 1,
-        "[{label}] the gateway refuses the galaxy's word, and counts it"
+        refused, 0,
+        "[{label}] ★ F6-1: the galaxy's copy never promotes, so the gateway gets no word from it to refuse"
     );
     assert_eq!(
         (pictures, chain),
@@ -3838,14 +3965,96 @@ fn g_former_holder_b_a_player_that_leaves_again_does_not_stop_the_galaxys_shard(
         (Some(0.0), Some(-CRUISE_MPS)),
         "[{label}] the stick works in the galaxy: {answer:?}",
     );
+    // ★ CORRECTED with F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): this clause was the fixture's ("the older body
+    // stands apart from the player"), and F6-1 removes that body: the re-home orders the galaxy to demote it. The clause is
+    // now the requirement: the older body simulates in at most `FORMER_HOLDER_DOUBLE_TICKS` ticks while the directory
+    // names System 7, and its distance is read only where it exists.
     assert!(
-        !apart_m.is_empty() & (nearest_m >= 1.0),
-        "[{label}] the fixture: the older body stands apart from the player: {nearest_m} m in {} ticks",
+        (apart_m.len() as u64 <= FORMER_HOLDER_DOUBLE_TICKS)
+            & (apart_m.is_empty() | (nearest_m >= 1.0)),
+        "[{label}] ★ F6-1: the older body simulates in at most {FORMER_HOLDER_DOUBLE_TICKS} ticks, and where it exists \
+         it stands apart from the player: {nearest_m} m in {} ticks",
         apart_m.len(),
     );
     assert!(
         (largest_step_m > 0.0) & (largest_step_m <= 0.5),
         "[{label}] the client draws the player on its own way out, never at the old body: {largest_step_m} m",
+    );
+}
+
+/// ★ G-FORMER-HULL (ADDED by F6-1; ruling PH55; the step 1 plan's §3.86 item 4): the cut of [`G-FORMER-HOLDER`] on a hull
+/// that its pilot flies from System 7 into the galaxy, so the same rule acts on a ship realm. The galaxy's shard lands the
+/// hull at its envelope before the cut, and the re-home plants it in System 7 again. THE PREDICTIONS, written before the
+/// run: before F6-1, the galaxy still carries the hull [`FORMER_HOLDER_WATCH_TICKS`] ticks after the repair of the links;
+/// after it, two shards hold the hull in at most [`FORMER_HOLDER_DOUBLE_TICKS`] ticks from the repair on, System 7 alone
+/// holds it at the end, and the hull's head names System 7 at the fence after the commit's. During the cut both shards
+/// hold the hull: the partition's form of D-PHYS-1 (ll), whose cure is F1c, NOT BUILT.
+///
+/// ★ CORRECTED after the red run (§3.86 item 4): the "before" prediction FAILED AS WRITTEN (175 of 600 ticks, and the
+/// galaxy alone held the hull at fence 6 at the end). The stick (-1 from the return on) drove the hull through System 7
+/// and out at its far side by a lawful crossing, and its envelope took the place of the stale copy. So in the watch the
+/// fixture's pilot stops the hull inside System 7, along the way out that the hull flew before it left. The corrected
+/// predictions: before F6-1, two shards hold the hull in each of the 600 ticks, both hold it at the end, and the head
+/// names System 7 at fence 3; after F6-1, as above.
+///
+/// ★ CORRECTED AGAIN after the build's first run (§3.86 item 4): a pilot that only braked FAILED AS WRITTEN. The re-home
+/// planted the hull 71 m out, past System 7's 60 m shell (F1 keeps it there while the galaxy's shard is taken as dead),
+/// and the hull stopped there; when the galaxy's shard was back, System 7 sent the hull into the galaxy by a lawful
+/// crossing (fence 4). So the pilot brings the hull back to the berth, where its way out began, and stops it there
+/// ([`Leaver::bring_back`]). The predictions stay as above.
+///
+/// [`G-FORMER-HOLDER`]: g_former_holder_the_galaxys_late_word_does_not_move_the_player
+#[test]
+fn g_former_hull_the_galaxy_releases_a_hull_that_a_re_home_took_back() {
+    let label = "G-FORMER-HULL";
+    let mut run = a_hull_leaves();
+    let (home, far) = (run.home.node, run.far.node);
+    let _ = run.until(40, |run| {
+        run.velocity_of(home).is_some_and(|vel| vel.length() > 0.0)
+    });
+    let out = run
+        .velocity_of(home)
+        .filter(|vel| vel.length() > 0.0)
+        .map(DVec3::normalize)
+        .expect("the fixture: the pilot flies the hull outward");
+    let cut = run.cut_off(-1);
+    let berth_m = BERTH_M.dot(out);
+    let (doubled, ghost) = run.count_holders(FORMER_HOLDER_WATCH_TICKS, far, |run| {
+        run.bring_back(home, out, berth_m);
+    });
+    let head =
+        head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence));
+    let at_end = [home, far].map(|node| run.holds_on(node));
+    let way_at_end = world_of(&mut run.topo, home)
+        .resource::<vd_sim::stub::authored::MovingChildren>()
+        .motion_of(RealmId::Ship(run.thing))
+        .map(|motion| (motion.metres().dot(out), motion.vel_mps().dot(out)));
+    println!(
+        "[{label}] reading: {cut:?}, cut off for {CUT_OFF_TICKS} ticks; after the links are good again: two shards hold \
+         the hull in {doubled} of {FORMER_HOLDER_WATCH_TICKS} ticks, the galaxy's frames carry a ghost in {ghost}; at the \
+         end System 7 and the galaxy hold it {at_end:?}, its place (m) and speed (m/s) along its way out on System 7 \
+         {way_at_end:?}, the berth at {berth_m} m; the head {head:?}; the sagas {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert!(
+        cut.committed.is_some() & cut.ordered.is_some() & cut.back.is_some(),
+        "[{label}] the fixture: the hull leaves, the galaxy's shard is ordered to promote it, the orchestrator takes that \
+         shard as dead, and the hull is back in System 7: {cut:?}",
+    );
+    assert_eq!(
+        head,
+        cut.left_at.map(|fence| (home, fence.next())),
+        "[{label}] the hull's head names System 7 at the re-home's fence",
+    );
+    assert!(
+        doubled <= FORMER_HOLDER_DOUBLE_TICKS,
+        "[{label}] ★ F6-1: from the repair of the links, two shards hold the hull in at most \
+         {FORMER_HOLDER_DOUBLE_TICKS} ticks: {doubled} of {FORMER_HOLDER_WATCH_TICKS}",
+    );
+    assert_eq!(
+        at_end,
+        [true, false],
+        "[{label}] ★ F6-1: System 7 alone holds the hull at the end"
     );
 }
 
