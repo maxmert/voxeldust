@@ -1550,6 +1550,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B408 (2026-12-18, "Commit all and push all"): THE DRIFTS, LIGHTNING AND THE WEATHER'S CGAxis SCANS COMMITTED AND PUSHED —
     the import tool reads CGAxis's older layout; `built33` (wet muds, Ice 4, Snow 6633, the patchy-snow stages); the ground's thin
     snow by Niu & Yang 2007's point share through the photographed stages (`VD_SNOW_STAGES=0` the before); the pairs owed.
+    ★ B409 (2026-12-18, "Finish lightning"): THE SKY'S AND THE DROPS' FLASH by the stroke's own light (the storm cloud a
+    diffusing sphere of its half depth, the rain's single scattering, the drops lit by its illuminance); the coarse joints
+    MEASURED 31° (Hill 16°) and kept; a night stand by the sun's fitted direction; day and night films for the look.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

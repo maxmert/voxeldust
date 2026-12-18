@@ -380,6 +380,55 @@ fn normals_to_side(mut unit: Img, mut rough: Img, max: usize) -> (Img, Img) {
     (unit, rough)
 }
 
+/// ★ ONE BLOCK FITTED TO ITS MEAN (2026-12-18): a mip of one BC7 block (4² or less) whose decoded mean misses
+/// [`MEAN_TOLERANCE`] at every profile — MEASURED: Snow With Forest Litter's last mip, one texel near white, decoded 0.0118
+/// off (the block's endpoint precision) — is encoded with each channel's input stepped by whole 8-bit levels (±8, one channel at
+/// a time, twice over), keeping the encoding whose decoded mean lies nearest the mip's own.
+fn one_block_fit(img: &Img, transfer: Transfer, alpha: bool, channels: usize) -> (Vec<u8>, Vec<f64>) {
+    let target = img.mean();
+    let shifted = |delta: &[i32; 4]| {
+        let mut out = img.clone();
+        for t in out.data.chunks_exact_mut(img.channels) {
+            for (c, v) in t.iter_mut().enumerate().take(4) {
+                let step = f64::from(delta[c]) / 255.0;
+                *v = if c < 3 && transfer == Transfer::Srgb {
+                    colour::srgb_to_linear((f64::from(colour::linear_to_srgb(*v)) + step).clamp(0.0, 1.0) as f32)
+                } else {
+                    (f64::from(*v) + step).clamp(0.0, 1.0) as f32
+                };
+            }
+        }
+        out
+    };
+    let score = |d: &[f64]| {
+        d.iter()
+            .zip(&target)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f64, f64::max)
+    };
+    let encode = |delta: &[i32; 4]| {
+        let blocks = bc::bc7_slow(&shifted(delta), transfer, alpha);
+        let decoded = bc::bc7_mean(&blocks, img.side, transfer, channels);
+        (blocks, decoded)
+    };
+    let mut delta = [0i32; 4];
+    let mut best = encode(&delta);
+    for _ in 0..2 {
+        for c in 0..channels.min(4) {
+            for d in -8..=8 {
+                let mut trial = delta;
+                trial[c] = d;
+                let got = encode(&trial);
+                if score(&got.1) < score(&best.1) {
+                    best = got;
+                    delta = trial;
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Imports one material as array layer `layer`.
 pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, String> {
     let Prepared {
@@ -437,17 +486,26 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
     };
     for k in 0..colour_mips.len() {
         let s = colour_mips[k].side;
-        // Colour + height: BC7, sRGB.
-        let blocks = bc::bc7(&colour_mips[k], Transfer::Srgb, true);
+        // Colour + height: BC7, sRGB (the slower profile where the basic one misses the mean).
+        let mut blocks = bc::bc7(&colour_mips[k], Transfer::Srgb, true);
+        let mut decoded = bc::bc7_mean(&blocks, s, Transfer::Srgb, 4);
+        if worst(&decoded, &colour_mips[k].mean()) > MEAN_TOLERANCE {
+            blocks = bc::bc7_slow(&colour_mips[k], Transfer::Srgb, true);
+            decoded = bc::bc7_mean(&blocks, s, Transfer::Srgb, 4);
+        }
+        if worst(&decoded, &colour_mips[k].mean()) > MEAN_TOLERANCE && s <= 4 {
+            (blocks, decoded) = one_block_fit(&colour_mips[k], Transfer::Srgb, true, 4);
+        }
         if k == 0 {
             // The relief's height as the GPU will read it (R0).
             decoded_height = bc::bc7_channel(&blocks, s, 3);
         }
-        let decoded = bc::bc7_mean(&blocks, s, Transfer::Srgb, 4);
         let r = &mut layer_out.report;
-        r.colour_deviation = r
-            .colour_deviation
-            .max(worst(&decoded, &colour_mips[k].mean()));
+        let d = worst(&decoded, &colour_mips[k].mean());
+        if d > MEAN_TOLERANCE {
+            eprintln!("{}: the colour's mip {k} ({s}²) decodes {d:.4} off its mean", m.id);
+        }
+        r.colour_deviation = r.colour_deviation.max(d);
         r.colour_mip_means
             .push([decoded[0], decoded[1], decoded[2]]);
         layer_out.colour.push(blocks);
@@ -464,7 +522,11 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         let blocks = bc::bc5(&xy);
         let decoded = bc::bc5_mean(&blocks, s);
         let r = &mut layer_out.report;
-        r.normal_deviation = r.normal_deviation.max(worst(&decoded, &xy.mean()));
+        let d = worst(&decoded, &xy.mean());
+        if d > MEAN_TOLERANCE {
+            eprintln!("{}: the normal's mip {k} ({s}²) decodes {d:.4} off its mean", m.id);
+        }
+        r.normal_deviation = r.normal_deviation.max(d);
         layer_out.normal.push(blocks);
         // The surface words: roughness (with the normals' variance), occlusion; porosity reserved (nought) until the
         // substance law states it.
@@ -472,12 +534,18 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         for (i, t) in surface.data.chunks_exact_mut(4).enumerate() {
             t.copy_from_slice(&[rough_mips[k].data[i], occlusion_mips[k].data[i], 0.0, 1.0]);
         }
-        let blocks = bc::bc7(&surface, Transfer::Linear, false);
-        let decoded = bc::bc7_mean(&blocks, s, Transfer::Linear, 2);
+        let mut blocks = bc::bc7(&surface, Transfer::Linear, false);
+        let mut decoded = bc::bc7_mean(&blocks, s, Transfer::Linear, 2);
+        if worst(&decoded, &surface.mean()[..2]) > MEAN_TOLERANCE {
+            blocks = bc::bc7_slow(&surface, Transfer::Linear, false);
+            decoded = bc::bc7_mean(&blocks, s, Transfer::Linear, 2);
+        }
         let r = &mut layer_out.report;
-        r.surface_deviation = r
-            .surface_deviation
-            .max(worst(&decoded, &surface.mean()[..2]));
+        let d = worst(&decoded, &surface.mean()[..2]);
+        if d > MEAN_TOLERANCE {
+            eprintln!("{}: the surface's mip {k} ({s}²) decodes {d:.4} off its mean", m.id);
+        }
+        r.surface_deviation = r.surface_deviation.max(d);
         layer_out.surface.push(blocks);
     }
     layer_out.report.relief = relief::measure(

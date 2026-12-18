@@ -49,6 +49,10 @@ struct RainBox {
     // intensity, cd a metre (w the lines drawn).
     bolts: array<vec4<f32>, 387>,
     bolt_lines: vec4<f32>,
+    // ★ THE FLASH (`lightning.rs`'s `BoltsNow::flash`): xyz its point in render space, w its light, lm over the eye's time
+    // (nought: none); x the storm cloud's diffusing radius round it, m (nought: no cloud), y its illuminance at the eye, lux.
+    flash: vec4<f32>,
+    flash_more: vec4<f32>,
 }
 
 struct RainView {
@@ -227,6 +231,15 @@ fn advance_drops() {
 @group(0) @binding(5) var<uniform> rain_view: RainView;
 @group(0) @binding(6) var scene_depth: texture_depth_2d;
 @group(0) @binding(9) var<storage, read> falling: Falling;
+// ★ The clouds' resolved light and transmittance (`clouds.rs`; the sky's flash lights the cloud the pixel sees).
+@group(0) @binding(10) var clouds_resolved: texture_2d<f32>;
+@group(0) @binding(11) var clouds_sampler: sampler;
+
+// ★ THE DROPS' FLASH (Overcast's `_DROP_FLASH`: the drops lit by the strike): the light a drop takes, the ground's (the
+// illuminance on it over π, `here.ground`) and the flash's at the eye in the same units, `E/π`, in the flash's tint.
+fn fall_light() -> vec3<f32> {
+    return here.ground.rgb + FLASH_TINT * rain_box.flash_more.y * 0.31830989;
+}
 
 struct FallOut {
     @builtin(position) position: vec4<f32>,
@@ -277,7 +290,7 @@ fn drop_vertex(@builtin(vertex_index) c: u32, @builtin(instance_index) index: u3
     let corner = corner_of(c);
     out.uv_fade = vec4<f32>(corner.x + 0.5, 0.5 - corner.y, 0.0, 0.0);
     let up = here.eye.xyz;
-    let light = here.ground.rgb;
+    let light = fall_light();
     let eye = view.world_position;
     let pixel_rad = rain_view.pixel.x;
     let time = rain_box.down.w;
@@ -480,7 +493,7 @@ fn splash_vertex(@builtin(vertex_index) c: u32, @builtin(instance_index) index: 
     out.position = rain_view.clip_from_world * vec4<f32>(world, 1.0);
     out.uv_fade.z = fade;
     out.uv_fade.w = length(rel);
-    out.color_age = vec4<f32>(DROP_COLOR * DROP_LIGHT * here.ground.rgb, age);
+    out.color_age = vec4<f32>(DROP_COLOR * DROP_LIGHT * fall_light(), age);
     out.seed = vec4<f32>(r.z, 0.0, 0.0, 0.0);
     return out;
 }
@@ -660,7 +673,7 @@ fn far_fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if streak <= 0.0 {
         return vec4<f32>(0.0);
     }
-    let light = here.ground.rgb;
+    let light = fall_light();
     let color = select(DROP_COLOR * DROP_LIGHT * light, FLAKE_COLOR * light * mix_f(FLAKE_DIM, 1.0, 0.5), snow);
     return vec4<f32>(color * view.exposure * streak, streak);
 }
@@ -720,6 +733,54 @@ fn bolt_vertex(@builtin(vertex_index) c: u32, @builtin(instance_index) line: u32
 }
 
 @fragment
+// ★ THE SKY'S FLASH (Overcast's `flash.gdshaderinc`, its form; the light by law, the bolt's own): the clouds lit from within,
+// brightest toward the strike, and the rain round it. Overcast multiplies the sky toward the flash and adds a glow, taking a
+// third of it by day; here the light is the stroke's (`lightning.rs`: Krider's energy over the eye's time, lm), so the day's
+// sky hides it by its own brightness and the night shows it whole:
+// - THE CLOUD: a storm cloud diffuses the flash out through its surface — a sphere of the storm's half depth `R` round the flash
+//   point carries its light `Φ` out over `4πR²`, a Lambertian surface of luminance `Φ/(4π²R²)`, seen over its disc's angle
+//   (softly, the disc's own flux), where the pixel sees cloud (its transmittance's complement) and no scene stands before it;
+// - THE RAIN: the rain's single scattering of the point source along the pixel's ray, its extinction the far medium's
+//   `0.365·R^0.63` km⁻¹ (the bolt's), an isotropic phase (a stated simplification: drops scatter forward, so the side glow is
+//   an upper bound), `Φσ/(16π²b)·[atan((L − l₀)/b) + atan(l₀/b)]` for a ray passing `b` from it, `l₀` along, to the scene or
+//   twice the flash's distance.
+const FLASH_TINT: vec3<f32> = vec3<f32>(0.9461, 0.9934, 1.2299);
+
+@fragment
+fn flash_fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let power = rain_box.flash.w;
+    if power <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    let at = rain_view.view_from_clip * vec4<f32>(ndc, 1.0, 1.0);
+    let dir = normalize((rain_view.world_from_view * vec4<f32>(normalize(at.xyz / at.w), 0.0)).xyz);
+    let main = view.main_pass_viewport;
+    let texel = clamp(vec2<i32>(main.xy + in.uv * main.zw), vec2<i32>(main.xy), vec2<i32>(main.xy + main.zw) - 1);
+    let depth = textureLoad(scene_depth, texel, 0);
+    var scene = 1.0e30;
+    if depth > 0.0 {
+        let hit = rain_view.view_from_clip * vec4<f32>(ndc, depth, 1.0);
+        scene = length(hit.xyz / hit.w);
+    }
+    let to_flash = rain_box.flash.xyz - view.world_position;
+    let d = max(length(to_flash), 1.0);
+    let l0 = dot(to_flash, dir);
+    let b = max(length(to_flash - dir * l0), 1.0);
+    var light = 0.0;
+    let r = rain_box.flash_more.x;
+    if r > 0.0 && scene > d - r {
+        let theta = acos(clamp(l0 / d, -1.0, 1.0));
+        let disc = atan(r / d);
+        let cover = 1.0 - textureSampleLevel(clouds_resolved, clouds_sampler, in.uv, 0.0).a;
+        light += power / (39.4784176 * r * r) * exp(-(theta * theta) / (disc * disc)) * cover;
+    }
+    let sigma = BOLT_RAIN_PER_KM * pow(max(here.rain.x, 0.0), 0.63) / 1000.0;
+    let end = min(scene, max(l0, 0.0) + d);
+    light += power * sigma / (157.913670 * b) * (atan((end - l0) / b) + atan(l0 / b));
+    return vec4<f32>(FLASH_TINT * light * view.exposure, 0.0);
+}
+
 fn bolt_fragment(in: BoltOut) -> @location(0) vec4<f32> {
     let a = 1.0 - abs(in.uv.x);
     let profile = (BOLT_COLOR * a * a * 0.8 + vec3<f32>(smoothstep(0.65, 0.95, a)) * 1.5) / BOLT_PROFILE_MEAN;

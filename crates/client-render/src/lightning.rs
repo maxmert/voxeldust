@@ -33,6 +33,18 @@
 //! [`SUB`] steps of drawn lengths, each turned off the last by a normal draw of that mean, and the walk bridged so it ends on
 //! Overcast's next point. MEASURED first (session 143): Overcast's 200 m segments read as a few straight strokes at 1–3 km.
 //!
+//! **THE SKY'S AND THE DROPS' FLASH (Overcast's `flash.gdshaderinc`, `_DROP_FLASH`; the light the stroke's).** Overcast lights
+//! the sky toward the bolt and adds a glow, a third of it by day, and lifts the drops' light. Here the flash's own light does
+//! it (`rain_particles.wesl`'s `flash_fragment`, `fall_light`): the storm cloud diffuses it out through a sphere of the storm's
+//! half depth round the flash point, a Lambertian surface of luminance `Φ/(4π²R²)` seen over its disc where the pixel sees
+//! cloud; the rain scatters it singly along each ray (the far medium's extinction, an isotropic phase — an upper bound, as
+//! drops scatter forward); the drops take its illuminance at the eye, `Φ/(4πd²)`, as they take the ground's. By day the
+//! sky's own light hides it; at night it lights the cloud whole.
+//!
+//! **THE COARSE JOINTS (MEASURED, 2026-12-18).** Overcast's damped walk turns its segments by 31° on average (a simulation
+//! of the walk), twice Hill's 16°: the bolt reads as a few long strokes because successive turns lean the same way (the walk
+//! is damped), not because they are too small. Sharper joints would go against the law; left as Overcast's.
+//!
 //! Thunder waits for a sound system (registered).
 
 use std::sync::Mutex;
@@ -91,9 +103,21 @@ static LIGHTNING_ON: std::sync::LazyLock<bool> =
 pub(crate) struct BoltsNow {
     pub(crate) points: Vec<[f32; 4]>,
     pub(crate) intensity: [f32; LINES],
+    /// ★ THE FLASH (the sky's and the drops', Overcast's `flash.gdshaderinc` and `_DROP_FLASH`): its point in render space and
+    /// its light, lm over the eye's time (nought: none); the cloud's diffusing radius round it, m (the storm's half depth;
+    /// nought: no cloud); and its illuminance at the eye, lux.
+    pub(crate) flash: [f32; 4],
+    pub(crate) flash_radius_m: f32,
+    pub(crate) flash_lux_eye: f32,
 }
 
-pub(crate) static BOLTS: Mutex<BoltsNow> = Mutex::new(BoltsNow { points: Vec::new(), intensity: [0.0; LINES] });
+pub(crate) static BOLTS: Mutex<BoltsNow> = Mutex::new(BoltsNow {
+    points: Vec::new(),
+    intensity: [0.0; LINES],
+    flash: [0.0; 4],
+    flash_radius_m: 0.0,
+    flash_lux_eye: 0.0,
+});
 
 /// ★ THE RAIN'S STRIKE RATE round the eye, a second: the rain over the disc over its yield (Petersen & Rutledge).
 #[must_use]
@@ -317,10 +341,17 @@ pub(crate) fn lightning(
                     }
                     bolts.intensity[i] = (per_m * drawn * *GAIN) as f32;
                 }
+                let at = (centre + facing * strike.flash_at).as_vec3();
                 if let Ok((mut l, mut tr)) = lights.get_mut(light) {
-                    tr.translation = (centre + facing * strike.flash_at).as_vec3();
+                    tr.translation = at;
                     l.intensity = flash as f32;
                 }
+                // ★ The sky's and the drops' flash (`rain_particles.wesl`'s `flash_fragment`, `fall_light`): its light, the
+                // storm cloud's half depth it diffuses through, and its illuminance at the eye, `Φ / (4π·d²)`.
+                let d = strike.flash_at.distance(eye).max(1.0);
+                bolts.flash = [at.x, at.y, at.z, flash as f32];
+                bolts.flash_radius_m = (0.5 * (storm.top_m - storm.floor_m)).max(0.0) as f32;
+                bolts.flash_lux_eye = (flash / (4.0 * std::f64::consts::PI * d * d)) as f32;
             }
         }
         if flash <= 0.0

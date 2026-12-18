@@ -152,8 +152,13 @@ fn run() -> Result<(), String> {
 fn contrast_whole(entry: &serde_json::Value) -> bool {
     entry["contrast_kept"]
         .as_array()
-        .is_some_and(|k| k.iter().all(|v| v.as_f64() == Some(1.0)))
+        .is_some_and(|k| k.iter().all(|v| v.as_f64().is_some_and(|v| (1.0 - v).abs() <= CONTRAST_WHOLE)))
 }
+
+/// ★ WHOLE WITHIN A THOUSANDTH (2026-12-18): a layer the older normalisation kept at 0.9999 of its contrast (a texel a hair over
+/// one) is reused as it stands — its deviations a ten-thousandth smaller, far under a display level; before, every such layer
+/// (thirty of built32's) was encoded again on each build, ~50 s each.
+const CONTRAST_WHOLE: f64 = 1.0e-3;
 
 /// A built library read back for `--reuse`: its side, its sidecar's entries and its three arrays' mips (colour, normal,
 /// surface), each with every layer in order.

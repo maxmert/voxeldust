@@ -2402,7 +2402,23 @@ projects' own published pictures side by side. It is ported into our passes in W
   normal with σ = 16°·√(π/2)), drawn 0.35 back toward Overcast's course a step and bridged onto its next point; MEASURED
   (session 144, `cmp105/l144_top4.jpg`, and a simulation of the walk) it wiggles 5–6 % of a coarse segment, ~5 px at 2–3 km
   — lawful but under the eye there: the bolts still read as a few long strokes. The visible jaggedness lies in the coarse
-  joints (Overcast's damped walk), the owner's look owed.
+  joints (Overcast's damped walk), the owner's look owed. MEASURED (a simulation of the walk, 2026-12-18): those joints turn
+  31° on average, twice Hill's 16°; the bolt reads straight because the damped walk leans successive turns the same way. Left
+  as Overcast's: sharper joints would go against the law.
+- **The sky's and the drops' flash** (2026-12-18, the owner: "Finish lightning"; `rain_particles.wesl`'s `flash_fragment`
+  and `fall_light`, `lightning.rs`'s `BoltsNow::flash`): Overcast's form (the sky lit toward the strike, a glow; the drops lit),
+  the light the stroke's own (Krider over the eye's time, lm), drawn as a full-screen pass in the drops' group while a flash
+  lives:
+  - the storm cloud diffuses it out through a sphere of the storm's half depth (`(top − floor)/2`, the read-back storm) round
+    the flash point: a Lambertian surface of luminance `Φ/(4π²R²)`, seen over its disc's angle (softly, the same flux) where
+    the pixel sees cloud (the clouds' resolved transmittance's complement) and no scene stands before it;
+  - the rain scatters it singly along each ray: `Φσ/(16π²b)·[atan((L − l₀)/b) + atan(l₀/b)]`, σ the far medium's
+    `0.365·R^0.63` km⁻¹, an isotropic phase (an upper bound: drops scatter forward), to the scene or twice the flash's
+    distance;
+  - the drops, the flakes, the splashes and the far rain take its illuminance at the eye over π, `Φ/(4π²d²)`, beside the
+    ground's light they already take (Overcast's opacity lift is not ported: the light alone makes them seen).
+  Overcast's day share (0.3) is not used: by day the sky's own light hides the flash (~30 cd/m² on a cloud of a few thousand),
+  at night it lights the cloud whole.
 - **The snow's patchy stages** (2026-12-18, the CGAxis scans the owner bought for the weather; `ladder_fade.wesl`'s
   `kinds_blend_staged`, `snow_point_share`): today the ground went from its own texture straight to the snow scan by the snow
   texture's height, and the light pass dusted Overcast's noise patches over the same season's pack (a double drawing). Now:
@@ -2430,7 +2446,13 @@ projects' own published pictures side by side. It is ported into our passes in W
     feature and takes the bought glacier ice's 2 m (named).
   - The import tool reads CGAxis's older layout (JPEG, DirectX normals — MEASURED on all seven against their own heights —,
     glossiness as `1 − roughness`, MEASURED equal on a set shipping both, no occlusion map read as one) and halves an 8K scan
-    to the library's 4K with the dropped level's normal spread kept as roughness (LEAN).
+    to the library's 4K with the dropped level's normal spread kept as roughness (LEAN). A mip whose decoded mean misses the
+    0.01 tolerance at the basic BC7 profile is encoded at the slow one, and a mip of one block that still misses (MEASURED: Snow
+    With Forest Litter's last mip, one texel near white, 0.0118 off at every profile — the block's endpoint precision) is fitted
+    by stepping each channel's input by whole 8-bit levels (0.0040 after); a layer kept at 0.9999 of its contrast is reused (thirty
+    of built32's were encoded again on every build). The bright scans give up contrast by the no-clipping rule (one factor, the
+    hottest texel deciding): Snow 6633 keeps 0.058, Snow Covering Grass And Dirt 0.361, Snow With Forest Litter 0.330, as built32's
+    snow keeps 0.132 — the owner's look decides whether the brightest texels may clip instead.
   - Beside it, by the manifest alone: THE MUD's two scans the wet CGAxis muds (Brown Wet Mud 80 12, Mud With Water 88 76) in
     place of Poly Haven's dry ones; Mud With Grass And Water 71 83 the wet ground's plants' second scan (a wet meadow beside the
     moss); Ice 4 the glacier ice's second; Snow 6633 (B284) the snow's second. NOT YET: Rough Rock 83 32 and Dark Grey Rock With

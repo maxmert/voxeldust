@@ -7193,3 +7193,14 @@ were running; the relief-block test fails at HEAD since the rung band (B401–B4
 
 **Ruling** (the owner: **"Commit all and push all. What's next?"**): EVERYTHING COMMITTED AND PUSHED; the stages' pairs go to the
 owner when they land.
+
+## B409 — FINISH LIGHTNING (2026-12-18; under B405, B407)
+
+**Context.** After B408's commit, the owner asked what was next; the patchy-snow stages' pairs were rendering.
+
+**Ruling** (the owner: **"Finish lightning"**): Overcast's SKY FLASH (the storm cloud lit from within toward the strike) and the
+DROPS' FLASH, by the stroke's own light (Krider's energy over the eye's time) — built as one full-screen pass while a flash lives
+(the cloud a diffusing sphere of the storm's half depth, the rain's single scattering, the drops lit by the flash's illuminance);
+the bolt's coarse joints MEASURED (31° on average, twice Hill's 16°) and left as Overcast's; a NIGHT STAND found by fitting the
+sun's direction to the stands' recorded star elevations (the cluster starts at one tick each session); films by day and night
+for the owner's look. Thunder waits for a sound system.

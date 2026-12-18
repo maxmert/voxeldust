@@ -1417,6 +1417,10 @@ struct RainBox {
     /// line's intensity, cd a metre (w the lines drawn).
     bolts: [Vec4; crate::lightning::LINES * crate::lightning::POINTS],
     bolt_lines: Vec4,
+    /// ★ THE FLASH (`lightning.rs`'s `BoltsNow::flash`): xyz its point in render space, w its light, lm over the eye's time
+    /// (nought: none); x the storm cloud's diffusing radius round it, m, y its illuminance at the eye, lux.
+    flash: Vec4,
+    flash_more: Vec4,
 }
 
 impl Default for RainBox {
@@ -1430,6 +1434,8 @@ impl Default for RainBox {
             eye_velocity: Vec4::ZERO,
             bolts: [Vec4::ZERO; crate::lightning::LINES * crate::lightning::POINTS],
             bolt_lines: Vec4::ZERO,
+            flash: Vec4::ZERO,
+            flash_more: Vec4::ZERO,
         }
     }
 }
@@ -2037,6 +2043,9 @@ fn init_clouds(
                 (5, uniform_buffer::<RainView>(false)),
                 (6, texture_depth_2d()),
                 (9, storage_buffer_read_only_sized(false, None)),
+                // ★ The clouds' resolved light and transmittance (the sky's flash lights the cloud the pixel sees).
+                (10, texture_2d(TextureSampleType::Float { filterable: true })),
+                (11, sampler(SamplerBindingType::Filtering)),
             ),
         ),
     );
@@ -2580,17 +2589,18 @@ fn drops_descriptor(
     kind: usize,
 ) -> RenderPipelineDescriptor {
     // 0 the drops and flakes, 1 the splashes, 2 the far rain (a full-screen triangle), 3 the lightning's bolts (B407: their
-    // alpha nought, so the premultiplied blend adds their light).
+    // alpha nought, so the premultiplied blend adds their light), 4 the sky's flash (a full-screen triangle, its light added).
     let (label, vertex, fragment) = [
         ("vd_rain_drops", "drop_vertex", "drop_fragment"),
         ("vd_rain_splashes", "splash_vertex", "splash_fragment"),
         ("vd_rain_far", "", "far_fragment"),
         ("vd_lightning_bolts", "bolt_vertex", "bolt_fragment"),
+        ("vd_lightning_flash", "", "flash_fragment"),
     ][kind];
     RenderPipelineDescriptor {
         label: Some(label.into()),
         layout: vec![pipeline.drops_layout.clone()],
-        vertex: if kind == 2 {
+        vertex: if kind == 2 || kind == 4 {
             pipeline.fullscreen.clone()
         } else {
             VertexState {
@@ -3386,7 +3396,7 @@ struct CloudsViews {
     /// The near rain's pipeline for each view format met.
     rain_pipelines: Vec<(TextureFormat, CachedRenderPipelineId)>,
     /// The rain's drops', splashes' and far rain's pipelines for each view format met (ruling B405).
-    drop_pipelines: Vec<(TextureFormat, [CachedRenderPipelineId; 4])>,
+    drop_pipelines: Vec<(TextureFormat, [CachedRenderPipelineId; 5])>,
 }
 
 /// ★ A VIEW'S RAIN (WP4, W4.2).
@@ -3405,8 +3415,9 @@ struct ViewRain {
     draw_args: Buffer,
     rain_box: UniformBuffer<RainBox>,
     started: std::time::Instant,
-    /// The lightning's lines drawn this frame (ruling B407).
+    /// The lightning's lines drawn this frame (ruling B407), and whether a flash lights the sky.
     bolt_lines: u32,
+    flash_on: bool,
 }
 
 /// A view's textures and composite pipeline this frame: the march, the motion, the resolve this frame writes and the one it
@@ -3440,10 +3451,11 @@ struct CloudsView {
     falling: Buffer,
     draw_args: Buffer,
     rain_box: Buffer,
-    /// The drops' and flakes' pipeline, the splashes', the far rain's.
-    drop_pipeline: Option<[CachedRenderPipelineId; 4]>,
-    /// The lightning's lines drawn this frame (ruling B407).
+    /// The drops' and flakes' pipeline, the splashes', the far rain's, the bolts', the sky's flash.
+    drop_pipeline: Option<[CachedRenderPipelineId; 5]>,
+    /// The lightning's lines drawn this frame (ruling B407), and whether a flash lights the sky.
     bolt_lines: u32,
+    flash_on: bool,
 }
 
 /// A march-sized texture of this pass from the cache, by its label (a distinct label keeps its texture frame to frame).
@@ -3983,6 +3995,7 @@ fn prepare_clouds(
             }),
             started: wall,
             bolt_lines: 0,
+            flash_on: false,
             draw_args: device.create_buffer(&BufferDescriptor {
                 label: Some("vd_rain_draw_args"),
                 size: RAIN_DRAW_ARGS_BYTES,
@@ -4111,9 +4124,15 @@ fn prepare_clouds(
             }
             let lines = (held.points.len() / crate::lightning::POINTS).min(crate::lightning::LINES);
             let i = held.intensity;
-            (points, Vec4::new(i[0], i[1], i[2], lines as f32))
+            (
+                points,
+                Vec4::new(i[0], i[1], i[2], lines as f32),
+                Vec4::from_array(held.flash),
+                Vec4::new(held.flash_radius_m, held.flash_lux_eye, 0.0, 0.0),
+            )
         };
         rain.bolt_lines = bolt_words.1.w as u32;
+        rain.flash_on = bolt_words.2.w > 0.0;
         // ★ THE DROPS' AND FLAKES' BOXES (ruling B405): the eye's place modulo each box in the planet's frame (f64 before the
         // cast, so a drop keeps its place in the world at any distance from the planet's centre), the wind, the eye's down, the
         // clock for the flakes' sway (wrapped at an hour: a flake's sway jumps once an hour, registered).
@@ -4132,6 +4151,8 @@ fn prepare_clouds(
             eye_velocity: eye_velocity.as_vec3().extend(0.0),
             bolts: bolt_words.0,
             bolt_lines: bolt_words.1,
+            flash: bolt_words.2,
+            flash_more: bolt_words.3,
         });
         rain.rain_box.write_buffer(&device, &queue);
         // (Overcast's drops and flakes, ruling B405, draw both kinds; the sheets only as the control.)
@@ -4156,7 +4177,7 @@ fn prepare_clouds(
                 match state.drop_pipelines.iter().find(|(f, _)| *f == format) {
                     Some((_, ids)) => *ids,
                     None => {
-                        let ids = [0, 1, 2, 3]
+                        let ids = [0, 1, 2, 3, 4]
                             .map(|k| cache.queue_render_pipeline(drops_descriptor(&pipeline, format, k)));
                         state.drop_pipelines.push((format, ids));
                         ids
@@ -4212,6 +4233,7 @@ fn prepare_clouds(
             rain_box,
             drop_pipeline,
             bolt_lines: state.rains.get(&entity).map_or(0, |r| r.bolt_lines),
+            flash_on: state.rains.get(&entity).is_some_and(|r| r.flash_on),
         });
         seen.insert(entity);
     }
@@ -5139,12 +5161,13 @@ fn clouds_pass(
     // ★ THE DROPS (ruling B404, slice R1): their group, drawn after the sheets in the composite's pass.
     let drops = clouds_view
         .drop_pipeline
-        .and_then(|[a, b, f, l]| {
+        .and_then(|[a, b, f, l, s]| {
             cache
                 .get_render_pipeline(a)
                 .zip(cache.get_render_pipeline(b))
                 .zip(cache.get_render_pipeline(f))
                 .zip(cache.get_render_pipeline(l))
+                .zip(cache.get_render_pipeline(s))
         })
         .zip(
             world
@@ -5162,11 +5185,13 @@ fn clouds_pass(
                     (5, clouds_view.rain_view.as_entire_binding()),
                     (6, depth),
                     (9, clouds_view.falling.as_entire_binding()),
+                    (10, &clouds_view.resolved.default_view),
+                    (11, &textures.march_sampler),
                 )),
             );
             (drop_pipeline, group)
         });
-    let drops = drops.map(|((((drops, splashes), far), bolts), group)| (drops, splashes, far, bolts, group));
+    let drops = drops.map(|(((((drops, splashes), far), bolts), flash), group)| (drops, splashes, far, bolts, flash, group));
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("vd_clouds_composite"),
         color_attachments: &[Some(target.get_color_attachment())],
@@ -5187,7 +5212,7 @@ fn clouds_pass(
         pass.draw(0..3, 0..1);
         span.end(&mut pass);
     }
-    if let Some((drop_pipeline, splash_pipeline, far_pipeline, bolt_pipeline, group)) = drops.as_ref() {
+    if let Some((drop_pipeline, splash_pipeline, far_pipeline, bolt_pipeline, flash_pipeline, group)) = drops.as_ref() {
         let span = diagnostics.pass_span(&mut pass, "vd_rain_drops");
         // Overcast's order: the far rain under the near drops and splashes.
         pass.set_render_pipeline(far_pipeline);
@@ -5199,6 +5224,12 @@ fn clouds_pass(
         pass.set_render_pipeline(drop_pipeline);
         pass.set_bind_group(0, group, &[view_offset.offset]);
         pass.draw_indirect(&clouds_view.draw_args, 0);
+        // ★ THE SKY'S FLASH (Overcast's `flash.gdshaderinc`): the storm cloud lit from within and the rain round the strike.
+        if clouds_view.flash_on {
+            pass.set_render_pipeline(flash_pipeline);
+            pass.set_bind_group(0, group, &[view_offset.offset]);
+            pass.draw(0..3, 0..1);
+        }
         // ★ THE LIGHTNING'S BOLTS (ruling B407, `lightning.rs`): each line's segments, six vertices a segment.
         if clouds_view.bolt_lines > 0 {
             pass.set_render_pipeline(bolt_pipeline);
