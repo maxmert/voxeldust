@@ -27,6 +27,8 @@ struct RainHere {
     ground: vec4<f32>,
     sun: vec4<f32>,
     sun_dir: vec4<f32>,
+    fresh: vec4<f32>,
+    storm: vec4<f32>,
 }
 
 // The client's words each frame (`clouds.rs`'s `RainBox`).
@@ -43,6 +45,10 @@ struct RainBox {
     render_from_planet: mat4x4<f32>,
     // xyz: the eye's own velocity over the planet, the planet's frame, m/s (the far rain's grid stays in the world).
     eye_velocity: vec4<f32>,
+    // ★ THE LIGHTNING'S BOLTS (ruling B407, `lightning.rs`): each line's points in render space (w its width, m), and each line's
+    // intensity, cd a metre (w the lines drawn).
+    bolts: array<vec4<f32>, 387>,
+    bolt_lines: vec4<f32>,
 }
 
 struct RainView {
@@ -668,3 +674,68 @@ fn far_lean() -> vec2<f32> {
                       here.rain.y >= 0.5);
     return vec2<f32>(dot(rain_box.wind.xyz, east_p), dot(rain_box.wind.xyz, north_p)) / max(fall, 0.1);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// ★ THE LIGHTNING'S BOLTS (Overcast's `bolt.gdshader`, rulings B405, B407): one strip along each line's points, turned to face the
+// eye, a white-hot core inside a soft blue glow, never thinner than two pixels (or a far bolt flickers away). Its light is the
+// law's (`lightning.rs`): the line's intensity a metre over the strip's drawn width, Overcast's profile across it kept to that
+// mean; dimmed by the rain between (the far medium's `0.365·R^0.63` km⁻¹) and hidden behind the scene.
+const BOLT_POINTS: u32 = 129u;
+const BOLT_COLOR: vec3<f32> = vec3<f32>(0.85, 0.9, 1.0);
+// The profile's mean across the strip (`0.8·a²` and `1.5·smoothstep(0.65, 0.95, a)` over `a` from nought to one).
+const BOLT_PROFILE_MEAN: f32 = 0.56666667;
+const BOLT_RAIN_PER_KM: f32 = 0.365;
+
+struct BoltOut {
+    @builtin(position) position: vec4<f32>,
+    // x: across the strip (−1 to 1); y: along it.
+    @location(0) uv: vec2<f32>,
+    // x: the strip's radiance at the profile's mean, cd/m²; y: the distance from the eye, m.
+    @location(1) light: vec2<f32>,
+}
+
+@vertex
+fn bolt_vertex(@builtin(vertex_index) c: u32, @builtin(instance_index) line: u32) -> BoltOut {
+    var out: BoltOut;
+    let seg = c / 6u;
+    let corner = c % 6u;
+    // Overcast's six: (i, −1), (i, 1), (i + 1, 1), (i, −1), (i + 1, 1), (i + 1, −1).
+    let ends = array<u32, 6>(0u, 0u, 1u, 0u, 1u, 1u);
+    let sides = array<f32, 6>(-1.0, 1.0, 1.0, -1.0, 1.0, -1.0);
+    let k = seg + ends[corner];
+    let base = line * BOLT_POINTS;
+    let p = rain_box.bolts[base + k];
+    // Each point's direction shared by the segments either side of it, so they join.
+    let along = normalize(rain_box.bolts[base + min(k + 1u, BOLT_POINTS - 1u)].xyz - rain_box.bolts[base + max(k, 1u) - 1u].xyz);
+    let to_eye = view.world_position - p.xyz;
+    let dist = length(to_eye);
+    let side = normalize(cross(along, to_eye) + vec3<f32>(1.0e-5));
+    let half = max(p.w * 0.5, dist * rain_view.pixel.x * 2.0);
+    let q = p.xyz + side * sides[corner] * half;
+    out.position = rain_view.clip_from_world * vec4<f32>(q, 1.0);
+    out.uv = vec2<f32>(sides[corner], f32(k) / f32(BOLT_POINTS - 1u));
+    let intensity = select(select(rain_box.bolt_lines.z, rain_box.bolt_lines.y, line == 1u), rain_box.bolt_lines.x, line == 0u);
+    out.light = vec2<f32>(intensity / (2.0 * half), dist);
+    return out;
+}
+
+@fragment
+fn bolt_fragment(in: BoltOut) -> @location(0) vec4<f32> {
+    let a = 1.0 - abs(in.uv.x);
+    let profile = (BOLT_COLOR * a * a * 0.8 + vec3<f32>(smoothstep(0.65, 0.95, a)) * 1.5) / BOLT_PROFILE_MEAN;
+    // The scene's depth at this display pixel: a bolt behind the ground is not drawn.
+    let main = view.main_pass_viewport;
+    let suv = in.position.xy / rain_view.pixel.zw;
+    let texel = clamp(vec2<i32>(main.xy + suv * main.zw), vec2<i32>(main.xy), vec2<i32>(main.xy + main.zw) - 1);
+    let depth = textureLoad(scene_depth, texel, 0);
+    if depth > 0.0 {
+        let ndc = vec2<f32>(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0);
+        let hit = rain_view.view_from_clip * vec4<f32>(ndc, depth, 1.0);
+        if length(hit.xyz / hit.w) < in.light.y {
+            discard;
+        }
+    }
+    let through = exp(-BOLT_RAIN_PER_KM * pow(max(here.rain.x, 0.0), 0.63) * in.light.y / 1000.0);
+    return vec4<f32>(profile * in.light.x * through * view.exposure, 0.0);
+}
+

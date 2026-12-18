@@ -105,7 +105,7 @@ const KIND_SOIL: u32 = 7u;
 const SOIL_CRITICAL_SLOPE: f32 = 1.25;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
-const MATERIAL_KIND_VEC4S: u32 = 9u;
+const MATERIAL_KIND_VEC4S: u32 = 10u;
 const CURVE_VEC4S: u32 = 7u;
 const RELIEF_VEC4S: u32 = 8u;
 // A layer's heights' distribution after every layer's relief (`detail::CDF_VEC4S`; ruling B217): 65 shares a mip, 13 mips.
@@ -303,6 +303,53 @@ fn lattice_block(slot: u32, layer: u32, plane: u32) -> u32 {
 // ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief.rs`): a header (the CPU's render pixel, the deepest hollow, the
 // drawn reach, the star's angular diameter — B187), the frame's node records, each slot's column grid and base map.
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<storage, read> relief: array<vec4<f32>>;
+
+// ★ THE SNOW'S DRIFTS (ruling B407; `snow_floor.rs`, Overcast's `drift.gdshaderinc`): the floor of half-metre cells round the
+// eye — its header (the corner, the plane's two axes with each cell's metres, its up with the cells a side, the margin), then
+// each cell's rise and share — and the ground raised by the drifted snow past Overcast's even layer, in every pass the ground
+// draws, so a drift is the ground's own snow with no edge to float. Faded to nought over the floor's margin.
+@group(constants::MATERIAL_BIND_GROUP) @binding(126) var<storage, read> drift: array<vec4<f32>>;
+
+fn drift_cell(i: u32, j: u32) -> vec2<f32> {
+    let k = j * u32(drift[3].w) + i;
+    let v = drift[8u + k / 2u];
+    return select(v.xy, v.zw, (k & 1u) == 1u);
+}
+
+// The drifted snow's rise at a render-space point (m): the four cells round it blended, faded over the margin; nought off it.
+fn drift_rise(p: vec3<f32>) -> f32 {
+    let corner = drift[0];
+    if corner.w < 0.5 {
+        return 0.0;
+    }
+    let n = drift[3].w;
+    let q = p - corner.xyz;
+    let x = dot(q, drift[1].xyz) / drift[1].w - 0.5;
+    let y = dot(q, drift[2].xyz) / drift[2].w - 0.5;
+    if x < 0.0 || y < 0.0 || x >= n - 1.0 || y >= n - 1.0 {
+        return 0.0;
+    }
+    let i = u32(x);
+    let j = u32(y);
+    let f = vec2<f32>(x - f32(i), y - f32(j));
+    let r = mix(
+        mix(drift_cell(i, j).x, drift_cell(i + 1u, j).x, f.x),
+        mix(drift_cell(i, j + 1u).x, drift_cell(i + 1u, j + 1u).x, f.x),
+        f.y,
+    );
+    let edge = min(min(x, y), min(n - 1.0 - x, n - 1.0 - y));
+    return r * clamp(edge / max(drift[4].x, 1.0), 0.0, 1.0);
+}
+
+// The rise a ground vertex takes (nought on water and on splats, which the drifts never reach).
+@if((GROUND_SURFACE || LIGHT_CASTER || RELIEF) && !WATER_SURFACE && !SPLAT)
+fn ground_drift(p: vec3<f32>) -> f32 {
+    return drift_rise(p);
+}
+@if(!((GROUND_SURFACE || LIGHT_CASTER || RELIEF) && !WATER_SURFACE && !SPLAT))
+fn ground_drift(p: vec3<f32>) -> f32 {
+    return 0.0;
+}
 const RELIEF_SLOTS: u32 = 16u;
 const RELIEF_MAX_NODES: u32 = 4096u;
 const RELIEF_SIDE: u32 = 497u;
@@ -947,7 +994,9 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     var out: FadeOutput;
     let p = relief_node_point(vertex.instance_index, vertex.position);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let world = (world_from_local * vec4<f32>(p.local, 1.0)).xyz;
+    let lying = (world_from_local * vec4<f32>(p.local, 1.0)).xyz;
+    // ★ The drifted snow's rise (B407), along the point's radial.
+    let world = lying + normalize(lying - table.centre.xyz) * ground_drift(lying);
     out.world_position = vec4<f32>(world, 1.0);
     out.position = position_world_to_clip(world);
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
@@ -1062,6 +1111,10 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     out.position = position_world_to_clip(out.world_position.xyz + wave_motion.now);
     @if(SEA_HEIGHT)
     out.world_position = vec4<f32>(out.world_position.xyz + wave_motion.now, 1.0);
+    // ★ THE SNOW'S DRIFTS (ruling B407; `ladder_fade.wesl`'s, step for step): the ground raised by the drifted snow.
+    let drift_up = ground_drift(out.world_position.xyz);
+    out.world_position = vec4<f32>(out.world_position.xyz + radial * drift_up, 1.0);
+    out.position = select(out.position, position_world_to_clip(out.world_position.xyz), drift_up != 0.0);
     // THE PICTURE CENSUS'S CONTROL (the temporal path's T0; `TerrainConfig::census_control_rung`): the
     // control rung stands one depth step nearer here than in the main pass (reverse depth: nearer is
     // larger), so the main pass's depth test leaves its pixels unwritten and the census must count
@@ -1143,7 +1196,8 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     // Since Bevy 0.20 `clip_from_world` carries last frame's jitter; the motion reads the unjittered one, as the engine's own
     // prepass does (0.18's `clip_from_world` was unjittered).
     @if(MOTION_VECTOR_PREPASS)
-    let last_clip = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(last_world, 1.0);
+    let last_clip = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world
+        * vec4<f32>(last_world + step_turn(radial * drift_up), 1.0);
     @if(MOTION_VECTOR_PREPASS)
     out.previous_clip = last_clip.xyw;
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)

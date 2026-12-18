@@ -1547,6 +1547,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B407 (2026-12-18, "Snow drifts, then lightning (Recommended)" / "Commit and push"): the visible gaps (level puddles, the
     liquid share wetting, ice, fresh snow settling) COMMITTED AND PUSHED; NEXT OVERCAST'S SNOW FIELD AND WIND DRIFTS on the law's
     snowfall, melt and wind, THEN LIGHTNING by Price & Rind 1992 on the convective tops; WP6's films after both; dust last.
+    ★ B408 (2026-12-18, "Commit all and push all"): THE DRIFTS, LIGHTNING AND THE WEATHER'S CGAxis SCANS COMMITTED AND PUSHED —
+    the import tool reads CGAxis's older layout; `built33` (wet muds, Ice 4, Snow 6633, the patchy-snow stages); the ground's thin
+    snow by Niu & Yang 2007's point share through the photographed stages (`VD_SNOW_STAGES=0` the before); the pairs owed.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

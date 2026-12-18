@@ -1340,16 +1340,20 @@ struct RainView {
 }
 
 /// ★ THE RAIN HERE's size on the card (`RainHere` in `clouds_march.wesl`): twelve four-word rows.
-const RAIN_HERE_BYTES: u64 = 12 * 16;
+const RAIN_HERE_BYTES: u64 = 14 * 16;
 
 /// ★ THE RAIN'S DROPS AND THE SNOW'S FLAKES, OVERCAST'S (ruling B405; `rain_particles.wesl`): Overcast's falling drops and
 /// flakes ported whole. `VD_RAIN_PARTICLES=0` draws the sheets (W4.2) instead, the control; on by default.
 static RAIN_PARTICLES: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("VD_RAIN_PARTICLES").map_or(true, |v| v.trim() != "0"));
 
+/// The bench's weather log (`VD_WEATHER_LOG=1`): the wind at the eye every few seconds, and once the cells' wind speeds.
+static WEATHER_LOG: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_WEATHER_LOG").is_ok_and(|v| v.trim() == "1"));
+
 /// The bench's view of the fresh snow (`VD_FRESH_DEBUG=1`).
-static FRESH_DEBUG: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var("VD_FRESH_DEBUG").is_ok_and(|v| v.trim() == "1"));
+static FRESH_DEBUG: std::sync::LazyLock<u8> =
+    std::sync::LazyLock::new(|| std::env::var("VD_FRESH_DEBUG").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
 
 /// ★ THE SEASON'S LINE AND GAIN at a latitude whose sine is `sin_lat` (`ladder_fade.wesl`'s `season_snow_at` on the same
 /// rows: the header `[bands, …]`, then two bands a row `[line, gain, line, gain]`, each line held at the ground's top
@@ -1395,7 +1399,7 @@ const RAIN_FALLING_BYTES: u64 = 16 + 5 * 16;
 const RAIN_DRAW_ARGS_BYTES: u64 = 2 * 16;
 
 /// ★ THE CLIENT'S WORDS each frame (`RainBox` in `rain_particles.wesl`).
-#[derive(ShaderType, Clone, Copy, Default)]
+#[derive(ShaderType, Clone, Copy)]
 struct RainBox {
     /// xyz: the eye's place in the planet's frame modulo the drops' box; w: one when the drops draw.
     eye_mod: Vec4,
@@ -1409,13 +1413,32 @@ struct RainBox {
     render_from_planet: Mat4,
     /// xyz: the eye's own velocity over the planet, the planet's frame, m/s (the far rain's grid stays in the world).
     eye_velocity: Vec4,
+    /// ★ THE LIGHTNING'S BOLTS (ruling B407, `lightning.rs`): each line's points in render space (w its width, m), and each
+    /// line's intensity, cd a metre (w the lines drawn).
+    bolts: [Vec4; crate::lightning::LINES * crate::lightning::POINTS],
+    bolt_lines: Vec4,
+}
+
+impl Default for RainBox {
+    fn default() -> Self {
+        RainBox {
+            eye_mod: Vec4::ZERO,
+            wind: Vec4::ZERO,
+            down: Vec4::ZERO,
+            eye_mod_flakes: Vec4::ZERO,
+            render_from_planet: Mat4::IDENTITY,
+            eye_velocity: Vec4::ZERO,
+            bolts: [Vec4::ZERO; crate::lightning::LINES * crate::lightning::POINTS],
+            bolt_lines: Vec4::ZERO,
+        }
+    }
 }
 
 /// ★ THE EYE'S INTEGRATION TIME, s (WP4, the weather design §18): the time over which the eye sums a moving drop into a
 /// streak — Bloch's critical duration at daylight levels, ~20–30 ms (Webvision after Hart 1987; perceived smear grows to ~40
 /// ms, Burr 1980), a NAMED reading until Barlow 1958 is read at source; its rise toward ~100 ms in the dark (rod vision) by the
 /// eye's adaptation is owed.
-const EYE_INTEGRATION_S: f32 = 0.025;
+pub(crate) const EYE_INTEGRATION_S: f32 = 0.025;
 
 /// ★ THE NEAR PASS'S LAYERS (`rain.wesl`'s `CELL_DENSITY`, `CELL_ALONG_M`, `LAYER_RATIO`, `CELL_LEAST_PIXELS`): the layer whose
 /// cells across reach two display pixels ends the near pass, `d = √(1/(n·c·(q − 1)·2·δ))` for a pixel of `δ` radians — where the far
@@ -2556,11 +2579,13 @@ fn drops_descriptor(
     format: TextureFormat,
     kind: usize,
 ) -> RenderPipelineDescriptor {
-    // 0 the drops and flakes, 1 the splashes, 2 the far rain (a full-screen triangle).
+    // 0 the drops and flakes, 1 the splashes, 2 the far rain (a full-screen triangle), 3 the lightning's bolts (B407: their
+    // alpha nought, so the premultiplied blend adds their light).
     let (label, vertex, fragment) = [
         ("vd_rain_drops", "drop_vertex", "drop_fragment"),
         ("vd_rain_splashes", "splash_vertex", "splash_fragment"),
         ("vd_rain_far", "", "far_fragment"),
+        ("vd_lightning_bolts", "bolt_vertex", "bolt_fragment"),
     ][kind];
     RenderPipelineDescriptor {
         label: Some(label.into()),
@@ -3361,13 +3386,17 @@ struct CloudsViews {
     /// The near rain's pipeline for each view format met.
     rain_pipelines: Vec<(TextureFormat, CachedRenderPipelineId)>,
     /// The rain's drops', splashes' and far rain's pipelines for each view format met (ruling B405).
-    drop_pipelines: Vec<(TextureFormat, [CachedRenderPipelineId; 3])>,
+    drop_pipelines: Vec<(TextureFormat, [CachedRenderPipelineId; 4])>,
 }
 
 /// ★ A VIEW'S RAIN (WP4, W4.2).
 struct ViewRain {
     input: UniformBuffer<RainInput>,
     here: Buffer,
+    /// ★ THE RAIN HERE READ BACK (ruling B407): its copy and the reading's state (0 idle, 1 copied, 2 mapping, 3 mapped), the
+    /// fresh snow at the eye for the drifts round it (`snow_floor`).
+    here_read: Buffer,
+    reading: Arc<std::sync::atomic::AtomicU8>,
     view: UniformBuffer<RainView>,
     last_eye: Option<(DVec3, std::time::Instant)>,
     /// ★ THE DROPS AND FLAKES (ruling B405): what has fallen (the card's, kept between frames), the draw's indirect words (the
@@ -3376,6 +3405,8 @@ struct ViewRain {
     draw_args: Buffer,
     rain_box: UniformBuffer<RainBox>,
     started: std::time::Instant,
+    /// The lightning's lines drawn this frame (ruling B407).
+    bolt_lines: u32,
 }
 
 /// A view's textures and composite pipeline this frame: the march, the motion, the resolve this frame writes and the one it
@@ -3400,6 +3431,8 @@ struct CloudsView {
     composite: CachedRenderPipelineId,
     /// ★ THE RAIN (WP4, W4.2): the rain here (the card's), what the client states to it, the near pass's view and pipeline.
     rain_here: Buffer,
+    /// Its copy for the client's reading and the reading's state (ruling B407).
+    rain_read: (Buffer, Arc<std::sync::atomic::AtomicU8>),
     rain_input: Buffer,
     rain_view: Buffer,
     rain_pipeline: Option<CachedRenderPipelineId>,
@@ -3408,7 +3441,9 @@ struct CloudsView {
     draw_args: Buffer,
     rain_box: Buffer,
     /// The drops' and flakes' pipeline, the splashes', the far rain's.
-    drop_pipeline: Option<[CachedRenderPipelineId; 3]>,
+    drop_pipeline: Option<[CachedRenderPipelineId; 4]>,
+    /// The lightning's lines drawn this frame (ruling B407).
+    bolt_lines: u32,
 }
 
 /// A march-sized texture of this pass from the cache, by its label (a distinct label keeps its texture frame to frame).
@@ -3853,7 +3888,10 @@ fn prepare_clouds(
             .and_then(|(rows, ladder)| season_line_at(rows, eye.z / eye.length()).map(|(line, gain)| (line, gain, *ladder)))
             .map_or(Vec4::ZERO, |(line, gain, ladder)| Vec4::new((ladder + line) as f32, gain as f32, 1.0, 0.0));
         // (The bench's `VD_FRESH_DEBUG=1`: the fresh snow's share painted red, ten times, over every lit surface.)
-        statement.snow_line.w = f32::from(u8::from(*FRESH_DEBUG));
+        statement.snow_line.w = f32::from(*FRESH_DEBUG);
+        // ★ The season's line for the snow's floor round the eye (ruling B407, `snow_floor`).
+        crate::snow_floor::HERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).snow_line =
+            (statement.snow_line.z > 0.5).then(|| (f64::from(statement.snow_line.x), f64::from(statement.snow_line.y)));
         shadow_map.statement.set(statement);
         shadow_map.statement.write_buffer(&device, &queue);
         shadow_map.mask.set(UVec4::new(shadow_mask, 0, 0, 0));
@@ -3864,6 +3902,7 @@ fn prepare_clouds(
                 uniform: buffer.clone(),
                 wet: shadow_map.cover_views[shadow_map.cover_cur].clone(),
                 fresh: shadow_map.fresh_views[shadow_map.cover_cur].clone(),
+                drift: crate::snow_floor::drift_buffer(&device),
             });
         }
         let shadow_view = shadow_map.view.clone();
@@ -3924,9 +3963,16 @@ fn prepare_clouds(
             here: device.create_buffer(&BufferDescriptor {
                 label: Some("vd_rain_here"),
                 size: RAIN_HERE_BYTES,
-                usage: BufferUsages::STORAGE,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
+            here_read: device.create_buffer(&BufferDescriptor {
+                label: Some("vd_rain_here_read"),
+                size: RAIN_HERE_BYTES,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            reading: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             view: UniformBuffer::default(),
             last_eye: None,
             falling: device.create_buffer(&BufferDescriptor {
@@ -3936,6 +3982,7 @@ fn prepare_clouds(
                 mapped_at_creation: false,
             }),
             started: wall,
+            bolt_lines: 0,
             draw_args: device.create_buffer(&BufferDescriptor {
                 label: Some("vd_rain_draw_args"),
                 size: RAIN_DRAW_ARGS_BYTES,
@@ -3956,6 +4003,73 @@ fn prepare_clouds(
             None => (DVec3::ZERO, 0.0),
         };
         rain.last_eye = Some((eye, wall));
+        // ★ THE RAIN HERE READ BACK (ruling B407): the copy the node made mapped, then read — the fresh snow at the eye and the
+        // eye's height over the sea's level — and with the climate's wind at the eye handed to the snow's floor.
+        {
+            use std::sync::atomic::Ordering as O;
+            if rain.reading.load(O::Acquire) == 2
+                && let Err(e) = device.poll(bevy::render::render_resource::PollType::Poll)
+            {
+                tracing::warn!(?e, "B407: the rain here's poll failed");
+            }
+            match rain.reading.load(O::Acquire) {
+                1 => {
+                    rain.reading.store(2, O::Release);
+                    let flag = Arc::clone(&rain.reading);
+                    rain.here_read.slice(..).map_async(bevy::render::render_resource::MapMode::Read, move |r| {
+                        flag.store(if r.is_ok() { 3 } else { 0 }, O::Release);
+                    });
+                }
+                3 => {
+                    let words: Option<Vec<f32>> = rain.here_read.slice(..).get_mapped_range().ok().map(|view| {
+                        view.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+                    });
+                    rain.here_read.unmap();
+                    rain.reading.store(0, O::Release);
+                    if let Some(w) = words
+                        && w.len() >= 14 * 4
+                    {
+                        let mut here = crate::snow_floor::HERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        here.fresh = Some(crate::snow_floor::FreshHere {
+                            share: [w[48], w[49], w[50], w[51]],
+                            eye_height_m: f64::from(w[15]),
+                            eye_radius_m: eye.length(),
+                        });
+                        here.storm = Some(crate::snow_floor::StormHere {
+                            rain_mm_h: f64::from(w[0]),
+                            land: f64::from(w[52]),
+                            floor_m: f64::from(w[53]),
+                            top_m: f64::from(w[54]),
+                            eye_height_m: f64::from(w[15]),
+                        });
+                    }
+                }
+                _ => {}
+            }
+            crate::snow_floor::HERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).wind = cover.wind_at(eye);
+        }
+        if *WEATHER_LOG {
+            static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if last.is_none_or(|t| t.elapsed().as_secs_f64() > 5.0) {
+                if last.is_none() {
+                    let mut speeds: Vec<f64> = cover.winds.iter().map(|w| w[0].hypot(w[1])).collect();
+                    speeds.sort_by(f64::total_cmp);
+                    let q = |p: f64| speeds.get(((speeds.len() as f64 - 1.0) * p) as usize).copied().unwrap_or(0.0);
+                    eprintln!(
+                        "WEATHER_CELLS n {} wind m/s p10 {:.2} p50 {:.2} p90 {:.2} p99 {:.2} max {:.2}",
+                        speeds.len(), q(0.1), q(0.5), q(0.9), q(0.99), q(1.0)
+                    );
+                }
+                *last = Some(std::time::Instant::now());
+                let w = cover.wind_at(eye);
+                let n = eye.normalize_or_zero();
+                eprintln!(
+                    "WEATHER_EYE lat {:.3} lon {:.3} wind {:.2} m/s ({:.2}, {:.2}, {:.2})",
+                    n.z.asin().to_degrees(), n.y.atan2(n.x).to_degrees(), w.length(), w.x, w.y, w.z
+                );
+            }
+        }
         let air_render = facing * (cover.wind_at(eye) - eye_velocity);
         let north_render = facing * DVec3::Z;
         rain.input.set(RainInput {
@@ -3988,6 +4102,18 @@ fn prepare_clouds(
             clip_from_world: projection * view.world_from_view.to_matrix().inverse(),
         });
         rain.view.write_buffer(&device, &queue);
+        // ★ THE LIGHTNING'S BOLTS this frame (ruling B407).
+        let bolt_words = {
+            let held = crate::lightning::BOLTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut points = [Vec4::ZERO; crate::lightning::LINES * crate::lightning::POINTS];
+            for (k, p) in held.points.iter().take(points.len()).enumerate() {
+                points[k] = Vec4::from_array(*p);
+            }
+            let lines = (held.points.len() / crate::lightning::POINTS).min(crate::lightning::LINES);
+            let i = held.intensity;
+            (points, Vec4::new(i[0], i[1], i[2], lines as f32))
+        };
+        rain.bolt_lines = bolt_words.1.w as u32;
         // ★ THE DROPS' AND FLAKES' BOXES (ruling B405): the eye's place modulo each box in the planet's frame (f64 before the
         // cast, so a drop keeps its place in the world at any distance from the planet's centre), the wind, the eye's down, the
         // clock for the flakes' sway (wrapped at an hour: a flake's sway jumps once an hour, registered).
@@ -4004,6 +4130,8 @@ fn prepare_clouds(
                 .extend(RAIN_DROPS_MOST as f32),
             render_from_planet: Mat4::from_quat(facing.as_quat()),
             eye_velocity: eye_velocity.as_vec3().extend(0.0),
+            bolts: bolt_words.0,
+            bolt_lines: bolt_words.1,
         });
         rain.rain_box.write_buffer(&device, &queue);
         // (Overcast's drops and flakes, ruling B405, draw both kinds; the sheets only as the control.)
@@ -4028,7 +4156,7 @@ fn prepare_clouds(
                 match state.drop_pipelines.iter().find(|(f, _)| *f == format) {
                     Some((_, ids)) => *ids,
                     None => {
-                        let ids = [0, 1, 2]
+                        let ids = [0, 1, 2, 3]
                             .map(|k| cache.queue_render_pipeline(drops_descriptor(&pipeline, format, k)));
                         state.drop_pipelines.push((format, ids));
                         ids
@@ -4038,7 +4166,7 @@ fn prepare_clouds(
         } else {
             None
         };
-        let (rain_here, rain_input, rain_view, falling, draw_args, rain_box) = {
+        let (rain_here, rain_input, rain_view, falling, draw_args, rain_box, rain_read) = {
             let rain = &state.rains[&entity];
             (
                 rain.here.clone(),
@@ -4047,6 +4175,7 @@ fn prepare_clouds(
                 rain.falling.clone(),
                 rain.draw_args.clone(),
                 rain.rain_box.buffer().cloned(),
+                (rain.here_read.clone(), Arc::clone(&rain.reading)),
             )
         };
         let (Some(rain_input), Some(rain_view), Some(rain_box)) = (rain_input, rain_view, rain_box) else {
@@ -4074,6 +4203,7 @@ fn prepare_clouds(
             size,
             composite,
             rain_here,
+            rain_read,
             rain_input,
             rain_view,
             rain_pipeline,
@@ -4081,6 +4211,7 @@ fn prepare_clouds(
             draw_args,
             rain_box,
             drop_pipeline,
+            bolt_lines: state.rains.get(&entity).map_or(0, |r| r.bolt_lines),
         });
         seen.insert(entity);
     }
@@ -4902,6 +5033,16 @@ fn clouds_pass(
             ],
         );
         pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        // ★ The rain here copied for the client's reading (ruling B407: the fresh snow at the eye) when no reading is under way.
+        let (read, state) = &clouds_view.rain_read;
+        if state
+            .compare_exchange(0, 1, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire)
+            .is_ok()
+        {
+            ctx.command_encoder()
+                .copy_buffer_to_buffer(&clouds_view.rain_here, 0, read, 0, RAIN_HERE_BYTES);
+        }
     }
     // ★ THE DROPS' STEP (ruling B404, slice R1): after the rain here (their rate), each drop moved and the draw's count written.
     if let (true, Some(step)) = (
@@ -4998,11 +5139,12 @@ fn clouds_pass(
     // ★ THE DROPS (ruling B404, slice R1): their group, drawn after the sheets in the composite's pass.
     let drops = clouds_view
         .drop_pipeline
-        .and_then(|[a, b, f]| {
+        .and_then(|[a, b, f, l]| {
             cache
                 .get_render_pipeline(a)
                 .zip(cache.get_render_pipeline(b))
                 .zip(cache.get_render_pipeline(f))
+                .zip(cache.get_render_pipeline(l))
         })
         .zip(
             world
@@ -5024,7 +5166,7 @@ fn clouds_pass(
             );
             (drop_pipeline, group)
         });
-    let drops = drops.map(|(((drops, splashes), far), group)| (drops, splashes, far, group));
+    let drops = drops.map(|((((drops, splashes), far), bolts), group)| (drops, splashes, far, bolts, group));
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("vd_clouds_composite"),
         color_attachments: &[Some(target.get_color_attachment())],
@@ -5045,7 +5187,7 @@ fn clouds_pass(
         pass.draw(0..3, 0..1);
         span.end(&mut pass);
     }
-    if let Some((drop_pipeline, splash_pipeline, far_pipeline, group)) = drops.as_ref() {
+    if let Some((drop_pipeline, splash_pipeline, far_pipeline, bolt_pipeline, group)) = drops.as_ref() {
         let span = diagnostics.pass_span(&mut pass, "vd_rain_drops");
         // Overcast's order: the far rain under the near drops and splashes.
         pass.set_render_pipeline(far_pipeline);
@@ -5057,6 +5199,12 @@ fn clouds_pass(
         pass.set_render_pipeline(drop_pipeline);
         pass.set_bind_group(0, group, &[view_offset.offset]);
         pass.draw_indirect(&clouds_view.draw_args, 0);
+        // ★ THE LIGHTNING'S BOLTS (ruling B407, `lightning.rs`): each line's segments, six vertices a segment.
+        if clouds_view.bolt_lines > 0 {
+            pass.set_render_pipeline(bolt_pipeline);
+            pass.set_bind_group(0, group, &[view_offset.offset]);
+            pass.draw(0..(crate::lightning::POINTS as u32 - 1) * 6, 0..clouds_view.bolt_lines);
+        }
         span.end(&mut pass);
     }
 }

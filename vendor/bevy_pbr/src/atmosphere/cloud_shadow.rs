@@ -67,6 +67,9 @@ pub struct ViewCloudShadow {
     pub wet: TextureView,
     /// VOXELDUST PATCH (ruling B405): the view's fresh snow map (its first channel the fresh snow lying), the cover map's frame.
     pub fresh: TextureView,
+    /// VOXELDUST PATCH (ruling B407): the snow's floor round the eye (the game's `snow_floor`: a header, then each cell's rise
+    /// and share).
+    pub drift: Buffer,
 }
 
 /// The map a view without clouds binds: one texel, and a statement of no cascades.
@@ -78,6 +81,8 @@ pub struct CloudShadowFallback {
     pub wet: TextureView,
     /// VOXELDUST PATCH (ruling B405): one empty texel (no fresh snow).
     pub fresh: TextureView,
+    /// VOXELDUST PATCH (ruling B407): a zeroed header (no snow's floor).
+    pub drift: Buffer,
 }
 
 impl FromWorld for CloudShadowFallback {
@@ -142,11 +147,17 @@ impl FromWorld for CloudShadowFallback {
                 view_formats: &[],
             })
             .create_view(&TextureViewDescriptor::default());
+        let drift = device.create_buffer_with_data(&bevy_render::render_resource::BufferInitDescriptor {
+            label: Some("cloud_drift_fallback"),
+            contents: &[0u8; 256],
+            usage: bevy_render::render_resource::BufferUsages::STORAGE,
+        });
         Self {
             texture,
             uniform,
             wet,
             fresh,
+            drift,
         }
     }
 }

@@ -7180,3 +7180,16 @@ AND PUSHED; NEXT OVERCAST'S SNOW FIELD (its per-cell depth held over time) AND I
 wind as inputs; THEN LIGHTNING from the climate's convective clouds by a published flash-rate law (Price & Rind 1992, the cloud
 top's height); the film set for WP6's look after both, sent to the owner's remote device. Dust last; sound and shelter wait
 (no audio system; no roofs). The CGAxis scans are downloaded on the owner's remote machine and imported later.
+
+## B408 — THE DRIFTS, LIGHTNING AND THE WEATHER'S SCANS COMMITTED AND PUSHED (2026-12-18; under B405, B407)
+
+**Context.** Built since B407 (the weather design §19.3): Overcast's drift bake on the law's snow (paint where the law's snow is a
+tenth of Overcast's layer; the ground raised where it is deeper), its lightning by Price & Rind's rate on Petersen & Rutledge's rain
+yield with Krider's light (seen by day, MEASURED; Hill 1968's fine turns too fine to read at 2–3 km), and the CGAxis scans the owner
+bought for the weather: the import tool reads CGAxis's older layout; the library `built33` (the wet muds, Ice 4, Snow 6633, the
+patchy-snow stages); the ground's thin snow by Niu & Yang 2007's point share drawn through the photographed stages, its mean kept,
+the light pass's double drawing of the season's pack removed (`VD_SNOW_STAGES=0` the before). The stages' before/after renders
+were running; the relief-block test fails at HEAD since the rung band (B401–B402), unchanged here.
+
+**Ruling** (the owner: **"Commit all and push all. What's next?"**): EVERYTHING COMMITTED AND PUSHED; the stages' pairs go to the
+owner when they land.

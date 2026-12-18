@@ -25,7 +25,7 @@ import bevy_pbr::atmosphere::bruneton_functions::ray_intersects_ground;
 import bevy_pbr::render::utils::sample_cube_dir;
 import vd_client_render::rain_law::{rain_lambda, snow_lambda, drop_speed, flake_speed, DROP_LEAST_MM, FLAKE_LEAST_MM};
 
-import vd_client_render::clouds_media::{MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, here_of, here_land, place_at, inside_layer_intervals, sample_weather, sample_media, layer_coverage_at, layer_coverage_of, local_cover, local_cover_at, here_with, interval_heights, cloud_floor_at, cloud_column_at, layers_of, layers_reach, takram_height, far_scales, layer_fractions, far_mean_extinction, far_in_cloud_depths, far_column, shape_far_weight, remap_clamped4, WeatherSample, MediaSample, land_share, adiabatic_water, water, rain_at, rain_mapped, Rain, map_uv, cover_map, cover_map_tex, snow_share, cloud_air_tex, full_bilinear, floor_uv, cover_sampler};
+import vd_client_render::clouds_media::{MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, here_of, here_land, place_at, inside_layer_intervals, sample_weather, sample_media, layer_coverage_at, layer_coverage_of, local_cover, local_cover_at, here_with, interval_heights, cloud_floor_at, cloud_column_at, layers_of, layers_reach, takram_height, far_scales, layer_fractions, far_mean_extinction, far_in_cloud_depths, far_column, shape_far_weight, remap_clamped4, WeatherSample, MediaSample, land_share, adiabatic_water, water, rain_at, rain_mapped, Rain, map_uv, cover_map, cover_map_tex, snow_share, cloud_air_tex, full_bilinear, floor_uv, cover_sampler, fresh_snow_over};
 
 struct Clouds {
     // The camera's UNJITTERED projection's inverse and its rotation and place (render space): the rays.
@@ -1033,6 +1033,12 @@ struct RainHere {
     ground: vec4<f32>,
     sun: vec4<f32>,
     sun_dir: vec4<f32>,
+    // ★ THE FRESH SNOW AT THE EYE (ruling B407, the snow field and its drifts): its share of Overcast's layer at the four heights
+    // of the fresh map (`clouds_media.wesl`'s `FRESH_HEIGHTS`), read back by the client for the drifts round the eye.
+    fresh: vec4<f32>,
+    // ★ THE STORM AT THE EYE (ruling B407, the lightning): the land's share of the place, the clouds' floor and their column's
+    // top over the sea's level (m), read back by the client for the strikes round the eye.
+    storm: vec4<f32>,
 }
 @group(0) @binding(63) var<storage, read_write> rain_here: RainHere;
 
@@ -1223,6 +1229,9 @@ fn far_rain(camera: vec3<f32>, dir: vec3<f32>, from_m: f32, to_m: f32, footprint
     return out;
 }
 
+// The fresh snow's footprint at the eye, m: the fresh map's own texel near the eye (the cover map's finest).
+const FRESH_EYE_FOOTPRINT_M: f32 = 2000.0;
+
 @compute @workgroup_size(1, 1, 1)
 fn rain_here_now() {
     var out: RainHere;
@@ -1259,6 +1268,9 @@ fn rain_here_now() {
     out.rain_across = rain_sheets[1];
     out.snow_axis = snow_sheets[0];
     out.snow_across = snow_sheets[1];
+    out.fresh = fresh_snow_over(p, FRESH_EYE_FOOTPRINT_M);
+    let floor_m = cloud_floor_at(n);
+    out.storm = vec4<f32>(land_share(p), floor_m, floor_m + cloud_column_at(n).y, 0.0);
     rain_here = out;
 }
 

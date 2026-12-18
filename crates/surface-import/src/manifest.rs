@@ -24,6 +24,11 @@ pub struct Material {
     /// The scan's real size along a side, metres.
     pub real_size_m: f64,
     pub target_albedo: [f64; 3],
+    /// ★ A SNOW-OVER SCAN'S OWN SNOW SHARE (the weather's scans, 2026-12-18): the share of its texels that are snow — bright
+    /// (sRGB luma over 0.62) and grey (chroma under 0.12) on a 512² box copy, measured by the scratch tool `snow_share.py`
+    /// — the stage of a thin snow it photographs; the ground's patchy snow keeps its mean share by it. None on any other scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snow_share: Option<f64>,
 }
 
 /// What the import measured for a layer.
@@ -101,9 +106,15 @@ struct Maps {
     colour: PathBuf,
     normal: PathBuf,
     rough: PathBuf,
-    occlusion: PathBuf,
+    /// None: the scan ships no occlusion map (CGAxis's older sets) — read as one, nothing occluded.
+    occlusion: Option<PathBuf>,
     height: PathBuf,
     exr: bool,
+    /// The normal map's green points down the rows (DirectX's convention), turned to OpenGL's at load.
+    normal_directx: bool,
+    /// The roughness path is a glossiness map, read as `1 − gloss` (CGAxis's: MEASURED on Brown Wet Mud 80 12, which
+    /// ships both, the two summing to 1.000 with correlation −1.000).
+    gloss: bool,
 }
 
 fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
@@ -115,9 +126,11 @@ fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
                 colour: f("Diffuse"),
                 normal: f("nor_gl"),
                 rough: f("Rough"),
-                occlusion: f("AO"),
+                occlusion: Some(f("AO")),
                 height: f("Displacement"),
                 exr: true,
+                normal_directx: false,
+                gloss: false,
             })
         }
         "ambientcg" => {
@@ -127,22 +140,48 @@ fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
                 colour: f("Color"),
                 normal: f("NormalGL"),
                 rough: f("Roughness"),
-                occlusion: f("AmbientOcclusion"),
+                occlusion: Some(f("AmbientOcclusion")),
                 height: f("Displacement"),
                 exr: false,
+                normal_directx: false,
+                gloss: false,
             })
         }
         // CGAxis (bought, outside git; B178 Q7): 4K PNG maps and a 16-bit TIFF height, its own folder per scan.
         "cgaxis" => {
             let d = library.join("cgaxis").join(&m.id);
             let f = |map: &str| d.join(format!("{}_{map}.png", m.id));
+            if f("basecolor_diffuse").exists() {
+                return Ok(Maps {
+                    colour: f("basecolor_diffuse"),
+                    normal: f("normal_opengl"),
+                    rough: f("roughness"),
+                    occlusion: Some(f("ao")),
+                    height: d.join(format!("{}_height.tif", m.id)),
+                    exr: false,
+                    normal_directx: false,
+                    gloss: false,
+                });
+            }
+            // ★ CGAXIS'S OLDER LAYOUT (its 2019-era sets; the weather's scans bought 2026-12-18): JPEG maps, 8K or 4K, an
+            // 8-bit height, no OpenGL normal — its `normal` is DirectX's (MEASURED: its green against the height's slope down
+            // the rows −0.74 to −0.92 on all seven such sets, as the newer sets' DirectX `normal.png` at −0.85 and their
+            // `normal_opengl.png` at +0.85) —, a glossiness map where no roughness ships, and no occlusion map on most.
+            let older = |map: &str| d.join(format!("{}_{map}.jpg", m.id));
+            let (rough, gloss) = if older("roughness").exists() {
+                (older("roughness"), false)
+            } else {
+                (older("glossiness"), true)
+            };
             Ok(Maps {
-                colour: f("basecolor_diffuse"),
-                normal: f("normal_opengl"),
-                rough: f("roughness"),
-                occlusion: f("ao"),
-                height: d.join(format!("{}_height.tif", m.id)),
+                colour: older("diffuse"),
+                normal: older("normal"),
+                rough,
+                occlusion: Some(older("ao")).filter(|p| p.exists()),
+                height: older("height"),
                 exr: false,
+                normal_directx: true,
+                gloss,
             })
         }
         // ★ NATUREMANUFACTURE (the owner's packs, outside git; ruling B273): each terrain layer split into the five maps
@@ -155,9 +194,11 @@ fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
                 colour: f("basecolor_diffuse"),
                 normal: f("normal_opengl"),
                 rough: f("roughness"),
-                occlusion: f("ao"),
+                occlusion: Some(f("ao")),
                 height: f("height"),
                 exr: false,
+                normal_directx: false,
+                gloss: false,
             })
         }
         other => Err(format!("unknown source {other}")),
@@ -234,14 +275,28 @@ fn confirm(colour_height: &mut Img, normals: &[Img], real_size_m: f64) -> (relie
 
 fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
     let p = maps(library, m)?;
-    let mut colour = load(&p.colour, p.exr, 3, true)?;
-    let source_mean = colour.mean();
-    let contrast_kept = colour::normalise(&mut colour, m.target_albedo)?;
+    let colour = load(&p.colour, p.exr, 3, true)?;
     let height_raw = load(&p.height, p.exr, 1, false)?;
-    let height_range = height_raw.range()[0];
-    let rough = load(&p.rough, p.exr, 1, false)?;
-    let occlusion = load(&p.occlusion, p.exr, 1, false)?;
-    let normal_raw = load(&p.normal, p.exr, 3, false)?;
+    let mut rough = load(&p.rough, p.exr, 1, false)?;
+    if p.gloss {
+        for r in &mut rough.data {
+            *r = 1.0 - *r;
+        }
+    }
+    let occlusion = match &p.occlusion {
+        Some(path) => load(path, p.exr, 1, false)?,
+        None => {
+            let mut one = Img::new(colour.side, 1);
+            one.data.fill(1.0);
+            one
+        }
+    };
+    let mut normal_raw = load(&p.normal, p.exr, 3, false)?;
+    if p.normal_directx {
+        for t in normal_raw.data.chunks_exact_mut(3) {
+            t[1] = 1.0 - t[1];
+        }
+    }
     let side = colour.side;
     for (name, img) in [
         ("height", &height_raw),
@@ -256,6 +311,18 @@ fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
             ));
         }
     }
+    // ★ TO THE LIBRARY'S SIDE: a larger scan box-halved as its mips are (colour in linear light), its normals' spread
+    // under each kept texel carried into that texel's roughness by the chain's own LEAN rule.
+    let (mut colour, height_raw, occlusion) = (
+        to_side(colour, LIBRARY_SIDE),
+        to_side(height_raw, LIBRARY_SIDE),
+        to_side(occlusion, LIBRARY_SIDE),
+    );
+    let (unit_full, rough) = normals_to_side(normal::decode(&normal_raw), rough, LIBRARY_SIDE);
+    let side = colour.side;
+    let source_mean = colour.mean();
+    let contrast_kept = colour::normalise(&mut colour, m.target_albedo)?;
+    let height_range = height_raw.range()[0];
     // The colour and the height (normalised to its own range) as one 4-channel image.
     let span = (height_range.1 - height_range.0).max(1e-6);
     let mut colour_height = Img::new(side, 4);
@@ -265,7 +332,7 @@ fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
     }
     // ★ THE SCAN'S TILT OFF (B188): R0's lean at mip 0 (its joint fit with the height's metres) taken off every normal,
     // before any chain is built from them — R0's own fit then reads the lean that is left (nought: the check).
-    let mut unit = normal::decode(&normal_raw);
+    let mut unit = unit_full;
     let lean_removed = relief::fits(
         &[colour_height.channel(3)],
         std::slice::from_ref(&unit),
@@ -283,6 +350,34 @@ fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
         contrast_kept,
         height_range,
     })
+}
+
+/// ★ THE LIBRARY'S SIDE (ruling B178 Q8: 4K textures): a larger scan is halved to it at load.
+pub const LIBRARY_SIDE: usize = 4096;
+
+/// A map box-halved until it is no wider than `max` ([`LIBRARY_SIDE`]).
+fn to_side(mut img: Img, max: usize) -> Img {
+    while img.side > max {
+        img = mips::halve(&img);
+    }
+    img
+}
+
+/// The unit normals and the roughness halved together until no wider than `max` ([`LIBRARY_SIDE`]): each kept texel's normal the
+/// box mean renormalised, its roughness the box mean widened by the mean's shortening (the chain's LEAN,
+/// [`normal::lean_roughness`]), so the spread the dropped level drew is kept as roughness.
+fn normals_to_side(mut unit: Img, mut rough: Img, max: usize) -> (Img, Img) {
+    while unit.side > max {
+        let means = mips::halve(&unit);
+        rough = normal::lean_roughness(&[mips::halve(&rough)], std::slice::from_ref(&means))
+            .swap_remove(0);
+        unit = means;
+        for n in unit.data.chunks_exact_mut(3) {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+            n.iter_mut().for_each(|v| *v /= len);
+        }
+    }
+    (unit, rough)
 }
 
 /// Imports one material as array layer `layer`.
@@ -406,4 +501,46 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         ));
     }
     Ok(layer_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 4 × 4 map of unit normals tilted ±0.6 in x by column parity, flat roughness 0.3.
+    fn spread_normals() -> (Img, Img) {
+        let mut unit = Img::new(4, 3);
+        for (i, n) in unit.data.chunks_exact_mut(3).enumerate() {
+            let x = if i % 2 == 0 { 0.6 } else { -0.6 };
+            n.copy_from_slice(&[x, 0.0, 0.8]);
+        }
+        let mut rough = Img::new(4, 1);
+        rough.data.fill(0.3);
+        (unit, rough)
+    }
+
+    #[test]
+    fn a_wider_scan_halves_to_the_side_keeping_its_spread_as_roughness() {
+        let (unit, rough) = spread_normals();
+        let (u, r) = normals_to_side(unit, rough, 2);
+        assert_eq!((u.side, r.side), (2, 2));
+        for n in u.data.chunks_exact(3) {
+            // The box mean of ±0.6 is straight up, renormalised.
+            assert!((n[0].abs() + n[1].abs()) < 1e-6 && (n[2] - 1.0).abs() < 1e-6, "{n:?}");
+        }
+        // The dropped level's spread (mean length 0.8: σ² 0.25) widens 0.3: √√(0.3⁴ + 0.25) ≈ 0.7128.
+        for v in &r.data {
+            assert!((v - 0.7128).abs() < 1e-3, "{v}");
+        }
+    }
+
+    #[test]
+    fn a_scan_at_the_side_is_kept_as_it_is() {
+        let (unit, rough) = spread_normals();
+        let (u, r) = normals_to_side(unit.clone(), rough.clone(), 4);
+        assert_eq!(u.data, unit.data);
+        assert_eq!(r.data, rough.data);
+        assert_eq!(to_side(rough.clone(), 4).data, rough.data);
+        assert_eq!(to_side(rough, 1).side, 1);
+    }
 }

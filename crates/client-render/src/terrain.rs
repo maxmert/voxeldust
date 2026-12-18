@@ -2956,7 +2956,7 @@ impl Terrain {
                             (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             air,
-                            relief.clone(),
+                            (relief.clone(), crate::snow_floor::drift_buffer(&gpu.device)),
                         ),
                     )
                     .with_census_step(self.config.census_control_rung == Some(rung)),
@@ -3059,7 +3059,7 @@ impl Terrain {
                             (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
-                            relief.clone(),
+                            (relief.clone(), crate::snow_floor::drift_buffer(&gpu.device)),
                         ),
                     )
                     .with_foam(foam)
@@ -3132,7 +3132,7 @@ impl Terrain {
                             (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
-                            relief.clone(),
+                            (relief.clone(), crate::snow_floor::drift_buffer(&gpu.device)),
                         ),
                     )
                     .into_light_caster(bound_m),

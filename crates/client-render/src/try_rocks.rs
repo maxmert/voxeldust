@@ -608,7 +608,13 @@ pub(crate) struct RockState {
     reach: std::collections::BTreeMap<bevy::asset::AssetId<Mesh>, f32>,
     frames: u64,
     talus: f64,
+    /// ★ Each variant's mesh box (its finest level, its own frame) and the rocks last handed to the snow's floor (B407).
+    boxes: Vec<Option<([f32; 3], [f32; 3])>>,
+    floor_sig: u64,
 }
+
+/// The rocks handed to the snow's floor: within its window's half diagonal and a margin, m.
+const FLOOR_ROCKS_M: f64 = 100.0;
 
 fn tile_of(body: &vd_terrain::BodyDefinition, d: DVec3) -> (TileId, i32) {
     let n0 = body.ladder().cells_per_edge(0);
@@ -977,6 +983,50 @@ pub(crate) fn place_rocks(
                 })
                 .id();
             tile.batches.push(e);
+        }
+    }
+    // ★ THE ROCKS ON THE SNOW'S FLOOR (ruling B407, `snow_floor`): each clast near the eye with its mesh's box, handed over
+    // when the set changes.
+    if state.boxes.len() != state.variants.len() {
+        state.boxes = state
+            .variants
+            .iter()
+            .map(|v| {
+                let parts = v.parts.first()?.as_ref()?;
+                let mut lo = Vec3::splat(f32::INFINITY);
+                let mut hi = Vec3::splat(f32::NEG_INFINITY);
+                for (mesh, _) in parts {
+                    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) =
+                        meshes.get(mesh)?.attribute(Mesh::ATTRIBUTE_POSITION)
+                    {
+                        for q in p {
+                            lo = lo.min(Vec3::from_array(*q));
+                            hi = hi.max(Vec3::from_array(*q));
+                        }
+                    }
+                }
+                lo.is_finite().then_some((lo.to_array(), hi.to_array()))
+            })
+            .collect();
+    }
+    {
+        let near: Vec<crate::snow_floor::RockStamp> = state
+            .tiles
+            .values()
+            .flat_map(|t| t.clasts.iter())
+            .filter(|c| c.pos.distance(eye) < FLOOR_ROCKS_M)
+            .filter_map(|c| {
+                let (lo, hi) = (*state.boxes.get(usize::from(c.variant))?)?;
+                Some(crate::snow_floor::RockStamp { pos: c.pos, turn: c.turn, scale: f64::from(c.scale), lo, hi })
+            })
+            .collect();
+        let sig = near.iter().fold(near.len() as u64, |h, r| {
+            h.rotate_left(7) ^ (r.pos.x * 64.0) as i64 as u64 ^ ((r.pos.y * 64.0) as i64 as u64).rotate_left(21)
+        });
+        if sig != state.floor_sig {
+            state.floor_sig = sig;
+            let mut held = crate::snow_floor::ROCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *held = (held.0 + 1, near);
         }
     }
     for tile in state.tiles.values() {

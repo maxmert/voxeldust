@@ -49,6 +49,7 @@ pub mod shelter;
 pub mod sky;
 pub mod skyline;
 pub mod snow_deposit;
+pub mod snow_drift;
 pub mod speed_lead;
 pub mod stamps;
 pub mod stand_in;
