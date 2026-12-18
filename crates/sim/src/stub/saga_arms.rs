@@ -27,7 +27,7 @@ use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId, UniverseTick};
 use vd_wire::intershard::{
     DemoteCmd, FlushSource, GhostFlow, InterShardFlow, PROMOTE_STEP, PromoteCmd, RE_HOME_STEP,
-    ReHomeCmd, ReHomeState, STUB_CROSSING_STEP, TransferAck,
+    ReHomeCmd, ReHomeState, STUB_CROSSING_STEP, TransferAck, TransferStepRejectReason,
 };
 use vd_wire::seams::directory::DirectoryKey;
 use vd_wire::seams::transfer_control::TransferControlAck;
@@ -946,42 +946,61 @@ fn arrival_before_grant(dot: &Dot, entity: EntityId) -> bool {
 /// total paths, all covered: a non-Entity subject → no-op; the subject not held here → counted
 /// no-op (a stale/misrouted flush); held → ship. Monomorphic (the finder + ship are hoisted out of
 /// the decode arm — HR5 branchless shim).
-/// THE PENDING FLUSHES (D-TERRAIN-5 item 15, 2026-09-12): a flush the re-validation refused as
-/// STALE — the subject not yet out of this realm, or not yet into the destination, because the
-/// scan decided on the LED point, the saga's own ttl ahead — is kept here, keyed by its transfer,
-/// with the tick it was first asked, and tried again every tick ([`retry_pending_flushes`]) until
-/// it holds, the saga's ttl lapses, or the crossing is no longer in flight (an abort, a commit).
-/// MEASURED before it: a walking pilot's boarding took two saga attempts and ten seconds on nine
-/// boardings of ten — the refused flush shipped nothing and the saga ran to its abort deadline.
-/// Nothing new crosses a realm boundary (SL6): the retry ships the same `SourceFlushed`, later.
 ///
-/// ★ THE DUE FLUSHES (S1.9 part 1; the step 1 plan's §3.29 item 1): the second field holds each occupant's flush that
-/// this tick's inbound took, with its local tick. [`ship_due_flushes`] ships it right after this tick's walker step, so
-/// the record speaks at this tick (before S1.9 it shipped the walker one tick old: 10 m behind at the suit's boost).
+/// ★ THE DUE FLUSHES (S1.9 part 1; the step 1 plan's §3.29 item 1): each occupant's flush that this tick's inbound took,
+/// with its local tick. [`ship_due_flushes`] ships it right after this tick's walker step, so the record speaks at this
+/// tick (before S1.9 it shipped the walker one tick old: 10 m behind at the suit's boost).
+///
+/// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): NOTHING IS KEPT. The kept flushes of D-TERRAIN-5 item
+/// 15 (2026-09-12), each tried again at every tick while its crossing stayed in flight, are gone with their three
+/// counters: a flush whose crossing is not true any more is answered at once ([`answer_not_true`]), and the orchestrator
+/// aborts the hand-over. The retry made no refused crossing true while the freeze held the stick; it only kept the stick
+/// dead until the freeze's deadline.
 #[derive(Resource, Debug, Default)]
-pub struct PendingFlushes(
-    pub BTreeMap<TransferId, (FlushSource, TickId)>,
-    pub Vec<(FlushSource, TickId)>,
-);
+pub struct PendingFlushes(pub Vec<(FlushSource, TickId)>);
 
-/// What one attempt to ship an occupant's flush came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FlushAttempt {
-    /// `SourceFlushed` went out.
-    Shipped,
-    /// The re-validation refused a STALE departure or entry: worth trying again.
-    Stale,
-    /// A fault, or no subject to ship: never worth trying again.
-    Never,
+/// ★ F6-3, THE FLUSH THAT IS NOT TRUE (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's answer to a
+/// flush whose crossing the scan's own question does not make any more — the thing's place (a hull's place led over the
+/// request's life) is still held by this realm, or is not held by the realm that it was to enter. `Rejected` at the
+/// flush's step goes to the orchestrator at once, and it cancels the hand-over that waits for this flush; nothing is kept
+/// here, and nothing holds the thing. One rule for every thing that crosses: a loose thing answers each refusal at once
+/// since E-1.
+///
+/// Example: a player flies out of System 7 and turns back in the tick after its shard asked for the hand-over. At the
+/// flush it is inside again: System 7 answers, and the hand-over aborts within about 3 ticks, not at the freeze's
+/// deadline 24 ticks later.
+pub(crate) fn answer_not_true(
+    flush_transfer: TransferId,
+    step_id: u32,
+    config: &StubConfig,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) {
+    stats.flush_not_true_answered += 1;
+    tracing::info!(
+        transfer = ?flush_transfer,
+        "FLUSH ANSWERED: the crossing is not true any more — the orchestrator cancels the hand-over; nothing is kept"
+    );
+    outbox.push_flow(
+        config.orchestrator,
+        MsgClass::Saga,
+        &InterShardFlow::TransferAck(TransferAck::Rejected {
+            transfer_id: flush_transfer,
+            step_id,
+            reason: TransferStepRejectReason::SpatialPrecondition,
+        }),
+    );
 }
 
-/// One attempt to ship the held subject's pose for `flush` (the occupant's path of
-/// [`ship_due_flushes`], shared with the retry). Monomorphic; every arm is a test's. ★ A shipped flush starts the
-/// thing's hand-over (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): while its crossing stays in flight,
-/// its own push holds its speed, as the destination's does over the gap. ★ The bytes come from the table of kinds
-/// (`stub::kinds::hand_over`, PH33); an occupant whose own state has not landed hands over nothing, and nothing ships.
-/// ★ Only the flush of the crossing in flight here starts the hold (slice 2's part 2d; the step 1 plan's §3.68 item 12):
-/// `in_flight` names it. The place of any other flush goes out, and the flush is counted (`flushes_late`).
+/// One attempt to ship the held subject's pose for `flush` (the occupant's path of [`ship_due_flushes`]). Monomorphic;
+/// every arm is a test's. ★ A shipped flush starts the thing's hand-over (S1.9 part 1, the hold rule; the step 1 plan's
+/// §3.29 item 2): while its crossing stays in flight, its own push holds its speed, as the destination's does over the
+/// gap. ★ The bytes come from the table of kinds (`stub::kinds::hand_over`, PH33); an occupant whose own state has not
+/// landed hands over nothing, and nothing ships. ★ Only the flush of the crossing in flight here starts the hold (slice
+/// 2's part 2d; the step 1 plan's §3.68 item 12): `in_flight` names it. The place of any other flush goes out, and the
+/// flush is counted (`flushes_late`). ★ F6-3: a flush whose crossing is not true any more is answered at once
+/// ([`answer_not_true`]); a fault (no place for the destination, a missing book) sends nothing, and the saga's deadline
+/// aborts it with the source still holding the thing.
 #[allow(clippy::too_many_arguments)]
 fn ship_occupant_flush(
     flush: &FlushSource,
@@ -993,13 +1012,13 @@ fn ship_occupant_flush(
     dots: &mut Dots,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
-) -> FlushAttempt {
+) {
     let Some(entity) = flush.subject.transfer_subject_entity() else {
-        return FlushAttempt::Never; // a non-Entity subject is not a per-entity pose flush
+        return; // a non-Entity subject is not a per-entity pose flush
     };
     let Some(dot) = dots.0.values_mut().find(|d| flush_target(d, entity)) else {
         tracing::warn!(%entity, "FlushSource for an entity this shard does not hold — no pose to ship");
-        return FlushAttempt::Never;
+        return;
     };
     let stale_before = stats.flush_stale_exit + stats.flush_stale_entry;
     let Some(pose) = flush_pose_for_dest(
@@ -1012,14 +1031,14 @@ fn ship_occupant_flush(
         stats,
         true,
     ) else {
-        // Counted + logged inside the helper. Ship NO `SourceFlushed`: a STALE refusal is kept and
-        // tried again ([`PendingFlushes`]); a real fault lets the saga time out and abort, and the
-        // source keeps authority — the entity stays somewhere real rather than being handed over
-        // with a position nobody can vouch for.
+        // Counted + logged inside the helper. ★ F6-3: a refusal that moved a stale counter is a crossing that is not true
+        // any more, answered at once; a real fault ships nothing, so the saga times out and aborts, and the source keeps
+        // authority — the entity stays somewhere real rather than being handed over with a position nobody can vouch for.
         let stale_now = stats.flush_stale_exit + stats.flush_stale_entry;
-        // A lookup, not a branch (HR5): a refusal that moved a stale counter is worth a retry.
-        const REFUSED: [FlushAttempt; 2] = [FlushAttempt::Never, FlushAttempt::Stale];
-        return REFUSED[usize::from(stale_now > stale_before)];
+        // One closure and no branch (HR5): a fault's refusal sends nothing and has no region of its own.
+        let _answered = (stale_now > stale_before)
+            .then(|| answer_not_true(flush.transfer, flush.step_id, config, stats, outbox));
+        return;
     };
     // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold where this is the crossing in flight here.
     // No state, nothing to hand over: nothing ships, and the saga times out and aborts with the source still holding the
@@ -1032,7 +1051,7 @@ fn ship_occupant_flush(
             transfer = ?flush.transfer,
             "a flush for an occupant whose own state has not landed — nothing to hand over, nothing shipped"
         );
-        return FlushAttempt::Never;
+        return;
     };
     stats.flushes_late += u64::from(!holds);
     // THE B-1 MEASUREMENT (placement arc S0→S2): the instant the shipped pose SPEAKS AT against this
@@ -1058,13 +1077,12 @@ fn ship_occupant_flush(
             state,
         }),
     );
-    FlushAttempt::Shipped
 }
 
 /// ★ THE DUE FLUSHES SHIPPED (S1.9 part 1, ruling PH-Q6; the step 1 plan's §3.29 item 1), right after this tick's walker
 /// step: each occupant's flush that this tick's inbound took ships the walker's record after its step of this tick, so
-/// the record speaks at this tick and the destination steps the gap from it. A refusal as STALE is kept for the retry,
-/// as before; a fault is left to the saga's timeout.
+/// the record speaks at this tick and the destination steps the gap from it. ★ F6-3: a flush whose crossing is not true
+/// any more is answered at once and kept nowhere; a fault is left to the saga's timeout.
 ///
 /// **Example.** A player cruises out of a hull's realm at the suit's boost, 500 m/s. The flush comes in tick N's inbound;
 /// the walker step takes the player 10 m on; this system ships that place, stamped N, and the player's hold starts.
@@ -1081,13 +1099,11 @@ pub(crate) fn ship_due_flushes(
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    if pending.1.is_empty() {
+    if pending.0.is_empty() {
         return;
     }
-    for (flush, since) in std::mem::take(&mut pending.1) {
-        // The occupant's flush: shipped now, kept for the retry when the refusal was a STALE one, or left to the saga's
-        // timeout when it was a fault.
-        if ship_occupant_flush(
+    for (flush, _since) in std::mem::take(&mut pending.0) {
+        ship_occupant_flush(
             &flush,
             &in_flight,
             &config,
@@ -1097,89 +1113,6 @@ pub(crate) fn ship_due_flushes(
             &mut dots,
             &mut stats,
             &mut outbox,
-        ) == FlushAttempt::Stale
-        {
-            pending.0.insert(flush.transfer, (flush, since));
-            stats.flush_kept += 1;
-            tracing::info!(
-                transfer = ?flush.transfer,
-                to = ?flush.to_realm,
-                local_tick = since.0,
-                "FLUSH KEPT: the entry or the departure is not yet true — tried again every tick"
-            );
-        }
-    }
-}
-
-/// THE RETRY, every tick (D-TERRAIN-5 item 15): each kept flush is tried again while its crossing
-/// is still in flight and the saga's ttl has not lapsed; a shipped one leaves the table, a dropped
-/// one is counted. Runs after the stranded-crossing re-drive, so a latch the re-drive cleared this
-/// tick drops its flush this tick.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn retry_pending_flushes(
-    config: Res<StubConfig>,
-    clock: Res<ClockSample>,
-    regions: Res<RealmRegions>,
-    placements: Res<crate::stub::placement::Placements>,
-    mut dots: ResMut<Dots>,
-    in_flight: Res<RequestInFlight>,
-    mut pending: ResMut<PendingFlushes>,
-    mut stats: ResMut<StubStats>,
-    mut outbox: ResMut<OutboundBox>,
-) {
-    if pending.0.is_empty() {
-        return;
-    }
-    let now = clock.local_tick;
-    let ttl = u64::from(config.request_ttl_ticks);
-    let due: Vec<(TransferId, FlushSource, TickId)> = pending
-        .0
-        .iter()
-        .map(|(transfer, (flush, since))| (*transfer, *flush, *since))
-        .collect();
-    for (transfer, flush, since) in due {
-        // Kept this tick: the world is the one that refused it; the retry starts next tick.
-        if since == now {
-            continue;
-        }
-        let alive = flush
-            .subject
-            .transfer_subject_entity()
-            .is_some_and(|entity| in_flight.names(entity, transfer));
-        // A disarmed ttl (`0`, the unit rig) keeps nothing: the retry lives inside the saga's own
-        // patience, and a shard with no ttl has no such patience to lean on.
-        let lapsed = (ttl == 0) | (now.0.saturating_sub(since.0) >= ttl);
-        // Tried while the crossing is in flight and the ttl holds; a fault met on the retry (the
-        // subject gone, the destination unplaceable) drops it like a lapse — one drop, one counter.
-        let attempt = if alive & !lapsed {
-            ship_occupant_flush(
-                &flush,
-                &in_flight,
-                &config,
-                &regions,
-                &placements.0,
-                clock.universe_tick,
-                &mut dots,
-                &mut stats,
-                &mut outbox,
-            )
-        } else {
-            FlushAttempt::Never
-        };
-        if attempt == FlushAttempt::Stale {
-            continue; // still not true: kept for the next tick
-        }
-        pending.0.remove(&transfer);
-        let shipped = attempt == FlushAttempt::Shipped;
-        stats.flush_retry_shipped += u64::from(shipped);
-        stats.flush_retry_dropped += u64::from(!shipped);
-        tracing::info!(
-            ?transfer,
-            shipped,
-            alive,
-            lapsed,
-            waited_ticks = now.0.saturating_sub(since.0),
-            "FLUSH RETRY ENDED: shipped, or dropped (the crossing left flight, the ttl lapsed, or a fault)"
         );
     }
 }
@@ -1220,7 +1153,7 @@ pub(crate) fn on_flush_source(
     }
     // ★ The occupant's flush waits for this tick's walker step (S1.9 part 1; the step 1 plan's §3.29 item 1):
     // [`ship_due_flushes`] ships it right after the step, so the record speaks at this tick.
-    pending.1.push((flush, local_tick));
+    pending.0.push((flush, local_tick));
 }
 
 /// Whether a dot is the local held holder of `entity` whose pose the source flushes. Monomorphic

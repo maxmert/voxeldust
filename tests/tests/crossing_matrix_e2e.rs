@@ -4966,7 +4966,13 @@ fn g_true_request_a_hull_back_in_its_star_system_stays_there() {
 /// Predicted. A player: one hand-over opens within 2 ticks, is open for about 30 ticks (the freeze waits 24) and ends by
 /// its abort; the head stays; the stick that is let go in the freeze stops the player after about 25 to 30 ticks. A hull: it
 /// goes to the galaxy and comes back, two hand-overs, because a hull's hand-over starts early and does not ask again.
-fn a_quick_turn(label: &str, boot: fn() -> Leaver, pilot: fn(f64, f64) -> i32) -> Vec<NodeId> {
+///
+/// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6; written before its run): the source answers a flush whose
+/// crossing is not true any more at once, and the orchestrator aborts the hand-over. Predicted: a player's hand-over is open
+/// for 12 ticks or fewer (before: 32, RUN), and the stick that is let go at the freeze stops the player within 8 ticks
+/// (before: 28, RUN). A hull: two hand-overs, as before — its led point (the place plus the velocity over the request's
+/// life of 57 ticks) is still out at the flush, 2 to 4 ticks after the request, by the early start's law (registered).
+fn a_quick_turn(label: &str, boot: fn() -> Leaver, pilot: fn(f64, f64) -> i32) -> QuickTurn {
     let mut run = boot();
     let home = run.home.node;
     let is_player = matches!(run.key, DirectoryKey::Entity(_));
@@ -5006,22 +5012,154 @@ fn a_quick_turn(label: &str, boot: fn() -> Leaver, pilot: fn(f64, f64) -> i32) -
         asked.is_some() & settled,
         "[{label}] the thing asks, and it is at home with no hand-over open in the end: {asked:?}, {settled}",
     );
-    heads.iter().flatten().map(|(node, _)| *node).collect()
+    QuickTurn {
+        holders: heads.iter().flatten().map(|(node, _)| *node).collect(),
+        open: open_at.len(),
+        stopped,
+    }
+}
+
+/// What [`a_quick_turn`] read (★ F6-3: the cells read the hand-over's open ticks and the stick's stop too).
+struct QuickTurn {
+    /// The nodes that the directory named, in their order, each change once.
+    holders: Vec<NodeId>,
+    /// The ticks with a hand-over open.
+    open: usize,
+    /// For a player, the ticks from the stick that is let go at the freeze until the player stands.
+    stopped: Option<u32>,
 }
 
 #[test]
 fn the_quick_turn_of_a_player_ends_by_the_abort() {
-    let holders = a_quick_turn("THE QUICK TURN, a player", a_player_leaves, fly_back_inside);
-    assert_eq!(holders, [SHARD], "the player never leaves its star system");
+    let turn = a_quick_turn("THE QUICK TURN, a player", a_player_leaves, fly_back_inside);
+    assert_eq!(
+        turn.holders,
+        [SHARD],
+        "the player never leaves its star system"
+    );
+    assert!(
+        turn.open <= 12,
+        "★ F6-3: the hand-over is open for 12 ticks or fewer: {}",
+        turn.open
+    );
+    assert!(
+        turn.stopped.is_some_and(|ticks| ticks <= 8),
+        "★ F6-3: the stick that is let go at the freeze stops the player within 8 ticks: {:?}",
+        turn.stopped
+    );
 }
 
 #[test]
 fn the_quick_turn_of_a_hull_crosses_and_comes_back() {
-    let holders = a_quick_turn("THE QUICK TURN, a hull", a_hull_leaves, fly_to_the_centre);
+    let turn = a_quick_turn("THE QUICK TURN, a hull", a_hull_leaves, fly_to_the_centre);
     assert_eq!(
-        holders.len(),
+        turn.holders.len(),
         3,
-        "the hull leaves and comes back: {holders:?}"
+        "the hull leaves and comes back: {:?}",
+        turn.holders
+    );
+}
+
+// ── ★ G-LATE-REQUEST (F6-3; rulings PH55 and PH57; the step 1 plan's §3.86 item 6, the correction's part 4) ──
+//
+// The link from the thing's shard to the orchestrator is held. The thing flies out, its shard asks for the galaxy, and the
+// request waits on the link. The thing turns back, and at the request's expiry its shard takes the request back
+// (G-TRUE-REQUEST). Then the link is released, and the request comes late. Its fence is the thing's head, so a hand-over
+// opens, and its flush finds the thing inside its realm:
+// (a) the fixture: the shard asked, took the request back while the link was held, and the late request opened a
+//     hand-over;
+// (b) the hand-over is open for at most `open_at_most` ticks;
+// (c) the directory names the home shard at the same fence at each tick;
+// (d) in the end the thing is at home with no hand-over open.
+
+/// ★ G-LATE-REQUEST for the thing that `boot` sends out of its home realm; `pilot` brings it back inside and keeps it there.
+/// One function for all things.
+///
+/// Example: System 7's link to the orchestrator is cut while a player flies out by 5 cm. The player turns round and stands
+/// 3 m inside System 7. When the link is good again, System 7's old request comes; the hand-over opens, System 7 refuses
+/// its flush, and the hand-over ends within 12 ticks. The player's stick is held only for those ticks.
+///
+/// Predicted on today's code (written before its run): FAILED at (b) for each thing. A player: the hand-over is open for
+/// about 32 ticks, until the freeze's deadline; the head stays. A hull: its flush ships, because a hull's flush asks
+/// nothing; the walk commits, the hull goes to the galaxy and comes back, so (c) FAILS too.
+fn a_late_request(
+    label: &str,
+    boot: fn() -> Leaver,
+    pilot: fn(f64, f64) -> i32,
+    open_at_most: usize,
+) {
+    let mut run = boot();
+    let home = run.home.node;
+    hold_link(&run.fabric, home, ORCH, true);
+    let asked = run.until(1_200, |run| run.request_in_flight().is_some());
+    let mut taken_back = None;
+    for n in 1..=400u32 {
+        run.steer(pilot);
+        let _ = run.until(1, |_| false);
+        if run.request_in_flight().is_none() {
+            taken_back = Some(n);
+            break;
+        }
+    }
+    hold_link(&run.fabric, home, ORCH, false);
+    let mut heads = vec![head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence))];
+    let mut open: Vec<u32> = Vec::new();
+    for n in 1..=200u32 {
+        run.steer(pilot);
+        let _ = run.until(1, |_| false);
+        open.extend((!saga_states(&mut run.topo).is_empty()).then_some(n));
+        let head = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+        if heads.last() != Some(&head) {
+            heads.push(head);
+        }
+    }
+    let settled = run.is_settled_at(home);
+    println!(
+        "[{label}] reading: asked after {asked:?} ticks, taken back {taken_back:?} ticks later; after the release a \
+         hand-over open at the ticks {:?} to {:?}, {} ticks in all; the heads {heads:?}; settled at home {settled}",
+        open.first(),
+        open.last(),
+        open.len(),
+    );
+    assert!(
+        asked.is_some() & taken_back.is_some() & !open.is_empty(),
+        "[{label}] (a) the fixture: the shard asked, took the request back, and the late request opened a hand-over",
+    );
+    assert!(
+        open.len() <= open_at_most,
+        "[{label}] (b) the late hand-over is open for {open_at_most} ticks or fewer: {}",
+        open.len()
+    );
+    assert_eq!(
+        heads.len(),
+        1,
+        "[{label}] (c) the head never changes: {heads:?}"
+    );
+    assert_eq!(
+        heads[0].map(|(node, _)| node),
+        Some(home),
+        "[{label}] (c) the head names the home shard"
+    );
+    assert!(settled, "[{label}] (d) at home with no hand-over open");
+}
+
+#[test]
+fn g_late_request_a_players_late_request_ends_at_its_flush() {
+    a_late_request(
+        "G-LATE-REQUEST, a player",
+        a_player_leaves,
+        fly_back_inside,
+        12,
+    );
+}
+
+#[test]
+fn g_late_request_a_hulls_late_request_ends_at_its_flush() {
+    a_late_request(
+        "G-LATE-REQUEST, a hull",
+        a_hull_leaves,
+        fly_to_the_centre,
+        4,
     );
 }
 

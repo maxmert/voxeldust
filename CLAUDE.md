@@ -617,6 +617,25 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     GATE a sweep of random faults over the real crossing path that checks HR2's laws at each tick; an item that needs a
     later phase or the owner's word stays registered with its reason; the design first, the step 1 plan's §3.87); THEN
     THE PHYSICS (step 1's close, then step 2).
+    ★ PH57's BUILD, F6-3 (2026-12-18; the step 1 plan's §3.86 item 6; NOT A RULING; COMMITTED AND PUSHED on PH58's word;
+    no new field or arm): THE FLUSH ASKS THE SCAN'S OWN QUESTION AGAIN — a flush whose crossing is not true any more is
+    answered at once (`Rejected` at the flush's step; `stub::saga_arms::answer_not_true`); a hull's flush asks its LED
+    point on both sides; the orchestrator cancels only on the source's refusal while no flush landed
+    (`flush_refusal_cancels`); the kept flush of D-TERRAIN-5 item 15, its retry and its three counters gone; (yyyy)
+    CURED: a player's quick turn open 8 ticks (32 before), its stick stops it 4 ticks after it is let go (28 before), a
+    hull's late request makes no new head; G-FLUSH-NOT-TRUE, G-FLUSH-REJECT, the quick turns and G-LATE-REQUEST PASS,
+    each of the three controls FAILED as predicted; vd-sim 907, vd-node 255, the matrix 54 and M4 (f) as registered; one
+    clause FAILED AS WRITTEN (the abort's reply waits for its 8-tick cadence from the rig's tick 0; the test corrected);
+    registered (wwwww), a gentle turn still crosses twice; owed: HR5's coverage, the cluster gates; NEXT S0, the sweep's
+    tool (§3.87).
+    ★ PH58 (2026-12-18, "Please commit and push. What;s next?"): F6-3 AND §3.87's DESIGN COMMITTED in one commit and
+    PUSHED to the track's own branch, forward from `8cca8d20` with no rebase; each "NOT COMMITTED" of F6-3 and of §3.87
+    now reads "committed and pushed on PH58's word"; THE ANSWER (the track's, §3.87's order; not a ruling): S0, the
+    sweep of random faults over the real crossing path (G-SWEEP), and its first run on the code after F6-3; then the
+    cures in reach by class, each with its red run first (class 1 F7-1; class 2 F7-2 to F7-5; class 3 F6-5, F7-6, F7-7,
+    F7-8 and F6-4; class 4 F7-9); the close (four runs of new seeds pass); the owner's questions Q1 to Q4 together; then
+    the physics (step 1's close, then step 2, the air, with (iiiii) first); PH57's PROCEED STANDS (the track's reading,
+    NOT RULED: PH57 asked for the whole list of the fixes, and S0 is a part of it), so S0 starts.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

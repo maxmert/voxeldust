@@ -337,6 +337,14 @@ pub struct SagaRuntimeRes {
     /// move nothing. Example: the galaxy's late acknowledgement of a promote at fence 2, after a re-home brought the
     /// player back to System 7 at fence 3.
     pub(crate) promote_acks_foreign: u64,
+    /// ★ F6-3, THE FLUSH THAT IS NOT TRUE (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's refusal
+    /// of a `FlushSource` (`TransferAck::Rejected` at `FLUSH_SOURCE_STEP`) that cancelled its saga in `Freezing`.
+    /// Example: a player flies out of System 7, turns back before the flush, and System 7 answers that the player no
+    /// longer leaves; the hand-over aborts at once, not at the freeze's deadline.
+    pub(crate) flush_refusals: u64,
+    /// ★ F6-3: refusals of a flush that moved nothing — from a node that is not the saga's source, for a saga that is
+    /// not in `Freezing`, or for no live saga (a late copy).
+    pub(crate) flush_refusals_foreign: u64,
     /// ★ THE LATE REQUEST (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 5): durable and exterior crossing
     /// requests at a fence older than their subject's head. The thing moved on after the request, so no saga starts.
     /// Example: a copy of a player's first request out of System 7, at fence 1, comes after the player went into the
@@ -689,6 +697,19 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn promote_acks_foreign(&self) -> u64 {
         self.promote_acks_foreign
+    }
+
+    /// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's refusals of a flush that cancelled
+    /// their saga in `Freezing`.
+    #[must_use]
+    pub fn flush_refusals(&self) -> u64 {
+        self.flush_refusals
+    }
+
+    /// ★ F6-3: refusals of a flush that moved nothing (a foreign sender, another state, or no live saga).
+    #[must_use]
+    pub fn flush_refusals_foreign(&self) -> u64 {
+        self.flush_refusals_foreign
     }
 
     /// ★ Slice 2's part 2d (the step 1 plan's §3.68 item 5): crossing requests refused because their subject's head is

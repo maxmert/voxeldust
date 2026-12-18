@@ -396,18 +396,18 @@ pub struct StubStats {
     /// region (the entry decision went stale between the scan and the flush drain — a fast occupant
     /// left before the pose shipped). The saga aborts pre-commit and this shard keeps authority; a
     /// pass-through costs one aborted saga instead of a committed mislanding (Stage B1, §4v cure 1).
+    /// ★ F6-3: a hull's flush asks it on the hull's led point, and each refusal is answered at once.
     pub flush_stale_entry: u64,
-    /// Flushes KEPT after a stale refusal (D-TERRAIN-5 item 15): the scan decided on the led point
-    /// and the subject had not yet arrived; the flush is tried again every tick.
-    pub flush_kept: u64,
-    /// Kept flushes that shipped on a later tick (the entry or the exit became true).
-    pub flush_retry_shipped: u64,
-    /// Kept flushes dropped: the crossing left flight (an abort or a commit) or the saga's ttl lapsed.
-    pub flush_retry_dropped: u64,
     /// Hand-offs REFUSED at the flush because this shard's OWN region would still hold the re-read
     /// pose (the departure decision went stale — the occupant came back inside before the pose
-    /// shipped). Same abort-and-keep shape as `flush_stale_entry`, for the flap's mirrored half.
+    /// shipped). The same shape as `flush_stale_entry`, for the flap's mirrored half. ★ F6-3: a hull's
+    /// flush asks it on the hull's led point, and each refusal is answered at once (the kept flushes of
+    /// D-TERRAIN-5 item 15, with their three counters, are gone).
     pub flush_stale_exit: u64,
+    /// ★ F6-3 (the step 1 plan's §3.86 item 6): flushes that this shard ANSWERED at once with a refusal, because the
+    /// scan's own question about the thing — its place, or a hull's led point — no longer says that it leaves for the
+    /// flush's realm. The orchestrator aborts the hand-over; nothing is kept here. `0` in a run with no turn-back.
+    pub flush_not_true_answered: u64,
     /// Placement-book selections that MISSED: a consumer asked the ledger for an instant outside the
     /// retained window (or an anchor with no books). Every miss is a degrade the lane handles loudly —
     /// a skipped subject, a refused arrival, a dropped relay batch — never a silently substituted

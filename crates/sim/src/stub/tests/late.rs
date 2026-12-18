@@ -1244,18 +1244,22 @@ impl PushedHull {
 /// An older hand-over of the hull: it ended before the test starts.
 const ENDED: TransferId = TransferId(40);
 
-/// ★ G-LATE-FLUSH (a) (slice 2's part 2d; the step 1 plan's §3.68 items 10 and 12): a realm holds a hull that crosses
-/// nowhere, and a copy of an older hand-over's flush comes. The hull still answers its pilot; its place goes out, as for
-/// each flush; the late flush is counted. Both shard kinds (HR4).
+/// ★ G-LATE-FLUSH (a) (slice 2's part 2d; the step 1 plan's §3.68 items 10 and 12): a realm holds a hull, and a copy of
+/// an older hand-over's flush comes. The hull still answers its pilot; its place goes out, as for each flush; the late
+/// flush is counted. Both shard kinds (HR4).
 ///
-/// Example: a hull flew from the galaxy into System 7 and back into the galaxy. A copy of the galaxy's first flush comes
-/// one minute later. The pilot pushes the stick, and the hull must answer.
+/// Example: a hull flew from the galaxy into System 7 and back into the galaxy, and now it leaves the galaxy again. A copy
+/// of the galaxy's first flush comes one minute later. The pilot pushes the stick, and the hull must answer.
 ///
-/// Predicted on the code before item 12: FAILS (the flush holds the hull, and nothing ends that hold).
+/// Predicted on the code before item 12: FAILS (the flush holds the hull, and nothing ends that hold). ★ CORRECTED BY F6-3
+/// (the step 1 plan's §3.86 item 6; FAILED AS WRITTEN, of the class named before the run): the hull stood inside its realm,
+/// so the flush is answered as not true and nothing ships; the place goes out only where the departure is true, so the
+/// hull stands past its realm's edge, with its own crossing in flight (`leaves`).
 #[test]
 fn g_late_flush_a_a_flush_of_an_ended_hand_over_leaves_the_hulls_engine_on() {
     for kind in [system_kind(), planet_kind()] {
         let mut hull = PushedHull::new(kind, config());
+        let _in_flight = hull.leaves();
         let before = hull.answers();
         hull.flushed(ENDED);
         let after = hull.answers();

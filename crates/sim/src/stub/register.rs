@@ -19,7 +19,7 @@ use super::{
     evaluate_realm_aoi, evaluate_realm_boundaries, feed_source_ghosts, is_retained_ghost,
     on_directory_reply, on_gateway_msg, on_ghost_flow, placement_window_ticks, prune_holds,
     push_entity_removed, readvance_dots, redrive_pending_adoptions, redrive_stranded_crossings,
-    request_pending_grants, retain_child_live, retry_pending_flushes, self_fence_lapsed_realm,
+    request_pending_grants, retain_child_live, self_fence_lapsed_realm,
 };
 use crate::io::{Inbound, MsgClass};
 use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
@@ -332,13 +332,8 @@ pub fn register_stub_shard(
             .before(emit_transient_batch)
             .run_if(has_synced),
     );
-    // THE PENDING FLUSHES' RETRY (D-TERRAIN-5 item 15): after the stranded-crossing re-drive (a
-    // latch it cleared drops its flush this tick) and before the frames go out.
-    schedule.add_systems(
-        retry_pending_flushes
-            .after(redrive_stranded_crossings)
-            .before(emit_frames),
-    );
+    // ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): no kept flush is tried again — a flush whose
+    // crossing is not true any more is answered at once (`answer_not_true`), so the retry of D-TERRAIN-5 item 15 is gone.
 }
 
 /// The receive-side VU AoI stores, bundled into ONE tuple `SystemParam` because bevy caps a system at 16

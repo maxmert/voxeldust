@@ -3466,6 +3466,274 @@ fn g_own_promote_ack_only_the_promoter_moves_its_saga() {
     );
 }
 
+// ===== ★ G-FLUSH-REJECT at the orchestrator (F6-3; rulings PH55 and PH57; the step 1 plan's §3.86 item 6) =====
+
+/// ★ F6-3: the refusal of a flush as a shard sends it — `Rejected` for `transfer` at the step `step_id`.
+fn flush_refusal(transfer: TransferId, step_id: u32) -> InterShardFlow {
+    InterShardFlow::TransferAck(TransferAck::Rejected {
+        transfer_id: transfer,
+        step_id,
+        reason: vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition,
+    })
+}
+
+/// ★ F6-3: the source's shard (or, with `from_dest`, the destination's) sends `flow` to the orchestrator, which steps.
+fn shard_sends(rig: &mut Rig, from_dest: bool, flow: &InterShardFlow) {
+    let peer = if from_dest {
+        &mut rig.dest
+    } else {
+        &mut rig.source
+    };
+    peer.send(
+        ORCH,
+        MsgClass::Saga,
+        vd_sim::io::bytes(postcard::to_allocvec(flow).expect("encode")),
+    )
+    .expect("sent");
+    rig.settle();
+}
+
+/// ★ F6-3: the state of a player's hand-over that waits for its flush, after the gateway's cut at seq 42.
+const WAITS_FOR_ITS_FLUSH: SagaState = SagaState::Freezing {
+    marker_seq: 42,
+    frozen_drained: None,
+    flushed: false,
+};
+
+/// ★ F6-3: a rig whose player's hand-over — its crossing request out of System 7 at fence 1 — waits for its flush: the
+/// gateway prepared and cut, and the orchestrator sent the freeze to the gateway and the flush to the source. Every drain
+/// is empty.
+fn a_player_waits_for_its_flush() -> (Rig, TransferId) {
+    let mut rig = Rig::new();
+    rig.grant_subject(Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    rig.grant_key(
+        DirectoryKey::Session(CROSSING_SESSION),
+        AuthorityRef::Gateway(GATEWAY),
+        Fence(3),
+    );
+    rig.crossing_request(crossing_req(Fence(1)));
+    rig.settle();
+    let transfer = crossing_xfer();
+    rig.ack(TransferControlAck::Prepared {
+        transfer,
+        result: PrepareResult::Ready,
+    });
+    rig.ack(TransferControlAck::CutConfirmed {
+        transfer,
+        marker_seq: 42,
+    });
+    assert_eq!(rig.saga_state(transfer), WAITS_FOR_ITS_FLUSH);
+    assert!(
+        decoded(&rig.drain_source()).contains(&InterShardFlow::FlushSource(
+            vd_wire::intershard::FlushSource {
+                transfer,
+                subject: subject(),
+                step_id: FLUSH_SOURCE_STEP,
+                to_realm: TO_REALM,
+                to_parent: Some(FROM_REALM),
+            }
+        )),
+        "the flush went to the source"
+    );
+    let _ = (rig.drain_dest(), rig.drain_gateway());
+    (rig, transfer)
+}
+
+/// ★ F6-3: the two counters of the source's refusals: (those that cancelled their hand-over, those that moved nothing).
+fn flush_refusal_counts(rig: &mut Rig) -> (u64, u64) {
+    (
+        rig.count(SagaRuntimeRes::flush_refusals),
+        rig.count(SagaRuntimeRes::flush_refusals_foreign),
+    )
+}
+
+/// ★ G-FLUSH-REJECT (a) (F6-3; rulings PH55 and PH57; the step 1 plan's §3.86 item 6; written before its run): the
+/// source's `Rejected` at the flush's step, while a player's hand-over waits for its flush, cancels the hand-over: the
+/// freeze aborts with its thaw, and when the gateway has answered both compensators, the source gets the abort. Example:
+/// a player flies out of System 7 and turns back; at the flush it is inside again, System 7 refuses, and the hand-over
+/// aborts at once, not at the freeze's deadline 24 ticks later.
+///
+/// Predicted on today's code: FAILED (the refusal is dropped, and the hand-over waits in `Freezing`).
+#[test]
+fn g_flush_reject_a_the_sources_refusal_cancels_a_players_hand_over() {
+    let (mut rig, transfer) = a_player_waits_for_its_flush();
+    shard_sends(&mut rig, false, &flush_refusal(transfer, FLUSH_SOURCE_STEP));
+    assert_eq!(
+        rig.saga_state(transfer),
+        SagaState::Aborting {
+            reason: AbortReason::Cancelled,
+            awaiting_thaw: true,
+            awaiting_abort_ack: true,
+        },
+        "the freeze aborts with its thaw"
+    );
+    let to_gateway = rig.drain_gateway();
+    for command in [
+        TransferControl::ThawSource {
+            transfer,
+            session: CROSSING_SESSION,
+        },
+        TransferControl::AbortTransfer {
+            transfer,
+            session: CROSSING_SESSION,
+        },
+    ] {
+        assert!(
+            to_gateway.contains(&saga_wire(command)),
+            "the gateway gets {command:?}"
+        );
+    }
+    assert_eq!(flush_refusal_counts(&mut rig), (1, 0));
+    rig.ack(TransferControlAck::SourceThawed { transfer });
+    rig.ack(TransferControlAck::Aborted { transfer });
+    assert_eq!(rig.live(), 0, "the hand-over ended");
+    rig.settle();
+    assert!(
+        decoded(&rig.drain_source()).contains(&InterShardFlow::CrossingAborted(
+            vd_wire::intershard::CrossingAborted {
+                subject: subject(),
+                transfer,
+            }
+        )),
+        "the source gets the abort"
+    );
+}
+
+/// ★ G-FLUSH-REJECT (a2) (F6-3; written before its run): the source's `Rejected` at the flush's step cancels a hull's
+/// walk, which opens at its flush: it aborts at once, as at its deadline, and the source gets the abort. Example: a
+/// pilot's hull asked to leave System 7, and its led point is back inside at the flush; System 7 refuses, and the hull
+/// never goes to the galaxy.
+///
+/// Predicted on today's code: FAILED (the refusal is dropped, and the walk waits in `Freezing`).
+#[test]
+fn g_flush_reject_a2_the_sources_refusal_cancels_a_hulls_walk() {
+    let mut rig = Rig::new();
+    rig.grant_key(hull_key(), AuthorityRef::Shard(SOURCE), Fence(1));
+    rig.grant_key(
+        DirectoryKey::Realm(TO_REALM),
+        AuthorityRef::Shard(DEST),
+        Fence(5),
+    );
+    rig.exterior_request(exterior_req(Fence(1)), false);
+    rig.settle();
+    let transfer = crossing_transfer_id(hull_key(), Fence(1), 0);
+    assert_eq!(rig.live(), 1, "the walk waits for its flush");
+    let _ = (rig.drain_source(), rig.drain_dest(), rig.drain_gateway());
+    shard_sends(&mut rig, false, &flush_refusal(transfer, FLUSH_SOURCE_STEP));
+    assert_eq!(rig.live(), 0, "the walk aborts at once");
+    assert_eq!(flush_refusal_counts(&mut rig), (1, 0));
+    assert_eq!(
+        rig.orch
+            .world_mut()
+            .resource::<SagaRuntimeRes>()
+            .pending_abort_replies_len(),
+        1,
+        "the abort's reply to the source is recorded"
+    );
+    // ★ CORRECTED AFTER THE RUN (FAILED AS WRITTEN: "after one settle"): the reply's first send waits for the re-send's
+    // cadence (`redrive_deadline_ticks`, 8) from the orchestrator's tick 0, and this rig ends the walk before its tick 8.
+    // A real orchestrator's clock is past 8 at any crossing. So the reply comes within 8 settles.
+    let aborted = InterShardFlow::CrossingAborted(vd_wire::intershard::CrossingAborted {
+        subject: hull_key(),
+        transfer,
+    });
+    let mut settles = 0;
+    let mut got = false;
+    while !got & (settles < 8) {
+        rig.settle();
+        settles += 1;
+        got = decoded(&rig.drain_source()).contains(&aborted);
+    }
+    assert!(got, "the source gets the abort within 8 settles");
+    assert_eq!(
+        rig.orch
+            .world_mut()
+            .resource::<DirectoryRes>()
+            .0
+            .head(hull_key())
+            .map(|head| (head.authority, head.fence)),
+        Some((AuthorityRef::Shard(SOURCE), Fence(1))),
+        "the hull stays with its source at its fence"
+    );
+}
+
+/// ★ G-FLUSH-REJECT (b) to (e) (F6-3; written before its run): a refusal that is not the source's answer to the flush that
+/// its hand-over waits for changes nothing — (b) the same refusal from another shard (the destination), (c) the source's
+/// refusal at another step, (d) the source's refusal after its flush landed (the hand-over holds the pose and waits for
+/// the gateway's freeze; a refusal now is a late or doubled answer), and (e) a refusal for a hand-over that is not live (a
+/// late copy). Example (d): a copy of System 7's flush came twice; the first copy shipped the player's place; a refusal
+/// of the second copy does not abort a hand-over whose place is in hand.
+///
+/// Predicted on today's code: each hand-over unchanged, PASS; the counter of the refusals that moved nothing stays 0
+/// there, FAILED for (b), (d) and (e) (the counters are added with no logic before the run).
+#[test]
+fn g_flush_reject_b_to_e_another_refusal_changes_nothing() {
+    // (b) from the destination's shard.
+    let (mut rig, transfer) = a_player_waits_for_its_flush();
+    shard_sends(&mut rig, true, &flush_refusal(transfer, FLUSH_SOURCE_STEP));
+    let b = (rig.saga_state(transfer), rig.drain_gateway().is_empty());
+    let b_counts = flush_refusal_counts(&mut rig);
+    // (c) from the source, at another step.
+    let (mut rig, transfer) = a_player_waits_for_its_flush();
+    shard_sends(
+        &mut rig,
+        false,
+        &flush_refusal(transfer, STUB_CROSSING_STEP),
+    );
+    let c = (rig.saga_state(transfer), rig.drain_gateway().is_empty());
+    let c_counts = flush_refusal_counts(&mut rig);
+    // (d) from the source, after its flush landed.
+    let (mut rig, transfer) = a_player_waits_for_its_flush();
+    shard_sends(
+        &mut rig,
+        false,
+        &InterShardFlow::TransferAck(TransferAck::SourceFlushed {
+            transfer_id: transfer,
+            step_id: FLUSH_SOURCE_STEP,
+            pose: flushed_pose(),
+            drained_seq: 0,
+            state: vec![],
+        }),
+    );
+    shard_sends(&mut rig, false, &flush_refusal(transfer, FLUSH_SOURCE_STEP));
+    let d = (rig.saga_state(transfer), rig.drain_gateway().is_empty());
+    let d_counts = flush_refusal_counts(&mut rig);
+    // (e) for a hand-over that is not live.
+    let (mut rig, transfer) = a_player_waits_for_its_flush();
+    shard_sends(
+        &mut rig,
+        false,
+        &flush_refusal(TransferId(5), FLUSH_SOURCE_STEP),
+    );
+    let e = (rig.saga_state(transfer), rig.drain_gateway().is_empty());
+    let e_counts = flush_refusal_counts(&mut rig);
+    let flushed = SagaState::Freezing {
+        marker_seq: 42,
+        frozen_drained: None,
+        flushed: true,
+    };
+    assert_eq!(
+        [b, c, d, e],
+        [
+            (WAITS_FOR_ITS_FLUSH, true),
+            (WAITS_FOR_ITS_FLUSH, true),
+            (flushed, true),
+            (WAITS_FOR_ITS_FLUSH, true),
+        ],
+        "(b), (c), (d), (e): each hand-over unchanged, and nothing to the gateway"
+    );
+    assert_eq!(
+        [b_counts, c_counts, d_counts, e_counts],
+        [(0, 1), (0, 0), (0, 1), (0, 1)],
+        "(b), (c), (d), (e): the refusals that moved nothing are counted, apart from another step's"
+    );
+}
+
 #[test]
 fn rehome_adopt_is_a_loud_no_op_for_a_non_entity_subject_or_missing_pose() {
     // build_rehome / emit_rehome gate on an Entity subject AND a stashed pose (mirrors build/emit_

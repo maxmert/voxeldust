@@ -429,6 +429,25 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   cells on two pairs of realms PASS, and each control FAILED as predicted. No new field and no new arm; nothing a tick.
   Its limits: D-PHYS-1 (qqqqq) to (vvvvv). NEXT: the owner's word on F6-2's commit; then F6-3, (yyyy) the quick turn,
   its red run first.
+- ★ PH57's DESIGN (2026-12-18; the step 1 plan's §3.87; NOT A RULING; COMMITTED AND PUSHED on PH58's word): THE CROSSING
+  CLOSED ONCE AND FOR ALL. Each open item of the crossing is classed by what it can do to a player (lose, double,
+  strand, cost, seam or reach). The order: F6-3; S0, the sweep of random faults over the real crossing path (G-SWEEP),
+  run first on the code after F6-3; the cures in reach by class (F7-1 to F7-9, F6-4, F6-5); the close (four runs of new
+  seeds pass); the owner's questions Q1 to Q4 together; then the physics. Example: a seed that cuts System 7 off from
+  the orchestrator while its hull flies out shows (ll)'s second holder; F7-2 cures it, and that seed stays as a test.
+- ★ F6-3 BUILT AND RUN (2026-12-18, PH57; the step 1 plan's §3.86 item 6; NOT A RULING;
+  COMMITTED AND PUSHED on PH58's word): (yyyy), THE QUICK TURN. A flush whose crossing is not true any more is answered
+  at once; a hull's flush asks its led point; the orchestrator cancels the hand-over only on its source's refusal while
+  no flush landed. The kept flush and its retry at each tick are gone. A player's quick turn: a hand-over open for 8
+  ticks (32 before), and its stick stops the player 4 ticks after it is let go (28 before). No new field, arm or
+  message; nothing a tick. Its limit: D-PHYS-1 (wwwww). NEXT: the owner's word on F6-3's commit; then S0, the sweep's
+  tool, and its first run.
+- ★ PH58 ("Please commit and push. What;s next?"): F6-3 and §3.87 COMMITTED in one commit and PUSHED, forward from
+  `8cca8d20` with no rebase. THE ANSWER (the track's): S0, the sweep of random faults over the real crossing path
+  (G-SWEEP), and its first run on the code after F6-3; then the cures in reach by class, each with its red run first
+  (class 1 F7-1; class 2 F7-2 to F7-5; class 3 F6-5, F7-6, F7-7, F7-8 and F6-4; class 4 F7-9); the close (four runs of
+  new seeds pass); the owner's questions Q1 to Q4 together; then the physics (step 1's close, then step 2, the air, with
+  (iiiii) first). PH57's proceed stands, so S0 starts.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 

@@ -155,10 +155,17 @@ pub(crate) fn flush_exterior(
     };
     let own_frame = regions.own_frame(config.realm);
     let pose = super::containment::exterior_pose(&state, own_frame, tick);
-    // The one conversion every flush takes, minus the stale-exit re-validation: the early start
-    // means the hull is still INSIDE at flush time by design, and that is not a departure gone stale.
-    let Some((pose, spin)) = super::conversion::flush_motion_for_dest(
-        pose,
+    // ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): THE FLUSH ASKS THE SCAN'S OWN QUESTION AGAIN. The
+    // scan decided the crossing on the hull's LED point (the early start, M-D: its place led by its own velocity over a
+    // request's life), so the flush asks the same two questions — has it left this realm, has it reached the destination
+    // — on the same led point, now. A crossing that is not true any more is answered at once: the orchestrator cancels
+    // the hand-over, and the hull keeps its drive. Example: a pilot turns back 30 m short of the galaxy's edge; at the
+    // flush the led point is inside System 7 again, so the hull's drive stays and no hand-over stays open.
+    let lead_s = f64::from(config.request_ttl_ticks) * config.tick_dt_s;
+    let led = super::containment::led_pose(&pose, lead_s);
+    let stale_before = stats.flush_stale_exit + stats.flush_stale_entry;
+    let asked = super::conversion::flush_motion_for_dest(
+        led,
         state.spin_radps(),
         to_realm,
         config,
@@ -166,8 +173,27 @@ pub(crate) fn flush_exterior(
         placements,
         tick,
         stats,
-        false,
-    ) else {
+        true,
+    );
+    if stats.flush_stale_exit + stats.flush_stale_entry > stale_before {
+        super::saga_arms::answer_not_true(transfer, step_id, config, stats, outbox);
+        return;
+    }
+    // The pose that ships is the hull's own place, by the one conversion every flush takes, with no second
+    // re-validation: the led point answered both questions above.
+    let Some((pose, spin)) = asked.and_then(|_| {
+        super::conversion::flush_motion_for_dest(
+            pose,
+            state.spin_radps(),
+            to_realm,
+            config,
+            regions,
+            placements,
+            tick,
+            stats,
+            false,
+        )
+    }) else {
         stats.exterior_flush_unplaceable += 1;
         return;
     };

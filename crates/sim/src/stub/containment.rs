@@ -526,8 +526,9 @@ pub(crate) fn exterior_pose(
 }
 
 /// The pose LED by its own velocity over `lead_s` seconds — the early-start point (M-D). A zero
-/// velocity or a zero lead is the pose itself, bit for bit.
-fn led_pose(pose: &StampedPose, lead_s: f64) -> StampedPose {
+/// velocity or a zero lead is the pose itself, bit for bit. ★ F6-3: a hull's flush asks the scan's own
+/// question on the same point (`exterior::flush_exterior`).
+pub(crate) fn led_pose(pose: &StampedPose, lead_s: f64) -> StampedPose {
     StampedPose {
         pos: pose.pos.translated(pose.vel * lead_s, pose.frame.tier()),
         ..*pose

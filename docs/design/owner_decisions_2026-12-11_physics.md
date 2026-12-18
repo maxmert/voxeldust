@@ -2906,3 +2906,66 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   for 32 ticks. After F6-3 the hand-over ends at once, and the stick answers within 6 ticks. The closing gate then plays
   many such cases at random (a shard dies, a link is cut, the player logs out or turns back) and checks at each tick
   that one shard holds the player and that nothing is lost.
+
+### PH57's build: F6-3, the flush asks the scan's own question again (2026-12-18; NOT A RULING; COMMITTED AND PUSHED on PH58's word)
+
+- Built by the track's decisions under PH30, PH55 and PH57, in the order of the step 1 plan's §3.86 item 6 (a correction
+  before the build, the gates, the red run, the build, its run and the controls). No new field, arm or message, and no
+  new row in a store, so no SL6 question. COMMITTED AND PUSHED on PH58's word.
+- ★ THE RULE AT THE SOURCE: at the flush, the source asks the scan's own question again, about the point that the scan
+  asked about (a thing's place; a hull's place led by its own velocity over the request's life, on both sides). Where
+  the crossing is not true any more, the source answers at once with `Rejected` at the flush's step, and it keeps
+  nothing. The kept flush of D-TERRAIN-5 item 15, its retry at each tick and its three counters are gone. A fault (no
+  place for the destination, a missing book) sends nothing, as before.
+- ★ THE RULE AT THE ORCHESTRATOR: that refusal cancels the hand-over only when the hand-over is live, the sender is its
+  source, and it still waits for its flush. An occupant's hand-over aborts with the thaw, a hull's walk at once, and the
+  source gets the abort. Each other such refusal changes nothing and is counted.
+- ★ WHY IT IS GENERIC: the rule reads only the crossing's own facts (the point that the scan asked about, the band rule,
+  the hand-over's state), so it acts the same on a player, a hull and a loose thing (a loose thing answers each refusal
+  at once since E-1), between any two realms, a ship's realm included.
+- The gates PASS: G-FLUSH-NOT-TRUE ((a) to (f), seven runs on two shard kinds, G-IDENTICAL), G-FLUSH-REJECT ((a), (a2)
+  and (b) to (e)), and the matrix's quick turns and late requests (a player's hand-over open for 8 ticks, 32 before; its
+  stick stops the player 4 ticks after it is let go, 28 before; a hull's late request makes no new head, two crossings
+  before). The red run on `8cca8d20` FAILED where predicted, and each of the three controls FAILED as predicted. vd-sim
+  907, vd-node 255, the matrix 54 and M4 (f) as registered; clippy is clean.
+- ★ FAILED AS WRITTEN: one clause of G-FLUSH-REJECT (a2) (the abort's reply after one settle; the reply waits for its
+  re-send's cadence of 8 ticks from the orchestrator's tick 0, MEASURED 3 settles later). The test is corrected; no game
+  code changed for it.
+- What a crash loses: nothing new. The answer is one message; if it is lost, the freeze's deadline aborts the hand-over,
+  as before. The cost: a hull's flush converts twice, once a crossing; one message for each refusal; nothing a tick, and
+  the retry at each tick is gone.
+- What stays open: D-PHYS-1 (wwwww), a gentle turn still crosses twice (a hull's led point leads by its velocity only).
+  HR5's coverage and the cluster gates are NOT RUN.
+- Example: a player flies out of System 7 and turns back in the tick after its shard asked for the hand-over. At the
+  flush the player is inside again, and System 7 answers at once. The hand-over ends 8 ticks after it started, and the
+  stick that the player lets go stops the player 4 ticks later. Before F6-3 the stick was dead for 28 ticks.
+
+## PH58. COMMIT AND PUSH F6-3 AND §3.87; WHAT COMES NEXT (2026-12-18)
+
+- The owner, after the track's report on PH57's build (F6-3, the quick turn) and its question ("May I commit F6-3 and
+  the §3.87 design (the code, the tests and the records) as one commit on this machine, on the branch
+  `mc/native-6073641305012099-1797002629876`, and push that commit to the same branch on the remote?"): *"Please commit
+  and push. What;s next?"*
+  1. ★ COMMIT AND PUSH: PH57's build, F6-3 (the step 1 plan's §3.86 item 6), with D-PHYS-1 (wwwww) registered, and
+     PH57's design (the step 1 plan's §3.87) are COMMITTED in one commit and PUSHED to the track's own branch, forward
+     from `8cca8d20` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F6-3 and of §3.87, each "not committed" now reads
+     "committed and pushed on PH58's word".
+  3. ★ THE ANSWER (the track's, from §3.87's order; not a ruling): S0, the sweep of random faults over the real crossing
+     path (G-SWEEP), and its first run on the code after F6-3; then the cures in reach by class, each with its red run
+     first (class 1 F7-1; class 2 F7-2 to F7-5; class 3 F6-5, F7-6, F7-7, F7-8 and F6-4; class 4 F7-9); the close (four
+     runs of new seeds pass); the owner's questions Q1 to Q4 together; then the physics (step 1's close, then step 2,
+     the air, with (iiiii) first). Each part states what a crash of each machine loses and its cost for each thing at
+     each tick (PH35), and no part names a kind of thing, a kind of realm or a body (PH55).
+  4. ★ PH57's PROCEED STANDS (the track's reading, NOT RULED): PH57 asked for the whole list of the fixes ("proceed with
+     the fixes … make it robust once and for all"), and S0 is a part of that list (§3.87 section 4). So the question
+     about what comes next stops nothing, and S0 starts. (PH38 waited, because S1.8 was a new item of the plan that no
+     word had started.)
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F6-3, the cluster gates
+     (B74), and the move onto the new `perf` (`0e1bf381`).
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: the sweep plays a seed in which System 7's link to the orchestrator is cut for 300 ticks while a player and a
+  crate fly out into the galaxy and a pilot turns a hull back. At each tick the sweep checks that one shard holds each
+  of the three things and that nothing is lost. After the tape it checks that each hand-over ended, that nothing is
+  left, and that each stick moves its thing within 6 ticks.

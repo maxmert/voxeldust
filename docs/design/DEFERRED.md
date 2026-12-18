@@ -8252,6 +8252,10 @@ rings; what is left is an interim with a named step:
    player at 1.4 m/s never meets); (b) the scan and the flush measure against different centres or
    books. → one log line at each instant (position, centre, radius, signed distance) and the storm
    at the foot speed. The kept flush stays (bounded, tested, right when the entry becomes true).
+   ★ RETIRED BY F6-3 (2026-12-18, PH57; the step 1 plan's §3.86 item 6; COMMITTED AND PUSHED on PH58's word): the kept
+   flush, its retry and its three counters are gone. A flush whose crossing is not true any more is answered at once,
+   and the hand-over aborts within a few ticks of the flush: no retry made a refused crossing true while the freeze held
+   the stick.
    ★ MEASURED (the refusal line's own numbers, §24.3): the book's placement of the hull is IDENTICAL
    at the scan and at the flush — (b) is dead; the pilot's OWN pose moved 16 m in seven ticks
    (2.3 m a tick, the full dev stick braked over 40 m, overshooting through the delivered pose's
@@ -15286,6 +15290,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   time stops it after 28 ticks; a hull goes to the galaxy and comes back. And a copy of a request that a cut link holds
   starts a hand-over after the thing turned back (read in the code, NOT RUN). An idea with no new data: the source
   answers a refused flush at once with the reject that exists.
+  ✅ CURED BY F6-3 (2026-12-18, PH57; the step 1 plan's §3.86 item 6; NOT A RULING; COMMITTED AND PUSHED on PH58's word):
+  the flush answers a crossing that is not true any more at once. A player's quick turn holds a hand-over open for 8
+  ticks (32 before), and its stick stops the player 4 ticks after it is let go (28 before). A late request ends at its
+  flush, and a hull's makes no new head (two crossings before). A gentle turn still crosses twice: (wwwww).
   (zzzz) THE GATEWAY'S INDEX OF PLAYERS AND P7: it holds one session for each player, and today each login makes a new
   player. Where a player can come back with a second session, the end of the first one must not take the second one's
   row.
@@ -15452,6 +15460,28 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   at the start of a 2 s cut of the link between the planet's shard and the orchestrator; the shard sends 50 000 held
   messages (500 copies, 100 ticks).
   ⬜ NOT RUN: HR5's coverage of F6-2, and the cluster gates (B74).
+  ★ ADDED (2026-12-18, PH57; the step 1 plan's §3.87; NOT A RULING; COMMITTED AND PUSHED on PH58's word): THE CROSSING
+  CLOSED ONCE AND FOR ALL, ITS DESIGN. The list holds each open item of the crossing, classed by what it can do to a
+  player (1 lose, 2 double, 3 strand, 4 cost, 5 seam or reach). The order: F6-3; then S0, THE SWEEP OF RANDOM FAULTS
+  over the real crossing path (G-SWEEP: the matrix's two rigs with a player, a crate and a flown hull; a tape of cuts,
+  crashes, deaths, the orchestrator's restarts and log-outs drawn from one seed; L1 one holder and L2 nothing lost at
+  each tick; L3 each hand-over ends, L4 nothing left and L5 the stick answers after the tape; a test fabric that gives
+  the transport's contract, which closes (ppppp)); then the cures in reach by class (F7-1 to F7-9, F6-4 and F6-5); then
+  the close (four runs of new seeds pass) and the owner's questions Q1 to Q4 together; then the physics. The items that
+  wait for P3, P7 or the owner's word stay registered with their reasons. Nothing of it was built at the design.
+  ✅ F6-3 BUILT AND RUN, THE FLUSH ASKS THE SCAN'S OWN QUESTION AGAIN (2026-12-18, PH57; the step 1 plan's §3.86 item 6;
+  NOT A RULING; COMMITTED AND PUSHED on PH58's word): a flush whose crossing is not true any more is answered at once
+  (`Rejected` at the flush's step). A hull's flush asks its led point, on both sides. The orchestrator cancels the
+  hand-over only when the refusal is its source's and no flush landed. The kept flush, its retry at each tick and its
+  three counters are gone. No new field, arm or message. G-FLUSH-NOT-TRUE, G-FLUSH-REJECT and the matrix's quick turns
+  and late requests PASS, and each of the three controls FAILED as predicted. vd-sim 907, vd-node 255, the matrix 54 and
+  M4 (f) as registered.
+  (wwwww) A GENTLE TURN STILL CROSSES TWICE (F6-3's build; RUN): a hull's led point leads by its velocity only. A pilot
+  flies toward System 7's edge at 7 m/s and turns back 20 m before it: the hull goes into the galaxy and comes back (two
+  hand-overs, 12 ticks open in all), and a late request of such a hull is taken back only at its second expiry (114
+  ticks after it was asked). A lead by the present push too (½·a·L²) would cure both, but it changes the moment at which
+  every hull's crossing starts: a design of its own, with the early start's law (M-D). Class 5.
+  ⬜ NOT RUN: HR5's coverage of F6-3, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

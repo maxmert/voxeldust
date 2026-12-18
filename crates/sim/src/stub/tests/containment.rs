@@ -2019,18 +2019,31 @@ impl Asker {
 
     /// The orchestrator's order to flush the thing's first crossing, the one that the shard asked for at tick 2.
     fn flush_order(self) -> Inbound {
-        wire_msg(
-            ORCH,
-            MsgClass::Saga,
-            &InterShardFlow::FlushSource(FlushSource {
-                transfer: crossing_transfer_id(self.key(), Fence(1), 0),
-                subject: self.key(),
-                step_id: FLUSH_SOURCE_STEP,
-                to_realm: PARENT_REALM,
-                to_parent: None,
-            }),
-        )
+        flush_of(self.key(), PARENT_REALM)
     }
+
+    /// A key on the thing's lane that the shard does not hold: the fault of G-FLUSH-NOT-TRUE (f).
+    fn stranger(self) -> DirectoryKey {
+        match self {
+            Asker::Player => DirectoryKey::Entity(EntityId::pack(EntityKind::Player, 10, 1, 48)),
+            Asker::Hull => DirectoryKey::Ship(EntityId::pack(EntityKind::Ship, 1, 1, 1)),
+        }
+    }
+}
+
+/// The orchestrator's order to flush the first crossing of `key` (fence 1, attempt 0) toward the realm `to`.
+fn flush_of(key: DirectoryKey, to: RealmId) -> Inbound {
+    wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::FlushSource(FlushSource {
+            transfer: crossing_transfer_id(key, Fence(1), 0),
+            subject: key,
+            step_id: FLUSH_SOURCE_STEP,
+            to_realm: to,
+            to_parent: None,
+        }),
+    )
 }
 
 /// A shard of the kind `kind` with a request's life of 3 ticks and 2 re-drives, and `thing` in its realm.
@@ -2193,6 +2206,201 @@ fn g_true_request_a_hull_that_flies_out_still_asks_before_it_reaches_the_edge() 
             ([vec![(PARENT_REALM, 0)], vec![], vec![]], [0, 1, 0]),
         );
     }
+}
+
+// ===== ★ G-FLUSH-NOT-TRUE at the source (F6-3, rulings PH55 and PH57; the step 1 plan's §3.86 item 6) =====
+
+/// What a shard answered the orchestrator about a flush.
+#[derive(Clone, Debug, PartialEq)]
+enum FlushAnswer {
+    /// `SourceFlushed` for the hand-over.
+    Shipped(TransferId),
+    /// `Rejected` for the hand-over, at a step, with its reason.
+    Refused(
+        TransferId,
+        u32,
+        vd_wire::intershard::TransferStepRejectReason,
+    ),
+}
+
+/// The shard's answers to the orchestrator about flushes, in one tick's outbound.
+fn flush_answers(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<FlushAnswer> {
+    to_orch(sent)
+        .into_iter()
+        .filter_map(|flow| match flow {
+            InterShardFlow::TransferAck(TransferAck::SourceFlushed { transfer_id, .. }) => {
+                Some(FlushAnswer::Shipped(transfer_id))
+            }
+            InterShardFlow::TransferAck(TransferAck::Rejected {
+                transfer_id,
+                step_id,
+                reason,
+            }) => Some(FlushAnswer::Refused(transfer_id, step_id, reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What one run of G-FLUSH-NOT-TRUE saw: the answers at the flush, whether the thing is held for a hand-over after it,
+/// and the answers in the next tick, where the crossing is true again.
+type FlushRun = (Vec<FlushAnswer>, bool, Vec<FlushAnswer>);
+
+/// One case of G-FLUSH-NOT-TRUE: its label, the thing, (the place it asks from, the realm it asks to enter), (its place
+/// at the flush, its velocity), whether the flush names a thing that this shard does not hold (a fault), and the run it
+/// must give.
+type FlushCase = (
+    &'static str,
+    Asker,
+    (DVec3, RealmId),
+    (DVec3, DVec3),
+    bool,
+    FlushRun,
+);
+
+/// One run of G-FLUSH-NOT-TRUE on a shard of the kind `kind`: `thing` stands at `asks_from` and asks for the realm `to`
+/// at tick 2; at tick 3 the orchestrator's flush of that crossing comes (with `fault`, the flush of a thing that this
+/// shard does not hold) while the thing is at `at_flush` with the speed `vel_mps`; at tick 4 the thing stands at
+/// `asks_from` again.
+fn run_flush(
+    kind: NodeKind,
+    thing: Asker,
+    (asks_from, to): (DVec3, RealmId),
+    (at_flush, vel_mps): (DVec3, DVec3),
+    fault: bool,
+) -> FlushRun {
+    let mut rig = asker_rig(kind, thing);
+    thing.put(&mut rig, asks_from, DVec3::ZERO);
+    rig.set_local_tick(2);
+    let sent = rig.tick(vec![]);
+    let asked: Vec<RealmId> = crossing_requests(&sent)
+        .into_iter()
+        .map(|r| r.to_realm)
+        .chain(exterior_requests(&sent).into_iter().map(|r| r.to_realm))
+        .collect();
+    assert_eq!(asked, [to], "{thing:?}: it asks as it leaves");
+    assert_eq!(
+        flush_answers(&sent),
+        [],
+        "{thing:?}: no answer before the flush"
+    );
+    thing.put(&mut rig, at_flush, vel_mps);
+    let key = [thing.key(), thing.stranger()][usize::from(fault)];
+    rig.set_local_tick(3);
+    let at_the_flush = flush_answers(&rig.tick(vec![flush_of(key, to)]));
+    let held = thing.is_held(&rig);
+    thing.put(&mut rig, asks_from, DVec3::ZERO);
+    rig.set_local_tick(4);
+    let next = flush_answers(&rig.tick(vec![]));
+    (at_the_flush, held, next)
+}
+
+/// ★ G-FLUSH-NOT-TRUE at the source: THE FLUSH ASKS THE SCAN'S OWN QUESTION AGAIN, for a player and for a hull, on two
+/// shard kinds (HR4). At the flush the source asks the band rule about the point that its scan asked about — a player's
+/// place, a hull's place led over the request's life (the early start) —, on the side of the crossing:
+/// - (a) a player back inside its realm, and (b) a player short of the realm that it asked to enter: the source answers
+///   `Rejected` at the flush's step in the same tick, holds nothing, and keeps nothing (in the next tick, where the
+///   crossing is true again, nothing ships);
+/// - (c) a hull outside its realm's edge whose led point is back inside, and (d) a hull in the planet whose led point is
+///   out of it: the same, and the hull's drive is not held;
+/// - (e) a hull inside its realm's edge whose led point is out: it ships, and its drive is held, as before;
+/// - (f) a flush of a thing that this shard does not hold (a fault): nothing goes out, as before.
+///
+/// (c), (d) and (e) also tell the led point from the place: a rule that asked the hull's place would ship (c) and (d)
+/// and refuse (e).
+///
+/// Example: a player flies out of System 7 and turns back in the tick after its shard asked for the hand-over. At the
+/// flush it is inside again, and System 7 answers at once: the hand-over aborts within about 3 ticks, not at the
+/// freeze's deadline 24 ticks later.
+///
+/// Predicted on today's code: FAILED for (a) to (d) — (a) and (b) keep the flush and ship it in the next tick, (c) and
+/// (d) ship at the flush and hold the hull —; (e) and (f) PASS.
+#[test]
+fn g_flush_not_true_the_flush_asks_the_scans_own_question_again() {
+    use vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition;
+    let id = |thing: Asker| crossing_transfer_id(thing.key(), Fence(1), 0);
+    let refused = |thing: Asker| -> FlushRun {
+        let answer = FlushAnswer::Refused(id(thing), FLUSH_SOURCE_STEP, SpatialPrecondition);
+        (vec![answer], false, vec![])
+    };
+    let up = (OUTSIDE, PARENT_REALM);
+    let down = (IN_THE_PLANET, OTHER_REALM);
+    let still = |place: DVec3| (place, DVec3::ZERO);
+    // A hull 100 m past its realm's edge that flies back in at 3 000 m/s: its led point (3 ticks) is 650 m from the centre.
+    let turned_back = (DVec3::new(1100.0, 0.0, 0.0), DVec3::new(-3000.0, 0.0, 0.0));
+    // A hull 50 m from the planet's centre that flies out of it at 3 000 m/s: its led point is at the realm's centre.
+    let flies_off = (DVec3::new(0.0, 450.0, 0.0), DVec3::new(0.0, -3000.0, 0.0));
+    // A hull 200 m inside its realm's edge that flies out at 3 000 m/s: its led point is 250 m past the edge.
+    let flies_out = (DVec3::new(800.0, 0.0, 0.0), DVec3::new(3000.0, 0.0, 0.0));
+    let nothing: FlushRun = (vec![], false, vec![]);
+    let cases: [FlushCase; 7] = [
+        (
+            "(a) a player back inside",
+            Asker::Player,
+            up,
+            still(IN_THE_REALM),
+            false,
+            refused(Asker::Player),
+        ),
+        (
+            "(b) a player short of the planet",
+            Asker::Player,
+            down,
+            still(IN_THE_REALM),
+            false,
+            refused(Asker::Player),
+        ),
+        (
+            "(c) a hull's led point back inside",
+            Asker::Hull,
+            up,
+            turned_back,
+            false,
+            refused(Asker::Hull),
+        ),
+        (
+            "(d) a hull's led point out of the planet",
+            Asker::Hull,
+            down,
+            flies_off,
+            false,
+            refused(Asker::Hull),
+        ),
+        (
+            "(e) a hull's led point out",
+            Asker::Hull,
+            up,
+            flies_out,
+            false,
+            (vec![FlushAnswer::Shipped(id(Asker::Hull))], true, vec![]),
+        ),
+        (
+            "(f) a player that the shard does not hold",
+            Asker::Player,
+            up,
+            still(OUTSIDE),
+            true,
+            nothing.clone(),
+        ),
+        (
+            "(f) a hull that the shard does not hold",
+            Asker::Hull,
+            up,
+            still(OUTSIDE),
+            true,
+            nothing,
+        ),
+    ];
+    let mut seen = Vec::new();
+    let mut required = Vec::new();
+    for (case, thing, asks, at_flush, fault, want) in cases {
+        let on_a_star = run_flush(system_kind(), thing, asks, at_flush, fault);
+        let on_a_planet = run_flush(planet_kind(), thing, asks, at_flush, fault);
+        println!("[G-FLUSH-NOT-TRUE] {case}: {on_a_star:?}");
+        assert_eq!(on_a_star, on_a_planet, "{case}: G-IDENTICAL");
+        seen.push((case, on_a_star));
+        required.push((case, want));
+    }
+    assert_eq!(seen, required);
 }
 
 #[test]
@@ -3161,11 +3369,16 @@ fn exterior_acks(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<TransferAck> {
 fn a_parent_flushes_a_hull_down_into_its_child_before_the_hull_reaches_the_childs_shell() {
     // The ruler switch, the INWARD flush with the EARLY START: the verdict was made on the led point,
     // so at the flush the hull is still short of the child's shell. The flush must SUBTRACT the
-    // child's placement and ship — never refuse the hand-off as a stale entry (that re-validation is
-    // the occupant's, whose flush happens after the fact). MEASURED on the six-shard fixture: the
-    // galaxy's flush toward System 8 came back unplaceable, the saga aborted, and the hull flew on.
+    // child's placement and ship — never refuse the hand-off as a stale entry. MEASURED on the
+    // six-shard fixture: the galaxy's flush toward System 8 came back unplaceable, the saga aborted,
+    // and the hull flew on. ★ CORRECTED BY F6-3 (the step 1 plan's §3.86 item 6, named before the
+    // run): the flush asks the entry on the hull's LED point, as the scan's early start decided it, so
+    // the request's life is the shipped one (57 ticks, 2.85 s): the led point 570 m on, 430 m from the
+    // planet's centre, inside its shell of 500 m. The hull's own place still ships, a kilometre short.
     let (hull, entity) = hull_child();
     let mut rig = Rig::new();
+    rig.world.resource_mut::<StubConfig>().request_ttl_ticks =
+        crate::saga::derive_request_ttl_ticks(&crate::saga::SagaTuning::default());
     rig.grant_realm();
     let parent = region(PARENT_REALM, Some(ROOT_REALM), DVec3::ZERO, 1.0e9);
     let own = region(OWN_REALM, Some(PARENT_REALM), DVec3::ZERO, 100_000.0);

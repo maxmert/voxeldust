@@ -10226,6 +10226,139 @@ its controls and its records.
     it changes nothing.
   - The controls: the answer off, the led point off (the old skip), the orchestrator's rule off.
 - THE COST: one band question at each flush (the flush of a dot asks it today), and one message for each refusal.
+- ★ CORRECTED BEFORE THE BUILD (2026-12-18; the track's decisions under PH30, PH55 and PH57; NOT A RULING). A read of
+  the code and of the early start's law changed four parts of this item before any code and before any run:
+  1. ONE ANSWER FOR EVERY REFUSAL. A refused ENTRY also answers at once, and nothing is kept. The kept flush and its
+     retry (D-TERRAIN-5 item 15, 2026-09-12) go, with their three counters. The reason: the retry was for a pilot whom
+     the scan found inside a hull and whom the flush found outside. Its own record measured that case as the test's
+     500 m/s stick, which passed through the hull, and at the foot speed ten boardings kept no flush. A refused entry is
+     a pass-through, or a turn back of more than the band (2 m). No retry makes it true while the freeze holds the
+     stick, so the retry only kept the stick dead until the freeze's deadline (24 ticks). A loose thing answers each
+     refusal at once since E-1, so this is one rule for every thing that crosses. Example: a player boosts at 500 m/s
+     through a hull's realm of 40 m in one tick. Before, the flush was kept, and the stick was dead for about 28 ticks.
+     After, the hand-over aborts within about 3 ticks of the flush.
+  2. A HULL ASKS ITS LED POINT ON BOTH SIDES, as its scan does: on the way up, whether its own realm still holds the
+     led point; on the way down, whether the destination holds it.
+  3. THE HULL'S QUICK TURN STILL CROSSES TWICE, by the early start's law. The led point is the place plus the velocity
+     over the request's life (57 ticks, 2.85 s). A turn moves it inward only when the push times the life
+     (2 m/s² × 2.85 s = 5.7 m/s) is more than the speed. The test's hull asks at about 7 m/s, 20 m before the edge. So
+     its led point goes on outward for about 13 ticks after the turn, and it is back inside only after about 26 ticks.
+     At the flush (2 to 4 ticks after the request) the departure is still true. The prediction "no crossing" is
+     CORRECTED to "two crossings, as before". The hull's refusal is shown by a hull whose request comes late (part 4).
+     The two crossings are registered: two hand-overs where the hull never leaves its star system. A lead by the
+     present push too (½·a·L²) would cure them, but it changes the moment at which every hull's crossing starts, so it
+     is not a part of F6-3.
+  4. A NEW CELL, G-LATE-REQUEST: the second half of (yyyy), NOT RUN until now. The link from the thing's shard to the
+     orchestrator is held. The thing flies out, its request waits on the link, and the thing turns back. Its shard takes
+     the request back (G-TRUE-REQUEST). Then the link is released, and the request comes late. One cell for a player and
+     one for a hull, by the same function.
+- THE PREDICTIONS (written before the run; the red run is on today's code with the gates only):
+  - The player's quick turn (the cell exists): the hand-over is open for 12 ticks or fewer (before: 32, RUN), and the
+    stick that the player lets go at the freeze stops the player within 8 ticks (before: 28, RUN). ★ CORRECTED from 6
+    ticks of the turn: the freeze's own round trip is 3 ticks, the stick then reaches the shard in 1 tick, and the suit
+    stops the player within 3 ticks more (G-REHOME-STICK). On today's code: FAILED (32 and 28).
+  - The hull's quick turn (the cell exists): two crossings, as before. On today's code and after: PASS.
+  - G-LATE-REQUEST, a player: the late request's hand-over is open for 12 ticks or fewer, and the head stays at System
+    7's shard. On today's code: FAILED (open for about 32 ticks, until the freeze's deadline; the head stays).
+  - G-LATE-REQUEST, a hull: no new head, and the late walk is open for 4 ticks or fewer. On today's code: FAILED (the
+    late flush ships, because a hull asks nothing; the walk commits; the hull goes to the galaxy and comes back).
+  - G-FLUSH-NOT-TRUE (vd-sim, on two shard kinds): (a) an occupant's refused exit and (b) its refused entry answer
+    `Rejected` at the flush's step in the same tick and keep nothing; (c) a hull's flush up whose led point is back
+    inside and (d) a hull's flush down whose led point is short of the destination answer the same, and the hull's
+    drive is not held; (e) a hull's flush whose led point leaves ships, as before; (f) a fault (a thing that this
+    shard does not hold) sends nothing, as before. On today's code: (a) to (d) FAILED, (e) and (f) PASS.
+  - G-FLUSH-REJECT (vd-node): (a) the source's `Rejected` at the flush's step, while the hand-over waits for its
+    flush, aborts it (an occupant's with the thaw, an exterior's at once), and the source gets the abort; (b) the same
+    from another shard, (c) at another step, and (d) after the flush landed change nothing. On today's code: (a)
+    FAILED, (b) to (d) PASS.
+  - ★ ADDED BEFORE THE RUN, when the gates were written (the track's decisions under PH30): (1) G-FLUSH-NOT-TRUE's (c)
+    and (d) put the hull's own place on the crossing's side and its led point on the other side (a hull 100 m past
+    its realm's edge that flies back in at 3 000 m/s; a hull in the planet that flies out of it), and (e) puts the hull
+    inside its edge with its led point out; so a rule that asked the hull's place would ship (c) and (d) and refuse
+    (e). (f) runs for a player and for a hull. (2) G-FLUSH-REJECT's (d) is read strictly: the flush landed, and the
+    hand-over still waits in `Freezing` for the gateway's freeze; a refusal now is a late or doubled answer, because
+    the source holds the thing for a flush that it shipped, so the orchestrator cancels only while no flush landed.
+    (3) A NEW CASE (e): a refusal for a hand-over that is not live (a late copy) changes nothing. (4) THE TWO NEW
+    COUNTERS of the orchestrator (`flush_refusals`, `flush_refusals_foreign`), added with no logic before the run:
+    the gate reads them, so on today's code (b), (d) and (e) leave each hand-over unchanged (PASS) and their counter
+    clause FAILS (it reads 0 where the build counts 1); (c) PASSES whole (another step's refusal is not counted).
+  - THE OLDER TESTS CORRECTED, named before the run: in vd-sim's crossing tests, the two tests of the kept flush
+    (replaced by G-FLUSH-NOT-TRUE, because the kept table goes) and the arm (4) of the flush's test (a refusal now
+    answers `Rejected`); in the containment tests, the hull's flush down (the request's life is set, so the led point
+    reaches the child, as the scan's early start decided it). PREDICTED: the other vd-sim tests that flush a hull while
+    it stands inside its own realm with no lead FAIL AS WRITTEN after the build. Each is corrected by a departure that
+    is true (the hull past its edge, or a lead that takes it there), never by a weaker rule.
+  - THE CONTROLS: C1 the answer off (a refusal sends nothing), C2 the led point off (a hull's flush asks nothing, as
+    before), C3 the orchestrator's rule off (a `Rejected` changes nothing). Each control fails one gate or more.
+- WHAT A CRASH LOSES: nothing new. The answer is one message. If it is lost, the freeze's deadline aborts the hand-over,
+  as before. THE COST: one band question at each flush (a hull's flush asks it once on its led point), and one message
+  for each refusal. The kept table's retry at each tick goes.
+- ★ THE RED RUN (RUN on `8cca8d20` with the gates only, 2026-12-18): each result as predicted.
+  - G-FLUSH-NOT-TRUE on two shard kinds (G-IDENTICAL held): (a) and (b) sent nothing at the flush and shipped the kept
+    flush in the next tick, and (c) and (d) shipped the hull's place and held its drive: FAILED. (e) shipped, and (f)
+    sent nothing for a player and for a hull: PASS.
+  - G-FLUSH-REJECT: (a) the hand-over stayed in `Freezing`, and (a2) the walk stayed live: FAILED. (b) to (e) left each
+    hand-over unchanged, and the counter clause of (b), (d) and (e) read 0 where the build counts 1: FAILED as
+    predicted. (c) PASSED whole.
+  - The matrix: the player's quick turn (asked 223 ticks after the start, at 2.0 m/s outward) held a hand-over open for
+    32 ticks, and the stick that the player let go at its tick 6 stopped it 28 ticks later: FAILED. The hull's quick
+    turn (asked after 64 ticks, at 7.0 m/s outward) crossed twice (fences 2 and 3), 12 ticks open in all: PASS.
+    G-LATE-REQUEST: a player's late request held a hand-over open for 32 ticks (FAILED at (b)); a hull's late flush
+    shipped, and the hull went to the galaxy and came back, 11 ticks open (FAILED at (b) and (c)).
+- ★ THE BUILD (2026-12-18; the track's decisions under PH30, PH55 and PH57; NOT A RULING;
+  COMMITTED AND PUSHED on PH58's word). No new field, arm or message (`TransferAck::Rejected` and `FLUSH_SOURCE_STEP`
+  exist), and no new row in a store, so no SL6 question:
+  1. AT THE SOURCE (`stub::saga_arms::answer_not_true`): a flush whose crossing is not true any more is answered at
+     once, `Rejected` at the flush's step with `SpatialPrecondition`, and nothing is kept. The source tells a refusal
+     from a fault by whether a stale count moved. A fault (no place for the destination, a missing book) sends nothing,
+     and the saga's deadline aborts the hand-over, as before. The kept flushes of D-TERRAIN-5 item 15, their retry at
+     each tick (`retry_pending_flushes`) and their three counters are gone. `PendingFlushes` holds this tick's due
+     flushes only. A new counter: `flush_not_true_answered`.
+  2. A HULL'S FLUSH ASKS ITS LED POINT (`exterior::flush_exterior`, with `containment::led_pose`): its place led by its
+     own velocity over the request's life, the point that its scan asked about, on both sides (up: does its own realm
+     still hold the point; down: does the destination hold it). Where the point answers, the hull's own place ships, as
+     before. Where it does not, the answer goes at once, and the hull's drive is not held.
+  3. AT THE ORCHESTRATOR (`saga_runtime::systems::flush_refusal_cancels`): a `Rejected` at `FLUSH_SOURCE_STEP` is the
+     saga's `Cancel` only when the saga is live, the sender is its source, and the saga still waits for its flush
+     (`Freezing` with no flush landed). The saga's own arm aborts it: an occupant's hand-over with the thaw, an
+     exterior's walk at once, and the source gets the abort. Each other such refusal changes nothing. The counters
+     `flush_refusals` and `flush_refusals_foreign` count both kinds.
+- ★ THE RESULTS (RUN, 2026-12-18):
+  - G-FLUSH-NOT-TRUE (a) to (f) PASS on two shard kinds (G-IDENTICAL); G-FLUSH-REJECT (a), (a2) and (b) to (e) PASS.
+  - The matrix: the player's quick turn holds a hand-over open for 8 ticks (the bound 12), and the stick that the player
+    lets go at its tick 6 stops it 4 ticks later (the bound 8): PASS. The hull's quick turn crosses twice, as predicted:
+    PASS. G-LATE-REQUEST: a player's late request, open for 8 ticks (the bound 12), the head at System 7's shard: PASS.
+    A hull's late request, open for 2 ticks (the bound 4), no new head: PASS.
+  - vd-sim 907 PASS, vd-node 255 PASS, the matrix 54 PASS and M4 (f) as registered. Clippy is clean on vd-sim, vd-node
+    and the matrix, and the format is clean on each changed file.
+  - THE OLDER TESTS, as named before the run: the two tests of the kept flush are gone (G-FLUSH-NOT-TRUE replaces them);
+    the arm (4) of the flush's test expects the answer; the hull's flush down FAILED as named and passes with the
+    shipped request's life (57 ticks: its led point 570 m on, inside the planet's shell). The class "a hull flushed
+    while it stands inside its own realm with no lead" held one test, G-LATE-FLUSH (a). It FAILED as predicted and is
+    corrected by a departure that is true (the hull past its edge, with its own crossing in flight), so its late flush
+    ships and its counter clause stands.
+  - ★ FAILED AS WRITTEN: G-FLUSH-REJECT (a2)'s clause "the source gets the abort after one settle". The abort's reply
+    waits for its re-send's cadence (8 ticks) from the orchestrator's tick 0, and the rig ended the walk earlier than
+    that. MEASURED: the reply came 3 settles later. Corrected: the reply is recorded at once, and it comes within 8
+    settles. A real orchestrator's clock is past 8 at any crossing. No game code changed for it.
+- ★ THE CONTROLS (RUN; each restored after its run): C1, the answer off: G-FLUSH-NOT-TRUE FAILED ((a) to (d) sent
+  nothing), the player's quick turn FAILED (32 and 28 ticks), and both cells of G-LATE-REQUEST FAILED (open for 32
+  ticks, and the hull's for 24). C2, the led point off: G-FLUSH-NOT-TRUE FAILED ((c) shipped), and the hull's cell of
+  G-LATE-REQUEST FAILED (two crossings). C3, the orchestrator's rule off: G-FLUSH-REJECT (a) and (a2) FAILED, the
+  player's quick turn FAILED, and both cells of G-LATE-REQUEST FAILED. Each as predicted.
+- WHAT A CRASH LOSES, AS BUILT: nothing new, as designed. THE COST, AS BUILT: a hull's flush converts twice (its led
+  point, then its place), once a crossing; one message for each refusal; nothing a tick, and the retry at each tick is
+  gone.
+- REGISTERED, D-PHYS-1 (wwwww): A GENTLE TURN STILL CROSSES TWICE (RUN). A hull's led point leads by its velocity only,
+  so a hull that turns back gently after its request still crosses into the galaxy and back (item 3 above: two
+  hand-overs, 12 ticks open in all, where the hull never leaves its star system). A late request of such a hull is taken
+  back only at its second expiry (114 ticks after it was asked, RUN). A lead by the present push too (½·a·L²) would cure
+  both, but it changes the moment at which every hull's crossing starts: a design of its own, with the early start's law
+  (M-D). Class 5.
+- ⬜ NOT RUN: HR5's coverage of F6-3, and the cluster gates (B74).
+- NEXT (the track's, §3.87's order): S0, the sweep's tool, and its first run on the code after F6-3.
+- ★ PH58 ("Please commit and push. What;s next?"): item 6 (F6-3, with this record) and §3.87 are COMMITTED in one commit
+  and PUSHED, forward from `8cca8d20` with no rebase. PH57's proceed stands, so S0 starts (§3.87 section 5).
 
 **7. F6-4: the wait for the picture asks about its own session** ((vvvv); designed at its turn, after the gateway is
 read again). The proposal: the gateway answers `DeliveredToObservers` for a hand-over when the crossing session's own
@@ -10243,6 +10376,241 @@ head and the `Rejected` exist. So there is no SL6 question.
 
 **10. The runs.** Targeted only (B74): the cells of the matrix that each part names, the unit gates of vd-node and
 vd-sim, and each control. HR5's coverage and the cluster gates stay owed.
+
+### 3.87 PH57: the crossing closed once and for all: the list, the classes, the order and the closing gate (2026-12-18; ruling PH57; the track's decisions under PH30, PH35 and PH55; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH58's word. The owner said: *"Commit, push, proceed with the fixes. Please make
+it robust once and for all. We need to go to the physics, i do understand that it's all are prerequisits"* (PH57). PH57
+item 3 records the track's reading of this word (NOT RULED). This section is the design of that reading: the list of the
+open ends of the crossing, the class of each item, the order of the cures, and the gate that closes the crossing. It is
+written before any code. Each fact comes from the register or from the code, and it is NOT RUN, unless it says RUN.
+
+**1. The scope of the list.**
+- The list holds each open item of the crossing machinery: the hand-over (durable and loose), the re-home, the
+  directory's leases and heads as the crossing uses them, and the gateway's route of a stick and a picture through a
+  crossing.
+- The sources: D-PHYS-1 (each item since S1.9, and F6-3 to F6-5), D-3, D-23, D-31, D-34, D-36 and D-37.
+- OUTSIDE THE LIST: the physics items ((iiiii) to (kkkkk), (nn), (oo), (pp), (rr), (s), (tt), (vv)), which belong to
+  steps 2 and 3; the items of the things at rest ((fffff) to (hhhhh)); the realm lifecycle's own items ((nnnn),
+  (ccccc)); the terrain track's item (lllll).
+- A CURED ITEM IS NOT ON THE LIST. This design read these cures again and lists them no more: (aa), (bbbb), (gg)
+  (by 2f; its rest is (oooo)), (kkk), (lll), (mmm), (qqq) to (www) (slice 2's parts 2b to 2e), (yyy) 11.1, (zzz),
+  (kkkk), (pppp), (qq), (rrrr) and (uuuu).
+
+**2. The classes.** Each item is classed by what it can do to a player. One item can be in two classes, and the
+worse class orders it.
+- CLASS 1, LOSE: a thing is gone. No live shard holds it, and no hand-over holds its bytes.
+- CLASS 2, DOUBLE: two live shards simulate one thing in one tick, or a player sees two of one thing.
+- CLASS 3, STRAND: a hand-over that nothing ends, a stick that nothing gives back, or a thing that nothing moves or
+  ends.
+- CLASS 4, COST: a pass at each tick whose cost grows with the count of things, sessions or children (SL9), or a kept
+  set that only a later event of its thing ends.
+- CLASS 5, SEAM OR REACH: a bounded step in the picture or in the motion, a count of an instrument, or a case that no
+  test runs yet.
+- Example: (rrrrr) is in class 3. A player's body stays in its realm with nobody at its stick, and nothing ends it.
+
+**3. The list.** "In reach" means that the track can cure the item now, with no later phase and no word of the
+owner. Each cure names its part (section 7).
+
+| Item | What it can do to a player (example) | Class | Today | Its cure, or why it waits |
+|---|---|---|---|---|
+| (ff) | A pilot flies a hull into a realm that a co-hosting shard holds. The shard refuses the hull after the commit, and the source released it at the demote: the hull is gone. | 1 | read in the code | in reach: F7-1 |
+| (oooo) | 1 000 crates fly into the galaxy, and the galaxy's shard dies in their first round trip. System 7 removes the crates that it still holds. | 1 | RUN (2f) | the owner's word on D-7d's LOCKED choice 1 (Q1) |
+| (eeeee) | A player drops 10 000 crates on the home planet. The planet boots on another machine with no crates. | 1 | read in the code | P7: a store that every machine reaches (PH53's answer) |
+| (cc), D-37's cell 3 | A player stands in System 7 when its shard's machine dies. Nothing holds the player's bytes. | 1 | read in the code | P7's saved record (PH35 item 2: the owner's later topic) |
+| (r), (yyy) 11.5, D-31 | A shard of an older build refuses a player's records after the commit, and the player is stranded. | 1, 3 | read in the code | only in a cluster of mixed builds: D-31's floor at PREPARE, an SL6 question (Q4) |
+| (ll) | System 7 is cut off from the orchestrator past its lease while its hull flies out. The re-home lands the hull in the galaxy, and System 7 still simulates it until the links come back. | 2 | read in the code | in reach: F7-2 (F1c) |
+| (jj), (hhhh), (mm) | The galaxy adopts a hull at fence 9 and dies. System 7 restarts on another machine and gets the hull's key again at fence 1. The galaxy comes back and keeps a copy. | 2 | RUN (G-STALE-HULL row 6) | in reach: F7-3 |
+| (ooooo) | The orchestrator dies between a late promote and its order to demote. The galaxy keeps a second player. | 2 | read in the code | in reach: F7-4 |
+| (ww) | A player walks from realm A to B, to C and back to B. A keeps a copy of the player at its seam, and A's players see it. | 2 | read in the code | in reach: F7-5, after its red run |
+| (dddd), (eeee) | A late copy of a hull's placing step and a late copy of its head come together. A realm that the hull left places it again. | 2, 3 | RUN in a unit rig | S0 reads whether the transport's contract allows the pattern; class 2 only if it does |
+| (cccc) | A crate's late request and a late copy of its batch come after two restarts. The galaxy holds a second crate. | 2 | read in the code | the owner's word: SL6 on the release's proof (Q3) |
+| (yyyy) | A player turns back in the tick after its shard asked for the hand-over. Its stick is dead for 28 ticks. A hull flies into the galaxy and back. | 3 | RUN | ✅ CURED BY F6-3 (§3.86 item 6, RUN; committed and pushed on PH58's word) |
+| (ssss), D-36 | A player's next hand-over starts before the end of the one before it. The older one waits for ever. | 3 | read in the code | in reach: F6-5 |
+| (tttt), (ffff), D-36 | The galaxy's shard restarts under its own number during a player's hand-over. The player's stick never answers again. | 3 | read in the code | in reach: F6-5 |
+| (wwww) | The orchestrator dies 2 ticks after a re-home. The stick stays dead until the player's next crossing. | 3 | read in the code | in reach: F6-5 |
+| D-34 (A1) | A player logs out after a crossing. The detach goes to the old shard, and the new shard keeps the session's entry until its lease check. | 4 | read before F4 | in reach: F6-5 reads it again (F4 moved the route) |
+| (vvvv) | 1 000 players stand in the galaxy. One player with no new frame holds a newcomer's hand-over back, and each tick passes over all sessions. | 3, 4 | read in the code | in reach: F6-4 |
+| (rrrrr) | 100 players stand on the home planet when their gateway's machine dies. Their bodies stay there for ever. | 3 | read in the code | in reach: F7-6 |
+| (sssss) | The orchestrator dies in the tick in which it ends a logged-out player's hand-over. System 7 keeps the body. | 3 | read in the code | in reach: F7-6 (D-3's net) |
+| (dd), (uuuuu) | A player walks into its planet, and the planet's shard dies after the commit. The hand-over waits for the planet's next shard, and nothing resumes it there. | 3 | read in the code | in reach: F7-7 |
+| (kk) | A static node dies for good. Its hulls' keys stay, so no shard can hold those hulls again, and each hull costs a row read at each tick. | 3, 4 | read in the code | in reach: F7-8, after F7-3 |
+| (z) | A re-home's target refuses the thing, and the saga sends it again without end. | 3 | read in the code | a refusal comes only from a defect or a mixed build: with D-31 (Q4) |
+| (qqqqq) | The gateway is cut off past its leases while a player flies into the galaxy. The player is removed as at a log-out. | 3 | read in the code | P3: a session that resumes after an outage (D-37) |
+| (vvvvv) | 500 players log in at the start of a 2 s cut. The planet's shard sends 50 000 held messages and passes over all its copies at each tick. | 4 | read in the code | in reach: F7-9 |
+| (qqqq) | A shard with 10 000 players searches all of them at each step of a hand-over. | 4 | RUN (1.0 to 1.3 µs at 1 000) | in reach: F7-9 |
+| (mmmmm) | 100 players come back from a galaxy whose links were cut. The galaxy keeps 100 fenced copies. | 4 | read in the code | in reach: F7-9 |
+| (xxxx) | A hull crosses three times. Its realm keeps a second lifecycle row and never shuts down. | 4 | RUN | the owner's word on the ruling of 2026-08-15 item 11 (Q2) |
+
+CLASS 5, registered, with no build in this design:
+- Bounded steps: (b) over the gap, (e), (f), (g), (k), (y), (ee), (hh), (gggg), (jjjj), (xxx), (yyy) 11.2 to 11.4,
+  (nnnnn), (ccc), (ddd), (eee), (fff), (zz) and ★ (wwwww) (F6-3's build: a gentle turn crosses twice). Example: (y), a
+  player resumes 16.2 m behind its flushed place after a shard's death at a cruise.
+- The reach of a test: (p), (u), (yy), (uu), (iiii), (ddddd), and (aaaaa) and (ppppp), which join S0.
+- A check of the harness: (aaaa), settled in S0. An instrument: (bbbbb).
+- Conditions on a later step: (aaa), M4 (f) (the seat, S1.7); (ttttt) (D-37's Slice 4); (zzzz) and D-34 (A2) (P3
+  and P7); D-23's keyed map (the SIGNALS slice); D-35 (P8).
+
+**4. The order** (the track's decisions under PH30).
+1. F6-3, the quick turn (§3.86 item 6). Its design and its gates exist, and PH57's record names it next. ★ BUILT AND RUN
+   (2026-12-18; committed and pushed on PH58's word): every gate PASS, and each control FAILED as predicted. A gentle
+   turn still crosses twice: (wwwww), class 5.
+2. S0, THE SWEEP'S TOOL, and its first run (section 5). Its red seeds give the later parts their red runs, or they
+   find new items.
+3. Class 1 in reach: F7-1.
+4. Class 2 in reach: F7-2, F7-3, F7-4 and F7-5, and (dddd) and (eeee) if S0 puts them in class 2.
+5. Class 3 in reach: F6-5, F7-6, F7-7, F7-8 and F6-4.
+6. Class 4 in reach: F7-9.
+7. THE CLOSE (section 6), then the owner's questions together, then the physics.
+- EACH PART: its red run first (a pinned seed of the sweep, or a cell), its build, its controls and its records. At
+  its end it switches on its class of faults in the sweep. Each part states what a crash of each machine loses and its
+  cost for each thing at each tick (PH35). No part names a kind of thing, a kind of realm or a body (PH55). A part that
+  needs a new field, a new arm or a new row in a store asks SL6 first, and it waits for the answer.
+- WHY THIS ORDER: a loss is the worst outcome for a player, then a double, then a strand, then a cost. The sweep comes
+  before the cures, because its red seeds find the faults that nobody has read yet. Example: a seed in which a cut and
+  a log-out come together can show a strand that no item names.
+
+**5. S0: the sweep of random faults over the real crossing path** (G-SWEEP; the closing gate's tool).
+- THE RIGS: the matrix's two rigs, moved into `vd_tests` with no change, so the matrix and the sweep build the same
+  topology:
+  - Rig A: System 7, the galaxy and System 8 on their own shards, a hull's realm on its own node, one spare node, the
+    orchestrator with its store, the gateway and two clients.
+  - Rig B: a planet in System 7 on two shards, one spare node, the orchestrator with its store, the gateway and one
+    client.
+- THE THINGS: in each rig, a player that a client's stick moves and a crate (a loose thing) on a line that crosses the
+  seams. In rig A, also a hull that its pilot (the second client) flies by the stick, as in M4. S0's build checks
+  that the rig takes two clients.
+- THE MOTION: the seed draws each stick as a list of moves (a direction and a length of 5 to 200 ticks) that cross
+  each seam more than once. One move in four turns back 1 to 3 ticks after the thing's request (the quick turn). The
+  seed also draws the crate's line and its speed.
+- THE TAPE: the seed draws 0 to 6 faults, each with its start and its length, from the classes that are switched on:
+  - F-a, a cut of one link in both directions: a shard and the orchestrator, two shards, the gateway and a shard, or
+    the gateway and the orchestrator. It lasts 1 to 400 ticks, so some cuts outlast a lease.
+  - F-b, a shard crashes and comes back under its own number with its file after 3 to 60 ticks.
+  - F-c, a shard dies for good, and the spare takes its realm (as G-NEW-SHARD does).
+  - F-d, the orchestrator crashes and comes back from its store.
+  - F-e, a client logs out and logs in again (B145: a new player).
+  - F-f, the gateway dies, and its clients log in again (switched on by F7-6, which also decides its form in the rig).
+- THE TRANSPORT'S CONTRACT (★ a change of the test fabric; it closes (ppppp)): the sweep's fabric gives the contract of
+  `vd_sim::io::Transport` and nothing more. One lane (a peer and a class) keeps its order through a cut and a retry,
+  and two classes have no order between them: the seed draws their order, as the mesh's one stream for each lane
+  allows. Today the fabric drains one queue for all classes, and it does not keep a lane's order through a cut. Each
+  existing test keeps today's fabric.
+- THE LAWS AT EACH TICK (HR2's laws; a crashed or dead node is excluded, as the oracle excludes it today):
+  - L1, ONE HOLDER: at most one live shard simulates each thing. The one stated exception is G-FORMER-HOLDER's bound of
+    2 ticks (a late promote and its order on two lanes). The bound is never widened.
+  - L2, NOTHING LOST: a live shard holds each thing, or a crashed shard that comes back with its file holds it, or a
+    hand-over holds its bytes. A thing that a log-out or the end of its session removes is not lost.
+  - THE ACCOUNTED LOSSES (counted and reported in each seed, not red until their words come): a crate that D-7d's
+    abandon removes ((oooo), Q1); and a thing whose bytes were only in the memory of a shard that crashed or died
+    ((cc), D-37's cell 3: a player anywhere in that shard, or a crate in motion or before its dwell's proof; P7).
+    Example: System 7's shard crashes while a player stands there. The player is an accounted loss of P7, and the
+    sweep logs its client in again (B145), so the laws go on with the new player.
+- THE LAWS AFTER THE TAPE (the tape's last fault ends at tick T):
+  - L3, EACH HAND-OVER ENDS: every hand-over has ended at T + B_end. B_end is the sum of the armed deadlines (the
+    death's confirmation, the abort budget, the re-drive budget and the ledger's window). S0 writes it before its first
+    run, and nobody tunes it to pass.
+  - L4, NOTHING LEFT: at T + B_end + W + 16 ticks, the census of the hand-overs is nought (`hand_over_census`), no
+    shard keeps a fenced copy or a copy with no client, and no node keeps an entry of an ended session.
+  - L5, THE STICK ANSWERS: at T + B_end, a change of each live client's stick moves the thing that the stick drives
+    within 6 ticks.
+  - A READING, NOT A LAW: the largest drawn step of each player, with the fault before it. A shard's death can bring
+    (y)'s step, which is registered.
+- THE SEEDS: a run draws N seeds for each rig. S0 sets N from its first timing, so that one run takes at most 30
+  minutes on this machine with 3 test threads (B74: a targeted run). A red seed replays bit for bit from its seed (the
+  ChaosRunner's rule). The track cuts its tape to the smallest red form (it drops each fault in turn while the same law
+  still fails). Then the track pins it as a named test that stays (vd-tests never deletes a scenario), and classes it:
+  an item of the list, or a new item with its letter.
+- BEFORE THE FIRST RUN: (aaaa) is settled. Either the promote anchors a re-shipped copy at the shard's own realm
+  fence, or the check reads the hand-over's fence. S0's build decides which, with its red run. (aaaaa): the rigs arm
+  no reconciler, so a realm that stops is not in the tape (registered).
+- THE FIRST RUN: on the code after F6-3, with F-a to F-e switched on (the ends of each of them are built).
+- THE PREDICTIONS (written before the run):
+  - P1: each red seed belongs to an item of the list, or it is a new item.
+  - P2: L2 holds in every seed, apart from the accounted losses. No fault of the tape refuses a crossing after its
+    commit.
+  - P3: L1 fails only where a hull's parent is cut off from the orchestrator past its lease during the hull's
+    hand-over ((ll)), or where the orchestrator dies inside (ooooo)'s window.
+  - P4: L3 or L5 fails only by (ssss), (tttt), (ffff), (vvvv) or (wwww).
+  - P5: L4 fails only by (mmmmm), by D-34 (A1), by (rrrrr)'s form (a cut of the gateway past its leases leaves the
+    body of a player that was in no hand-over), or by a fenced or stale copy of an item of the list.
+- THE CONTROLS (the sweep must catch a known fault): (1) F6-1's order to demote turned off: L1 fails in at least one
+  seed with a cut. (2) F6-2's rule turned off: L4 fails in at least one seed with a log-out in a cut. (3) Today's
+  fabric in place of the contract's fabric: a reading of what today's fabric hides, with no prediction.
+- THE COST: the sweep is a test, and it adds no line to the game. Its time is N times the time of one seed (measured
+  in S0).
+
+**6. The close.**
+- THE CROSSING CLOSES WHEN:
+  - (a) four runs of new seeds pass, N seeds for each rig, with every class of faults switched on;
+  - (b) the list holds no item of classes 1 to 4 that the track can cure with no later phase and no word of the
+    owner;
+  - (c) every pinned red seed passes;
+  - (d) the records of each part are written.
+- THEN THE OWNER'S QUESTIONS COME TOGETHER, each with the track's recommendation:
+  - Q1 (oooo): may a living source keep a crate whose destination died in its first round trips? This changes D-7d's
+    LOCKED choice 1. The track recommends yes.
+  - Q2 (xxxx): may the realm lifecycle refuse a demand from a realm that is not the realm's parent? Today the check
+    only counts it, by the ruling of 2026-08-15 item 11. The track recommends yes, so that a hull's realm can shut down
+    by its own emptiness.
+  - Q3 (cccc): the track looks first for a form with no new data. If none exists, it asks SL6 for the release's proof
+    (what the source held), with its measured size.
+  - Q4 (r), (z), (yyy) 11.5 and D-31: the version floor at PREPARE for a cluster of mixed builds (SL6). The track
+    recommends to wait until mixed builds are planned, because one cluster runs one build today.
+- THE ITEMS THAT WAIT FOR A LATER PHASE stay registered with their reasons: (eeeee), (cc) and D-37's cell 3 (P7);
+  (qqqqq) (P3); (zzzz) and D-34 (A2) (P3 and P7); (ttttt) (D-37's Slice 4); (aaa) (the seat); D-23's keyed map (the
+  SIGNALS slice); D-35 (P8).
+- THE LIMITS OF THE CLOSE (stated now): the sweep runs in one process on the memory fabric, with no real socket and no
+  real disk (a real run is owed in the cluster session, (ddddd)). Its faults are those of the transport's contract and
+  of a machine's death. A corrupt disk, a clock past its bound, a mixed build and a hostile node are outside it. A
+  count of seeds proves no absence of faults. It bounds what the classes of the tape can find.
+- THEN THE PHYSICS (PH57 item 4): step 1's close (the owed runs, the cluster session and the window session, each on
+  the owner's word), then step 2, the air, with (iiiii) first.
+
+**7. The parts F7-1 to F7-9.** Each part gets its full design and its gates at its turn, after its red run. None
+adds a field or an arm on the wire.
+- F7-1 (ff), THE REFUSED HULL COMES BACK: (a) a shard's adopt of a hull reads "a realm that this shard holds", not
+  "the shard's own realm" (the co-host's refusal); (b) a promote acknowledges a key only where the shard holds the
+  thing of that key, for every key; (c) a refusal after the commit becomes a re-home to the realm that the thing came
+  from: the hand-over holds the bytes, and F1's re-home lands them by the table of kinds. Example: a pilot flies a
+  hull into a planet's realm that System 7's shard co-hosts. Before: the hull is gone. After: the hull lands in the
+  planet's realm, and at a refusal for bad bytes it comes back to System 7. A crash loses nothing more: the
+  orchestrator's store holds the bytes. The cost is nothing at a tick.
+- F7-2 (ll), A REALM THAT FENCES ITSELF STOPS EACH CHILD THAT IT HOLDS BY A LEASE (F1c): at D-3's self-fence, the realm
+  also stops simulating each child whose lease it holds, so that only F1b's head rule can give the child back.
+  Example: System 7 is cut off past its lease while its hull flies out. At the lapse it stops the hull, the re-home
+  lands the hull in the galaxy, and one shard holds it. The cost is one pass over the realm's leased children at its
+  self-fence, once and not at each tick.
+- F7-3 (jj), (hhhh), (mm), A REVOKE KEEPS THE KEY'S FENCE: the directory's next grant of a key with no record starts
+  past the largest fence that the directory gave that key. Its form (one stored number for the directory, or a kept
+  fence for each revoked key) is decided at its design with its cost and its bound. Example: in (jj), the galaxy reads
+  "System 7 at fence 11" and releases its copy. No data crosses; one value goes into the orchestrator's own store.
+- F7-4 (ooooo): its design reads the two windows in the code first.
+- F7-5 (ww): its design reads the registration of a copy at the seam first.
+- F7-6 (rrrrr), (sssss), A SESSION THAT ENDS ENDS EVERYWHERE: when the reaper revokes a session's head (its gateway
+  died, or it was cut off past its leases), the orchestrator ends the session as a log-out ends it (F6-2's end). The
+  gateway's own self-fence (D-3) ends the same sessions at the gateway. And D-3's net: a refused renewal of a thing's
+  lease is answered with the thing's head on the existing reply (today a renewal gets no reply at all), so F6-2's rule
+  removes the copy. Example: the gateway of 100 players dies, and their 100 bodies leave as at a log-out (B145's
+  interim; at P7 a log-out saves the player). The cost is one head for each refused renewal, at the renewal's
+  interval. The reply's arm exists, and the head already goes to the shards, so no new data crosses.
+- F7-7 (dd), (uuuuu), A HAND-OVER THAT WAITS FOR A REALM'S OWNER RESUMES AT ITS NEXT OWNER: when the directory's head of
+  the destination realm names a new live shard, the waiting hand-over sends its re-home there with the bytes (the pose
+  in that realm's own frame). A missing record reads as "no owner". Example: a player walks into its planet, the
+  planet's shard dies after the commit, the spare takes the planet, and the player lands there.
+- F7-8 (kk), A DEAD NODE'S KEYS ARE REVOKED: the reaper's force-reap of a node revokes each key that it held, with
+  F7-3's kept fence, so that a parent's berth row can take its hull again. Its design first reads whether a static
+  node exists in a real cluster.
+- F7-9 (vvvvv), (qqqq), (mmmmm), NO PASS OVER ALL AT EACH TICK: an index of the copies that wait for the directory,
+  each asked again after a retry interval and not at each tick; an index by the thing in the session's book; and a
+  fenced copy that never simulated leaves at the rows' life W (`stub/lives.rs`). Each is measured before and after at
+  10 000 copies and 10 000 players.
+
+**8. The wire and the stores.** No part adds a field, an arm or a minor on the wire. F7-3 adds one value to the
+orchestrator's own store (no data crosses a realm). A part that finds that it needs more asks SL6 first.
+
+**9. The runs.** Targeted only (B74): the sweep's runs, the cells and the unit gates that each part names, and each
+control. HR5's coverage and the cluster gates stay owed.
 
 ## 4. What a player and the owner see change
 

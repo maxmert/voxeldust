@@ -21,8 +21,8 @@ use vd_sim::io::{Inbound, MsgClass, Store};
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
 use vd_sim::saga::{self, BatchHandoffPhase, SagaEvent, SagaState};
 use vd_wire::intershard::{
-    CopyOutcome, InterShardFlow, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP, TransferAck,
-    TransientCopy, TransientCrossingRequest,
+    CopyOutcome, FLUSH_SOURCE_STEP, InterShardFlow, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP,
+    TransferAck, TransientCopy, TransientCrossingRequest,
 };
 use vd_wire::seams::transfer_control::TransferControlAck;
 
@@ -329,6 +329,29 @@ fn promoter(live: &LiveSaga) -> Option<NodeId> {
     }
 }
 
+/// ★ F6-3, THE SOURCE'S REFUSAL OF ITS FLUSH (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): whether a
+/// `TransferAck::Rejected` at `FLUSH_SOURCE_STEP` from node `from` cancels its saga. It cancels only when all three
+/// hold: the saga is live, `from` is its source, and the saga still waits for its flush (`Freezing` with no flush
+/// landed). Each refusal that cancels is counted (`flush_refusals`), and each other one too (`flush_refusals_foreign`).
+/// One lookup; no walk.
+///
+/// Example: a player turns back 1 m inside System 7's edge just after System 7 asked to hand it to the galaxy. At the
+/// flush the player is inside System 7 again, so System 7 refuses its flush and the orchestrator cancels the hand-over:
+/// the gateway thaws the player's stick at once, and no hand-over stays open. The same refusal from the galaxy's shard,
+/// or after the flush landed, changes nothing and is counted.
+pub(crate) fn flush_refusal_cancels(
+    runtime: &mut SagaRuntimeRes,
+    from: NodeId,
+    transfer: TransferId,
+) -> bool {
+    let cancels = runtime.sagas.get(&transfer).is_some_and(|live| {
+        (live.ctx.source == from) & matches!(live.state, SagaState::Freezing { flushed: false, .. })
+    });
+    runtime.flush_refusals += u64::from(cancels);
+    runtime.flush_refusals_foreign += u64::from(!cancels);
+    cancels
+}
+
 /// ★ D10: the event of a proof whose sender and phase pass ([`proof_for`]); `own_id` says whether it names the saga's
 /// own id (0 for the query).
 fn proof_event(outcome: CopyOutcome, own_id: bool) -> Option<SagaEvent> {
@@ -534,6 +557,26 @@ pub fn drive_sagas_core(
                     transfer_id,
                     drop_applied_event(step_id),
                 );
+            }
+            // ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): THE SOURCE'S REFUSAL OF ITS FLUSH. A source
+            // answers a flush whose crossing is not true any more at once (`stub::saga_arms::answer_not_true`); the
+            // hand-over is cancelled where [`flush_refusal_cancels`] says so. Any other `Rejected` falls to the drop below.
+            Ok(InterShardFlow::TransferAck(TransferAck::Rejected {
+                transfer_id,
+                step_id: FLUSH_SOURCE_STEP,
+                ..
+            })) => {
+                if flush_refusal_cancels(&mut runtime, from, transfer_id) {
+                    deliver(
+                        &mut runtime,
+                        &mut dir.0,
+                        &mut outbox,
+                        epoch,
+                        now,
+                        transfer_id,
+                        SagaEvent::Cancel,
+                    );
+                }
             }
             // The DEST's crossing ack: the dest journal is the exactly-once dedup. Release is NOT
             // gated on this ack — it rides the ordered `PromoteAck` (1d.5b.1) instead. The crossing
