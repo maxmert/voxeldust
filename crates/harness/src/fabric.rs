@@ -14,12 +14,17 @@
 //! - CONSERVATION: every accepted send is at all times exactly one of {acked,
 //!   in flight, awaiting redelivery, returned unreachable} — asserted by tests and
 //!   the oracle every step; nothing can leak.
+//! - ★ THE TRANSPORT'S CONTRACT AND NOTHING MORE ([`FaultFabric::with_lane_order`]; S0, the physics track's step 1
+//!   plan §3.87 section 5): one lane (a sender, a receiver and a class) delivers in the order of its sends through a
+//!   cut, a crash of its receiver, a dropped attempt and a delay, and the seed draws the order between two lanes. A
+//!   fabric made by [`FaultFabric::new`] keeps today's delivery: one order for all classes, and each message retries on
+//!   its own (so a cut can reorder a lane). Every existing scenario keeps today's fabric.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use vd_core::rng::SplitMix64;
 use vd_core::{MsgId, NodeId, TickId};
-use vd_sim::io::{Bytes, Inbound, MsgClass, SendError, Transport};
+use vd_sim::io::{Bytes, Inbound, MsgClass, Reliability, SendError, Transport};
 
 /// Per-link fault policy. Default: a perfect link (no faults, next-tick delivery).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +149,48 @@ pub struct FabricStats {
     /// Delivery attempts deferred because the receiver buffer was full (receiver
     /// back-pressure — held in the unacked ledger, redelivered later, never lost).
     pub receiver_buffer_full: u64,
+    /// ★ S0's H20: the notices that the re-dials of a [`Redial`] gave to senders whose peer they could not reach.
+    pub redial_notices: u64,
+    /// ★ S0's H22: the messages that a sender's lanes still held when its process died or was rebuilt, with a
+    /// [`Redial`]: they died with the process's memory (the shipped bins wire no durable outbox), so no receiver takes
+    /// them.
+    pub dropped_with_sender: u64,
+}
+
+/// ★ THE SHIPPED MESH'S RE-DIALS (S0's H20; the physics track's step 1 plan, §3.88): when a sender's lanes cannot reach a
+/// peer (the link is cut, or the peer is crashed or dead), its transport dials the peer again at these ticks after its
+/// first attempt that did not reach it. From the re-dial `first_notice` on, each re-dial gives the sender one
+/// `NodeUnreachable` notice for each of its reliable lanes toward the peer that holds a message, as the io-prod mesh does
+/// for each lane with an unacked window (`vd_io_prod::mesh`, the notice after its confirmation retries). The messages stay
+/// on their lanes; a delivery toward the peer starts the count again.
+///
+/// **Example.** At 20 ticks a second, the mesh's backoff of 50 ms that doubles up to 5 s dials again 1, 3, 7, 15, 31, 63,
+/// 127 and 227 ticks after System 7's first held message to a galaxy that a cut hides, and then every 100 ticks. From the
+/// third re-dial on, System 7 gets a notice for each held reliable lane: at 7, 15, 31, ... ticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Redial {
+    /// The ticks of the re-dials after the first held attempt, first to last; each is larger than the one before it.
+    pub fires: Vec<u64>,
+    /// The spacing of the re-dials after the last of `fires` (the backoff's cap); at least 1.
+    pub then_every: u64,
+    /// The first re-dial, counted from 1, that gives notices (the mesh's confirmation retry).
+    pub first_notice: usize,
+}
+
+impl Redial {
+    /// How many re-dials fell within `elapsed` ticks after the first held attempt.
+    ///
+    /// **Example.** With the re-dials at 1, 3 and 7 ticks and then every 100: 0 within 0 ticks, 2 within 3, 3 within 99,
+    /// 4 within 107.
+    #[must_use]
+    pub fn fired_within(&self, elapsed: u64) -> usize {
+        let listed = self.fires.iter().take_while(|at| **at <= elapsed).count();
+        let last = self.fires.last().copied().unwrap_or(0);
+        let past_the_list = (listed == self.fires.len()) & (elapsed > last);
+        let beyond =
+            u64::from(past_the_list) * (elapsed.saturating_sub(last) / self.then_every.max(1));
+        listed + usize::try_from(beyond).unwrap_or(usize::MAX)
+    }
 }
 
 /// ★ A MESSAGE THAT A SENDER SENT, KEPT FOR A SCENARIO (the physics track's slice 2, part 2d; G-RETIRED): its sender, its
@@ -161,6 +208,48 @@ pub struct SentCopy {
     pub class: MsgClass,
     /// Its bytes, as they were sent.
     pub bytes: Bytes,
+}
+
+/// One lane of the transport's contract: the sender, the receiver and the class.
+type LaneKey = (NodeId, NodeId, MsgClass);
+
+/// ★ THE LANES OF THE TRANSPORT'S CONTRACT (S0, G-SWEEP; the physics track's step 1 plan, §3.87 section 5): a fabric
+/// made by [`FaultFabric::with_lane_order`] gives the contract of [`Transport`] and nothing more. One lane delivers in
+/// the order of its sends, through a cut, a crash of its receiver, a dropped attempt and a delay. The order between two
+/// lanes is a draw of the fabric's seed.
+///
+/// **Example.** System 7's shard sends two flushes (class `Saga`) and a membership beat (class `Membership`) to the
+/// orchestrator during a cut. After the cut, the two flushes come in the order of their sends, but the beat can come
+/// before them, between them or after them, as the seed draws.
+#[derive(Debug, Default)]
+struct Lanes {
+    /// Each lane's accepted messages that are not in the receiver's inbound, in the order of their sends: the message's
+    /// global sequence and the earliest tick of its delivery (the tick after its send, and the link's delay draw).
+    waiting: BTreeMap<LaneKey, VecDeque<(u64, TickId)>>,
+    /// Each lane's messages that are in the receiver's inbound or drained, and not acked yet, in the order of their
+    /// sends. A crash of the receiver puts them back at the front of the lane, so the lane sends them again first.
+    landed: BTreeMap<LaneKey, VecDeque<u64>>,
+    /// The tick at which a lane tries its head again after an attempt that did not deliver (the transport's retry).
+    retry_at: BTreeMap<LaneKey, TickId>,
+    /// ★ S0's H20 ([`FaultFabric::with_lane_order_and_redial`]): the shipped mesh's re-dials. `None`: a peer that cannot
+    /// be reached gives no notice, and a dead peer bounces each message once (the lanes before H20).
+    redial: Option<Redial>,
+    /// ★ S0's H20: each sender and peer whose lanes cannot reach it now — the tick of the first held attempt, and how
+    /// many re-dials gave their notices.
+    unreachable: BTreeMap<(NodeId, NodeId), (TickId, usize)>,
+}
+
+/// What one attempt of a lane's head did.
+enum LaneAttempt {
+    /// The receiver is gone for good: the sender got the notice, and the message left the ledger.
+    Bounced,
+    /// The attempt did not deliver (a drop, a full receiver or a flap): the lane waits for its retry.
+    Held,
+    /// ★ S0's H20: the attempt did not reach the peer (the link is cut, or the peer is crashed, or dead in the redial):
+    /// the lane waits for its retry, and the re-dials count from the first such attempt.
+    Unreachable,
+    /// The receiver takes this many copies of the message (two when the link duplicates it).
+    Delivered(usize),
 }
 
 #[derive(Debug)]
@@ -181,6 +270,9 @@ struct FabricInner {
     /// The messages kept for a scenario, in the order of their sends, with the one class that is kept. `None`: no
     /// scenario keeps them (the default).
     kept: Option<(MsgClass, Vec<SentCopy>)>,
+    /// ★ The lanes of the transport's contract ([`FaultFabric::with_lane_order`]). `None`: today's delivery, through
+    /// `inflight` and `redeliver_at`.
+    lanes: Option<Lanes>,
 }
 
 /// The fabric: cloneable handle (one shared instance per topology).
@@ -192,6 +284,51 @@ pub struct FaultFabric {
 impl FaultFabric {
     #[must_use]
     pub fn new(seed: u64, retry_delay_ticks: u64) -> FaultFabric {
+        FaultFabric::build(seed, retry_delay_ticks, None)
+    }
+
+    /// ★ A FABRIC THAT GIVES THE TRANSPORT'S CONTRACT AND NOTHING MORE (S0, G-SWEEP; the physics track's step 1 plan,
+    /// §3.87 section 5; it closes D-PHYS-1 (ppppp) for the sweep): one lane (a sender, a receiver and a class) keeps the
+    /// order of its sends through a cut, a crash of its receiver, a dropped attempt and a delay, and the seed draws the
+    /// order between two lanes. It is at least once, as [`new`](Self::new)'s fabric is: a message that a crash of its
+    /// receiver lost is sent again, in its lane's order.
+    ///
+    /// **Example.** A player's hand-over from System 7 into the galaxy sends a request and then a flush on the `Saga`
+    /// lane to the orchestrator while the link is cut. Today's fabric can deliver the flush first after the cut, because
+    /// each message retries on its own; this fabric delivers the request first, as the real mesh's one stream for each
+    /// lane does.
+    #[must_use]
+    pub fn with_lane_order(seed: u64, retry_delay_ticks: u64) -> FaultFabric {
+        FaultFabric::build(seed, retry_delay_ticks, Some(Lanes::default()))
+    }
+
+    /// ★ S0's H20 (the physics track's step 1 plan, §3.88): [`with_lane_order`](Self::with_lane_order)'s fabric, whose
+    /// sender learns of a peer that it cannot reach as the shipped mesh tells it (`vd_sim::io`'s contract: a peer's
+    /// death, a link's partition "surfaces as `Inbound::NodeUnreachable` on a later drain"). While a sender's lanes
+    /// cannot reach a peer, the sender gets the notices of `redial`'s re-dials; the messages stay on their lanes and land
+    /// after the heal or the restart. A dead peer is held the same way: the mesh keeps its window and dials again.
+    ///
+    /// **Example.** A cut hides the galaxy from the orchestrator for 400 ticks. With the shipped re-dials at 20 ticks a
+    /// second, the orchestrator gets a notice for each of its held reliable lanes toward the galaxy 7, 15, 31, 63, 127 and
+    /// 227 ticks after its first held message, then every 100 ticks. Its liveness counts each notice, so with two held
+    /// lanes it latches the galaxy dead at 15 ticks (the third notice), and with one held lane at 31 ticks.
+    #[must_use]
+    pub fn with_lane_order_and_redial(
+        seed: u64,
+        retry_delay_ticks: u64,
+        redial: Redial,
+    ) -> FaultFabric {
+        FaultFabric::build(
+            seed,
+            retry_delay_ticks,
+            Some(Lanes {
+                redial: Some(redial),
+                ..Lanes::default()
+            }),
+        )
+    }
+
+    fn build(seed: u64, retry_delay_ticks: u64, lanes: Option<Lanes>) -> FaultFabric {
         FaultFabric {
             inner: std::sync::Arc::new(std::sync::Mutex::new(FabricInner {
                 endpoints: BTreeMap::new(),
@@ -205,6 +342,7 @@ impl FaultFabric {
                 retry_delay_ticks: retry_delay_ticks.max(1),
                 stats: FabricStats::default(),
                 kept: None,
+                lanes,
             })),
         }
     }
@@ -275,6 +413,8 @@ impl FaultFabric {
             ep.killed = true;
             ep.crashed = true;
         }
+        inner.lanes_back_to_waiting(id);
+        inner.lanes_die_with_sender(id);
     }
 
     /// Crash a node (volatile; resurrectable). The topology decides WHEN within a
@@ -289,6 +429,7 @@ impl FaultFabric {
             ep.inbound.clear();
             ep.drained_pending_ack.clear();
         }
+        inner.lanes_back_to_waiting(id);
     }
 
     /// Re-attach a FRESH transport for an already-registered node — the kill-9-REBUILD analog (D-6): the
@@ -312,6 +453,9 @@ impl FaultFabric {
         ep.drained_pending_ack.clear();
         ep.crashed = false;
         ep.killed = false;
+        inner.lanes_back_to_waiting(id);
+        inner.lanes_die_with_sender(id);
+        inner.lanes_fresh_dials(id);
         FabricTransport {
             local: id,
             fabric: self.clone(),
@@ -383,6 +527,9 @@ impl FaultFabric {
     pub fn pump(&self, now: TickId) -> usize {
         let mut inner = self.lock();
         inner.now = now;
+        if inner.lanes.is_some() {
+            return inner.pump_lanes(now);
+        }
 
         // 1. Schedule redeliveries for unacked messages whose retry came due
         //    (deadlines for already-acked messages are simply discarded here).
@@ -450,24 +597,333 @@ impl FabricInner {
         self.stats.accepted += 1;
         self.unacked.insert(global_seq, msg.clone());
         let now = self.now;
-        self.schedule_attempt(msg, now);
+        if self.lanes.is_some() {
+            let ready_at = self.draw_ready_at(from, to, now);
+            self.lanes
+                .as_mut()
+                .expect("the lane mode was just checked")
+                .waiting
+                .entry((from, to, class))
+                .or_default()
+                .push_back((global_seq, ready_at));
+        } else {
+            self.schedule_attempt(msg, now);
+        }
         msg_id
     }
 
     /// Queue one delivery attempt, applying delay policy.
     fn schedule_attempt(&mut self, msg: Tracked, now: TickId) {
-        let policy = self
-            .policies
-            .get(&(msg.from, msg.to))
-            .copied()
-            .unwrap_or_default();
+        let deliver_at = self.draw_ready_at(msg.from, msg.to, now);
+        self.inflight.insert((deliver_at, msg.global_seq), msg);
+    }
+
+    /// The tick of an attempt's delivery: the next tick, and the link's delay drawn from the seed.
+    fn draw_ready_at(&mut self, from: NodeId, to: NodeId, now: TickId) -> TickId {
+        let policy = self.policies.get(&(from, to)).copied().unwrap_or_default();
         let extra = if policy.max_extra_delay_ticks > 0 {
             self.rng.range_u64(0, policy.max_extra_delay_ticks + 1)
         } else {
             0
         };
-        let deliver_at = TickId(now.0 + 1 + extra);
-        self.inflight.insert((deliver_at, msg.global_seq), msg);
+        TickId(now.0 + 1 + extra)
+    }
+
+    /// ★ ONE TICK OF THE LANES (the transport's contract; [`FaultFabric::with_lane_order`]): each lane whose retry is due
+    /// delivers its due messages in the order of its sends until an attempt does not deliver. Then each receiver takes the
+    /// tick's deliveries of its lanes in an order that the seed draws, and each lane's own order is kept. Returns the
+    /// number of copies that reached an inbound.
+    fn pump_lanes(&mut self, now: TickId) -> usize {
+        let mut lanes = self.lanes.take().expect("the lane mode");
+        // ★ S0's H22: with a redial, a crashed or dead sender sends nothing: its process does not run.
+        let hold_down_senders = lanes.redial.is_some();
+        let due: Vec<LaneKey> = lanes
+            .waiting
+            .keys()
+            .copied()
+            .filter(|key| lanes.retry_at.get(key).is_none_or(|at| *at <= now))
+            .filter(|key| !(hold_down_senders & self.is_down(key.0)))
+            .collect();
+        let mut parts: BTreeMap<NodeId, Vec<VecDeque<(Tracked, usize)>>> = BTreeMap::new();
+        let mut incoming: BTreeMap<NodeId, usize> = BTreeMap::new();
+        for key in due {
+            let collected = incoming.entry(key.1).or_default();
+            let part = self.pump_lane(&mut lanes, key, now, collected);
+            parts.entry(key.1).or_default().push(part);
+        }
+        self.redial_notices(&mut lanes, now);
+        self.lanes = Some(lanes);
+        let mut released = 0usize;
+        for (to, mut queues) in parts {
+            queues.retain(|queue| !queue.is_empty());
+            while !queues.is_empty() {
+                let pick = usize::try_from(self.rng.range_u64(0, queues.len() as u64))
+                    .expect("a pick among the lanes fits a usize");
+                let (msg, copies) = queues[pick]
+                    .pop_front()
+                    .expect("a lane in the draw holds a delivery");
+                let receiver = self
+                    .endpoints
+                    .get_mut(&to)
+                    .expect("a delivery's receiver is registered");
+                receiver.delivered_total += copies as u64;
+                for _ in 0..copies {
+                    receiver.inbound.push_back(msg.clone());
+                }
+                released += copies;
+                queues.retain(|queue| !queue.is_empty());
+            }
+        }
+        released
+    }
+
+    /// One lane's due messages of this tick, in the order of its sends: its head is tried while it is due, and an
+    /// attempt that does not deliver holds the lane until its retry. `collected` counts the copies that the receiver
+    /// takes from all its lanes this tick (the receiver's bound counts them).
+    fn pump_lane(
+        &mut self,
+        lanes: &mut Lanes,
+        key: LaneKey,
+        now: TickId,
+        collected: &mut usize,
+    ) -> VecDeque<(Tracked, usize)> {
+        let policy = self
+            .policies
+            .get(&(key.0, key.1))
+            .copied()
+            .unwrap_or_default();
+        let mut part = VecDeque::new();
+        let hold_the_dead = lanes.redial.is_some();
+        let queue = lanes.waiting.entry(key).or_default();
+        while let Some(&(seq, ready_at)) = queue.front() {
+            if ready_at > now {
+                break;
+            }
+            let msg = self
+                .unacked
+                .get(&seq)
+                .cloned()
+                .expect("a waiting message of a lane is in the ledger");
+            match self.lane_attempt(&policy, &msg, now, *collected, hold_the_dead) {
+                LaneAttempt::Bounced => {
+                    queue.pop_front();
+                }
+                LaneAttempt::Held => {
+                    lanes
+                        .retry_at
+                        .insert(key, TickId(now.0 + self.retry_delay_ticks));
+                    break;
+                }
+                LaneAttempt::Unreachable => {
+                    lanes
+                        .retry_at
+                        .insert(key, TickId(now.0 + self.retry_delay_ticks));
+                    lanes.unreachable.entry((key.0, key.1)).or_insert((now, 0));
+                    break;
+                }
+                LaneAttempt::Delivered(copies) => {
+                    queue.pop_front();
+                    lanes.unreachable.remove(&(key.0, key.1));
+                    lanes.landed.entry(key).or_default().push_back(seq);
+                    *collected += copies;
+                    part.push_back((msg, copies));
+                }
+            }
+        }
+        if queue.is_empty() {
+            lanes.waiting.remove(&key);
+            lanes.retry_at.remove(&key);
+        }
+        part
+    }
+
+    /// ★ S0's H20: THE NOTICES OF THIS TICK'S RE-DIALS ([`Redial`]). For each sender and peer that its lanes cannot reach,
+    /// each re-dial from `first_notice` on that fell since the last notices gives the sender one notice for each of its
+    /// reliable lanes toward the peer that holds a message; the notice names the lane's head. Nothing without a redial.
+    ///
+    /// **Example.** The orchestrator holds a promote and a clock beat for a galaxy that a cut hides since tick 400. At
+    /// tick 407 (the third re-dial) it gets one notice for each of its two reliable lanes toward the galaxy, and two more
+    /// at ticks 415 and 431.
+    fn redial_notices(&mut self, lanes: &mut Lanes, now: TickId) {
+        let Some(redial) = lanes.redial.clone() else {
+            return;
+        };
+        let pairs: Vec<((NodeId, NodeId), TickId, usize)> = lanes
+            .unreachable
+            .iter()
+            .map(|(pair, (since, given))| (*pair, *since, *given))
+            .collect();
+        for (pair, since, given) in pairs {
+            let fired = redial.fired_within(now.0.saturating_sub(since.0));
+            let first = given.max(redial.first_notice.saturating_sub(1));
+            let heads: Vec<u64> = lanes
+                .waiting
+                .iter()
+                .filter(|((from, to, class), _)| {
+                    (*from == pair.0)
+                        & (*to == pair.1)
+                        & (class.reliability() == Reliability::Reliable)
+                })
+                .filter_map(|(_, queue)| queue.front().map(|(seq, _)| *seq))
+                .collect();
+            for _ in first..fired {
+                for seq in &heads {
+                    let msg = self
+                        .unacked
+                        .get(seq)
+                        .cloned()
+                        .expect("a waiting message of a lane is in the ledger");
+                    let notice_seq = self.next_global_seq;
+                    self.next_global_seq += 1;
+                    self.stats.redial_notices += 1;
+                    self.bounce_unreachable(&msg, notice_seq);
+                }
+            }
+            lanes.unreachable.insert(pair, (since, fired.max(given)));
+        }
+    }
+
+    /// One attempt of a lane's head: the faults of [`deliver_attempt`](Self::deliver_attempt), in its order and with its
+    /// draws, for a message that waits at the front of its lane. `hold_the_dead` (S0's H20, the redial): a dead receiver
+    /// holds the message as a cut does, and the re-dials give the notices.
+    fn lane_attempt(
+        &mut self,
+        policy: &LinkPolicy,
+        msg: &Tracked,
+        now: TickId,
+        collected: usize,
+        hold_the_dead: bool,
+    ) -> LaneAttempt {
+        let receiver_killed = self.endpoints.get(&msg.to).is_none_or(|e| e.killed);
+        if receiver_killed & hold_the_dead {
+            return LaneAttempt::Unreachable;
+        }
+        if receiver_killed {
+            self.unacked.remove(&msg.global_seq);
+            self.stats.unreachable_returned += 1;
+            self.bounce_unreachable(msg, msg.global_seq);
+            return LaneAttempt::Bounced;
+        }
+        if policy.flap_until_tick.is_some_and(|until| now.0 < until.0) {
+            let notice_seq = self.next_global_seq;
+            self.next_global_seq += 1;
+            self.bounce_unreachable(msg, notice_seq);
+            return LaneAttempt::Held;
+        }
+        let receiver = self
+            .endpoints
+            .get(&msg.to)
+            .expect("a receiver that is not killed is registered");
+        if policy.partitioned || receiver.crashed {
+            return LaneAttempt::Unreachable;
+        }
+        let full = receiver.inbound_capacity > 0
+            && receiver.inbound.len() + collected >= receiver.inbound_capacity;
+        if self.rng.chance(policy.drop_p) {
+            self.stats.attempts_dropped += 1;
+            return LaneAttempt::Held;
+        }
+        if full {
+            self.stats.receiver_buffer_full += 1;
+            return LaneAttempt::Held;
+        }
+        if self.rng.chance(policy.dup_p) {
+            self.stats.attempts_duplicated += 1;
+            return LaneAttempt::Delivered(2);
+        }
+        LaneAttempt::Delivered(1)
+    }
+
+    /// ★ A CRASH, A DEATH OR A REBUILD OF A RECEIVER PUTS ITS LANES' LANDED MESSAGES BACK AT THE FRONTS OF THEIR LANES
+    /// (the transport's contract): the process lost them, so each lane sends them again first, in their order, after
+    /// the transport's retry. A receiver that is gone for good bounces them to their senders, in their order; with the
+    /// re-dials of a [`Redial`] it holds them, as the shipped mesh keeps its window, and the re-dials give the notices.
+    /// Nothing in today's mode.
+    fn lanes_back_to_waiting(&mut self, id: NodeId) {
+        let now = self.now;
+        let retry = TickId(now.0 + self.retry_delay_ticks);
+        let Some(lanes) = self.lanes.as_mut() else {
+            return;
+        };
+        let keys: Vec<LaneKey> = lanes
+            .landed
+            .keys()
+            .copied()
+            .filter(|key| key.1 == id)
+            .collect();
+        for key in keys {
+            let landed = lanes.landed.remove(&key).unwrap_or_default();
+            let waiting = lanes.waiting.entry(key).or_default();
+            for seq in landed.into_iter().rev() {
+                waiting.push_front((seq, now));
+            }
+            lanes.retry_at.insert(key, retry);
+        }
+    }
+
+    /// ★ S0's H20: A REBUILT PROCESS DIALS WITH A FRESH BACKOFF — its transport is new, so the re-dials toward each peer
+    /// that it cannot reach count again from its next held attempt. Nothing in today's mode.
+    ///
+    /// **Example.** System 7's shard has been held from a cut galaxy for 300 ticks when its process is rebuilt. Its next
+    /// held message starts the count again, so its next notices come 7, 15 and 31 ticks later, not 100 ticks apart.
+    fn lanes_fresh_dials(&mut self, id: NodeId) {
+        let Some(lanes) = self.lanes.as_mut() else {
+            return;
+        };
+        lanes.unreachable.retain(|(from, _), _| *from != id);
+    }
+
+    /// ★ S0's H22: A PROCESS THAT DIES TAKES ITS HELD MESSAGES WITH IT (the transport's contract, with a [`Redial`]):
+    /// the messages that `id`'s lanes still hold were in its writer's memory, and the shipped bins wire no durable
+    /// outbox, so nobody sends them again — not the dead process, and not a rebuilt one, which sends again from its own
+    /// durable state. They leave the ledger, counted. A delivered message stays: its receiver holds it. Nothing without
+    /// a redial.
+    ///
+    /// **Example.** A cut hides System 7's shard from the galaxy while it sends three messages, and then System 7's
+    /// process dies. When the cut heals, the galaxy takes none of the three.
+    fn lanes_die_with_sender(&mut self, id: NodeId) {
+        let Some(lanes) = self.lanes.as_mut() else {
+            return;
+        };
+        if lanes.redial.is_none() {
+            return;
+        }
+        let keys: Vec<LaneKey> = lanes
+            .waiting
+            .keys()
+            .copied()
+            .filter(|key| key.0 == id)
+            .collect();
+        for key in keys {
+            let held = lanes.waiting.remove(&key).unwrap_or_default();
+            lanes.retry_at.remove(&key);
+            for (seq, _) in held {
+                self.unacked.remove(&seq);
+                self.stats.dropped_with_sender += 1;
+            }
+        }
+        lanes.unreachable.retain(|(from, _), _| *from != id);
+    }
+
+    /// Is `id` down now: crashed, or killed.
+    fn is_down(&self, id: NodeId) -> bool {
+        self.endpoints.get(&id).is_some_and(|ep| ep.crashed)
+    }
+
+    /// An acked message leaves its lane's landed messages (nothing in today's mode).
+    fn lane_acked(&mut self, msg: &Tracked) {
+        let Some(lanes) = self.lanes.as_mut() else {
+            return;
+        };
+        let key = (msg.from, msg.to, msg.class);
+        let landed = lanes
+            .landed
+            .get_mut(&key)
+            .expect("an acked message of a lane landed first");
+        landed.retain(|seq| *seq != msg.global_seq);
+        if landed.is_empty() {
+            lanes.landed.remove(&key);
+        }
     }
 
     /// Attempt delivery now: apply partition/drop/dup/death policies. Returns how
@@ -669,8 +1125,9 @@ impl FaultFabric {
             .expect("ack target is a registered endpoint");
         let acks = std::mem::take(&mut endpoint.drained_pending_ack);
         for seq in acks {
-            if inner.unacked.remove(&seq).is_some() {
+            if let Some(msg) = inner.unacked.remove(&seq) {
                 inner.stats.acked += 1;
+                inner.lane_acked(&msg);
             }
             // The redeliver_at deadline is left in place: the pump's due-retry scan
             // finds the seq acked (absent from `unacked`) and discards the deadline —
@@ -701,7 +1158,11 @@ impl FaultFabric {
     pub fn conservation_holds(&self) -> bool {
         let inner = self.lock();
         let outstanding = inner.unacked.len() as u64;
-        inner.stats.accepted == inner.stats.acked + inner.stats.unreachable_returned + outstanding
+        inner.stats.accepted
+            == inner.stats.acked
+                + inner.stats.unreachable_returned
+                + inner.stats.dropped_with_sender
+                + outstanding
     }
 }
 
@@ -1204,5 +1665,684 @@ mod tests {
         let fabric = FaultFabric::new(1, 1);
         let _x = fabric.register(A);
         let _y = fabric.register(A);
+    }
+
+    // ★ THE TRANSPORT'S CONTRACT (S0, G-SWEEP; the physics track's step 1 plan, §3.87 section 5): the lane mode.
+
+    const C: NodeId = NodeId(3);
+
+    /// A wire message from `from` on `class` that carries one byte.
+    fn wire(from: NodeId, class: MsgClass, byte: u8) -> Inbound {
+        Inbound::Wire {
+            from,
+            class,
+            bytes: vec![byte].into(),
+        }
+    }
+
+    /// Two sends on one lane during a cut, the heal, and the order in which the receiver gets them.
+    fn order_across_a_cut(fabric: &FaultFabric) -> Vec<Inbound> {
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        let cut = LinkPolicy {
+            partitioned: true,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(A, B, cut);
+        fabric.pump(TickId(1));
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        for t in 2..=4 {
+            fabric.pump(TickId(t));
+        }
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        for t in 5..=8 {
+            fabric.pump(TickId(t));
+        }
+        fabric.set_policy(A, B, LinkPolicy::default());
+        let mut got = Vec::new();
+        for t in 9..=20 {
+            fabric.pump(TickId(t));
+            got.extend(b.drain_inbound());
+            fabric.ack_survivor(B);
+        }
+        assert!(fabric.conservation_holds());
+        got
+    }
+
+    /// ★ ONE LANE KEEPS ITS ORDER THROUGH A CUT, and today's fabric does not (the control): there each message retries on
+    /// its own phase, so the second send comes first after the heal.
+    #[test]
+    fn a_lane_keeps_its_order_through_a_cut_and_todays_fabric_does_not() {
+        let first = wire(A, MsgClass::Saga, 1);
+        let second = wire(A, MsgClass::Saga, 2);
+        assert_eq!(
+            order_across_a_cut(&FaultFabric::with_lane_order(11, 5)),
+            vec![first.clone(), second.clone()],
+            "the lane's order"
+        );
+        assert_eq!(
+            order_across_a_cut(&FaultFabric::new(11, 5)),
+            vec![second, first],
+            "today's fabric reorders the lane"
+        );
+    }
+
+    /// ★ A CRASH OF THE RECEIVER: the two messages that it lost come again first, in their order, and the one sent while it
+    /// was down comes after them; the head's attempt while the receiver is down holds the lane.
+    #[test]
+    fn a_lane_keeps_its_order_through_a_crash_of_its_receiver() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 2, "both reach B's inbound");
+        fabric.crash(B);
+        a.send(B, MsgClass::Saga, vec![3].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(2)), 0, "the lane waits for its retry");
+        assert_eq!(fabric.pump(TickId(3)), 0, "the head's attempt: B is down");
+        fabric.resurrect(B);
+        assert_eq!(fabric.pump(TickId(4)), 0, "the next retry is not due");
+        assert_eq!(
+            fabric.pump(TickId(5)),
+            3,
+            "the lost two first, then the third"
+        );
+        assert_eq!(
+            b.drain_inbound(),
+            vec![
+                wire(A, MsgClass::Saga, 1),
+                wire(A, MsgClass::Saga, 2),
+                wire(A, MsgClass::Saga, 3)
+            ]
+        );
+        fabric.ack_survivor(B);
+        assert_eq!(fabric.delivery_accounting(B).cleared_by_crash, 2);
+        assert_eq!(fabric.stats().acked, 3);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ TWO LANES HAVE NO ORDER BETWEEN THEM: across seeds the receiver gets the three lanes in many orders, and each lane
+    /// in its own order.
+    #[test]
+    fn two_lanes_have_no_order_between_them_and_each_keeps_its_own() {
+        let control: Vec<Inbound> = (1..=3).map(|n| wire(A, MsgClass::Control, n)).collect();
+        let saga: Vec<Inbound> = (11..=13).map(|n| wire(A, MsgClass::Saga, n)).collect();
+        let other: Vec<Inbound> = (21..=23).map(|n| wire(C, MsgClass::Control, n)).collect();
+        let mut places = std::collections::BTreeSet::new();
+        for seed in 0..32 {
+            let fabric = FaultFabric::with_lane_order(seed, 2);
+            let mut a = fabric.register(A);
+            let mut b = fabric.register(B);
+            let mut c = fabric.register(C);
+            for n in 0..3u8 {
+                a.send(B, MsgClass::Control, vec![1 + n].into())
+                    .expect("accepted");
+                a.send(B, MsgClass::Saga, vec![11 + n].into())
+                    .expect("accepted");
+                c.send(B, MsgClass::Control, vec![21 + n].into())
+                    .expect("accepted");
+            }
+            assert_eq!(fabric.pump(TickId(1)), 9);
+            let got = b.drain_inbound();
+            fabric.ack_survivor(B);
+            let lane = |sent: &[Inbound]| -> Vec<Inbound> {
+                got.iter().filter(|m| sent.contains(m)).cloned().collect()
+            };
+            assert_eq!(
+                (lane(&control), lane(&saga), lane(&other)),
+                (control.clone(), saga.clone(), other.clone()),
+                "seed {seed}: each lane in its order"
+            );
+            places.insert(got.iter().position(|m| *m == control[0]));
+            assert!(fabric.conservation_holds());
+        }
+        assert!(
+            places.len() > 2,
+            "the seeds draw many places for a lane's first message: {places:?}"
+        );
+    }
+
+    /// ★ A RECEIVER GONE FOR GOOD: each message of its lane comes back to the sender as a notice, in the order of the
+    /// sends, the one that was in its inbound first.
+    #[test]
+    fn a_receiver_gone_for_good_bounces_each_message_of_its_lane_in_order() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let _b = fabric.register(B);
+        let notice = |undelivered| Inbound::NodeUnreachable {
+            to: B,
+            class: MsgClass::Saga,
+            undelivered,
+        };
+        let first = a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 1, "the first reaches B's inbound");
+        fabric.kill(B);
+        let second = a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        let third = a.send(B, MsgClass::Saga, vec![3].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(2)), 0);
+        assert_eq!(a.drain_inbound(), vec![], "the lane waits for its retry");
+        assert_eq!(fabric.pump(TickId(3)), 0);
+        assert_eq!(
+            a.drain_inbound(),
+            vec![notice(first), notice(second), notice(third)],
+            "each message of the lane, in its order"
+        );
+        fabric.ack_survivor(A);
+        assert_eq!(fabric.stats().unreachable_returned, 3);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A DROPPED ATTEMPT AND A FULL RECEIVER HOLD THE LANE: the second message waits behind the head, and comes after it.
+    #[test]
+    fn a_dropped_attempt_or_a_full_receiver_holds_its_lane() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register_bounded(B, 1);
+        let drop_all = LinkPolicy {
+            drop_p: 1.0,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(A, B, drop_all);
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 0, "the head's attempt dropped");
+        assert_eq!(
+            fabric.stats().attempts_dropped,
+            1,
+            "one attempt: the second waits behind the head"
+        );
+        fabric.set_policy(A, B, LinkPolicy::default());
+        assert_eq!(fabric.pump(TickId(2)), 0, "the retry is not due");
+        assert_eq!(fabric.pump(TickId(3)), 1, "the bound of one takes the head");
+        assert_eq!(fabric.stats().receiver_buffer_full, 1);
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 1)]);
+        fabric.ack_survivor(B);
+        assert_eq!(fabric.pump(TickId(4)), 0);
+        assert_eq!(fabric.pump(TickId(5)), 1);
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 2)]);
+        fabric.ack_survivor(B);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ THE DELAY DRAW AND A DUPLICATE NEVER REORDER A LANE: twenty sends with delays of up to ten ticks come in their
+    /// order, a duplicate right after its original.
+    #[test]
+    fn the_delay_draw_and_a_duplicate_never_reorder_a_lane() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        let slow = LinkPolicy {
+            max_extra_delay_ticks: 10,
+            dup_p: 0.5,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(A, B, slow);
+        let mut got = Vec::new();
+        let mut last_arrival = 0;
+        for t in 1..=60u8 {
+            if t <= 20 {
+                a.send(B, MsgClass::Saga, vec![t].into()).expect("accepted");
+            }
+            fabric.pump(TickId(u64::from(t)));
+            let drained = b.drain_inbound();
+            last_arrival = if drained.is_empty() { last_arrival } else { t };
+            got.extend(drained);
+            fabric.ack_survivor(B);
+        }
+        got.dedup();
+        let sent: Vec<Inbound> = (1..=20).map(|n| wire(A, MsgClass::Saga, n)).collect();
+        assert_eq!(
+            got, sent,
+            "each message once, the duplicates folded, in the order of the sends"
+        );
+        assert!(
+            fabric.stats().attempts_duplicated > 0,
+            "the link duplicated"
+        );
+        assert!(
+            last_arrival > 21,
+            "the delays held the lane: the last came at {last_arrival}"
+        );
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A FLAP: the head's attempt bounces one notice to the sender, and after the window the lane comes in its order.
+    #[test]
+    fn a_flap_bounces_the_head_and_the_lane_resumes_in_order() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        fabric.flap(A, B, TickId(3));
+        let first = a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 0);
+        assert_eq!(
+            a.drain_inbound(),
+            vec![Inbound::NodeUnreachable {
+                to: B,
+                class: MsgClass::Saga,
+                undelivered: first
+            }],
+            "one notice: the head's attempt"
+        );
+        fabric.ack_survivor(A);
+        assert_eq!(fabric.pump(TickId(2)), 0);
+        assert_eq!(
+            fabric.pump(TickId(3)),
+            2,
+            "after the window, the lane in its order"
+        );
+        assert_eq!(
+            b.drain_inbound(),
+            vec![wire(A, MsgClass::Saga, 1), wire(A, MsgClass::Saga, 2)]
+        );
+        fabric.ack_survivor(B);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A REBUILT RECEIVER: the messages that the old process lost come again on each lane in their order; a lane toward
+    /// another node keeps what it delivered.
+    #[test]
+    fn a_rebuilt_receiver_takes_its_lanes_again_in_order() {
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Control, vec![2].into())
+            .expect("accepted");
+        b.send(A, MsgClass::Saga, vec![9].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 3);
+        let mut b2 = fabric.reregister(B);
+        a.send(B, MsgClass::Saga, vec![3].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(2)), 0, "the lanes wait for their retry");
+        assert_eq!(fabric.pump(TickId(3)), 3);
+        let got = b2.drain_inbound();
+        fabric.ack_survivor(B);
+        let saga: Vec<Inbound> = got
+            .iter()
+            .filter(|m| **m != wire(A, MsgClass::Control, 2))
+            .cloned()
+            .collect();
+        assert_eq!(
+            (got.len(), saga),
+            (
+                3,
+                vec![wire(A, MsgClass::Saga, 1), wire(A, MsgClass::Saga, 3)]
+            )
+        );
+        assert_eq!(a.drain_inbound(), vec![wire(B, MsgClass::Saga, 9)]);
+        fabric.ack_survivor(A);
+        assert_eq!(fabric.delivery_accounting(B).cleared_by_crash, 2);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// One seed, one order: the lane mode replays its draws.
+    #[test]
+    fn the_same_seed_draws_the_same_lane_order() {
+        let run = |seed: u64| -> Vec<Inbound> {
+            let fabric = FaultFabric::with_lane_order(seed, 2);
+            let mut a = fabric.register(A);
+            let mut b = fabric.register(B);
+            fabric.set_policy(
+                A,
+                B,
+                LinkPolicy {
+                    drop_p: 0.3,
+                    dup_p: 0.3,
+                    max_extra_delay_ticks: 3,
+                    ..LinkPolicy::default()
+                },
+            );
+            for n in 0..8u8 {
+                a.send(B, MsgClass::Saga, vec![n].into()).expect("accepted");
+                a.send(B, MsgClass::Control, vec![100 + n].into())
+                    .expect("accepted");
+            }
+            let mut got = Vec::new();
+            for t in 1..40 {
+                fabric.pump(TickId(t));
+                got.extend(b.drain_inbound());
+                fabric.ack_survivor(B);
+            }
+            got
+        };
+        assert_eq!(run(99), run(99), "one seed, one order");
+    }
+
+    // ★ S0's H20: THE SHIPPED MESH'S RE-DIALS (the physics track's step 1 plan, §3.88).
+
+    /// The re-dials of the tests: 1, 3, 7 and 15 ticks after the first held attempt, then every 10 ticks; the notices
+    /// from the third re-dial on.
+    fn test_redial() -> Redial {
+        Redial {
+            fires: vec![1, 3, 7, 15],
+            then_every: 10,
+            first_notice: 3,
+        }
+    }
+
+    /// A cut of one direction of a link.
+    fn cut() -> LinkPolicy {
+        LinkPolicy {
+            partitioned: true,
+            ..LinkPolicy::default()
+        }
+    }
+
+    /// Pump the ticks `from..=to`, and collect each notice that A drains, with its tick.
+    fn notices_of_a(
+        fabric: &FaultFabric,
+        a: &mut FabricTransport,
+        from: u64,
+        to: u64,
+    ) -> Vec<(u64, Inbound)> {
+        let mut got = Vec::new();
+        for t in from..=to {
+            fabric.pump(TickId(t));
+            got.extend(a.drain_inbound().into_iter().map(|notice| (t, notice)));
+            fabric.ack_survivor(A);
+        }
+        got
+    }
+
+    /// ★ A REDIAL COUNTS ITS LISTED RE-DIALS, THEN ONE AT EACH CAP; with no list, one at each cap from the first held
+    /// attempt, and a cap of nought counts as one tick.
+    #[test]
+    fn a_redial_counts_its_listed_fires_and_then_its_cap() {
+        let redial = Redial {
+            fires: vec![1, 3, 7],
+            then_every: 100,
+            first_notice: 3,
+        };
+        let counts: Vec<usize> = [0, 1, 2, 3, 6, 7, 106, 107, 307]
+            .iter()
+            .map(|elapsed| redial.fired_within(*elapsed))
+            .collect();
+        assert_eq!(counts, vec![0, 1, 1, 2, 2, 3, 3, 4, 6]);
+        let bare = Redial {
+            fires: Vec::new(),
+            then_every: 0,
+            first_notice: 1,
+        };
+        assert_eq!((bare.fired_within(0), bare.fired_within(5)), (0, 5));
+    }
+
+    /// ★ A CUT IN THE REDIAL: from the third re-dial on, the sender gets one notice for each reliable lane that holds a
+    /// message, and the notice names the lane's head (the snapshot's lane gives none); the messages stay and land after
+    /// the heal, each lane in its order; a delivery starts the count again. The control: the lanes without a redial
+    /// give no notice.
+    #[test]
+    fn a_cut_in_the_redial_notices_each_held_reliable_lane_and_holds_its_messages() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        fabric.set_policy(A, B, cut());
+        let saga = a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        let control = a
+            .send(B, MsgClass::Control, vec![3].into())
+            .expect("accepted");
+        a.send(B, MsgClass::Snapshot, vec![4].into())
+            .expect("accepted");
+        let notice = |class, undelivered| Inbound::NodeUnreachable {
+            to: B,
+            class,
+            undelivered,
+        };
+        let round = |t: u64| {
+            vec![
+                (t, notice(MsgClass::Control, control)),
+                (t, notice(MsgClass::Saga, saga)),
+            ]
+        };
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 1, 26),
+            [round(8), round(16), round(26)].concat(),
+            "the first held attempt at tick 1; the re-dials 7, 15 and 25 ticks after it"
+        );
+        assert_eq!(b.drain_inbound(), vec![], "the cut holds every lane");
+        assert_eq!(fabric.stats().redial_notices, 6);
+        fabric.set_policy(A, B, LinkPolicy::default());
+        assert_eq!(
+            fabric.pump(TickId(27)),
+            4,
+            "the next retry delivers each lane"
+        );
+        let got = b.drain_inbound();
+        fabric.ack_survivor(B);
+        let sent_saga = [wire(A, MsgClass::Saga, 1), wire(A, MsgClass::Saga, 2)];
+        let saga_lane: Vec<Inbound> = got
+            .iter()
+            .filter(|m| sent_saga.contains(m))
+            .cloned()
+            .collect();
+        assert_eq!((got.len(), saga_lane), (4, sent_saga.to_vec()));
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 28, 60),
+            vec![],
+            "a delivery ends the re-dials"
+        );
+        fabric.set_policy(A, B, cut());
+        let again = a.send(B, MsgClass::Saga, vec![5].into()).expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 61, 68),
+            vec![(68, notice(MsgClass::Saga, again))],
+            "the count starts again at the next held attempt"
+        );
+        assert!(fabric.conservation_holds());
+        let lanes_only = FaultFabric::with_lane_order(11, 2);
+        let mut a2 = lanes_only.register(A);
+        let _b2 = lanes_only.register(B);
+        lanes_only.set_policy(A, B, cut());
+        a2.send(B, MsgClass::Saga, vec![1].into())
+            .expect("accepted");
+        assert_eq!(
+            notices_of_a(&lanes_only, &mut a2, 1, 26),
+            vec![],
+            "the control: no redial, no notice"
+        );
+    }
+
+    /// ★ A CRASHED RECEIVER IN THE REDIAL: its lane is held and noticed as a cut's lane is, and lands after the receiver
+    /// comes back.
+    #[test]
+    fn a_crashed_receiver_in_the_redial_is_noticed_and_takes_its_lane_after_it_comes_back() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        fabric.crash(B);
+        let first = a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 1, 8),
+            vec![(
+                8,
+                Inbound::NodeUnreachable {
+                    to: B,
+                    class: MsgClass::Saga,
+                    undelivered: first
+                }
+            )]
+        );
+        fabric.resurrect(B);
+        assert_eq!(fabric.pump(TickId(9)), 1, "the retry at tick 9 delivers");
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 1)]);
+        fabric.ack_survivor(B);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A DEAD RECEIVER IN THE REDIAL: nothing bounces — the lane is held and noticed, as the shipped mesh keeps its
+    /// window — and a rebuilt process takes the lane in its order. The control is
+    /// `a_receiver_gone_for_good_bounces_each_message_of_its_lane_in_order`: the lanes without a redial bounce it.
+    #[test]
+    fn a_dead_receiver_in_the_redial_holds_its_lane_until_a_rebuild() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let _b = fabric.register(B);
+        let first = a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 1, "the first reaches B's inbound");
+        fabric.kill(B);
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 2, 10),
+            vec![(
+                10,
+                Inbound::NodeUnreachable {
+                    to: B,
+                    class: MsgClass::Saga,
+                    undelivered: first
+                }
+            )],
+            "the lost first heads the lane: held at tick 3, noticed 7 ticks later"
+        );
+        assert_eq!(fabric.stats().unreachable_returned, 0, "nothing bounced");
+        let mut b2 = fabric.reregister(B);
+        assert_eq!(
+            fabric.pump(TickId(11)),
+            2,
+            "the rebuilt process takes the lane at its retry"
+        );
+        assert_eq!(
+            b2.drain_inbound(),
+            vec![wire(A, MsgClass::Saga, 1), wire(A, MsgClass::Saga, 2)]
+        );
+        fabric.ack_survivor(B);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A CRASHED SENDER MISSES THE NOTICES OF ITS RE-DIALS (counted, never silent), as it misses a bounce.
+    #[test]
+    fn a_crashed_sender_misses_the_notices_of_its_redials() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let _b = fabric.register(B);
+        fabric.set_policy(A, B, cut());
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        fabric.pump(TickId(1));
+        fabric.crash(A);
+        for t in 2..=8 {
+            fabric.pump(TickId(t));
+        }
+        let stats = fabric.stats();
+        assert_eq!(
+            (stats.redial_notices, stats.notices_missed_by_crashed_sender),
+            (1, 1),
+            "the re-dial gave its notice, and the crashed sender missed it"
+        );
+        fabric.resurrect(A);
+        assert_eq!(a.drain_inbound(), vec![]);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A REBUILT SENDER DIALS WITH A FRESH BACKOFF: its next held attempt starts the count again. (S0's H22: the old
+    /// process's held message died with it, so the new process's own message heads the lane.)
+    #[test]
+    fn a_rebuilt_sender_counts_its_redials_again() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let _b = fabric.register(B);
+        fabric.set_policy(A, B, cut());
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 1, 20).len(),
+            2,
+            "the re-dials 7 and 15 ticks after tick 1"
+        );
+        let mut a2 = fabric.reregister(A);
+        assert_eq!(
+            fabric.stats().dropped_with_sender,
+            1,
+            "the old process's message died with it"
+        );
+        let second = a2
+            .send(B, MsgClass::Saga, vec![2].into())
+            .expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a2, 21, 28),
+            vec![(
+                28,
+                Inbound::NodeUnreachable {
+                    to: B,
+                    class: MsgClass::Saga,
+                    undelivered: second
+                }
+            )],
+            "held again at tick 21; the third re-dial 7 ticks later, not the old count's at tick 26"
+        );
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ S0's H22: A KILLED SENDER IN THE REDIAL TAKES ITS HELD MESSAGES WITH IT: after the heal its receiver takes none
+    /// of them, and the ledger counts them. The control: the lanes without a redial deliver them after the heal (the
+    /// lanes before H22).
+    #[test]
+    fn a_killed_sender_in_the_redial_takes_its_held_messages_with_it() {
+        let held_and_healed = |fabric: &FaultFabric| {
+            let mut a = fabric.register(A);
+            let mut b = fabric.register(B);
+            fabric.set_policy(A, B, cut());
+            a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+            a.send(B, MsgClass::Membership, vec![2].into())
+                .expect("accepted");
+            for t in 1..=3 {
+                fabric.pump(TickId(t));
+            }
+            fabric.kill(A);
+            fabric.set_policy(A, B, LinkPolicy::default());
+            for t in 4..=8 {
+                fabric.pump(TickId(t));
+            }
+            let got = b.drain_inbound();
+            fabric.ack_survivor(B);
+            assert!(fabric.conservation_holds());
+            (got.len(), fabric.stats().dropped_with_sender)
+        };
+        assert_eq!(
+            held_and_healed(&FaultFabric::with_lane_order_and_redial(
+                11,
+                2,
+                test_redial()
+            )),
+            (0, 2),
+            "the redial: the dead process's two messages never land"
+        );
+        assert_eq!(
+            held_and_healed(&FaultFabric::with_lane_order(11, 2)),
+            (2, 0),
+            "the control: the lanes without a redial deliver them after the heal"
+        );
+    }
+
+    /// ★ S0's H22: A CRASHED SENDER IN THE REDIAL SENDS NOTHING WHILE IT IS DOWN: a process that comes back with its
+    /// memory sends its held message then, and a rebuilt process never sends it.
+    #[test]
+    fn a_crashed_sender_in_the_redial_sends_nothing_while_it_is_down() {
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        fabric.crash(A);
+        for t in 1..=3 {
+            assert_eq!(fabric.pump(TickId(t)), 0, "a crashed sender sends nothing");
+        }
+        fabric.resurrect(A);
+        assert_eq!(
+            fabric.pump(TickId(4)),
+            1,
+            "the process came back with its memory"
+        );
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 1)]);
+        fabric.ack_survivor(B);
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        fabric.crash(A);
+        assert_eq!(fabric.pump(TickId(5)), 0);
+        let _a2 = fabric.reregister(A);
+        assert_eq!(
+            fabric.pump(TickId(6)),
+            0,
+            "the rebuilt process never sends the old one's message"
+        );
+        assert_eq!(fabric.stats().dropped_with_sender, 1);
+        assert!(fabric.conservation_holds());
     }
 }

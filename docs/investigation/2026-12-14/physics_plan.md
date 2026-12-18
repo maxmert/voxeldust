@@ -448,6 +448,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   (class 1 F7-1; class 2 F7-2 to F7-5; class 3 F6-5, F7-6, F7-7, F7-8 and F6-4; class 4 F7-9); the close (four runs of
   new seeds pass); the owner's questions Q1 to Q4 together; then the physics (step 1's close, then step 2, the air, with
   (iiiii) first). PH57's proceed stands, so S0 starts.
+- ★ PH58's BUILD, S0 (the step 1 plan's §3.88; NOT A RULING; COMMITTED AND PUSHED on PH59's word): the sweep of random
+  faults over the real crossing path, built and run 13 times (600 seeds of two rigs; test and harness code only). Run
+  13: 349 red seeds, each with an item. Twelve new items, D-PHYS-1 (xxxxx) to (jjjjjj); four of them lose a thing (N3,
+  N5, N6, N8). The finding: an orchestrator outage of about 2.5 s fences every realm and every session at once, and with
+  N8 and N11 that is a loss. NEXT (the track's): N9's cure first (the dead-shard rules read the latch), then the classes
+  in §3.88 section 9's order.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -611,6 +617,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    forward from `c5b5556d` with no rebase. THE FIXES PROCEED, ROBUST ONCE AND FOR ALL: the list of the open ends of a
    hand-over, their order and a closing gate of random faults come first (the step 1 plan's §3.87), then the cures, each
    with its red run first. THEN THE PHYSICS: step 1's close, then step 2 with (iiiii) first.
+   ★ PH58's BUILD, S0 (the step 1 plan's §3.88; NOT A RULING; COMMITTED AND PUSHED on PH59's word): the sweep built and
+   run 13 times; twelve new items (D-PHYS-1 (xxxxx) to (jjjjjj)) join the list. The cures follow §3.88 section 9's
+   order: N9's cure first, then class 1 (with the pause, a design first), class 2, class 3 and class 4; then the close
+   and the physics.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

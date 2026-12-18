@@ -15482,6 +15482,91 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ticks after it was asked). A lead by the present push too (½·a·L²) would cure both, but it changes the moment at which
   every hull's crossing starts: a design of its own, with the early start's law (M-D). Class 5.
   ⬜ NOT RUN: HR5's coverage of F6-3, and the cluster gates (B74).
+  ★ ADDED (2026-12-18, PH58's build; the step 1 plan's §3.88; NOT A RULING; COMMITTED AND PUSHED on PH59's word): S0,
+  THE SWEEP OF RANDOM FAULTS OVER THE REAL CROSSING PATH (G-SWEEP), BUILT AND RUN 13 TIMES. 600 seeds of two rigs: a
+  hull rig (System 7, System 8, the galaxy and a hull's realm) and a planet rig (a planet and System 7), each with a
+  walker and a crate, and in the hull rig a pilot who flies a hull. The faults: a cut, a crash, a death, the
+  orchestrator's crash, a log-out, and a fault at a hand-over's step. HR2's laws at each tick (one holder, nothing lost)
+  and after the tape (each hand-over ends, nothing is left, each stick answers). Test and harness code only; 22
+  corrections of the tool (H1 to H22). The rigs run the shipped re-dials and the shipped cloud D-3 set at 20 ticks a
+  second, apart from the reaper. Run 13: 349 of 600 seeds red, each with an item. (aaaa) SETTLED (decision (b): the
+  anchor for each holder). (ppppp) CLOSED for the sweep (the transport's contract in the sweep's fabric). 14 pinned
+  seeds, 13 of them red. The order of the cures: the step 1 plan's §3.88 section 9 (N9's cure first).
+  (xxxxx) N1, A SHARD THAT STARTS AGAIN MINTS THE PLAYER IDS OF ITS FIRST LIFE (S0; RUN, 121 seeds of run 13; two pins
+  red). Example: System 7's shard crashes and comes back, and a new player who logs in there gets the id of the walker
+  that the galaxy holds: two players with one id. Its second form: the older player's directory record holds the id, so
+  the new login is never granted. Class 2. Its cure (F8-4, NOT BUILT): the mint starts from the life's own draw (D10's
+  draw at each boot).
+  (yyyyy) N2, A PICTURE COPY STAYS AFTER ITS OWNER WENT DOWN (S0; RUN, 84 seeds; two pins red). Example: System 7 holds
+  a picture copy of a player at its seam, and the shard that owned the player goes down. The copy stays still, and the
+  players in System 7 see it. Class 4. Its cure (F8-7, NOT BUILT): a picture copy retires when its source goes silent.
+  (zzzzz) N3, A HULL LOST AT ITS PROMOTE (S0; RUN, 6 seeds; its pin red). Example: the orchestrator crashes for 36 ticks
+  right after a hull's crossing from the galaxy into System 7 commits. The galaxy releases its copy, and System 7
+  acknowledges the promote with no hull (`on_saga_promote` acknowledges a hull's key with no check): the hull is gone.
+  Class 1. Its cure: F7-1 (a promote is acknowledged only by a shard that holds the thing).
+  (aaaaaa) N4, A FAR PICTURE AFTER A LATE CROSSING (S0; RUN, 8 seeds; its pin red). Example: a cut holds a player's
+  crossing, and the player crosses late, far past the seam. The shard that the player left keeps a picture copy far from
+  its seam. Class 4. Its cure (F8-8, NOT BUILT): the band's anchor at the seam.
+  (bbbbbb) N5, A PLAYER LOST AT ITS PROMOTE (S0; RUN, 3 seeds of run 13; three pins red). Example: a player walks from
+  System 7 into the galaxy, and the galaxy's shard crashes during the crossing. Its new life holds no copy of the
+  player, but it acknowledges the promote (`on_saga_promote` acknowledges each promote), and the hand-over releases the
+  player's bytes: no shard holds the player. A second path: the gateway's delivery watermark reads every session's
+  subscription on the destination's node, so another player's frames pass the release. Class 1. Its cure: F7-1, and F6-4
+  for the watermark.
+  (cccccc) N6, A HULL LOST TO THE REAPER OF A DEAD SHARD (S0; RUN in runs 8 to 11; its pin red, by N9 today). Example:
+  System 7's shard dies right after a hull's crossing into it commits. The reaper of the dead shard's keys revokes the
+  hull's key, which the live hand-over owns (`RlmReconcilerRes::reap_retired_heads` has no such check; the rig's spare
+  does the same), so the re-home's CAS finds no record, and the hand-over aborts with the hull's bytes. Class 1. Its
+  cure (F8-2, NOT BUILT): a reaper keeps a key that a live hand-over owns (an index of the live hand-overs by subject).
+  (dddddd) N7, A STICK STRANDED BY A NEW LIFE (S0; RUN, 1 seed; its pin red). Example: a pilot flies a hull into System
+  7 as System 7's shard crashes. The new life plants the hull again from its file, but it owes the hull no lineage (the
+  debt was in memory only), so it refuses each drive as misrouted (1 384 refusals), and the stick never moves the hull
+  again. Class 3. Its cure (F8-5, NOT BUILT): a new life owes the lineage of each child that it plants again from its
+  file.
+  (eeeeee) THE RIGS' FIXED LOGIN SHARD (S0; class 5, the reach of a test). The rigs' gateway logs a player in at a fixed
+  shard, so a login there after its death for good never lands, and the sweep accounts it. The shipped gateway resolves
+  the login realm's head (RLM 5f-3c).
+  (ffffff) N8, A REALM'S SELF-FENCE DROPS ITS LOOSE THINGS (S0; RUN, 107 seeds). Example: System 7's link to the
+  orchestrator is cut for 5 s while 1 000 crates fly there. System 7 self-fences and drops every crate
+  (`self_fence_drop_transients`, D-7's declared drop), it takes its realm back after the heal (`affirm_realm_head`), and
+  the crates never come back. Its things at rest leave its memory too (their rows stay on the disk until the next boot).
+  Class 1. Its cure: the pause (F8-3, a design first).
+  (gggggg) N9, THE DEAD-SHARD RULES OF A HAND-OVER READ A PULSE (S0; RUN, 53 seeds). Example: the galaxy's shard dies
+  while a player walks into it, and the orchestrator latches it dead. The re-home rule (`rehome_event_for`) reads
+  `is_confirmed_dead`, which ends about 7 ticks after the latch with the shipped re-dials, and it needs it at each
+  deadline through the abort budget (24 ticks). A deadline that reads it false clears the budget. So the player's
+  hand-over waits for ever, and a crate's batch toward a dead shard waits for ever. It also keeps F6-1's order out of
+  the sweep's reach (control (1)). Class 3. Its cure (F8-1, NOT BUILT, FIRST): the rules read the latch
+  (`is_latched_dead`), as D-3's reaper does.
+  (hhhhhh) N10, A FALSE DEATH PROMOTES WHILE THE SOURCE RUNS (S0; RUN, 12 seeds). Example: a player's source shard is
+  cut off from the orchestrator at the player's Demoting step (hull seed 0x5eed00110: isolated at tick 1203 for 114
+  ticks). The orchestrator latches it dead 15 ticks later and promotes the destination at once (D-37's cell 1, with no
+  budget), and the source simulates the player until the heal: two holders for 90 ticks. Its loss form (2 seeds): the
+  destination goes down after the promote, and the source demotes its copy when it reads the head: no holder. A realm's
+  self-fence does not stop its shard from simulating its players. Classes 2 and 1. Its cure: the pause (F8-3), with
+  D-37's cell 1 read again.
+  (iiiiii) N11, THE GATEWAY FENCES A SESSION FOR GOOD (S0; RUN, 61 seeds; (qqqqq)'s wider form). Example: the gateway is
+  cut off from the orchestrator for 4 s. It fences each session (`SessionPhase::SelfFenced`), with no close to the
+  client, no lease given back and no re-check that brings it back (a shard has `affirm_realm_head`; the gateway has
+  nothing). The players' sticks move nothing, and their crossings wait in Preparing. Class 3. Its cure: the pause (F8-3:
+  a fenced session waits, then it resumes or closes).
+  (jjjjjj) N12, A HELD STICK NEVER EXPIRES (S0; RUN, 1 seed). Example: the gateway fences a pilot's session (N11) while
+  the pilot holds the full push. The ship's shard keeps the last stick (`Dot::last_stick`, with no age bound), and the
+  hull speeds up from 1.3 to 126.7 m/s over 63 s. Class 3. Its cure (F8-6, NOT BUILT): a stick has an age bound, past
+  which the shard takes it as released (SL1 clause 6's principle: stale data is refused).
+  (kkkkkk) THE SWEEP'S REACH (S0; class 5). The rigs arm no lease reaper and no realm lifecycle ((aaaaa)). They restate
+  the shipped mesh's re-dial numbers, and the mesh's dial timeout is not modeled. A dead sender's message that landed
+  and is not acknowledged yet goes back on its lane at a crash of its receiver (one tick, H22). The gateway's death
+  (F-g) is not switched on (F7-6). A cluster session reads the real mesh's time from a death to the orchestrator's
+  latch.
+  ★ THE FINDING (S0; RUN): AN ORCHESTRATOR OUTAGE OF ABOUT 2.5 s FENCES EVERY REALM AND EVERY SESSION AT ONCE (the
+  shipped cloud set at 20 ticks a second: a renewal each 10 ticks, and a self-fence 60 ticks after the last
+  confirmation). With N8 every realm drops its loose things, and with N11 every session stays fenced (4 seeds of run 13,
+  the orchestrator down for 50 to 59 ticks). The track's conclusion (NOT RULED): a self-fence must be a pause, never a
+  loss (F8-3).
+  ★ THE OLDER ITEMS THAT S0 RAN: (ssss) and (tttt) (18 seeds of run 13), (ll) (run 10; green on the D-3 rigs), (dd)
+  (N5's second pin), (oooo) in a late form (run 8), (hhh) (the seat's interim) and (vvvv)'s mechanism (N5's third seed).
+  ⬜ NOT RUN: HR5's coverage of the harness's new branches, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

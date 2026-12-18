@@ -17,6 +17,8 @@ vd-connection-plane = { workspace = true }
 vd-terrain = { workspace = true }
 ed25519-dalek = { workspace = true }
 postcard = { workspace = true }
+# ★ S0: the rigs (`src/rigs.rs`) read each node's own world.
+bevy_ecs = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
@@ -25,5 +27,3 @@ serde_json = { workspace = true }
 [lints]
 workspace = true
 
-[dev-dependencies.bevy_ecs]
-workspace = true

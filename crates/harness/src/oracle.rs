@@ -58,7 +58,7 @@ pub enum AuthorityViolation {
 
 /// TRANSIENT-AUTHORITY-HELD failed (D-7): the held-set invariant for batched transients. There is NO
 /// directory cross-check (a transient is NEVER an `OwnerRecord` — burst isolation); the cross-check is
-/// the run's batched go-tokens (`committed_goes`) + the shards' realm-lease fences. Mirrors
+/// the run's batched go-tokens (`committed_goes`) + each holder's own realm-lease fence. Mirrors
 /// [`AuthorityViolation`]'s `len == 1` discipline over `OwnedTransients` (the `is_held()` subset; the
 /// uncounted `Arriving` tier is excluded so a mid-flight adopt cannot false-trip `DoubleHeld`).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -71,8 +71,8 @@ pub enum TransientViolation {
         holders: Vec<NodeId>,
     },
     #[error(
-        "transient {entity} held by {holder} is anchored at {anchor}, which is no live shard's \
-         realm-lease fence (a stranded/forged hold)"
+        "transient {entity} held by {holder} is anchored at {anchor}, but its holder holds no live \
+         realm lease at that fence or a newer one (a stranded/forged hold)"
     )]
     AnchorMismatch {
         entity: EntityId,
@@ -284,9 +284,11 @@ fn excuse_w1(
 
 /// TRANSIENT-AUTHORITY-HELD (binding D-7, checked at quiescence): every transient a shard holds
 /// AUTHORITATIVELY (`OwnedTransients.is_held()` — the `Arriving` mid-flight tier EXCLUDED) is held by
-/// EXACTLY one shard (`len == 1` — `> 1` is duplication, the transient's cardinal sin), is anchored to
-/// a LIVE shard's realm-lease fence (it rides the lease, never the directory), AND is backed by a
-/// committed batched go-token at that fence (the `TransientGo` commit point was not bypassed). NO
+/// EXACTLY one shard (`len == 1` — `> 1` is duplication, the transient's cardinal sin), is anchored at
+/// the fence of the hand-over that placed it, AND is backed by a committed batched go-token at that
+/// fence (the `TransientGo` commit point was not bypassed); ★ CORRECTED by S0 ((aaaa), the step 1
+/// plan's §3.88): its HOLDER holds a live realm lease at the anchor's fence or a newer one (it rides
+/// its holder's own lease, never the directory, and a new life may hold a newer fence). NO
 /// directory cross-check — a transient has no `OwnerRecord` (a 1000-debris burst writes zero directory
 /// rows, HR2). The per-tick no-double-RENDER conservation + the loss-budget gate are D-7b; this is the
 /// quiescent held-set invariant. (D-7d generalizes it dead-aware, mirroring `_excluding`.)
@@ -321,10 +323,16 @@ pub fn verify_transient_authority_held_excluding(
 ) -> Result<(), TransientViolation> {
     let mut holders: BTreeMap<EntityId, Vec<NodeId>> = BTreeMap::new();
     let mut anchor: BTreeMap<EntityId, Fence> = BTreeMap::new();
-    // The set of LIVE realm-lease fences (any shard) and the set of committed go-token fences — a held
-    // transient's anchor must be in BOTH (it rides a real lease AND a real batch commit). Sets, not
-    // per-holder maps, so there is no uncoverable "holder reports no realm" arm (HR5).
-    let mut realm_fences: BTreeSet<Fence> = BTreeSet::new();
+    // ★ CORRECTED by S0 ((aaaa); the track's decision under PH30, (b); the step 1 plan's §3.88): each live node's
+    // NEWEST realm-lease fence (`None` for a node that holds no realm), and the set of committed go-token fences. A
+    // held transient's anchor must be a go-token's fence (the hand-over that placed it), and its HOLDER's newest lease
+    // must be at that fence or a newer one (a new life may hold its realm at a newer fence than the hand-over's). The
+    // set form before it passed a holder with no lease, or with an older one, wherever another shard's lease shared
+    // the anchor's fence. The comparison of two `Option`s has no arm of its own (`None` is below every fence), so a
+    // holder that reports no realm needs no uncoverable branch (HR5). ITS LIMIT: a shard that holds several realms is
+    // read by its newest lease, not by the lease of the copy's own realm (the report does not name that realm; each
+    // shard of the rigs holds one realm).
+    let mut lease_top: BTreeMap<NodeId, Option<Fence>> = BTreeMap::new();
     let mut go_fences: BTreeSet<Fence> = BTreeSet::new();
     for (node, report) in reports {
         // A DEAD node's report is a corpse — its held-transient/realm claims are stale and must not
@@ -336,9 +344,14 @@ pub fn verify_transient_authority_held_excluding(
             holders.entry(*entity).or_default().push(*node);
             anchor.insert(*entity, *a);
         }
-        for (_realm, fence) in &report.held_realms {
-            realm_fences.insert(*fence);
-        }
+        lease_top.insert(
+            *node,
+            report
+                .held_realms
+                .iter()
+                .map(|(_realm, fence)| *fence)
+                .max(),
+        );
         for (_batch, fence) in &report.committed_goes {
             go_fences.insert(*fence);
         }
@@ -352,7 +365,7 @@ pub fn verify_transient_authority_held_excluding(
         }
         let holder = holding[0];
         let a = anchor[entity];
-        if !realm_fences.contains(&a) {
+        if lease_top[&holder] < Some(a) {
             return Err(TransientViolation::AnchorMismatch {
                 entity: *entity,
                 holder,
@@ -1047,6 +1060,82 @@ mod tests {
         assert_eq!(
             verify_transient_authority_held(&reports),
             Err(TransientViolation::NoGoToken {
+                entity: entity(),
+                holder: DEST,
+                anchor: Fence(3),
+            })
+        );
+    }
+
+    /// ★ G-AAAA, THE ANCHOR PER HOLDER (S0; the track's decision under PH30, (b); the step 1 plan's §3.88; written
+    /// before its run): a held loose thing is anchored at the fence of the hand-over that placed it (a go-token's
+    /// fence), and its HOLDER holds a live realm lease at that fence or a newer one. A new life of the destination may
+    /// hold its realm at a newer fence than the hand-over's (D-PHYS-1 (aaaa)): it keeps the thing.
+    ///
+    /// Example: a crate lands on the planet. The planet's shard starts again and holds the planet at a newer fence;
+    /// the crate stays anchored at its landing's fence, and the check passes.
+    ///
+    /// Predicted on the set form: FAILED (an anchor mismatch, because no live lease holds the landing's fence).
+    #[test]
+    fn g_aaaa_a_new_life_at_a_newer_lease_keeps_its_anchor() {
+        let mut reports = transient_healthy();
+        reports[1].1.held_realms = vec![(realm(), Fence(4))];
+        assert_eq!(verify_transient_authority_held(&reports), Ok(()));
+    }
+
+    /// ★ G-AAAA (written before its run): a holder whose own lease is OLDER than its thing's anchor is caught, even
+    /// where another shard holds a lease at the anchor's fence.
+    ///
+    /// Example: the galaxy's shard holds a crate anchored at fence 5, but holds the galaxy at fence 3 only; System 7's
+    /// shard holds System 7 at fence 5. The crate's holder does not hold a lease that the crate's landing needs.
+    ///
+    /// Predicted on the set form: FAILED (it passes, because some live lease holds fence 5).
+    #[test]
+    fn g_aaaa_a_holder_whose_lease_is_older_than_its_anchor_is_caught() {
+        let mut reports = transient_healthy();
+        reports[0].1.committed_goes = vec![
+            (vd_core::BatchId(vd_core::TransferId(1)), Fence(3)),
+            (vd_core::BatchId(vd_core::TransferId(2)), Fence(5)),
+        ];
+        reports[1].1.owned_transients = vec![(entity(), Fence(5))];
+        reports.push((
+            SHARD,
+            InspectReport {
+                held_realms: vec![(vd_core::pose::RealmId::System(8), Fence(5))],
+                ..InspectReport::default()
+            },
+        ));
+        assert_eq!(
+            verify_transient_authority_held(&reports),
+            Err(TransientViolation::AnchorMismatch {
+                entity: entity(),
+                holder: DEST,
+                anchor: Fence(5),
+            })
+        );
+    }
+
+    /// ★ G-AAAA (written before its run): a holder that holds no realm lease at all is caught, even where another shard
+    /// holds a lease at the anchor's fence.
+    ///
+    /// Example: the galaxy's shard lost its lease (it fenced itself), but it still holds a crate as its own; System 7's
+    /// shard holds System 7 at the crate's fence.
+    ///
+    /// Predicted on the set form: FAILED (it passes).
+    #[test]
+    fn g_aaaa_a_holder_with_no_lease_is_caught() {
+        let mut reports = transient_healthy();
+        reports[1].1.held_realms.clear();
+        reports.push((
+            SHARD,
+            InspectReport {
+                held_realms: vec![(vd_core::pose::RealmId::System(8), Fence(3))],
+                ..InspectReport::default()
+            },
+        ));
+        assert_eq!(
+            verify_transient_authority_held(&reports),
+            Err(TransientViolation::AnchorMismatch {
                 entity: entity(),
                 holder: DEST,
                 anchor: Fence(3),

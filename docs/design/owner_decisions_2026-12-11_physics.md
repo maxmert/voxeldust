@@ -2969,3 +2969,68 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   crate fly out into the galaxy and a pilot turns a hull back. At each tick the sweep checks that one shard holds each
   of the three things and that nothing is lost. After the tape it checks that each hand-over ended, that nothing is
   left, and that each stick moves its thing within 6 ticks.
+
+### PH58's build: S0, the sweep of random faults over the real crossing path (2026-12-18; NOT A RULING; COMMITTED AND PUSHED on PH59's word)
+
+- Built and run by the track's decisions under PH30, PH55 and PH57, by the step 1 plan's §3.87 section 5, with the
+  corrections that each run found (the step 1 plan's §3.88). Test and harness code only: no line of the game, and no new
+  field, arm or message, so no SL6 question. COMMITTED AND PUSHED on PH59's word.
+- ★ THE TOOL: 600 seeds of two rigs (a hull rig with System 7, System 8, the galaxy and a hull's realm; a planet rig
+  with a planet and System 7), each with a walker and a crate, and in the hull rig a pilot who flies a hull. Six classes
+  of faults: a cut, a crash, a death, the orchestrator's crash, a log-out, and a fault at a hand-over's step. HR2's laws
+  at each tick (one holder, nothing lost) and after the tape (each hand-over ends, nothing is left, each stick answers).
+  The rigs run the shipped re-dials and the shipped cloud D-3 set at 20 ticks a second, apart from the reaper. 22
+  corrections of the tool (H1 to H22), each stated before the run after it.
+- ★ THIRTEEN RUNS: 244 red seeds of 600 at the first run, 349 at the thirteenth, after the tool reached false deaths and
+  self-fences. Each red seed carries an item.
+- ★ TWELVE NEW ITEMS (D-PHYS-1 (xxxxx) to (jjjjjj)). Class 1, a thing lost: N3 (a hull's promote acknowledged with no
+  hull), N5 (a player's promote acknowledged with no player), N6 (a hull lost to the reaper of a dead shard), N8 (a
+  realm's self-fence drops its loose things). Class 2, a thing doubled: N1 (a restarted shard mints its first life's
+  player ids), N10 (a false death promotes the destination while the source runs; a loss in its second form). Class 3, a
+  strand: N7 (a stick stranded by a new life), N9 (the dead-shard rules read a pulse, so no re-home fires), N11 (the
+  gateway fences a session for good), N12 (a held stick never expires). Class 4: N2 (a still picture copy after its
+  owner went down), N4 (a far picture copy after a late crossing).
+- ★ THE FINDING: an orchestrator outage of about 2.5 s fences every realm and every session at once. With N8 and N11 the
+  cluster loses its loose things and keeps its sessions fenced. The track's conclusion (NOT RULED): a self-fence must be
+  a pause, never a loss.
+- ★ THE CONTROLS: with F6-2's rule off, the sweep fails as predicted (158 seeds with a hand-over open at the end,
+  against 98). With F6-1's order off, no seed changes: the order goes only at a re-home's commit, and N9 keeps every
+  re-home from firing (read in the code). So N9's cure comes first.
+- ★ THE ORDER FROM HERE (the track's decisions under PH30; the step 1 plan's §3.88 section 9): N9's cure first; then
+  class 1 (F7-1 with N3 and N5; N6; the pause, a design first, with N8, N10 and N11); class 2 (N1, F7-2 to F7-5); class
+  3 (F6-5, N7, N12, F7-6 to F7-8, F6-4 with N5's watermark); class 4 (F7-9, N2, N4); the close; the owner's questions
+  together; then the physics. The pause reads D-7's declared drop and D-37's cell 1 again. Where either is a ruling, the
+  owner's word comes first.
+- Owed: HR5's coverage of the harness's new branches, and the cluster gates (B74).
+- Example: a player walks from System 7 into the galaxy, and the galaxy's shard crashes during the crossing. Its new
+  life holds no copy of the player, but it acknowledges the promote, and the hand-over releases the player's bytes: no
+  shard holds the player (N5, hull seed 0x5eed00070).
+
+## PH59. COMMIT AND PUSH S0; PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH58's build (S0, the sweep of random faults) and its question ("May I commit
+  S0 (the test code, the harness code and the records) as one commit on the branch
+  `mc/native-6073641305012099-1797002629876`, and push that commit to the same branch on the remote?"): *"Proceed"*
+  1. ★ THE WORD READ (the track's reading, NOT RULED): the report asked one question, and the word answers it. So the
+     track reads the word as the yes to that question, as it read PH51's "Agree, proceed", and as the proceed with the
+     plan's next item.
+  2. ★ COMMIT AND PUSH: PH58's build, S0 (the step 1 plan's §3.88), with D-PHYS-1 (xxxxx) to (kkkkkk) registered, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `c37ca685` with no rebase. Nothing
+     merges into `perf` (PH7). The commit holds 13 red pins and the sweep's six parts, red by design until their cures
+     (vd-tests never deletes a scenario; the matrix's M4 (f) is a red of the same kind). The commit's hash goes into the
+     records of the next build.
+  3. ★ THE MARKERS: in the records of S0, each "not committed" now reads "committed and pushed on PH59's word".
+  4. ★ PROCEED: the plan's next item by §3.88 section 9 is F8-1, N9's cure (D-PHYS-1 (gggggg)): the dead-shard rules of
+     a hand-over read the latch of a death, never its pulse. Its design and gates come first (the step 1 plan's §3.89),
+     then its red run, then the build (PH-Q14). S0's control (1) runs again after it.
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F6-3 and of S0's harness,
+     the cluster gates (B74), the move onto the new `perf`, and the rulings that the pause reads again (D-7's declared
+     drop, D-37's cell 1). Each one waits for its own word.
+  6. FOUND AT THE FETCH: the remote `perf` is at `8f40f7cb` (B407 to B409: snow drifts, lightning, the weather's scans
+     and the stroke's flash). It changes no file of the crossing, of the law or of the tests.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: the galaxy's shard dies after a player's crossing from System 7 into it commits. The orchestrator latches the
+  death, but its re-home rule reads a signal that ends about 7 ticks after the latch, and the rule needs that signal at
+  each deadline for 24 ticks. So the re-home never fires, and the hand-over waits for ever with the player's bytes.
+  After F8-1 the rule reads the latch, and the re-home brings the player back to a live shard.

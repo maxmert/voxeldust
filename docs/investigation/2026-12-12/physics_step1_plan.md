@@ -10442,6 +10442,9 @@ owner. Each cure names its part (section 7).
 | (mmmmm) | 100 players come back from a galaxy whose links were cut. The galaxy keeps 100 fenced copies. | 4 | read in the code | in reach: F7-9 |
 | (xxxx) | A hull crosses three times. Its realm keeps a second lifecycle row and never shuts down. | 4 | RUN | the owner's word on the ruling of 2026-08-15 item 11 (Q2) |
 
+★ ADDED by §3.88 section 4: S0's twelve items N1 to N12 (D-PHYS-1 (xxxxx) to (jjjjjj)), each with its class. Their cures
+are F7-1, F6-4 and S0's new parts F8-1 to F8-8 (§3.88 section 9).
+
 CLASS 5, registered, with no build in this design:
 - Bounded steps: (b) over the gap, (e), (f), (g), (k), (y), (ee), (hh), (gggg), (jjjj), (xxx), (yyy) 11.2 to 11.4,
   (nnnnn), (ccc), (ddd), (eee), (fff), (zz) and ★ (wwwww) (F6-3's build: a gentle turn crosses twice). Example: (y), a
@@ -10457,6 +10460,8 @@ CLASS 5, registered, with no build in this design:
    turn still crosses twice: (wwwww), class 5.
 2. S0, THE SWEEP'S TOOL, and its first run (section 5). Its red seeds give the later parts their red runs, or they
    find new items.
+   ★ BUILT AND RUN (§3.88; COMMITTED AND PUSHED on PH59's word): thirteen runs and twelve new items. ★ AMENDED by §3.88
+   section 9: N9's cure comes first, and S0's new parts F8-1 to F8-8 join their classes.
 3. Class 1 in reach: F7-1.
 4. Class 2 in reach: F7-2, F7-3, F7-4 and F7-5, and (dddd) and (eeee) if S0 puts them in class 2.
 5. Class 3 in reach: F6-5, F7-6, F7-7, F7-8 and F6-4.
@@ -10486,11 +10491,16 @@ CLASS 5, registered, with no build in this design:
 - THE TAPE: the seed draws 0 to 6 faults, each with its start and its length, from the classes that are switched on:
   - F-a, a cut of one link in both directions: a shard and the orchestrator, two shards, the gateway and a shard, or
     the gateway and the orchestrator. It lasts 1 to 400 ticks, so some cuts outlast a lease.
+    ★ CORRECTED by §3.88 (H21): the rigs' leases were inert until H21. Since H21 the rigs run the shipped cloud set (a
+    lease of 40 ticks, a self-fence 60 ticks after the last confirmation), so a cut of a party from the orchestrator
+    over about 60 ticks fences that party.
   - F-b, a shard crashes and comes back under its own number with its file after 3 to 60 ticks.
   - F-c, a shard dies for good, and the spare takes its realm (as G-NEW-SHARD does).
   - F-d, the orchestrator crashes and comes back from its store.
   - F-e, a client logs out and logs in again (B145: a new player).
   - F-f, the gateway dies, and its clients log in again (switched on by F7-6, which also decides its form in the rig).
+    ★ CORRECTED by §3.88 (H16): F-f is a fault at a hand-over's step. The gateway's death becomes F-g, which no run
+    switched on yet.
 - THE TRANSPORT'S CONTRACT (★ a change of the test fabric; it closes (ppppp)): the sweep's fabric gives the contract of
   `vd_sim::io::Transport` and nothing more. One lane (a peer and a class) keeps its order through a cut and a retry,
   and two classes have no order between them: the seed draws their order, as the mesh's one stream for each lane
@@ -10534,9 +10544,12 @@ CLASS 5, registered, with no build in this design:
   - P4: L3 or L5 fails only by (ssss), (tttt), (ffff), (vvvv) or (wwww).
   - P5: L4 fails only by (mmmmm), by D-34 (A1), by (rrrrr)'s form (a cut of the gateway past its leases leaves the
     body of a player that was in no hand-over), or by a fenced or stale copy of an item of the list.
+  - ★ MARKED by §3.88 section 7: P1 HOLDS; P2 FAILED; P3, P4 and P5 FAILED AS WRITTEN.
 - THE CONTROLS (the sweep must catch a known fault): (1) F6-1's order to demote turned off: L1 fails in at least one
   seed with a cut. (2) F6-2's rule turned off: L4 fails in at least one seed with a log-out in a cut. (3) Today's
   fabric in place of the contract's fabric: a reading of what today's fabric hides, with no prediction.
+  ★ RESTATED AND MARKED by §3.88 section 7: control (2) HOLDS; control (1) shows nothing until N9's cure, because F6-1's
+  order goes only at a re-home's commit.
 - THE COST: the sweep is a test, and it adds no line to the game. Its time is N times the time of one seed (measured
   in S0).
 
@@ -10611,6 +10624,213 @@ orchestrator's own store (no data crosses a realm). A part that finds that it ne
 
 **9. The runs.** Targeted only (B74): the sweep's runs, the cells and the unit gates that each part names, and each
 control. HR5's coverage and the cluster gates stay owed.
+
+### 3.88 PH58: S0, the sweep of random faults over the real crossing path: its tool, thirteen runs and twelve new items (2026-12-18; rulings PH57 and PH58; the track's decisions under PH30, PH35 and PH55; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH59's word. PH57's proceed stands (PH58 item 4, the track's reading, NOT RULED).
+This section records S0 as the track built and ran it. §3.87 section 5 is its design, and each change of that design is
+marked here and in §3.87. No line of the game changed: S0 is test and harness code. Each fact is RUN, unless it says
+"read in the code".
+
+**1. The tool.**
+- THE RIGS (`vd_tests::rigs`): the matrix's two rigs, moved into `vd_tests` with no change; the matrix uses them. The
+  hull rig: System 7 on NodeId(3), System 8 on NodeId(4), the galaxy on NodeId(5) and the hull's realm on NodeId(9),
+  with a walker and a pilot who flies the hull. The planet rig: the planet on NodeId(3) and System 7 on NodeId(4), with
+  a walker. In both rigs: the orchestrator NodeId(1) with its store, the gateway NodeId(2), the spare NodeId(10), and a
+  crate on a line that crosses the seams.
+- THE SWEEP (`tests/tests/crossing_sweep_e2e.rs`): six parts, three a rig, of 100 seeds each in a run (`VD_SWEEP_N=100`;
+  4 by default). The motion, the tape, the laws L1 to L5 and the accounted losses are §3.87 section 5's, with the
+  corrections of section 2. A red seed replays bit for bit from its seed (`VD_SWEEP_SEED`). `VD_SWEEP_TRACE` 2 prints
+  each tick's hand-overs, holders and counters, and 3 adds each player's slots. `VD_SWEEP_MINIMIZE` cuts a red tape to
+  its smallest form and keeps the red's item (`VD_SWEEP_ITEM`, H14).
+- THE FABRIC (`vd_harness::fabric`): the transport's contract (one lane keeps its order through a cut and a retry; the
+  seed draws the order of two classes), which closes (ppppp) for the sweep; H20's re-dials and H22's dead sender, both
+  switched on only by the sweep. Every older test keeps today's fabric.
+- THE RIGS' D-3 (H21): the shipped cloud set at the rigs' 20 ticks a second, apart from the lease reaper: a lease of 40
+  ticks, a renewal each 10 ticks, a self-fence 60 ticks after the last confirmation, and a death confirmed by 3 notices
+  in 30 ticks.
+- B_END is the sum of the armed deadlines: 539 ticks since H21 (the death's confirmation 31, the abort budget 24, the
+  requests' re-drives 228, the rows' life 256); 572 before H21 (the stand-in's death window, 64).
+- (aaaa) SETTLED BY DECISION (b): the oracle reads the hand-over's fence for each holder, that is the holder's newest
+  realm lease at the anchor's fence or newer (`verify_transient_authority_held`). Its two red runs: the death form
+  reached (oooo), not (aaaa); the restart form PASS as predicted. Three unit reds FAILED on the set form and PASS after
+  (`g_aaaa_*`).
+- THE COST: no line of the game. A run of 600 seeds takes 273 to 422 s with 3 test threads (a debug build at a low
+  priority, with another session on the machine).
+
+**2. The corrections of the tool.** Each is the track's decision under PH30, stated before the run after it, in test or
+harness code only. There is no H4.
+- H1, H2 (after run 1): a Ghost is a picture, so the loss rule reads only a simulating copy. The directory record of an
+  ended player that names a shard that went down is a lapsed record, and it is accounted: only D-3's reaper revokes it,
+  and the rigs arm no reaper.
+- H3, H5 (after run 2): H2 reads the copies after the seat's rule ((aaa)) and asks for no simulating copy. A thing whose
+  holder went down while a hand-over named it waits for the hand-over's end, and L2 accounts it as (cc).
+- H6, H7 (after run 3): a frozen copy, and any copy of a crate or a hull, carries the thing. A record that names the
+  node of a (cc) loss is that loss's lapsed record.
+- H8 to H12 (after run 4): a crate's released copy is the way back only until the promote; a hull's realm boots again
+  under its current parent; the stick's direction is learned only after the driving slot applied the held stick, and 8
+  steps more; L5 accounts the seat's interim ((hhh), D-MOVE-2); N2's signature is wider.
+- H13 (after run 5): N1's second form is tagged (a login that is never granted).
+- H14, H15 (after run 6): the minimizer keeps the red's item. A login whose new player a crash lost is a (cc) loss, and
+  its client logs in again (B145). L5 reads a login that has not landed as red, apart from the rig's fixed login shard
+  ((eeeeee)).
+- H16 (after the controls on run 7): F-f, A FAULT AT A HAND-OVER'S STEP. A seed draws 0 to 4 of them from its own
+  stream. Each names a step, a tick and one cell of 13: a party cut from the orchestrator or the gateway, or isolated;
+  the source cut from the destination; a party's crash or death; the client's log-out and a new login; the
+  orchestrator's crash. It fires at the first tick at or after its tick at which a live hand-over enters its step. ★
+  CORRECTS §3.87 section 5: the gateway's death becomes F-g, which no run switched on.
+- H17, H18 (after run 8): a hull whose berth row is in a crashed holder's file waits for the holder. The (oooo) and (cc)
+  marks also read each live shard's own counts.
+- H16b (after run 9): F-f drops the three steps that end inside the tick that starts them (CommittingCas,
+  BatchCommitting, ReHoming). Nine steps stay.
+- H19 (after run 10): L5 first releases every stick for 8 ticks, so the pushes in flight land. Then it reads each
+  stick's gain over 6 ticks.
+- H20, H21 (after the controls on run 11): A PEER THAT CANNOT BE REACHED SURFACES AS THE SHIPPED MESH SURFACES IT: a
+  sender gets a NodeUnreachable notice for each held reliable lane at each re-dial of the shipped mesh (7, 15, 31, 63 …
+  ticks after the first held attempt). THE RIGS RUN THE SHIPPED CLOUD D-3 SET (section 1). Before them the sweep reached
+  no false death: its cuts held the messages with no notice, and the rigs' leases were inert (C1b's cause, traced on
+  hull seed 0x5eed00043).
+- H22 (after run 12): A CRASHED OR DEAD SENDER SENDS NOTHING WHILE IT IS DOWN, and its held messages die with its
+  process (`FabricStats::dropped_with_sender`). Found by hull seed 0x5eed00066: the messages of a dead shard landed
+  after a heal and cleared the orchestrator's latch of that shard.
+
+**3. The runs** (the same 600 seeds in each run).
+
+| Run | Build | Red seeds | Time |
+|---|---|---|---|
+| 1 | F-a to F-e, B_end 572 | 244 | 357 s |
+| 2 | H1, H2 | 177 | 282 s |
+| 3 | H3, H5 | 157 | 276 s |
+| 4 | H6, H7 | 149 | 279 s |
+| 5 | H8 to H12 | 144 | 279 s |
+| 6 | H13 | 156 | 282 s |
+| 7 | H14, H15 | 157 | 290 s |
+| 8 | H16 (F-f) | 214 | 286 s |
+| 9 | H17, H18 | 211 | 274 s |
+| 10 | H16b | 219 | 277 s |
+| 11 | H19 | 218 | 311 s |
+| 12 | H20, H21 (the shipped re-dials and D-3), B_end 539 | 346 | 422 s |
+| 13 | H22 | 349 | 285 s |
+
+- The count rose at runs 8 and 12, because the tool reached more: F-f reaches the narrow windows of a hand-over's steps,
+  and H20 and H21 reach false deaths and self-fences. Each red seed of run 13 carries an item (section 4). The 15 seeds
+  with no fault and the 4 seeds with log-outs only are green in runs 12 and 13 (R12-5, P13-2).
+
+**4. The items that S0 found.** Their letters are new in D-PHYS-1. The counts are the seeds of run 13 that carry each
+item, by its attribution and 15 traces.
+- N1 (xxxxx), class 2, 121 seeds: A SHARD THAT STARTS AGAIN MINTS THE PLAYER IDS OF ITS FIRST LIFE. A new login gets the
+  id of a player that another shard holds (two players with one id), or the older player's record holds the id, so the
+  login is never granted.
+- N2 (yyyyy), class 4, 84 seeds: A PICTURE COPY STAYS AFTER ITS OWNER WENT DOWN.
+- N3 (zzzzz), class 1, 6 seeds: A HULL LOST AT ITS PROMOTE. A shard acknowledges a hull's promote with no hull
+  (`on_saga_promote` acknowledges a hull's key with no check).
+- N4 (aaaaaa), class 4, 8 seeds: A FAR PICTURE AFTER A LATE CROSSING (a copy far past the seam stays).
+- N5 (bbbbbb), class 1, 3 seeds: A PLAYER LOST AT ITS PROMOTE. A shard acknowledges a player's promote with no
+  simulating copy (`on_saga_promote` acknowledges each promote), and the gateway's delivery watermark reads every
+  session's subscription on the destination's node, so another player's frames pass the release.
+- N6 (cccccc), class 1, its pin: A HULL LOST TO THE REAPER OF A DEAD SHARD. The reaper revokes a key that a live
+  hand-over owns (`RlmReconcilerRes::reap_retired_heads`; the rig's spare does the same), so the re-home's CAS finds no
+  record, and the hand-over aborts with the hull's bytes (runs 8 to 11). On run 13's build its pin is red by N9 (the
+  hand-over waits in Promoting with the hull's bytes, and no shard simulates the hull); after N9's cure it shows N6's
+  loss again (inferred).
+- N7 (dddddd), class 3, 1 seed: A STICK STRANDED BY A NEW LIFE. A shard that adopted a hull owes its lineage in memory
+  only. After a crash the new life plants the hull again from its file and never states the lineage, so it refuses every
+  drive of the pilot as misrouted.
+- N8 (ffffff), class 1, 107 seeds: A REALM'S SELF-FENCE DROPS ITS LOOSE THINGS (`self_fence_drop_transients`, D-7's
+  declared drop). The same shard takes its realm back after the heal, and the things do not come back.
+- N9 (gggggg), class 3, 53 seeds: THE DEAD-SHARD RULES OF A HAND-OVER READ A PULSE. `rehome_event_for` reads
+  `is_confirmed_dead`, which ends about 7 ticks after the latch with the shipped re-dials. The rules need it at each
+  deadline through the abort budget (24 ticks), and a deadline that reads it false clears the budget. So a batch waits
+  for ever toward a dead shard, and a promote toward a dead shard never re-homes.
+- N10 (hhhhhh), class 2 and class 1, 12 seeds: A FALSE DEATH PROMOTES WHILE THE SOURCE RUNS. A cut hides a hand-over's
+  source from the orchestrator at its Demoting step. The orchestrator latches the source dead and promotes the
+  destination at once (D-37's cell 1, with no budget), and the source simulates its player until the heal (two holders
+  for 3 to 272 ticks in run 12). Its loss form (2 seeds): the destination goes down after the promote, and the source
+  demotes its copy when it reads the head.
+- N11 (iiiiii), class 3, 61 seeds: THE GATEWAY FENCES A SESSION FOR GOOD after a cut from the orchestrator past its
+  grace: no close to the client, no lease given back and no re-check (a shard has `affirm_realm_head`; the gateway has
+  nothing). This is (qqqqq)'s wider form.
+- N12 (jjjjjj), class 3, 1 seed: A HELD STICK NEVER EXPIRES. A shard keeps a client's last stick until the next input
+  (`Dot::last_stick`). In hull seed 0x5eed00093 the gateway fenced the pilot's session (N11), and the hull went on at
+  the full push from 1.3 to 126.7 m/s.
+- (eeeeee), class 5: the rigs log a player in at a fixed shard, so a login there after its death for good never lands
+  (accounted). The shipped gateway resolves the login realm's head (RLM 5f-3c).
+- (kkkkkk), class 5: the sweep's reach (section 8).
+- THE OLDER ITEMS THAT S0 RAN: (ssss) and (tttt) in 18 seeds (a hand-over in Promoting whose destination acknowledged
+  and whose picture never came); (ll) in run 10 (two holders for 20 ticks; green on the D-3 rigs, section 6); (dd) in
+  N5's second pin; (oooo) in a late form (planet seed 0x4eed00115 in run 8: the grant landed before the abandon); (hhh),
+  the seat's interim (a boarded player is stranded, and the first slot takes the hull's controls); (vvvv)'s mechanism in
+  N5's third seed (another session's frames passed a hand-over's release).
+
+**5. THE FINDING: AN ORCHESTRATOR OUTAGE OF ABOUT 2.5 s FENCES THE WHOLE CLUSTER.** With the shipped cloud set at 20
+ticks a second (a renewal each 10 ticks, and a self-fence 60 ticks after the last confirmation), an orchestrator outage
+over about 50 ticks fences every realm and every session at once. With N8 every realm drops its loose things, and with
+N11 every session stays fenced for good. Run 13 shows it in 4 seeds whose orchestrator crashed for 50 to 59 ticks (hull
+0x5eed000e0; planet 0x4eed00008, 0x4eed00052 and 0x4eed00111). THE TRACK'S CONCLUSION (NOT RULED): a self-fence must be
+a pause, never a loss. A fenced realm keeps its things and its players still, and a fenced session waits. Each resumes
+when its lease is confirmed again, or ends when the directory names another holder.
+
+**6. The pins.** 14 named tests stay red until their cures (vd-tests never deletes a scenario): N1 (2), N2 (2), N3, N4,
+N5 (3), (ssss), (tttt), N6, N7 and (ll). On run 13's build 13 are red. (ll)'s pin is GREEN: on the D-3 rigs its hull
+crosses once at tick 12, and the cut meets no hand-over of the hull. It stays as a scenario test, and (ll) stays
+registered with F7-2. N3's first pin turned GREEN on the D-3 rigs (P12-1 FAILED AS WRITTEN), so N3 is PINNED AGAIN from
+run 13's seed (hull 0x5eed00071 with one fault, the orchestrator's crash of 36 ticks at tick 66): red, the hull lost at
+tick 106.
+
+**7. The predictions and the controls.**
+- THE FIRST RUN'S PREDICTIONS (§3.87 section 5), marked on run 13: P1 HOLDS (each red seed carries an item). P2 FAILED:
+  N3, N5, N6, N8 and N10's loss form lose a thing. P3 FAILED AS WRITTEN: N1 and N10 break L1, beside (ll). P4 FAILED AS
+  WRITTEN: L3 and L5 fail also by N1's login, N7, N9, N11 and N12. P5 FAILED AS WRITTEN: L4 fails also by N1, N2 and N4.
+- THE LATER RUNS' PREDICTIONS (R5 to R11, R12-1 to R12-5, P13-1 to P13-6) were written before each run and marked after
+  it. R6-1, R6-3, R8-1, R10-4 and P12-1 FAILED AS WRITTEN, and R8-4 FAILED (43 % of the F-f faults fired, against 80 %).
+  R12-4 moved to P13-3. The others HOLD.
+- CONTROL (1), F6-1's order to demote off: FAILED on run 7's and run 11's builds (no false death reached: the reach gap
+  that H20 and H21 close). On run 13's build C1c-2 FAILED (more seeds with an L1 red and no N1 line than the base's 10):
+  no seed changed, line for line. The cause (read in the code; the null result agrees with it): the order goes only at a
+  re-home's commit, and N9 keeps every re-home from firing. Control (1) runs again after N9's cure.
+- CONTROL (2), F6-2's session rule off: HOLDS on run 7's build (170 red seeds against 157), on run 11's (73 seeds with
+  an L3 red against 18) and on run 13's (C2c: 158 against 98, and each of the 60 new L3 seeds holds a log-out).
+- CONTROL (3), today's fabric in place of the contract's: a reading on run 7's build (159 red seeds against 157; each of
+  the 8 changed seeds is N2's; hull 0x5eed000e0 loses its N3 red under today's fabric).
+
+**8. The limits** (registered as (kkkkkk)).
+- The rigs arm no lease reaper and no realm lifecycle, so D-3's slice 4 and D-37's standing re-home are out of reach
+  ((aaaaa)).
+- The rigs restate the shipped mesh's re-dial numbers (`vd_tests::MESH_*`), so a change in `vd_io_prod::mesh` needs the
+  same change there. The mesh's dial timeout (up to about 20 s in the real mesh) is not modeled.
+- H22's window: a dead sender's message that landed and is not acknowledged yet goes back on its lane at a crash of its
+  receiver (one tick).
+- F-g (the gateway's death) is not switched on. F7-6 decides its form in the rigs.
+- 600 seeds of two rigs: a form that no seed draws stays out of reach. A cluster session reads the real mesh's time from
+  a death to the orchestrator's latch.
+
+**9. The order from here** (the track's decisions under PH30; it amends §3.87 section 4).
+1. N9's cure first (F8-1): the dead-shard rules of a hand-over read the latch (`is_latched_dead`, as D-3's reaper does),
+   never the pulse. Without it the sweep reaches no re-home, and control (1) cannot run.
+2. Class 1: F7-1 with N3 and N5 (a promote is acknowledged only by a shard that holds the thing); N6 (F8-2: a reaper
+   keeps a key that a live hand-over owns); THE PAUSE (F8-3, a design first: a self-fenced realm keeps its loose things
+   and its players still, and a fenced session waits). The pause cures N8, N10's two forms and N11's strand. It reads
+   D-7's declared drop and D-37's cell 1 again, with the owner's word where they are rulings.
+3. Class 2: N1 (F8-4: the mint starts from the life's own draw); F7-2 to F7-5.
+4. Class 3: F6-5; N7 (F8-5: a new life owes the lineage of each child that it plants again from its file); N12 (F8-6: a
+   stick has an age bound, past which the shard takes it as released, SL1 clause 6's principle); F7-6, F7-7 and F7-8;
+   F6-4 with N5's watermark (the wait for the picture asks about its own session).
+5. Class 4: F7-9; N2 (F8-7: a picture copy retires when its source goes silent); N4 (F8-8: the band's anchor at the
+   seam).
+6. The close (§3.87 section 6), with each control run again; then the owner's questions together; then the physics.
+- Each part keeps §3.87 section 4's rule: its red run first (a pin), its build, its controls and its records; what a
+  crash of each machine loses, and its cost for each thing at each tick (PH35); no part names a kind of thing, a kind of
+  realm or a body (PH55); a new field, arm or row asks SL6 first.
+
+**10. Example.** A player walks from System 7 into the galaxy, and the galaxy's shard on NodeId(5) crashes during the
+crossing (hull seed 0x5eed00070, run 13). The galaxy's new life holds no copy of the player, but it acknowledges the
+promote. The hand-over releases the player's bytes at tick 786, and no shard holds the player: N5. After F7-1 the new
+life refuses the promote, and the hand-over keeps the bytes until a holder takes them.
+
+⬜ NOT RUN: HR5's coverage of the harness's new branches (their unit tests exist: vd-harness 121 pass), and the cluster
+  gates (B74). The targeted runs: clippy is clean on vd-harness and vd-tests; the matrix 54 PASS and M4 (f) as
+  registered; p3_transient 13 and three_shard_round_trip 4 PASS; the sweep's 13 red pins and its 6 parts are red by
+  design (they are the red runs of the cures), and its other 3 tests PASS.
 
 ## 4. What a player and the owner see change
 

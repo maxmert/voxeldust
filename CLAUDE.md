@@ -636,6 +636,27 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     F7-8 and F6-4; class 4 F7-9); the close (four runs of new seeds pass); the owner's questions Q1 to Q4 together; then
     the physics (step 1's close, then step 2, the air, with (iiiii) first); PH57's PROCEED STANDS (the track's reading,
     NOT RULED: PH57 asked for the whole list of the fixes, and S0 is a part of it), so S0 starts.
+    ★ PH58's BUILD, S0 (2026-12-18; the step 1 plan's §3.88; NOT A RULING; COMMITTED AND PUSHED on PH59's word; test and
+    harness code only, no new field or arm): THE SWEEP OF RANDOM FAULTS OVER THE REAL CROSSING PATH (G-SWEEP) BUILT AND
+    RUN 13 TIMES — 600 seeds of two rigs (a walker, a crate and a flown hull through System 7, System 8, the galaxy, a
+    hull's realm and a planet), six fault classes (a fault at a hand-over's step among them), HR2's laws at each tick
+    and after the tape; the rigs run the shipped re-dials and cloud D-3 set at 20 Hz (H20, H21; the reaper off); 22
+    corrections of the tool (H1 to H22); run 13: 349 red seeds, each with an item; (aaaa) SETTLED, (ppppp) closed for
+    the sweep; TWELVE NEW ITEMS, D-PHYS-1 (xxxxx) to (jjjjjj): class 1 N3, N5 (a promote acknowledged with no hull, no
+    player), N6 (the reaper of a dead shard), N8 (a realm's self-fence drops its loose things); class 2 N1 (a restarted
+    shard mints old player ids), N10 (a false death promotes while the source runs); class 3 N7, N9 (the dead-shard
+    rules read a pulse: no re-home fires), N11 (the gateway fences a session for good), N12 (a held stick never
+    expires); class 4 N2, N4; ★ AN ORCHESTRATOR OUTAGE OF ABOUT 2.5 s FENCES THE WHOLE CLUSTER (with N8 and N11 a loss;
+    the track's conclusion, NOT RULED: a self-fence must be a pause); control (2) HOLDS, control (1) shows nothing until
+    N9's cure; 13 of 14 pins red by design; NEXT (the track's): N9's cure first, then the classes in order (§3.88
+    section 9), the pause a design first; owed: HR5's coverage, the cluster gates.
+    ★ PH59 (2026-12-19, "Proceed"): the word answers the one question that the report asked, so the track reads it as
+    the yes to that question (the track's reading, NOT RULED; as PH51's "Agree, proceed"): S0 COMMITTED in one commit
+    and PUSHED to the track's own branch, forward from `c37ca685` with no rebase, with its 13 red pins and its six parts
+    red by design; each "NOT COMMITTED" of S0 now reads "committed and pushed on PH59's word"; PROCEED: F8-1, N9's cure
+    (D-PHYS-1 (gggggg): the dead-shard rules of a hand-over read the latch, never the pulse), its design and gates first
+    (the step 1 plan's §3.89), then its red run; S0's control (1) again after it; FOUND AT THE FETCH: the remote `perf`
+    is at `8f40f7cb` (B407 to B409, the weather's drawing; no file of the crossing or of the law).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

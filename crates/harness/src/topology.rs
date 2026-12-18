@@ -87,8 +87,10 @@ pub struct InspectReport {
     /// TRANSIENTS this shard holds AUTHORITATIVELY (D-7), with the realm-lease fence each is anchored
     /// to — the `is_held()` subset of `OwnedTransients` (the uncounted `Arriving` mid-flight tier is
     /// EXCLUDED, the transient twin of `ghost_dots` exclusion). The `TRANSIENT-AUTHORITY-HELD` oracle
-    /// ground truth: every live transient in exactly ONE shard's set, anchored at that shard's realm
-    /// fence, backed by a committed go-token (`committed_goes`). NEVER a directory `OwnerRecord`.
+    /// ground truth: every live transient in exactly ONE shard's set, anchored at the fence of the
+    /// hand-over that placed it, backed by a committed go-token (`committed_goes`), and its shard holds
+    /// a realm lease at that fence or a newer one (★ CORRECTED by S0, (aaaa)). NEVER a directory
+    /// `OwnerRecord`.
     pub owned_transients: Vec<(EntityId, Fence)>,
     /// The held transients' POSES (D-7b — the transient twin of `held_poses`): the `is_held()` subset's
     /// re-advanced poses, the render-continuity ground truth for a MOVING debris. The uncounted

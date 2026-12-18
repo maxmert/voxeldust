@@ -33,8 +33,9 @@ use vd_wire::intershard::{GENESIS_STAY, TransientCrossingGrant};
 pub struct Transient {
     pub pose: StampedPose,
     /// The realm-lease fence the set is anchored to (set at adopt = the dest realm fence). The
-    /// `TRANSIENT-AUTHORITY-HELD` oracle cross-checks this against the shard's realm fence + a
-    /// committed go-token.
+    /// `TRANSIENT-AUTHORITY-HELD` oracle cross-checks this against a committed go-token, and against the
+    /// shard's own realm lease at this fence or a newer one (★ CORRECTED by S0, (aaaa): a new life may hold
+    /// its realm at a newer fence than the hand-over that placed the thing).
     pub anchor_fence: Fence,
     pub status: TransientStatus,
     /// Slice 3d — the frame-local offset at the END of the previous tick, the START endpoint of THIS

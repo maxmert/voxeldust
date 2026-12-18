@@ -6,6 +6,7 @@
 
 pub mod coast;
 pub mod frame_fixture;
+pub mod rigs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use vd_connection_plane::gateway::{
@@ -219,6 +220,47 @@ pub fn p2_cluster_planet_in_system_and(
         MemStore::new(),
         default_directory_tuning(),
     )
+}
+
+/// ★ S0 (the sweep, G-SWEEP; ruling PH57; the step 1 plan's §3.87 section 5): [`p2_cluster_planet_in_system_and`] with the
+/// orchestrator's store retained, so the sweep can build the orchestrator again from it (its fault F-d) and count the
+/// store's records of the hand-overs. The cluster is built as [`p2_cluster_planet_in_system_and`] builds it.
+///
+/// **Example.** The sweep stops the orchestrator of the planet rig at tick 300 and builds it again from this store at
+/// tick 340; the player's hand-over that was open goes on from the store's record.
+#[must_use]
+pub fn p2_cluster_planet_in_system_durable(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    spares: &[NodeId],
+) -> (Topology, MemStore) {
+    p2_cluster_planet_in_system_d3(fabric, max_sessions, spares, None)
+}
+
+/// ★ S0's H21: [`p2_cluster_planet_in_system_durable`] with the shipped cloud D-3 set armed (`d3`; `None` builds it as
+/// before).
+#[must_use]
+pub fn p2_cluster_planet_in_system_d3(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    spares: &[NodeId],
+    d3: Option<RigD3>,
+) -> (Topology, MemStore) {
+    let store = MemStore::new();
+    let topo = build_cluster_kinds_d3(
+        fabric,
+        max_sessions,
+        [&[GATEWAY, SHARD, DEST], spares].concat(),
+        vec![
+            (SHARD, NodeKind::StubShard, planet_stub_config()),
+            (DEST, NodeKind::StubShard, stub_config()),
+        ],
+        StaggerPlan::lockstep(),
+        store.clone(),
+        default_directory_tuning(),
+        d3,
+    );
+    (topo, store)
 }
 
 /// The MIDDLE link of the three-level chain cluster: the node hosting `Planet(7)`.
@@ -510,6 +552,100 @@ fn reaping_directory_tuning() -> DirectoryTuning {
     }
 }
 
+/// ★ S0's H20 and H21 (the physics track's step 1 plan, §3.88): THE SHIPPED MESH'S RE-DIAL CONSTANTS, restated here
+/// because vd-tests does not depend on vd-io-prod: `vd_io_prod::mesh::DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES`,
+/// `DEFAULT_REDIAL_BACKOFF_MIN` and `DEFAULT_REDIAL_BACKOFF_MAX`. A change of the mesh's constants must change these.
+pub const MESH_CONFIRM_RETRIES: u32 = 3;
+/// The mesh's first re-dial interval ([`MESH_CONFIRM_RETRIES`]).
+pub const MESH_BACKOFF_MIN: std::time::Duration = std::time::Duration::from_millis(50);
+/// The mesh's largest re-dial interval ([`MESH_CONFIRM_RETRIES`]).
+pub const MESH_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The rigs' tick rate: 20 ticks a second (`stub_config().tick_dt_s` is 0.05 s, and the gateway's `tick_hz` is 20).
+pub const RIG_TICK_HZ: u32 = 20;
+
+/// ★ S0's H20: THE SHIPPED MESH'S RE-DIALS AT `tick_hz` (`vd_io_prod::mesh`): the k-th re-dial falls at the sum of the
+/// first k intervals, the first [`MESH_BACKOFF_MIN`] and each next one twice the one before, up to
+/// [`MESH_BACKOFF_MAX`], rounded up to whole ticks; after the first interval at the cap, one re-dial each cap; the
+/// notices from the re-dial [`MESH_CONFIRM_RETRIES`] on.
+///
+/// **Example.** At 20 ticks a second: re-dials at 1, 3, 7, 15, 31, 63, 127 and 227 ticks, then every 100 ticks; the
+/// notices from the third re-dial (7 ticks) on.
+#[must_use]
+pub fn mesh_redial(tick_hz: u32) -> vd_harness::fabric::Redial {
+    let ticks = |d: std::time::Duration| (d.as_micros() * u128::from(tick_hz)).div_ceil(1_000_000);
+    let mut fires = Vec::new();
+    let mut step = MESH_BACKOFF_MIN.min(MESH_BACKOFF_MAX);
+    let mut sum = std::time::Duration::ZERO;
+    while step < MESH_BACKOFF_MAX {
+        sum += step;
+        fires.push(u64::try_from(ticks(sum)).expect("a re-dial's tick fits a u64"));
+        step = (step * 2).min(MESH_BACKOFF_MAX);
+    }
+    sum += MESH_BACKOFF_MAX;
+    fires.push(u64::try_from(ticks(sum)).expect("a re-dial's tick fits a u64"));
+    vd_harness::fabric::Redial {
+        fires,
+        then_every: u64::try_from(ticks(MESH_BACKOFF_MAX)).expect("the cap's ticks fit a u64"),
+        first_notice: usize::try_from(MESH_CONFIRM_RETRIES).expect("the retries fit a usize"),
+    }
+}
+
+/// ★ S0's H21 (the physics track's step 1 plan, §3.88): THE SHIPPED CLOUD D-3 SET AT A TICK RATE, as `resolve_d3`
+/// (`vd_io_prod::boot`) gives it in the cloud profile, EXCEPT THE LEASE REAPER: the orchestrator's directory and
+/// liveness, and the renewal, the re-check and the self-fence of each shard and of the gateway. The reaper stays off
+/// because its follow-up is the realm lifecycle (a reaped realm is launched again), which the rigs do not run.
+///
+/// **Example.** At 20 ticks a second: a lease of 40 ticks, a renewal and a re-check each 10 ticks, a self-fence 60 ticks
+/// after a node's last confirmation, and a death confirmed by 3 notices within 30 ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RigD3 {
+    /// The orchestrator's directory: `DirectoryTuning::cloud`, the reaper off.
+    pub directory: DirectoryTuning,
+    /// The orchestrator's liveness: `LivenessTuning::cloud` on the mesh's constants.
+    pub liveness: LivenessTuning,
+    /// Each holder's renewal of its leases (the cloud directory's renewal).
+    pub renew_ticks: u64,
+    /// Each shard's re-check of its realm head and the gateway's of its sessions (the cloud's half a second).
+    pub recheck_ticks: u64,
+    /// Each holder's self-fence after its last confirmation (the cloud directory's grace).
+    pub self_fence_grace_ticks: u64,
+}
+
+impl RigD3 {
+    /// The shipped cloud set at `tick_hz`, the reaper off.
+    #[must_use]
+    pub fn cloud_without_reaper(tick_hz: u32) -> RigD3 {
+        let directory = DirectoryTuning {
+            reaper_interval_ticks: 0,
+            ..DirectoryTuning::cloud(tick_hz)
+        };
+        RigD3 {
+            directory,
+            liveness: LivenessTuning::cloud(
+                tick_hz,
+                MESH_CONFIRM_RETRIES,
+                MESH_BACKOFF_MIN,
+                MESH_BACKOFF_MAX,
+            ),
+            renew_ticks: directory.lease_renew_interval_ticks,
+            recheck_ticks: u64::from(tick_hz) / 2,
+            self_fence_grace_ticks: directory.self_fence_grace_ticks,
+        }
+    }
+
+    /// A shard's config with this set armed.
+    #[must_use]
+    pub fn arm(&self, cfg: StubConfig) -> StubConfig {
+        StubConfig {
+            realm_recheck_interval: self.recheck_ticks,
+            lease_renew_interval_ticks: self.renew_ticks,
+            self_fence_grace_ticks: self.self_fence_grace_ticks,
+            ..cfg
+        }
+    }
+}
+
 fn build_cluster(
     fabric: &FaultFabric,
     max_sessions: usize,
@@ -563,6 +699,17 @@ pub fn hull_crossing_cluster_and(
     max_sessions: usize,
     spares: &[NodeId],
 ) -> (Topology, MemStore) {
+    hull_crossing_cluster_d3(fabric, max_sessions, spares, None)
+}
+
+/// ★ S0's H21: [`hull_crossing_cluster_and`] with the shipped cloud D-3 set armed (`d3`; `None` builds it as before).
+#[must_use]
+pub fn hull_crossing_cluster_d3(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    spares: &[NodeId],
+    d3: Option<RigD3>,
+) -> (Topology, MemStore) {
     let store = MemStore::new();
     let system = |seed: u64, mint: u64| StubConfig {
         realm: RealmId::System(seed),
@@ -588,7 +735,7 @@ pub fn hull_crossing_cluster_and(
         mint_seed: 29,
         ..stub_config()
     };
-    let topo = build_cluster_kinds(
+    let topo = build_cluster_kinds_d3(
         fabric,
         max_sessions,
         [&[GATEWAY, SHARD, GALAXY, DEST, HULL_NODE], spares].concat(),
@@ -617,6 +764,7 @@ pub fn hull_crossing_cluster_and(
         StaggerPlan::lockstep(),
         store.clone(),
         default_directory_tuning(),
+        d3,
     );
     (topo, store)
 }
@@ -649,6 +797,31 @@ fn build_cluster_kinds(
     orch_store: MemStore,
     directory: DirectoryTuning,
 ) -> Topology {
+    build_cluster_kinds_d3(
+        fabric,
+        max_sessions,
+        clock_peers,
+        shards,
+        stagger,
+        orch_store,
+        directory,
+        None,
+    )
+}
+
+/// [`build_cluster_kinds`] with the shipped cloud D-3 set armed on the orchestrator, the gateway and each shard (★ S0's
+/// H21; `None` builds the cluster as before, D-3 inert, and `directory` the orchestrator's directory).
+#[allow(clippy::too_many_arguments)]
+fn build_cluster_kinds_d3(
+    fabric: &FaultFabric,
+    max_sessions: usize,
+    clock_peers: Vec<NodeId>,
+    shards: Vec<(NodeId, NodeKind, StubConfig)>,
+    stagger: StaggerPlan,
+    orch_store: MemStore,
+    directory: DirectoryTuning,
+    d3: Option<RigD3>,
+) -> Topology {
     let mut topo = Topology::new(fabric.clone(), stagger);
 
     let mut orch = build_app(
@@ -667,6 +840,10 @@ fn build_cluster_kinds(
     // the standing-re-home cell passes the reaping tuning.
     let mut oc = orch_config(clock_peers, roster);
     oc.directory = directory;
+    if let Some(d3) = d3 {
+        oc.directory = d3.directory;
+        oc.liveness = d3.liveness;
+    }
     register_orchestrator_with_store(
         world,
         schedule,
@@ -722,12 +899,13 @@ fn build_cluster_kinds(
             // The send-ahead's lead, as the gateway binary states it (ruling B86 item 4).
             fine_lead: vd_connection_plane::gateway::FineLead::STATED,
             trace_realm_kind: None,
-            // D-3 INERT: the cluster scenarios do not exercise the session heartbeat (the D-3 cells do).
-            lease_renew_interval_ticks: 0,
+            // D-3 INERT: the cluster scenarios do not exercise the session heartbeat (the D-3 cells do; ★ S0's H21
+            // arms the shipped cloud set, `d3`).
+            lease_renew_interval_ticks: d3.map_or(0, |d3| d3.renew_ticks),
             // D-3 Slice 5b INERT here (grace 0 vetoes the proactive self-fence; the self-fence cells set
             // these explicitly). Pre-D-3 behavior: no recheck, no proactive fence.
-            session_recheck_interval: 0,
-            self_fence_grace_ticks: 0,
+            session_recheck_interval: d3.map_or(0, |d3| d3.recheck_ticks),
+            self_fence_grace_ticks: d3.map_or(0, |d3| d3.self_fence_grace_ticks),
             // 3g abort-leg lever INERT for every cluster (behaviour-identical); `arm_gateway_reject`
             // sets it live on the gateway node when a test wants the pre-CAS abort.
             reject_next_prepare: None,
@@ -750,6 +928,10 @@ fn build_cluster_kinds(
     topo.add_node(Box::new(gateway));
 
     for (id, kind, cfg) in shards {
+        let cfg = match d3 {
+            Some(d3) => d3.arm(cfg),
+            None => cfg,
+        };
         // ★ D10: one life for each shard of the rig, from its node id ([`start_shard`] draws another one).
         topo.add_node(rig_shard(
             fabric.register(id),
@@ -2659,6 +2841,56 @@ pub fn rebuild_orchestrator(topo: &mut Topology, fabric: &FaultFabric, store: Me
         Box::new(store),
         harness_spawner(),
         // RLM 5e-3b: the crash-recovery launch seed — EMPTY for the in-process MemSpawner (byte-identical).
+        vd_node::rlm_runtime::LaunchSeed::new(),
+    );
+    topo.replace_node(Box::new(orch));
+}
+
+/// ★ S0 (the sweep's fault F-d; ruling PH57; the step 1 plan's §3.87 section 5): [`rebuild_orchestrator`] for a rig of
+/// its own. The new process gets the rig's own clock peers and its own roster of shards, as the rig's builder gave them
+/// first, so its recovery from `store` reads the same config. `fabric.reregister` gives it a fresh transport.
+///
+/// **Example.** The hull rig's orchestrator crashes. It is built again with the clock peers of the gateway, System 7, the
+/// galaxy, System 8, the hull's node and the spare, and with the roster of the four shards that the rig started with.
+pub fn rebuild_orchestrator_as(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    store: MemStore,
+    clock_peers: Vec<NodeId>,
+    roster_shards: &[NodeId],
+) {
+    rebuild_orchestrator_as_d3(topo, fabric, store, clock_peers, roster_shards, None);
+}
+
+/// ★ S0's H21: [`rebuild_orchestrator_as`] with the shipped cloud D-3 set (`d3`; `None` rebuilds it as before).
+pub fn rebuild_orchestrator_as_d3(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    store: MemStore,
+    clock_peers: Vec<NodeId>,
+    roster_shards: &[NodeId],
+    d3: Option<RigD3>,
+) {
+    let mut orch = build_app(
+        NodeConfig {
+            node_id: ORCH,
+            kind: NodeKind::Orchestrator,
+        },
+        fabric.reregister(ORCH),
+    );
+    let (world, schedule) = orch.parts_mut();
+    let mut config = orch_config(clock_peers, stub_roster(roster_shards.iter().copied()));
+    config.directory = default_directory_tuning();
+    if let Some(d3) = d3 {
+        config.directory = d3.directory;
+        config.liveness = d3.liveness;
+    }
+    register_orchestrator_with_store(
+        world,
+        schedule,
+        &config,
+        Box::new(store),
+        harness_spawner(),
         vd_node::rlm_runtime::LaunchSeed::new(),
     );
     topo.replace_node(Box::new(orch));
