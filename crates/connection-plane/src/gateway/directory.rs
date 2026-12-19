@@ -9,9 +9,9 @@
 //! plausibility; a stale or refused record leaves the gateway exactly where it was.
 
 use super::{
-    GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, coord_lineage, demand_for_home,
-    home_placement, on_home_realm_head, on_player_head, push_control, push_directory,
-    push_to_shard, session_target,
+    GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, close_session_at_head,
+    coord_lineage, demand_for_home, home_placement, on_home_realm_head, on_player_head,
+    push_control, push_directory, push_to_shard, session_target,
 };
 use vd_core::TickId;
 use vd_core::pose::RealmId;
@@ -38,6 +38,9 @@ pub(crate) fn on_directory_reply(
     stats: &mut GatewayStats,
     outbox: &mut OutboundBox,
 ) {
+    // ★ THE PAUSE'S PROBE (F8-3): a reply proves the round trip to the directory, so the next recheck reads
+    // the head of every fenced session (`liveness::renew_and_recheck_sessions`).
+    sessions.directory_heard = true;
     let (session_id, record) = match reply {
         DirectoryReply::Head {
             key: DirectoryKey::Session(session_id),
@@ -74,24 +77,41 @@ pub(crate) fn on_directory_reply(
     let Some(session) = sessions.by_session.get_mut(&session_id) else {
         return; // session left while the reply was in flight
     };
+    let no_record = record.is_none();
     let granted = record.is_some_and(|r| {
         r.authority == AuthorityRef::Gateway(identity.node_id) && r.fence == session.fence
     });
     // D-3 Slice 5b: an Active session's `Session`-head reply is a RECHECK round-trip (not a mint). An
-    // affirming head RE-ARMS the proactive self-fence deadline (we just heard from the directory); a
-    // foreign/absent head means the lease was reassigned or reaped, so reactively SELF-FENCE now — the
-    // link-alive cure that complements the partition timer (mirrors the shard's reactive realm self-fence).
-    if matches!(session.phase, SessionPhase::Active { .. }) {
+    // affirming head RE-ARMS the proactive self-fence deadline (we just heard from the directory).
+    //
+    // ★ THE PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f), the track's decisions under PH30):
+    // the head of a session that holds a player — `Active`, or `SelfFenced` by the lapse — decides it:
+    // - this gateway at the session's fence: an `Active` session is confirmed; a fenced one is `Active` again
+    //   with the same player (`sessions_resumed`), so its stick routes and its frames flow again;
+    // - another holder, or no record: the lease is gone for good (this gateway never grants a session again
+    //   once it is `Active`), so the client is closed at once (`sessions_closed_after_fence`) — the reactive
+    //   fence no longer leaves an inert session behind (CORRECTED at the build: the design's text read "the
+    //   next read closes it"; a second read would only repeat the same answer).
+    let held = match session.phase {
+        SessionPhase::Active { entity } | SessionPhase::SelfFenced { entity } => Some(entity),
+        SessionPhase::AwaitingDirectory
+        | SessionPhase::AwaitingHomeRealm { .. }
+        | SessionPhase::AwaitingAttach => None,
+    };
+    if let Some(entity) = held {
+        let fenced = matches!(session.phase, SessionPhase::SelfFenced { .. });
         if granted {
             session.confirmed_at = clock.local_tick;
-        } else {
-            session.phase = SessionPhase::SelfFenced;
-            stats.sessions_self_fenced_revoked += 1;
+            session.phase = SessionPhase::Active { entity };
+            stats.sessions_resumed += u64::from(fenced);
+            return;
         }
+        stats.sessions_self_fenced_revoked += u64::from(!fenced);
+        close_session_at_head(session_id, no_record, config, sessions, stats, outbox);
         return;
     }
     if !matches!(session.phase, SessionPhase::AwaitingDirectory) {
-        return; // AwaitingAttach / already-SelfFenced: no obligation for this head
+        return; // AwaitingHomeRealm / AwaitingAttach: no obligation for this head
     }
     if granted {
         // The mint is committed. Welcome the client; attach to the shard.

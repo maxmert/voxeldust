@@ -96,6 +96,8 @@ pub(crate) fn step_loose_things(
     mut owned: ResMut<OwnedTransients>,
     mut law: ResMut<LooseLaw>,
     mut stats: ResMut<StubStats>,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause.
+    pause: Res<crate::stub::pause::RealmPause>,
 ) {
     let tick_hz = 1.0 / config.tick_dt_s;
     let now = clock.universe_tick;
@@ -129,16 +131,25 @@ pub(crate) fn step_loose_things(
         need: vd_core::law::rest_steps(dt_s),
     };
     let OwnedTransients(moving, still, _, _) = &mut *owned;
-    // 1. THE WAKE (item 6).
+    // 1. THE WAKE (item 6). ★ F8-3: it runs while the realm is paused too, so a change of the ground in a pause wakes
+    // the things on it; they step from the resume.
     for (entity, mut thing) in still.wake_over(standing.changed_now()) {
         thing.pose.universe_tick = UniverseTick(now.0.saturating_sub(1));
         thing.prev_offset = thing.pose.pos;
         moving.insert(entity, thing);
     }
-    // 2. THE STEP (items 1–4).
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): a paused realm steps no loose thing.
+    if pause.is_paused() {
+        law.stepped = 0;
+        return;
+    }
+    // 2. THE STEP (items 1–4). ★ F8-3 (§3.92 item 3 (e)): a thing counts its gap from the last resume at the earliest,
+    // so it does not catch up the paused time (a stamp at the resume's tick takes its first step at the next tick, with
+    // the realm's children).
     let (mut counts, mut stepped, mut rested) = (BTreeMap::new(), 0_u64, Vec::new());
     let held = moving.walk_motions().filter(|(_, t)| t.status.is_held());
     for (entity, mut thing) in held {
+        thing.pose.universe_tick = thing.pose.universe_tick.max(pause.resumed_at);
         let count = law.slow_steps.get(&entity).copied().unwrap_or(0);
         let done = step_one(&mut thing, count, now, &realm, &mut stats);
         stepped += done.steps;

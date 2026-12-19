@@ -544,9 +544,12 @@ fn a_partitioned_gateway_proactively_self_fences_a_stale_session() {
 }
 
 #[test]
-fn a_recheck_reply_re_arms_an_active_session_and_a_foreign_head_self_fences_it() {
+fn a_recheck_reply_re_arms_an_active_session_and_a_foreign_head_closes_it() {
     // The reactive arm: an AFFIRMING recheck reply re-arms the deadline; a foreign/absent head
-    // (lease reassigned or reaped) self-fences at once — the link-alive cure beside the partition timer.
+    // (lease reassigned or reaped) ends the session at once — the link-alive cure beside the partition
+    // timer. ★ CORRECTED by F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (f)): the head is the lease's
+    // last word, so the client is closed and, with no record left, the shard is told as at a `Bye`. Before
+    // F8-3 the session stayed fenced with no word that could end it (N11, a stick that moves nothing).
     let mut rig = Rig::new();
     rig.world.insert_resource(self_fence_config());
     let (sid, _) = rig.login(); // confirmed_at = 1
@@ -562,13 +565,34 @@ fn a_recheck_reply_re_arms_an_active_session_and_a_foreign_head_self_fences_it()
         "an affirming recheck reply re-armed the self-fence deadline"
     );
     assert_eq!(rig.stats().sessions_self_fenced_lapsed, 0);
-    // A foreign/absent head reactively self-fences.
-    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(sid))]);
+    // A foreign/absent head reactively ends the session.
+    let sends = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(sid))]);
     assert!(
         !session_active(&rig, sid),
-        "a revoked-lease head reactively self-fences the session"
+        "a revoked-lease head reactively ends the session"
     );
     assert_eq!(rig.stats().sessions_self_fenced_revoked, 1);
+    assert_eq!(rig.stats().sessions_closed_after_fence, 1);
+    assert_eq!(
+        rig.world.resource::<GatewaySessions>().len(),
+        0,
+        "the session ended"
+    );
+    assert_eq!(
+        decode_controls(&sends, CLIENT),
+        vec![ServerControlMsg::Close {
+            reason: "the session's lease ended".to_owned(),
+        }],
+        "the client is closed"
+    );
+    assert!(
+        detach_sent(&sends, sid),
+        "no record is left, so the shard is told as at a Bye"
+    );
+    assert!(
+        !revoke_sent(&sends, sid),
+        "the record is not this gateway's: no revoke"
+    );
 }
 
 #[test]
@@ -599,7 +623,9 @@ fn on_shard_frame_skips_a_self_fenced_session() {
     // A self-fenced session lingers in the fan-out reverse index (its subs are not torn down) but
     // is served NO frames — skipped cleanly via the phase gate (NOT a desync), watermark untouched.
     let (mut sessions, sid, _) = one_active_session();
-    sessions.by_session.get_mut(&sid).expect("present").phase = SessionPhase::SelfFenced;
+    sessions.by_session.get_mut(&sid).expect("present").phase = SessionPhase::SelfFenced {
+        entity: EntityId(77),
+    };
     let mut stats = GatewayStats::default();
     let mut outbox = OutboundBox::default();
     let frame = postcard::to_allocvec(&frame_msg(Fence(1), 9)).expect("encode");
@@ -669,11 +695,13 @@ fn a_session_attached_straggler_does_not_resurrect_a_self_fenced_session() {
     // (that drove the self-fence) is partitioned — so a straggler can land AFTER Active→SelfFenced.
     // Re-promoting it would re-arm the grace clock and resume input/frames — re-opening the
     // split-brain window. The attach arm promotes only from AwaitingAttach, so the fenced session
-    // stays inert (awaiting Bye / the future ResumeTicket adoption).
+    // stays fenced — ★ F8-3: until its own head names this gateway at its fence (the head arm). CORRECTED
+    // by F8-3: the session is fenced by the lapse here, because a foreign head now closes it.
     let mut rig = Rig::new();
     rig.world.insert_resource(self_fence_config());
-    let (sid, _) = rig.login(); // Active; confirmed_at armed at the attach
-    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(sid))]); // reactively self-fence
+    let (sid, _) = rig.login(); // Active; confirmed_at armed at the attach (local tick 1)
+    set_tick(&mut rig, 7); // 7 - 1 = 6 > the 5-tick grace: the lapse fences the session
+    let _ = rig.tick(vec![]);
     assert!(!session_active(&rig, sid), "the session is self-fenced");
     let fenced_confirmed = rig.world.resource::<GatewaySessions>().by_session[&sid].confirmed_at;
     // A late/duplicate SessionAttached straggler at a much later tick must be IGNORED.
@@ -697,6 +725,248 @@ fn a_session_attached_straggler_does_not_resurrect_a_self_fenced_session() {
         fenced_confirmed,
         "the self-fence deadline was NOT re-armed by the straggler"
     );
+}
+
+/// A static login from `client` whose shard attaches it with `entity` (the F8-3 gates' second player).
+fn attached_login(rig: &mut Rig, client: NodeId, entity: EntityId) -> SessionId {
+    let _ = rig.tick(vec![wire(client, MsgClass::Control, &hello_msg())]);
+    let sid = session_of(rig, client);
+    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(sid))]);
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Control,
+        &ShardToGateway::SessionAttached {
+            session: sid,
+            entity,
+            frame: FrameRef::SystemSpace { system_seed: 7 },
+            realm_fence: Fence(1),
+        },
+    )]);
+    sid
+}
+
+/// The `Session` heads this tick's sends read (the recheck and the pause's probe).
+fn session_head_reads(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<SessionId> {
+    sent.iter()
+        .filter(|(to, _, _)| *to == ORCH)
+        .filter_map(
+            |(_, _, b)| match postcard::from_bytes::<InterShardFlow>(b) {
+                Ok(InterShardFlow::Directory(DirectoryOp::HeadRead {
+                    key: DirectoryKey::Session(s),
+                })) => Some(s),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// Did this tick's sends route the input `seq` of session `sid` to its shard? Bitwise `&` (HR5).
+fn input_routed(sent: &[(NodeId, MsgClass, Vec<u8>)], sid: SessionId, seq: u64) -> bool {
+    let expected = postcard::to_allocvec(&GatewayToShard::SessionInput {
+        session: sid,
+        fence: Fence(1),
+        input_bytes: input_bytes(seq),
+    })
+    .expect("encode");
+    sent.iter().any(|(to, class, b)| {
+        (*to == SHARD) & (*class == MsgClass::Input) & (b.as_slice() == expected.as_slice())
+    })
+}
+
+/// A directory reply with no session duty (a CAS outcome): it proves the round trip to the directory.
+fn cas_reply() -> InterShardFlow {
+    InterShardFlow::DirectoryReply(DirectoryReply::CasResult {
+        key: DirectoryKey::Session(SessionId(7)),
+        outcome: vd_wire::seams::directory::CasOutcome::Won {
+            new_fence: Fence(2),
+        },
+    })
+}
+
+#[test]
+fn g_session_pause_a_lapsed_session_keeps_its_player_and_its_own_head_resumes_it() {
+    // ★ G-SESSION-PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92 item 4): past the grace a session fences
+    // and KEEPS ITS PLAYER; its stick goes nowhere; its lease is still renewed and its head is read at the
+    // recheck; the head that names this gateway at the session's fence makes it `Active` again with the same
+    // player, and its stick routes again. Example: the orchestrator stops for 5 s; the walker's session fences
+    // after the grace and resumes at the orchestrator's first answer.
+    let mut rig = Rig::new();
+    rig.world.insert_resource(GatewayConfig {
+        lease_renew_interval_ticks: 4,
+        ..self_fence_config()
+    });
+    let (sid, _) = rig.login(); // Active with player 77; confirmed_at = local tick 1
+    set_tick(&mut rig, 7); // 7 - 1 = 6 > the 5-tick grace
+    let _ = rig.tick(vec![]);
+    assert_eq!(
+        phase_of(&rig, sid),
+        SessionPhase::SelfFenced {
+            entity: EntityId(77)
+        },
+        "the fenced session keeps its player"
+    );
+    let sent = rig.tick(vec![Inbound::Wire {
+        from: CLIENT,
+        class: MsgClass::Input,
+        bytes: input_bytes(1).into(),
+    }]);
+    assert!(
+        !input_routed(&sent, sid, 1),
+        "a fenced session's stick goes nowhere"
+    );
+    // The next recheck and renew tick: the lease is renewed and the head is read.
+    set_tick(&mut rig, 8);
+    let sent = rig.tick(vec![]);
+    assert_eq!(
+        renewed_sessions(&sent),
+        vec![sid],
+        "a fenced session's lease is still renewed"
+    );
+    assert_eq!(
+        session_head_reads(&sent),
+        vec![sid],
+        "the recheck reads the fenced session's head"
+    );
+    // The head names this gateway at the session's fence: `Active` again with the same player.
+    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(sid))]);
+    assert_eq!(
+        phase_of(&rig, sid),
+        SessionPhase::Active {
+            entity: EntityId(77)
+        },
+        "the session's own head resumes it with its player"
+    );
+    assert_eq!(rig.stats().sessions_resumed, 1);
+    assert_eq!(
+        rig.world.resource::<GatewaySessions>().by_session[&sid].confirmed_at,
+        TickId(8),
+        "the resume re-arms the self-fence's deadline"
+    );
+    let sent = rig.tick(vec![Inbound::Wire {
+        from: CLIENT,
+        class: MsgClass::Input,
+        bytes: input_bytes(2).into(),
+    }]);
+    assert!(
+        input_routed(&sent, sid, 2),
+        "the resumed session's stick routes again"
+    );
+    assert_eq!(rig.stats().sessions_closed_after_fence, 0);
+}
+
+#[test]
+fn g_session_pause_one_probe_a_recheck_until_the_directory_answers() {
+    // ★ G-SESSION-PAUSE (F8-3): while no directory reply comes, the recheck reads ONE fenced session's head
+    // (the probe), so a cut link carries one read a recheck; after a reply it reads the head of every fenced
+    // session once. Example: 1 000 fenced sessions behind a cut link cost one read a recheck, not 1 000.
+    let mut rig = Rig::new();
+    rig.world.insert_resource(self_fence_config()); // recheck every 2 ticks, grace 5
+    let (first, _) = rig.login(); // player 77
+    let second = attached_login(&mut rig, CLIENT2, EntityId(78));
+    set_tick(&mut rig, 7);
+    let _ = rig.tick(vec![]);
+    assert_eq!(
+        phase_of(&rig, first),
+        SessionPhase::SelfFenced {
+            entity: EntityId(77)
+        }
+    );
+    assert_eq!(
+        phase_of(&rig, second),
+        SessionPhase::SelfFenced {
+            entity: EntityId(78)
+        }
+    );
+    let mut both = vec![first, second];
+    both.sort();
+    // The second login's grant reply came after the last recheck, so the first recheck reads both heads
+    // (FAILED AS WRITTEN at the first run, which expected one read here; the rule read both, as written).
+    set_tick(&mut rig, 8);
+    let mut reads = session_head_reads(&rig.tick(vec![]));
+    reads.sort();
+    assert_eq!(reads, both, "a reply came since the last recheck");
+    set_tick(&mut rig, 10);
+    assert_eq!(
+        session_head_reads(&rig.tick(vec![])).len(),
+        1,
+        "one probe while nothing is heard"
+    );
+    set_tick(&mut rig, 12);
+    assert_eq!(
+        session_head_reads(&rig.tick(vec![])).len(),
+        1,
+        "still one probe a recheck"
+    );
+    // A reply with no session duty proves the round trip (off the recheck's cadence).
+    set_tick(&mut rig, 13);
+    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &cas_reply())]);
+    set_tick(&mut rig, 14);
+    let mut reads = session_head_reads(&rig.tick(vec![]));
+    reads.sort();
+    assert_eq!(reads, both, "after a reply, every fenced head is read once");
+    set_tick(&mut rig, 16);
+    assert_eq!(
+        session_head_reads(&rig.tick(vec![])).len(),
+        1,
+        "with nothing heard since, one probe again"
+    );
+}
+
+#[test]
+fn g_session_pause_another_holder_or_no_record_closes_a_fenced_session() {
+    // ★ G-SESSION-PAUSE (F8-3): a fenced session's head that names another holder closes the client and tells
+    // no shard (the session there is the holder's); no record closes the client and tells the shard as at a
+    // `Bye`. Neither revokes: the record is not this gateway's.
+    let mut rig = Rig::new();
+    rig.world.insert_resource(self_fence_config());
+    let (first, _) = rig.login();
+    let second = attached_login(&mut rig, CLIENT2, EntityId(78));
+    set_tick(&mut rig, 7);
+    let _ = rig.tick(vec![]);
+    let other = InterShardFlow::DirectoryReply(DirectoryReply::Head {
+        key: DirectoryKey::Session(first),
+        record: Some(OwnerRecord {
+            authority: AuthorityRef::Gateway(NodeId(9)),
+            fence: Fence(2),
+            lease_expires: UniverseTick(1_000),
+            in_transfer: None,
+        }),
+    });
+    let close = vec![ServerControlMsg::Close {
+        reason: "the session's lease ended".to_owned(),
+    }];
+    let sent = rig.tick(vec![wire(ORCH, MsgClass::Saga, &other)]);
+    assert_eq!(
+        decode_controls(&sent, CLIENT),
+        close,
+        "the client is closed"
+    );
+    assert!(
+        !detach_sent(&sent, first),
+        "another holder's session: no shard is told"
+    );
+    assert!(!revoke_sent(&sent, first), "no revoke");
+    assert_eq!(rig.world.resource::<GatewaySessions>().len(), 1);
+    assert_eq!(rig.stats().sessions_closed_after_fence, 1);
+    assert_eq!(
+        rig.stats().sessions_self_fenced_revoked,
+        0,
+        "the close of a fenced session is no reactive fence"
+    );
+    let sent = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(second))]);
+    assert_eq!(
+        decode_controls(&sent, CLIENT2),
+        close,
+        "the client is closed"
+    );
+    assert!(
+        detach_sent(&sent, second),
+        "no record is left: the shard is told as at a Bye"
+    );
+    assert!(!revoke_sent(&sent, second), "no revoke");
+    assert!(rig.world.resource::<GatewaySessions>().is_empty());
+    assert_eq!(rig.stats().sessions_closed_after_fence, 2);
+    assert_eq!(rig.stats().sessions_resumed, 0);
 }
 
 fn decode_controls(sent: &[(NodeId, MsgClass, Vec<u8>)], to: NodeId) -> Vec<ServerControlMsg> {
@@ -4124,9 +4394,15 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
     // ONLY a SelfFenced session (a totally-partitioned gateway that self-fenced its last session): the
     // FROZEN confirmed is visible → Some(stale). This is the case an Active-only max wrongly read as None
     // (falsely Ready). It is the de-route signal.
-    sessions
-        .by_session
-        .insert(SessionId(3), sess(SessionPhase::SelfFenced, 40));
+    sessions.by_session.insert(
+        SessionId(3),
+        sess(
+            SessionPhase::SelfFenced {
+                entity: EntityId(3),
+            },
+            40,
+        ),
+    );
     assert_eq!(sessions.freshest_session_confirmed(), Some(40));
     // Add fresh Active sessions → the MAX over {Active ∪ SelfFenced} picks the freshest Active (a healthy
     // gateway stays Ready despite the lingering SelfFenced ghost); the pre-Active 999 stays excluded.

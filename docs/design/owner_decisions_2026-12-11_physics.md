@@ -3242,3 +3242,75 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: the orchestrator stops for 3 s while 1 000 crates fly through System 7. Today System 7 fences itself and
   drops every crate, and the gateway fences each player's session for good. The pause's aim: a fenced realm keeps its
   things and waits, and a fenced session waits, then goes on or closes.
+
+### PH62's build: F8-3, the pause: a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it or releases it (2026-12-19; NOT A RULING; COMMITTED LOCALLY on PH63's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.92 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value, minor or row, so
+  no SL6 question. COMMITTED LOCALLY on PH63's word.
+- ★ THE RULES: (a) a realm whose lease is not confirmed past the grace PAUSES: it keeps each thing that it holds (each
+  copy of a player paused at its fence, each hull's lease in the paused set of its children, each loose thing in its
+  book), nothing steps, and no owner act leaves the realm; (b) the realm's own head ends the pause: a head that names
+  this shard resumes it, a head that names another holder releases its loose things (D-7's declared loss, now only where
+  another holder took the realm), and no record keeps it paused; (c) each paused copy and each paused hull asks for its
+  own key's head after the resume, and that head resumes it, fences it (another holder at a newer fence) or keeps it;
+  (d) the pause is a freeze: no thing catches up the paused time; (e) the gateway pauses a session in the same way, and
+  the session's own head resumes it or closes the client; (f) ★ THE PICTURE RESUMES WITH ITS COPIES: after a resume the
+  realm sends no frame until each paused copy has had one answer, one cadence at the latest. No rule names a kind of
+  thing or realm (PH55): a walker, a crate and a hull pause and resume by the same rules.
+- ★ D-7's DECLARED DROP AND D-37's CELL 1, READ AGAIN (PH62 item 3): no owner ruling covers either (searched in the
+  rulings files and in DEFERRED.md), so F8-3 asked for no ruling. The drop now comes only at a release. D-37's cell 1
+  stays as it is: a paused source steps nothing, so a promote after a false death makes no second holder.
+- ★ TWO FAULTS FOUND IN THE BUILD AND CURED (each with its red run first): a late demote released a paused hull, because
+  the late-step guards read only the held leases (one guard now reads the paused lease too; G-PAUSE-LATE); and the
+  resume's first frame told every client that each paused player left its interest, so every player of a resumed realm
+  vanished for one round trip (found by G-PAUSE-COST; cured by the picture's wait, G-PAUSE-PICTURE). Beside the second:
+  F6-2's arm kept a copy with no record in the paused list (cured).
+- ★ THE COST (PH35, PH61): nothing at each tick while no realm is paused; one pass over the copies and the leased hulls
+  at the pause (0.17 ms with 1 000 walkers, 100 hulls and 10 000 loose things); a paused tick 0.025 ms; at the resume
+  one head read for each paused copy and one grant for each paused hull until each is answered, and the frames wait one
+  cadence at most (0.5 s in production). G-PAUSE-COST's first form FAILED AS WRITTEN (its timed region held the test's
+  own check, and the resume's tick held the vanish); its claim was corrected before its second run, no bound widened,
+  and it PASSES.
+- ★ THE RUNS: every gate PASSES. Each red run FAILED as predicted, with two differences (an N10 pin's crate line NOT
+  PREDICTED; the planet N11 pin's "L3 and L4 too" FAILED AS WRITTEN). The controls FAILED as predicted, except two pins
+  whose causes were RUN (the clock stands still during a cut; F6-1's order comes first). 22 tests of vd-sim FAILED at
+  the first run (2 predicted, 5 of the predicted kind, 15 a fault of two fixtures), each corrected. The pins: 13 pass
+  (F8-2's 8 and 5 of the 6 pause pins). The planet N11 pin is red by N4, an older item that the old fence hid. The
+  sweep's run 18 (the same 600 seeds): 205 red seeds against 305; "at most 201" FAILED AS WRITTEN; no seed has an N8,
+  N10 or N11 line; each red seed has a registered item; no new item.
+- Registered: D-PHYS-1 (ffffff) N8, (hhhhhh) N10 and (iiiiii) N11 CURED; (aaaaaa) N4 and (jjjjjj) N12 AMENDED; new
+  (uuuuuu) to (yyyyyy): the liveness signal of transfer_protocol §4.3 is not built, a paused hull's row ships before its
+  own head answers (NOT RUN), a durable thing stays paused in a realm that another holder took from a live shard, the
+  picture's jump at a session's resume, and the pause's smaller limits.
+- Owed: HR5's coverage of F8-3, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): class 2's F8-4, N1
+  (D-PHYS-1 (xxxxx)), its design first.
+- Example: the orchestrator stops for 5 s while 1 000 crates fly through System 7 and 40 players walk there. Before F8-3
+  System 7 dropped every crate, and the gateway fenced each player's session for good. Now System 7 and each session
+  pause: the players and the crates stop where they are. When the orchestrator answers again, the crates fly on at once,
+  and each player walks on one round trip later. No crate is lost, and no player vanishes from the picture.
+
+## PH63. COMMIT AND PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH62's build (F8-3, the pause) and its question ("May I commit F8-3 (the code,
+  the tests and the records) as one commit on the branch `mc/native-6073641305012099-1797002629876`, and push that
+  commit to the same branch on the remote?"): *"Commit and proceed"*.
+  1. ★ COMMIT: PH62's build, F8-3 (the step 1 plan's §3.92), with D-PHYS-1 (uuuuuu) to (yyyyyy) registered, is
+     COMMITTED LOCALLY in one commit, forward from `6a90fd74` with no rebase. The track reads no push in the word (as
+     PH45, PH49 and PH56): the commit stays on this machine until the owner's word on a push. Nothing merges into
+     `perf` (PH7). The sweep's pins after the commit: 13 pass and 9 are red by design; its six parts stay red by design
+     until their cures.
+  2. ★ THE MARKERS: in the records of F8-3, each "not committed" now reads "committed locally on PH63's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
+     F8-4, N1 (D-PHYS-1 (xxxxx), a shard that starts again mints the player ids of its first life). Its design and
+     gates come first (the step 1 plan's §3.93), then its red run, then the build (PH-Q14).
+  4. What the word does not answer (the track's reading, NOT RULED): the push, HR5's coverage of F6-1 to F8-3 and of
+     S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cure
+     of (tttttt) (F8-9, proposed). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `fb66e7fe`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example: System 7's shard crashes and starts again, and a new player logs in there. Today the new player can get the
+  id of a walker that the galaxy holds, so two players have one id ((xxxxx)). F8-4's aim: a shard that starts again
+  never mints an id of its earlier lives.

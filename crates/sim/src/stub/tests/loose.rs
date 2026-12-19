@@ -1910,22 +1910,20 @@ pub(super) fn index_run_on(rig: &mut LooseRig) {
         )],
     );
     check(rig, "the old discard", b3, vec![]);
-    // 9. Crate 3's copy in B4, 2 m over patch 3, and the realm's self-fence.
+    // 9. Crate 3's copy in B4, 2 m over patch 3, and the realm's self-fence. ★ CORRECTED by F8-3 (ruling PH62; the
+    // step 1 plan's §3.92 item 3 (c)): the head names another holder, so the realm releases and drops every copy, as
+    // the self-fence did before F8-3; a head with no record now pauses the realm and drops nothing.
     let b4 = from_system_8(3);
     now += 1;
     rig.deliver_batch(now, b4, debris(3), over(DVec3::Z, now - 1));
     check(rig, "crate 3's adopt", b4, vec![debris(3)]);
-    let revoked = DirectoryReply::Head {
-        key: DirectoryKey::Realm(config().realm),
-        record: None,
-    };
     now += 1;
     let _ = rig.tick_with(
         now,
-        vec![wire_msg(
-            ORCH,
-            MsgClass::Saga,
-            &InterShardFlow::DirectoryReply(revoked),
+        vec![head(
+            DirectoryKey::Realm(config().realm),
+            DEST_NODE,
+            Fence(2),
         )],
     );
     check(rig, "the self-fence", b4, vec![]);

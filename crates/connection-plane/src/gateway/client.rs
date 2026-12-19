@@ -343,13 +343,10 @@ pub(crate) fn end_session_of(
     sessions: &mut GatewaySessions,
     outbox: &mut OutboundBox,
 ) -> bool {
-    let Some(session_id) = sessions.by_client.remove(&client) else {
+    let Some(session_id) = sessions.by_client.get(&client).copied() else {
         return false;
     };
-    let session = sessions
-        .by_session
-        .remove(&session_id)
-        .expect("session maps are kept in sync");
+    let session = remove_session(sessions, session_id);
     // WEDGE-1 (pinned to Slice 2 — DEFERRED D-23): a Bye mid-transfer drops the
     // session + its journal; subsequent saga commands for it then count as
     // `transfer_unroutable` with NO producer to unstick the pinned saga. The real
@@ -362,19 +359,6 @@ pub(crate) fn end_session_of(
             "client Bye dropped a session with an in-flight transfer — the saga will \
              pin until the Slice-2 timeout producer lands (D-23)"
         );
-    }
-    // RLM 5f-3d: drop this session from BOTH runtime indexes before anything else — every exit from
-    // the dynamic-home machinery runs through the ONE `end_home_wait` / `release_session_claims`
-    // pair, so a `Bye` mid-boot can never leave a waiting-index entry or a roster refcount behind.
-    // A STATIC session takes the `None` arm of both (no-op ⇒ byte-identical). RLM 5f-4/5f-4e: the
-    // release covers ALL THREE roles (home shard, an in-flight transfer's crossing dest, and the
-    // DEMOTING SOURCE home a committed crossing stashed), so a `Bye` anywhere in the demote tail —
-    // where the dest is claimed twice and the source still holds one — drops every node to zero.
-    sessions.end_home_wait(session_id, session.home_rid);
-    sessions.release_session_claims(&session);
-    // ★ The player leaves the index with its session (F4); a session that never attached has no player.
-    if let Some(entity) = session.eye.entity {
-        sessions.by_entity.remove(&entity);
     }
     // 5f-3d: the detach goes to the session's ROUTING TARGET — its dynamically resolved home shard
     // when it has one, else the static `config.shard` (the ONE `session_target` path, HR3).
@@ -402,6 +386,78 @@ pub(crate) fn end_session_of(
         },
     );
     true
+}
+
+/// Remove `session_id` from both maps and every runtime index and release its claims: the steps that every
+/// exit of a session shares (`end_session_of`, `close_session_at_head`). Each caller then tells the shard and
+/// the directory what its own exit needs. The caller holds the session (the two maps are kept in sync).
+fn remove_session(sessions: &mut GatewaySessions, session_id: SessionId) -> Session {
+    let session = sessions
+        .by_session
+        .remove(&session_id)
+        .expect("session maps are kept in sync");
+    sessions.by_client.remove(&session.client);
+    // RLM 5f-3d: drop this session from BOTH runtime indexes before anything else — every exit from
+    // the dynamic-home machinery runs through the ONE `end_home_wait` / `release_session_claims`
+    // pair, so a `Bye` mid-boot can never leave a waiting-index entry or a roster refcount behind.
+    // A STATIC session takes the `None` arm of both (no-op ⇒ byte-identical). RLM 5f-4/5f-4e: the
+    // release covers ALL THREE roles (home shard, an in-flight transfer's crossing dest, and the
+    // DEMOTING SOURCE home a committed crossing stashed), so a `Bye` anywhere in the demote tail —
+    // where the dest is claimed twice and the source still holds one — drops every node to zero.
+    sessions.end_home_wait(session_id, session.home_rid);
+    sessions.release_session_claims(&session);
+    // ★ The player leaves the index with its session (F4); a session that never attached has no player.
+    if let Some(entity) = session.eye.entity {
+        sessions.by_entity.remove(&entity);
+    }
+    session
+}
+
+/// ★ THE END OF A SESSION BY ITS OWN HEAD (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f), the track's
+/// decisions under PH30): the head of a session that holds a player names another holder or no record, so its
+/// lease is gone for good and the session ends here. The client is closed (`ServerControlMsg::Close`; the player
+/// logs in again — P3's resume ticket is later). Where no record is left, the shard is told as at a `Bye`, so the
+/// player's body leaves with its session. Where another holder holds the record, the shard is not told: the
+/// session there is that holder's, and a detach at this gateway's old fence would speak for a session it does not
+/// hold. No revoke either way: the record is not this gateway's. The caller holds the session.
+///
+/// Example: the orchestrator ended a hand-over whose session had no head, and revoked the walker's session
+/// (F6-2). The walker's fenced session reads its head when the link heals, finds no record, and is closed; the
+/// planet's shard removes the walker's body.
+pub(crate) fn close_session_at_head(
+    session_id: SessionId,
+    no_record: bool,
+    config: &GatewayConfig,
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+    outbox: &mut OutboundBox,
+) {
+    let session = remove_session(sessions, session_id);
+    stats.sessions_closed_after_fence += 1;
+    tracing::warn!(
+        session = %session_id,
+        no_record,
+        "a session's own head names another holder or no record — its lease is gone, so its client \
+         is closed (F8-3)"
+    );
+    push_control(
+        outbox,
+        session.client,
+        &ServerControlMsg::Close {
+            reason: "the session's lease ended".to_owned(),
+        },
+    );
+    if no_record {
+        push_to_shard(
+            outbox,
+            session_target(&session, config),
+            MsgClass::Control,
+            &GatewayToShard::DetachSession {
+                session: session_id,
+                fence: session.fence,
+            },
+        );
+    }
 }
 
 /// Route one client input datagram (HOT decision + bookkeeping), then COLD-observe the

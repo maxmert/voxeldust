@@ -731,20 +731,28 @@ fn refence_run(kind: NodeKind) -> RefenceRun {
     let rested = rest_from(&mut rig, thing, GRANT_TICK);
     let key = rest_key(thing);
     let before = at_rest(&rig, thing);
-    // The directory revokes the realm's lease: the self-fence.
-    let _ = head_at(&mut rig, rested + 1, None);
+    // The directory gives the realm to another shard at fence 2: the self-fence and the release (★ CORRECTED by F8-3,
+    // ruling PH62: a head with no record now pauses the realm and empties nothing; another holder's head releases it).
+    let _ = rig.tick_with(
+        rested + 1,
+        vec![head(
+            DirectoryKey::Realm(config().realm),
+            DEST_NODE,
+            Fence(2),
+        )],
+    );
     let fenced = (rig.counts(), file.holds(&key), file.is_durable(&key));
-    // The lease comes back to the same shard at fence 2, after the crate's dwell.
-    let _ = head_at(&mut rig, rested + T + 1, Some(Fence(2)));
+    // The lease comes back to the same shard at fence 3, after the crate's dwell.
+    let _ = head_at(&mut rig, rested + T + 1, Some(Fence(3)));
     let back = at_rest(&rig, thing);
     let on_disk = file.is_durable(&key);
-    // The shard dies, and a new one boots on the same file at fence 3.
+    // The shard dies, and a new one boots on the same file at fence 4.
     file.crash();
     drop(rig);
     let boot = Boot {
         dwell: DWELL,
         store: Some(Box::new(file.clone())),
-        fence: Fence(3),
+        fence: Fence(4),
         at: rested + T + 3,
         ..Boot::plain()
     };
@@ -772,6 +780,9 @@ fn refence_run(kind: NodeKind) -> RefenceRun {
 /// the test file now reads only its durable rows, as the production store does, so the boot's scan does not see a batch
 /// that is not yet on the disk. Predicted then: FAILS with no wait at the boot (the crate is not in the book at fence
 /// 2); PASSES when the boot waits for every committed batch before its scan.
+/// ★ CORRECTED by F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (c)): a head with no record now pauses the realm and
+/// empties nothing, so the self-fence here is the release (another holder's head at fence 2); the lease comes back at
+/// fence 3, and the new shard boots at fence 4. The story and its readings are otherwise the same.
 #[test]
 fn g_dormant_refence_a_crate_read_back_after_a_self_fence_waits_for_its_rows_proof() {
     let runs: Vec<RefenceRun> = [system_kind(), planet_kind()]
@@ -780,7 +791,7 @@ fn g_dormant_refence_a_crate_read_back_after_a_self_fence_waits_for_its_rows_pro
         .collect();
     for (before, fenced, back, on_disk, again, commits) in &runs {
         println!(
-            "G-DORMANT-REFENCE: after the self-fence (counts, in the file, on the disk) {fenced:?}; at fence 2 the \
+            "G-DORMANT-REFENCE: after the self-fence (counts, in the file, on the disk) {fenced:?}; at fence 3 the \
              crate's fence {:?}, awake {}, its row on the disk {on_disk}; after the crash {again:?}; the file's \
              commits {commits}",
             back.3, back.5
@@ -796,13 +807,13 @@ fn g_dormant_refence_a_crate_read_back_after_a_self_fence_waits_for_its_rows_pro
         );
         assert_eq!(
             (back.0, back.1, back.2.clone(), back.3, back.5),
-            (before.0, before.1, before.2.clone(), Fence(2), false),
-            "the crate is back at the lease at fence 2, dormant"
+            (before.0, before.1, before.2.clone(), Fence(3), false),
+            "the crate is back at the lease at fence 3, dormant"
         );
         assert!(*on_disk, "the dormant crate's row is on the disk");
         assert_eq!(
             *again,
-            Some((before.0, Fence(3))),
+            Some((before.0, Fence(4))),
             "after the crash the crate is back at its place"
         );
     }

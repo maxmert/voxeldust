@@ -251,6 +251,34 @@ pub struct StubStats {
     /// went un-confirmed past `self_fence_grace_ticks` (a detected partition from the orchestrator). Ops
     /// visibility / partition signal; `0` on the happy path and inert (`self_fence_grace_ticks == 0`).
     pub realm_self_fenced_lapsed: u64,
+    /// ★ F8-3, THE PAUSE (ruling PH62; the step 1 plan's §3.92): each pause of this shard's realm (its lease unconfirmed
+    /// past the grace, or a head that names another holder or no record while the realm held its lease).
+    pub realm_paused: u64,
+    /// ★ F8-3: each resume (the realm's head named this shard again while the realm was paused).
+    pub realm_resumed: u64,
+    /// ★ F8-3: each release (the realm's head named another holder while the realm was paused: its loose things went).
+    pub realm_released: u64,
+    /// ★ F8-3: the owned copies of players that a pause stopped.
+    pub copies_paused: u64,
+    /// ★ F8-3: the paused copies that their own heads made owned again.
+    pub paused_copies_resumed: u64,
+    /// ★ F8-3: the paused copies that their own heads fenced (another holder at a newer fence: a ghost of it now).
+    pub paused_copies_fenced: u64,
+    /// ★ F8-3: the heads of a paused copy that left it paused (a fence that is not newer).
+    pub paused_copies_kept: u64,
+    /// ★ F8-3: the hulls' leases that a pause put into the paused set of the realm's children.
+    pub hulls_paused: u64,
+    /// ★ F8-3: the paused hulls whose own heads gave this realm the lease again.
+    pub paused_hulls_resumed: u64,
+    /// ★ F8-3: the paused hulls released (their own heads named another holder at a newer fence).
+    pub paused_hulls_released: u64,
+    /// ★ F8-3: the flushes that a paused realm did not answer (its hand-over waits, re-drives or ends by its own rules).
+    pub flushes_paused: u64,
+    /// ★ F8-3 (the step 1 plan's §3.92 item 8): the ticks after a resume whose frames waited for the paused copies' own
+    /// answers (no row and no notice left the shard).
+    pub frames_held_for_copies: u64,
+    /// ★ F8-3 (§3.92 item 8): the picture's waits that ended one cadence after the resume while a copy still waited.
+    pub picture_wait_ended_unanswered: u64,
     /// HANDOVER-attributable LOSS per kind (D-7b.3): on a realm self-fence, ONLY transients in a
     /// hand-over (`TransientStatus::hand_over` — emitted/Departing/Crossing source items + Arriving dest
     /// items) are an in-flight transfer LOSS bucketed here; a settled `Held{outbound:None}` dropped on

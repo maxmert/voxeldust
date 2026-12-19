@@ -32,6 +32,9 @@ use vd_wire::session_flow::GatewayToShard;
 /// `self_fence_grace_ticks > 0` AND `session_recheck_interval > 0` (the shared `lease_self_fence_due`
 /// guards both). The hot input path is unaffected — `route_client_input`'s Active-only guard already
 /// drops a fenced session's datagrams, so no wait-free route teardown is needed.
+///
+/// ★ THE PAUSE (F8-3; ruling PH62): the fenced session keeps its player, and its own head ends the pause
+/// (`renew_and_recheck_sessions` reads it; `directory::on_directory_reply` resumes or closes it).
 pub(crate) fn self_fence_lapsed_sessions(
     config: Res<GatewayConfig>,
     clock: Res<ClockSample>,
@@ -39,14 +42,17 @@ pub(crate) fn self_fence_lapsed_sessions(
     mut stats: ResMut<GatewayStats>,
 ) {
     for session in sessions.by_session.values_mut() {
+        let SessionPhase::Active { entity } = session.phase else {
+            continue;
+        };
         if vd_sim::directory::lease_self_fence_due(
-            matches!(session.phase, SessionPhase::Active { .. }),
+            true,
             config.self_fence_grace_ticks,
             config.session_recheck_interval,
             clock.local_tick,
             session.confirmed_at,
         ) {
-            session.phase = SessionPhase::SelfFenced;
+            session.phase = SessionPhase::SelfFenced { entity };
             stats.sessions_self_fenced_lapsed += 1;
         }
     }
@@ -203,13 +209,25 @@ pub(crate) fn expire_home_bootstrap(
 /// has `bootstrap_deadline == None` forever, so the renew set — and the wire bytes — are unchanged for an
 /// unarmed gateway. Bitwise `|`: no short-circuit region (HR5); both operands are cheap tests.
 ///
-/// The RECHECK stays `Active`-ONLY: it exists to re-arm `confirmed_at` for the proactive self-fence, which
-/// only guards a session the gateway is actively serving as authority. A pre-`Active` login has no authority
-/// to fence and is bounded by the bootstrap TTL instead, so polling its head would be pure round-trip cost.
+/// The RECHECK reads every `Active` session's head: it exists to re-arm `confirmed_at` for the proactive
+/// self-fence, which only guards a session the gateway is actively serving as authority. A pre-`Active`
+/// login has no authority to fence and is bounded by the bootstrap TTL instead, so polling its head would
+/// be pure round-trip cost.
+///
+/// ★ THE PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f), the track's decisions under PH30): a
+/// fenced session is still RENEWED (a renewal is lost while the link is cut), and the recheck reads its head
+/// so that the directory's word ends the pause. It reads every fenced session where a directory reply came
+/// since the last recheck ([`GatewaySessions::directory_heard`]), else ONE fenced session (the probe): a cut
+/// link carries one read a recheck, not one for each fenced session. The reads ride the recheck's existing
+/// pass over the sessions; nothing is added at each tick. Bitwise operators: no short-circuit region (HR5).
+///
+/// Example: the gateway's link to the orchestrator is cut for 15 s with 1 000 sessions fenced. The link
+/// carries one head read a recheck; at the first recheck after the link heals, the probe's answer sets the
+/// flag, and the next recheck reads the other 999 heads once.
 pub(crate) fn renew_and_recheck_sessions(
     config: Res<GatewayConfig>,
     clock: Res<ClockSample>,
-    sessions: Res<GatewaySessions>,
+    mut sessions: ResMut<GatewaySessions>,
     mut outbox: ResMut<OutboundBox>,
 ) {
     let tick = clock.local_tick.0;
@@ -218,24 +236,31 @@ pub(crate) fn renew_and_recheck_sessions(
             .by_session
             .iter()
             .filter(|(_, s)| {
-                matches!(s.phase, SessionPhase::Active { .. }) | s.bootstrap_deadline.is_some()
+                matches!(
+                    s.phase,
+                    SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. }
+                ) | s.bootstrap_deadline.is_some()
             })
             .map(|(id, s)| (DirectoryKey::Session(*id), s.fence));
         outbox.push_renewals(renewals, config.orchestrator);
     }
     if vd_sim::directory::due_this_tick(config.session_recheck_interval, tick) {
-        for (id, _) in sessions
-            .by_session
-            .iter()
-            .filter(|(_, s)| matches!(s.phase, SessionPhase::Active { .. }))
-        {
-            push_directory(
-                &mut outbox,
-                config.orchestrator,
-                DirectoryOp::HeadRead {
-                    key: DirectoryKey::Session(*id),
-                },
-            );
+        let heard = std::mem::take(&mut sessions.directory_heard);
+        let mut probe_left = true;
+        for (id, s) in &sessions.by_session {
+            let fenced = matches!(s.phase, SessionPhase::SelfFenced { .. });
+            let read =
+                matches!(s.phase, SessionPhase::Active { .. }) | (fenced & (heard | probe_left));
+            probe_left &= !fenced;
+            if read {
+                push_directory(
+                    &mut outbox,
+                    config.orchestrator,
+                    DirectoryOp::HeadRead {
+                        key: DirectoryKey::Session(*id),
+                    },
+                );
+            }
         }
     }
 }
@@ -342,9 +367,9 @@ pub(crate) fn drive_pending_sessions(
                     );
                 }
             }
-            // Active needs no re-drive; a SelfFenced session is deliberately left alone (D-3 Slice 5b) —
-            // it is no longer renewed, re-checked, or re-attached, awaiting connection-end / adoption.
-            SessionPhase::Active { .. } | SessionPhase::SelfFenced => {}
+            // Active needs no re-drive; a SelfFenced session is never re-attached (D-3 Slice 5b) — ★ its
+            // own head resumes or closes it (F8-3, `renew_and_recheck_sessions` reads it).
+            SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. } => {}
         }
     }
 }

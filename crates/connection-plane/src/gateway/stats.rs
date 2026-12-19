@@ -119,6 +119,15 @@ pub struct GatewayStats {
     /// been reassigned/revoked (no longer this gateway at its fence), so the session was hard-stopped
     /// promptly (the link-alive cure, vs the proactive timer's partition cure). `0` on the happy path.
     pub sessions_self_fenced_revoked: u64,
+    /// ★ THE PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f)): a fenced session whose own head
+    /// named this gateway at its fence went `Active` again with its player (its stick routes, its frames flow).
+    /// `0` on the happy path; it rises after each outage of the orchestrator past the grace. Read on the stats
+    /// resource, not on the admin view.
+    pub sessions_resumed: u64,
+    /// ★ THE PAUSE (F8-3): a session whose own head named another holder or no record was closed — its lease
+    /// is gone for good (`close_session_at_head`). `0` on the happy path. Read on the stats resource, not on
+    /// the admin view.
+    pub sessions_closed_after_fence: u64,
     /// RLM 5f RG-3 — reactive-greeting `ShardPresence` frames received from demand-spawned shards. Pure
     /// OBSERVABILITY: the connection-learning that makes the shard reachable already happened below the app
     /// seam (the mesh records the return connection on this same reliable frame), so the gateway does NOTHING

@@ -15533,6 +15533,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (aaaaaa) N4, A FAR PICTURE AFTER A LATE CROSSING (S0; RUN, 8 seeds; its pin red). Example: a cut holds a player's
   crossing, and the player crosses late, far past the seam. The shard that the player left keeps a picture copy far from
   its seam. Class 4. Its cure (F8-8, NOT BUILT): the band's anchor at the seam.
+  ★ ON F8-3's BUILD (run 18; RUN): 10 seeds. 6 of them showed N11 before: a session pauses and resumes, the walker walks
+  on by N12's held stick while its crossing waits, and the crossing commits late, far past the seam. The planet's N11
+  pin (seed 0x4eed0003f) is red by N4 now: its crossing commits 19.8 m past the seam, and System 7 keeps the walker's
+  ghost there.
   (bbbbbb) N5, A PLAYER LOST AT ITS PROMOTE (S0; RUN, 3 seeds of run 13; three pins red). Example: a player walks from
   System 7 into the galaxy, and the galaxy's shard crashes during the crossing. Its new life holds no copy of the
   player, but it acknowledges the promote (`on_saga_promote` acknowledges each promote), and the hand-over releases the
@@ -15572,6 +15576,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (`self_fence_drop_transients`, D-7's declared drop), it takes its realm back after the heal (`affirm_realm_head`), and
   the crates never come back. Its things at rest leave its memory too (their rows stay on the disk until the next boot).
   Class 1. Its cure: the pause (F8-3, a design first).
+  ★ CURED BY F8-3 (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): a
+  realm whose lease is not confirmed past the grace pauses, and it keeps its loose things, moving and at rest. Only a
+  head that names another holder releases them (D-7's declared loss, now only where another holder took the realm). Both
+  N8 pins PASS, and run 18 has no N8 line.
   (gggggg) N9, THE DEAD-SHARD RULES OF A HAND-OVER READ A PULSE (S0; RUN, 53 seeds). Example: the galaxy's shard dies
   while a player walks into it, and the orchestrator latches it dead. The re-home rule (`rehome_event_for`) reads
   `is_confirmed_dead`, which ends about 7 ticks after the latch with the shipped re-dials, and it needs it at each
@@ -15594,15 +15602,24 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (two shards step the walker for 78 ticks, 214 in run 13); 2 seeds show it anew, where a destination is isolated at
   its Promoting step for longer than the horizon (232 and 274 ticks), and the re-home's target and the fenced
   destination both step the hull.
+  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): a source or a destination whose lease
+  lapses pauses, so it steps nothing. At the heal each paused thing's own head resumes it or fences it (the zombie
+  fences itself). D-37's cell 1 stays as it is. Both N10 pins PASS, and run 18 has no N10 line.
   (iiiiii) N11, THE GATEWAY FENCES A SESSION FOR GOOD (S0; RUN, 61 seeds; (qqqqq)'s wider form). Example: the gateway is
   cut off from the orchestrator for 4 s. It fences each session (`SessionPhase::SelfFenced`), with no close to the
   client, no lease given back and no re-check that brings it back (a shard has `affirm_realm_head`; the gateway has
   nothing). The players' sticks move nothing, and their crossings wait in Preparing. Class 3. Its cure: the pause (F8-3:
   a fenced session waits, then it resumes or closes).
+  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): a fenced session keeps its player, its
+  lease is still renewed, and the recheck reads its head (one probe a recheck while no answer comes). Its own head
+  resumes it or closes the client at once. The hull's N11 pin PASSES. The planet's N11 pin has no N11 line, and it is
+  red by N4 ((aaaaaa)). Run 18 has no N11 line.
   (jjjjjj) N12, A HELD STICK NEVER EXPIRES (S0; RUN, 1 seed). Example: the gateway fences a pilot's session (N11) while
   the pilot holds the full push. The ship's shard keeps the last stick (`Dot::last_stick`, with no age bound), and the
   hull speeds up from 1.3 to 126.7 m/s over 63 s. Class 3. Its cure (F8-6, NOT BUILT): a stick has an age bound, past
   which the shard takes it as released (SL1 clause 6's principle: stale data is refused).
+  ★ ON F8-3's BUILD (RUN): N12 is now the path of N4's 6 new seeds and of the planet's N11 pin. While a session is
+  paused, its shard keeps the last stick, so the walker walks on, and its picture jumps at the resume ((xxxxxx)).
   (kkkkkk) THE SWEEP'S REACH (S0; class 5). The rigs arm no lease reaper and no realm lifecycle ((aaaaa)). They restate
   the shipped mesh's re-dial numbers, and the mesh's dial timeout is not modeled. A dead sender's message that landed
   and is not acknowledged yet goes back on its lane at a crash of its receiver (one tick, H22). The gateway's death
@@ -15613,6 +15630,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   confirmation). With N8 every realm drops its loose things, and with N11 every session stays fenced (4 seeds of run 13,
   the orchestrator down for 50 to 59 ticks). The track's conclusion (NOT RULED): a self-fence must be a pause, never a
   loss (F8-3).
+  ★ ON F8-3's BUILD (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): the fence is a pause now. An outage
+  past the grace loses nothing and doubles nothing: each realm and each session pauses, and resumes at the first answer
+  after the outage. The liveness signal that would keep the routes working past the grace is not built ((uuuuuu)).
   ★ THE OLDER ITEMS THAT S0 RAN: (ssss) and (tttt) (18 seeds of run 13), (ll) (run 10; green on the D-3 rigs), (dd)
   (N5's second pin), (oooo) in a late form (run 8), (hhh) (the seat's interim) and (vvvv)'s mechanism (N5's third seed).
   ⬜ NOT RUN: HR5's coverage of the harness's new branches, and the cluster gates (B74).
@@ -15711,6 +15731,55 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   directory keeps its keys by holder (kept at each grant and revoke), the reaper reads only the keys of a node that the
   launcher retired (once, at its retirement), and the kernel's walks are paced by their own changes. Class 4.
   ⬜ NOT RUN: HR5's coverage of F8-2, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): F8-3, THE
+  PAUSE. A realm whose lease is not confirmed past the grace pauses and keeps its things (each copy of a player paused
+  at its fence, each hull's lease in the paused set, each loose thing in its book), nothing steps, and no owner act
+  leaves. The realm's own head resumes it, releases its loose things (another holder) or keeps it paused (no record).
+  Each paused thing's own head resumes it, fences it or keeps it. No thing catches up the paused time. The gateway
+  pauses a session the same way. ★ THE PICTURE RESUMES WITH ITS COPIES: after a resume no frame leaves until each paused
+  copy has had one answer, one cadence at the latest. N8 (ffffff), N10 (hhhhhh) and N11 (iiiiii) CURED. No new field,
+  arm, value, minor or row. Every gate PASSES; 5 of the 6 pause pins PASS (the planet N11 pin is red by N4); the pins 13
+  pass (8 on F8-2's build). The sweep's run 18 (the same 600 seeds): 205 red seeds (305 in run 17b), none with N8, N10
+  or N11, each with a registered item, no new item; (ssss) in no seed (6 in run 17b). Two faults found in the build and
+  cured: a late demote released a paused hull (one guard reads the paused lease too), and the resume told every client
+  that each paused player left its interest (the picture's wait). D-7's declared drop now comes only at a release, and
+  D-37's cell 1 stays as it is.
+  (uuuuuu) THE LIVENESS SIGNAL IS NOT BUILT (F8-3; read in the code). transfer_protocol §4.3's separate liveness signal
+  (the shards' mesh, the gateway's view of the shards that send frames) would tell "the owner did not renew" from "the
+  control plane is not available". Without it, an orchestrator outage longer than the grace (3 s at 20 Hz) pauses each
+  realm and each session that cannot confirm its lease, and PLAN.md's "existing routes keep working" holds only inside
+  the grace. The orchestrator's restart target (under 2 s) is inside the grace. Example: the orchestrator stops for 5 s;
+  each player sees the world stop for about 2 s, and then go on from the same place. Class 4 (a seam, no loss).
+  (vvvvvv) A PAUSED HULL'S ROW SHIPS BEFORE ITS OWN HEAD ANSWERS (F8-3; read in the code, NOT RUN). A paused hull is a
+  mover of its realm, so its row ships from the realm's lanes (the windows, the relay to the parent, the rosters) at the
+  resume, before its own head answers. Where a false death moved the hull to another realm, the old realm draws it for
+  one round trip beside the new one. Example: the galaxy's computer is cut off, and the orchestrator brings a pilot's
+  ship back to System 7; at the heal the galaxy draws the ship for one round trip beside System 7's ship. A cure: the
+  movers' lanes wait for the paused hulls' answers too, as the frames wait for the copies. Class 4.
+  (wwwwww) A DURABLE THING STAYS PAUSED IN A REALM THAT ANOTHER HOLDER TOOK FROM A LIVE SHARD (F8-3; read in the code,
+  NOT RUN). The release drops the loose things only; the paused players and hulls stay paused there until a demote, or
+  until the realm comes back. In production the reaper's re-home of the dead shard's keys demotes them; the sweep's
+  spare takes a realm only after a true death, so no seed runs it. Example: the launcher gives System 7 to the spare
+  while System 7's own computer is cut off; at the heal the cut-off computer keeps its players paused until their own
+  heads name the spare. Class 3 (stuck, not lost).
+  (xxxxxx) THE PICTURE'S JUMP AT A SESSION'S RESUME (F8-3; RUN in run 18 and the planet's N11 pin). A paused session's
+  picture stops, and at its resume it jumps by the walk of the paused time: 9.4 to 31.6 m in run 18's N4 seeds, 23.3 m
+  in the pin. The walk comes from N12's held stick ((jjjjjj)), so F8-6 (a stick's age bound) removes most of it.
+  Example: the gateway's link to the orchestrator is cut for 14 s while a player holds the stick forward; when the
+  session resumes, the player's picture jumps 23 m. Class 4.
+  (yyyyyy) THE PAUSE'S SMALLER LIMITS (F8-3; read in the code, NOT RUN unless it says RUN): (a) a session whose record
+  was revoked closes, and the player logs in again (P3's resume ticket is later); (b) the fence starts again after a
+  revoke ((jj)); (c) with a recheck of 0 ticks the paused copies ask only at the resume; (d) the stand can move a paused
+  child (a change of the floor under a parked hull; rare); (e) a hull's head that names this shard for a child that the
+  realm did not lease at the pause gives it a lease during the pause (harmless); (f) the gateway does not forget a
+  closed client's peer (`forget_peer`); (g) the gateway's `directory_heard` flag can be stale at the first recheck after
+  a fence (one more read, harmless); (h) a hull's promote that comes after the realm's resume, but before the hull's
+  own head answers, gets the answer "no copy" (at most one promote sent again); (i) `exterior_scan_unleased` counts each paused hull at each tick
+  after the resume until its own head answers (a counter only); (j) the sweep's census cannot see a step that moves
+  nothing, and in the sweep a lapse also stops the shard's universe clock (RUN, control (2)). Example of (a): the
+  orchestrator revokes a player's session during an outage; at the heal the gateway closes the client, and the player
+  logs in again. Classes 3 to 5.
+  ⬜ NOT RUN: HR5's coverage of F8-3, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

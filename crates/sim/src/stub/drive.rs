@@ -539,12 +539,18 @@ pub struct OwnBody(pub Option<vd_core::built::BuiltBody>);
 /// ★ THE ARRIVALS (S1.9 part 1; the step 1 plan's §3.29 item 4): the fourth field holds each child adopted at its record
 /// since the last catch-up, with its record's tick; [`DrivenChildren::catch_up_arrivals`] steps each over its gap and
 /// empties it.
+///
+/// ★ THE PAUSED CHILDREN (F8-3, ruling PH62; the step 1 plan's §3.92 item 3): the fifth field holds each child whose
+/// lease this realm held when it paused (or that arrived while it was paused), with that lease's fence. No pass steps a
+/// paused child, and its arrival waits, until its own key's head gives the lease back or releases it. Empty in the
+/// steady state, so a step reads one empty map.
 #[derive(Debug, Default)]
 pub struct DrivenChildren(
     pub std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
     pub Option<vd_core::ids::UniverseTick>,
     pub RestBook,
     pub std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::ids::UniverseTick>,
+    pub std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::fence::Fence>,
 );
 
 /// ★ A STEP'S TWO INSTANTS (S1.4): the step that ends at the universe tick `end` starts one tick before; each read in
@@ -887,6 +893,14 @@ impl DrivenChildren {
         );
     }
 
+    /// ★ F8-3, THE FREEZE (ruling PH62; the step 1 plan's §3.92 item 3 (e)): while its realm is paused no child steps, and
+    /// the book's last tick follows the clock, so at the resume each child takes one step a tick and none catches up the
+    /// paused time. Example: the galaxy's computer loses its link to the orchestrator for 6 s; at the resume a ship in
+    /// the galaxy goes on from where it stopped, and does not jump 6 s along its path.
+    pub(crate) fn hold_at(&mut self, now: vd_core::ids::UniverseTick) {
+        self.1 = Some(now);
+    }
+
     /// ★ [`advance_all`](Self::advance_all) WITH EACH CHILD'S PLACE (ruling B143): `place_of` answers where a child's
     /// berth is and what ground is under it now — read afresh every step, so a falling hull meets the ground the step it
     /// reaches it.
@@ -919,7 +933,8 @@ impl DrivenChildren {
             let mut now_at_rest = Vec::new();
             // ★ ONLY THE AWAKE (S1.5): the children at rest are in the rest book, so this loop never reaches them (SL9).
             for (realm, child) in &mut self.0 {
-                if child.carried | (holds_ground & !child.in_law) {
+                // ★ F8-3: a paused child takes no step until its lease comes back (the fifth field).
+                if child.carried | (holds_ground & !child.in_law) | self.4.contains_key(realm) {
                     // Its ground carries it over the ramp (the stand), never the law; or it waits for the stand (PH22).
                     continue;
                 }
@@ -966,6 +981,11 @@ impl DrivenChildren {
         let need = vd_core::law::rest_steps(dt_s);
         let mut caught = Vec::new();
         for (realm, at) in arrivals {
+            // ★ F8-3: a paused child's arrival waits for its lease (it stays in the arrivals).
+            if self.4.contains_key(&realm) {
+                self.3.insert(realm, at);
+                continue;
+            }
             let to = self.1.unwrap_or(at);
             let gap = Gap::of(at, to, bound);
             let mut rests = false;

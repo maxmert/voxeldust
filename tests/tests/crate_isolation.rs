@@ -193,6 +193,9 @@ const SL1_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, which
     // held its place in `transient.rs` before
     "crates/sim/src/stub/loose_book.rs",
+    // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
+    // answers to the heads of its paused things
+    "crates/sim/src/stub/pause.rs",
 ];
 
 fn sl1_offending_lines(source: &str) -> Vec<(usize, String)> {
@@ -274,6 +277,9 @@ const LAW_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with slice 2's part 2g (the step 1 plan's §3.75 item 3), before its run: the book of loose things, which
     // held its place in `transient.rs` before
     "crates/sim/src/stub/loose_book.rs",
+    // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
+    // answers to the heads of its paused things
+    "crates/sim/src/stub/pause.rs",
 ];
 
 /// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
@@ -463,6 +469,9 @@ const KIND_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with PH52's build (the step 1 plan's §3.84), before its run: the rows of the things at rest, each the
     // thing's record as it rested
     "crates/sim/src/stub/rest_rows.rs",
+    // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
+    // answers to the heads of its paused things
+    "crates/sim/src/stub/pause.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the

@@ -11745,6 +11745,449 @@ RUN, unless it says RUN. No part adds a field, an arm, a value, a minor or a row
   spare computer takes System 7 at tick 887, the hand-over lands the ship there from its bytes at tick 977, and the
   pilot flies on.
 
+### 3.92 PH62: F8-3, the pause: a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it or releases it (2026-12-19; ruling PH62; the track's decisions under PH30, PH35, PH55 and PH57; NOT A RULING)
+
+NOT A RULING. COMMITTED LOCALLY on PH63's word. PH62's word is "Yes, proceed with the fixes", and the plan's next item
+is class 1's F8-3, THE PAUSE: N8, D-PHYS-1 (ffffff); N10, (hhhhhh); and N11, (iiiiii) (§3.88 section 9, and S0's
+conclusion that a self-fence must be a pause). This section is the design and its gates, written before the code; item 8
+holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a field, an arm, a
+value, a minor or a row, so no part asks SL6.
+
+**1. The owner's conditions, and how F8-3 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-3 changes no law of motion. It changes what a shard and the
+  gateway do when they cannot confirm a lease. One rule acts on every thing in a realm: a walker, a crate and a hull
+  pause together, and each one resumes by the directory's word on its own key. No rule names a kind of thing, a kind
+  of realm or a body. A session at the gateway pauses by the same rule.
+- PH57 and PH61, robust once and for all, robust and scalable: today a realm that cannot confirm its lease for 3 s
+  drops its loose things (N8, a loss), steps its players and its hulls on beside a newer holder (N10, a double), and
+  the gateway fences each of its sessions for good (N11, a stick that moves nothing). After F8-3 a lapse loses nothing
+  and doubles nothing, and each paused thing and each paused session resumes, or is released, by the directory's word.
+  Scalable: no pass at each tick over things, sessions, hand-overs or children while nothing is paused; one pass at
+  the pause and one at the resume; one question for each paused thing, once.
+- PH35, durable and performant: item 7 states what a crash of each machine loses, and the cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE BINDING TEXTS:
+  - PLAN.md, the fence's rule 4: "an orchestrator outage freezes recovery (existing routes keep working), never
+    mass-orphans".
+  - transfer_protocol.md §4.3: a lapsed lease is a loss of ownership only when the orchestrator confirms that the
+    owner is unreachable; a separate liveness signal (the shards' mesh and the gateway's view of the shards that send
+    frames) tells "the owner did not renew" from "the control plane is not available".
+  - identity_persistence.md §1 rule 2: a shard simulates a thing only while the directory names it at its held fence.
+    Rule 4: a holder that cannot renew stops all authority (no simulation, no acknowledgement as an owner) within the
+    grace, and "a paused-then-resumed zombie finds its held fence stale and self-fences instead of dual-simulating".
+    §9: an orchestrator crash pauses the transfers, and a shard crash is "a brief realm freeze".
+  - No owner ruling covers D-7's drop at a self-fence or D-37's cell 1 (searched in the rulings files and in
+    DEFERRED.md). Both are the track's engineering choices, so F8-3 asks for no ruling. D-37's cell 1 stays as it is.
+- (b) TODAY'S LAPSE AT A SHARD (`self_fence_lapsed_realm`): past the grace with no confirmed realm head, the realm
+  drops its authority, drops each loose thing (`self_fence_drop_transients`, D-7's declared loss) and counts
+  `realm_self_fenced_lapsed`. Its players stay `Owned` and step on (`step_walkers` reads only each copy's own state).
+  Its hulls step on (`step_children` reads no realm state). A promote, a re-home and a loose grant need the realm's
+  authority, so the realm drops them while it is lapsed (`promote_without_realm`, `re_home_without_realm`). A flush is
+  answered, and a hull's envelope is adopted.
+- (c) TODAY'S REALM HEAD (`affirm_realm_head`): a head that names this shard gives the authority at the record's
+  fence; a head that names another holder, or no record, takes the authority away and drops the loose things.
+- (d) TODAY'S GATEWAY: past the grace a session goes to `SelfFenced`, a state that holds no player
+  (`self_fence_lapsed_sessions`). Nothing brings it back: the recheck reads only an `Active` session, the head arm
+  acts only on an `Active` session or a login, and a shard's `SessionAttached` never revives it. Its client's stick
+  goes nowhere (`route_client_input` routes only an `Active` session), and a prepare for it gets no answer
+  (`apply_prepare` counts `transfer_unroutable`).
+- (e) THE TIME BASE OF EACH KIND: a walker takes one step a tick (a catch-up only for an arrival); a loose thing takes
+  the gap since its stamp within the ledger's window (52 ticks), else one step; a hull takes `now - last` steps with
+  no bound (`advance_all_in`). The shard's universe tick moves only when a clock sync arrives (`FollowerClock`), so it
+  stands still during a cut and jumps at the heal. In a tick the children step first, then the inbound messages, then
+  the walkers; the loose things step after them.
+- (f) THE DIRECTORY'S ANSWERS: a lease renewal has no reply; a grant, a revoke and a head read each answer with the
+  key's head. A grant at a fence that is not newer than the record's is refused and answers with the head; a grant on
+  a key with no record makes one (`DirectoryCore::grant`). The hulls' grant loop asks each tick for the lease of each
+  built child that the realm does not hold (`exterior_keys_wanted`), at the first fence.
+- (g) THE RED TAPES, RUN on `6a90fd74` (the sweep's minimizer, a tool run, on run 17b's seeds):
+  - N8, the hull rig, seed 0x5eed00027: one fault, the destination cut from the orchestrator for 84 ticks at the
+    hand-over's step "Swapping". The crate is lost from tick 139.
+  - N8, the planet rig, seed 0x4eed00001: the destination cut from the orchestrator for 163 ticks at "Demoting". The
+    crate is lost from tick 150.
+  - N10, the hull rig, seed 0x5eed00010: the destination isolated for 232 ticks at "Promoting". Two shards simulate
+    the hull from tick 230 for 80 ticks.
+  - N10, the planet rig, seed 0x4eed00096: the source isolated for 232 ticks at "Swapping". Two shards simulate the
+    walker from tick 244 for 78 ticks.
+  - N11, the hull rig, seed 0x5eed00007: the gateway cut from the orchestrator for 307 ticks from tick 179. At the end
+    the stick of the walker's client moves nothing.
+  - N11, the planet rig, seed 0x4eed0003f: the gateway cut from the orchestrator for 289 ticks from tick 872. The
+    same, and a hand-over stays in "Preparing".
+- (h) S0's run 17b (RUN on `6a90fd74`): 104 of its 305 red seeds hold only N8, N10 or N11 (54 hull, 50 planet).
+- (i) The sweep's spare takes a realm only after a true death (`spare_takes`), so no sweep seed takes a realm from a
+  live shard: item 3 (c)'s release is not run by the sweep.
+- (j) The harness's authority report counts a copy as held only where it simulates (`Topology`'s `held_entities`), and
+  the crash matrix's oracle reads it.
+
+**3. The rule** (the track's decision under PH30).
+- (a) THE LAPSE PAUSES THE REALM. Past the grace, the realm drops its authority, as today, and keeps each thing that
+  it holds:
+  - each owned copy of a player goes to a new state, `Paused` (held at its fence; it does not simulate, and no input
+    moves it);
+  - each hull that the realm drives goes into the paused set of its children, with its lease's fence, and out of the
+    realm's held leases;
+  - each loose thing stays in its book;
+  - the co-hosted realms' leases are let go (they are asked for again after the resume);
+  - the realm keeps the mark of its pause (`RealmPause`: its held fence and the tick).
+- (b) WHILE THE REALM IS PAUSED, NOTHING STEPS AND NO OWNER ACT LEAVES:
+  - the walkers, the loose things, the hulls and the arrivals take no step, and the containment scan starts no
+    crossing;
+  - the realm answers no flush (counted `flushes_paused`) and ships no flush that waits, as it answers no promote, no
+    re-home and no loose grant today; a hand-over waits, re-drives or ends by its own rules;
+  - the realm asks for its own realm's lease each tick, as today, and sends no other request (the hulls' grants, the
+    co-hosted realms' grants, the copies' grants and the adopted copies' re-drives wait), so a cut link carries one
+    message a tick;
+  - a thing that arrives joins the pause: a hull adopted at its envelope goes into the paused set at the envelope's
+    fence; a copy of a player waits for its grant, as today (the grant needs the realm's authority); a loose thing's
+    batch is kept and takes no step.
+  - ★ CORRECTED by item 8: the arrivals' catch-up (`live_arrivals`) and the flushes that wait (`ship_due_flushes`) need
+    no gate of their own. A paused child's arrival waits in the motion book, and a paused realm takes no flush, so no
+    flush becomes due.
+- (c) THE REALM'S HEAD ENDS THE PAUSE:
+  - a head that names this shard → THE RESUME: the authority at the record's fence, the confirm now, the mark cleared
+    (`realm_resumed`). The loose things go on at once (their authority is the realm's); where the realm's fence
+    changed, each takes the new fence as its anchor.
+  - a head that names another holder → THE RELEASE: the loose things are dropped (D-7's declared loss, now only where
+    another holder took the realm; `realm_released`). The realm stays paused, so its durable things stay paused and
+    keep their state.
+  - no record → the realm stays paused and keeps its things; its grant at the next tick makes the record again.
+  - the same three answers act on a realm that holds its lease when the head comes: a head that names another holder
+    or no record pauses it first. A realm that never held its lease (a boot) keeps today's answer.
+  - ★ CORRECTED by item 8: THE RESUME MOVES NO LOOSE THING. The loose things ride the realm's lease (`RealmAuthority`),
+    and no code reads a loose thing's own anchor for its authority, so no loose thing takes a new anchor.
+- (d) EACH DURABLE THING ASKS FOR ITS OWN KEY'S HEAD AFTER THE RESUME:
+  - a paused copy of a player asks for its key's head at each recheck (10 ticks) until an answer comes. A head that
+    names this shard makes it `Owned` at the record's fence (`paused_copies_resumed`). A head that names another
+    holder at a newer fence makes it a `Ghost` of that holder: the zombie fences itself (`paused_copies_fenced`). A
+    head that names another holder at its fence or an older one leaves it paused, and it asks again. No record: F6-2's
+    arm removes it (the session ended).
+  - a paused hull asks for its lease each tick through the hulls' grant loop, as a realm does at its boot, until an
+    answer comes. A head that names this shard gives the lease at the record's fence and takes the hull out of the
+    paused set (`paused_hulls_resumed`). A head that names another holder at a fence newer than its paused lease
+    releases the hull (`release_exterior`; `paused_hulls_released`). A head at its fence or an older one leaves it
+    paused.
+  - a demote (F6-1's order to a former holder, or a hand-over's demote) fences a paused copy as it fences an owned
+    one.
+  - ★ CORRECTED by item 8: each paused copy reads its head at the resume too, not only at each recheck. The three
+    late-step guards of a hull (its demote, its envelope, the re-home's late check) read its paused lease too
+    (G-PAUSE-LATE).
+- (e) THE PAUSE IS A FREEZE: at the resume each thing goes on from its state at the pause, with no catch-up of the
+  paused time (identity_persistence §9's "brief realm freeze"). A walker takes one step a tick, as today. A hull's
+  integrator holds its last tick at the clock while the realm is paused. A loose thing counts its gap from the tick of
+  the resume. So the kinds resume together: a crate on a hull's deck and the hull take their first step in the same
+  tick.
+  - ★ CORRECTED by item 8: a hull that a paused realm adopts keeps its arrival's gap (its catch-up counts from its
+    record's tick, within the ledger's window).
+- (f) THE GATEWAY PAUSES A SESSION, and the session's head resumes it or closes it:
+  - past the grace, an `Active` session goes to `SelfFenced` and keeps its player (`SelfFenced { entity }`); its stick
+    and its frames stop, as today; its lease is still renewed (a renewal is lost while the link is cut);
+  - at each recheck the gateway reads the head of one fenced session (the probe), or of each fenced session where a
+    directory answer came since the last recheck; so a cut link carries one read a recheck;
+  - a head that names this gateway at the session's fence → `Active` again with its player (`sessions_resumed`);
+    another holder or no record → the client is closed (`ServerControlMsg::Close`), and where no record is left the
+    shard is told as at a `Bye` (`sessions_closed_after_fence`);
+  - the reactive fence (a head that names another holder while the session is `Active`) goes to the same state, and
+    the next read closes it.
+  - ★ CORRECTED by item 8: a head that names another holder or no record closes the client at once, at the probe and at
+    the reactive fence alike. No second read waits.
+- (g) THE HARNESS'S REPORT AND THE SWEEP'S CENSUS (H25, test code): the harness reports a paused copy as held at its
+  fence (it holds the thing; it does not simulate it). The sweep's census counts a hull as simulating only where it is
+  not in the paused set, and a crate only where its realm is not paused; a paused copy of a player does not simulate
+  (the census reads `simulates()`). New readings: each resume and each release.
+
+**4. The red runs and the gates** (each prediction written before its run; PH-Q14).
+- THE SIX PINS (vd-tests, the sweep's file, each with its tape from item 2 (g)). Predicted on `6a90fd74`: each FAILS
+  with its item (N8: L2-crate; N10: L1; N11: L5-stick, and for the planet pin L3 and L4 too). After the build: each
+  PASSES.
+- G-PAUSE-KEEPS (vd-sim, on two shard kinds, HR4): a realm holds a player, a moving crate, a crate at rest and a flown
+  hull, and loses its link to the orchestrator past the grace. Predicted on `6a90fd74`: FAILS (both crates dropped;
+  the player and the hull step on). After the build: nothing is removed, `transients_dropped` stays 0, the player is
+  `Paused`, the hull is in the paused set, each pose stays bit for bit for 100 ticks, and a flush gets no answer.
+- G-PAUSE-RESUME (vd-sim, two shard kinds): after the pause, the realm's head names the shard. The realm resumes in
+  that tick; at the next tick the moving crate and the hull each take one step; the player's head read goes at the
+  next recheck, its answer makes the copy `Owned`, and the player steps again.
+  - ★ CORRECTED before its run (item 8): a paused hull asks for its lease at the tick after the resume, and it steps at
+    the tick after its own head (item 3 (d) rules).
+- G-PAUSE-FREEZE (vd-sim): the clock jumps by 300 ticks in the tick before the resume, and in a second case in the
+  tick of the resume. In both cases the hull and the moving crate take their first step in the tick after the resume,
+  one step each, never 300.
+- G-PAUSE-RELEASE (vd-sim): the realm's head names another shard. The loose things are dropped (counted), the player
+  stays `Paused`, and the hull stays in the paused set.
+- G-PAUSE-NONE (vd-sim): the realm's head has no record. Nothing is dropped, the realm stays paused, and its grant
+  goes at the next tick.
+- G-PAUSE-ZOMBIE (vd-sim): after the resume, the player's head names another shard at a newer fence, and the hull's
+  head names another shard at a newer fence. The copy becomes a `Ghost` of that shard, and the hull is released. With
+  the heads at an older fence, both stay paused.
+- G-PAUSE-PROMOTE (vd-sim): a promote while paused gets no answer and flips nothing; its copy after the resume flips
+  and is acknowledged.
+- G-SESSION-PAUSE (vd-connection-plane): a lapsed session keeps its player; while no answer comes, one head read goes
+  at each recheck; a head that names the gateway makes it `Active` with its player, and a stick routes again; a head
+  that names another gateway closes it; no record closes it and tells the shard.
+- THE OLDER TESTS CORRECTED (named before the run): the lapse test in `stub/tests/transients.rs` (the debris is kept,
+  not dropped), its test of a realm head with no record (kept), and the gateway's tests that build `SelfFenced` (it
+  takes the player).
+- THE SWEEP, run 18 (the same 600 seeds as run 17b, the build's binary). Predicted: no N8, N10 or N11 line; the 104
+  seeds that hold only those items PASS; at most 201 red seeds; no new item (a red line that no registered item
+  explains is a fault of the build, cured before the report).
+- THE CONTROLS, each predicted to FAIL a gate: (1) the lapse drops the loose things again: both N8 pins and
+  G-PAUSE-KEEPS FAIL; (2) the hulls step while paused: the N10 hull pin and G-PAUSE-KEEPS FAIL; (3) the resume makes
+  each paused copy `Owned` at once, with no head read: G-PAUSE-ZOMBIE FAILS; (4) the gateway's resume is off: both N11
+  pins and G-SESSION-PAUSE FAIL.
+- G-PAUSE-COST (vd-sim, `#[ignore]`, release build): one realm with 10 000 loose things, 1 000 players and 100 hulls.
+  Predicted: the pause and the resume each under 20 ms, once; a tick while paused under 0.1 ms; a tick with no pause
+  within the noise of `6a90fd74`.
+  - ★ ITS FIRST FORM FAILED AS WRITTEN, and its claim was corrected before its second run (item 8). No bound was
+    widened.
+
+**5. What F8-3 does not do.**
+- THE SEPARATE LIVENESS SIGNAL of transfer_protocol §4.3 is not built. So an orchestrator outage longer than the grace
+  (3 s at 20 Hz) pauses each realm and each session that cannot confirm its lease, and the routes do not keep working
+  past the grace (the text's "existing routes keep working" holds only inside the grace). The orchestrator's restart
+  target (under 2 s) is inside the grace. Registered.
+  - Example: the orchestrator stops for 5 s. Each player sees the world stop for about 2 s, and then go on from the
+    same place.
+- A DURABLE THING IN A REALM THAT ANOTHER HOLDER TOOK FROM A LIVE SHARD stays paused there until a demote, or until
+  the realm comes back. Registered (in production the reaper's re-home of the dead shard's keys demotes it).
+- A SESSION WHOSE RECORD WAS REVOKED is closed, and the player logs in again (P3's resume ticket is later).
+- THE FENCE'S RESTART after a revoke: a realm whose record was revoked makes it again at the first fence. The loose
+  things take the new fence as their anchor; the other users of an older fence stay registered (D-PHYS-1 (jj)).
+  ★ CORRECTED by item 8: no loose thing takes a new anchor (item 3 (c)).
+
+**6. The parts.**
+1. The authority's `Paused` state and its command `Resume` (`authority.rs`), with the property test.
+2. The realm's pause (`RealmPause`), the lapse and the head's three answers (`realm_head.rs`).
+3. The gates of item 3 (b): the steps, the scan, the flush, the request loops, the adopted copies' re-drive.
+4. The hulls' paused set (`MovingChildren`), its skip in the step, the adopt at a paused realm and the hull's head arm.
+5. The paused copy's head read and its arm; the demote of a paused copy; the harness's report.
+6. The freeze: the integrator's held tick, the loose things' gap from the resume, the anchor (★ none: item 8).
+7. The gateway's paused session, its probe, and its resume or close.
+8. The sweep's census (H25) and readings; the six pins.
+9. The gates and the controls of item 4.
+
+**7. A crash of each machine, and the cost.**
+- A shard: a crash loses what it lost before (its memory; P7). A pause loses nothing. A release drops the loose
+  things, as a takeover does today.
+- The orchestrator: a restart within the grace changes nothing. Past it, each realm and each session pauses, and
+  resumes at the first answer after the restart.
+- The gateway: no change.
+- The cost:
+  - with no pause: one read of the pause's mark in each gated system, a few reads a tick;
+  - at the pause: one pass over the copies and the driven hulls, once;
+  - while paused: the realm's grant each tick, as today; the gateway's one read a recheck;
+  - at the resume: one head read for each paused copy at each recheck until it is answered (one round trip); one grant
+    for each paused hull each tick until it is answered; one pass over the loose things; the gateway's one read for
+    each fenced session, once;
+  - ★ CORRECTED by item 8: the resume has no pass over the loose things; the copies' reads go at the resume too; the
+    frames wait for the copies' answers, at most one cadence;
+  - no new kind of message, no row and no pass at each tick over things.
+
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED LOCALLY on PH63's word.
+- THE BUILD (the parts of item 6, and two cures that the build found):
+  - Part 1: the authority's `Paused` state (`authority.rs`), with the commands `Pause` (Owned → Paused at the copy's
+    fence) and `Resume` (Paused → Owned at the head's fence, the copy's own or a newer one). A paused copy holds the
+    thing (`Authority::holds`), and it does not simulate. A demote fences it as it fences an owned copy (Paused → Frozen
+    → Ghost), and the late-step guard (`step_is_late`) reads its fence. The property tests take `Paused` in their
+    generators.
+  - Part 2: the new module `stub/pause.rs`: `RealmPause` (the mark, the paused copies, the tick of the last resume, the
+    picture's wait), the pause, the resume, the release, and the answers to each paused thing's own head. The lapse
+    (`self_fence_lapsed_realm`) and the realm's head (`affirm_realm_head`) call it. The module names no kind of thing
+    and no kind of realm, and the crate isolation test lists it in the SL1, law and kind fences.
+  - Part 3: the gates of item 3 (b). The placement writer holds the motion book's clock (`hold_at`) in place of its
+    step. The loose step returns, and its wake still runs. A paused copy does not simulate, so the walkers' step leaves
+    it. A paused realm answers no flush (`flushes_paused`). The grant loops (the hulls', the co-hosted realms' and the
+    copies') and the acknowledgement again of a kept batch (E-3) wait.
+  - Part 4: the hulls' paused set, the motion book's fifth field (`MovingChildren::pause_child`, `paused_fence`,
+    `unpause`). The step and the arrivals' catch-up skip each paused child. An envelope that a paused realm adopts puts
+    its lease into the paused set.
+  - Part 5: each paused copy reads its own key's head at the resume and at each recheck (`paused_copy_reads`), and its
+    head resumes it, fences it or keeps it (`paused_copy_at_head`). A paused hull asks for its lease through the grant
+    loop after the resume, and its head resumes it, releases it or keeps it (`paused_hull_at_head`). The harness reports
+    a paused copy as held (`Topology`).
+  - Part 6: the freeze. While the realm is paused, the book's clock follows the universe's clock, and a loose thing
+    counts its gap from the last resume at the earliest.
+  - Part 7: the gateway. A fenced session keeps its player (`SessionPhase::SelfFenced { entity }`), and its lease is
+    still renewed. The recheck reads the head of one fenced session (the probe), or of each fenced session where a
+    directory reply came since the last recheck (`GatewaySessions::directory_heard`). The session's own head resumes it
+    (`sessions_resumed`) or closes the client at once (`sessions_closed_after_fence`).
+  - Part 8: the sweep's census (H25, and H26 below) and the six pins.
+  - ★ CURE 1, THE LATE-STEP GUARD OF A PAUSED HULL (found while the gates were written; read in the code, then RUN): the
+    three late-step guards of a hull (its demote, its envelope and the re-home's late check) read only the leases that
+    the realm holds. The pause moves a hull's lease into the paused set, so a late demote at an older fence released a
+    paused hull that the realm held at a newer fence: the directory named the realm, and no shard held the hull (a
+    loss). The cure: one guard (`ExteriorAuthority::holds_or_paused_at_or_past`) that reads the paused fence too. Its
+    gate: G-PAUSE-LATE.
+  - ★ CURE 2, THE PICTURE RESUMES WITH ITS COPIES (found by G-PAUSE-COST; the track's decision under PH30): a paused
+    copy does not simulate, so it emits no row, and the resume's first frame told each observer that each paused player
+    left its interest. Before F8-3 the copies stayed owned at a lapse, so no player vanished. Now at the resume the
+    paused copies form the picture's wait (`PictureWait`). While one waits, the realm sends no frame and no notice
+    (`frames_held_for_copies`). A copy leaves the wait at its head's first answer, or when it leaves the paused list.
+    The wait ends one cadence after the resume at the latest (`aoi_recheck_cadence`, 25 ticks in production); a copy
+    with no answer then leaves the picture until its answer comes (`picture_wait_ended_unanswered`). Beside it, found by
+    reading: F6-2's arm removed a copy with no record but kept it in the paused list, so the realm read its head at each
+    recheck for ever. The arm now takes it out of the paused list and out of the wait.
+  - No new field, arm, value, minor or row. `Authority::Paused`, `RealmPause`, `PictureWait` and the gateway's
+    `SelfFenced { entity }` live in memory only. The new counters are on the stats resources, not on the admin view.
+- THE CORRECTIONS OF THE DESIGN'S TEXT (read in the code during the build; each one is marked in its item):
+  - Item 3 (b): the arrivals' catch-up (`live_arrivals`) and the flushes that wait (`ship_due_flushes`) need no gate of
+    their own. A paused child's arrival waits in the motion book, and a paused realm takes no flush, so no flush becomes
+    due.
+  - Item 3 (c), item 5 and item 7: THE RESUME MOVES NO LOOSE THING. The loose things ride the realm's lease
+    (`RealmAuthority`), and no code reads a loose thing's own anchor for its authority. So no loose thing takes a new
+    anchor, and the resume has no pass over the loose things.
+  - Item 3 (d): each paused copy reads its head at the resume too, not only at each recheck, so its answer comes one
+    round trip after the resume.
+  - Item 3 (e): a hull that a paused realm adopts keeps its arrival's gap. Its arrival waits with its record's tick, and
+    its catch-up steps the gap from that tick to the tick of its own head, within the ledger's window (52 ticks). Past
+    the window the gap is refused, and the hull goes on from its record's place.
+  - Item 3 (f): a head that names another holder or no record closes the client at once, at the probe and at the
+    reactive fence alike. No second read waits.
+  - Item 4, G-PAUSE-RESUME (corrected before its run): a paused hull asks for its lease at the tick after the resume,
+    and it steps at the tick after its own head (item 3 (d) rules; item 4 said "at the next tick").
+  - Item 4, the older tests: more tests failed than item 4 named (below). Each test whose "self-fence" step was a head
+    with no record on a realm that held its lease, and that expected the drop, now takes the release (another holder's
+    head at a newer fence), which drops as the self-fence did.
+- THE RED RUNS on `6a90fd74` (RUN; the six pins with their tapes from item 2 (g)). Each pin FAILED as predicted, with
+  two differences:
+  - N8, the hull rig (seed 0x5eed00027): L4 and L2-crate; the crate is lost from tick 139.
+  - N8, the planet rig (seed 0x4eed00001): L4 and L2-crate; the crate is lost from tick 150.
+  - N10, the hull rig (seed 0x5eed00010): L1 (two shards simulated the hull for 80 ticks from tick 230) and L4. NOT
+    PREDICTED: L2-crate from tick 129 (the galaxy's lapse dropped its crate, N8).
+  - N10, the planet rig (seed 0x4eed00096): L1 (two shards simulated the walker for 78 ticks from tick 244).
+  - N11, the hull rig (seed 0x5eed00007): L5-stick.
+  - N11, the planet rig (seed 0x4eed0003f): L5-stick alone. The prediction "L3 and L4 too" FAILED AS WRITTEN.
+  - The new unit gates need the build's types, so they did not run on `6a90fd74`. The controls below take their place:
+    each part off makes its gate FAIL.
+- AFTER THE BUILD (RUN):
+  - THE GATEWAY: 308 tests pass, and one gate FAILED AS WRITTEN at its first run. G-SESSION-PAUSE's probe expected one
+    read at the first recheck, but the rule read both heads, because the second login's grant reply came after the last
+    recheck. The rule is as written. The gate was corrected (the first recheck reads both heads, then one probe a
+    recheck, after a reply both, then one again). Then it PASSES.
+  - VD-SIM, THE FIRST RUN: 893 pass and 22 FAILED:
+    - the 2 older tests that item 4 named;
+    - 5 tests NOT PREDICTED by name, of the predicted kind (G-INDEX's two tests in `burst.rs`, G-INDEX-DEST,
+      G-DORMANT-COUNT and G-DORMANT-REFENCE): CORRECTED to the release;
+    - 15 tests NOT PREDICTED, a fault of two fixtures, as PH54's tests with no medium: 14 tests of `rest.rs` and 1 of
+      `stand.rs` build a world by hand with no `RealmPause`, which the placement writer now reads. Cured in the
+      fixtures;
+    - then the 22 PASS.
+  - THE GATES OF ITEM 4 (vd-sim), on the build without cure 1: 7 PASS (KEEPS and RESUME on both shard kinds, FREEZE,
+    RELEASE, NONE, ZOMBIE and PROMOTE), and G-PAUSE-LATE FAILED at (a) as predicted (the late demote at fence 8 released
+    the paused hull). With cure 1 the eight gates PASS, and the 24 older gates of `stub::tests::late` PASS. Then vd-sim:
+    923 pass, 0 fail, 18 ignored.
+  - THE SIX PINS on the build: 5 PASS. The planet N11 pin FAILED AS WRITTEN. Its N11 line is cured: the session resumes
+    at tick 1163, and the stick moves the walker. But the pin now shows N4 (L4-far-ghost, D-PHYS-1 (aaaaaa)). During the
+    outage System 7 holds the walker's last stick (N12, (jjjjjj)), so the walker walks on past the seam while its
+    crossing waits for the paused session. The crossing commits at the heal with the walker 19.8 m past the seam, and
+    System 7 keeps the walker's ghost there. On `6a90fd74` the fenced session refused every prepare, so no late crossing
+    came. The pin stays red by N4 until F8-8, or until F8-6 removes its path. Its doc comment was corrected.
+  - THE SWEEP'S RUN 18 (the same 600 seeds as run 17b, a release build, 27.56 s): 205 red seeds against 305. The
+    prediction "at most 201" FAILED AS WRITTEN. The rest of the prediction holds:
+    - no seed has an N8, N10 or N11 line;
+    - 101 seeds turn green: 91 of the 104 seeds that held only N8, N10 or N11, 5 with (ssss) and the pause's items, 3
+      with N4 and N8, 1 with N4 alone, and 1 with a line that no item named;
+    - 13 of the 104 stay red, each by an older registered item that the old fence hid: N4 in 6 (each a session that
+      pauses and resumes, while the walker walks on by N12's held stick and its crossing waits; the drawn step at the
+      resume 9.4 to 31.6 m), N2 in 4 (the walker goes on into the galaxy, which dies with its bytes, (cc), and System 7
+      keeps its ghost), N1 in 1, N1 and N2 in 1, and (mmmmm) in 1 (its crate is no longer lost);
+    - 1 new red seed, the planet's 0x4eed0001d with N1: its session now resumes, and a new login takes the walker's id
+      minted again;
+    - 5 more seeds changed, each between registered items, because a pause changes the path of a run after an outage
+      (read from their lines, not traced): the hull's 0x5eed000ae (N1 → N2), the planet's 0x4eed0000f (N1 and N4 → N1),
+      the planet's 0x4eed000ca (N1 → N1 and N2), and the hull's 0x5eed00080 and 0x5eed00093 (their unnamed line gone; N1
+      alone);
+    - by item: N1 128 (126 in run 17b), N2 73 (66), N4 10 (9), N3 2 (2), and 2 by reading (the hull's 0x5eed000c5 N7,
+      the planet's 0x4eed000d0 (mmmmm)); (ssss) in no seed (6 in run 17b: 5 turned green, and the hull's 0x5eed00052
+      keeps N1); no new item.
+  - ★ H26, A CORRECTION OF THE SWEEP'S TOOL (stated before the controls): H25 trusted the pause's own state, so the
+    census read a paused copy as still. Now the census reads a paused copy's place at each read, and a paused copy whose
+    place changed counts as simulating. On the build: the pins as before, and run 18b (the same 600 seeds) gives the
+    same 205 red seeds with identical items.
+  - THE CONTROLS (each one patches one part off, runs its gates, and restores the file; each file compared byte for byte
+    after its restore):
+    - (1) the lapse drops the loose things again: FAILED as predicted (G-PAUSE-KEEPS on both kinds, and FREEZE, NONE and
+      RESUME; both N8 pins with L4 and L2-crate);
+    - (2) the hulls step while paused: the unit gates FAILED as predicted (KEEPS on both kinds, FREEZE, RESUME and
+      ZOMBIE). The N10 hull pin PASSED: the prediction FAILED AS WRITTEN. The cause, RUN (a diagnostic print, removed):
+      the galaxy's universe tick stands still while its clock syncs are cut, and the law steps a hull by the universe
+      tick, so the galaxy's copy keeps one place during the cut with or without the pause. No census can see a step that
+      moves nothing. On `6a90fd74` the pin's L1 was the census's count of that still copy. The unit gates hold a moving
+      clock, and they catch the control;
+    - (3) the resume makes each paused copy owned at once, with no head read: the unit gates FAILED as predicted (RESUME
+      and ZOMBIE). The N10 walker pin PASSED: the prediction FAILED AS WRITTEN. The cause, RUN (a trace): at the heal
+      F6-1's order to demote reaches the planet first and fences its paused copy, one tick before the realm's resume, so
+      the control finds no paused copy. G-PAUSE-ZOMBIE covers the path with no such order;
+    - (4) the gateway's resume off: FAILED as predicted (G-SESSION-PAUSE's resume gate, and both N11 pins with
+      L5-stick);
+    - (5) cure 1 off: G-PAUSE-LATE FAILED alone, as predicted;
+    - after each restore the gates pass, and the pins are as before.
+  - G-PAUSE-COST, ITS FIRST FORM (one realm with 10 000 loose things, half of them at rest, 1 000 walkers and 100 hulls;
+    a release build, three runs): the lapse's tick 0.33 to 0.37 ms (PASS); a paused tick 0.147 to 0.167 ms against the
+    bound 0.1 ms: FAILED; the resume's tick 157 to 160 ms against the bound 20 ms: FAILED. The causes, RUN in a variant
+    of the test (removed; the file compared):
+    - a tick of this rig costs about 150 to 200 ms with or without the pause: the interest fold's product of the moving
+      observers and the hulls (job 1 of the register, 0.08 to 0.14 µs a pair; F5's G-PARKED);
+    - the paused tick's cost was the test's own check: after each tick the rig builds two indexes again over all the
+      loose things (`indexes_are_exact`), inside the timed region. 10 000 loose things alone: 0.121 ms with the check,
+      0.002 ms without it. The track's first reading ("a pass over the loose things") was WRONG: no pass over the loose
+      things runs while paused;
+    - the resume's tick told the gateway that each paused player left the interest of each observer, one notice for each
+      such pair: 1 000 walkers 10.1 ms, 2 000 40.1 ms, 4 000 159.6 ms, 6 000 388 ms (the variant packed the walkers
+      closer as their count grew). This was a defect of the build: every client saw every player of a resumed realm
+      vanish for one round trip. Cure 2 removes it.
+  - G-PAUSE-COST, CORRECTED BEFORE ITS SECOND RUN (no bound widened): the timed region is the shard's tick alone,
+    without the test's check; the lapse and a paused tick keep their bounds; the resume's claim reads its own cost: the
+    resume's tick at most the tick after it plus 20 ms. Three runs: PASS. The lapse 0.161 to 0.173 ms; a paused tick
+    0.024 to 0.026 ms; the resume's tick 149.1 to 154.7 ms against a tick after it of 155.5 to 157.3 ms.
+  - G-PAUSE-PICTURE (cure 2's three gates, the first on two shard kinds): on the build before cure 2, (a) FAILED at the
+    resume's tick as predicted (no row, a notice for each walker), (c) FAILED as predicted (the paused list held the
+    walker with no record, and each recheck read its head), and (b) FAILED at the tick after the resume: the prediction
+    FAILED AS WRITTEN (the gate has no check at the resume's tick). After cure 2 the three gates PASS, and the eight
+    older gates PASS. Its controls each FAILED as predicted: (6) the wait off: (a) and (b) FAIL; (7) the paused list
+    keeps the copy with no record: (c) FAILS alone; (8) an answer does not end a copy's wait: (a) FAILS at the tick
+    after the resume. After the restore the eleven pause gates PASS.
+  - THE PINS AND THE SWEEP WITH CURE 2: the six pins as before (5 PASS; the planet N11 pin red by N4); run 18c (the same
+    600 seeds, 27.32 s) gives the same 205 red seeds with identical items. All 22 pins of the file: 13 pass and 9 are
+    red by design (N1 two, N2 two, N4, N5's two crash forms, N7, and the planet N11 pin by N4).
+  - THE OLDER GATES: vd-connection-plane 309 pass; vd-harness 122; vd-node 279 (3 timing readings ignored) and 5; vd-sim
+    926 pass, 0 fail, 18 ignored. Every file of vd-tests ran, with the slow
+    `the_linear_carry_chord_error_sizes_the_placement_skew_cap` skipped as in the earlier full runs: 194 pass and 18
+    fail, each failure registered (the sweep's six parts and its 9 red pins, M4 (f) and `frame_conversion_e2e`'s 2
+    registered reds). Clippy FAILED AS WRITTEN at its first run with 3 findings in F8-3's code (the placement writer's
+    eighth parameter, a clone of a `Copy` value in G-PAUSE-NONE, the wall clock in G-PAUSE-COST), each corrected as the
+    crate's other systems and readings do. Rustfmt FAILED AS WRITTEN on F8-3's own lines (whitespace only). Then both
+    are clean on every changed file, and the eleven pause gates PASS again.
+- A crash of each machine (PH35), as item 7:
+  - a shard: a crash loses what it lost before (its memory; P7). A pause loses nothing. A release drops the loose
+    things, as a takeover does today;
+  - the orchestrator: a restart within the grace changes nothing. Past the grace, each realm and each session pauses,
+    and resumes at the first answer after the restart;
+  - the gateway: no change.
+- The cost (as item 7, with its corrections):
+  - with no pause: one read of the pause's mark in each gated system, and one empty check in the frames' system;
+  - at the pause: one pass over the copies and the leased hulls, once (G-PAUSE-COST: 0.17 ms with 1 000 walkers, 100
+    hulls and 10 000 loose things);
+  - while paused: the realm's grant each tick, and the gateway's one read a recheck (a paused tick 0.025 ms beside
+    10 000 loose things);
+  - at the resume: one head read for each paused copy at the resume and at each recheck until it is answered; one grant
+    for each paused hull each tick until it is answered; the gateway's one read for each fenced session, once; the
+    frames wait one cadence at most (0.5 s in production), and at its end one notice for each pair of an observer and a
+    copy with no answer;
+  - no new kind of message, no row, and no pass at each tick over things.
+- Registered (D-PHYS-1): (ffffff) N8, (hhhhhh) N10 and (iiiiii) N11 CURED; (aaaaaa) N4 and (jjjjjj) N12 AMENDED (run
+  18's seeds and the planet N11 pin); new: (uuuuuu) the liveness signal of transfer_protocol §4.3 is not built; (vvvvvv)
+  a paused hull's row ships before its own head answers (read in the code, NOT RUN); (wwwwww) a durable thing in a realm
+  that another holder took from a live shard stays paused; (xxxxxx) the picture's jump at a session's resume (RUN);
+  (yyyyyy) the pause's smaller limits.
+- Owed: HR5's coverage of F8-3, and the cluster gates (B74). NEXT (§3.88 section 9): class 2's F8-4, N1 (D-PHYS-1
+  (xxxxx)), its design and gates first.
+- Example: the galaxy's computer loses its link to the orchestrator for 6 s while a pilot flies a ship there, a player
+  walks there and a crate floats there. After 3 s the galaxy pauses: the ship, the player and the crate stop where they
+  are, and no other computer moves them. When the link comes back, the galaxy's realm head names the galaxy's computer:
+  the crate floats on at once, and the player and the ship go on one round trip later, each from where it stopped. No
+  player vanishes from the picture, and nothing is lost.
+
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

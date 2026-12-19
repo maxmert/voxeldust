@@ -55,6 +55,9 @@ mod late;
 mod loose;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
 mod movement;
+/// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
+/// the reading G-PAUSE-COST.
+mod pause;
 /// The ONE WRITER: a parent authoring its direct children's placements and every SL1 conversion built on it.
 mod pilot;
 mod placement;

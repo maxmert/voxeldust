@@ -106,8 +106,10 @@ fn self_fence_foreign_entity(
         return DemoteMet::AsIs;
     }
     // Idempotency WITHOUT relying on IllegalTransition as control flow: only an Owned source
-    // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm).
-    if !dot.authority.simulates() {
+    // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm). ★ F8-3 (ruling PH62; the step 1
+    // plan's §3.92 item 3 (d)): a PAUSED copy holds the thing as an owned one does, so a demote fences it the same way
+    // (Paused -> Frozen -> Ghost), never by a ghost's refresh.
+    if !dot.authority.holds() {
         stats.self_fence_skipped += 1;
         // ★ F6-1, THE SHARD'S GUARD (ruling PH55; the step 1 plan's §3.86 item 4, corrected after its red run): a copy
         // that does not simulate here takes the Demote's fence, never a lower one, so a Promote or a crossing of an older
@@ -148,7 +150,7 @@ fn self_fence_foreign_entity(
                 at_tick,
             })
         })
-        .expect("an Owned source freezes infallibly and demotes at the strictly-newer CAS fence");
+        .expect("an Owned or Paused source freezes infallibly and demotes at the strictly-newer CAS fence");
     tracing::warn!(
         "entity {entity} now held at fence {new_owner_fence} — source self-demoted to a retained Ghost"
     );
@@ -182,12 +184,14 @@ pub(crate) fn on_saga_demote(
 ) {
     // The ruler switch, slice 2: a `Ship` subject is a driven child's EXTERIOR — released, latch cleared.
     // ★ D1 (slice 2; the step 1 plan's §3.61): a Demote whose hull this realm holds at the Demote's fence or a newer one
-    // (the hull came back) is late: it releases nothing and clears no latch.
+    // (the hull came back) is late: it releases nothing and clears no latch. ★ F8-3 (the step 1 plan's §3.92 item 8): so
+    // is a Demote whose hull this realm holds paused at such a fence (G-PAUSE-LATE).
     if let DirectoryKey::Ship(entity) = cmd.subject {
-        if release
-            .exterior
-            .holds_at_or_past(RealmId::Ship(entity), cmd.new_owner_fence)
-        {
+        if release.exterior.holds_or_paused_at_or_past(
+            release.driven,
+            RealmId::Ship(entity),
+            cmd.new_owner_fence,
+        ) {
             stats.demotes_late += 1;
         } else {
             crate::stub::exterior::release_exterior(entity, config, release, stats);
@@ -669,7 +673,13 @@ pub(crate) fn on_re_home(
     // would journal an adopt that then refused.
     if applied.is_applied(transfer, RE_HOME_STEP) {
         stats.re_home_redelivered += 1;
-    } else if re_home_is_late(cmd.subject, cmd.new_fence, dots, adopt.exterior) {
+    } else if re_home_is_late(
+        cmd.subject,
+        cmd.new_fence,
+        dots,
+        adopt.exterior,
+        adopt.driven,
+    ) {
         stats.re_homes_late += 1;
     } else if !waits.decided {
         waits.book.park(
@@ -706,7 +716,8 @@ pub(crate) fn on_re_home(
 
 /// ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): whether a re-home with no
 /// row here comes late — this shard holds its thing at the re-home's fence or a newer one, as a dot
-/// ([`Authority::step_is_late`]) or as a child's exterior lease (`ExteriorAuthority::holds_at_or_past`). The caller
+/// ([`Authority::step_is_late`]) or as a child's exterior lease (`ExteriorAuthority::holds_at_or_past`), ★ or (F8-3, the
+/// step 1 plan's §3.92 item 8) as a child's paused lease (`ExteriorAuthority::holds_or_paused_at_or_past`). The caller
 /// then acknowledges it only (`re_homes_late`), with no new row. A subject that names no thing is never late.
 /// Monomorphic (HR5). Example: the galaxy re-homed a player to System 7 at fence 4; a copy of the re-home comes after
 /// System 7's row left; the player, owned there at fence 4, is not placed again.
@@ -715,13 +726,16 @@ fn re_home_is_late(
     fence: Fence,
     dots: &Dots,
     exterior: &super::realm_head::ExteriorAuthority,
+    driven: &crate::stub::authored::MovingChildren,
 ) -> bool {
     match subject {
         DirectoryKey::Entity(entity) => dots
             .0
             .values()
             .any(|d| (d.entity == entity) & d.authority.step_is_late(fence)),
-        DirectoryKey::Ship(entity) => exterior.holds_at_or_past(RealmId::Ship(entity), fence),
+        DirectoryKey::Ship(entity) => {
+            exterior.holds_or_paused_at_or_past(driven, RealmId::Ship(entity), fence)
+        }
         DirectoryKey::Session(_) | DirectoryKey::Realm(_) => false,
     }
 }

@@ -712,6 +712,24 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     PH62's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 1's F8-3, THE PAUSE (N8
     (ffffff), N10 (hhhhhh), N11 (iiiiii)), its design and gates first (the step 1 plan's §3.92), with D-7's declared
     drop and D-37's cell 1 read again (the owner's word where either is a ruling).
+    ★ PH62's BUILD, F8-3 (2026-12-19; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word; no new
+    field or arm): THE PAUSE — A REALM WHOSE LEASE IS NOT CONFIRMED PAST THE GRACE PAUSES AND KEEPS ITS THINGS (each
+    copy of a player `Paused` at its fence, each hull's lease in the paused set, each loose thing in its book; nothing
+    steps, no owner act leaves), THE REALM'S OWN HEAD RESUMES IT OR RELEASES IT (the loose things dropped only where
+    another holder took the realm), EACH PAUSED THING'S OWN HEAD RESUMES IT, FENCES IT OR KEEPS IT, no thing catches up
+    the paused time, and THE GATEWAY PAUSES A SESSION THE SAME WAY (its own head resumes it or closes the client); N8
+    (ffffff), N10 (hhhhhh) and N11 (iiiiii) CURED: run 18 (the same 600 seeds) 205 red seeds against 305, none with N8,
+    N10 or N11, each with a registered item ("at most 201" FAILED AS WRITTEN); 5 of the 6 pause pins PASS, the planet
+    N11 pin red by N4 (an older item that the old fence hid); TWO FAULTS FOUND AND CURED (a late demote released a
+    paused hull: one guard reads the paused lease too; the resume told every client that each paused player left: THE
+    PICTURE RESUMES WITH ITS COPIES, one cadence at most); G-PAUSE-COST's first form FAILED AS WRITTEN (the test's own
+    check; the vanish), corrected, then PASS; D-7's drop and D-37's cell 1 read again, no ruling covers them; registered
+    (uuuuuu) to (yyyyyy) (among them the liveness signal of transfer_protocol §4.3, not built); owed: HR5's coverage,
+    the cluster gates; NEXT: F8-4 (N1).
+    ★ PH63 (2026-12-19, "Commit and proceed"): F8-3 COMMITTED LOCALLY in one commit, forward from `6a90fd74` with no
+    rebase (PH63 named no push); each "NOT COMMITTED" of F8-3 now reads "committed locally on PH63's word"; PROCEED (the
+    track's reading, NOT RULED: PH61's full list stands): class 2's F8-4, N1 ((xxxxx), a shard that starts again mints
+    the player ids of its first life), its design and gates first (the step 1 plan's §3.93), then its red run.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

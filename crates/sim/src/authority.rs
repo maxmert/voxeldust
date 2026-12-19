@@ -46,6 +46,11 @@ pub enum Authority {
     },
     /// Mid-transfer: no input, no integration (saga `transfer` holds the key lock).
     Frozen { transfer: TransferId, fence: Fence },
+    /// ★ F8-3, THE PAUSE (ruling PH62; the step 1 plan's §3.92 item 3): the copy's realm cannot confirm its lease, so the
+    /// copy stays held at `fence` with no input and no integration, until its own key's head resumes it or a demote
+    /// fences it. Example: System 7's computer loses its link to the orchestrator for 5 s; the player in System 7 stops
+    /// at its place, and goes on from it when the head of its key names System 7's shard again.
+    Paused { fence: Fence },
 }
 
 /// Authority transitions a shard may be instructed to make.
@@ -65,6 +70,10 @@ pub enum AuthorityCmd {
     },
     /// Ghost refresh from a delta (kept for fence/tick discipline).
     GhostRefresh { source_fence: Fence },
+    /// ★ F8-3: the realm's lapse: an owned copy stops at its fence (Owned -> Paused).
+    Pause,
+    /// ★ F8-3: the copy's own key's head names this shard at `fence` (its fence or a newer one): Paused -> Owned.
+    Resume { fence: Fence },
 }
 
 /// Why a command was refused. Refusals are data — the caller logs/metrics them;
@@ -84,9 +93,18 @@ impl Authority {
     #[must_use]
     pub fn fence(&self) -> Fence {
         match self {
-            Authority::Owned { fence } | Authority::Frozen { fence, .. } => *fence,
+            Authority::Owned { fence }
+            | Authority::Frozen { fence, .. }
+            | Authority::Paused { fence } => *fence,
             Authority::Ghost { source_fence, .. } => *source_fence,
         }
+    }
+
+    /// ★ F8-3: whether this copy HOLDS the thing (it is the directory's holder here): an owned copy, or a paused one,
+    /// which holds the thing without simulating it. The harness's authority report reads it.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        matches!(self, Authority::Owned { .. } | Authority::Paused { .. })
     }
 
     /// May this entity be simulated (integrated, accept input) right now?
@@ -108,7 +126,8 @@ impl Authority {
     #[must_use]
     pub fn step_is_late(&self, step_fence: Fence) -> bool {
         match self {
-            Authority::Owned { fence } => *fence >= step_fence,
+            // ★ F8-3: a paused copy is the owner at its fence, as an owned one.
+            Authority::Owned { fence } | Authority::Paused { fence } => *fence >= step_fence,
             Authority::Ghost { .. } | Authority::Frozen { .. } => self.fence() > step_fence,
         }
     }
@@ -117,9 +136,24 @@ impl Authority {
     /// never a silent drop.
     pub fn apply(self, cmd: AuthorityCmd) -> Result<Authority, AuthorityError> {
         match (self, cmd) {
-            // Owned -> Frozen: the saga's FLUSH step.
-            (Authority::Owned { fence }, AuthorityCmd::Freeze { transfer }) => {
-                Ok(Authority::Frozen { transfer, fence })
+            // Owned -> Frozen: the saga's FLUSH step. ★ F8-3: a paused copy freezes too, so a demote fences it as it
+            // fences an owned one (Paused -> Frozen -> Ghost).
+            (
+                Authority::Owned { fence } | Authority::Paused { fence },
+                AuthorityCmd::Freeze { transfer },
+            ) => Ok(Authority::Frozen { transfer, fence }),
+            // ★ F8-3, THE PAUSE: an owned copy stops at its fence.
+            (Authority::Owned { fence }, AuthorityCmd::Pause) => Ok(Authority::Paused { fence }),
+            // ★ F8-3, THE RESUME: the copy's own head names this shard at its fence or a newer one.
+            (Authority::Paused { fence }, AuthorityCmd::Resume { fence: at }) => {
+                if at >= fence {
+                    Ok(Authority::Owned { fence: at })
+                } else {
+                    Err(AuthorityError::StaleFence {
+                        carried: at,
+                        held: fence,
+                    })
+                }
             }
             // Frozen -> Owned: compensation, same transfer only.
             (Authority::Frozen { transfer, fence }, AuthorityCmd::Thaw { transfer: t }) => {
@@ -130,8 +164,15 @@ impl Authority {
                 }
             }
             // Ghost -> Owned: directory-confirmed promotion; the new fence must be
-            // strictly newer than the ghost's view of the old owner.
-            (Authority::Ghost { source_fence, .. }, AuthorityCmd::Promote { new_fence }) => {
+            // strictly newer than the ghost's view of the old owner. ★ F8-3: a paused copy that a newer hand-over names
+            // as its destination is promoted the same way (its own fence is the older one).
+            (
+                Authority::Ghost { source_fence, .. }
+                | Authority::Paused {
+                    fence: source_fence,
+                },
+                AuthorityCmd::Promote { new_fence },
+            ) => {
                 if source_fence.is_stale_against(new_fence) {
                     Ok(Authority::Owned { fence: new_fence })
                 } else {
@@ -141,9 +182,11 @@ impl Authority {
                     })
                 }
             }
-            // Frozen -> Ghost: the old owner demotes AFTER the commit point.
+            // Frozen -> Ghost: the old owner demotes AFTER the commit point. ★ F8-3: a paused copy whose own key's head
+            // names another holder at a newer fence becomes a ghost of that holder at once; it does not simulate, so it
+            // needs no freeze (Paused -> Ghost).
             (
-                Authority::Frozen { fence, .. },
+                Authority::Frozen { fence, .. } | Authority::Paused { fence },
                 AuthorityCmd::Demote {
                     new_owner_fence,
                     at_tick,
@@ -439,9 +482,117 @@ mod tests {
         );
     }
 
+    /// ★ F8-3, THE PAUSE (the step 1 plan's §3.92 item 3): an owned copy pauses at its fence and holds the thing without
+    /// simulating it; its own key's head resumes it at its fence or a newer one, never an older one; a freeze and a demote
+    /// fence it; a newer promote owns it. Only an owned copy pauses, and only a paused copy resumes.
+    #[test]
+    fn a_paused_copy_holds_without_simulating_and_resumes_or_is_fenced() {
+        let paused = Authority::Owned { fence: Fence(5) }
+            .apply(AuthorityCmd::Pause)
+            .expect("an owned copy pauses");
+        assert_eq!(paused, Authority::Paused { fence: Fence(5) });
+        assert_eq!([paused.simulates(), paused.holds()], [false, true]);
+        assert_eq!(paused.fence(), Fence(5));
+        assert_eq!(
+            [paused.step_is_late(Fence(5)), paused.step_is_late(Fence(6))],
+            [true, false]
+        );
+        assert_eq!(
+            [
+                paused.apply(AuthorityCmd::Resume { fence: Fence(5) }),
+                paused.apply(AuthorityCmd::Resume { fence: Fence(7) }),
+                paused.apply(AuthorityCmd::Resume { fence: Fence(4) }),
+            ],
+            [
+                Ok(Authority::Owned { fence: Fence(5) }),
+                Ok(Authority::Owned { fence: Fence(7) }),
+                Err(AuthorityError::StaleFence {
+                    carried: Fence(4),
+                    held: Fence(5)
+                }),
+            ]
+        );
+        let frozen = paused
+            .apply(AuthorityCmd::Freeze { transfer: T })
+            .expect("a paused copy freezes for its demote");
+        assert_eq!(
+            frozen.apply(AuthorityCmd::Demote {
+                new_owner_fence: Fence(6),
+                at_tick: TickId(9),
+            }),
+            Ok(Authority::Ghost {
+                source_fence: Fence(6),
+                since_tick: TickId(9)
+            })
+        );
+        assert_eq!(
+            [
+                paused.apply(AuthorityCmd::Demote {
+                    new_owner_fence: Fence(6),
+                    at_tick: TickId(9),
+                }),
+                paused.apply(AuthorityCmd::Demote {
+                    new_owner_fence: Fence(5),
+                    at_tick: TickId(9),
+                }),
+            ],
+            [
+                Ok(Authority::Ghost {
+                    source_fence: Fence(6),
+                    since_tick: TickId(9)
+                }),
+                Err(AuthorityError::StaleFence {
+                    carried: Fence(5),
+                    held: Fence(5)
+                }),
+            ]
+        );
+        assert_eq!(
+            [
+                paused.apply(AuthorityCmd::Promote {
+                    new_fence: Fence(6)
+                }),
+                paused.apply(AuthorityCmd::Promote {
+                    new_fence: Fence(5)
+                }),
+            ],
+            [
+                Ok(Authority::Owned { fence: Fence(6) }),
+                Err(AuthorityError::StaleFence {
+                    carried: Fence(5),
+                    held: Fence(5)
+                }),
+            ]
+        );
+        let ghost = Authority::Ghost {
+            source_fence: Fence(5),
+            since_tick: TickId(1),
+        };
+        let owned = Authority::Owned { fence: Fence(5) };
+        assert_eq!(
+            [
+                paused.apply(AuthorityCmd::Pause),
+                ghost.apply(AuthorityCmd::Pause),
+                frozen.apply(AuthorityCmd::Pause),
+                owned.apply(AuthorityCmd::Resume { fence: Fence(5) }),
+                ghost.apply(AuthorityCmd::Resume { fence: Fence(6) }),
+                paused.apply(AuthorityCmd::GhostRefresh {
+                    source_fence: Fence(6)
+                }),
+                paused.apply(AuthorityCmd::Thaw { transfer: T }),
+            ],
+            [Err(AuthorityError::IllegalTransition); 7]
+        );
+        assert_eq!(
+            [owned.holds(), ghost.holds(), frozen.holds()],
+            [true, false, false]
+        );
+    }
+
     fn arb_authority() -> impl Strategy<Value = Authority> {
         prop_oneof![
             (0u64..10).prop_map(|f| Authority::Owned { fence: Fence(f) }),
+            (0u64..10).prop_map(|f| Authority::Paused { fence: Fence(f) }),
             (0u64..10, 0u64..10).prop_map(|(f, t)| Authority::Ghost {
                 source_fence: Fence(f),
                 since_tick: TickId(t)
@@ -471,6 +622,8 @@ mod tests {
             (0u64..10).prop_map(|f| AuthorityCmd::GhostRefresh {
                 source_fence: Fence(f)
             }),
+            Just(AuthorityCmd::Pause),
+            (0u64..10).prop_map(|f| AuthorityCmd::Resume { fence: Fence(f) }),
         ]
     }
 
@@ -491,6 +644,17 @@ mod tests {
         fn only_owned_simulates(state in arb_authority(), cmd in arb_cmd()) {
             if let Ok(after) = state.apply(cmd) {
                 prop_assert_eq!(after.simulates(), matches!(after, Authority::Owned { .. }));
+            }
+        }
+
+        /// ★ F8-3: only an owned or a paused copy holds the thing, in every reachable state.
+        #[test]
+        fn only_owned_or_paused_holds(state in arb_authority(), cmd in arb_cmd()) {
+            if let Ok(after) = state.apply(cmd) {
+                prop_assert_eq!(
+                    after.holds(),
+                    matches!(after, Authority::Owned { .. } | Authority::Paused { .. })
+                );
             }
         }
     }

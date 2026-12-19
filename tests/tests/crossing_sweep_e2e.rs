@@ -850,6 +850,10 @@ struct Sweep {
     trace_dots: bool,
     /// The hull's last place read, in the home axes (the berth before the first read).
     hull_last: DVec3,
+    /// ★ H26 (F8-3; stated before the controls of the step 1 plan's §3.92 item 4): the place of each paused copy at its
+    /// last read, by its shard and its thing. A paused copy whose place changed since that read counts as simulating,
+    /// so the census reads the motion and not only the pause's own state (H25 alone trusts the state that it checks).
+    paused_places: BTreeMap<(NodeId, EntityId), LatticePos>,
     /// The orchestrator's two counts of the loose rules that drop a thing, as last read: its abandons at a down
     /// destination (D-7d, (oooo)) and its losses at a source that died before the adopt (R-6d3c).
     orch_counts: (u64, u64),
@@ -876,6 +880,10 @@ struct Sweep {
     realm_fences: BTreeMap<NodeId, u64>,
     /// ★ H21 (a reading): the gateway's count of its sessions' self-fences, as last read.
     session_fences: u64,
+    /// ★ H25 (F8-3): each live shard's last count of its realm's resumes and releases (a reading).
+    realm_pause_ends: BTreeMap<NodeId, (u64, u64)>,
+    /// ★ H25 (F8-3): the gateway's last count of resumed and closed sessions (a reading).
+    session_pause_ends: (u64, u64),
 }
 
 /// The frame of a realm.
@@ -1163,6 +1171,7 @@ impl Sweep {
             trace_drive: BTreeMap::new(),
             trace_dots: std::env::var("VD_SWEEP_TRACE").is_ok_and(|v| v == "3"),
             hull_last: BERTH_M,
+            paused_places: BTreeMap::new(),
             orch_counts: (0, 0),
             shard_counts: BTreeMap::new(),
             went_down: BTreeMap::new(),
@@ -1172,6 +1181,8 @@ impl Sweep {
             latched_dead: BTreeSet::new(),
             realm_fences: BTreeMap::new(),
             session_fences: 0,
+            realm_pause_ends: BTreeMap::new(),
+            session_pause_ends: (0, 0),
         }
     }
 
@@ -1249,18 +1260,30 @@ impl Sweep {
         }
         self.latched_dead = latched;
         for node in self.live_shards() {
-            let now = world_of(&mut self.topo, node)
-                .resource::<vd_sim::stub::StubStats>()
-                .realm_self_fenced_lapsed;
+            let stats = world_of(&mut self.topo, node).resource::<vd_sim::stub::StubStats>();
+            let (now, ends) = (
+                stats.realm_self_fenced_lapsed,
+                (stats.realm_resumed, stats.realm_released),
+            );
             let last = self.realm_fences.insert(node, now).unwrap_or(0);
             if now > last {
                 self.readings
                     .push(format!("H21 a realm self-fence: {node:?} at t {t}"));
             }
+            // ★ H25 (F8-3): the realm's pause ends by the directory's word, a resume or a release.
+            let last = self.realm_pause_ends.insert(node, ends).unwrap_or((0, 0));
+            if ends.0 > last.0 {
+                self.readings
+                    .push(format!("H25 a realm resumed: {node:?} at t {t}"));
+            }
+            if ends.1 > last.1 {
+                self.readings
+                    .push(format!("H25 a realm released: {node:?} at t {t}"));
+            }
         }
-        let sessions = world_of(&mut self.topo, GATEWAY)
-            .resource::<vd_connection_plane::gateway::GatewayStats>()
-            .sessions_self_fenced_lapsed;
+        let gateway = *world_of(&mut self.topo, GATEWAY)
+            .resource::<vd_connection_plane::gateway::GatewayStats>();
+        let sessions = gateway.sessions_self_fenced_lapsed;
         if sessions > self.session_fences {
             self.readings.push(format!(
                 "H21 a session self-fence: {} sessions of the gateway at t {t}",
@@ -1268,6 +1291,23 @@ impl Sweep {
             ));
         }
         self.session_fences = sessions;
+        let ends = (
+            gateway.sessions_resumed,
+            gateway.sessions_closed_after_fence,
+        );
+        if ends.0 > self.session_pause_ends.0 {
+            self.readings.push(format!(
+                "H25 a session resumed: {} sessions of the gateway at t {t}",
+                ends.0 - self.session_pause_ends.0
+            ));
+        }
+        if ends.1 > self.session_pause_ends.1 {
+            self.readings.push(format!(
+                "H25 a session closed after its fence: {} sessions of the gateway at t {t}",
+                ends.1 - self.session_pause_ends.1
+            ));
+        }
+        self.session_pause_ends = ends;
     }
 
     /// The nodes that the orchestrator holds latched dead, of the shards, the spare and the gateway.
@@ -1416,6 +1456,9 @@ impl Sweep {
                                     vd_sim::authority::Authority::Frozen { fence, .. } => {
                                         format!("F{}", fence.0)
                                     }
+                                    vd_sim::authority::Authority::Paused { fence } => {
+                                        format!("P{}", fence.0)
+                                    }
                                 };
                                 slots.push(format!(
                                     "{}:s{}:{auth}:g{}i{}a{}w{}:seq{:?}",
@@ -1510,25 +1553,42 @@ impl Sweep {
         match kind {
             Kind::Player => {
                 let mut hold = Hold::default();
+                let mut paused = None;
                 for dot in world.resource::<vd_sim::stub::Dots>().0.values() {
                     if dot.entity == entity {
                         hold.copy = true;
                         hold.simulates |= dot.authority.simulates();
                         hold.carries |=
                             !matches!(dot.authority, vd_sim::authority::Authority::Ghost { .. });
+                        if matches!(dot.authority, vd_sim::authority::Authority::Paused { .. }) {
+                            paused = Some(dot.pose.pos);
+                        }
                     }
                 }
+                hold.simulates |= self.paused_moved(node, entity, paused);
                 hold
             }
             Kind::Crate => {
+                // ★ H25 (F8-3; stated before run 18; the step 1 plan's §3.92 item 3 (g)): a paused realm holds its
+                // loose things and steps none of them, so a crate there is held and not simulated.
+                let paused = world
+                    .resource::<vd_sim::stub::pause::RealmPause>()
+                    .is_paused();
                 let owned = world.resource::<vd_sim::stub::OwnedTransients>();
                 let moving = owned.0.get(&entity).map(|t| t.status);
                 let still = owned.still().get(&entity).map(|t| t.status);
+                let place = owned
+                    .0
+                    .get(&entity)
+                    .or_else(|| owned.still().get(&entity))
+                    .map(|t| t.pose.pos)
+                    .filter(|_| paused);
                 let statuses = [moving, still];
                 let copy = moving.is_some() | still.is_some();
+                let held = statuses.iter().flatten().any(|status| status.is_held());
                 Hold {
                     copy,
-                    simulates: statuses.iter().flatten().any(|status| status.is_held()),
+                    simulates: (held & !paused) | self.paused_moved(node, entity, place),
                     carries: copy,
                     released: statuses.iter().flatten().any(|status| {
                         matches!(status, vd_sim::stub::TransientStatus::Departing { .. })
@@ -1543,12 +1603,36 @@ impl Sweep {
                     .is_some();
                 let children = world.resource::<MovingChildren>();
                 let copy = region | children.motion_of(hull).is_some();
+                let paused = children.is_paused(hull);
+                let place = children
+                    .motion_of(hull)
+                    .map(|m| m.place())
+                    .filter(|_| paused);
+                // ★ H25 (F8-3): a paused hull is held at its lease and not stepped. ★ H26: unless its place moves.
+                let stepped = copy & !children.is_held(hull) & !paused;
                 Hold {
                     copy,
-                    simulates: copy & !children.is_held(hull),
+                    simulates: stepped | self.paused_moved(node, entity, place),
                     carries: copy,
                     released: false,
                 }
+            }
+        }
+    }
+
+    /// ★ H26 (F8-3; stated before the controls): whether a paused copy moved since its last read. `place` is the
+    /// copy's place while it is paused, else `None` (the record then goes). **Example.** The galaxy pauses with a ship
+    /// in it; if a defect stepped the ship anyway, its place changes between two reads, and the census counts it as
+    /// simulating (a second holder where System 7 lands the ship again).
+    fn paused_moved(&mut self, node: NodeId, entity: EntityId, place: Option<LatticePos>) -> bool {
+        match place {
+            Some(place) => self
+                .paused_places
+                .insert((node, entity), place)
+                .is_some_and(|before| before != place),
+            None => {
+                self.paused_places.remove(&(node, entity));
+                false
             }
         }
     }
@@ -4244,5 +4328,132 @@ fn g_sweep_pin_ll_a_second_holder_of_a_source_that_is_cut_off() {
                 ticks: 398,
             },
         ],
+    );
+}
+
+/// ★ PINNED N8, A CRATE LOST WHEN THE GALAXY CANNOT CONFIRM ITS LEASE (class 1, a loss; F8-3, the step 1 plan's §3.92):
+/// the galaxy's shard is cut from the orchestrator for 84 ticks at the step "Swapping" of the walker's hand-over from
+/// System 7 into the galaxy. Past the grace (tick 139) the galaxy's realm fences itself and drops each loose thing that
+/// it holds: the crate that floats in the galaxy. **Example.** A crate floats in the galaxy while the galaxy's computer
+/// loses its link to the orchestrator for 4 s, and the crate is gone. Red until F8-3 (the lapse pauses the realm and
+/// keeps its things).
+#[test]
+fn g_sweep_pin_n8_a_crate_lost_when_the_galaxy_cannot_confirm_its_lease() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_0027,
+        vec![Fault::AtStep {
+            step: "Swapping",
+            after: 57,
+            what: AtStep::CutFromOrch {
+                party: Party::Dest,
+                ticks: 84,
+            },
+        }],
+    );
+}
+
+/// ★ PINNED N8, A CRATE LOST WHEN SYSTEM 7 CANNOT CONFIRM ITS LEASE (class 1, a loss; F8-3): System 7's shard is cut
+/// from the orchestrator for 163 ticks at the step "Demoting" of the walker's hand-over from the home planet's realm
+/// into System 7. Past the grace (tick 150) System 7's realm drops the crate that floats in it, as the galaxy's pin on
+/// another pair of realms. **Example.** A crate floats in System 7 while System 7's computer loses its link to the
+/// orchestrator for 8 s, and the crate is gone. Red until F8-3.
+#[test]
+fn g_sweep_pin_n8_a_crate_lost_when_system_7_cannot_confirm_its_lease() {
+    pinned(
+        Rig::Planet,
+        0x4_eed0_0001,
+        vec![Fault::AtStep {
+            step: "Demoting",
+            after: 75,
+            what: AtStep::CutFromOrch {
+                party: Party::Dest,
+                ticks: 163,
+            },
+        }],
+    );
+}
+
+/// ★ PINNED N10, A HULL IN TWO REALMS AFTER A FALSE DEATH (class 2, a double; F8-3): the galaxy's shard is isolated for
+/// 232 ticks at the step "Promoting" of the hull's crossing from System 7 into the galaxy. The orchestrator latches it
+/// dead (tick 91), and the hull lands again at System 7 from its bytes (F7-1), while the galaxy's shard still steps the
+/// hull. At its lapse (tick 129) the galaxy also drops the crate that floats in it (N8). **Example.** A pilot flies a
+/// ship from System 7 into the galaxy while the galaxy's computer is cut off for 12 s, and the ship flies on in both
+/// realms for 4 s. Red until F8-3 (the paused galaxy steps nothing, and at the heal the hull's head releases its copy).
+#[test]
+fn g_sweep_pin_n10_a_hull_in_two_realms_after_a_false_death() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_0010,
+        vec![Fault::AtStep {
+            step: "Promoting",
+            after: 43,
+            what: AtStep::Isolate {
+                party: Party::Dest,
+                ticks: 232,
+            },
+        }],
+    );
+}
+
+/// ★ PINNED N10, A WALKER IN TWO REALMS AFTER A FALSE DEATH (class 2, a double; F8-3): the home planet's shard is
+/// isolated for 232 ticks at the step "Swapping" of the walker's crossing up into System 7. The orchestrator latches
+/// the planet dead, and System 7 promotes the walker, while the planet's shard still steps it. **Example.** A player
+/// walks from the home planet up into System 7 while the planet's computer is cut off for 12 s, and two copies of the
+/// player move for 4 s. Red until F8-3 (the paused planet steps nothing, and at the heal the copy's head fences it).
+#[test]
+fn g_sweep_pin_n10_a_walker_in_two_realms_after_a_false_death() {
+    pinned(
+        Rig::Planet,
+        0x4_eed0_0096,
+        vec![Fault::AtStep {
+            step: "Swapping",
+            after: 27,
+            what: AtStep::Isolate {
+                party: Party::Source,
+                ticks: 232,
+            },
+        }],
+    );
+}
+
+/// ★ PINNED N11, A STICK THAT MOVES NOTHING AFTER A GATEWAY'S OUTAGE (class 3; F8-3): the gateway is cut from the
+/// orchestrator for 307 ticks from tick 179. Past the grace the gateway fences each session for good, so after the heal
+/// the walker's stick goes nowhere. **Example.** The orchestrator cannot reach the gateway for 15 s, and after that no
+/// player can move. Red until F8-3 (the session's head resumes the paused session).
+#[test]
+fn g_sweep_pin_n11_a_stick_that_moves_nothing_after_a_gateway_outage() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_0007,
+        vec![Fault::Cut {
+            a: GATEWAY,
+            b: ORCH,
+            at: 179,
+            ticks: 307,
+        }],
+    );
+}
+
+/// ★ PINNED N11, A STICK THAT MOVES NOTHING AFTER A GATEWAY'S OUTAGE, ON THE PLANET (class 3; F8-3): the gateway is cut
+/// from the orchestrator for 289 ticks from tick 872, on the planet's pair of realms. Past the grace (tick 930) the
+/// gateway fences the session for good, and the stick goes nowhere after the heal. **Example.** The orchestrator cannot
+/// reach the gateway for 14 s while a player walks on the home planet, and after that the player cannot move. Red until
+/// F8-3. ★ ON F8-3's BUILD (the step 1 plan's §3.92 item 8): its N11 line is cured (the session resumes at tick 1163,
+/// and the stick moves the walker), and the pin stays RED BY N4 (DEFERRED (aaaaaa), class 4): during the outage System
+/// 7 holds the walker's last stick (N12, (jjjjjj)), so the walker walks on past the seam while its crossing waits for
+/// the paused session, and the crossing commits at the heal 19.8 m past the seam; System 7 keeps the walker's Ghost
+/// there. Red until F8-8 (the band's anchor at the seam), or until F8-6 (a held stick expires), which removes its path.
+#[test]
+fn g_sweep_pin_n11_a_stick_that_moves_nothing_on_the_planet_after_a_gateway_outage() {
+    pinned(
+        Rig::Planet,
+        0x4_eed0_003f,
+        vec![Fault::Cut {
+            a: GATEWAY,
+            b: ORCH,
+            at: 872,
+            ticks: 289,
+        }],
     );
 }

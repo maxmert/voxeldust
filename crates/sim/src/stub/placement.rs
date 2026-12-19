@@ -54,6 +54,7 @@ pub(crate) type RealmFacts<'w> = (
 /// re-derives a placement, so what a body is doing cannot decide what any consumer reads (SL4).
 // THE ONE stated exemption from the crate-wide `publish` ban (clippy.toml): this IS the writer.
 #[allow(clippy::disallowed_methods)]
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources
 pub(crate) fn author_placements(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
@@ -63,16 +64,24 @@ pub(crate) fn author_placements(
     // ★ REST BY LAW (S1.5): the standing book reads a child's ground again at the tick it rests.
     mut standing: ResMut<crate::stub::stand::Standing>,
     (field, turn, level, ground, coming, medium): RealmFacts,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause.
+    pause: Res<crate::stub::pause::RealmPause>,
 ) {
-    // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2).
-    step_children(
-        &config,
-        &clock,
-        &mut regions,
-        &mut driven,
-        &mut standing,
-        (&field, &turn, &level, &ground, &coming, &medium),
-    );
+    // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). ★ F8-3 (§3.92 item 3 (e)): a paused
+    // realm steps no child, and the book's clock follows the universe's, so at the resume each child takes one step a
+    // tick and none catches up the paused time.
+    if pause.is_paused() {
+        driven.hold_at(clock.universe_tick);
+    } else {
+        step_children(
+            &config,
+            &clock,
+            &mut regions,
+            &mut driven,
+            &mut standing,
+            (&field, &turn, &level, &ground, &coming, &medium),
+        );
+    }
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
         let book = regions.author_book_driven(anchor, tick_hz, clock.universe_tick, &driven);

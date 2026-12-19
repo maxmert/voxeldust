@@ -60,6 +60,10 @@ pub(crate) struct AdoptSide<'a> {
     pub driven: &'a mut MovingChildren,
     pub exterior: &'a mut ExteriorAuthority,
     pub owed: &'a mut super::lineage::LineageOwed,
+    /// ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): whether this realm is paused. A child adopted then
+    /// joins the pause: its lease goes into the paused set at the adoption's fence, and its own head answers after the
+    /// resume.
+    pub paused: bool,
 }
 
 /// ★ THE BERTH ROW OF AN ADOPTED HULL (the ruler switch, slice 2; S1.9 part 1, the step 1 plan's §3.29 item 4), durable
@@ -284,11 +288,15 @@ pub(crate) fn adopt_exterior(
     } = *arrival;
     if applied.is_applied(transfer, step_id) {
         // A redelivery: the journal holds the step, so it is acknowledged again below and adopted no second time.
-    } else if side.exterior.holds_at_or_past(RealmId::Ship(entity), fence) {
+    } else if side
+        .exterior
+        .holds_or_paused_at_or_past(side.driven, RealmId::Ship(entity), fence)
+    {
         // ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): an envelope with no row
         // here whose hull this realm holds as its child at the envelope's fence or a newer one is late. It is
         // acknowledged only, with no new row, and the hull is never moved back. Example: the galaxy adopted the hull at
-        // fence 7; a copy of that envelope comes after the galaxy's row left; the hull flies on where it is.
+        // fence 7; a copy of that envelope comes after the galaxy's row left; the hull flies on where it is. ★ F8-3 (the
+        // step 1 plan's §3.92 item 8): a hull that this realm holds paused at such a fence is held the same way.
         stats.exterior_envelopes_late += 1;
     } else if !waits.decided {
         waits.book.park(
@@ -375,6 +383,7 @@ pub(crate) fn adopt_child(
         driven,
         exterior,
         owed,
+        paused,
     } = side;
     let Arrived {
         to_realm,
@@ -409,7 +418,12 @@ pub(crate) fn adopt_child(
     regions.adopt_child(region);
     // The hull restates what it IS to its new parent (slice 3): it is adopted with no push and no facts.
     driven.adopt_arrival(child, arrived, pose.universe_tick, tick);
-    exterior.0.insert(child, fence);
+    // ★ F8-3: at a paused realm the lease waits in the paused set (no step until the child's own head answers).
+    if paused {
+        driven.pause_child(child, fence);
+    } else {
+        exterior.0.insert(child, fence);
+    }
     // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
     super::lineage::lineage_owed(child, owed);
     // ★ THE ATTITUDE IT STANDS IN (2026-09-27), held with this realm's berthed facings — the same fact the berth row

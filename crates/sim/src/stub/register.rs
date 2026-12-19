@@ -94,6 +94,8 @@ pub fn register_stub_shard(
     world.insert_resource(CoHostedAuthority::default());
     world.insert_resource(crate::stub::realm_head::ExteriorAuthority::default());
     world.insert_resource(RealmConfirmedAt::default());
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause, empty in the steady state.
+    world.insert_resource(crate::stub::pause::RealmPause::default());
     world.insert_resource(EntityMint {
         seq: 0,
         rng: SplitMix64::new(mint_seed),
@@ -486,6 +488,9 @@ fn process_inbound(
         ResMut<RealmAuthority>,
         ResMut<RealmConfirmedAt>,
         ResMut<CoHostedAuthority>,
+        // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause, which the realm head and each paused
+        // thing's own head end.
+        ResMut<crate::stub::pause::RealmPause>,
     ),
     mut mint: ResMut<EntityMint>,
     mut log: ResMut<InputLog>,
@@ -554,7 +559,7 @@ fn process_inbound(
         (mut artifact_wants, mut weather_wants),
         mut placing,
     ) = pending;
-    let (mut authority, mut confirmed, mut cohosted) = realm_auth;
+    let (mut authority, mut confirmed, mut cohosted, mut pause) = realm_auth;
     // UNGATED, and first: an expired hold must be reclaimed even on a shard that has lost its lease and
     // is doing nothing else, or the ledger would outlive the thing it describes. Inert at a zero budget.
     // The EVICTION for an expired Source hold fans AFTER the inbound loop below (review-caught): the
@@ -629,6 +634,7 @@ fn process_inbound(
                 &mut authority,
                 &mut confirmed,
                 &mut cohosted,
+                &mut pause,
                 &mut dots,
                 &mut applied,
                 &mut pending,

@@ -87,9 +87,12 @@ fn realm_lease_lapsed_requires_held_armed_channel_and_stale() {
 fn a_partitioned_holder_proactively_self_fences_then_re_arms_on_re_grant() {
     // D-3 Slice 5: the realm is granted (a round-trip confirmation at tick 1), then NO further
     // realm-head reply arrives (a partition from the orchestrator). Once `local_tick - confirmed`
-    // exceeds the grace, the holder hard-stops its OWN authority and drops its held transients —
-    // before the orchestrator's reassign window opens — so a stale owner can never affect clients.
-    // A later re-grant re-arms the deadline, so a re-granted realm never inherits the stale one.
+    // exceeds the grace, the holder hard-stops its OWN authority — before the orchestrator's reassign
+    // window opens — so a stale owner can never affect clients. A later re-grant re-arms the deadline,
+    // so a re-granted realm never inherits the stale one.
+    // ★ CORRECTED by F8-3 (ruling PH62; the step 1 plan's §3.92 item 4): the lapse PAUSES the realm and
+    // KEEPS its held transients (before F8-3 it dropped them: N8, a crate lost to an outage of the
+    // orchestrator); the re-grant resumes the realm with them.
     let mut rig = Rig::with_config(StubConfig {
         realm_recheck_interval: 2, // the round-trip confirmation channel is active
         self_fence_grace_ticks: 5, // rig-local; ttl < grace <= ttl + max is validated orch-side
@@ -123,7 +126,8 @@ fn a_partitioned_holder_proactively_self_fences_then_re_arms_on_re_grant() {
             .contains_key(&debris)
     );
 
-    // Past the grace (local 7 - confirmed 1 = 6 > 5): SELF-FENCE — authority dropped, transient lost.
+    // Past the grace (local 7 - confirmed 1 = 6 > 5): SELF-FENCE — authority hard-stopped, the realm
+    // paused, the transient KEPT (F8-3).
     rig.set_local_tick(7);
     let _ = rig.tick(vec![]);
     assert_eq!(
@@ -135,12 +139,22 @@ fn a_partitioned_holder_proactively_self_fences_then_re_arms_on_re_grant() {
         rig.world.resource::<StubStats>().realm_self_fenced_lapsed,
         1
     );
+    assert!(
+        rig.world
+            .resource::<crate::stub::pause::RealmPause>()
+            .is_paused()
+    );
     assert_eq!(
         rig.world.resource::<StubStats>().transients_dropped,
-        1,
-        "the held transient anchored to the lost lease is a counted loss"
+        0,
+        "the paused realm keeps its held transient"
     );
-    assert!(rig.world.resource::<OwnedTransients>().0.is_empty());
+    assert!(
+        rig.world
+            .resource::<OwnedTransients>()
+            .0
+            .contains_key(&debris)
+    );
 
     // A re-grant at local 7 re-confirms (RealmConfirmedAt ⇒ 7); at local 11 (11-7 = 4 <= 5) the
     // holder is STILL authoritative — proof the re-granted realm did NOT inherit the stale deadline
@@ -152,6 +166,16 @@ fn a_partitioned_holder_proactively_self_fences_then_re_arms_on_re_grant() {
         rig.world.resource::<RealmAuthority>().0,
         Some(Fence(1)),
         "re-grant re-armed the timer"
+    );
+    assert_eq!(
+        (
+            rig.world
+                .resource::<crate::stub::pause::RealmPause>()
+                .is_paused(),
+            rig.world.resource::<StubStats>().realm_resumed,
+        ),
+        (false, 1),
+        "the re-grant resumed the paused realm"
     );
     assert_eq!(
         rig.world.resource::<StubStats>().realm_self_fenced_lapsed,
@@ -855,8 +879,10 @@ fn self_fence_drops_held_transients_as_a_counted_loss() {
 
 #[test]
 fn self_fence_drops_held_transients_on_realm_revoke() {
-    // The revoked arm (the realm record is GONE) also self-fences + drops transients — the second
-    // `self_fence_drop_transients` call site (a revoke vs a takeover).
+    // The revoked arm (the realm record is GONE) self-fences. ★ CORRECTED by F8-3 (ruling PH62; the step 1
+    // plan's §3.92 item 3 (c)): a realm that held its lease PAUSES and keeps its transients (before F8-3 it
+    // dropped them); only a head that names another holder releases the realm and drops them. The test's
+    // name stays (a scenario is never deleted); its reading changed.
     let mut rig = Rig::new();
     rig.grant_realm();
     let entity = EntityId::pack(EntityKind::Debris, 1, 7, 2);
@@ -879,9 +905,20 @@ fn self_fence_drops_held_transients_on_realm_revoke() {
         MsgClass::Saga,
         &InterShardFlow::DirectoryReply(revoked),
     )]);
-    assert!(rig.world.resource::<OwnedTransients>().0.is_empty());
-    assert_eq!(rig.world.resource::<StubStats>().transients_dropped, 1);
+    assert!(
+        rig.world
+            .resource::<OwnedTransients>()
+            .0
+            .contains_key(&entity),
+        "the paused realm keeps its transient"
+    );
+    assert_eq!(rig.world.resource::<StubStats>().transients_dropped, 0);
     assert!(rig.world.resource::<RealmAuthority>().0.is_none());
+    assert!(
+        rig.world
+            .resource::<crate::stub::pause::RealmPause>()
+            .is_paused()
+    );
 }
 
 /// One status of each tier of the hand-over `batch`, then the settled one (no hand-over).

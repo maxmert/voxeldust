@@ -164,10 +164,18 @@ pub(crate) fn emit_frames(
     mut counter: ResMut<FrameCounter>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 8): the picture's wait after a resume.
+    mut pause: ResMut<crate::stub::pause::RealmPause>,
 ) {
     let Some(realm_fence) = authority.0 else {
         return;
     };
+    // ★ F8-3 (§3.92 item 8): after a resume no frame and no notice leaves until the paused copies' own heads answer, at
+    // most one cadence: a paused copy emits no row, so a frame before its answer would tell each observer that it left.
+    if pause.picture.holds(clock.local_tick, &mut stats) {
+        stats.frames_held_for_copies += 1;
+        return;
+    }
     if dots.0.is_empty() {
         return;
     }

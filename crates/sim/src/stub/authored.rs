@@ -271,13 +271,51 @@ impl MovingChildren {
         self.book.3.insert(child, at);
     }
 
-    /// A crossing's source releases a child at the demote: it leaves the book, awake or at rest, and the arrivals' list.
-    /// Whether this realm held it.
+    /// A crossing's source releases a child at the demote: it leaves the book, awake or at rest, the arrivals' list and
+    /// the paused set (F8-3). Whether this realm held it.
     pub fn release(&mut self, child: RealmId) -> bool {
         let awake = self.book.0.remove(&child).is_some();
         let at_rest = self.book.2.take(child).is_some();
         self.book.3.remove(&child);
+        self.book.4.remove(&child);
         awake | at_rest
+    }
+
+    /// ★ F8-3, THE PAUSE (ruling PH62; the step 1 plan's §3.92 item 3 (a)): this realm cannot confirm its lease, so it
+    /// keeps `child` where it is, with the fence of the child's own lease that it held, and no pass steps the child until
+    /// the child's own key's head answers. Example: the galaxy's computer loses its link to the orchestrator for 6 s; a
+    /// ship that flies in the galaxy stops where it is, and no other computer moves it.
+    pub fn pause_child(&mut self, child: RealmId, fence: Fence) {
+        self.book.4.insert(child, fence);
+    }
+
+    /// The fence of the lease this realm held for `child` when it paused, if `child` is paused.
+    #[must_use]
+    pub fn paused_fence(&self, child: RealmId) -> Option<Fence> {
+        self.book.4.get(&child).copied()
+    }
+
+    /// ★ F8-3: whether `child` is paused (no pass steps it; a reading for the harness and the tests too).
+    #[must_use]
+    pub fn is_paused(&self, child: RealmId) -> bool {
+        self.book.4.contains_key(&child)
+    }
+
+    /// ★ F8-3: the child's own key's head gives this realm the lease again, so the child steps from the next tick, with no
+    /// catch-up of the paused time. The fence of the paused lease, if `child` was paused.
+    pub fn unpause(&mut self, child: RealmId) -> Option<Fence> {
+        self.book.4.remove(&child)
+    }
+
+    /// ★ F8-3: the paused children, in order, each with the fence of its paused lease. Empty in the steady state.
+    pub fn paused(&self) -> impl Iterator<Item = (RealmId, Fence)> + '_ {
+        self.book.4.iter().map(|(child, fence)| (*child, *fence))
+    }
+
+    /// ★ F8-3, THE FREEZE (the step 1 plan's §3.92 item 3 (e)): while the realm is paused no child steps, and the book's
+    /// clock follows the universe's, so no child catches up the paused time at the resume.
+    pub fn hold_at(&mut self, now: UniverseTick) {
+        self.book.hold_at(now);
     }
 
     /// ★ THE PHYSICS PASS'S BOOK (the integrator alone: what each child states it does and is, and the step). The law's

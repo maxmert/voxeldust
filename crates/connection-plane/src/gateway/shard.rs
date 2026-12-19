@@ -137,7 +137,9 @@ pub(crate) fn on_shard_control(
                 // straggler can arrive after `Active → SelfFenced`. Re-promoting it would re-arm the grace
                 // clock and resume input/frame egress — re-opening the exact split-brain window the
                 // self-fence exists to close. (AwaitingDirectory — an attach before the grant — is
-                // likewise not promotable here.) This keeps `Active` monotonic-until-removal.
+                // likewise not promotable here.) ★ F8-3: only the session's own head, which names this
+                // gateway at the session's fence, makes a fenced session `Active` again
+                // (`directory::on_directory_reply`).
                 if !matches!(session.phase, SessionPhase::AwaitingAttach) {
                     return;
                 }

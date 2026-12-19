@@ -74,6 +74,26 @@ impl ExteriorAuthority {
     pub fn holds_at_or_past(&self, child: RealmId, fence: Fence) -> bool {
         self.0.get(&child).is_some_and(|held| *held >= fence)
     }
+
+    /// ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 8): [`holds_at_or_past`](Self::holds_at_or_past), or this realm
+    /// paused with `child`'s lease at `fence` or a newer one. A paused realm keeps each hull's lease in the paused set of
+    /// its children (`MovingChildren::paused_fence`), out of this store, so a late step at a paused hull is late as at a
+    /// held one: it releases nothing and places the hull nowhere again. One lookup in each store, never a walk (SL9).
+    ///
+    /// Example: System 7 paused with a ship's lease at fence 9; a late copy of a Demote at fence 8 comes when the link
+    /// comes back; System 7 keeps the ship, and the ship's own head decides it after the resume.
+    #[must_use]
+    pub fn holds_or_paused_at_or_past(
+        &self,
+        driven: &crate::stub::authored::MovingChildren,
+        child: RealmId,
+        fence: Fence,
+    ) -> bool {
+        self.holds_at_or_past(child, fence)
+            | driven
+                .paused_fence(child)
+                .is_some_and(|paused| paused >= fence)
+    }
 }
 
 /// D-3 Slice 5 — the `local_tick` of the last realm-head ROUND-TRIP confirmation (the reply at which
@@ -122,12 +142,19 @@ pub(crate) fn request_pending_grants(
     exterior: Res<ExteriorAuthority>,
     regions: Res<RealmRegions>,
     dots: Res<Dots>,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): while the realm is paused it asks for its own lease alone.
+    pause: Res<crate::stub::pause::RealmPause>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let paused = pause.is_paused();
     // ★ THE EXTERIOR KEYS OF MY BUILT CHILDREN (the ruler switch, slice 0): request each until it is
     // affirmed, exactly like a co-hosted child's realm key. INERT for a realm with no built children —
-    // `exterior_keys_wanted` yields nothing — so every seeded-only rig is byte-identical.
-    for (_child, key) in exterior_keys_wanted(&config, &regions, &exterior) {
+    // `exterior_keys_wanted` yields nothing — so every seeded-only rig is byte-identical. ★ F8-3: not while the realm
+    // is paused; after the resume each paused hull asks here for its lease, as at a boot, until its head answers.
+    for (_child, key) in exterior_keys_wanted(&config, &regions, &exterior)
+        .into_iter()
+        .filter(|_| !paused)
+    {
         outbox.push_flow(
             config.orchestrator,
             MsgClass::Saga,
@@ -144,7 +171,7 @@ pub(crate) fn request_pending_grants(
     // shard — `cohosted_realms()` is empty, so this loop never bodies (byte-identical). A BRANCHLESS shim:
     // the sole branch is the `contains_key` membership, covered by both a held and an un-held child.
     for realm in config.cohosted_realms() {
-        if !cohosted.0.contains_key(&realm) {
+        if !cohosted.0.contains_key(&realm) & !paused {
             outbox.push_flow(
                 config.orchestrator,
                 MsgClass::Saga,
@@ -177,11 +204,15 @@ pub(crate) fn request_pending_grants(
                 let op = DirectoryOp::HeadRead {
                     key: DirectoryKey::Realm(config.realm),
                 };
-                outbox.push_flow(
-                    config.orchestrator,
-                    MsgClass::Saga,
-                    &InterShardFlow::Directory(op),
-                );
+                // ★ F8-3 (§3.92 item 3 (d)): and each copy that a pause stopped asks again for its own key's head (the
+                // list is empty in the steady state).
+                for op in std::iter::once(op).chain(crate::stub::pause::paused_copy_reads(&pause)) {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
             }
             // D-3 lease-renewal heartbeat: keep the Realm + every granted, non-departing Entity lease
             // alive on the holder's own LOCAL cadence (the orchestrator's reaper revokes a lapsed lease).
@@ -219,8 +250,8 @@ pub(crate) fn request_pending_grants(
     // Per-dot grant/revoke requests (login LeaseGrant, adopt HeadRead, logout LeaseRevoke). The
     // 1c.8 SOURCE granted-key poll is GONE (1d.5b.2): the saga-pushed `Demote` (on_saga_demote) is
     // now the SOLE source-demote driver — the source no longer polls the directory to DISCOVER a
-    // foreign takeover.
-    for dot in dots.0.values() {
+    // foreign takeover. ★ F8-3: not while the realm is paused (a login, an adopt and a log-out wait for the resume).
+    for dot in dots.0.values().filter(|_| !paused) {
         if let Some(op) = pending_grant_op(dot, identity.node_id) {
             outbox.push_flow(
                 config.orchestrator,
@@ -276,12 +307,22 @@ fn pending_grant_op(dot: &Dot, node: NodeId) -> Option<DirectoryOp> {
 /// (a reply showing a takeover) remains the prompt cure while the link is ALIVE; this is the only path
 /// that fires when it is NOT. `local_tick` is the partition-surviving clock (it advances every
 /// `step_tick` regardless of `ClockSync`), so the measurement holds even with the universe clock frozen.
+///
+/// ★ F8-3, THE LAPSE PAUSES (ruling PH62; the step 1 plan's §3.92 item 3 (a)): the holder drops its authority as before,
+/// and it KEEPS its things — each owned copy paused, each leased child in the paused set, each loose thing in its book
+/// (`stub::pause`). Before F8-3 it dropped its loose things here (a counted loss, N8). Example: the orchestrator stops for
+/// 3 s; System 7 pauses, and the crate that floats in System 7 is still there when the orchestrator comes back.
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources
 pub(crate) fn self_fence_lapsed_realm(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
     confirmed: Res<RealmConfirmedAt>,
     mut authority: ResMut<RealmAuthority>,
-    mut owned_transients: ResMut<OwnedTransients>,
+    mut pause: ResMut<crate::stub::pause::RealmPause>,
+    mut dots: ResMut<Dots>,
+    mut driven: ResMut<crate::stub::authored::MovingChildren>,
+    mut exterior: ResMut<ExteriorAuthority>,
+    mut cohosted: ResMut<CoHostedAuthority>,
     mut stats: ResMut<StubStats>,
 ) {
     // The split-brain-critical predicate is the ONE shared `lease_self_fence_due` (DRY across every
@@ -294,21 +335,40 @@ pub(crate) fn self_fence_lapsed_realm(
         clock.local_tick,
         confirmed.0,
     ) {
-        authority.0 = None;
-        self_fence_drop_transients(&mut owned_transients, &mut stats);
         stats.realm_self_fenced_lapsed += 1;
+        crate::stub::pause::pause_realm(
+            clock.local_tick,
+            &mut authority,
+            &mut pause,
+            crate::stub::pause::PauseSide {
+                dots: &mut dots.0,
+                driven: &mut driven,
+                exterior: &mut exterior,
+                cohosted: &mut cohosted,
+            },
+            &mut stats,
+        );
     }
 }
 
 /// Apply a realm-head affirm to the right authority store — the PRIMARY realm (`config.realm` ↦
-/// `RealmAuthority`, the single-realm machinery, byte-identical) OR a CO-HOSTED CHILD realm
-/// (`CoHostedAuthority`, the additive co-host store). Monomorphic so every branch is covered ONCE
-/// (HR5). `record` is the head at the moment of the read (`None` = the record was revoked):
-/// - PRIMARY realm, OURS  → hold `RealmAuthority` at the recorded fence + re-arm the self-fence clock.
-/// - PRIMARY realm, FOREIGN/None → self-fence (drop `RealmAuthority` + declare the transients lost).
+/// `RealmAuthority`, the single-realm machinery) OR a CO-HOSTED CHILD realm (`CoHostedAuthority`, the
+/// additive co-host store). Monomorphic so every branch is covered ONCE (HR5). `record` is the head at
+/// the moment of the read (`None` = the record was revoked):
+/// - PRIMARY realm, OURS  → hold `RealmAuthority` at the recorded fence + re-arm the self-fence clock;
+///   ★ F8-3: a paused realm RESUMES (the mark goes; its loose things count their gap from now).
+/// - PRIMARY realm, FOREIGN/None → ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (c)): a realm that holds
+///   its lease PAUSES first and keeps its things; then a head that names another holder RELEASES its loose
+///   things (D-7's declared loss, now only where another holder took the realm), and no record leaves it
+///   paused (its grant at the next tick makes the record again). A realm that never held its lease (a boot)
+///   keeps the answer of before F8-3: no authority, its transients dropped.
 /// - CO-HOSTED realm, OURS → hold this child's `CoHostedAuthority` fence (independent of the primary).
 /// - CO-HOSTED realm, FOREIGN/None → drop this child's entry (the shard no longer co-hosts it). The
 ///   transient loss path is PRIMARY-only (transients are anchored to `RealmAuthority`, never a child).
+///
+/// Example: System 7's computer is cut off for 10 s, and the launcher gives System 7 to the spare. When the link comes
+/// back, System 7's head names the spare: the cut-off computer pauses (it held the lease), drops its crates, and keeps
+/// its players paused until their own heads name the spare's copies.
 #[allow(clippy::too_many_arguments)]
 fn affirm_realm_head(
     realm: RealmId,
@@ -318,13 +378,14 @@ fn affirm_realm_head(
     clock: &ClockSample,
     authority: &mut RealmAuthority,
     confirmed: &mut RealmConfirmedAt,
-    cohosted: &mut CoHostedAuthority,
+    pause: &mut crate::stub::pause::RealmPause,
+    side: crate::stub::pause::PauseSide<'_>,
     owned_transients: &mut OwnedTransients,
     stats: &mut StubStats,
 ) {
     let ours = record.map(|r| r.authority) == Some(AuthorityRef::Shard(identity.node_id));
     if realm == config.realm {
-        // The PRIMARY realm — the single-realm authority path, UNCHANGED.
+        // The PRIMARY realm — the single-realm authority path.
         if ours {
             if authority.0.is_none() {
                 tracing::debug!(realm = %config.realm, fence = ?record.map(|r| r.fence), "REALM LEASE AFFIRMED");
@@ -333,24 +394,38 @@ fn affirm_realm_head(
             // D-3 Slice 5: a round-trip that AFFIRMS ownership re-arms the self-fence deadline — the
             // holder has just heard from the directory, so it is provably not partitioned now.
             confirmed.0 = clock.local_tick;
+            // ★ F8-3 (§3.92 item 8): the picture waits for the paused copies' own answers, at most one cadence.
+            crate::stub::pause::resume_realm(
+                clock.universe_tick,
+                clock.local_tick,
+                aoi_recheck_cadence(config),
+                pause,
+                stats,
+            );
         } else {
-            // Taken over (P2 transfer / reassignment) or revoked (record None): SELF-FENCE immediately
-            // (fence rule 4) — drop authority and stop emitting so a stale old owner cannot affect clients.
-            tracing::warn!("realm lease no longer held by this shard — self-fencing");
-            authority.0 = None;
-            // D-7: the transients were anchored to the now-lost lease, with no hand-off — a counted LOSS
-            // (the declared-loss path; durable dots are retained by authority.rs).
-            self_fence_drop_transients(owned_transients, stats);
+            // Taken over (P2 transfer / reassignment) or revoked (record None): the authority goes at once (fence
+            // rule 4), so a stale old owner cannot affect clients. ★ F8-3: a holder pauses and keeps its things.
+            crate::stub::pause::pause_realm(clock.local_tick, authority, pause, side, stats);
+            match (pause.is_paused(), record.is_some()) {
+                (true, true) => crate::stub::pause::release_realm(pause, owned_transients, stats),
+                (true, false) => {}
+                (false, _) => {
+                    tracing::warn!("realm lease not held by this shard — no authority (a boot)");
+                    // D-7: a boot's transients rode no lease of this shard — a counted LOSS (the declared-loss
+                    // path, as before F8-3).
+                    self_fence_drop_transients(owned_transients, stats);
+                }
+            }
         }
     } else if ours {
         // A CO-HOSTED CHILD realm we still hold: refresh its own fence (independent of the primary).
-        cohosted
+        side.cohosted
             .0
             .insert(realm, record.map_or(Fence::GENESIS, |r| r.fence));
     } else {
         // A CO-HOSTED CHILD realm taken over or revoked: drop the co-host entry (no transient loss — a
         // child realm never anchors this shard's transients; those ride `RealmAuthority`).
-        cohosted.0.remove(&realm);
+        side.cohosted.0.remove(&realm);
     }
 }
 
@@ -534,6 +609,8 @@ pub(crate) fn on_directory_reply(
     authority: &mut RealmAuthority,
     confirmed: &mut RealmConfirmedAt,
     cohosted: &mut CoHostedAuthority,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause and the copies that it stopped.
+    pause: &mut crate::stub::pause::RealmPause,
     dots: &mut Dots,
     applied: &mut AppliedSteps,
     pending: &mut PendingCrossings,
@@ -643,7 +720,12 @@ pub(crate) fn on_directory_reply(
             );
             return;
         }
-        // SOURCE: ship the held subject's pose (1d.1).
+        // SOURCE: ship the held subject's pose (1d.1). ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): a paused
+        // realm answers no flush; the hand-over waits, re-drives or ends by its own rules.
+        Ok(InterShardFlow::FlushSource(_)) if pause.is_paused() => {
+            stats.flushes_paused += 1;
+            return;
+        }
         Ok(InterShardFlow::FlushSource(flush)) => {
             on_flush_source(
                 flush,
@@ -678,6 +760,7 @@ pub(crate) fn on_directory_reply(
                     driven,
                     exterior,
                     owed: lineage.owed,
+                    paused: pause.is_paused(),
                 },
                 crate::stub::placing::WaitSide {
                     book: placing,
@@ -848,6 +931,7 @@ pub(crate) fn on_directory_reply(
                     driven,
                     exterior,
                     owed: lineage.owed,
+                    paused: pause.is_paused(),
                 },
                 applied,
                 registration,
@@ -911,6 +995,7 @@ pub(crate) fn on_directory_reply(
                     driven: &mut *driven,
                     exterior: &mut *exterior,
                     owed: &mut *lineage.owed,
+                    paused: pause.is_paused(),
                 },
                 stats: &mut *stats,
                 outbox: &mut *outbox,
@@ -937,7 +1022,13 @@ pub(crate) fn on_directory_reply(
                 clock,
                 authority,
                 confirmed,
-                cohosted,
+                pause,
+                crate::stub::pause::PauseSide {
+                    dots: &mut dots.0,
+                    driven: &mut *driven,
+                    exterior: &mut *exterior,
+                    cohosted: &mut *cohosted,
+                },
                 owned_transients,
                 stats,
             );
@@ -956,6 +1047,15 @@ pub(crate) fn on_directory_reply(
                     stats,
                     outbox,
                 );
+                // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (d)): at the resume each copy that the pause stopped
+                // asks for its own key's head at once (and again at each recheck until its head answers).
+                for op in crate::stub::pause::paused_copy_reads(pause) {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
             }
             // VU AoI S2a-2b — ALSO cache the node IFF this head is THIS shard's PARENT realm (the up-flow
             // target). Purely additive: `update_parent_node` no-ops for a non-parent realm, so the primary /
@@ -995,6 +1095,41 @@ pub(crate) fn on_directory_reply(
             key: DirectoryKey::Ship(entity),
             record,
         } => {
+            // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (d)): a paused hull's own head, after the realm's resume.
+            // A head that names this shard takes it out of the paused set, and the lease's own rule below gives it the
+            // lease; a head that names another holder at a newer fence releases it; any other head leaves it paused, and
+            // the hulls' grant loop asks again.
+            match crate::stub::pause::paused_hull_at_head(
+                RealmId::Ship(entity),
+                record.as_ref(),
+                identity.node_id,
+                pause.is_paused(),
+                driven,
+                stats,
+            ) {
+                crate::stub::pause::PausedHull::Released => {
+                    crate::stub::exterior::release_exterior(
+                        entity,
+                        config,
+                        crate::stub::exterior::ReleaseSide {
+                            regions: &mut *regions,
+                            driven: &mut *driven,
+                            exterior: &mut *exterior,
+                            child_nodes: &mut *child_nodes,
+                            child_liveness: &mut *child_liveness,
+                            relay_held: &mut *relay_held,
+                            store: &mut *store,
+                            tables,
+                            owed: &mut *lineage.owed,
+                        },
+                        stats,
+                    );
+                    return;
+                }
+                crate::stub::pause::PausedHull::Stays => return,
+                crate::stub::pause::PausedHull::Resumed
+                | crate::stub::pause::PausedHull::NotPaused => {}
+            }
             let parent_before = parent_node.0;
             // ★ F1b: whether this realm held the child's lease BEFORE this head. The lease's own rule below drops a
             // lease that the head does not name, so after it every child looks unheld.
@@ -1053,6 +1188,19 @@ pub(crate) fn on_directory_reply(
             let Some(realm_fence) = authority.0 else {
                 return; // grant raced ahead of the realm lease: retry resolves it
             };
+            // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (d)): a paused copy's own head resumes it, fences it
+            // (another holder at a newer fence: a ghost of it now), or leaves it paused.
+            if crate::stub::pause::paused_copy_at_head(
+                entity,
+                &record,
+                identity.node_id,
+                clock.local_tick,
+                pause,
+                &mut dots.0,
+                stats,
+            ) {
+                return;
+            }
             if record.authority == AuthorityRef::Shard(identity.node_id) {
                 // OURS: flip granted + stamp the recorded fence. A login attach pushes
                 // SessionAttached and Promotes Ghost→Owned (now simulates); a transfer-dest ADOPT
@@ -1107,6 +1255,10 @@ pub(crate) fn on_directory_reply(
             // client confirms the detach to its gateway; a body with no client has none to tell. A second head finds
             // nothing. Example: a player logs out while the galaxy's shard is down; the orchestrator ends the
             // hand-over and sends this head, and System 7 removes the body that a re-home brought back there.
+            // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 8): a paused copy with no record leaves the paused
+            // list and the picture's wait, so no recheck reads its head again.
+            pause.copies.remove(&entity);
+            pause.picture.answered(entity);
             let gone: Vec<SessionId> = dots
                 .0
                 .iter()

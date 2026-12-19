@@ -52,6 +52,7 @@ pub mod lineage;
 mod lives;
 pub mod loose;
 mod loose_book;
+pub mod pause;
 mod placement;
 mod placing;
 pub mod reach;

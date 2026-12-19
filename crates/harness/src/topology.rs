@@ -314,20 +314,21 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
         report.pending_abort_replies = rt.pending_abort_replies_len();
     }
     if let Some(dots) = world.get_resource::<vd_sim::stub::Dots>() {
-        // A dot is HELD only while it SIMULATES (`Authority::Owned`, 1d.4b): a Ghost (a retained
-        // self-fenced source, or a pre-promote dest) is EXCLUDED so a mid-flight retained Ghost
-        // cannot false-trip `verify_authority_unique` (WrongHolderCount). `granted` (the directory
+        // A dot is HELD only while it HOLDS the thing (`Authority::Owned`, 1d.4b; ★ F8-3, ruling PH62, the step 1
+        // plan's §3.92 item 3 (g): or `Paused`, held at its fence while its realm cannot confirm its lease — it does not
+        // simulate): a Ghost (a retained self-fenced source, or a pre-promote dest) is EXCLUDED so a mid-flight retained
+        // Ghost cannot false-trip `verify_authority_unique` (WrongHolderCount). `granted` (the directory
         // predicate) still drives pending/departing below — they are NOT the authority truth.
         report.held_entities = dots
             .0
             .values()
-            .filter(|d| d.authority.simulates())
+            .filter(|d| d.authority.holds())
             .map(|d| (d.entity, d.entity_fence))
             .collect();
         report.held_poses = dots
             .0
             .values()
-            .filter(|d| d.authority.simulates())
+            .filter(|d| d.authority.holds())
             .map(|d| (d.entity, d.pose))
             .collect();
         report.pending_entities = dots
@@ -344,10 +345,11 @@ fn inspect_world(world: &mut bevy_ecs::prelude::World) -> InspectReport {
             .collect();
         // Retained cross-shard collider ghosts (1d.5b.3c): a dot present but NOT simulating. Band-exit
         // teardown removes the dot, so it drops out here — the ghost-lifecycle-END ground truth.
+        // ★ F8-3: a paused copy holds the thing, so it is no ghost.
         report.ghost_dots = dots
             .0
             .values()
-            .filter(|d| !d.authority.simulates())
+            .filter(|d| !d.authority.holds())
             .map(|d| d.entity)
             .collect();
     }

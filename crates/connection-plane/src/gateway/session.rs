@@ -253,13 +253,22 @@ pub(crate) enum SessionPhase {
     /// projection) — NOT here (1d.2a).
     Active { entity: EntityId },
     /// D-3 Slice 5b — the gateway SELF-FENCED this session (fence rule 4): it lost contact with the
-    /// orchestrator (no `Session`-head round-trip within `self_fence_grace_ticks` — a partition), or a
-    /// reply revealed the lease reassigned/revoked, so it HARD-STOPS acting as the session's authority
-    /// BEFORE the orchestrator's reassign window opens. Input is dropped (the `Active`-only guard in
-    /// `route_client_input`), frames are skipped (`on_shard_frame`), the lease is no longer renewed, and
-    /// `drive_pending_sessions` leaves it be. It lingers inert until the client's connection ends (`Bye`)
-    /// or a future ResumeTicket adoption (D-37/P3) re-homes it — never double-served while fenced.
-    SelfFenced,
+    /// orchestrator (no `Session`-head round-trip within `self_fence_grace_ticks` — a partition), so it
+    /// HARD-STOPS acting as the session's authority BEFORE the orchestrator's reassign window opens. Input
+    /// is dropped (the `Active`-only guard in `route_client_input`), frames are skipped (`on_shard_frame`),
+    /// and `drive_pending_sessions` leaves it be — never double-served while fenced.
+    ///
+    /// ★ THE PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92, the track's decisions under PH30): the
+    /// fenced session KEEPS ITS PLAYER (`entity`) and its lease is still renewed. The session's own head
+    /// ends the pause (`liveness::renew_and_recheck_sessions` reads it, `directory::on_directory_reply`
+    /// answers it): a head that names this gateway at the session's fence makes the session `Active` again
+    /// with the same player; a head that names another holder, or no record, closes the client. A shard's
+    /// `SessionAttached` straggler never revives it (`shard.rs`).
+    ///
+    /// Example: the orchestrator stops for 5 s. The walker's session fences after the 3 s grace; when the
+    /// orchestrator answers again, the session's head names this gateway, and the walker's stick moves the
+    /// walker again.
+    SelfFenced { entity: EntityId },
 }
 
 /// The cold authoritative record of ONE accepted subscription (the lifecycle truth; the
@@ -529,6 +538,11 @@ pub struct GatewaySessions {
     /// a player names the player and no session, so this index finds the session without a walk. One row for each session
     /// from its attach to its end.
     pub(crate) by_entity: BTreeMap<EntityId, SessionId>,
+    /// ★ THE PAUSE'S PROBE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f)): whether a directory reply came
+    /// since the last recheck. The recheck reads the head of every fenced session where one came, else of one fenced
+    /// session only (the probe), so a cut link carries one read a recheck. Set by `directory::on_directory_reply`,
+    /// cleared by `liveness::renew_and_recheck_sessions`.
+    pub(crate) directory_heard: bool,
     /// ★ THE SKY, CUT INTO WIRE PARTS ONCE (2026-08-29) — the generation it was cut for, and the cut.
     ///
     /// Cutting the catalogue encodes EVERY star to measure it, one heap allocation each, then copies
@@ -757,7 +771,7 @@ impl GatewaySessions {
             SessionPhase::AwaitingDirectory
             | SessionPhase::AwaitingHomeRealm { .. }
             | SessionPhase::AwaitingAttach
-            | SessionPhase::SelfFenced => None,
+            | SessionPhase::SelfFenced { .. } => None,
         })
     }
 
@@ -824,7 +838,7 @@ impl GatewaySessions {
             .filter(|s| {
                 matches!(
                     s.phase,
-                    SessionPhase::Active { .. } | SessionPhase::SelfFenced
+                    SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. }
                 )
             })
             .map(|s| s.confirmed_at.0)

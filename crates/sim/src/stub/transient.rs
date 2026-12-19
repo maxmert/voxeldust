@@ -650,7 +650,12 @@ pub(crate) fn redrive_pending_adoptions(
     owned: Res<OwnedTransients>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
+    // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): a paused realm sends no acknowledgement again.
+    pause: Res<crate::stub::pause::RealmPause>,
 ) {
+    if pause.is_paused() {
+        return;
+    }
     let waiting = owned
         .0
         .every_in_tier(HandOverTier::Arriving)

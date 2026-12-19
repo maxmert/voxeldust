@@ -228,6 +228,8 @@ impl Rig {
         world.insert_resource(crate::stub::stand::GroundComing::default());
         // ★ THE REALM'S MEDIUM (ruling B403; the merge of PH54): one of the facts the one law reads of its realm. None here.
         world.insert_resource(crate::stub::drive::RealmMedium::default());
+        // ★ THE REALM'S PAUSE (F8-3; ruling PH62): the placement writer reads it. Not paused here.
+        world.insert_resource(crate::stub::pause::RealmPause::default());
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),

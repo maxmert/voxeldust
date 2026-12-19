@@ -102,16 +102,11 @@ fn batch_in(n: u32, batch: TransferId, at: DVec3) -> Inbound {
     )
 }
 
-/// The directory's word that this shard no longer holds System 7: its self-fence.
+/// The directory's word that this shard no longer holds System 7: its self-fence. ★ CORRECTED by F8-3 (ruling PH62; the
+/// step 1 plan's §3.92 item 3 (c)): the word names another holder at a newer fence, so the realm releases and drops its
+/// loose things, as the self-fence did before F8-3; a head with no record now pauses the realm and drops nothing.
 fn the_realm_is_gone() -> Inbound {
-    wire_msg(
-        ORCH,
-        MsgClass::Saga,
-        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
-            key: DirectoryKey::Realm(config().realm),
-            record: None,
-        }),
-    )
+    head(DirectoryKey::Realm(config().realm), DEST_NODE, Fence(2))
 }
 
 /// A step of the orchestrator for the hand-over `transfer`, as it comes to this shard.
