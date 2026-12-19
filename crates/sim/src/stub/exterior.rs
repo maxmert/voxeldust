@@ -245,8 +245,14 @@ pub(crate) fn shipped_spin(state: &[u8]) -> DVec3 {
 /// already placed in THIS realm's frame by `place_arriving_motion`. Idempotent on the applied-steps journal,
 /// so a re-emitted envelope adopts once and acks every time. Refused and counted when the blob does
 /// not decode or the destination named is not this realm: an exterior lands only in the realm that
-/// will author it. The effect is [`adopt_child`]; this wrapper keeps the envelope's journal and ack, in their
-/// order before F1 (the journal before the read: registered in the step 1 plan's §3.37).
+/// will author it. The effect is [`adopt_child`]; this wrapper keeps the envelope's journal and ack. ★ CORRECTED by F7-1
+/// (ruling PH60; the step 1 plan's §3.90 item 3, D-PHYS-1 (ff)): THE ENVELOPE JOURNALS ITS ADOPT, NOT ITS ARRIVAL — the
+/// step is journaled only after [`adopt_child`] adopted the hull. A refused envelope journals nothing and is not
+/// acknowledged, so each later copy is read again and refused again (each refusal counted). Before, the journal came
+/// before the read (registered in §3.37): the next copy of a refused envelope found the row and was acknowledged, with
+/// no hull adopted. Example: a hull's crossing from System 7 into the galaxy carries bytes that the galaxy cannot read;
+/// the galaxy refuses each copy and answers the promote "no copy", so the hull goes back to System 7, which can read
+/// them.
 ///
 /// ★ AN ENVELOPE WITH NO ROW AND NO STATE GUARD WAITS FOR ITS HEAD (slice 2's part 2d; ruling PH49; the step 1 plan's
 /// §3.65 item 2): it goes into the book of waiting steps (`stub::placing`) under the hull's key, with no row and no
@@ -302,7 +308,6 @@ pub(crate) fn adopt_exterior(
         );
         return;
     } else {
-        let _ = applied.journal_step(transfer, step_id);
         let adopted = adopt_child(
             fence,
             entity,
@@ -322,6 +327,8 @@ pub(crate) fn adopt_exterior(
         if !adopted {
             return;
         }
+        // ★ F7-1, (ff): the journal holds the step only once the hull is adopted.
+        let _ = applied.journal_step(transfer, step_id);
     }
     outbox.push_flow(
         config.orchestrator,

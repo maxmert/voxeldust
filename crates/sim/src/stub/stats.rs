@@ -126,13 +126,22 @@ pub struct StubStats {
     /// DEST saga-pushed `Promote` REDELIVERIES (already-journaled `(transfer, PROMOTE_STEP)`) — a
     /// counted re-ack-only no-op (at-least-once delivery). 0 in a healthy single-delivery run.
     pub promotes_redelivered: u64,
-    /// DEST `Promote` (1d.5b.3b) that found NO dot for the subject entity — a counted no-op (still
-    /// acks). 0 in a healthy run (the crossing creates the dest dot before the Promote round-trip).
+    /// DEST `Promote` (1d.5b.3b) that found NO dot for the subject entity — a counted no-op. 0 in a healthy run (the
+    /// crossing creates the dest dot before the Promote round-trip). ★ CORRECTED by F7-1 (ruling PH60; the step 1 plan's
+    /// §3.90 item 3): it is answered "no copy" ([`StubStats::promotes_no_copy`]); before, it was acknowledged.
     pub promote_no_dot: u64,
     /// DEST `Promote` (1d.5b.3b) whose crossing pose has NOT yet landed (`STUB_CROSSING_STEP` not
     /// journaled): the flip is SKIPPED (pose-before-promote — never a poseless origin frame); the
-    /// saga `Promoting`-timeout re-emits. 0 in the happy path (the crossing precedes the Promote).
+    /// saga `Promoting`-timeout re-emits. 0 in the happy path (the crossing precedes the Promote). ★ CORRECTED by F7-1:
+    /// it is answered "no copy"; before, it was acknowledged.
     pub promote_before_crossing: u64,
+    /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (b)): promotes answered "no copy" — the promote's step is not
+    /// done here (no copy, a copy that waits for its grant or for its crossing's bytes, a hull that this realm does not
+    /// hold at the promote's fence, a key that names no thing). Each answer is the loose lane's proof at the promote's
+    /// step (`TransferAck::PromoteProof`, outcome `NoCopy`, adopt 0); nothing is flipped or journaled. 0 in a healthy run.
+    /// Example: the galaxy's shard restarted after a player's commit and holds no copy of the player; it answers each
+    /// promote "no copy", and the orchestrator brings the player back to System 7.
+    pub promotes_no_copy: u64,
     /// DEST `Promote` that arrived while this shard does NOT hold its realm (a realm self-fence raced
     /// the Promote) — DROPPED as a counted no-op (degrade, never panic), the saga re-drives. 0 in P2
     /// (no realm-revoke producer); reachable only at P8/P10 realm mobility (the re-drive is owed).
@@ -151,8 +160,9 @@ pub struct StubStats {
     /// `ReHome` REDELIVERIES (already-journaled `(transfer, RE_HOME_STEP)`) — a counted re-ack-only no-op
     /// (at-least-once). 0 in a healthy single-delivery run.
     pub re_home_redelivered: u64,
-    /// `ReHome` for a non-Entity subject (no `transfer_subject_entity`) — a counted no-op (still acks).
-    /// 0 in P3 (CELL-2 re-homes an Entity); reachable when Realm/Ship re-home lands (Slice 4).
+    /// `ReHome` for a subject that names no thing here (no entity, no child's key) — a counted no-op, not journaled and
+    /// not acknowledged (`re_home_apply` refuses it). ★ CORRECTED with F7-1 (the step 1 plan's §3.90 item 8): this doc
+    /// said "still acks", which the code no longer does. 0 in a healthy run.
     pub re_home_no_entity: u64,
     /// ★ `ReHome`s REFUSED because they carried no bytes (`ReHomeState::PoseOnly`) and this target held no landed state for
     /// the thing (PH33; the step 1 plan's §3.33 item 3): no shard builds a thing from a pose alone. Not journaled, not
@@ -680,7 +690,8 @@ pub struct StubStats {
     /// staged; the drain commits once). Example: a lease granted again at fence 1 after a revoke, over a row at fence
     /// 9. The first lease of a hull built in place (a row at fence 0, a lease at fence 1) writes nothing.
     pub berth_restamped: u64,
-    /// The ruler switch, slice 2 — promotes acked for an exterior (adopted at its envelope).
+    /// The ruler switch, slice 2 — promotes acked for an exterior (adopted at its envelope). ★ CORRECTED by F7-1 (ruling
+    /// PH60): counted only where this realm holds the hull as its child at the promote's fence or a newer one.
     pub exterior_promotes: u64,
     /// The ruler switch, slice 3 — lineage statements this parent sent to adopted children.
     pub lineage_stated: u64,

@@ -3086,8 +3086,9 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   3. ★ THE MARKERS: in the records of F8-1, each "not committed" now reads "committed and pushed on PH60's word".
   4. ★ PROCEED: the plan's next item by §3.88 section 9 is class 1's F7-1 with N3 and N5 (D-PHYS-1 (ff), (zzzzz) and
      (bbbbbb)): a promote is acknowledged only by a shard that holds the thing, and a refusal after the commit brings
-     the thing back to the realm that it came from. Its design and gates come first (the step 1 plan's §3.90), then its
-     red run, then the build (PH-Q14).
+     the thing back to the realm that it came from (★ CORRECTED after the runs, PH60's build: to the live owner of the
+     realm of its flushed place, which is the destination itself when the thing goes down into a child). Its design and
+     gates come first (the step 1 plan's §3.90), then its red run, then the build (PH-Q14).
   5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F8-1 and of S0's harness,
      the cluster gates (B74), the move onto the new `perf`, the owner's question Q1 ((oooo): the abandon at a living
      source) and the rulings that the pause reads again (D-7's declared drop, D-37's cell 1). Each one waits for its own
@@ -3100,3 +3101,81 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   galaxy's new life holds no copy of the player, but it acknowledges the promote, and the hand-over releases the
   player's bytes: no shard holds the player (N5). After F7-1 the new life refuses the promote, and the hand-over keeps
   the bytes until a holder takes them.
+
+### PH60's build: F7-1, a promote is acknowledged only by a shard that holds the thing, and a refusal after the commit brings the thing back (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH61's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55 and PH57, by the step 1 plan's §3.90 (the design and its
+  gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value or minor: the answer is
+  the loose lane's `PromoteProof` with `NoCopy` at the promote's step (minor 54), from a shard to the orchestrator,
+  which is no realm; so no SL6 question. COMMITTED AND PUSHED on PH61's word.
+- ★ THE RULES: (b) a shard acknowledges a promote only where the promote's step is done there, and it answers each other
+  promote "no copy" (before, it acknowledged a promote with no copy, and no shard held the thing: N3, N5); a hull's
+  envelope journals its adopt, not its arrival ((ff)); (c) a run of "no copy" answers from the first destination, as old
+  as the abort budget, lands the thing from its bytes at the live owner of the realm of its flushed place, and a silence
+  ends the run; (d) a hand-over whose promote was acknowledged ends at its next deadline where the head of its thing
+  names a newer fence (a later hand-over replaced it at the gateway). No rule names a kind of thing or realm: a player,
+  a hull and a crate meet them (PH55).
+- ★ WHERE THE THING COMES BACK (CORRECTED after the runs): the source states the flushed place in the frame of the lower
+  realm of the crossing, so a thing that goes up comes back to its source, and a thing that goes down is landed in its
+  destination itself (both RUN).
+- ★ THE DEPLOY ORDER: the orchestrator takes the build before the shards. An older orchestrator counts the answer and
+  does nothing, so its hand-over waits with the bytes and re-drives (stuck, never lost).
+- ★ THE RUNS: every gate PASSES, and each red run FAILED as predicted. The controls FAILED, with two predictions FAILED
+  AS WRITTEN (C-b's first form; C-c's pins, which show that rule (b) alone cures N3 and the N5 pin behind a cut
+  gateway), one older cell NOT PREDICTED (corrected), and a fault of the control script (cured). The pins: 7 pass (3 on
+  F8-1's build). The sweep's run 16 (the same 600 seeds): 306 red seeds against 313 in run 14, no loss at a promote, no
+  N5 form, no new red seed against run 15, and each red seed with a registered item.
+- ★ PART (d) WAS ADDED after run 15: a re-homed hand-over whose delivery could never come (a later hand-over replaced it
+  at the gateway) stayed open for ever and re-drove each 8 ticks (seed 0x4eed000d4: five such hand-overs).
+- Left out: §3.87's part (a), a co-host's adopt (no launcher co-hosts today). H24, a text of the sweep's tool, is
+  corrected.
+- Registered: D-PHYS-1 (nnnnnn) the window of a late promote after a re-home; (oooooo) the loop behind a cut gateway (a
+  hand-over each 45 ticks); (pppppp) part (a); (qqqqqq) the catch-up of the picture after a gap with no holder; (rrrrrr)
+  a destination that can never read the bytes.
+- Owed: HR5's coverage of F7-1, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): N6's cure (F8-2), then
+  the pause (F8-3), its design first.
+- Example: a player walks from System 7 into the galaxy while the gateway's link to the galaxy is cut. Before F7-1 the
+  galaxy acknowledged the promote with no copy, the hand-over ended, and no shard simulated the player. Now the galaxy
+  answers "no copy", and about 1.6 s later the orchestrator lands the player back at System 7 from its bytes, and the
+  stick works again.
+
+## PH61. HOW MUCH WORK IS LEFT; COMMIT AND PUSH F7-1; PROCEED WITH THE FIXES (2026-12-19)
+
+- The owner, after the track's report on PH60's build (F7-1) and its question ("May I commit F7-1 (the code, the tests
+  and the records) as one commit on the branch `mc/native-6073641305012099-1797002629876`, and push that commit to the
+  same branch on the remote?"), asked: *"How much work is need to be done in the fixes of the sharding?"*
+- THE TRACK'S ANSWER (NOT A RULING): 17 parts are left by §3.88 section 9 (F8-2 to F8-8, F7-2 to F7-9, F6-4 and F6-5),
+  then the close (four runs of new seeds pass), then the owner's questions Q1 to Q4: about 7 to 11 days at the week's
+  pace (2 to 3 parts a day, with quick answers to each commit question). Run 16's 306 red seeds by the fix that each one
+  needs (the attribution, the six seeds read by hand, the five "N3" lines by their form): the pause (F8-3) turns 104
+  green, F8-4 (N1) 115 more, F8-7 (N2) 66 more, F8-8 (N4) 9 more, and F8-2, F6-5, F8-5, F8-6 and F7-9 together 10; 2
+  stay red, (eeeee), a later phase (P7). F7-2 to F7-8 and F6-4 have no red seed today, so each needs its red test first.
+  The list can grow: F8-1 found 2 items and F7-1 found 5. The track offered a smaller close (the losses and the doubles
+  first, the rest registered) and recommended the full list (PH57).
+- The owner: *"Proceed with the fixes. We need to have a robust and scalable solution"*. The track asked whether the
+  word names F7-1's commit ("May I commit F7-1 as one commit on the branch mc/native-6073641305012099-1797002629876 and
+  push it to the same branch on the remote, before I start the next fix (F8-2)?"), and the owner chose *"Commit and push
+  (Recommended)"*.
+  1. ★ COMMIT AND PUSH: PH60's build, F7-1 (the step 1 plan's §3.90), with D-PHYS-1 (nnnnnn) to (rrrrrr) registered, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `2bb1529a` with no rebase. Nothing
+     merges into `perf` (PH7). The sweep's pins after the commit: 7 pass and 9 are red by design; its six parts stay red
+     by design until their cures.
+  2. ★ THE FULL LIST (the track's reading, NOT RULED): "Proceed with the fixes" answers the track's recommendation, so
+     the crossing closes by the whole of §3.88 section 9, not by the smaller close. "Robust and scalable" is read as the
+     conditions of PH47 and PH48 again, for each part: no loss or double beyond what a crash of the holding shard loses
+     today (PH35); no pass over things, sessions, sagas or children at each tick; a bound on each kept set; the cost of
+     each part measured at a realm's count where it adds a path.
+  3. ★ THE MARKERS: in the records of F7-1, each "not committed" now reads "committed and pushed on PH61's word".
+  4. ★ PROCEED: the next item by §3.88 section 9 is class 1's F8-2, N6 (D-PHYS-1 (cccccc)): a reaper keeps a key that a
+     live hand-over owns. Its design and gates come first (the step 1 plan's §3.91), then its red run, then the build
+     (PH-Q14). Then the pause (F8-3), its design first.
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F7-1 and of S0's harness,
+     the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the rulings that the
+     pause reads again (D-7's declared drop, D-37's cell 1). Each one waits for its own word.
+  6. FOUND AT THE FETCH: the remote `perf` is at `fb66e7fe` (B413: the dust designed and measured; it waits for the soil
+     step's grain law). It changes no file of the crossing, of the law or of the tests.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: System 7's shard dies right after a hull's crossing into it commits. The reaper of the dead shard's keys
+  removes the hull's key, which the live hand-over still owns, so the hand-over finds no record, and no shard holds the
+  hull (N6). F8-2's aim: the reaper keeps that key, and the re-home lands the hull at System 7's new shard.

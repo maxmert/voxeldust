@@ -26,8 +26,9 @@ use vd_core::placement::PlacementLedger;
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId, UniverseTick};
 use vd_wire::intershard::{
-    DemoteCmd, FlushSource, GhostFlow, InterShardFlow, PROMOTE_STEP, PromoteCmd, RE_HOME_STEP,
-    ReHomeCmd, ReHomeState, STUB_CROSSING_STEP, TransferAck, TransferStepRejectReason,
+    CopyOutcome, DemoteCmd, FlushSource, GhostFlow, InterShardFlow, PROMOTE_STEP, PromoteCmd,
+    RE_HOME_STEP, ReHomeCmd, ReHomeState, STUB_CROSSING_STEP, TransferAck,
+    TransferStepRejectReason,
 };
 use vd_wire::seams::directory::DirectoryKey;
 use vd_wire::seams::transfer_control::TransferControlAck;
@@ -266,12 +267,88 @@ pub(crate) fn on_saga_demote(
 /// read-sub to the gateway (`SubscriptionReady` — RELOCATED here from the adopt flip, so the
 /// client's render authority moves to the dest only NOW, ~promote-time), registers the transfer
 /// `source` as a ghost-neighbor, and SPAWNS the source ghost (`GhostFlow::Spawn` → the dest drives
-/// the collider feed). It ALWAYS acks `PromoteAck` (outside the FirstApply gate) so a redelivery
-/// re-acks without re-flipping/re-spawning. Journal-gate + ack here; the branchy flip lives in the
-/// monomorphic [`promote_apply`] (HR5). `realm_fence` is the dest's realm authority (held by the
-/// invariant that the orchestrator only routes a Promote to the realm's owner).
+/// the collider feed). Journal-gate here; the branchy flip lives in the monomorphic [`promote_apply`] (HR5).
+/// `realm_fence` is the dest's realm authority (held by the invariant that the orchestrator only routes a Promote to
+/// the realm's owner).
+///
+/// ★ F7-1, THE ANSWER (ruling PH60; the step 1 plan's §3.90 item 3 (b)): THE SHARD ACKNOWLEDGES A PROMOTE ONLY WHERE THE
+/// PROMOTE'S STEP IS DONE HERE ([`answer_promote`]): a player's promote that flips, a copy of a promote that flipped here
+/// (the journal), a late promote (D1), a hull that this realm holds as its child at the promote's fence or a newer one,
+/// and a copy of a promote that was acknowledged for a hull here (the journal). It answers every other promote "no
+/// copy". Before, it acknowledged every promote ("never wedge the saga in Promoting"), so a hand-over ended with no shard
+/// that held the thing (D-PHYS-1 (zzzzz), (bbbbbb)). The answer flips nothing and journals nothing, so a later copy of
+/// the promote still flips; where a destination never takes the thing, the orchestrator's run of answers
+/// (`saga_runtime::deadlines::no_copy_event`) lands it from its bytes at the live owner of the realm of its flushed
+/// place (the source when the thing goes up into the parent, the destination when it goes down into a child).
+///
+/// **Example.** A player walks from System 7 into the galaxy while the gateway's link to the galaxy is cut, so the
+/// galaxy holds no copy of the player. The galaxy answers each promote "no copy", and the player goes back to System 7.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_saga_promote(
+    cmd: PromoteCmd,
+    config: &StubConfig,
+    self_node: NodeId,
+    dots: &mut Dots,
+    applied: &mut AppliedSteps,
+    registration: &mut GhostColliderRegistration,
+    exterior: &super::realm_head::ExteriorAuthority,
+    realm_fence: Fence,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) {
+    // The ruler switch, slice 2: an exterior was adopted at its envelope; the promote is its acknowledgement where this
+    // realm holds the hull.
+    let done = if let DirectoryKey::Ship(entity) = cmd.subject {
+        hull_promote_done(&cmd, RealmId::Ship(entity), exterior, applied, stats)
+    } else {
+        occupant_promote_done(
+            cmd,
+            config,
+            self_node,
+            dots,
+            applied,
+            registration,
+            realm_fence,
+            stats,
+            outbox,
+        )
+    };
+    answer_promote(cmd.transfer, done, config, stats, outbox);
+}
+
+/// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (b)): whether a hull's promote is done here — this realm holds the
+/// hull `child` as its child at the promote's fence or a newer one, or the journal holds the promote's step (a copy of a
+/// promote that was acknowledged here). Where the realm holds the hull, the promote's step is journaled, and its first
+/// apply is counted (`exterior_promotes`). Monomorphic (HR5).
+///
+/// **Example.** A cargo hull's envelope landed in System 7 at fence 7, and the promote at fence 7 comes: done. The
+/// envelope never came, or it landed at fence 7 and the promote of a newer hand-over at fence 9 comes: not done.
+fn hull_promote_done(
+    cmd: &PromoteCmd,
+    child: RealmId,
+    exterior: &super::realm_head::ExteriorAuthority,
+    applied: &mut AppliedSteps,
+    stats: &mut StubStats,
+) -> bool {
+    let held = exterior.holds_at_or_past(child, cmd.new_fence);
+    if held {
+        let first = applied.journal_step(cmd.transfer, PROMOTE_STEP) == StepOutcome::FirstApply;
+        stats.exterior_promotes += u64::from(first);
+    }
+    held | applied.is_applied(cmd.transfer, PROMOTE_STEP)
+}
+
+/// ★ F7-1: whether an occupant's promote is done here — a copy of a promote that flipped here (the journal; counted
+/// `promotes_redelivered`), else the outcome of [`promote_apply`] ([`PromoteOutcome::done_here`]). Journal `PROMOTE_STEP`
+/// only when the flip ACTUALLY lands. A promote that arrives before its precondition — the crossing pose journaled AND a
+/// granted crossing-target dot — cannot flip yet; journaling it anyway (the old unconditional `journal_step` here)
+/// marked it done FOREVER, so the standing Promoting-timeout re-emit hit `AlreadyApplied` and never re-ran the flip even
+/// after the crossing landed, leaving the entity a silent non-emitting Ghost (the return-crossing total-freeze).
+/// Withholding the journal on a non-flip keeps the promote RE-DRIVABLE: the next timeout window re-runs
+/// `promote_apply` and completes the flip once the fresh-adopt is granted and its buffered crossing has drained. A
+/// redelivery AFTER a real flip is the no-op `AlreadyApplied` (protects the strict no-re-flip-on-redelivery invariant).
+#[allow(clippy::too_many_arguments)]
+fn occupant_promote_done(
     cmd: PromoteCmd,
     config: &StubConfig,
     self_node: NodeId,
@@ -281,23 +358,12 @@ pub(crate) fn on_saga_promote(
     realm_fence: Fence,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
-) {
-    // Journal PROMOTE_STEP only when the flip ACTUALLY lands. A promote that arrives before its precondition —
-    // the crossing pose journaled AND a granted crossing-target dot — cannot flip yet; journaling it anyway
-    // (the old unconditional `journal_step` here) marked it done FOREVER, so the standing Promoting-timeout
-    // re-emit hit `AlreadyApplied` and never re-ran the flip even after the crossing landed, leaving the entity
-    // a silent non-emitting Ghost (the return-crossing total-freeze). Withholding the journal on a non-flip
-    // keeps the promote RE-DRIVABLE: the next timeout window re-runs `promote_apply` and completes the flip once
-    // the fresh-adopt is granted and its buffered crossing has drained. A redelivery AFTER a real flip is the
-    // no-op `AlreadyApplied` (protects the strict no-re-flip-on-redelivery invariant).
-    // The ruler switch, slice 2: an exterior was adopted at its envelope; the promote is its ack.
-    if let DirectoryKey::Ship(_) = cmd.subject {
-        if applied.journal_step(cmd.transfer, PROMOTE_STEP) == StepOutcome::FirstApply {
-            stats.exterior_promotes += 1;
-        }
-    } else if applied.is_applied(cmd.transfer, PROMOTE_STEP) {
+) -> bool {
+    if applied.is_applied(cmd.transfer, PROMOTE_STEP) {
         stats.promotes_redelivered += 1;
-    } else if promote_apply(
+        return true;
+    }
+    let outcome = promote_apply(
         cmd,
         config,
         self_node,
@@ -307,20 +373,42 @@ pub(crate) fn on_saga_promote(
         realm_fence,
         stats,
         outbox,
-    ) == PromoteOutcome::Flipped
-    {
+    );
+    if outcome == PromoteOutcome::Flipped {
         // The flip landed — mark PROMOTE_STEP applied so a later redelivery is the no-op above.
         let _ = applied.journal_step(cmd.transfer, PROMOTE_STEP);
     }
-    // Ack UNCONDITIONALLY — the release gate (PromoteAcked AND DestDelivered) needs this ack even on
-    // a redelivery / a deferred (pose-not-yet-landed) flip; never wedge the saga in Promoting.
-    outbox.push_flow(
-        config.orchestrator,
-        MsgClass::Saga,
-        &InterShardFlow::SagaAck(TransferControlAck::PromoteAck {
-            transfer: cmd.transfer,
-        }),
-    );
+    outcome.done_here()
+}
+
+/// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (b)): THE SHARD'S ANSWER TO A PROMOTE — its acknowledgement
+/// (`PromoteAck`) where the promote's step is done here (`done`), else "no copy": the loose lane's proof at the
+/// promote's step with no adopt id (`TransferAck::PromoteProof`, outcome `NoCopy`, adopt 0; wire minor 54, no new data),
+/// counted (`promotes_no_copy`). The answer goes from this shard to the orchestrator, which is no realm. Monomorphic
+/// (HR5).
+fn answer_promote(
+    transfer: TransferId,
+    done: bool,
+    config: &StubConfig,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) {
+    let answer = if done {
+        InterShardFlow::SagaAck(TransferControlAck::PromoteAck { transfer })
+    } else {
+        stats.promotes_no_copy += 1;
+        tracing::warn!(
+            transfer = ?transfer,
+            "PROMOTE ANSWERED \"NO COPY\": its step is not done here (no copy, a copy that waits, or a hull not held)"
+        );
+        InterShardFlow::TransferAck(TransferAck::PromoteProof {
+            transfer_id: transfer,
+            step_id: PROMOTE_STEP,
+            adopt: 0,
+            outcome: CopyOutcome::NoCopy,
+        })
+    };
+    outbox.push_flow(config.orchestrator, MsgClass::Saga, &answer);
 }
 
 /// The outcome of a DEST [`promote_apply`] attempt — whether the `Ghost→Owned` flip actually LANDED. The
@@ -340,6 +428,18 @@ enum PromoteOutcome {
     /// ★ D1 (slice 2; the step 1 plan's §3.61): the Promote comes late — its dot is owned at its fence or a newer one,
     /// or held at a newer fence ([`Authority::step_is_late`]). NOT journaled (no new row); acknowledged only.
     Late,
+}
+
+impl PromoteOutcome {
+    /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (b)): whether the promote's step is done here, so the shard
+    /// acknowledges it: the flip landed, or the promote is late (its hand-over ended here). A promote with no granted
+    /// copy, or before its crossing's bytes, is answered "no copy".
+    fn done_here(self) -> bool {
+        match self {
+            PromoteOutcome::Flipped | PromoteOutcome::Late => true,
+            PromoteOutcome::Deferred | PromoteOutcome::NoDot => false,
+        }
+    }
 }
 
 /// The DEST promote effect (1d.5b.3b), monomorphic so every branch is covered ONCE here, not in a

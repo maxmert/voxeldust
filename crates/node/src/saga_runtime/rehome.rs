@@ -9,8 +9,8 @@
 //! is the same saga started by a different trigger (HR3).
 
 use super::{
-    LiveSaga, LivenessTracker, PendingReHome, SagaRuntimeRes, commit_result, dead_budget_elapsed,
-    run_to_quiescence,
+    LiveSaga, LivenessTracker, NoCopyRun, PendingReHome, SagaRuntimeRes, commit_result,
+    dead_budget_elapsed, run_to_quiescence,
 };
 use std::collections::BTreeMap;
 use vd_core::pose::{RealmId, StampedPose};
@@ -332,6 +332,12 @@ pub(crate) fn rehome_event_for(
 /// realm-blind: for a P3 bare-point entity it degenerated to "the lowest live NodeId", whose shard
 /// then rightly REFUSED the foreign-frame pose forever (the audit's HR3 critical).
 ///
+/// ★ CORRECTED by F7-1 (ruling PH60; the step 1 plan's §3.90 item 8): the flushed pose is VERBATIM in the source
+/// realm's frame only where the thing goes UP into the parent. Where it goes DOWN into a child, the source subtracts
+/// the child's placement and ships the pose in the CHILD's frame (`stub::conversion::flush_pose_for_dest`'s two
+/// cases), so the target is the destination's owner (RUN: a walker that leaves System 7 for the planet is re-homed
+/// into the planet). Either way the target is the owner of the lower realm of the crossing.
+///
 /// `pose_realm_owner` is resolved by the caller from the directory head of the pose's frame realm —
 /// the SAME fenced source of truth every authority answer comes from (never a peer claim, never a
 /// roster guess). `None` (no stashed pose / a frame with no single realm owner / no live record) ⇒
@@ -469,6 +475,7 @@ pub(crate) fn process_rehome_starts(
                 dead_observed_since: None,
                 adopt: None,
                 opened: now,
+                no_copy: NoCopyRun::default(),
             },
         );
         // Parks immediately (start_rehome emits no actions); run_to_quiescence + commit_result PERSIST the

@@ -2823,10 +2823,14 @@ impl Sweep {
                     // only in that holder's memory, (cc). A record that names another node (a committed hand-over)
                     // stays a red of L2. ★ H8 (stated before the fifth run): a crate has no record, and its batch's
                     // hand-over may have promoted it at that holder (the newest state there, a released copy elsewhere).
+                    // ★ H24 (2026-12-19, F7-1's run 16; a text only, the rule unchanged): the record also names the
+                    // holder that went down when the hand-over committed to it and promoted the player there (hull seed
+                    // 0x5eed000f1: committed at F9, promoted on NodeId(3), NodeId(3) crashed in the release step), so
+                    // the text no longer says that the hand-over did not commit.
                     let inside = if kind == Kind::Crate {
                         "inside its batch's hand-over"
                     } else {
-                        "inside a hand-over that did not commit"
+                        "inside a hand-over, its record naming that holder"
                     };
                     let text = format!(
                         "{} at tick {at}: its bytes were only in the memory of {node:?} at its {why}, {inside} (P7, \

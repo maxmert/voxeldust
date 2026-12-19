@@ -800,7 +800,8 @@ pub(crate) fn on_directory_reply(
             return;
         }
         // DEST: the saga-pushed ordered Promote (1d.5b.3b) — the REAL Ghost→Owned promoter + the
-        // dest read-sub announce + the source-ghost feed registration/Spawn + PromoteAck. The dest
+        // dest read-sub announce + the source-ghost feed registration/Spawn + PromoteAck where its step is done here,
+        // else the answer "no copy" (★ F7-1, ruling PH60; the realm's record of its children decides a hull). The dest
         // normally holds its realm before the orchestrator routes a Promote to it (the realm-owner
         // invariant); if it does NOT (a realm self-fence raced the Promote — unreachable in P2, no
         // realm-revoke producer; reachable only at P8/P10 multi-realm mobility), DROP the Promote as
@@ -818,6 +819,7 @@ pub(crate) fn on_directory_reply(
                 dots,
                 applied,
                 registration,
+                exterior,
                 realm_fence,
                 stats,
                 outbox,

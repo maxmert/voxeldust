@@ -63,6 +63,9 @@ mod placement;
 mod placing;
 /// The placement-carry derivation (how far a shard may extrapolate a moving placement) and the pose-stamp invariant, plus the RLM 5f RG-1 reactive greeting: a shard announces itself to every booked peer after a silence interval, suppressed per-peer by inbound contact, identical across shard kinds.
 mod presence;
+/// ★ F7-1 (ruling PH60; the step 1 plan's §3.90): a shard acknowledges a promote only where its step is done there, and
+/// answers every other promote "no copy" (G-PROMOTE-HELD, G-PROMOTE-NO-COPY, G-PROMOTE-THEN-HELD, G-ENVELOPE-REFUSED).
+mod promote_answer;
 mod regions_roster;
 /// ★ REST BY LAW (S1.5): G-REST items 1, 2 and 5 and G-SCALE through the stand and the placement writer, on the home planet's realm.
 mod rest;

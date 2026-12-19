@@ -460,6 +460,15 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   horizon, as D-3's reaper does. Run 14: 313 red seeds against 349, none with N9, each with a registered item. No new
   field, arm or message; nothing a tick. ★ PH60 ("Yes, then proceed"): F8-1 COMMITTED and PUSHED; NEXT: F7-1 with N3 and
   N5, its design and gates first (the step 1 plan's §3.90).
+- ★ PH60's BUILD, F7-1 (the step 1 plan's §3.90; NOT A RULING; COMMITTED AND PUSHED on PH61's word): a promote is
+  acknowledged only by a shard that holds the thing, and a run of "no copy" answers lands the thing from its bytes at
+  the owner of the realm of its flushed place (its source when it goes up, its destination when it goes down); an
+  acknowledged hand-over that a later one overtook ends at its next deadline. N3, N5's acknowledgement forms and (ff)
+  are cured for every thing, and (ssss)'s wait without end too. Run 16: 306 red seeds against 313 in run 14, each with a
+  registered item. No new field, arm or message; nothing a tick. ★ PH61 ("Proceed with the fixes. We need to have a
+  robust and scalable solution"; F7-1's commit asked and answered "Commit and push"): F7-1 COMMITTED and PUSHED; THE
+  FULL LIST of the fixes; NEXT: N6's cure (F8-2), its design and gates first (the step 1 plan's §3.91), then the pause
+  (F8-3), its design first.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -630,6 +639,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH59's BUILD, F8-1 (the step 1 plan's §3.89; NOT A RULING; COMMITTED AND PUSHED on PH60's word): N9 cured (the
    rules read the latch, past D-3's reassign horizon); the sweep's run 14 has no N9 line. NEXT: class 1, F7-1 with N3
    and N5.
+   ★ PH60's BUILD, F7-1 (the step 1 plan's §3.90; NOT A RULING; COMMITTED AND PUSHED on PH61's word): N3 and N5's
+   acknowledgement forms cured (a promote is acknowledged only by a shard that holds the thing, and a run of "no copy"
+   answers brings the thing back from its bytes), with the overtaken end of (ssss); the sweep's run 16 has no loss at a
+   promote and no N5 form. NEXT: class 1, N6's cure (F8-2), then the pause (F8-3).
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -8,10 +8,10 @@
 //! order is the point: nothing is durable until the barrier says so, and the barrier is one place.
 
 use super::{
-    DirSnapshot, LiveSaga, PendingStart, SagaRuntimeRes, StoreKey, StoreRes, ack_to_event,
-    commit_result, deliver, drop_applied_event, encode, handle_crossing_request,
+    DirSnapshot, LiveSaga, NoCopyRun, PendingStart, SagaRuntimeRes, StoreKey, StoreRes,
+    ack_to_event, commit_result, deliver, drop_applied_event, encode, handle_crossing_request,
     handle_exterior_crossing_request, handle_transient_crossing_request, process_rehome_starts,
-    reap_lapsed_leases, run_to_quiescence, scan_deadlines, stash_flush,
+    reap_lapsed_leases, run_to_quiescence, scan_deadlines, stash_flush, waits_for_its_promote,
 };
 use crate::orchestrator::{DirectoryRes, UniverseClockRes};
 use bevy_ecs::prelude::{Res, ResMut};
@@ -21,8 +21,8 @@ use vd_sim::io::{Inbound, MsgClass, Store};
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
 use vd_sim::saga::{self, BatchHandoffPhase, SagaEvent, SagaState};
 use vd_wire::intershard::{
-    CopyOutcome, FLUSH_SOURCE_STEP, InterShardFlow, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP,
-    TransferAck, TransientCopy, TransientCrossingRequest,
+    CopyOutcome, FLUSH_SOURCE_STEP, InterShardFlow, PROMOTE_STEP, TRANSIENT_DISCARD_STEP,
+    TRANSIENT_DROP_STEP, TransferAck, TransientCopy, TransientCrossingRequest,
 };
 use vd_wire::seams::transfer_control::TransferControlAck;
 
@@ -103,6 +103,7 @@ fn start_each(
                 dead_observed_since: None,
                 adopt: None,
                 opened: now,
+                no_copy: NoCopyRun::default(),
             },
         );
         // Durable start = PrepareSubscribe (no EmitCrossing yet); transient start = the go-token
@@ -294,6 +295,38 @@ pub(crate) fn proof_for(
             )
     }));
     found.map(|(event, _)| event)
+}
+
+/// ★ F7-1, AN ANSWER "NO COPY" TO A DURABLE PROMOTE (ruling PH60; the step 1 plan's §3.90 item 3 (c)): whether the proof
+/// (B, `step`, `outcome`) from node `from` arms the run of the live hand-over B. It arms the run only where all four
+/// hold: the outcome is "no copy", the step is the durable promote's (`PROMOTE_STEP`; the loose lane's proof names
+/// `TRANSIENT_DROP_STEP`), B waits for its promote ([`waits_for_its_promote`]: `Promoting` with no re-home), and `from`
+/// is B's first destination. Then the run starts at `now` where it has none, the answer is fresh, and it is counted
+/// (`promote_no_copy_answers`); it moves nothing else. Each other proof goes on to [`proof_for`]. One lookup; no walk.
+///
+/// **Example.** The galaxy answers "no copy" to a player's promote at tick 9 after the hand-over was stored: the run
+/// starts at tick 9. The same answer from System 7 (not the destination), or after a re-home took the player back to
+/// System 7, arms nothing.
+pub(crate) fn no_copy_arms(
+    runtime: &mut SagaRuntimeRes,
+    from: NodeId,
+    transfer: TransferId,
+    step: u32,
+    outcome: CopyOutcome,
+    now: UniverseTick,
+) -> bool {
+    let answers = (outcome == CopyOutcome::NoCopy) & (step == PROMOTE_STEP);
+    let Some(live) = runtime
+        .sagas
+        .get_mut(&transfer)
+        .filter(|live| answers & (live.ctx.dest == from) & waits_for_its_promote(&live.state))
+    else {
+        return false;
+    };
+    let _ = live.no_copy.since.get_or_insert(now);
+    live.no_copy.fresh = true;
+    runtime.promote_no_copy_answers += 1;
+    true
 }
 
 /// ★ F6-1, THE PROMOTE'S OWN ACKNOWLEDGEMENT (ruling PH55; the step 1 plan's §3.86 item 4): whether an acknowledgement
@@ -514,14 +547,21 @@ pub fn drive_sagas_core(
                 }
             }
             // ★ D10: the promote's proof. ★ THE PROOF'S RULES (§3.62 item 6.4; ★ CORRECTS the stage before the rules,
-            // in which every proof proved the promote): see [`proof_for`].
+            // in which every proof proved the promote): see [`proof_for`]. ★ F7-1 (ruling PH60; §3.90 item 3 (c)): a
+            // durable promote's answer "no copy" arms its hand-over's run ([`no_copy_arms`]) and moves nothing else.
             Ok(InterShardFlow::TransferAck(TransferAck::PromoteProof {
                 transfer_id,
+                step_id,
                 adopt,
                 outcome,
-                ..
             })) => {
-                if let Some(event) = proof_for(&mut runtime, from, transfer_id, adopt, outcome) {
+                let event = if no_copy_arms(&mut runtime, from, transfer_id, step_id, outcome, now)
+                {
+                    None
+                } else {
+                    proof_for(&mut runtime, from, transfer_id, adopt, outcome)
+                };
+                if let Some(event) = event {
                     deliver(
                         &mut runtime,
                         &mut dir.0,

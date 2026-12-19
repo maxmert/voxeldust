@@ -1105,21 +1105,40 @@ fn emit_frames_renders_an_emitting_dot_and_filters_a_silent_one_in_the_same_tick
     );
 }
 
+/// The answer "no copy" to the promote of the hand-over `transfer` (★ F7-1, ruling PH60; the step 1 plan's §3.90 item 3).
+fn no_copy_answer(transfer: TransferId) -> InterShardFlow {
+    InterShardFlow::TransferAck(TransferAck::PromoteProof {
+        transfer_id: transfer,
+        step_id: PROMOTE_STEP,
+        adopt: 0,
+        outcome: CopyOutcome::NoCopy,
+    })
+}
+
+/// ★ CORRECTED by F7-1 (ruling PH60; the step 1 plan's §3.90 item 4, FAILED AS PREDICTED on the build, then corrected;
+/// named `..._but_acks` before): a promote with no copy here is answered "no copy", never acknowledged.
 #[test]
-fn the_saga_promote_on_an_unheld_or_non_entity_subject_is_a_counted_noop_but_acks() {
+fn the_saga_promote_on_an_unheld_or_non_entity_subject_is_a_counted_noop_answered_no_copy() {
     // on_saga_promote's no-dot arms: a Promote for an entity not held here, and for a non-Entity
-    // (Realm) subject, each flip nothing (counted `promote_no_dot`) but STILL ack PromoteAck.
+    // (Realm) subject, each flip nothing (counted `promote_no_dot`) and are answered "no copy", not acknowledged.
     let mut rig = Rig::new();
     rig.grant_realm();
     // (a) unheld Entity subject.
     let sent = rig.tick(vec![promote_msg(Fence(2), NodeId(99))]); // SUBJECT not held here
     assert_eq!(rig.world.resource::<StubStats>().promote_no_dot, 1);
-    assert!(saga_ack_to_orch(
-        &sent,
-        TransferControlAck::PromoteAck {
-            transfer: TransferId(7)
-        }
-    ));
+    assert_eq!(
+        (
+            saga_ack_to_orch(
+                &sent,
+                TransferControlAck::PromoteAck {
+                    transfer: TransferId(7)
+                }
+            ),
+            to_orch(&sent).contains(&no_copy_answer(TransferId(7))),
+        ),
+        (false, true),
+        "(acknowledged, answered \"no copy\")"
+    );
     // (b) non-Entity (Realm) subject.
     let realm_promote = InterShardFlow::Promote(PromoteCmd {
         transfer: TransferId(8),
@@ -1130,18 +1149,28 @@ fn the_saga_promote_on_an_unheld_or_non_entity_subject_is_a_counted_noop_but_ack
     });
     let sent = rig.tick(vec![wire_msg(ORCH, MsgClass::Saga, &realm_promote)]);
     assert_eq!(rig.world.resource::<StubStats>().promote_no_dot, 2);
-    assert!(saga_ack_to_orch(
-        &sent,
-        TransferControlAck::PromoteAck {
-            transfer: TransferId(8)
-        }
-    ));
+    assert_eq!(
+        (
+            saga_ack_to_orch(
+                &sent,
+                TransferControlAck::PromoteAck {
+                    transfer: TransferId(8)
+                }
+            ),
+            to_orch(&sent).contains(&no_copy_answer(TransferId(8))),
+            rig.world.resource::<StubStats>().promotes_no_copy,
+        ),
+        (false, true, 2),
+        "(acknowledged, answered \"no copy\", the answers counted)"
+    );
 }
 
+/// ★ CORRECTED by F7-1 (ruling PH60; the step 1 plan's §3.90 item 4, FAILED AS PREDICTED on the build, then corrected;
+/// named `..._but_acks` before): a promote before its crossing's bytes is answered "no copy", never acknowledged.
 #[test]
-fn the_saga_promote_before_the_crossing_lands_defers_the_flip_but_acks() {
+fn the_saga_promote_before_the_crossing_lands_defers_the_flip_and_answers_no_copy() {
     // pose-before-promote: a Promote arriving BEFORE the crossing journaled does NOT flip (no
-    // poseless origin frame); counted `promote_before_crossing`, still acks. The dot stays Ghost.
+    // poseless origin frame); counted `promote_before_crossing`, answered "no copy". The dot stays Ghost.
     let mut rig = Rig::new();
     rig.grant_realm();
     let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
@@ -1154,12 +1183,19 @@ fn the_saga_promote_before_the_crossing_lands_defers_the_flip_but_acks() {
         "the Promote does NOT flip a dot whose crossing pose has not landed (stays Ghost)"
     );
     assert_eq!(rig.world.resource::<StubStats>().promote_before_crossing, 1);
-    assert!(saga_ack_to_orch(
-        &sent,
-        TransferControlAck::PromoteAck {
-            transfer: TransferId(7)
-        }
-    ));
+    assert_eq!(
+        (
+            saga_ack_to_orch(
+                &sent,
+                TransferControlAck::PromoteAck {
+                    transfer: TransferId(7)
+                }
+            ),
+            to_orch(&sent).contains(&no_copy_answer(TransferId(7))),
+        ),
+        (false, true),
+        "(acknowledged, answered \"no copy\")"
+    );
 }
 
 #[test]

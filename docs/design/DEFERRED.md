@@ -14705,6 +14705,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   unreadable bytes (a mixed build or a defect) and a destination realm that is not the shard's own realm (a shard that
   co-hosts the destination realm). The cure (the promote acks a `Ship` key only where the exterior is held, and D-31's
   floor at PREPARE) is owed;
+  ★ CURED BY F7-1 (2026-12-19, PH60's build; the step 1 plan's §3.90 item 3; NOT A RULING; COMMITTED AND PUSHED on
+  PH61's word): the envelope journals its step only after it adopted the hull, so a refused envelope is refused at each
+  copy and never acknowledged, and a `Ship` key's promote is acknowledged only where the realm holds the hull at the
+  promote's fence or a newer one (G-ENVELOPE-REFUSED and G-PROMOTE-NO-COPY PASS). D-31's floor at PREPARE stays owed
+  (D-PHYS-1 (rrrrrr)).
   (gg) the transient lane toward a dead destination stays an accounted loss by design (D-7d): F1's check covers the two
   durable lanes only; S1.8 (loose things) reads it first;
   (hh) the orchestrator's liveness latch lives in RAM only: after the orchestrator's restart, one crossing can start
@@ -15254,9 +15259,18 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (ssss) THE OVERTAKEN HAND-OVER (read in the code, NOT RUN; D-23's RACE-1 after the commit): the next hand-over of a
   player starts at the gateway before the end of the one before it. The older one then closes no picture, or it waits
   without end.
+  ★ ITS WAIT WITHOUT END AFTER A LATER COMMIT CURED BY F7-1's PART (d) (2026-12-19, PH60's build; the step 1 plan's
+  §3.90 item 3 (d); NOT A RULING; COMMITTED AND PUSHED on PH61's word): a hand-over whose promote was acknowledged ends
+  at its next deadline where its thing's head names a newer fence. Its pin PASSES (there the run's re-home of the older
+  hand-over loses its CAS against the later fence, and the older one aborts: RUN). The sweep's run 16: 6 seeds (11 in
+  run 15); in each a hand-over waits under a head at its own fence, and the seed has N11 (the gateway fenced the session
+  for good, so the delivery never comes). Not cured (F6-5): the older hand-over's source picture that the later one does
+  not close, and an older hand-over whose later one aborts before any fence moves.
   (tttt) A DESTINATION THAT STARTS AGAIN UNDER ITS OWN NUMBER inside a hand-over never gets its input slot again,
   because the gateway sends the slot once for each move of the route (read in the code, NOT RUN; the neighbour of
   (ffff)).
+  ★ ITS PIN PASSES ON F7-1's BUILD (2026-12-19, PH60's build; the step 1 plan's §3.90 item 8; NOT A RULING;
+  COMMITTED AND PUSHED on PH61's word; NOT PREDICTED). Its mechanism is NOT READ; the slot's rule is unchanged.
   (uuuu) THE LATE SECOND HOLDER (RUN). The galaxy's shard is only cut off, the orchestrator takes it as dead, and the
   player is back in System 7. Then the links are good again and the held order to promote comes: the galaxy simulates a
   second player, 600 ticks later still. The gateway refuses the galaxy's word, so the stick and the picture stay right.
@@ -15340,6 +15354,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (`identity_persistence.md` §1, rule 1, at the store), because a shard that lost its lease can still run for a moment.
   Its form is P7's: a network volume for a group of realms, a replicated database with the realm's fence in each commit
   (the track's recommendation), or each batch in an object store.
+  ★ RUN by the sweep on F7-1's build (runs 15 and 16; hull seeds 0x5eed000b7 and 0x5eed0010e): System 7's shard dies
+  during the hull's crossing, the hand-over aborts, and the rig's spare takes System 7's realm on another node, with no
+  rows: no shard holds the hull. The sweep reds it, and the attribution names it "N3".
   (fffff) A RESTORED THING WAKES WHEN ITS FINE GROUND LOADS after the boot: a load is a change of the ground (S1.8), so
   the thing settles on that ground, rests again and dwells again (read in the code, NOT RUN). Example: the planet boots
   with 10 000 dormant crates; when its 16 m ground loads, the crates over it wake, and they keep the planet's shard
@@ -15507,6 +15524,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   right after a hull's crossing from the galaxy into System 7 commits. The galaxy releases its copy, and System 7
   acknowledges the promote with no hull (`on_saga_promote` acknowledges a hull's key with no check): the hull is gone.
   Class 1. Its cure: F7-1 (a promote is acknowledged only by a shard that holds the thing).
+  ★ CURED BY F7-1 (2026-12-19, PH60's build; the step 1 plan's §3.90; NOT A RULING; COMMITTED AND PUSHED on PH61's
+  word): a shard acknowledges a promote only where its step is done there, and it answers each other promote "no copy"
+  (rule (b)); the pin PASSES (by rule (b) alone: the control with the re-home off passes it too). ★ CORRECTED: the
+  sweep's attribution names each hull's line L2 "N3", whatever its cause, so the 6 seeds above and the 9 of §3.89 item 8
+  count every lost hull. On F7-1's build the 5 seeds left are N6's form (3) and (eeeee)'s (2), and none is a loss at a
+  promote (read in each trace).
   (aaaaaa) N4, A FAR PICTURE AFTER A LATE CROSSING (S0; RUN, 8 seeds; its pin red). Example: a cut holds a player's
   crossing, and the player crosses late, far past the seam. The shard that the player left keeps a picture copy far from
   its seam. Class 4. Its cure (F8-8, NOT BUILT): the band's anchor at the seam.
@@ -15516,6 +15539,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   player's bytes: no shard holds the player. A second path: the gateway's delivery watermark reads every session's
   subscription on the destination's node, so another player's frames pass the release. Class 1. Its cure: F7-1, and F6-4
   for the watermark.
+  ★ ITS ACKNOWLEDGEMENT FORMS CURED BY F7-1 (2026-12-19, PH60's build; the step 1 plan's §3.90; NOT A RULING;
+  COMMITTED AND PUSHED on PH61's word): a new life with no copy answers "no copy", so the hand-over keeps the player's
+  bytes until one shard holds the player (by a later promote, or by the run of rule (c)). The pin behind a cut gateway
+  PASSES (by rule (b) alone); the pin when System 7 crashes keeps N1 alone (F8-4); the pin when the galaxy crashes keeps
+  the walker's N2 alone (F8-7). The sweep's runs 15 and 16 have no N5 form. The watermark's path stays (F6-4).
   (cccccc) N6, A HULL LOST TO THE REAPER OF A DEAD SHARD (S0; RUN in runs 8 to 11; its pin red, by N9 today). Example:
   System 7's shard dies right after a hull's crossing into it commits. The reaper of the dead shard's keys revokes the
   hull's key, which the live hand-over owns (`RlmReconcilerRes::reap_retired_heads` has no such check; the rig's spare
@@ -15524,6 +15552,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ★ RUN AGAIN on F8-1's build (PH59's build): its pin is red by N6's own loss, as inferred. The rig's spare takes System
   7's realm at tick 887, 60 ticks after its death, and the hull's key leaves the directory; past the horizon, at tick
   977, the re-home finds no record, and no shard holds the hull.
+  ★ ON F7-1's BUILD (the sweep's runs 15 and 16): 3 hull seeds (0x5eed00129, 0x5eed00059 and 0x5eed000c1), which the
+  attribution names "N3" (the line L2 of a lost hull).
   (dddddd) N7, A STICK STRANDED BY A NEW LIFE (S0; RUN, 1 seed; its pin red). Example: a pilot flies a hull into System
   7 as System 7's shard crashes. The new life plants the hull again from its file, but it owes the hull no lineage (the
   debt was in memory only), so it refuses each drive as misrouted (1 384 refusals), and the stick never moves the hull
@@ -15603,6 +15633,47 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   orchestrator heals one way first; the galaxy fences its realm a few ticks later than D-3's bound, while the
   orchestrator already re-homed a player from it. Class 2.
   ⬜ NOT RUN: HR5's coverage of F8-1, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH60's build; the step 1 plan's §3.90; NOT A RULING; COMMITTED AND PUSHED on PH61's word): F7-1,
+  A PROMOTE IS ACKNOWLEDGED ONLY BY A SHARD THAT HOLDS THE THING, AND A REFUSAL AFTER THE COMMIT BRINGS THE THING BACK.
+  (ff), N3 (zzzzz) and N5's acknowledgement forms (bbbbbb) CURED, and (ssss)'s wait without end after a later commit
+  CURED by part (d). No new field, arm or value (`PromoteProof`'s `NoCopy` at the promote's step, minor 54). The
+  orchestrator takes the build before the shards. A run of "no copy" answers lands the thing from its bytes at the live
+  owner of the realm of its flushed place: its source when it goes up, its destination when it goes down (both RUN).
+  Every gate PASSES; the pins 7 pass (3 on F8-1's build); the sweep's run 16 (the same 600 seeds) 306 red seeds (313 in
+  run 14), each with a registered item. Two predictions FAILED AS WRITTEN (C-b's first form, C-c's pins), one older cell
+  NOT PREDICTED (corrected), and a fault of the control script (cured).
+  (nnnnnn) THE WINDOW OF A LATE PROMOTE AFTER A RE-HOME (F7-1; read in the code, NOT RUN): a delayed copy of a promote
+  that the orchestrator sent before a re-home can reach the first destination after its copy was granted and before the
+  order to demote at the re-home's fence. The destination then flips the thing, and two shards hold it until that order
+  lands. F6-1's class of window. Example: the galaxy's link to the orchestrator is slow; the run brings a player back to
+  System 7, and a late promote then flips the galaxy's copy for a few ticks. Class 2.
+  (oooooo) THE LOOP BEHIND A CUT GATEWAY (F7-1; RUN in seeds 0x4eed000d4 and 0x4eed000ad): while the gateway's link to a
+  destination is cut, that destination can take no player by a crossing (its copy comes only with the gateway's input
+  slot). A player that goes up into the parent comes back to its source by the run, and its source asks for the crossing
+  again at once, because the player stands inside the destination's realm: one hand-over each 45 ticks, the player
+  held 10 ticks of each 45, and the picture's catch-up of (qqqqqq) each time. Part (d) ends each older hand-over.
+  Example: a walker on the planet walks out into System 7 while the gateway's link to System 7 is cut; each 2.25 s it
+  comes back to the planet and leaves again, until the link heals. A cure (the source waits before it asks again, or the
+  orchestrator holds the next crossing toward a destination that answered "no copy") changes when a crossing starts, and
+  needs its own design. Classes 4 and 5 (a seam and a cost, no loss).
+  (pppppp) §3.87's PART (a), A CO-HOST'S ADOPT (F7-1; read in the code): not built, because no launcher co-hosts a realm
+  today (D-WORLD-6). If co-hosting comes back, rule (b) and the run cure a co-host's refusal (the hull comes to the
+  owner of the realm of its flushed place), and part (a) lands the hull in the co-hosted realm. WHEN: with D-WORLD-6.
+  (qqqqqq) THE CATCH-UP AFTER A GAP WITH NO HOLDER (F7-1's run 16; a reading, RUN): where no shard simulates a thing
+  between its commit and its re-home, the re-home lands its place with the gap stepped by the law (PH33), so the
+  client's picture moves in one frame when the holder's pictures come again. Example: planet seed 0x4eed000ad, a walker
+  with no holder from tick 100 to tick 133; at tick 136 its picture moves 3.5 m. Older than F7-1 in kind (a re-home
+  after a death lands the same way; read in the code), but the loop of (oooooo) makes it come each 45 ticks behind a cut
+  gateway. A cure needs its own design (no client-side prediction is allowed). Class 4.
+  (rrrrrr) A DESTINATION THAT CAN NEVER READ THE BYTES (F7-1; read in the code, NOT RUN): such a destination (the bytes
+  of a newer build; D-31's floor at PREPARE is owed) answers "no copy" at each crossing. A thing that goes up into the
+  parent comes back to its source each time and crosses again (nothing lost or doubled). A thing that goes down into a
+  child is landed by the re-home in that same destination, which refuses the bytes again, so the re-home is re-driven
+  without end (PH33's registered item): no shard holds the thing, and the orchestrator keeps its bytes (stuck, not lost;
+  before F7-1 the destination acknowledged the promote, and the thing was lost). Example: a hull leaves System 7's shard
+  of a newer build for a planet whose shard runs an older build; the hull waits with no holder. Its end: D-31's floor at
+  PREPARE. Class 3.
+  ⬜ NOT RUN: HR5's coverage of F7-1, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

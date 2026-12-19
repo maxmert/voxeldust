@@ -55,6 +55,10 @@ mod burst;
 /// D-3's reassign horizon.
 mod n9;
 
+/// ★ F7-1 (ruling PH60; the step 1 plan's §3.90): a run of "no copy" answers from a hand-over's destination lands the
+/// thing from its bytes at the live owner of the realm of its flushed place.
+mod no_copy;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -948,6 +952,7 @@ fn early_delivery_in_demoting_is_carried_into_promoting_and_never_lost() {
                 dead_observed_since: None,
                 adopt: None,
                 opened: UniverseTick(0),
+                no_copy: NoCopyRun::default(),
             },
         );
     }
@@ -2506,6 +2511,7 @@ fn active_transfers_reports_the_live_triple_and_is_empty_when_idle() {
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
     assert_eq!(
@@ -2530,6 +2536,7 @@ fn live_in(state: SagaState, class: vd_core::entity_kind::DurabilityClass) -> Li
         dead_observed_since: None,
         adopt: None,
         opened: UniverseTick(0),
+        no_copy: NoCopyRun::default(),
     }
 }
 
@@ -2640,6 +2647,7 @@ fn arriving_dest_realms_excludes_a_parked_rehome_saga() {
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
     assert_eq!(
@@ -2791,6 +2799,7 @@ fn inject_saga(runtime: &mut SagaRuntimeRes, state: SagaState, since: UniverseTi
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
 }
@@ -5785,6 +5794,7 @@ fn inject_saga_id(
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
 }
@@ -6914,6 +6924,7 @@ fn g_head_push_a_hull_s_envelope_brings_the_hull_s_head() {
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
     stash_flush(&mut runtime, XFER, flushed_pose(), bytes.clone());
@@ -7208,6 +7219,7 @@ fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() 
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
     // (a) The old parent flushes the hull, and the walk commits.
@@ -8564,6 +8576,11 @@ fn g_session_ended_d_before_the_commit_the_hand_over_aborts_and_its_record_goes(
 /// makes the directory refuse the revoke; the hand-over still ends. Where no record is left (the body's own revoke took
 /// it), the heads still go. Example: the player's record was taken by a newer hand-over toward System 8; the old
 /// hand-over ends and leaves the record and every copy alone.
+///
+/// ★ CORRECTED by F7-1's part (d) (ruling PH60; the step 1 plan's §3.90 item 8; NOT PREDICTED before its run): the cell
+/// of a newer fence is an overtaken hand-over (its promote acknowledged at fence 2, the head at fence 3), so it ends by
+/// the overtaken end, the scan's last rule. The end is the same (nothing goes, the record stays), but it is counted as
+/// an overtaken end, not as a session's end.
 #[test]
 fn g_session_ended_e_a_record_that_moved_on_stays_and_a_gone_record_still_sends_the_heads() {
     let promoting = SagaState::Promoting {
@@ -8574,9 +8591,15 @@ fn g_session_ended_e_a_record_that_moved_on_stays_and_a_gone_record_still_sends_
     };
     let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(3), false)), false);
     assert_eq!(
-        scan_at(&mut runtime, &mut dir, 8),
-        (false, Some(Fence(3)), [vec![], vec![], vec![], vec![]], 1),
-        "a newer fence"
+        (
+            scan_at(&mut runtime, &mut dir, 8),
+            runtime.hand_overs_overtaken()
+        ),
+        (
+            (false, Some(Fence(3)), [vec![], vec![], vec![], vec![]], 0),
+            1
+        ),
+        "a newer fence: an overtaken end"
     );
     let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(2), false)), false);
     assert!(
@@ -8636,6 +8659,7 @@ fn g_session_ended_f_no_session_and_an_unasked_state_go_on() {
             dead_observed_since: None,
             adopt: None,
             opened: UniverseTick(0),
+            no_copy: NoCopyRun::default(),
         },
     );
     let mut outbox = OutboundBox::default();

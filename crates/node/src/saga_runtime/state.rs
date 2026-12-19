@@ -91,6 +91,28 @@ pub(crate) struct LiveSaga {
     /// clock, the established precedent of `dead_observed_since`/`dest_adopted`, so a restart grants a
     /// fresh budget rather than instantly expiring a recovered arrival.
     pub(crate) opened: UniverseTick,
+    /// ★ F7-1, THE RUN OF "NO COPY" ANSWERS (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the first destination's
+    /// answers "no copy" to the promote while this hand-over waits in `Promoting` with no re-home. RAM-ONLY (NOT in
+    /// [`SagaSnapshot`]), as `dead_observed_since`: a rebuilt orchestrator starts with no run, so the rule acts later,
+    /// never earlier.
+    pub(crate) no_copy: NoCopyRun,
+}
+
+/// ★ F7-1, THE RUN OF "NO COPY" ANSWERS (ruling PH60; the step 1 plan's §3.90 item 3 (c)) of one hand-over: the tick of
+/// the run's first answer, and whether an answer came since the hand-over's last deadline. An answer arms it
+/// ([`no_copy_arms`](super::no_copy_arms)); each deadline reads it and ends it or acts
+/// ([`no_copy_event`](super::no_copy_event)). A deadline with no answer since the deadline before ends the run: a silent
+/// destination is never read as a refusal.
+///
+/// Example: the galaxy answers "no copy" to a player's promote at ticks 9, 17, 25 and 33 after the hand-over was stored.
+/// The run starts at tick 9; at the deadline of tick 40 it is 31 ticks old, past the abort budget of 24, so the
+/// hand-over brings the player back to System 7.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NoCopyRun {
+    /// The tick of the run's first answer; `None` with no run.
+    pub(crate) since: Option<UniverseTick>,
+    /// Whether an answer came since the hand-over's last deadline.
+    pub(crate) fresh: bool,
 }
 
 /// One hand-off whose arrival shield ran out of budget — reported so the lift is LOUD. Carries what a
@@ -338,6 +360,18 @@ pub struct SagaRuntimeRes {
     /// move nothing. Example: the galaxy's late acknowledgement of a promote at fence 2, after a re-home brought the
     /// player back to System 7 at fence 3.
     pub(crate) promote_acks_foreign: u64,
+    /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed
+    /// their hand-over's run (from its first destination, while it waits in `Promoting` with no re-home). Example: the
+    /// galaxy answers "no copy" to a player's promote because the gateway's link to it is cut and it made no copy.
+    pub(crate) promote_no_copy_answers: u64,
+    /// ★ F7-1: the hand-overs that a run of "no copy" answers re-homed to the live owner of the realm of their flushed
+    /// place (the lower realm of the crossing). Example: System 7 lands the player again from its bytes.
+    pub(crate) promote_no_copy_rehomes: u64,
+    /// ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): the hand-overs in `Promoting`
+    /// with their promote acknowledged that ended at a deadline because the directory's head of their thing named a newer
+    /// fence (a later hand-over of the thing committed). Example: a player re-homed to System 7 at fence 3 crosses into
+    /// the galaxy again at fence 4, and the older hand-over ends at its next deadline.
+    pub(crate) hand_overs_overtaken: u64,
     /// ★ F6-3, THE FLUSH THAT IS NOT TRUE (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's refusal
     /// of a `FlushSource` (`TransferAck::Rejected` at `FLUSH_SOURCE_STEP`) that cancelled its saga in `Freezing`.
     /// Example: a player flies out of System 7, turns back before the flush, and System 7 answers that the player no
@@ -698,6 +732,26 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn promote_acks_foreign(&self) -> u64 {
         self.promote_acks_foreign
+    }
+
+    /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed
+    /// their hand-over's run.
+    #[must_use]
+    pub fn promote_no_copy_answers(&self) -> u64 {
+        self.promote_no_copy_answers
+    }
+
+    /// ★ F7-1: the hand-overs that a run of "no copy" answers re-homed to the realm of the thing's flushed place.
+    #[must_use]
+    pub fn promote_no_copy_rehomes(&self) -> u64 {
+        self.promote_no_copy_rehomes
+    }
+
+    /// ★ F7-1 PART (d) (ruling PH60; the step 1 plan's §3.90 item 3 (d)): the hand-overs that a later commit of their
+    /// thing overtook, ended at a deadline.
+    #[must_use]
+    pub fn hand_overs_overtaken(&self) -> u64 {
+        self.hand_overs_overtaken
     }
 
     /// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's refusals of a flush that cancelled

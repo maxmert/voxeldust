@@ -8,7 +8,7 @@
 //! Does NOT own: when anything is written. The group-commit barrier decides that, and it is one
 //! barrier per tick — this module only says what the bytes are.
 
-use super::{LiveSaga, PendingAbortReply, SagaRuntimeRes};
+use super::{LiveSaga, NoCopyRun, PendingAbortReply, SagaRuntimeRes};
 use crate::universe_clock::{CeilingClock, ClockAction};
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -271,6 +271,7 @@ pub(crate) fn rehydrate(
                 // The recovered clock IS this restart's `now`, so a rehydrated arrival starts its shield
                 // budget fresh here rather than at the `0` that would expire it on the first sweep.
                 opened: ceiling,
+                no_copy: NoCopyRun::default(),
             },
         );
     }

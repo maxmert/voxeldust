@@ -528,7 +528,8 @@ pub enum SagaState {
     /// plus the `ReHome` adopt, while `CasLost` (someone else won the key — rule 3) terminates as a clean
     /// no-op. `prev_fence` is the fence the dead owner was committed at (the CAS expectation). Reached from
     /// `Promoting` via the producer-injected `ReHomeTo` once the dead dest is confirmed and the abort budget
-    /// elapsed.
+    /// elapsed. ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): ALSO once a run of the first destination's
+    /// answers "no copy" is as old as the abort budget (the destination is alive and holds no copy).
     ReHoming { target: NodeId, prev_fence: Fence },
     /// `ReleaseSubscribe` issued for the source subscription.
     Releasing { new_fence: Fence },
@@ -648,7 +649,10 @@ pub enum SagaEvent {
     /// abort budget elapsed, AND `select_rehome_target` found a LIVE capability-matched `target`. Drives
     /// `Promoting → ReHoming{target}`. The producer carries the chosen `target` (the pure FSM cannot
     /// select — selection needs the roster + liveness); a `None` selection injects nothing (the saga
-    /// stays parked, honest, never a forced re-home).
+    /// stays parked, honest, never a forced re-home). ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the
+    /// second producer is a run of the first destination's answers "no copy" to the promote, as old as the abort budget
+    /// (`no_copy_event` in the orchestrator); the same selection, the same arm. Example: the galaxy answers "no copy" to a
+    /// player's promote for 31 ticks, so the saga re-homes the player to System 7, the owner of its flushed place.
     ReHomeTo {
         target: NodeId,
     },
@@ -663,6 +667,14 @@ pub enum SagaEvent {
     /// [`ends_with_session`] names). Before the commit the hand-over aborts at once; after it, it is done. Either way the
     /// subject's record goes, as at a log-out. A stale one in any other state is the terminal-absorb no-op.
     SessionEnded,
+    /// ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): at one of the hand-over's
+    /// deadlines its promote was acknowledged and the directory's head of its thing names a fence newer than its own
+    /// (`scan_deadlines` reads the head at each deadline). A later hand-over of the thing committed and replaced this one
+    /// at the gateway, so this one's delivery can never come: `Promoting` with its promote acknowledged ends `Done` with
+    /// its tombstone and no message. A stale one in any other state is the terminal-absorb no-op. The event never leaves
+    /// the orchestrator. Example: a player re-homed to System 7 at fence 3 crosses into the galaxy again at fence 4,
+    /// and at the older hand-over's next deadline it ends.
+    Overtaken,
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -1423,6 +1435,19 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::DestDelivered,
         ) => promoting_advance(ctx, new_fence, promote_acked, true, rehome_target),
+        // ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): a later hand-over
+        // of the thing committed after this one's acknowledged promote, and the gateway keeps one open hand-over for
+        // each session, so this one's delivery can never come. It ends with its tombstone and sends nothing: a
+        // release would name a transfer that the gateway does not hold, so it would close nothing. The holder
+        // acknowledged, so the thing is safe.
+        (
+            S::Promoting {
+                new_fence,
+                promote_acked: true,
+                ..
+            },
+            E::Overtaken,
+        ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // A Promoting timeout RE-EMITS the ordered Promote (idempotent at the dest — promotes_redelivered),
         // never aborts. ✅ Slice 2a: `scan_deadlines` drives this in production (redrive_deadline_ticks).
         // ⚠️ a STARVED delivery watermark (the dest never latches `DeliveredToObservers`) is a DIFFERENT
@@ -1466,7 +1491,9 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         ),
         // ---- D-37 forward re-home: the committed owner was permanently KILLED ------------------------
         // The producer (scan_deadlines) confirmed the committed dest dead in Promoting, the abort budget
-        // elapsed, AND selected a live capability-matched `target` → re-target the subject onto it. The
+        // elapsed, AND selected a live capability-matched `target` → re-target the subject onto it. ★ F7-1
+        // (ruling PH60; §3.90 item 3 (c)): or a run of the dest's answers "no copy" reached the abort budget (the
+        // dest is alive and holds no copy), with the same selection. The
         // re-home commit is the SAME single commit point re-pointed (HR3): bump the fence to
         // `new_fence+1` (the fence-monotone invariant — a resurrected dead dest is then strictly stale and
         // self-fences) and name `target` BEFORE the adopt.
@@ -3744,6 +3771,57 @@ mod tests {
         }
     }
 
+    /// ★ G-OVERTAKEN-ARM (F7-1 part (d); the step 1 plan's §3.90 item 4; its prediction written before its run): THE
+    /// OVERTAKEN END TAKES ONLY A `Promoting` WITH ITS PROMOTE ACKNOWLEDGED, with a re-home or none, to `Done` at its own
+    /// fence with its tombstone and no message; every other state of [`every_state`] (a `Promoting` with no
+    /// acknowledgement, `Demoting`, `Releasing`, `Done` and the others) absorbs it. PREDICTED: PASSES with the build.
+    /// Example: a player's hand-over re-homed to System 7 at fence 3, its promote acknowledged, ends when a later
+    /// crossing of the player committed; a hand-over whose promote was not acknowledged goes on.
+    #[test]
+    fn g_overtaken_arm_ends_only_a_promoting_whose_promote_was_acknowledged() {
+        let c = ctx(false);
+        let rehomed = SagaState::Promoting {
+            new_fence: Fence(8),
+            promote_acked: true,
+            dest_delivered: false,
+            rehome_target: Some(NodeId(9)),
+        };
+        assert_eq!(
+            step(&c, rehomed, SagaEvent::Overtaken),
+            (
+                SagaState::Done {
+                    new_fence: Fence(8)
+                },
+                vec![SagaAction::Tombstone]
+            ),
+            "a re-homed hand-over, its promote acknowledged"
+        );
+        for state in every_state() {
+            let acknowledged = matches!(
+                state,
+                SagaState::Promoting {
+                    promote_acked: true,
+                    ..
+                }
+            );
+            let required = if acknowledged {
+                (
+                    SagaState::Done {
+                        new_fence: Fence(6),
+                    },
+                    vec![SagaAction::Tombstone],
+                )
+            } else {
+                (state, vec![])
+            };
+            assert_eq!(
+                step(&c, state, SagaEvent::Overtaken),
+                required,
+                "the overtaken end in {state:?}"
+            );
+        }
+    }
+
     /// ★ G-SESSION-ENDED (F6-2): A HAND-OVER THAT NAMES NO SESSION NEVER ENDS BY THE SESSION'S END, in any state, whatever
     /// delivers it. Example: a hull's exterior walk toward the galaxy waits in the promote; a stray `SessionEnded` changes
     /// nothing, and the hull's record stays.
@@ -3802,6 +3880,8 @@ mod tests {
             Just(SagaEvent::Cancel),
             // ★ F6-2: the session's end at any state (a NONE session ignores it).
             Just(SagaEvent::SessionEnded),
+            // ★ F7-1 part (d): the overtaken end at any state (only an acknowledged `Promoting` takes it).
+            Just(SagaEvent::Overtaken),
         ]
     }
 

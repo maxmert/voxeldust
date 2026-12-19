@@ -1917,6 +1917,10 @@ pub struct TransientCopy {
 ///   held one now, or the shard holds a copy whose stay this hand-over began (a fact about the past, true for any id).
 /// - `Ended`: the promote ended the kept batch of its id (a hand-over that moved no thing).
 /// - `NoCopy`: the shard holds nothing of this hand-over (no `Arriving` copy, no kept batch, no copy of its stay).
+///
+/// ★ THE DURABLE PROMOTE'S ANSWER TOO (F7-1; ruling PH60; the step 1 plan's §3.90 item 3; no new value): a shard answers
+/// a durable [`InterShardFlow::Promote`] that it cannot do with `NoCopy` at [`PROMOTE_STEP`] (adopt 0). Example: the
+/// galaxy has no copy of a player because the gateway's link to it is cut, so it answers the player's promote `NoCopy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CopyOutcome {
     Promoted,
@@ -2273,6 +2277,15 @@ pub enum TransferAck {
     /// ★ DEST → orch (phase [`TRANSIENT_DROP_STEP`]; D10, ruling PH48, wire minor 54): the answer to a
     /// [`InterShardFlow::TransientPromote`] of the adopt id `adopt`, from the thing's state ([`CopyOutcome`]). Replaces
     /// the promote's [`TransferAck::DropApplied`] (no longer sent for step 12). APPENDED.
+    ///
+    /// ★ AND THE DURABLE PROMOTE'S "NO COPY" (phase [`PROMOTE_STEP`]; F7-1, ruling PH60; the step 1 plan's §3.90 item 3;
+    /// no new arm, field or value): a shard that cannot do a durable [`InterShardFlow::Promote`] (no copy there, a copy
+    /// that waits for its grant or for its crossing's bytes, a hull that its realm does not hold at the promote's fence,
+    /// a key with no thing) answers `NoCopy` with adopt 0, and never acknowledges it. A run of these answers lands the
+    /// thing from its bytes at the live owner of the realm of its flushed place: the lower realm of the crossing (the
+    /// source when the thing goes up into the parent, the destination when it goes down into a child). Example: a
+    /// hull's envelope never reaches the galaxy, so the galaxy answers each promote `NoCopy`, and System 7, which the
+    /// hull left, takes the hull back from its bytes.
     PromoteProof {
         transfer_id: TransferId,
         step_id: u32,

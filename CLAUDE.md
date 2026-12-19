@@ -673,6 +673,29 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     acknowledged only by a shard that holds the thing, and a refusal after the commit brings the thing back), its design
     and gates first (the step 1 plan's §3.90), then its red run; FOUND AT THE FETCH: the remote `perf` is at `a27c3f7f`
     (B410 to B412, the weather's drawing; no file of the crossing or of the law).
+    ★ PH60's BUILD, F7-1 (2026-12-19; the step 1 plan's §3.90; NOT A RULING; COMMITTED AND PUSHED on PH61's word; no new
+    field or arm): A PROMOTE IS ACKNOWLEDGED ONLY BY A SHARD THAT HOLDS THE THING — a shard answers each other promote
+    "no copy" (the loose lane's `PromoteProof`, minor 54); a hull's envelope journals its adopt ((ff) CURED); A RUN OF
+    "NO COPY" ANSWERS AS OLD AS THE ABORT BUDGET LANDS THE THING FROM ITS BYTES at the live owner of the realm of its
+    flushed place (its source when it goes up, its destination when it goes down: CORRECTED after the runs; a silence
+    ends the run); PART (d), THE OVERTAKEN END: an acknowledged hand-over whose thing's head names a newer fence ends at
+    its next deadline; N3 (zzzzz) and N5's acknowledgement forms (bbbbbb) CURED, (ssss)'s wait without end too; every
+    gate PASSES, each red run FAILED as predicted; the pins 7 pass (3 before); the sweep's run 16 306 red (313 in run
+    14), no new red seed, each with a registered item; two predictions FAILED AS WRITTEN (C-b's first form; C-c's pins:
+    rule (b) alone cures N3) and one older cell NOT PREDICTED; the orchestrator takes the build before the shards; H24;
+    registered D-PHYS-1 (nnnnnn) to (rrrrrr), among them the loop behind a cut gateway and the picture's catch-up after
+    a gap with no holder; owed: HR5's coverage, the cluster gates; NEXT: N6's cure (F8-2), then the pause (F8-3).
+    ★ PH61 (2026-12-19, "How much work is need to be done in the fixes of the sharding?" → "Proceed with the fixes. We
+    need to have a robust and scalable solution"; asked whether that word names F7-1's commit: "Commit and push
+    (Recommended)"): THE ANSWER (the track's, NOT A RULING): 17 parts are left (F8-2 to F8-8, F7-2 to F7-9, F6-4, F6-5),
+    then the close and the questions Q1 to Q4, about 7 to 11 days at the week's pace; run 16's red seeds by the fix that
+    each needs (the pause 104, F8-4 115 more, F8-7 66 more, F8-8 9 more, the rest 10; 2 stay red, (eeeee), P7); F7-1
+    COMMITTED in one commit and PUSHED to the track's own branch, forward from `2bb1529a` with no rebase; each
+    "NOT COMMITTED" of F7-1 now reads "committed and pushed on PH61's word"; THE FULL LIST (the track's reading, NOT
+    RULED: the whole of §3.88 section 9, each part robust and scalable by the conditions of PH47 and PH48); PROCEED:
+    class 1's F8-2, N6 (D-PHYS-1 (cccccc): a reaper keeps a key that a live hand-over owns), its design and gates first
+    (the step 1 plan's §3.91), then the pause (F8-3); FOUND AT THE FETCH: the remote `perf` is at `fb66e7fe` (B413, the
+    dust; no file of the crossing or of the law).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

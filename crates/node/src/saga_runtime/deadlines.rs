@@ -8,8 +8,11 @@
 //! this phase compensates, retries or aborts — which is why a stalled transfer can never be stranded
 //! by a missing arm here.
 
-use super::{PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for};
-use vd_core::{EpochId, NodeId, SessionId, TransferId, UniverseTick};
+use super::{
+    NoCopyRun, PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for,
+    select_rehome_target,
+};
+use vd_core::{EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
 use vd_sim::capability::CapRequest;
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
@@ -107,6 +110,100 @@ pub(crate) fn session_event(
     }
 }
 
+/// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): whether a hand-over in `state` waits for its first
+/// destination's promote: `Promoting` with no re-home, its promote acknowledged or not. Only there an answer "no copy"
+/// arms the run ([`no_copy_arms`](super::no_copy_arms)), and only there the run acts ([`no_copy_event`]).
+#[must_use]
+pub(crate) fn waits_for_its_promote(state: &SagaState) -> bool {
+    matches!(
+        state,
+        SagaState::Promoting {
+            rehome_target: None,
+            ..
+        }
+    )
+}
+
+/// ★ F7-1, THE RUN OF "NO COPY" ANSWERS AT A DEADLINE (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the event of a
+/// hand-over's deadline after F8-1's rules gave `event`, and before F6-2's session rule. The run acts only where the
+/// hand-over waits for its promote ([`waits_for_its_promote`]) and F8-1's rules gave a plain re-drive (`Timeout`; a
+/// latched death past the horizon takes its own event). There:
+/// - no answer since the deadline before: the run ends (a silent destination is never read as a refusal: it can hold
+///   the thing behind a cut);
+/// - an answer since the deadline before, the run as old as `budget` (`abort_deadline_ticks`), and a live owner of the
+///   realm of the flushed place (`target`, from [`select_rehome_target`](super::select_rehome_target)): the event is
+///   `ReHomeTo { target }` (the one machinery of D-37's cell 2, F1, F4 and F6-1), and the run ends;
+/// - an answer since the deadline before and no target: the re-drive, and the run goes on (no re-home that a receiver
+///   must refuse);
+/// - else: the re-drive.
+///
+/// Anywhere else the run ends and `event` stands. Each deadline takes the answers as read. Monomorphic (HR5): each
+/// operand's outcomes are covered by the helpers' table.
+///
+/// **Example.** The galaxy answers "no copy" to a player's promote at ticks 9, 17, 25 and 33 after the hand-over was
+/// stored. The deadlines at ticks 16, 24 and 32 re-drive (the run 7, 15 and 23 ticks old); the deadline at tick 40
+/// re-homes the player to System 7 (31 ticks old, past the budget of 24). If System 7's realm has no live holder then,
+/// the hand-over re-drives until the deadline after its holder comes.
+#[must_use]
+pub(crate) fn no_copy_event(
+    run: &mut NoCopyRun,
+    state: &SagaState,
+    event: SagaEvent,
+    now: UniverseTick,
+    budget: u64,
+    target: Option<NodeId>,
+) -> SagaEvent {
+    let goes_on = run.fresh & waits_for_its_promote(state) & (event == SagaEvent::Timeout);
+    run.fresh = false;
+    run.since = run.since.filter(|_| goes_on);
+    let ripe = run
+        .since
+        .is_some_and(|since| now.0.saturating_sub(since.0) >= budget);
+    match target.filter(|_| ripe) {
+        Some(target) => {
+            run.since = None;
+            SagaEvent::ReHomeTo { target }
+        }
+        None => event,
+    }
+}
+
+/// ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): the event of a hand-over's
+/// deadline after every other rule gave `event`. Where the hand-over waits in `Promoting` with its promote acknowledged
+/// and the directory's head of its thing (`head`, the head's fence) names a fence newer than the hand-over's own, a later
+/// hand-over of the thing committed: the fence moves only by a hand-over of the thing (its commit, its re-home, or an
+/// abort that races a commit), and a hand-over's own re-home moves its own fence with it. That later hand-over replaced
+/// this one at the gateway (one open hand-over for each session), so this one's delivery can never come: the event is
+/// [`SagaEvent::Overtaken`], whatever the rules before gave, because each of their acts belongs to the later hand-over
+/// now. Else `event` stands. No new read: the scan reads the head for D-37's rules already. Monomorphic (HR5): each
+/// operand's outcomes are covered by the gates and the helper's table.
+///
+/// **Example.** A player re-homed to System 7 at fence 3 crosses into the galaxy again, and that hand-over commits at
+/// fence 4. At the older hand-over's next deadline the head names fence 4, so the event is `Overtaken`.
+#[must_use]
+pub(crate) fn overtaken_event(
+    state: &SagaState,
+    head: Option<Fence>,
+    event: SagaEvent,
+) -> SagaEvent {
+    let acknowledged_at = match *state {
+        SagaState::Promoting {
+            new_fence,
+            promote_acked: true,
+            ..
+        } => Some(new_fence),
+        _ => None,
+    };
+    let overtaken = acknowledged_at
+        .zip(head)
+        .is_some_and(|(own, head)| own.is_stale_against(head));
+    if overtaken {
+        SagaEvent::Overtaken
+    } else {
+        event
+    }
+}
+
 /// THE Slice 2a TIMEOUT PRODUCER (the R1 cure): inject `SagaEvent::Timeout` into every live saga whose
 /// `now - since` reached its phase deadline, so a lost saga-ack RE-DRIVES (post-commit) or ABORTS
 /// (pre-freeze) instead of PARKING forever. Phase-agnostic — ONE scan, ONE injected event; the FSM's
@@ -132,6 +229,8 @@ pub(crate) fn scan_deadlines(
     let roster = &runtime.roster;
     let req = CapRequest::default();
     let mut due: Vec<(TransferId, SagaEvent)> = Vec::new();
+    // ★ F7-1: the hand-overs that a run of "no copy" answers re-homes at this scan.
+    let mut no_copy_rehomes = 0_u64;
     for (transfer, live) in runtime.sagas.iter_mut() {
         if now.0.saturating_sub(live.since.0) >= deadline_for(&live.state, &tuning) {
             live.since = now; // re-arm BEFORE delivery — one fire per window, never a per-tick storm
@@ -139,9 +238,8 @@ pub(crate) fn scan_deadlines(
             // stale `ctx.dest`, so a re-home fires AT MOST once — the next fire sees the live target). The
             // `ctx.dest` fallback covers a (transient) subject with no directory record. `dir.head` is a
             // shared reborrow disjoint from `runtime.sagas.iter_mut()` (dir is a separate param).
-            let subject_owner = dir
-                .head(live.ctx.subject)
-                .map_or(live.ctx.dest, |r| r.authority.node());
+            let head = dir.head(live.ctx.subject);
+            let subject_owner = head.map_or(live.ctx.dest, |r| r.authority.node());
             // The forward-re-home target's ONLY lawful value (see `select_rehome_target`): the live
             // directory owner of the stashed pose's OWN realm — the node whose `place_arriving_pose`
             // accepts that frame. Resolved from the SAME fenced directory as every authority answer.
@@ -169,11 +267,33 @@ pub(crate) fn scan_deadlines(
                 live.adopt.is_some(),
                 reassign_horizon,
             );
-            // ★ F6-2: a hand-over whose session ended takes its end in place of the deadline event.
-            let event = session_event(&live.state, &live.ctx, dir, event);
-            due.push((*transfer, event));
+            // ★ F7-1 (ruling PH60; §3.90 item 3 (c)): a run of "no copy" answers re-homes the thing to the live owner of
+            // the realm of its flushed place (the lower realm of the crossing: the source when the thing goes up, the
+            // destination when it goes down; `stub::conversion`'s two cases). The target is read only where the run is
+            // fresh: the one rule of D-37's cell 2 (`select_rehome_target`).
+            let target = live
+                .no_copy
+                .fresh
+                .then(|| select_rehome_target(&req, pose_realm_owner, roster, &runtime.liveness))
+                .flatten();
+            let ran = no_copy_event(
+                &mut live.no_copy,
+                &live.state,
+                event,
+                now,
+                tuning.abort_deadline_ticks,
+                target,
+            );
+            // ★ F6-2: a hand-over whose session ended takes its end in place of the deadline event (a run's re-home
+            // too: a log-out ends the thing's stay).
+            let ended = session_event(&live.state, &live.ctx, dir, ran);
+            // ★ F7-1 PART (d) (ruling PH60; §3.90 item 3 (d)): the overtaken end, the scan's last rule (no new read).
+            let last = overtaken_event(&live.state, head.map(|r| r.fence), ended);
+            no_copy_rehomes += u64::from((ran != event) & (ended == ran) & (last == ended));
+            due.push((*transfer, last));
         }
     }
+    runtime.promote_no_copy_rehomes += no_copy_rehomes;
     for (transfer, event) in due {
         // Count the resolution (orchestrator-side anti-vacuity) BEFORE delivery; the resolution arm is
         // terminal-on-first-fire (the saga tombstones), so each resolved batch counts exactly once.
@@ -186,6 +306,8 @@ pub(crate) fn scan_deadlines(
             SagaEvent::SourceUnreachablePreAdopt => runtime.batch_lost_source_crash += 1,
             // ★ F6-2 (ruling PH56): the end of a hand-over whose session ended (terminal on its first fire).
             SagaEvent::SessionEnded => runtime.sessions_ended += 1,
+            // ★ F7-1 part (d) (ruling PH60): the overtaken end (terminal on its first fire).
+            SagaEvent::Overtaken => runtime.hand_overs_overtaken += 1,
             _ => {}
         }
         deliver(runtime, dir, outbox, epoch, now, transfer, event);
