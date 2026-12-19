@@ -3034,3 +3034,69 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   death, but its re-home rule reads a signal that ends about 7 ticks after the latch, and the rule needs that signal at
   each deadline for 24 ticks. So the re-home never fires, and the hand-over waits for ever with the player's bytes.
   After F8-1 the rule reads the latch, and the re-home brings the player back to a live shard.
+
+### PH59's build: F8-1, the dead-shard rules of a hand-over read the latch, past D-3's reassign horizon (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH60's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55 and PH57, by the step 1 plan's §3.89 (the design and its
+  gates before the code, the red runs first; item 8 holds the runs). No new field, arm, minor or row, so no SL6
+  question. COMMITTED AND PUSHED on PH60's word.
+- ★ THE RULE: each dead-shard rule of a hand-over (a promote of the destination when the source is dead, a re-home when
+  the destination is dead, the abandon of a loose batch, the end of a wait) reads the orchestrator's latch of the death,
+  never its pulse (the pulse ended about 7 ticks after the latch with the shipped re-dials, so no rule acted: N9). A
+  rule acts only past D-3's reassign horizon of that death (`now > F + lease_ttl + max_self_fence_grace`, F the first
+  notice of the run that set the latch), as D-3's reaper does; the abort budget stays. The rule names no kind of thing
+  and no kind of realm: a player, a hull and a crate meet it (PH55).
+- ★ WHY THE HORIZON: a dead shard sent nothing after F, so it fenced its realm by D-3's own bound before the horizon (F
+  + 123 ticks against F + 140 in the rigs). A shard that comes back within the horizon removes the latch with its first
+  message, and the hand-over goes on with it. Where the renewals are off, the horizon is 0.
+- ★ THE RUNS: every unit gate and both N9 pins PASS; each of the three controls FAILED as predicted. The full sweep (run
+  14, the same 600 seeds as run 13): 313 red seeds against 349, no N9 line (52 seeds in run 13), and each red seed
+  carries a registered item. A hand-over toward a dead shard now ends 148 to 155 ticks after the death's first held
+  message (7.4 to 7.75 s at 20 ticks a second). Control (1), F6-1's order to demote off, now shows its effect (5 seeds
+  with two holders and no N1 line, against 2): the re-home fires.
+- ★ WHAT THE RUNS SHOW NOW (registered items, not new): 29 seeds hold an accounted (oooo) loss (the abandon drops a
+  crate that its living source holds: the owner's question Q1); N3 in 9 seeds against 6; N6's pin shows N6's loss again;
+  N10 in 3 seeds against 10, each with a cut longer than the horizon (2 new seeds and one of run 13's; the pause,
+  F8-3); D-PHYS-1 (mmmmm) RUN for the first time (a former destination keeps a fenced arrival copy after a re-home).
+- ★ ONE PREDICTION FAILED AS WRITTEN: an older test recorded a death and scanned at the same tick, an order that the
+  runtime never runs (the scan of a tick runs before its inbox); the test is corrected, with the reason in its comment.
+  H23, a correction of the sweep's tool: B_end is 639 ticks (539 before), with the cadence between the latch and the
+  first deadline that sees it.
+- Registered: D-PHYS-1 (llllll) the launcher's word that a process is gone could skip the horizon; (mmmmmm) a late
+  answer after a one-way heal re-arms a holder's fence clock late (read in the code, NOT RUN).
+- Owed: HR5's coverage of F8-1, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): F7-1 with N3 and N5.
+- Example: the galaxy's shard dies after a player's crossing from System 7 into it commits. Before F8-1 the hand-over
+  waited for ever with the player's bytes. Now the orchestrator waits about 7.5 s, the time in which a shard that is
+  only cut off fences its realm, and then the re-home brings the player back to System 7 from its flushed place.
+
+## PH60. COMMIT AND PUSH F8-1; PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH59's build (F8-1, N9's cure) and its question ("May I commit F8-1 (the code,
+  the tests and the records) as one commit on the branch `mc/native-6073641305012099-1797002629876`, and push that
+  commit to the same branch on the remote?"): *"Yes, then proceed"*
+  1. ★ COMMIT AND PUSH: PH59's build, F8-1 (the step 1 plan's §3.89), with D-PHYS-1 (llllll) and (mmmmmm) registered, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `a5cfb0f0` with no rebase. Nothing
+     merges into `perf` (PH7). The commit adds the two N9 pins, red on `a5cfb0f0` and green with F8-1; the sweep's other
+     14 pins keep their state (13 red by design, (ll)'s green), and the sweep's six parts stay red by design until their
+     cures. The commit's hash goes into the records of the next build.
+  2. ★ A COUNT CORRECTED BEFORE THE COMMIT: the records said that 7 of run 13's 10 seeds with N10 lose their N10 line on
+     F8-1's build. The logs show 9: 2 seeds pass, and 7 show only items that they had in run 13 too. The tenth (planet
+     seed 0x4eed00096) keeps N10 with a cut longer than the horizon. The step 1 plan's §3.89 item 8, DEFERRED (hhhhhh)
+     and PH59's build are corrected; the track's report gave the corrected count.
+  3. ★ THE MARKERS: in the records of F8-1, each "not committed" now reads "committed and pushed on PH60's word".
+  4. ★ PROCEED: the plan's next item by §3.88 section 9 is class 1's F7-1 with N3 and N5 (D-PHYS-1 (ff), (zzzzz) and
+     (bbbbbb)): a promote is acknowledged only by a shard that holds the thing, and a refusal after the commit brings
+     the thing back to the realm that it came from. Its design and gates come first (the step 1 plan's §3.90), then its
+     red run, then the build (PH-Q14).
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F8-1 and of S0's harness,
+     the cluster gates (B74), the move onto the new `perf`, the owner's question Q1 ((oooo): the abandon at a living
+     source) and the rulings that the pause reads again (D-7's declared drop, D-37's cell 1). Each one waits for its own
+     word.
+  6. FOUND AT THE FETCH: the remote `perf` is at `a27c3f7f` (B410 to B412: the night flash in the clouds' march, rain
+     only from a cloud, Fresnel puddles and ice). It changes no file of the crossing, of the law or of the tests.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48 and PH55, SL6 for each new message or field, no
+  commit or push without the owner's word, B74, PH-Q14.
+- Example: a player walks from System 7 into the galaxy, and the galaxy's shard crashes during the crossing. The
+  galaxy's new life holds no copy of the player, but it acknowledges the promote, and the hand-over releases the
+  player's bytes: no shard holds the player (N5). After F7-1 the new life refuses the promote, and the hand-over keeps
+  the bytes until a holder takes them.

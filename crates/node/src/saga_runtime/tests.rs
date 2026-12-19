@@ -51,6 +51,10 @@ use vd_wire::seams::transfer_control::{
 /// ★ SLICE 2's PART 2g (the step 1 plan's §3.75): G-STORE-COUNT, and the timing reading of the deadline scan.
 mod burst;
 
+/// ★ F8-1, N9's cure (ruling PH59; the step 1 plan's §3.89): the dead-shard rules of a hand-over read the latch, past
+/// D-3's reassign horizon.
+mod n9;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -1720,8 +1724,9 @@ fn rehydrate_keeps_the_configured_liveness_margin() {
     // on the first) — proving the configured margin survived the kill-9 recover.
     let mut runtime = rig.orch.world_mut().resource_mut::<SagaRuntimeRes>();
     runtime.liveness.record_unreachable(SOURCE, UniverseTick(1));
+    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch is the one death that a rule reads.
     assert!(
-        !runtime.liveness.is_confirmed_dead(SOURCE, UniverseTick(1)),
+        !runtime.liveness.is_latched_dead(SOURCE),
         "the recovered orchestrator kept its configured n = 3 margin, not the n = 1 default"
     );
 }
@@ -1782,7 +1787,6 @@ fn a_send_shed_is_counted_and_never_confirms_a_live_peer_dead() {
     let (world, schedule) = rig.orch.parts_mut();
     schedule.run(world);
 
-    let now = rig.orch.world_mut().resource::<ClockSample>().universe_tick;
     let runtime = rig.orch.world_mut().resource::<SagaRuntimeRes>();
     assert_eq!(
         runtime.sends_shed(),
@@ -1794,8 +1798,9 @@ fn a_send_shed_is_counted_and_never_confirms_a_live_peer_dead() {
         0,
         "no shed ever incremented liveness_notices — proof none reached record_unreachable"
     );
+    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch is the one death that a rule reads.
     assert!(
-        !runtime.liveness.is_confirmed_dead(DEST, now),
+        !runtime.liveness.is_latched_dead(DEST),
         "a burst of sheds must NEVER confirm a live peer dead (the false-confirm cure)"
     );
 }
@@ -1908,9 +1913,9 @@ fn should_reap_requires_quiesced_past_deadline_and_latched_dead() {
 
 #[test]
 fn confirmed_dead_latch_sets_at_n_and_survives_a_window_reset_until_ack() {
-    // The MONOTONE latch: set the tick consecutive reaches `n`, PRESERVED across a window reset (which
-    // expires the freshness-gated pulse), cleared only by a live inbound. This is what lets `should_reap`
-    // gate on it at the ttl+max horizon without the pulse having expired.
+    // The MONOTONE latch: set the tick consecutive reaches `n`, PRESERVED across a window reset, cleared only
+    // by a live inbound. This is what lets `should_reap` gate on it at the ttl+max horizon. ★ CORRECTED by F8-1
+    // (ruling PH59; the step 1 plan's §3.89): the freshness-gated pulse is gone, so its asserts are gone.
     let tuning = LivenessTuning {
         n_consecutive_unreachable: 3,
         unreachable_window_ticks: 10,
@@ -1922,21 +1927,15 @@ fn confirmed_dead_latch_sets_at_n_and_survives_a_window_reset_until_ack() {
     lv.record_unreachable(node, UniverseTick(0));
     lv.record_unreachable(node, UniverseTick(1));
     assert!(!lv.is_latched_dead(node), "2 < n=3: not yet latched");
-    assert!(!lv.is_confirmed_dead(node, UniverseTick(1)));
-    // The 3rd consecutive within the window → LATCHED (the pulse is also true right now).
+    // The 3rd consecutive within the window → LATCHED.
     lv.record_unreachable(node, UniverseTick(2));
     assert!(
         lv.is_latched_dead(node),
         "consecutive reached n=3 → latched"
     );
-    assert!(lv.is_confirmed_dead(node, UniverseTick(2)));
-    // A notice FAR past the window RESETS the run (100 - 2 > window 10 ⇒ consecutive back to 1), so the
-    // PULSE expires — but the monotone latch stays set (the whole point).
+    // A notice FAR past the window RESETS the run (100 - 2 > window 10 ⇒ consecutive back to 1) — but the
+    // monotone latch stays set (the whole point).
     lv.record_unreachable(node, UniverseTick(100));
-    assert!(
-        !lv.is_confirmed_dead(node, UniverseTick(100)),
-        "pulse expired: consecutive reset to 1 < n"
-    );
     assert!(
         lv.is_latched_dead(node),
         "the monotone latch survives the reset"
@@ -1946,13 +1945,73 @@ fn confirmed_dead_latch_sets_at_n_and_survives_a_window_reset_until_ack() {
     assert!(!lv.is_latched_dead(node), "record_ack un-latches");
 }
 
+/// ★ G-LATCH-ANCHOR (F8-1; ruling PH59; the step 1 plan's §3.89 item 4): the latch keeps the anchor of its death — the
+/// first notice of the run that set it — through the resets of the run and through a later run that reaches `n` again;
+/// an inbound removes both; a new death takes its own anchor; the reassign horizon is strict. PREDICTED before the run:
+/// no anchor before the latch; the anchor 7 at the latch (tick 31), after the resets at ticks 63 and 127, and after a
+/// second full run (ticks 127, 135, 151); not past a horizon of 140 at tick 147, past it at tick 148; after the inbound
+/// no latch and no horizon; the next death anchored at its own first notice, tick 207.
+///
+/// **Example.** The galaxy's shard dies: its first notice comes at tick 7 and its latch at tick 31. The later notices
+/// start new runs, but the death stays anchored at tick 7, so a hand-over's rules may act from tick 148.
+#[test]
+fn g_latch_anchor_is_the_first_notice_of_the_latching_run() {
+    let mut lv = LivenessTracker::new(LivenessTuning {
+        n_consecutive_unreachable: 3,
+        unreachable_window_ticks: 30,
+        retry_delay_ticks_hint: 10,
+    });
+    let node = NodeId(5);
+    for t in [7, 15] {
+        lv.record_unreachable(node, UniverseTick(t));
+    }
+    let before = lv.latched_since(node);
+    lv.record_unreachable(node, UniverseTick(31));
+    let at_latch = lv.latched_since(node);
+    for t in [63, 127, 135, 151] {
+        lv.record_unreachable(node, UniverseTick(t));
+    }
+    let after_runs = lv.latched_since(node);
+    let horizon = (
+        lv.past_reassign_horizon(node, UniverseTick(147), 140),
+        lv.past_reassign_horizon(node, UniverseTick(148), 140),
+    );
+    lv.record_ack(node);
+    let after_ack = (
+        lv.is_latched_dead(node),
+        lv.past_reassign_horizon(node, UniverseTick(1_000), 140),
+    );
+    for t in [207, 215, 231] {
+        lv.record_unreachable(node, UniverseTick(t));
+    }
+    assert_eq!(
+        (
+            before,
+            at_latch,
+            after_runs,
+            horizon,
+            after_ack,
+            lv.latched_since(node)
+        ),
+        (
+            None,
+            Some(UniverseTick(7)),
+            Some(UniverseTick(7)),
+            (false, true),
+            (false, false),
+            Some(UniverseTick(207))
+        ),
+        "(before the latch, at it, after the later runs, the horizon at 147 and 148, after the inbound, a new death)"
+    );
+}
+
 #[test]
 fn should_reap_reaps_at_ttl_plus_max_after_the_pulse_expires_never_before() {
     // The Strong-AND split-brain guarantee + attack-1 orphan cure, together: (a) the reassign deadline is
     // `lease_expires + max` (NOT the old lapse@ttl that raced the holder's `grace` self-fence), so a
     // lapsed+latched owner is NOT reaped anywhere in (lease_expires, lease_expires+max]; (b) at the horizon
-    // the freshness-gated PULSE has long expired, but the MONOTONE latch persists, so failover COMPLETES
-    // (the key IS reaped) — no permanent orphan.
+    // the run has long gone stale, but the MONOTONE latch persists, so failover COMPLETES (the key IS reaped)
+    // — no permanent orphan. ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the pulse is gone.
     let tuning = LivenessTuning {
         n_consecutive_unreachable: 1,
         unreachable_window_ticks: 10,
@@ -1981,12 +2040,8 @@ fn should_reap_reaps_at_ttl_plus_max_after_the_pulse_expires_never_before() {
         !should_reap_with(&rec, UniverseTick(350), &lv, quiesced, max, &|_n| false),
         "not reaped AT the horizon (<=)"
     );
-    // At horizon+1 the PULSE is long dead (351 - 5 = 346 ≫ window 10) ...
-    assert!(
-        !lv.is_confirmed_dead(dead, UniverseTick(351)),
-        "the pulse has expired"
-    );
-    // ... but the LATCH persists ⇒ should_reap reaps (failover completes, no orphan).
+    // At horizon+1 the run is long stale (351 - 5 = 346 ≫ window 10), but the LATCH persists ⇒ should_reap
+    // reaps (failover completes, no orphan).
     assert!(should_reap_with(
         &rec,
         UniverseTick(351),
@@ -2903,7 +2958,11 @@ fn scan_deadlines_self_promotes_a_demoting_saga_with_a_confirmed_dead_source() {
         },
         UniverseTick(0),
     );
-    runtime.liveness.record_unreachable(SOURCE, UniverseTick(8)); // confirmed dead (n == 1)
+    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89 item 8): the notice comes in the inbox of tick 7, and
+    // the scan of tick 8 reads it, as `drive_sagas` runs them (the scan of a tick before its inbox). The test recorded
+    // the notice at tick 8 and scanned at tick 8, an order that the runtime never runs; the reassign horizon is strict
+    // (`now > F`, as the reaper's), so that scan read a death not past its horizon and re-drove the demote.
+    runtime.liveness.record_unreachable(SOURCE, UniverseTick(7)); // confirmed dead (n == 1)
     let mut outbox = OutboundBox::default();
     scan_deadlines(
         &mut runtime,
@@ -2961,7 +3020,7 @@ fn select_rehome_target_takes_only_the_pose_realms_live_capable_owner() {
     // considered (the realm-blind pick was the audit's critical: a receiver refuses a pose it
     // cannot place, so only the placeable owner may be named).
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness, UniverseTick(5)),
+        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness),
         Some(NodeId(4)),
         "the pose realm's live capable owner is the target"
     );
@@ -2969,20 +3028,20 @@ fn select_rehome_target_takes_only_the_pose_realms_live_capable_owner() {
     // live capable nodes in the roster.
     liveness.record_unreachable(NodeId(4), UniverseTick(5));
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness, UniverseTick(5)),
+        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness),
         None,
         "a dead owner parks the saga; no realm-blind fallback exists"
     );
     // An INCAPABLE owner (profile cannot satisfy the caps) ⇒ None — never a forced re-home.
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(3)), &roster, &liveness, UniverseTick(5)),
+        select_rehome_target(&req, Some(NodeId(3)), &roster, &liveness),
         None,
         "an incapable owner parks the saga"
     );
     // An owner ABSENT from the static roster (a demand-spawned shard) is accepted: hosting the
     // pose's realm is the strongest capability statement available.
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(77)), &roster, &liveness, UniverseTick(5)),
+        select_rehome_target(&req, Some(NodeId(77)), &roster, &liveness),
         Some(NodeId(77)),
         "a demand-spawned owner outside the roster is accepted"
     );
@@ -2998,13 +3057,7 @@ fn select_rehome_target_parks_without_a_pose_realm_owner_and_serves_an_empty_req
     // NO resolvable pose-realm owner (no stashed pose / a frame with no single realm owner /
     // no directory record) ⇒ None — the saga PARKS honestly; the roster is never scanned.
     assert_eq!(
-        select_rehome_target(
-            &CapRequest::default(),
-            None,
-            &only_stub,
-            &liveness,
-            UniverseTick(0)
-        ),
+        select_rehome_target(&CapRequest::default(), None, &only_stub, &liveness),
         None,
         "no placeable owner ⇒ park; there is no realm-blind fallback"
     );
@@ -3014,8 +3067,7 @@ fn select_rehome_target_parks_without_a_pose_realm_owner_and_serves_an_empty_req
             &CapRequest::default(),
             Some(NodeId(3)),
             &only_stub,
-            &liveness,
-            UniverseTick(0)
+            &liveness
         ),
         Some(NodeId(3)),
         "an empty bare-point req is satisfied by the live stub owner"
@@ -3053,6 +3105,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy dest clears the stale abort budget");
@@ -3073,6 +3126,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -3092,6 +3146,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -3112,6 +3167,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -3134,6 +3190,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         DEST,
         None,
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4114,6 +4171,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy source clears the stale budget");
@@ -4134,6 +4192,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4153,6 +4212,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4174,6 +4234,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::SourceUnreachablePreAdopt);
     assert_eq!(dos, None, "the resolution clears the budget");
@@ -4198,6 +4259,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4224,6 +4286,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         DEST,
         Some(NodeId(9)),
         true,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4266,6 +4329,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         (ev, dos),
@@ -4286,6 +4350,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     let past = rehome_event_for(
         &promote_alone,
@@ -4299,6 +4364,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         (first, past),
@@ -4330,8 +4396,8 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     // keyed by the confirmed-dead NODE, so a CAUSE-SWITCH (the DEST is confirmed dead → the dest
     // RECOVERS → the SOURCE is confirmed dead) RE-ANCHORS the destructive-resolution budget to `now`
     // instead of measuring the source's restart-race grace from the DEST's stale first-dead tick. A
-    // POST-adopt phase (AwaitPromote) is used because its orch->source egress makes
-    // `is_confirmed_dead(source)` reachable-NOW — the pre-fix shared anchor would fire early.
+    // POST-adopt phase (AwaitPromote) is used because its orch->source egress makes the source's death
+    // reachable-NOW — the pre-fix shared anchor would fire early.
     let tuning = SagaTuning::default(); // abort_deadline = 24
     let c = ctx(DurabilityClass::Transient, Fence(1));
     let state = SagaState::BatchHandoff {
@@ -4358,6 +4424,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4383,6 +4450,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4408,6 +4476,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         DEST,
         Some(NodeId(9)),
         false,
+        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4489,7 +4558,7 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
 
     // First due scan (tick 8): source confirmed dead but the restart-race budget has not elapsed → the
     // (AwaitAdopt, Timeout) re-drive, which CA-1 S3 makes emit the `ReSolicitBatch` liveness PROBE to the
-    // SOURCE (the egress that makes `is_confirmed_dead(source)` reachable — proves the FSM arm + executor).
+    // SOURCE (the egress that makes the source's death reachable — proves the FSM arm + executor).
     // ★ CORRECTED by slice 2's part 2d (ruling PH49; the step 1 plan's §3.65 item 3): the re-drive sends D5's
     // re-solicit in place of the probe; its send outcome still tells a dead source.
     let mut outbox = OutboundBox::default();
@@ -4794,28 +4863,31 @@ fn pre_scan_latch_suppresses_the_await_adopt_over_discard_on_the_maturity_tick()
 #[test]
 fn liveness_tracker_confirms_only_after_n_consecutive_within_the_window() {
     // D-3 CSCALE-1: a peer is CONFIRMED dead only after `n_consecutive_unreachable` notices within the
-    // window — a single blip never confirms. Covers: not-in-seen, not-enough, enough+fresh→confirmed,
-    // stale (not-fresh), and clear-on-ack.
+    // window — a single blip never confirms. Covers: not-in-seen, not-enough, enough→latched, the latch past
+    // the window, and clear-on-ack. ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch, never
+    // the freshness-gated pulse, is the one death that a rule reads.
     let mut t = LivenessTracker::new(LivenessTuning {
         n_consecutive_unreachable: 3,
         unreachable_window_ticks: 10,
         retry_delay_ticks_hint: 2,
     });
     let n = NodeId(5);
-    // Not in the tracker → not confirmed (the None arm).
-    assert!(!t.is_confirmed_dead(n, UniverseTick(0)));
+    // Not in the tracker → not latched (the None arm).
+    assert!(!t.is_latched_dead(n));
     // One notice → consecutive 1 < 3 → not enough.
     t.record_unreachable(n, UniverseTick(1));
-    assert!(!t.is_confirmed_dead(n, UniverseTick(1)));
-    // Two more within the window → consecutive 3 >= 3 + fresh → confirmed (the existing-entry increment).
+    assert!(!t.is_latched_dead(n));
+    // Two more within the window → consecutive 3 >= 3 → latched (the existing-entry increment), anchored at
+    // the run's first notice.
     t.record_unreachable(n, UniverseTick(2));
     t.record_unreachable(n, UniverseTick(3));
-    assert!(t.is_confirmed_dead(n, UniverseTick(3)));
-    // STALE: far past the window from the run's first notice (tick 1) → not fresh → not confirmed.
-    assert!(!t.is_confirmed_dead(n, UniverseTick(1 + 11)));
+    assert_eq!(t.latched_since(n), Some(UniverseTick(1)));
+    // Far past the window from the run's first notice: the latch has no freshness term, it stands.
+    assert!(!t.past_reassign_horizon(n, UniverseTick(1 + 11), 11));
+    assert!(t.past_reassign_horizon(n, UniverseTick(1 + 12), 11));
     // CLEAR-ON-ACK: a successful inbound un-marks the recovered peer.
     t.record_ack(n);
-    assert!(!t.is_confirmed_dead(n, UniverseTick(3)));
+    assert!(!t.is_latched_dead(n));
     // record_ack is idempotent (clearing an absent node is a no-op).
     t.record_ack(n);
 }
@@ -4830,15 +4902,18 @@ fn liveness_tracker_resets_a_run_whose_window_elapsed() {
         retry_delay_ticks_hint: 2,
     });
     let n = NodeId(7);
+    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch, never the pulse, so the reset is read
+    // on a run that has not latched yet.
     t.record_unreachable(n, UniverseTick(1)); // run starts: consecutive 1, first = 1
-    t.record_unreachable(n, UniverseTick(2)); // within window: consecutive 2
-    assert!(t.is_confirmed_dead(n, UniverseTick(2)));
     // A notice at tick 10 (10 - 1 = 9 > window 5) RESETS the run to consecutive 1, first = 10.
     t.record_unreachable(n, UniverseTick(10));
     assert!(
-        !t.is_confirmed_dead(n, UniverseTick(10)),
+        !t.is_latched_dead(n),
         "the reset run has only 1 notice (< 2) — a stale run is not a confirmation"
     );
+    // The reset run's second notice latches the death, anchored at the reset run's first notice.
+    t.record_unreachable(n, UniverseTick(12));
+    assert_eq!(t.latched_since(n), Some(UniverseTick(10)));
 }
 
 #[test]
@@ -4856,10 +4931,9 @@ fn set_liveness_tuning_raises_the_confirmation_threshold() {
     runtime
         .liveness
         .record_unreachable(NodeId(9), UniverseTick(1));
+    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch is the one death that a rule reads.
     assert!(
-        !runtime
-            .liveness
-            .is_confirmed_dead(NodeId(9), UniverseTick(1)),
+        !runtime.liveness.is_latched_dead(NodeId(9)),
         "after re-tuning to n = 3, one notice is below the confirmation threshold"
     );
 }
@@ -6044,7 +6118,7 @@ fn scan_deadlines_reemits_while_owned_then_reaps_when_the_subject_leaves() {
     // D2: two cadence-spaced scans re-emit twice while the source still owns the subject; then the
     // subject leaves the source (re-homed away → head no longer resolves to SOURCE) and the third scan
     // reaps. Proves the re-emit obligation persists on a LIVE-or-recovering owner and only drains once
-    // the entity has genuinely moved (the adversary-review-HIGH fix: not the `is_confirmed_dead` pulse).
+    // the entity has genuinely moved (the adversary-review-HIGH fix: not a liveness pulse).
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // redrive = 8
     let transfer = crossing_xfer();
     seed_pending_reply(&mut runtime, transfer);

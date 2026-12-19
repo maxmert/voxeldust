@@ -50,8 +50,9 @@ pub(crate) fn deadline_for(state: &SagaState, tuning: &SagaTuning) -> u64 {
 
 /// The dead-aware deadline event for a due saga (D-7d transient hand-off + D-3 liveness discriminator +
 /// D-37 durable re-home), hoisted out of [`scan_deadlines`] so the scan stays a branchless dispatch and
-/// every branch is covered in ONE monomorphic place (HR5). A re-drive toward a CONFIRMED-DEAD participant
-/// (`is_confirmed_dead` — the evidence-gated run, NOT a single blip) becomes a RESOLUTION instead of
+/// every branch is covered in ONE monomorphic place (HR5). A re-drive toward a LATCHED-DEAD participant
+/// (`is_latched_dead` — the evidence-gated run, NOT a single blip; ★ F8-1, ruling PH59, the step 1 plan's §3.89: the
+/// latch, past D-3's reassign horizon of the death, never the freshness-gated pulse) becomes a RESOLUTION instead of
 /// looping at a corpse forever; a healthy slow peer (no kill ⇒ no NodeUnreachable run ⇒ never confirmed)
 /// only ever re-drives via plain `Timeout`. SOURCE-dead is the cheap NON-destructive path (self-promote
 /// the already-committed dest/batch — the demote toward the corpse is moot, its claim excluded by the
@@ -121,6 +122,9 @@ pub(crate) fn scan_deadlines(
     now: UniverseTick,
 ) {
     let tuning = runtime.tuning;
+    // ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): D-3's reassign horizon, read once a scan (0 where the
+    // renewals are off). Every dead-shard rule of a hand-over acts only past it.
+    let reassign_horizon = dir.tuning().reassign_horizon_ticks();
     // Bound the re-home inputs ONCE outside the loop (BTreeMap is not Copy → shared ref; `req` is the
     // subject's required caps — empty for a P3 bare-point Entity, the D-31 KindDef seam, one home no
     // inline). `&runtime.roster` is a sound disjoint partial borrow alongside `runtime.sagas.iter_mut()`,
@@ -163,6 +167,7 @@ pub(crate) fn scan_deadlines(
                 subject_owner,
                 pose_realm_owner,
                 live.adopt.is_some(),
+                reassign_horizon,
             );
             // ★ F6-2: a hand-over whose session ended takes its end in place of the deadline event.
             let event = session_event(&live.state, &live.ctx, dir, event);
@@ -190,8 +195,8 @@ pub(crate) fn scan_deadlines(
     // `sagas`), run AFTER the `due` drain. Per entry: (1) REAP when the subject NO LONGER belongs to
     // `source` (`dir.head(subject) != source`) — the abort is then MOOT: D-37 has re-homed the dead
     // source's entity, OR it transferred away, so the source's stale crossing latch is irrelevant. This is
-    // the SAME "entity left the owner" fact D-37's re-home discharges, NOT the `is_confirmed_dead` PULSE
-    // (which flips true on a transient blip AND EXPIRES on recovery — so it would reap a briefly-blipped-
+    // the SAME "entity left the owner" fact D-37's re-home discharges, NOT a liveness PULSE (one that flips
+    // true on a transient blip AND EXPIRES on recovery would reap a briefly-blipped-
     // then-RECOVERED source's live latch-clear obligation BEFORE re-home ever completes, stranding the
     // entity at the boundary; adversary-review HIGH). A recovered source still owns the subject → head
     // stays `source` → the reply keeps re-emitting until that source acks. (2) else RE-EMIT

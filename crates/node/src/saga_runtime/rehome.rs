@@ -120,6 +120,46 @@ pub(crate) fn dest_holds_the_batch(phase: BatchHandoffPhase, dest_adopted: bool)
     }
 }
 
+/// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): WHAT A DEADLINE OF A HAND-OVER READS ABOUT ONE PARTY.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PartyDeath {
+    /// The party is not latched dead: no evidence, a run short of `n`, or an inbound that cleared it.
+    Alive,
+    /// The party is latched dead, but its abort budget or D-3's reassign horizon of its death has not passed.
+    Waiting,
+    /// The party is latched dead, past both its budget and the horizon: a dead-shard rule acts.
+    Past,
+}
+
+/// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): THE ONE READING OF A PARTY'S DEATH at a hand-over's deadline,
+/// for every dead-shard rule, whatever the thing and the realms. The death is the LATCH (never a pulse), and a rule acts
+/// only where BOTH terms passed: the abort `budget` from the first deadline that saw the death (the anchor, kept by
+/// [`dead_budget_elapsed`]; D-37's cell 1 passes 0), and D-3's reassign `horizon` from the death's first notice
+/// ([`LivenessTracker::past_reassign_horizon`]; 0 where the renewals are off). The anchor is touched only for a latched
+/// party, as before. Bitwise `&` (HR5): both terms are always read.
+///
+/// **Example.** The galaxy's shard dies. Its first notice comes at tick 1 007, its latch at tick 1 031: the deadlines from
+/// tick 1 032 read `Waiting`, and the first deadline after tick 1 147 reads `Past`.
+fn party_death(
+    liveness: &LivenessTracker,
+    anchor: &mut Option<(NodeId, UniverseTick)>,
+    node: NodeId,
+    now: UniverseTick,
+    budget: u64,
+    horizon: u64,
+) -> PartyDeath {
+    if !liveness.is_latched_dead(node) {
+        return PartyDeath::Alive;
+    }
+    let budget_passed = dead_budget_elapsed(anchor, node, now) >= budget;
+    let horizon_passed = liveness.past_reassign_horizon(node, now, horizon);
+    if budget_passed & horizon_passed {
+        PartyDeath::Past
+    } else {
+        PartyDeath::Waiting
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // the dead-aware decision needs the full saga + liveness + roster context
 pub(crate) fn rehome_event_for(
     state: &SagaState,
@@ -133,7 +173,9 @@ pub(crate) fn rehome_event_for(
     subject_owner: NodeId,
     pose_realm_owner: Option<NodeId>,
     dest_adopted: bool,
+    reassign_horizon: u64,
 ) -> SagaEvent {
+    let budget = tuning.abort_deadline_ticks;
     match state {
         // D-7d / R-6d3c transient batch hand-off: dest-dead abandons the source's retained copy; source-
         // dead splits BY PHASE — a POST-adopt phase self-promotes the dest (zero loss), PRE-adopt
@@ -149,10 +191,10 @@ pub(crate) fn rehome_event_for(
             // `AwaitAdopt` batch (`dest_adopted`, latched in the PRE-SCAN inbox pass), the DEST is the
             // holder-of-record: its fate decides, NOT the source's. So DEFER to the dest-death ladder for
             // that case and NEVER take the source-death resolution — because the AwaitAdopt re-solicit now
-            // makes `is_confirmed_dead(source)` reachable in AwaitAdopt (it was inert before), and letting
-            // the source `if` win would (a) over-discard a batch the dest holds when the dest is alive, and
-            // (b) WEDGE forever when BOTH are dead (the source arm returns a bare Timeout that the dest-dead
-            // `else if` can never reach). Deferring restores the pre-CA-1-S3 terminal: dest alive → re-drive
+            // makes the source's death reachable in AwaitAdopt (it was inert before), and letting the source's
+            // reading win would (a) over-discard a batch the dest holds when the dest is alive, and (b) WEDGE
+            // forever when BOTH are dead (the source's arm returns a bare Timeout that the dest's reading can
+            // never reach). Deferring restores the pre-CA-1-S3 terminal: dest alive → re-drive
             // (the drain advances the phase off the latched `BatchAdopted`, then the post-adopt self-promote
             // handles the dead source); dest dead → the budget-gated `DestUnreachable` abandon+tombstone
             // (admin-visible via `dest_unreachable_resolutions`). The source-death resolutions
@@ -161,56 +203,80 @@ pub(crate) fn rehome_event_for(
             // ★ D2b (slice 2; the step 1 plan's §3.61): `PromoteAlone` defers to the dest too
             // (`dest_holds_the_batch`), so the dead-source resolution counts once.
             let defer_to_dest = dest_holds_the_batch(*phase, dest_adopted);
-            if liveness.is_confirmed_dead(ctx.source, now) && !defer_to_dest {
+            // ★ F8-1 (§3.89 item 3): a party's death is its latch, past the budget AND D-3's reassign horizon; the
+            // source is never read while the dest holds the batch (reading it would re-anchor the budget and wedge).
+            let source = if defer_to_dest {
+                PartyDeath::Alive
+            } else {
                 // Keyed by ctx.source so a dest-dead-then-source-dead cause-switch re-anchors (does NOT
                 // measure the source's restart-race budget from the dest's stale first-dead observation).
-                if dead_budget_elapsed(dead_observed_since, ctx.source, now)
-                    >= tuning.abort_deadline_ticks
-                {
+                party_death(
+                    liveness,
+                    dead_observed_since,
+                    ctx.source,
+                    now,
+                    budget,
+                    reassign_horizon,
+                )
+            };
+            match source {
+                PartyDeath::Past => {
+                    *dead_observed_since = None;
                     match phase {
                         // PRE-adopt (`!defer_to_dest` ⇒ dest never adopted here): the dest never received
                         // the batch → discard-to-dest + count the source-crash loss.
-                        BatchHandoffPhase::AwaitAdopt => {
-                            *dead_observed_since = None;
-                            SagaEvent::SourceUnreachablePreAdopt
-                        }
+                        BatchHandoffPhase::AwaitAdopt => SagaEvent::SourceUnreachablePreAdopt,
                         // POST-adopt phase: the dest provably holds the batch → zero-loss self-promote.
-                        _ => {
-                            *dead_observed_since = None;
-                            SagaEvent::SourceUnreachable
-                        }
+                        _ => SagaEvent::SourceUnreachable,
                     }
-                } else {
-                    SagaEvent::Timeout // cheap re-drive while the restart-race budget accrues
                 }
-            } else if liveness.is_confirmed_dead(ctx.dest, now) {
-                // The dest is confirmed dead — the DESTRUCTIVE budget gate (a recoverable blip that clears
-                // in time never abandons a healthy dest). Reached for a post-adopt dest-death AND (via
-                // `defer_to_dest`) for the AwaitAdopt-adopted-then-dead double-crash: both abandon the
-                // source's retained copy + tombstone (the go-token can no longer promote a dead dest).
-                if dead_budget_elapsed(dead_observed_since, ctx.dest, now)
-                    >= tuning.abort_deadline_ticks
-                {
-                    SagaEvent::DestUnreachable
-                } else {
-                    SagaEvent::Timeout // cheap re-drive while the abort budget accrues (corpse won't ack)
-                }
-            } else {
-                *dead_observed_since = None; // neither confirmed dead (or deferring to a LIVE dest) → re-drive
-                SagaEvent::Timeout
+                // A cheap re-drive while the restart-race budget and the horizon accrue.
+                PartyDeath::Waiting => SagaEvent::Timeout,
+                // The dest's death — the DESTRUCTIVE gate (a recoverable blip that clears in time never abandons a
+                // healthy dest). Reached for a post-adopt dest-death AND (via `defer_to_dest`) for the
+                // AwaitAdopt-adopted-then-dead double-crash: both abandon the source's retained copy + tombstone.
+                PartyDeath::Alive => match party_death(
+                    liveness,
+                    dead_observed_since,
+                    ctx.dest,
+                    now,
+                    budget,
+                    reassign_horizon,
+                ) {
+                    PartyDeath::Past => SagaEvent::DestUnreachable,
+                    // A cheap re-drive while the budget and the horizon accrue (a corpse won't ack).
+                    PartyDeath::Waiting => SagaEvent::Timeout,
+                    PartyDeath::Alive => {
+                        *dead_observed_since = None; // neither latched dead (or deferring to a LIVE dest) → re-drive
+                        SagaEvent::Timeout
+                    }
+                },
             }
         }
         // D-37 CELL 1: a POST-commit `Demoting` saga whose SOURCE is confirmed dead self-promotes the
         // already-committed live dest (the ordered Demote toward the corpse will never ack). NON-destructive
         // — the directory already committed authority to the dest — so the cheap redrive deadline, no
         // budget. A live-but-slow source only re-drives (record_ack clears the evidence before confirmation).
-        SagaState::Demoting { .. } => {
-            if liveness.is_confirmed_dead(ctx.source, now) {
+        // ★ F8-1 (§3.89 item 3): no budget (0), but D-3's reassign horizon: the dest takes the thing only when the dead
+        // source has fenced its realm by D-3's own bound (before F8-1 it acted inside the pulse: N10's mechanism).
+        SagaState::Demoting { .. } => match party_death(
+            liveness,
+            dead_observed_since,
+            ctx.source,
+            now,
+            0,
+            reassign_horizon,
+        ) {
+            PartyDeath::Past => {
+                *dead_observed_since = None;
                 SagaEvent::SourceUnreachable
-            } else {
+            }
+            PartyDeath::Waiting => SagaEvent::Timeout,
+            PartyDeath::Alive => {
+                *dead_observed_since = None;
                 SagaEvent::Timeout
             }
-        }
+        },
         // D-37 CELL 2: a POST-commit `Promoting` saga whose committed DEST is confirmed dead FORWARD
         // re-homes onto a live capability-matched target — the dead dest can never `PromoteAck`, and
         // (unlike CELL 1's Demoting source-death) there is no already-committed live owner to self-promote
@@ -228,25 +294,29 @@ pub(crate) fn rehome_event_for(
         // the target's ack and, for a player, its picture's delivery come; ★ D-36 CURED by F4: each re-drive tells the
         // gateway where the player is). Checking `ctx.dest` would re-home EVERY fire (it stays
         // dead forever), bumping the fence past the journal-gated adopt into a FenceMismatch.
-        SagaState::Promoting { .. } => {
-            if liveness.is_confirmed_dead(subject_owner, now) {
-                // Keyed by subject_owner (the committed dead dest); a Promoting saga only ever times this
-                // one participant, but the keyed anchor keeps the budget honest if the owner ever changes.
-                if dead_budget_elapsed(dead_observed_since, subject_owner, now)
-                    >= tuning.abort_deadline_ticks
-                {
-                    match select_rehome_target(req, pose_realm_owner, roster, liveness, now) {
-                        Some(target) => SagaEvent::ReHomeTo { target },
-                        None => SagaEvent::Timeout, // no capable live target → stay parked
-                    }
-                } else {
-                    SagaEvent::Timeout // cheap re-drive while the abort budget accrues (dead dest won't ack)
+        SagaState::Promoting { .. } => match party_death(
+            liveness,
+            dead_observed_since,
+            // Keyed by subject_owner (the committed dead dest); a Promoting saga only ever times this
+            // one participant, but the keyed anchor keeps the budget honest if the owner ever changes.
+            subject_owner,
+            now,
+            budget,
+            reassign_horizon,
+        ) {
+            PartyDeath::Past => {
+                match select_rehome_target(req, pose_realm_owner, roster, liveness) {
+                    Some(target) => SagaEvent::ReHomeTo { target },
+                    None => SagaEvent::Timeout, // no capable live target → stay parked
                 }
-            } else {
+            }
+            // A cheap re-drive while the budget and the horizon accrue (a dead dest won't ack).
+            PartyDeath::Waiting => SagaEvent::Timeout,
+            PartyDeath::Alive => {
                 *dead_observed_since = None; // dest healthy/recovered → clear stale budget, re-drive
                 SagaEvent::Timeout
             }
-        }
+        },
         // Every other phase (pre-commit + the forward-only Swapping/Releasing tail + the transient ReHoming
         // CAS-in-flight) → the idempotent Timeout re-drive.
         _ => SagaEvent::Timeout,
@@ -276,10 +346,10 @@ pub(crate) fn select_rehome_target(
     pose_realm_owner: Option<NodeId>,
     roster: &BTreeMap<NodeId, ShardProfile>,
     liveness: &LivenessTracker,
-    now: UniverseTick,
 ) -> Option<NodeId> {
     let node = pose_realm_owner?;
-    let alive = !liveness.is_confirmed_dead(node, now);
+    // ★ F8-1 (ruling PH59; §3.89 item 3): a node latched dead is never a target (the latch, never a pulse).
+    let alive = !liveness.is_latched_dead(node);
     let capable = roster.get(&node).is_none_or(|p| p.satisfies(req));
     (alive & capable).then_some(node)
 }

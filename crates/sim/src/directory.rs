@@ -263,6 +263,25 @@ impl DirectoryTuning {
         }
         Ok(())
     }
+
+    /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): D-3's REASSIGN HORIZON of a death, in universe ticks —
+    /// how long after the first notice of a node's latched death a hand-over waits before it gives that node's thing to
+    /// another shard or drops it. Where the renewals are armed it is the reaper's own horizon, `lease_ttl +
+    /// max_self_fence_grace`, which [`validate`](DirectoryTuning::validate) holds past a `THETA_MAX`-throttled holder's
+    /// self-fence; where they are off (`lease_renew_interval_ticks == 0`) no holder renews or fences itself, and the
+    /// horizon is 0. One branch, covered both ways by its gate (HR5).
+    ///
+    /// **Example.** The cloud set at 20 ticks a second: 40 + 100 = 140 ticks (7 s). A player's hand-over into a galaxy
+    /// whose shard died re-homes the player only past those 140 ticks, when the galaxy's shard has fenced its realm.
+    #[must_use]
+    pub const fn reassign_horizon_ticks(&self) -> u64 {
+        if self.lease_renew_interval_ticks == 0 {
+            0
+        } else {
+            self.lease_ttl_ticks
+                .saturating_add(self.max_self_fence_grace_ticks)
+        }
+    }
 }
 
 /// THE proactive self-fence predicate (D-3 Slice 5) — ONE source of truth for the split-brain-critical
@@ -1183,6 +1202,24 @@ mod tests {
         // Exercise `floor1`'s CLAMP arm at runtime (the `{10,20,50}+` rates only hit the pass-through arm):
         // at hz=4, hz/5 = 0 would be inert, so floor1 raises the reaper to 1 (the `if x == 0 { 1 }` region).
         assert_eq!(DirectoryTuning::cloud(4).reaper_interval_ticks, 1);
+    }
+
+    /// ★ G-REASSIGN-HORIZON (F8-1; ruling PH59; the step 1 plan's §3.89 item 4): the reassign horizon is the reaper's
+    /// `lease_ttl + max_self_fence_grace` where the renewals are armed, 7 s at each shipped rate, and 0 where they are
+    /// off. PREDICTED before the run: 140 at 20 ticks a second, 350 at 50, 0 for the inert default.
+    ///
+    /// **Example.** On the cloud at 20 ticks a second, a crate's hand-over toward a galaxy whose shard died ends 140
+    /// ticks after the first notice of the death; on a dev cluster with no renewals it ends at the abort budget.
+    #[test]
+    fn g_reassign_horizon_is_the_reapers_where_the_renewals_are_armed() {
+        assert_eq!(
+            (
+                DirectoryTuning::cloud(20).reassign_horizon_ticks(),
+                DirectoryTuning::cloud(50).reassign_horizon_ticks(),
+                DirectoryTuning::default().reassign_horizon_ticks(),
+            ),
+            (140, 350, 0)
+        );
     }
 
     #[test]

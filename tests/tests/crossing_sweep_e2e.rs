@@ -144,14 +144,30 @@ fn death_confirmed_after() -> u64 {
     redial.fires[redial.first_notice - 1 + n - 1]
 }
 
-/// ★ B_end: the sum of the armed deadlines that bound a hand-over's end after the last fault — the death's confirmation,
-/// the abort budget, the request's lifetime over each re-drive, and the rows' life W. Computed from the shipped
+/// ★ F8-1 (§3.89): the tick, after the first held attempt toward a dead node, of its first notice — the mesh's
+/// `first_notice`-th re-dial. The latch of the death keeps this tick as its anchor, and D-3's reassign horizon counts
+/// from it. At 20 ticks a second: 7 ticks.
+fn death_first_notice_after() -> u64 {
+    let redial = mesh_redial(RIG_TICK_HZ);
+    redial.fires[redial.first_notice - 1]
+}
+
+/// ★ B_end: the sum of the armed deadlines that bound a hand-over's end after the last fault — the later of the two
+/// terms of a dead-shard rule, the request's lifetime over each re-drive, and the rows' life W. Computed from the shipped
 /// derivations; nobody tunes it to pass (§3.87 section 5). ★ H21: the death's confirmation is the shipped one
-/// ([`death_confirmed_after`], 31 ticks; before H21 the kill-only stand-in's window, 64 ticks), so B_end is 539 ticks.
+/// ([`death_confirmed_after`], 31 ticks; before H21 the kill-only stand-in's window, 64 ticks). ★ F8-1 (§3.89): a rule
+/// acts at the first deadline where both its terms hold — the horizon's (the first notice, D-3's reassign horizon, one
+/// cadence of the deadlines: 7 + 140 + 8 = 155 ticks) and the budget's (the latch, one cadence, the abort budget:
+/// 31 + 8 + 24 = 63 ticks). ★ H23, A CORRECTION OF THE TOOL: S0's sum (31 + 24) left out the cadence between the latch
+/// and the first deadline that sees it. So B_end is 155 + 228 + 256 = 639 ticks (539 before F8-1).
 fn b_end() -> u64 {
     let saga = vd_sim::saga::SagaTuning::default();
-    death_confirmed_after()
-        + saga.abort_deadline_ticks
+    let by_horizon = death_first_notice_after()
+        + rig_d3().directory.reassign_horizon_ticks()
+        + saga.redrive_deadline_ticks;
+    let by_budget =
+        death_confirmed_after() + saga.redrive_deadline_ticks + saga.abort_deadline_ticks;
+    by_horizon.max(by_budget)
         + u64::from(armed_request_ttl_ticks()) * (u64::from(armed_crossing_redrive_budget()) + 1)
         + u64::from(armed_rows_life_ticks())
 }
@@ -3753,10 +3769,13 @@ fn g_sweep_the_planet_rig_part_3() {
 /// ★ S0's H20 and H21 (§3.88): THE RIGS' RE-DIALS AND D-3 SET ARE THE SHIPPED CLOUD'S AT 20 TICKS A SECOND, the reaper
 /// off: the mesh's re-dials at 1, 3, 7, 15, 31, 63, 127 and 227 ticks, then every 100, the notices from the third; a
 /// lease of 40 ticks renewed each 10 ticks, a re-check each 10, a self-fence after 60, a death confirmed by 3 notices
-/// within 30 ticks; each validator of the shipped boot passes; B_end 539 ticks.
+/// within 30 ticks; each validator of the shipped boot passes. ★ F8-1 (§3.89): the first notice 7 ticks after the first
+/// held attempt, D-3's reassign horizon 140 ticks, B_end 639 ticks (H23; 539 before F8-1).
 ///
 /// **Example.** A cut hides the galaxy's shard from the orchestrator: the orchestrator confirms the galaxy's death 31
-/// ticks after its first held message to it, and the galaxy fences its realm 60 ticks after its last confirmation.
+/// ticks after its first held message to it, and the galaxy fences its realm 60 ticks after its last confirmation. A
+/// hand-over toward the galaxy waits until 147 ticks after the first held message, then its rule acts at the next
+/// deadline.
 #[test]
 fn g_sweep_the_rigs_run_the_shipped_redials_and_d3() {
     let redial = mesh_redial(RIG_TICK_HZ);
@@ -3810,7 +3829,15 @@ fn g_sweep_the_rigs_run_the_shipped_redials_and_d3() {
         (vd_tests::stub_config().tick_dt_s * f64::from(RIG_TICK_HZ) - 1.0).abs() < 1.0e-12,
         "the rigs' tick rate"
     );
-    assert_eq!((death_confirmed_after(), b_end()), (31, 539));
+    assert_eq!(
+        (
+            death_first_notice_after(),
+            death_confirmed_after(),
+            directory.reassign_horizon_ticks(),
+            b_end()
+        ),
+        (7, 31, 140, 639)
+    );
 }
 
 /// The unused constants of the rig, named so the build reads them (the planet rig's star system shell).
@@ -4149,6 +4176,46 @@ fn g_sweep_pin_n7_a_stick_stranded_by_a_new_life() {
             node: SHARD,
             at: 614,
             ticks: 19,
+        }],
+    );
+}
+
+/// ★ PINNED N9, A CRATE WAITS FOR A DEAD GALAXY (class 3; CURED by F8-1, the step 1 plan's §3.89): a crate's hand-over
+/// from System 7 waits for the galaxy's adopt, and the galaxy's shard dies. Before F8-1 the dead-shard rule read the
+/// pulse of the death, which ends 7 ticks after the latch, so the hand-over waited for ever (L3, L4). Since F8-1 the
+/// rule reads the latch past D-3's reassign horizon: the hand-over ends by the abandon 152 ticks after the death, and
+/// the crate is an accounted loss ((oooo), the owner's question Q1). **Example.** A crate floats from System 7 toward
+/// the galaxy as the galaxy's computer dies. About 7.6 s later the orchestrator ends the hand-over, and System 7 drops
+/// the crate.
+#[test]
+fn g_sweep_pin_n9_a_crate_waits_for_a_dead_galaxy() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_0017,
+        vec![Fault::AtStep {
+            step: "BatchHandoff",
+            after: 153,
+            what: AtStep::Death { party: Party::Dest },
+        }],
+    );
+}
+
+/// ★ PINNED N9, A CRATE WAITS FOR A DEAD PLANET (class 3; CURED by F8-1, the step 1 plan's §3.89): the planet's shard
+/// dies at the step where a crate's hand-over from System 7 into the planet waits for its adopt, as the galaxy's pin on
+/// another pair of realms. Before F8-1 the hand-over waited for ever (L3, L4); since F8-1 it ends by the abandon 152
+/// ticks after the death. Its tape is the first fault of the seed's tape: the minimizer's smallest tape for L3 (the
+/// planet's death at tick 768) also shows N2's stale picture of the walker, so the pin takes the one fault that shows N9
+/// alone. **Example.** A crate floats from System 7 down into the home planet's realm as the planet's computer dies.
+/// About 7.6 s later the orchestrator ends the hand-over, and System 7 drops the crate.
+#[test]
+fn g_sweep_pin_n9_a_crate_waits_for_a_dead_planet() {
+    pinned(
+        Rig::Planet,
+        0x4_eed0_0017,
+        vec![Fault::AtStep {
+            step: "BatchHandoff",
+            after: 73,
+            what: AtStep::Death { party: Party::Dest },
         }],
     );
 }

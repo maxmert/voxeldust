@@ -120,7 +120,7 @@ pub const RE_HOME_STEP: u32 = 16;
 pub const TRANSIENT_DISCARD_STEP: u32 = 17;
 /// The orchestrator→SOURCE question of a hand-over ([`InterShardFlow::TransientReSolicit`], minor 53): it goes out at
 /// each `BatchHandoff::AwaitAdopt` Timeout, and where the destination holds no copy. A DEAD source's send FAILS
-/// (`NodeUnreachable`), so `is_confirmed_dead(source)` becomes reachable (the `SourceUnreachablePreAdopt` discard was
+/// (`NodeUnreachable`), so the source's latched death becomes reachable (the `SourceUnreachablePreAdopt` discard was
 /// inert without a send to the source); a LIVE source ships the hand-over's batch again. ★ CORRECTED by slice 2's part
 /// 2f: the step was the one of CA-1 S3's probe `ReSolicitBatch`, a tombstone now. 18 is the next free id.
 pub const RE_SOLICIT_STEP: u32 = 18;

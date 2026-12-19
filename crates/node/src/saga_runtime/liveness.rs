@@ -22,13 +22,14 @@ use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 struct UnreachEvidence {
     consecutive: u32,
     first_unreachable_tick: UniverseTick,
-    /// D-3 Strong-AND MONOTONE latch: set true the moment `consecutive` first reaches
-    /// `n_consecutive_unreachable`, and held true across subsequent window RESETS (the redial backoff
-    /// spaces late notices past the window, so the freshness-gated `is_confirmed_dead` PULSE expires long
-    /// before the `should_reap` reassign horizon). Cleared only by `record_ack` removing the whole entry.
-    /// This is what lets `should_reap` gate on `is_latched_dead` at `lease_expires + max` without the
-    /// pulse having expired — the split-brain deadline can never be defeated by a stale evidence run.
-    confirmed_dead_latched: bool,
+    /// D-3 Strong-AND MONOTONE latch WITH ITS ANCHOR: `Some(F)` from the moment `consecutive` first reaches
+    /// `n_consecutive_unreachable`, where F is the first notice of the run that reached it; held across the later
+    /// window RESETS (the redial backoff spaces late notices past the window, so a fresh run never stands long).
+    /// Cleared only by `record_ack` removing the whole entry. `should_reap` gates on the latch at `lease_expires +
+    /// max`. ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): the anchor F is the earliest tick from which the
+    /// node sent nothing more (each inbound removes the entry), so a hand-over's dead-shard rule acts only past
+    /// `F + reassign horizon` ([`LivenessTracker::past_reassign_horizon`]).
+    latched_since: Option<UniverseTick>,
 }
 
 /// D-3 the dead-vs-slow discriminator (the CSCALE-1 cure). Replaces the insert-only / never-cleared
@@ -58,21 +59,22 @@ impl LivenessTracker {
         let ev = self.seen.entry(node).or_insert(UnreachEvidence {
             consecutive: 0,
             first_unreachable_tick: now,
-            confirmed_dead_latched: false,
+            latched_since: None,
         });
         if now.0.saturating_sub(ev.first_unreachable_tick.0) > self.tuning.unreachable_window_ticks
         {
-            // A stale run RESETS its consecutive count + anchor — but the `confirmed_dead_latched` MONOTONE
-            // latch is deliberately PRESERVED (only `record_ack` clears it): the redial backoff makes late
-            // notices arrive past the window, so an ongoing partition resets its run repeatedly, yet a peer
-            // that once reached `n` stays confirmed dead for `should_reap`'s ttl+max horizon.
+            // A stale run RESETS its consecutive count + anchor — but the `latched_since` MONOTONE latch and
+            // its anchor are deliberately PRESERVED (only `record_ack` clears them): the redial backoff makes
+            // late notices arrive past the window, so an ongoing partition resets its run repeatedly, yet a
+            // peer that once reached `n` stays latched dead, anchored at its first latching run's first notice.
             ev.consecutive = 1;
             ev.first_unreachable_tick = now;
         } else {
             ev.consecutive = ev.consecutive.saturating_add(1);
         }
         if ev.consecutive >= self.tuning.n_consecutive_unreachable {
-            ev.confirmed_dead_latched = true;
+            // ★ F8-1: the FIRST latching run's anchor stays (a later run that reaches `n` again keeps it).
+            let _ = ev.latched_since.get_or_insert(ev.first_unreachable_tick);
         }
     }
 
@@ -83,31 +85,41 @@ impl LivenessTracker {
         self.seen.remove(&node);
     }
 
-    /// Is `node` CONFIRMED dead at `now`: enough consecutive notices AND the run still within the window
-    /// (a too-old run is stale — re-confirmation needs fresh notices). Bitwise `&` keeps both operands
-    /// covered with no short-circuit branch (HR5).
-    pub(crate) fn is_confirmed_dead(&self, node: NodeId, now: UniverseTick) -> bool {
-        let Some(ev) = self.seen.get(&node) else {
-            return false;
-        };
-        let enough = ev.consecutive >= self.tuning.n_consecutive_unreachable;
-        let fresh = now.0.saturating_sub(ev.first_unreachable_tick.0)
-            <= self.tuning.unreachable_window_ticks;
-        enough & fresh
+    /// D-3 Strong-AND: is `node` PERSISTENTLY confirmed dead — the MONOTONE latch (set the first tick its
+    /// consecutive run reached `n`, held across window resets until a live inbound clears the whole entry). The
+    /// latch survives to `should_reap`'s `lease_expires + max` reassign horizon, so the ttl+max split-brain deadline
+    /// is never defeated by a stale evidence run. RAM-only ⇒ empty on rehydrate (the D-6 mass-orphan freeze holds: a
+    /// restarted orchestrator latches nobody until fresh post-restart notices re-accrue). No freshness/`now` term —
+    /// the latch IS the persistence; the reassign-timing gate lives in `should_reap` and, for a hand-over's
+    /// dead-shard rules, in [`past_reassign_horizon`](LivenessTracker::past_reassign_horizon). ★ F8-1 (ruling PH59;
+    /// the step 1 plan's §3.89): the only death that any rule reads (the freshness-gated pulse is gone: with the
+    /// shipped re-dials it ended about 7 ticks after the latch, so a rule that needed it through a budget never
+    /// acted, N9).
+    pub(crate) fn is_latched_dead(&self, node: NodeId) -> bool {
+        self.latched_since(node).is_some()
     }
 
-    /// D-3 Strong-AND: is `node` PERSISTENTLY confirmed dead — the MONOTONE latch (set the first tick its
-    /// consecutive run reached `n`, held across window resets until a live inbound clears the whole entry).
-    /// Unlike [`is_confirmed_dead`](LivenessTracker::is_confirmed_dead) (a freshness-gated PULSE that expires
-    /// once the redial backoff spaces late notices past the window), the latch survives to `should_reap`'s
-    /// `lease_expires + max` reassign horizon — so the ttl+max split-brain deadline is never defeated by a
-    /// stale evidence run. RAM-only ⇒ empty on rehydrate (the D-6 mass-orphan freeze holds: a restarted
-    /// orchestrator latches nobody until fresh post-restart notices re-accrue). No freshness/`now` term —
-    /// the latch IS the persistence; the reassign-timing gate lives in `should_reap`.
-    pub(crate) fn is_latched_dead(&self, node: NodeId) -> bool {
-        self.seen
-            .get(&node)
-            .is_some_and(|ev| ev.confirmed_dead_latched)
+    /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): THE ANCHOR OF `node`'s LATCHED DEATH — the first notice
+    /// of the run that set the latch, or `None` where `node` is not latched dead. Every inbound of `node` came at or
+    /// before it.
+    pub(crate) fn latched_since(&self, node: NodeId) -> Option<UniverseTick> {
+        self.seen.get(&node).and_then(|ev| ev.latched_since)
+    }
+
+    /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): whether `now` is STRICTLY past D-3's reassign horizon of
+    /// `node`'s latched death — `now > F + horizon`, where F is [`latched_since`](LivenessTracker::latched_since), as
+    /// the reaper's strict `now > lease_expires + max`. `false` where `node` is not latched dead.
+    ///
+    /// **Example.** The galaxy's shard dies; the first notice comes at tick 1 007 and the latch at tick 1 031. With
+    /// the rigs' horizon of 140 ticks the rules may act from tick 1 148.
+    pub(crate) fn past_reassign_horizon(
+        &self,
+        node: NodeId,
+        now: UniverseTick,
+        horizon: u64,
+    ) -> bool {
+        self.latched_since(node)
+            .is_some_and(|since| now.0 > since.0.saturating_add(horizon))
     }
 
     /// Re-tune the discriminator (the prod config path sets it via `with_tunings`; a test scenario that
@@ -127,8 +139,8 @@ impl LivenessTracker {
 /// (=ttl), while a holder self-fences at `grace > ttl` — a verified ~ttl→grace two-holder split-brain
 /// window. Reaping only at ttl+max means the holder is PROVABLY self-fenced first (zero zombie window).
 /// (3) the owner is PERSISTENTLY confirmed dead — [`is_latched_dead`](LivenessTracker::is_latched_dead), the
-/// MONOTONE latch (NOT the freshness-gated `is_confirmed_dead` pulse, which expires far before ttl+max once
-/// the redial backoff spaces notices past the window). The evidence gate that (a) never reaps a slow-but-
+/// MONOTONE latch (never a freshness-gated pulse, which would expire far before ttl+max once the redial
+/// backoff spaces notices past the window). The evidence gate that (a) never reaps a slow-but-
 /// alive holder and (b) realizes the binding CAP choice: the RAM tracker is empty on rehydrate ⇒ nobody
 /// latched ⇒ an orchestrator outage FREEZES recovery, NEVER mass-orphans. Three monomorphic `if`s (HR5; no
 /// short-circuit `&&`); each corner is covered.

@@ -253,7 +253,8 @@ pub struct SagaRuntimeRes {
     pub(crate) batch_go_writes: u64,
     /// D-3 the dead-vs-slow discriminator (CSCALE-1 cure): evidence-gated + clearable (was the insert-only
     /// `dead_participants` set). Fed by the `Inbound::NodeUnreachable` arm (`record_unreachable`) + cleared
-    /// by ANY successful inbound (`record_ack`); `scan_deadlines` reads `is_confirmed_dead` to resolve a
+    /// by ANY successful inbound (`record_ack`); `scan_deadlines` reads the latch (`is_latched_dead`, past D-3's
+    /// reassign horizon of the death: ★ F8-1, ruling PH59, the step 1 plan's §3.89) to resolve a
     /// `BatchHandoff` saga whose source/dest is dead. A single recoverable blip no longer confirms a HEALTHY
     /// peer dead (needs `n_consecutive_unreachable` within the window), and the DESTRUCTIVE dest-abandon is
     /// further gated behind the LARGE `abort_deadline_ticks` from the per-saga `dead_observed_since`.

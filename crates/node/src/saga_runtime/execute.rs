@@ -383,7 +383,7 @@ pub(crate) fn run_to_quiescence(
                 // thing by its key and ships the batch again, or ships it with no item (rule E-1's form).
                 // ★ ALSO AT AN `AwaitAdopt` TIMEOUT (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 3):
                 // it replaces CA-1 S3's probe `ReSolicitBatch`, which a live source only counted. Its SEND outcome
-                // still tells a dead source (`NodeUnreachable` → `is_confirmed_dead(source)` → the pre-adopt
+                // still tells a dead source (`NodeUnreachable` → the source's latched death → the pre-adopt
                 // discard), and a live source now ships the batch again. Example: a crate's batch that the fabric
                 // lost on its way to the galaxy's shard goes out again at the next re-drive.
                 SagaAction::EmitTransientReSolicit { fence } => {

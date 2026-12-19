@@ -372,7 +372,7 @@ pub enum LivenessCrossTuningError {
          {n}-notice confirmation run ({run_spread} ticks at {tick_hz} Hz): the orchestrator observes the \
          run on redial fires confirm_retries+1..+{n}, whose inter-notice gaps are the LATE (near \
          backoff_max) backoff intervals — a narrower window lets record_unreachable reset the run before \
-         the n-th notice, so is_confirmed_dead NEVER fires and a genuinely-dead peer is orphaned"
+         the n-th notice, so the death's latch NEVER sets and a genuinely-dead peer is orphaned"
     )]
     WindowNarrowerThanRunSpread {
         window: u64,
@@ -1157,7 +1157,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // ★ CORRECTED (slice 2's part 2d; ruling PH49; the step 1 plan's §3.65 item 3): its Timeout sends D5's
         // re-solicit, so the source ships the batch again (a destination does not apply a batch whose item met a late
         // copy of another batch, limit 11.1). It replaces CA-1 S3's probe and keeps the probe's part: it is the
-        // phase's orch→source egress, so a dead source's send fails and `is_confirmed_dead(source)` becomes
+        // phase's orch→source egress, so a dead source's send fails and the source's latched death becomes
         // reachable (the gate for the `SourceUnreachablePreAdopt` discard). It never advances the phase; the saga
         // still leaves `AwaitAdopt` only via `BatchAdopted` (happy) or `SourceUnreachablePreAdopt` (dead-source
         // loss).
@@ -1273,7 +1273,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // `BatchAdopted` arriving on the exact budget-maturity tick suppresses the discard THAT tick. The
         // dest re-drives `BatchAdopted` every tick it holds `Arriving`, so the latch is re-presented
         // continuously (liveness). Residual: a sustained dest→orch shed of EVERY ack across the whole abort
-        // window (then the dest is anyway `is_confirmed_dead` → the dest-dead arm) — the non-sheddable-ack
+        // window (then the dest is anyway latched dead → the dest-dead arm) — the non-sheddable-ack
         // transport refinement is ledgered (DEFERRED.md). This arm stays the reachable-NOW correctness (a
         // direct-inject test drives it without the trigger).
         (
@@ -1366,7 +1366,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // `Promoting` release gate never loses an early delivery. The wasted `ReleaseSubscribe` to the dead
         // source on the way to Done is tolerated by the forward-only `Releasing` timeout. AUTHORITY-UNIQUE
         // holds (the corpse holds nothing; one live owner at `new_fence`). The PRODUCER (scan_deadlines)
-        // only injects this once the source is `is_confirmed_dead` (D-3 evidence-gated) — a live-but-slow
+        // only injects this once the source is latched dead past D-3's reassign horizon (D-3 evidence-gated; ★ F8-1,
+        // the step 1 plan's §3.89) — a live-but-slow
         // source merely re-drives via the Demoting `Timeout` arm below.
         (
             S::Demoting {

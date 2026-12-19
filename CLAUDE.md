@@ -657,6 +657,22 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (D-PHYS-1 (gggggg): the dead-shard rules of a hand-over read the latch, never the pulse), its design and gates first
     (the step 1 plan's §3.89), then its red run; S0's control (1) again after it; FOUND AT THE FETCH: the remote `perf`
     is at `8f40f7cb` (B407 to B409, the weather's drawing; no file of the crossing or of the law).
+    ★ PH59's BUILD, F8-1 (2026-12-19; the step 1 plan's §3.89; NOT A RULING; COMMITTED AND PUSHED on PH60's word; no new
+    field or arm): THE DEAD-SHARD RULES OF A HAND-OVER READ THE LATCH, PAST D-3's REASSIGN HORIZON — each rule reads the
+    orchestrator's latch of a death (the pulse gone) and acts only past `F + lease_ttl + max` (F the first notice of the
+    latching run; 0 where the renewals are off), as D-3's reaper; N9 (gggggg) CURED: every unit gate and both N9 pins
+    PASS, each of the three controls FAILED as predicted; the sweep's run 14 (run 13's 600 seeds) 313 red, none with N9,
+    each with a registered item; a hand-over toward a dead shard ends 148 to 155 ticks after the death's first held
+    message; control (1) HOLDS now (the re-home fires); one prediction FAILED AS WRITTEN (an older test with an order
+    the runtime never runs, corrected); H23 (B_end 639); registered (llllll), (mmmmmm); (mmmmm) and N6's loss RUN; owed:
+    HR5's coverage, the cluster gates; NEXT F7-1 with N3 and N5.
+    ★ PH60 (2026-12-19, "Yes, then proceed"): F8-1 COMMITTED in one commit and PUSHED to the track's own branch, forward
+    from `a5cfb0f0` with no rebase, with the two N9 pins green; each "NOT COMMITTED" of F8-1 now reads "committed and
+    pushed on PH60's word"; a count CORRECTED before the commit (9 of run 13's 10 seeds with N10 lose their N10 line on
+    F8-1's build, not 7); PROCEED: class 1's F7-1 with N3 and N5 (D-PHYS-1 (ff), (zzzzz) and (bbbbbb): a promote is
+    acknowledged only by a shard that holds the thing, and a refusal after the commit brings the thing back), its design
+    and gates first (the step 1 plan's §3.90), then its red run; FOUND AT THE FETCH: the remote `perf` is at `a27c3f7f`
+    (B410 to B412, the weather's drawing; no file of the crossing or of the law).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

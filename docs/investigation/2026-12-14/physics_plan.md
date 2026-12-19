@@ -454,6 +454,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   N5, N6, N8). The finding: an orchestrator outage of about 2.5 s fences every realm and every session at once, and with
   N8 and N11 that is a loss. NEXT (the track's): N9's cure first (the dead-shard rules read the latch), then the classes
   in §3.88 section 9's order.
+- ★ PH59 ("Proceed"): S0 COMMITTED and PUSHED (`a5cfb0f0`), the word read as the yes to the report's one question. ★
+  PH59's BUILD, F8-1 (the step 1 plan's §3.89; NOT A RULING; COMMITTED AND PUSHED on PH60's word): N9 is cured for every
+  thing in every pair of realms. The dead-shard rules of a hand-over read the latch of a death, past D-3's reassign
+  horizon, as D-3's reaper does. Run 14: 313 red seeds against 349, none with N9, each with a registered item. No new
+  field, arm or message; nothing a tick. ★ PH60 ("Yes, then proceed"): F8-1 COMMITTED and PUSHED; NEXT: F7-1 with N3 and
+  N5, its design and gates first (the step 1 plan's §3.90).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -621,6 +627,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    run 13 times; twelve new items (D-PHYS-1 (xxxxx) to (jjjjjj)) join the list. The cures follow §3.88 section 9's
    order: N9's cure first, then class 1 (with the pause, a design first), class 2, class 3 and class 4; then the close
    and the physics.
+   ★ PH59's BUILD, F8-1 (the step 1 plan's §3.89; NOT A RULING; COMMITTED AND PUSHED on PH60's word): N9 cured (the
+   rules read the latch, past D-3's reassign horizon); the sweep's run 14 has no N9 line. NEXT: class 1, F7-1 with N3
+   and N5.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

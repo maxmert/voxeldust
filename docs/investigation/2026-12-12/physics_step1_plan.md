@@ -10832,6 +10832,238 @@ life refuses the promote, and the hand-over keeps the bytes until a holder takes
   registered; p3_transient 13 and three_shard_round_trip 4 PASS; the sweep's 13 red pins and its 6 parts are red by
   design (they are the red runs of the cures), and its other 3 tests PASS.
 
+### 3.89 PH59: F8-1, N9's cure: the dead-shard rules of a hand-over read the latch, past D-3's reassign horizon (2026-12-19; ruling PH59; the track's decisions under PH30, PH35 and PH55; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH60's word. PH59's word is "Proceed", and the plan's next item is F8-1 (§3.88
+section 9, item 1): N9's cure, D-PHYS-1 (gggggg). This section is the design and its gates, written before the code;
+item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a field, an
+arm, a minor or a row, so no part asks SL6.
+
+**1. The owner's conditions, and how F8-1 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-1 changes no law of motion. It changes when the orchestrator
+  acts on the death of a shard inside a hand-over. The rule reads only the orchestrator's evidence about a node (the
+  notices of its held messages, and its own messages) and the directory's tuning. It names no kind of thing, no kind of
+  realm and no body: a player, a hull (a ship realm) and a crate meet the same rule.
+- PH57, "robust once and for all": the rule is D-3's own rule for a dead holder, the reaper's rule. A hand-over acts on
+  a party that the orchestrator latched dead, and only past the reassign horizon of that latch. So no hand-over waits
+  for ever toward a dead shard (N9), and the orchestrator does not give a thing to another shard before the dead
+  party fenced its realm (D-3's binding order: "a holder self-fences strictly before anyone may reassign").
+- PH35, durable and performant: F8-1 adds no row, no message and no pass. Item 7 states what a crash loses and the cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE TRACKER (`saga_runtime/liveness.rs`) keeps a run of `NodeUnreachable` notices for each node. A run that
+  reaches `n` notices within the window sets a latch. The latch stays through the later resets of the run. Any inbound
+  from the node removes the run and the latch (`record_ack`, at the top of the inbox: a renewal, a head read and an
+  acknowledgement all count). The pulse (`is_confirmed_dead`) is true only while the run that reached `n` is fresh.
+- (b) THE NOTICES: the orchestrator sends `ClockSync` to each node at each tick, so a node that dies has a held message
+  from the next tick. With the shipped re-dials at 20 ticks a second (H20), the notices come 7, 15, 31, 63, 127 and 227
+  ticks after the first held message, then each 100 ticks. The latch comes at 31 ticks (3 notices within 30 ticks).
+  Each later notice resets the run (63 − 7 > 30), so the pulse is true from tick 31 to tick 37 only. RUN by S0 (the
+  rigs' timing gate).
+- (c) THE RULES READ THE PULSE (`rehome_event_for`, `select_rehome_target`). A rule needs the death at each deadline
+  through the abort budget (24 ticks from the first deadline that saw it), and a deadline that reads no death clears
+  the budget. With item (b) such a rule never acts: N9 (§3.88 section 6). D-37's cell 1 has no budget, so it acts at a
+  deadline that falls inside the pulse's 7 ticks, and never after them.
+- (d) D-3's REAPER (`should_reap_with`) reads the latch, and it acts only past `lease_expires + max_self_fence_grace`.
+  D-3's validation holds `THETA_MAX × self_fence_grace < lease_ttl + max` where the renewals are armed. Where they are
+  off (`lease_renew_interval_ticks == 0`: the older rigs and the dev cluster), no holder renews or fences itself.
+- (e) A HOLDER'S SELF-FENCE (`stub/realm_head.rs`): a shard re-checks its realm's head each 10 of its own ticks in the
+  rigs. Each answer that names the shard re-arms its fence clock (`affirm_realm_head`), and the shard fences its realm
+  when its own clock passes the last such answer by its grace (`lease_self_fence_due`). Each head read is an inbound at
+  the orchestrator, so it removes that node's run.
+- (f) A FENCED SHARD drops its loose things (D-7's declared drop, N8) and sends no frame. It keeps its durable copies,
+  and its walkers' step goes on (the step reads no authority). The sweep's L1 counts such a copy as a holder.
+- (g) THE RULES, BY WHAT EACH ONE DOES (`saga.rs`):
+  - A NEW HOLDER: D-37's cell 1 (a `Demoting` hand-over whose source is dead promotes the destination); D-37's cell 2 (a
+    `Promoting` hand-over whose destination is dead re-homes the thing); a loose hand-over past its adopt whose source
+    is dead (the destination promotes alone, while the source can still hold the thing).
+  - A DROP: a loose hand-over whose destination is dead (the abandon: the source drops its copy, (oooo), Q1).
+  - THE END OF A WAIT: a loose hand-over in `AwaitAdopt` with no adopt whose source is dead (the destination's discard,
+    counted as a loss of the source's crash).
+
+**3. The rule** (the track's decision under PH30).
+- THE DEATH IS THE LATCH. Each dead-shard rule of a hand-over and the choice of a re-home's target read the latch
+  (`is_latched_dead`). No rule reads the pulse, so the pulse goes.
+- THE RULE ACTS ONLY PAST D-3's REASSIGN HORIZON OF THAT DEATH: `now > F + lease_ttl + max_self_fence_grace`. F is the
+  first notice of the run that set the latch. The tracker keeps F with the latch, through the resets of the run, and
+  removes it with the latch. Where the renewals are off, the horizon is 0 (`DirectoryTuning::reassign_horizon_ticks`).
+- THE ABORT BUDGET STAYS: 24 ticks from the first deadline that saw the death. D-37's cell 1 keeps no budget. So a rule
+  acts at the first deadline where both hold. With D-3 armed the horizon is the later one; with D-3 off the budget is.
+- WHY THE HORIZON IS SOUND: each renewal and each head read of the dead node reached the orchestrator at or before F
+  (item 2 (a): each one removes the run). So each lease that the node renewed expires by F + lease_ttl, and the horizon
+  is never earlier than the reaper's `lease_expires + max` for those leases. The node's last confirmation answered a
+  head read sent at or before F. Where the link delivers it in one tick, the node fenced its realm by
+  F + 1 + THETA_MAX × (grace + 1) by D-3's own argument: F + 123 in the rigs, before the horizon F + 140. Where a cut
+  holds that answer and delivers it late, the bound does not hold: (mmmmmm), item 5.
+- WHY EVERY RULE WAITS, AND NOT ONLY THE THREE THAT MAKE A NEW HOLDER: one rule for every death, as the reaper's. A
+  shard that comes back within the horizon (a restart, or a cut that heals) sends an inbound and removes the latch, so
+  the hand-over goes on with it and nothing is dropped. With the latch alone, a hand-over toward a shard that crashed
+  would end 56 to 63 ticks after its first held message: the abandon would drop a crate that its living source holds,
+  also where the crashed shard comes back 3 s later. Run 13's hull seed 0x5eed00017 crashes one shard for 58 ticks.
+- NO CHANGE WHERE THE RENEWALS ARE OFF: the horizon is 0, and the rules act at the budget, from the latch in place of
+  the pulse. With the default liveness (one notice confirms, a window of 64 ticks) the two read the same for 64 ticks
+  after the first notice of a run.
+- EXAMPLE: a player flies from System 7 into the galaxy, and the galaxy's shard dies after the commit, at tick 1 000.
+  The orchestrator's clock messages to the galaxy are held. The notices come at ticks 1 007, 1 015 and 1 031, and the
+  third one sets the latch. The hand-over waits in `Promoting`. At its first deadline after tick 1 147 (1 007 + 140), it
+  re-homes the player to System 7, which lands the player from its bytes at its flushed place. Today the hand-over
+  waits for ever.
+
+**4. The red runs and the gates** (written before the run). The five unit gates drive `scan_deadlines` with the API of
+`a5cfb0f0`, so each one compiles on both builds. Each uses the rigs' D-3 set (H21: a lease of 40 ticks renewed each 10,
+a grace of 60, a horizon of 140, three notices within 30 ticks), the hand-over stored at tick 0, a scan at each tick,
+and the re-dials' notices after the scan of their tick, as in `drive_sagas`. The hand-over's deadlines then fall at
+ticks 8, 16, 24 and so on. The first deadline past the horizon (7 + 140) is tick 152.
+- G-N9-ABANDON: a loose hand-over in `AwaitAdopt` with no adopt, its destination dead. PREDICTED: one abandon (the
+  count of dead destinations 1, a `TransientAbandon` to the source) at tick 152, and nothing before. On `a5cfb0f0`:
+  no abandon in 400 ticks (FAILS).
+- G-N9-REHOME: a durable hand-over in `Promoting`, the subject's head on its dead destination, the flushed pose's realm
+  on the source. PREDICTED: a re-home to the source at tick 152 (its `ReHome` there, the subject's head on the source),
+  and nothing before. On `a5cfb0f0`: no re-home (FAILS).
+- G-N9-CELL1: a durable hand-over in `Demoting`, its source dead. PREDICTED: the destination's promote (the count of
+  dead sources 1, a `Promote` to the destination) at tick 152, and nothing before. On `a5cfb0f0`: at tick 32, inside
+  the pulse, before the horizon (FAILS: item 2 (g)'s new holder before the old one fenced itself, N10's mechanism).
+- G-N9-COMEBACK: as G-N9-ABANDON, but the destination sends one inbound at tick 100 (its new life speaks), and no notice
+  comes after it. PREDICTED: no abandon in 400 ticks; the latch read after each scan from tick 32 to tick 100 (69
+  ticks), and never after the inbound. PASSES on both builds: the guard that F8-1 drops nothing for a shard that came
+  back.
+- G-N9-INERT: as G-N9-ABANDON with the renewals off and the default liveness. PREDICTED: the abandon at tick 32 (the
+  latch at the first notice, tick 7; the budget from the deadline at tick 8; its 24 ticks at tick 32). PASSES on both
+  builds: no change where D-3 is off.
+- G-LATCH-ANCHOR (new, on the tracker): the anchor is the first notice of the run that set the latch; a reset of the
+  run keeps it; an inbound removes it; a new latch takes its own anchor; the horizon is strict (`now >`).
+  G-REASSIGN-HORIZON (new, on the tuning): 140 for the rigs' set, 350 for the cloud set at 50 ticks a second (7 s
+  each), 0 with the renewals off.
+- THE OLDER TESTS: the tests of vd-node that read the pulse change to the latch where the pulse is gone (each one named
+  in the build's record). The direct calls of `rehome_event_for` take the horizon 0 (their tuning has the renewals
+  off), and the calls of `select_rehome_target` lose the tick. PREDICTED: each keeps its results.
+- THE SWEEP'S PINS (the end-to-end form, on two pairs of realms): `g_sweep_pin_n9_a_crate_waits_for_a_dead_galaxy` (hull
+  seed 0x5eed00017; its smallest tape: the galaxy's shard dies at the step where a crate's hand-over from System 7 waits
+  for its adopt) and `g_sweep_pin_n9_a_crate_waits_for_a_dead_planet` (planet seed 0x4eed00017; its tape: the planet's
+  shard dies at the step where a crate's hand-over from System 7 into the planet waits for its adopt, the first fault of
+  the seed's tape). RUN on `a5cfb0f0` with the minimizer: both FAIL by L3 (an open `BatchHandoff { phase: AwaitAdopt }`)
+  and L4 (its census). ★ FOUND AT THE PINS' RED RUN (RUN, before the build): the minimizer's smallest tape for the
+  planet seed (the planet's death at tick 768) shows also N2's stale picture of the walker on System 7 (L4), so that pin
+  would stay red after the cure; the first fault alone shows L3 and L4's census only (RUN), and the pin takes it.
+  PREDICTED after the build: the hand-over ends by the abandon at the horizon, the crate is an accounted loss ((oooo),
+  Q1), and both pins PASS.
+- B_END CHANGES BY THE DESIGN, NOT BY A TOLERANCE (PH-Q14: no tolerance widens). B_end is the sum of the armed
+  deadlines (§3.87 section 5). After a death a rule acts at the first deadline where both its terms hold: the horizon's
+  (the first notice 7, the horizon 140, one deadline's cadence 8: 155 ticks) and the budget's (the latch 31, one
+  cadence 8, the budget 24: 63 ticks). B_end takes the later one: 155 + 228 + 256 = 639 ticks (539 before), and the
+  rigs' timing gate asserts it. H23, A CORRECTION OF THE TOOL: S0's sum (31 + 24) left out the cadence between the
+  latch and the first deadline that sees it (up to 8 ticks).
+- THE FULL SWEEP (600 seeds), PREDICTED: (P1) no seed holds a hand-over that waits at T + B_end toward a latched shard
+  (no N9 line); (P2) each N9-only seed of run 13 passes or shows another registered item; (P3) more seeds hold an
+  accounted (oooo) loss; (P4) L1 reds can come where a rule acts past the horizon while the dead party is only cut off
+  and keeps a fenced durable copy (item 2 (f)): N10's form, F8-3's item; (P5) N5's, N3's and N6's losses can come in
+  more seeds, because the re-home now fires; (P6) each red seed carries a registered item; (P7) a seed of N10 whose cut
+  heals before the horizon passes.
+- CONTROL (1), F6-1's order to demote off, runs again on the build (§3.88 section 7). PREDICTED: more seeds with an L1
+  red and no N1 line than on the build without the control.
+- F8-1's CONTROLS (each one removes one part, and each one must fail a gate): (C-a) the pulse in place of the latch:
+  G-N9-ABANDON and G-N9-REHOME fail; (C-b) the horizon 0 with the renewals armed: G-N9-CELL1 (at tick 32) and
+  G-N9-COMEBACK (the abandon at tick 56) fail; (C-c) the anchor moved with each reset of the run: G-LATCH-ANCHOR and
+  G-N9-ABANDON fail.
+
+**5. What F8-1 does not do.**
+- It cures no loss that a rule declares: the abandon removes a crate that a living source holds ((oooo), Q1); a
+  re-home resumes a player from its flushed place (PH33); a crate whose source died before the adopt is a loss of that
+  crash ((cc), P7).
+- It does not stop a fenced shard from stepping its durable copies (item 2 (f)): that is F8-3, the pause. N10's form
+  remains for a cut longer than the horizon (7.4 s at 20 ticks a second). Before F8-1 a cut of about 1.6 s reached it.
+- It does not shorten the wait where the launcher knows that the shard's process is gone (the reaper's second leg,
+  `retired`): then no process can hold a copy, and no horizon is needed. The rigs have no launcher. Registered as
+  (llllll).
+- THE LATE ANSWER (read in the code, NOT RUN): an answer to a head read that waits in a cut and comes after the
+  orchestrator's side of the link heals re-arms the holder's fence clock late (item 2 (e) reads the answer's arrival,
+  not its request). The order to demote that F6-1 sends at the re-home then reaches the holder too. D-3's reaper has the
+  same property. Registered as (mmmmmm).
+
+**6. The build's parts.**
+- `vd_sim::directory`: `DirectoryTuning::reassign_horizon_ticks` (`lease_ttl + max` where the renewals are armed, else
+  0; branchless).
+- `saga_runtime/liveness.rs`: the latch keeps its anchor (the first notice of its run); the strict horizon test; the
+  pulse deleted.
+- `saga_runtime/rehome.rs`: one helper for the three states of a party (not latched, latched and waiting, past both
+  terms); the target's choice reads the latch.
+- `saga_runtime/deadlines.rs`: the horizon from the directory's tuning, once a scan.
+- The sweep: the first notice's tick, B_end and the rigs' timing gate; the two pins.
+
+**7. A crash, and the cost** (PH35).
+- An orchestrator's crash: the tracker is in memory only and comes back empty (the D-6 freeze), so a latch and its
+  anchor come again from new notices. A rule then acts later, never earlier. A shard's crash: item 3. A gateway's
+  crash: no change.
+- The cost: the tracker keeps one more tick for each node that has evidence; each deadline of a hand-over reads the
+  latch and its anchor (one map read, as before); no pass, no row and no message. A hand-over toward a dead shard now
+  ends 148 to 155 ticks after the death's first held message (7.4 to 7.75 s at 20 ticks a second). With the latch alone
+  it would end after about 3 s, and today it never ends. Its rows stay for that time, as for any open hand-over.
+
+**8. The build and its runs** (RUN on 2026-12-19, on `a5cfb0f0` with F8-1's changes in the work tree; COMMITTED AND
+PUSHED on PH60's word).
+- THE UNIT GATES PASS, each as predicted: G-N9-ABANDON (one abandon, at tick 152), G-N9-REHOME (the re-home at tick 152;
+  the player's head on the source at Fence(2)), G-N9-CELL1 (the destination's promote at tick 152), G-N9-COMEBACK (the
+  latch read from tick 32 to tick 100, 69 ticks, and no abandon), G-N9-INERT (the abandon at tick 32), G-LATCH-ANCHOR,
+  and G-REASSIGN-HORIZON (140, 350 and 0 ticks).
+- THE OLDER TESTS: vd-node 261 PASS (255 before, and the 6 new gates); the directory's tests of vd-sim 46 PASS. ★ ONE
+  PREDICTION FAILED AS WRITTEN (item 4: "each keeps its results"):
+  `scan_deadlines_self_promotes_a_demoting_saga_with_a_confirmed_dead_source` recorded the notice and scanned at the
+  same tick (8). The horizon is strict (`now > F`, as the reaper's), so that scan read a death that was not past its
+  horizon, and it re-drove the demote. The runtime never runs that order: `drive_sagas` runs the scan of a tick before
+  its inbox, so a scan reads a notice one tick after it at the earliest, and `now > F` holds at each scan that reads a
+  latch. CORRECTED in the test (the notice at tick 7, read by the scan of tick 8), with this reason in its comment. So
+  item 3's "no change where the renewals are off" holds in the runtime's order (read in the code; the matrix and the
+  crash matrix agree, RUN).
+- THE CONTROLS FAILED AS PREDICTED, each one with more gates than item 4 named: (C-a) the pulse: G-N9-ABANDON (no
+  abandon in 400 ticks), G-N9-REHOME (no re-home) and G-N9-CELL1 (no promote); (C-b) the horizon 0: G-N9-CELL1 (the
+  promote at tick 32), G-N9-COMEBACK (an abandon before the comeback), G-N9-ABANDON and G-N9-REHOME (at tick 56); (C-c)
+  the moving anchor: G-LATCH-ANCHOR (the anchor 127 after the later runs, and the horizon not past at tick 148),
+  G-N9-ABANDON (no abandon in 400 ticks), G-N9-CELL1 and G-N9-REHOME. The files were put back after each one (their sums
+  checked).
+- THE PINS: both N9 pins PASS as predicted. In the galaxy's pin the galaxy's shard dies at tick 403, and the crate's
+  hand-over ends by the abandon at tick 555; in the planet's pin the planet's shard dies at tick 74, and the abandon
+  comes at tick 226. Both come 152 ticks after the death, as in the unit gates, and the crate is an accounted (oooo)
+  loss. The rigs' timing gate PASSES: the first notice 7, the latch 31, the horizon 140 and B_end 639 ticks. The other
+  14 pins: 13 red as on run 13's build, and (ll)'s green. ★ N6's PIN IS RED BY N6's OWN LOSS NOW (RUN, as §3.88
+  inferred): System 7's shard dies at tick 827 during the hull's crossing into it; the rig's spare takes System 7's
+  realm at tick 887, and the hull's key leaves the directory; past the horizon, at tick 977, the re-home finds no
+  record, the hand-over ends, and no shard holds the hull.
+- THE FULL SWEEP (run 14: run 13's 600 seeds; 27 s in a release build): 313 red seeds (349 in run 13). (P1) HOLDS: no
+  seed has an N9 line (52 seeds of run 13 had one). (P2) HOLDS: of run 13's 30 seeds with N9 alone, 24 pass and 6 show
+  other registered items (N1, N2, N3, N11, (ssss)). (P3) HOLDS: 29 seeds hold an accounted (oooo) loss (none in run 13).
+  (P4) HOLDS: 2 seeds have N10's two holders anew (hull seeds 0x5eed00010 and 0x5eed00117: a destination isolated at its
+  Promoting step for 232 and 274 ticks, longer than the horizon; the re-home's target and the fenced destination both
+  step the hull: F8-3's item). (P5) HOLDS for N3 (9 seeds against 6: 3 of run 13's N9 seeds lose their hull at the
+  promote now); N5's form in 4 seeds against 5; N6 by its pin. (P6) HOLDS: each red seed carries a registered item, 307
+  by the attribution and 6 by reading: hull 0x5eed00080 N11 (its players' crossings stay in Preparing, because the
+  gateway fenced their sessions for good); hull 0x5eed00093 N11 and N12 (as in run 13); hull 0x5eed000bc N8 (the crate
+  dropped at the galaxy's self-fence, seen 3 ticks later); planet 0x4eed000b6 N8 and N11; hull 0x5eed000c5 N7 (its pin's
+  seed); ★ planet 0x4eed000d0 D-PHYS-1 (mmmmm), NOW RUN: the walker's re-home past the horizon brings it back to the
+  planet, and System 7, cut off from the orchestrator from tick 624 to tick 996, keeps the walker's arrival copy (a
+  ghost at fence 7, adopting) for the rest of the run, 1 980 m from the seam. (P7) HOLDS: 9 of run 13's 10 seeds with
+  N10 have no N10 line now (★ CORRECTED before the commit from "7 of run 13's 10", a miscount of the attribution's
+  lines): 2 seeds pass (both had N10 alone in run 13), and 7 show only items that they had in run 13 too (N2 in 2, N3,
+  N4, and N8 in 3); in the 3 read (hull seeds 0x5eed00025, 0x5eed00097 and 0x5eed0010e) the cut at the hand-over's step
+  lasts 101, 128 and 38 ticks, less than the 147 ticks to the horizon. The tenth seed (planet seed 0x4eed00096) keeps
+  N10 in (P4)'s form: its source is isolated for 232 ticks at its Swapping step, longer than the horizon, and two shards
+  step the walker for 78 ticks (214 ticks in run 13).
+- THE COUNTS BY ITEM (the attribution; run 13's in brackets): N1 123 (121), N8 105 (103), N2 72 (84), N11 62 (61),
+  (ssss) 18 (18), N3 9 (6), N4 8 (8), N5's form 4 (5), N10 3 (10), N9 0 (52). 3 seeds are red that run 13 had green
+  (each with registered items: N2 and N5's form; (ssss); (ssss) and N8), and 39 are green that run 13 had red.
+- CONTROL (1), F6-1's order to demote off, on this build: 5 seeds with an L1 red and no N1 line, against the build's 2.
+  C1c-2 HOLDS. Each of the 3 new seeds (hull seeds 0x5eed00030, 0x5eed00043 and 0x5eed000cf) has a hull with two live
+  holders, System 7 and the galaxy, after a false death and a re-home past the horizon. So F6-1's order acts now that
+  the re-home fires.
+- THE OTHER TARGETED RUNS: the matrix 54 PASS and M4 (f) as registered (the same values); the crash matrix 6 PASS;
+  vd-harness 121 PASS. Clippy with `-D warnings` and `--no-deps` is clean on vd-node, vd-sim, vd-wire and vd-tests. A
+  run with the dependencies stops at three doc lints in vd-client's `season_snow.rs` (a file of the remote `perf`, B404
+  to B406, which F8-1 does not touch: the terrain track's).
+- A CRASH AND THE COST: as item 7. Nothing a tick.
+- ⬜ NOT RUN: HR5's coverage of F8-1 (`party_death`'s three states and the horizon's two sides have unit gates), and the
+  cluster gates (B74).
+- NEXT (§3.88 section 9, item 2): class 1, F7-1 with N3 and N5 (a promote is acknowledged only by a shard that holds the
+  thing), its red run first.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
