@@ -3383,3 +3383,78 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   the hull in the galaxy. Before F8-3, System 7 still simulated the hull until the links came back (read in the code),
   so two shards held it ((ll)). F7-2's design reads first whether F8-3's pause already ends this. Its aim: one shard
   holds the hull at each tick.
+
+### PH64's build: F7-2, (ll)'s cure: a realm that cannot confirm its lease stops each child that it holds, and each paused thing of a released realm reads its own head (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH65's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.94 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value, minor or row, so
+  no SL6 question. COMMITTED AND PUSHED on PH65's word.
+- ★ WHAT F8-3 ALREADY DID: F8-3's pause is F7-2's rule as §3.87 wrote it. A realm that cannot confirm its lease past its
+  grace stops each hull whose lease it holds (the paused set of its children) and each copy of a player, and the step
+  skips them. The red run showed it: F7-2's own example (the source of a hull's crossing cut off while the hull flies
+  out) PASSES on `c9f901b4` as a new pin (G-LL-SOURCE), and the three older pins of (ll)'s forms pass too.
+- ★ THE RULE THAT F7-2 ADDS (the release): where a head of the realm names another holder (a launcher gave the realm to
+  a spare), each paused copy and each paused hull reads its own key's head. Another holder at a newer fence ends the
+  thing there (a copy becomes a ghost, a hull is released). This shard, a fence that is not newer, or no record keeps
+  the thing paused: the only copy that the directory knows (HR2). A thing whose answer has not come asks again at each
+  recheck. No rule names a kind of thing or realm (PH55): one rule for a player's copy and a hull, through the thing's
+  own key.
+- ★ THE COST (PH35, PH61): one read and one answer for each paused thing at a release, and one test of an empty set at
+  each recheck of a realm with no lease. No row, no new message and no pass at a tick in the steady state. A crash loses
+  nothing more: a read lost in flight is asked again.
+- ★ THE RUNS: the three new vd-sim gates FAILED on `c9f901b4` as predicted and PASS after the build (G-RELEASE-HEADS on
+  two shard kinds, HR4). G-RELEASE-ASKS-AGAIN's answers were corrected before the build's run (another holder at the
+  paused fence), and its counters were added after its first run. The two controls FAILED as predicted, with two more
+  reds each NOT PREDICTED by name. The pins: 17 pass and 6 are red by design (16 and 6 before). The sweep's run 20: the
+  same 110 red seeds and items as run 19, as predicted, because no topology of the sweep takes a realm from a live
+  shard.
+- THE OLDER GATES (RUN; item 4 (f) predicted no change): vd-sim 933 tests pass (930 and the 3 new gates) and 18 are
+  ignored timing readings; vd-node 284, vd-harness 122 and vd-connection-plane 310 pass, and none fails. vd-tests (every
+  file, a debug build, with the one skip): 202 pass and 12 fail (201 and 12 on `c9f901b4`; G-LL-SOURCE is new), and the
+  12 red tests are the same as on `c9f901b4`: the matrix's M4 (f) as registered, the 2 registered reds of
+  `frame_conversion_e2e`, and 9 in the sweep's file (its 6 red pins and 3 of its 6 parts, 4 seeds a part). Clippy on
+  vd-sim and vd-tests (`--all-targets --no-deps -D warnings`, the form of F8-4's run) is clean. Without `--no-deps` it
+  also lints the dependencies, and its only 3 findings (`doc_lazy_continuation`) are in vd-client's `season_snow.rs`, a
+  file of the merged `perf` that is unchanged since `e2e78889` and that F7-2 does not touch. rustfmt: the five changed
+  files are clean after the format of the new lines (it joined calls that were split by hand, and no token changed), and
+  the three gates and the G-PAUSE gates PASS again on the formatted code.
+- Registered: D-PHYS-1 (ll) CURED; (wwwwww) ANSWERED, its line on the reaper CORRECTED; new (aaaaaaa) a paused thing
+  whose head names the released shard stays there (its end D-37's Slice 4 with P7), (bbbbbbb) the source's own end after
+  a commit that waits (the picture, class 4), (ccccccc) a released realm asks for its own lease at each tick (older,
+  class 4, with F7-9), (ddddddd) no fault of the sweep takes a realm from a live shard (owed with the close).
+- Owed: HR5's coverage of F7-2, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): class 2's F7-3 ((jj),
+  (hhhh), (mm): a revoke keeps the key's fence), its design first.
+- Example: the launcher gives System 7 to the spare while System 7's computer is cut off with a player and a ship paused
+  in it, and the orchestrator re-homes the player to the spare at fence 4. Before F7-2 the cut-off computer kept both
+  paused for ever after the heal. Now it releases System 7 and reads the two heads: its copy of the player becomes a
+  ghost of the spare, so one shard holds the player. The ship stays paused there, because its head names no other holder
+  ((aaaaaaa)).
+
+## PH65. COMMIT, PUSH AND PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH64's build (F7-2, (ll)'s cure) and its question ("May I commit F7-2 (the
+  code, the tests and the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that
+  commit to the same branch on the remote?"): *"Commit, push and proceed"*.
+  1. ★ COMMIT AND PUSH: PH64's build, F7-2 (the step 1 plan's §3.94), with D-PHYS-1 (aaaaaaa) to (ddddddd)
+     registered, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `c9f901b4` with no
+     rebase. Nothing merges into `perf` (PH7). The sweep's pins after the commit: 17 pass and 6 are red by design.
+     Before the commit, clippy ran again in the form of F8-4's run (`--no-deps -D warnings`): clean.
+  2. ★ THE MARKERS: in the records of F7-2, each "not committed" now reads "committed and pushed on PH65's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
+     F7-3, (jj), (hhhh) and (mm): a revoke keeps the key's fence, so the directory's next grant of a key with no record
+     starts past the largest fence that the directory gave that key. Its design and gates come first (the step 1
+     plan's §3.95), with its form (one stored number for the directory, or a kept fence for each revoked key) decided
+     with its cost and its bound. Then its red run, then the build (PH-Q14). One value goes into the orchestrator's own
+     store, and no data crosses a realm; a form that needs more asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F7-2 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cure of
+     (tttttt) (F8-9, proposed). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is at `bb601bdd` (B414 to B416, the far canopy and the coast's ring; no file
+     of the crossing or of the law).
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((jj)): the galaxy adopts a hull at fence 9 and its shard dies. System 7's shard starts again on another
+  machine and gets the hull's key again at fence 1, so the galaxy's copy at fence 9 reads as the newer one when the
+  galaxy comes back, and two shards hold the hull. F7-3's aim: the next grant of the hull's key starts past fence 9, so
+  the galaxy reads a newer fence and releases its copy.

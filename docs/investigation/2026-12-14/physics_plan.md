@@ -491,6 +491,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   took the player of another account). No new field, arm or message. NEXT: class 2, F7-2 ((ll)), its design first.
   ★ PH64 ("Commit, push and proceed"): F8-4 COMMITTED and PUSHED with F8-3 (`7dc4ecd0`); NEXT: class 2, F7-2 ((ll)), its
   design and gates first (the step 1 plan's §3.94).
+- ★ PH64's BUILD, F7-2 (the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's word): (ll) is cured for
+  every thing that a realm holds. F8-3's pause already stops each child whose lease the realm holds (F7-2's own example
+  PASSES as a new pin), and F7-2 adds the release: where the realm's head names another holder, each paused copy and
+  each paused hull reads its own head, and another holder at a newer fence ends it there. The sweep's run 20 matches run
+  19 seed for seed (110 red seeds). No new field, arm or message. NEXT: class 2, F7-3 ((jj), (hhhh), (mm)), its design
+  first. ★ PH65 ("Commit, push and proceed"): F7-2 COMMITTED and PUSHED; NEXT: class 2, F7-3 ((jj), (hhhh), (mm)), its
+  design and gates first (the step 1 plan's §3.95).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -515,7 +522,7 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | S1.8's (qq): a thing at rest is an observer of the interest fold each tick (0.105 µs a thing at 2 400, no child realm; the n² walk cured; ★ ADDED: 0.14 to 0.16 µs a thing at 10 000) | Yes, in a realm that holds many loose things at rest | ★ F5 (section 4.1), with (pppp); a reading with child realms first; ★ form 2 built by PH52 (the step 1 plan's §3.84) |
 | ★ ADDED: 2g's (qqqq): a step of a player's hand-over searches the players of the shard (their book is kept by the session) | Yes: 1.0 to 1.3 µs a step beside 1 000 players | before one shard holds thousands of players; an index by the thing in that book |
 | SL9: each body that moves is stepped each tick; the writer's row walk 160.7 µs at 2 400 hulls | Not yet: no realm holds hundreds of movers | with step 3's index of the bodies that move |
-| F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
+| F1c (D-PHYS-1 (ll), R3): a realm cut off past the confirmation but alive keeps the hull that F1 brought back to its old parent (D-3's self-fence does not release it; read in the code). ★ CURED by F8-3's pause and F7-2 (the step 1 plan's §3.94; COMMITTED AND PUSHED on PH65's word) | By a reading of the code, NOT RUN: only under a network partition of a live shard | the track's proposal: a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test in the rig first; built when the track next opens the realm's lease code, or staged in the cluster session (a partition) |
 
 ### 4.3 Fixes that wait for something outside the track
 
@@ -676,6 +683,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH63's BUILD, F8-4 (the step 1 plan's §3.93; NOT A RULING; COMMITTED AND PUSHED on PH64's word): N1 cured (each
    mint of a life starts at the life's own draw); the sweep's run 19 has no N1 line. NEXT: class 2, F7-2 ((ll)). ★ PH64
    ("Commit, push and proceed"): F8-4 COMMITTED and PUSHED.
+   ★ PH64's BUILD, F7-2 (the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's word): (ll) cured (F8-3's
+   pause stops each child that a realm holds, and at a release each paused thing reads its own head); the sweep's run 20
+   is run 19's. NEXT: class 2, F7-3 ((jj), (hhhh), (mm)). ★ PH65 ("Commit, push and proceed"): F7-2 COMMITTED and
+   PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

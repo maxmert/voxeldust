@@ -12428,6 +12428,227 @@ field, an arm, a value, a minor or a row, so no part asks SL6.
   start at its own draw, so the new player gets an id that no player had. In the same way, after the gateway's restart a
   new login gets a new session, not the player of another account.
 
+### 3.94 PH64: F7-2, (ll)'s cure: a realm that cannot confirm its lease stops each child that it holds (F8-3's pause), and each paused thing of a released realm reads its own head (2026-12-19; ruling PH64; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH65's word. PH64's word is "Commit, push and proceed", and the plan's next item
+is class 2's F7-2: D-PHYS-1 (ll), F1c (§3.88 section 9). This section is the design and its gates, written before the
+code; item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a
+field, an arm, a value, a minor or a row, so no part asks SL6.
+
+**1. The owner's conditions, and how F7-2 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-2 changes no law of motion. One rule acts on each thing that a
+  pause stopped, a player's copy and a hull alike, through the thing's own key in the directory. No rule names a kind of
+  realm or a body.
+- PH57 and PH61, robust once and for all, robust and scalable: (ll) is a second holder. A realm that is cut off but
+  alive steps on a hull whose lease it held, while the orchestrator moves the hull to another realm. F8-3's pause
+  already stops each such child (item 2 (a)), and three pins show it (item 2 (b)). The part that remains is the release:
+  a paused thing in a realm that another holder took never reads its own head, so a paused copy whose thing moved on
+  stays for ever (D-PHYS-1 (wwwwww)). After F7-2 each paused thing of a released realm reads its own head, and a head
+  that names another holder at a newer fence ends the copy there. Scalable: one read for each paused thing at a release,
+  and nothing at a tick while no realm is released.
+- PH35, durable and performant: F7-2 adds no row and no pass at each tick. Item 7 states what a crash loses and the
+  cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) F8-3 BUILT F7-2's RULE AS §3.87 WROTE IT. At the self-fence, `pause_realm` moves each hull whose lease the realm
+  holds into the paused set of its children (`pause_child`), with the lease's fence, and the step skips each paused
+  child. After the resume, the hull's own head decides: a head that names this shard takes the hull out of the paused
+  set, and a head that names another holder at a newer fence releases it (`paused_hull_at_head`). Each copy of a player
+  goes `Paused`, and after the resume its own head decides in the same way (`paused_copy_at_head`).
+- (b) RUN: the three pins of (ll)'s forms PASS on `c9f901b4` (the pins' run of F8-4): the N10 hull pin (hull seed
+  0x5eed0010: the galaxy, the destination of the hull's crossing, isolated for 232 ticks at "Promoting"), the N10 walker
+  pin (planet seed 0x4eed0096: the planet, the source of the walker's crossing, isolated for 232 ticks at "Swapping"),
+  and (ll)'s own pin (hull seed 0x5eed005a, green since H21). In S0's run 17 three seeds had two simulating holders for
+  78 to 122 ticks in a row (hull seeds 0x5eed00010 and 0x5eed00117, planet seed 0x4eed00096). Runs 18 and 19 (the same
+  600 seeds, on F8-3 and on F8-4) have no two-holder red: run 18's 124 L1 reds are all N1, and run 19 has none.
+- (c) NOT PINNED: F7-2's own example in §3.87, the SOURCE of a hull's crossing cut off past its lease while the hull
+  flies out.
+- (d) THE ORDER OF THE DEADLINES IS STRUCTURAL. The dead-shard rules of a hand-over act only past `F + lease_ttl + max`,
+  where `max` is the largest self-fence grace (F8-1). A realm self-fences at its own grace after its last confirmation.
+  So in each set where D-3 is armed, a source or a destination that is cut off pauses before the orchestrator acts on
+  its silence. The source's own end of a crossing after its budget (`redrive_stranded_crossings`; 228 ticks at the
+  shipped set; §3.68 item 12) acts only while the realm holds its lease, and the realm holds its lease only while the
+  orchestrator's answers come. The commit's demote comes on the same lane, from the same orchestrator.
+- (e) A SOURCE WHOSE HAND-OVER WAITS AFTER ITS COMMIT: a player's hand-over swaps the gateway's route before it demotes
+  the source (`Swapping`, then `Demoting`). Where the gateway does not answer for the source's whole budget, the
+  source's own end clears its hold, and its player walks on there until the demote comes. The destination promotes only
+  after the demote, so no second holder; but the player's picture goes back to the place of the flush at the promote.
+- (f) THE RELEASE: `release_realm` drops the loose things and keeps the realm paused. Its paused copies and its paused
+  hulls ask nothing: the paused copies read their heads only while the realm holds its lease (`request_pending_grants`),
+  and the hulls' grant loop is off while the realm is paused. A head that comes anyway changes nothing: the player's
+  head arm returns at a realm with no lease, and `paused_hull_at_head` keeps a hull paused while the realm is paused. So
+  a paused copy whose thing another holder took stays paused for ever ((wwwwww), registered by F8-3).
+- (g) WHO TAKES A REALM FROM A LIVE SHARD: today only the launcher's word. Its reaper revokes each realm key and each
+  hull key of a node that it calls retired (`revoke_dead_holder_keys`), and the spare takes the realm. The word is false
+  where the process still runs (a pod deleted while its node is cut off). D-37's Slice 4 (the realm's re-home) is owed.
+  That reaper revokes no player's key. D-3's reaper gives a player's key whose holder is latched dead a standing
+  re-home, and the re-home's commit orders the former holder to demote (F6-1). The sweep's spare takes a realm only
+  after a true death, so the sweep never runs a release (§3.92 item 2 (i)).
+- (h) THE INERT SET (DevTest: the dev cluster's set and the matrix's): no lease, no self-fence, and the reassign horizon
+  nought. A shard that is cut off after its hand-over's commit steps on beside the destination until the demote comes,
+  and its own end after the budget clears its hold. The set is inert by design, and the production preflight refuses it
+  in the cloud.
+
+**3. The rule** (the track's decision under PH30).
+- (a) A PAUSED THING'S OWN HEAD DECIDES ITS END AT A RELEASE, AS AT A RESUME. At the release, each copy that the pause
+  stopped and each hull in the paused set reads its own key's head (a player's `Entity` key; a hull's `Ship` key,
+  `DirectoryKey::exterior_of`). Each answer acts once:
+  - another holder at a fence newer than the paused one: the thing ends here, as the demote that it missed would end it.
+    A copy becomes a ghost of that holder (`paused_copies_fenced`), and a hull is released (`release_exterior`;
+    `paused_hulls_released`).
+  - this shard, another holder at the paused fence or an older one, or no record: the thing stays paused. It is the only
+    copy that the directory knows, and HR2 keeps the only copy (counted, `release_heads_kept`). For a player, no record
+    is F6-2's end of the session, which removes the copy as before.
+  - a thing whose answer has not come asks again at each recheck of the realm, until its answer comes. After its answer
+    it asks nothing more until a demote, a resume or a removal.
+- (b) A RESUME AFTER A RELEASE stays F8-3's: where the realm's head names this shard again, the realm resumes, and each
+  paused thing asks its head as after any resume.
+- (c) WHILE THE REALM IS PAUSED AND NOT RELEASED nothing changes (G-PAUSE-ZOMBIE (a) stands).
+- Example: the launcher gives System 7 to the spare while System 7's computer is cut off with a player and a ship paused
+  in it, and the orchestrator re-homes the player to the spare at fence 4. When the link comes back, the cut-off
+  computer releases System 7 and reads the two heads. Its copy of the player becomes a ghost of the spare, and its ship
+  stays paused, because the ship's head names no other holder.
+
+**4. The red runs and the gates** (each prediction written before its run).
+- (a) G-LL-SOURCE, the pin of F7-2's own example (vd-tests, the hull rig): hull seed 0x5eed0010, the SOURCE of a
+  hand-over isolated for 232 ticks from its step "Demoting" (after tick 43). PREDICTED on `c9f901b4`: the fault fires on
+  the hull's crossing from System 7 into the galaxy, and the pin PASSES: System 7's pause stops the hull at its lapse,
+  the orchestrator promotes the galaxy past the horizon, and at the heal the hull's own head releases System 7's paused
+  copy. If the fault fires on another hand-over, the pin's tape is corrected before its run counts.
+- (b) G-RELEASE-HEADS (vd-sim, on two shard kinds, HR4): the pause rig's realm lapses, and its head names another shard
+  at fence 2 (the release). At the next tick the heads of the walker and of the hull name that shard at fence 2.
+  PREDICTED on `c9f901b4`: FAILS. No read of the walker's key or of the hull's key goes out at the release, and the
+  heads change nothing (the walker `Paused` at fence 1; the hull in the paused set at fence 1, at its place). After the
+  build: one read of each key at the release's tick; the walker a ghost at fence 2; the hull released (no paused lease,
+  no held lease, no motion); `paused_copies_fenced` 1 and `paused_hulls_released` 1; no read at the next two rechecks.
+- (c) G-RELEASE-KEEPS (vd-sim): as (b), but the walker's head names this shard at fence 1 and the hull's head has no
+  record. PREDICTED on `c9f901b4`: FAILS at its first clause (no read at the release). After the build: one read of each
+  key at the release; both stay as they were (the walker `Paused` at fence 1, the hull paused at fence 1 at its place);
+  `release_heads_kept` 2; no read at the next two rechecks; then the realm's head names this shard at fence 3 (a
+  resume), and the walker reads its head again at once (F8-3).
+- (d) G-RELEASE-ASKS-AGAIN (vd-sim): as (b), with no answer. PREDICTED on `c9f901b4`: FAILS (no read). After the build:
+  one read of each key at the release and one more at each of the next two rechecks; after the answers (both name this
+  shard; ★ CORRECTED before the build's run, item 8: both name another holder at the paused fence) no read at the next
+  two rechecks.
+- (e) THE CONTROLS: with the release's reads off, (b) FAILS; with the released realm's rule for an answer off, (b)
+  FAILS.
+- (f) THE OLDER GATES: G-PAUSE-*, the vd-sim and vd-node suites, vd-harness, the pins and the matrix (vd-tests).
+  PREDICTED: as on `c9f901b4`. The sweep's run 20 (the same 600 seeds): PREDICTED the same 110 red seeds with the same
+  items as run 19, because no seed releases a realm (item 2 (g)).
+
+**5. What F7-2 does not do** (registered).
+- (a) A PAUSED THING WHOSE HEAD NAMES THE RELEASED SHARD stays paused there, the only copy: a player whose key no reaper
+  moved, or a hull whose key the launcher's reaper revoked. Its lawful end is to move with its realm to the realm's new
+  holder: D-37's Slice 4 (the realm's re-home), with P7's saved records. Until then, in production, the launcher stops
+  the retired process, and the thing is lost with it (as (cc) and (ddddd)). Example: the launcher gives System 7 to the
+  spare while a ship is parked in System 7 and System 7's computer is cut off. The ship stays paused at the old
+  computer, and the spare holds no ship.
+- (b) THE SOURCE'S OWN END AFTER A COMMIT THAT WAITS (item 2 (e)): a fault of the picture, no second holder. Its cure
+  (the hand-over, not the source's clock, ends a crossing whose flush left) needs its own design; class 4.
+- (c) THE INERT SET'S SECOND HOLDER IN A CUT (item 2 (h)): inherent to a set with no lease.
+- (d) A RELEASED REALM ASKS FOR ITS OWN LEASE AT EACH TICK (the `None` arm of `request_pending_grants`, older than
+  F8-3): one grant and one answer at each tick from each released shard, for its life. Class 4; its cure (the recheck's
+  cadence after a release) with F7-9.
+- (e) THE RELEASE ON THE REAL PATH: no topology of the sweep takes a realm from a live shard (item 2 (g)). A harness
+  fault for the launcher's false word is owed with the close's new seeds.
+
+**6. The parts.**
+- Part 1: the pin G-LL-SOURCE (vd-tests).
+- Part 2: the release's reads and the released realm's rule for an answer (vd-sim: `stub/pause.rs` and
+  `stub/realm_head.rs`), with the counters `release_heads_asked` and `release_heads_kept`.
+- Part 3: the records.
+
+**7. A crash of each machine, and the cost.**
+- A crash loses nothing more: the reads and the answers keep no row. A shard that crashes after its release loses its
+  paused things, as today (its memory). An orchestrator that crashes loses the reads in flight: each thing whose answer
+  has not come asks again at the next recheck.
+- The cost: at a release, one read and one answer for each paused thing (a released shard with 1 000 paused players and
+  10 hulls sends 1 010 reads once). While no realm is released: one test of an empty set at each recheck. No message and
+  no pass at a tick in the steady state.
+
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED AND PUSHED on PH65's word.
+- THE BUILD (the parts of item 6):
+  - Part 1: the pin G-LL-SOURCE (`g_sweep_pin_ll_a_hull_whose_source_is_cut_off_while_it_flies_out` in
+    `crossing_sweep_e2e.rs`): hull seed 0x5eed0010, the source isolated for 232 ticks from the step "Demoting" after
+    tick 43.
+  - Part 2, `stub/pause.rs`: `RealmPause.asking`, the keys of the paused things of a released realm whose own head has
+    not answered (empty in the steady state, emptied at a resume). `ask_at_release` fills it at the release with each
+    paused copy's `Entity` key and each paused hull's `Ship` key (`DirectoryKey::exterior_of`), and it returns one read
+    of each key. `release_reads` reads the keys again. `RealmState` (unpaused, paused, released) goes to a paused hull's
+    own head, and `hull_at_release` releases the hull where another holder has a newer fence and keeps it at any other
+    head. `paused_copy_at_head` takes whether the realm holds its lease: at a released realm a head that names this
+    shard keeps the copy paused.
+  - Part 2, `stub/realm_head.rs`: the realm's head arm asks once, at the head that releases the realm. The `None` arm of
+    `request_pending_grants` asks again at each recheck. At a released realm the player's head arm reads the copy's own
+    rule before its lease guard. Each head of a thing ends its asking, the player's no-record arm too.
+  - The counters `release_heads_asked` and `release_heads_kept` (`stub/stats.rs`), and the three gates in
+    `stub/tests/pause.rs`.
+  - No new field, arm, value, minor or row, so no SL6 question.
+- THE RED RUNS on `c9f901b4` (RUN):
+  - G-LL-SOURCE PASSES, as predicted. The fault fired at tick 73 on the hull's crossing from System 7 (node 3) into the
+    galaxy (node 5), System 7 resumed at tick 307, and no red. So F8-3's pause already holds F7-2's own example: System
+    7 paused at its lapse and stepped the hull no more. With it, the three older pins of (ll)'s forms PASS (the N10 hull
+    pin, the N10 walker pin and (ll)'s own pin).
+  - G-RELEASE-HEADS, G-RELEASE-KEEPS and G-RELEASE-ASKS-AGAIN FAILED as predicted. No read went out at the release. In
+    G-RELEASE-HEADS the heads changed nothing: the walker stayed `Paused` at fence 1, and the hull stayed paused at
+    fence 1 at its place. G-RELEASE-KEEPS failed at its first clause alone.
+- THE CORRECTIONS OF THE GATES BEFORE THE BUILD'S RUN:
+  - G-RELEASE-ASKS-AGAIN: its answers name another holder at the paused fence (they named this shard), so the gate also
+    reads the keep of a head that is not newer at a released realm. Its prediction stays.
+  - G-RELEASE-KEEPS: the clause `release_heads_kept` 2 ADDED (the counter is new).
+- AFTER THE BUILD (RUN):
+  - The three gates PASS on the first run, G-RELEASE-HEADS on the star system's kind and on the planet's kind (HR4): one
+    read of each key at the release; the walker a ghost at fence 2 since tick 9; the hull released (no paused lease, no
+    held lease, no motion); one copy fenced and one hull released; no read at the next two rechecks. G-RELEASE-KEEPS:
+    both kept, `release_heads_kept` 2, and at the resume the walker reads its head at once.
+  - ADDED after the first run: G-RELEASE-ASKS-AGAIN reads the walker and the hull after the answers (as they were),
+    `release_heads_asked` 6 (two at the release and two at each of the two rechecks) and `release_heads_kept` 2. So the
+    gate tells a keep from a release, because both send no read after the answers. It PASSES.
+  - The gates of F8-3 (G-PAUSE-*) PASS: 11 gates, and the timing reading G-PAUSE-COST is not run (it is ignored by
+    design).
+  - THE CONTROLS (each one patches one part off, runs the three gates, and restores the files; the files compared byte
+    for byte with the cure after each restore):
+    - (1) the release's reads off (`release_reads` returns no read): G-RELEASE-HEADS FAILED as predicted, with no read
+      at the release. G-RELEASE-KEEPS and G-RELEASE-ASKS-AGAIN FAILED too (NOT PREDICTED by name: both read the
+      release's reads). A head that comes unasked still acts: the gate's heads still made the walker a ghost and
+      released the hull;
+    - (2) the released realm's rule for an answer off (a released realm reads as paused, and the player's arm skips the
+      copy's rule): G-RELEASE-HEADS FAILED as predicted. The walker stayed `Paused` at fence 1 and asked again at each
+      recheck, and the hull kept its lease at its place. G-RELEASE-KEEPS and G-RELEASE-ASKS-AGAIN FAILED too (NOT
+      PREDICTED by name);
+    - after the restore the three gates PASS again.
+  - THE PINS (a release build): 17 pass and 6 are red by design, as predicted. The 16 pins that passed on `c9f901b4` and
+    G-LL-SOURCE pass, and the 6 red pins are the same as on `c9f901b4`.
+  - THE SWEEP'S RUN 20 (the 600 seeds of run 19, a release build, 38.70 s): the same 110 red seeds with the same items
+    as run 19, as predicted. No seed changed, and there is no new red seed and no new item (N2 94, N4 11, N3 2, and 3 by
+    reading).
+  - THE OLDER GATES (RUN; item 4 (f) predicted no change): vd-sim 933 tests pass (930 and the 3 new gates) and 18 are
+    ignored timing readings; vd-node 284, vd-harness 122 and vd-connection-plane 310 pass, and none fails. vd-tests
+    (every file, a debug build, with the one skip): 202 pass and 12 fail (201 and 12 on `c9f901b4`; G-LL-SOURCE is new),
+    and the 12 red tests are the same as on `c9f901b4`: the matrix's M4 (f) as registered, the 2 registered reds of
+    `frame_conversion_e2e`, and 9 in the sweep's file (its 6 red pins and 3 of its 6 parts, 4 seeds a part). Clippy on
+    vd-sim and vd-tests (`--all-targets --no-deps -D warnings`, the form of F8-4's run) is clean. Without `--no-deps` it
+    also lints the dependencies, and its only 3 findings (`doc_lazy_continuation`) are in vd-client's `season_snow.rs`,
+    a file of the merged `perf` that is unchanged since `e2e78889` and that F7-2 does not touch. rustfmt: the five
+    changed files are clean after the format of the new lines (it joined calls that were split by hand, and no token
+    changed), and the three gates and the G-PAUSE gates PASS again on the formatted code.
+- A crash of each machine (PH35), as item 7: the reads and the answers keep no row, and a read lost in flight is asked
+  again at the next recheck. A pause needs the recheck (the boot refuses a self-fence with no recheck,
+  `validate_self_fence_cadence`), so a released realm always asks again.
+- The cost, as item 7: one read and one answer for each paused thing at a release, and one test of an empty set at each
+  recheck of a realm with no lease. No row, no new message and no pass at a tick in the steady state.
+- Registered (D-PHYS-1): (ll) CURED by F8-3's pause and F7-2; (wwwwww) ANSWERED, and its line on the reaper CORRECTED
+  (the launcher's reaper revokes no player's key; D-3's reaper gives a player's key whose holder is latched dead a
+  standing re-home, and its commit orders the former holder to demote); new: (aaaaaaa) item 5 (a), (bbbbbbb) item 5 (b),
+  (ccccccc) item 5 (d) and (ddddddd) item 5 (e). Item 5 (c) is D-3's registered residual of the inert set (DevTest has
+  no split-brain protection by design).
+- Owed: HR5's coverage of F7-2, and the cluster gates (B74). NEXT (§3.88 section 9): class 2's F7-3 ((jj), (hhhh), (mm):
+  a revoke keeps the key's fence), its design first.
+- Example: the launcher gives System 7 to the spare while System 7's computer is cut off with a player and a ship paused
+  in it, and the orchestrator re-homes the player to the spare at fence 4. Before F7-2 the cut-off computer kept both
+  paused for ever after the heal. Now it releases System 7 and reads the two heads: its copy of the player becomes a
+  ghost of the spare, so one shard holds the player. The ship stays paused there, because its head names no other holder
+  ((aaaaaaa)).
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

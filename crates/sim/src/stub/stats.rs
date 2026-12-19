@@ -279,6 +279,12 @@ pub struct StubStats {
     pub frames_held_for_copies: u64,
     /// ★ F8-3 (§3.92 item 8): the picture's waits that ended one cadence after the resume while a copy still waited.
     pub picture_wait_ended_unanswered: u64,
+    /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): the reads of a paused thing's own head that a released
+    /// realm sent (at the release, and again at each recheck until the thing's answer came).
+    pub release_heads_asked: u64,
+    /// ★ F7-2: the heads of a paused thing at a released realm that left it paused (this shard, a fence that is not
+    /// newer, or no record of a hull): the only copy that the directory knows.
+    pub release_heads_kept: u64,
     /// HANDOVER-attributable LOSS per kind (D-7b.3): on a realm self-fence, ONLY transients in a
     /// hand-over (`TransientStatus::hand_over` — emitted/Departing/Crossing source items + Arriving dest
     /// items) are an in-flight transfer LOSS bucketed here; a settled `Held{outbound:None}` dropped on

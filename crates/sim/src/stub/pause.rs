@@ -52,6 +52,10 @@ pub struct RealmPause {
     pub resumed_at: UniverseTick,
     /// ★ The picture's wait after the last resume (item 8): the paused copies that have had no answer of their head.
     pub picture: PictureWait,
+    /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): the keys of the paused things of a released realm
+    /// whose own head has not answered since the release. Empty in the steady state and after each answer; emptied at a
+    /// resume.
+    pub asking: BTreeSet<DirectoryKey>,
 }
 
 /// ★ THE PICTURE RESUMES WITH ITS COPIES (the step 1 plan's §3.92 item 8; found by G-PAUSE-COST; the track's decision
@@ -112,6 +116,34 @@ impl RealmPause {
     pub fn is_paused(&self) -> bool {
         self.mark.is_some()
     }
+
+    /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94): whether a head that names another holder released this paused
+    /// realm.
+    #[must_use]
+    pub fn is_released(&self) -> bool {
+        self.mark.is_some_and(|mark| mark.released)
+    }
+
+    /// ★ F7-2: the realm's state, as a paused thing's own head reads it.
+    pub(crate) fn state(&self) -> RealmState {
+        match self.mark {
+            None => RealmState::Unpaused,
+            Some(mark) if mark.released => RealmState::Released,
+            Some(_) => RealmState::Paused,
+        }
+    }
+}
+
+/// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3): the state of this shard's realm, as a paused thing's own head
+/// reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RealmState {
+    /// No pause: the realm holds its lease, or a boot has not taken it yet.
+    Unpaused,
+    /// Paused, and no head has named another holder: each paused thing waits for the realm's own answer.
+    Paused,
+    /// Paused, and a head named another holder (the release): each paused thing's own head decides its end.
+    Released,
 }
 
 /// The stores that a pause changes, bundled so each caller stays legible.
@@ -191,6 +223,8 @@ pub(crate) fn resume_realm(
 ) {
     if pause.mark.take().is_some() {
         pause.resumed_at = now;
+        // ★ F7-2 (the step 1 plan's §3.94 item 3 (b)): after a resume each paused thing asks by F8-3's rule.
+        pause.asking.clear();
         pause.picture = PictureWait {
             copies: pause.copies.keys().copied().collect(),
             until: TickId(local.0 + wait_ticks),
@@ -220,6 +254,36 @@ pub(crate) fn release_realm(
     tracing::warn!("REALM RELEASED: another holder has the realm; its loose things are dropped");
 }
 
+/// ★ F7-2, THE RELEASE'S READS (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at the release each copy that the
+/// pause stopped and each hull in the paused set asks for its own key's head (a player's `Entity` key, a hull's `Ship`
+/// key), and its key waits in `asking` until its answer comes. One pass over the paused things, once a release.
+///
+/// **Example.** The launcher gives System 7 to the spare while System 7's computer is cut off with a walker and a ship
+/// paused in it. When the link comes back, the head of System 7 names the spare, and the cut-off computer reads the
+/// walker's head and the ship's head.
+pub(crate) fn ask_at_release(pause: &mut RealmPause, driven: &MovingChildren) -> Vec<DirectoryOp> {
+    pause.asking = pause
+        .copies
+        .keys()
+        .map(|entity| DirectoryKey::Entity(*entity))
+        .chain(
+            driven
+                .paused()
+                .filter_map(|(child, _)| DirectoryKey::exterior_of(child)),
+        )
+        .collect();
+    release_reads(pause)
+}
+
+/// ★ F7-2: the reads of the paused things of a released realm whose answer has not come (empty in the steady state).
+pub(crate) fn release_reads(pause: &RealmPause) -> Vec<DirectoryOp> {
+    pause
+        .asking
+        .iter()
+        .map(|key| DirectoryOp::HeadRead { key: *key })
+        .collect()
+}
+
 /// ★ EACH PAUSED COPY ASKS FOR ITS OWN KEY'S HEAD (§3.92 item 3 (d)), at each recheck while the realm holds its lease.
 /// The list is the paused copies alone: empty in the steady state, so a recheck reads one empty map.
 pub(crate) fn paused_copy_reads(pause: &RealmPause) -> impl Iterator<Item = DirectoryOp> + '_ {
@@ -234,6 +298,10 @@ pub(crate) fn paused_copy_reads(pause: &RealmPause) -> impl Iterator<Item = Dire
 /// was a paused copy's answer: where it was not, the caller goes on as before F8-3. A copy that left the paused state by
 /// another way (a demote, a removal) leaves the list here.
 ///
+/// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at a released realm (`realm_held` false) this shard has
+/// no lease to resume a copy with, so a head that names this shard keeps it paused, as a fence that is not newer does:
+/// the only copy that the directory knows (counted, `release_heads_kept`).
+///
 /// **Example.** The orchestrator took a walker from a cut-off System 7 into the planet at fence 4 while System 7 held its
 /// copy paused at fence 3. When the link comes back, the walker's head names the planet at fence 4: System 7's copy
 /// becomes a ghost, and only the planet's copy moves the walker.
@@ -243,6 +311,7 @@ pub(crate) fn paused_copy_at_head(
     record: &OwnerRecord,
     self_node: NodeId,
     at_tick: TickId,
+    realm_held: bool,
     pause: &mut RealmPause,
     dots: &mut BTreeMap<SessionId, Dot>,
     stats: &mut StubStats,
@@ -260,6 +329,10 @@ pub(crate) fn paused_copy_at_head(
         return false;
     };
     let ours = record.authority == AuthorityRef::Shard(self_node);
+    if ours & !realm_held {
+        stats.release_heads_kept += 1;
+        return true;
+    }
     let answer = if ours {
         dot.authority.apply(AuthorityCmd::Resume {
             fence: record.fence,
@@ -271,7 +344,7 @@ pub(crate) fn paused_copy_at_head(
         })
     };
     let Ok(next) = answer else {
-        stats.paused_copies_kept += 1;
+        *kept_counter(realm_held, stats) += 1;
         return true;
     };
     pause.copies.remove(&entity);
@@ -284,6 +357,16 @@ pub(crate) fn paused_copy_at_head(
         stats.paused_copies_fenced += 1;
     }
     true
+}
+
+/// ★ F7-2: the counter of a head that left a paused copy paused: F8-3's while the realm holds its lease, the release's
+/// at a released realm. Monomorphic (HR5).
+fn kept_counter(realm_held: bool, stats: &mut StubStats) -> &mut u64 {
+    if realm_held {
+        &mut stats.paused_copies_kept
+    } else {
+        &mut stats.release_heads_kept
+    }
 }
 
 /// Whether a copy is paused. Monomorphic (HR5).
@@ -307,7 +390,9 @@ pub(crate) enum PausedHull {
 /// ★ A PAUSED HULL'S OWN HEAD (§3.92 item 3 (d)), after the realm's resume: a head that names this shard takes the hull
 /// out of the paused set; a head that names another holder at a fence newer than the paused lease says to release it;
 /// any other head, and any head while the realm is still paused, leaves it paused. A hull that is not paused here is not
-/// this rule's.
+/// this rule's. ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at a released realm a head that names another
+/// holder at a newer fence says to release it, and any other head leaves it paused, the only copy that the directory
+/// knows (counted, `release_heads_kept`).
 ///
 /// **Example.** The galaxy held a ship's lease at fence 5 when it paused; the orchestrator brought the ship back to
 /// System 7 at fence 6. When the link comes back, the ship's head names System 7 at fence 6, and the galaxy releases its
@@ -316,15 +401,48 @@ pub(crate) fn paused_hull_at_head(
     child: RealmId,
     record: Option<&OwnerRecord>,
     self_node: NodeId,
-    realm_paused: bool,
+    realm: RealmState,
     driven: &mut MovingChildren,
     stats: &mut StubStats,
 ) -> PausedHull {
     let Some(lease) = driven.paused_fence(child) else {
         return PausedHull::NotPaused;
     };
-    // While the realm itself is paused, no paused child is resumed or released: each asks after the resume.
-    let Some(record) = record.filter(|_| !realm_paused) else {
+    match realm {
+        // While the realm itself is paused, no paused child is resumed or released: each asks after the resume.
+        RealmState::Paused => PausedHull::Stays,
+        RealmState::Released => hull_at_release(record, self_node, lease, stats),
+        RealmState::Unpaused => hull_after_resume(child, record, self_node, lease, driven, stats),
+    }
+}
+
+/// ★ F7-2: a paused hull's own head at a released realm. Monomorphic (HR5).
+fn hull_at_release(
+    record: Option<&OwnerRecord>,
+    self_node: NodeId,
+    lease: Fence,
+    stats: &mut StubStats,
+) -> PausedHull {
+    let newer_holder =
+        record.is_some_and(|r| (r.authority != AuthorityRef::Shard(self_node)) & (r.fence > lease));
+    if newer_holder {
+        stats.paused_hulls_released += 1;
+        return PausedHull::Released;
+    }
+    stats.release_heads_kept += 1;
+    PausedHull::Stays
+}
+
+/// A paused hull's own head after the realm's resume (F8-3's rule). Monomorphic (HR5).
+fn hull_after_resume(
+    child: RealmId,
+    record: Option<&OwnerRecord>,
+    self_node: NodeId,
+    lease: Fence,
+    driven: &mut MovingChildren,
+    stats: &mut StubStats,
+) -> PausedHull {
+    let Some(record) = record else {
         return PausedHull::Stays;
     };
     if record.authority == AuthorityRef::Shard(self_node) {

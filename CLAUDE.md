@@ -749,6 +749,26 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     track's reading, NOT RULED: PH61's full list stands): class 2's F7-2, (ll) (F1c: a realm that fences itself stops
     each child that it holds by a lease), its design and gates first (the step 1 plan's §3.94), which reads first what
     F8-3's pause already does for a child that a realm holds by a lease; then its red run.
+    ★ PH64's BUILD, F7-2 (2026-12-19; the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's word; no new
+    field or arm): (ll) CURED — F8-3's PAUSE ALREADY STOPS EACH CHILD WHOSE LEASE A REALM HOLDS (the red run: F7-2's own
+    example, the source of a hull's crossing cut off while the hull flies out, PASSES on `c9f901b4` as the new pin
+    G-LL-SOURCE, with the three older pins of (ll)'s forms), AND AT A RELEASE EACH PAUSED THING READS ITS OWN HEAD:
+    where the realm's head names another holder, each paused copy and each paused hull reads its own key's head
+    (`ask_at_release`, `RealmPause.asking`), asks again at each recheck until its answer comes, and ends where another
+    holder has a newer fence (a ghost, a released hull); any other head keeps it paused, the only copy
+    (`release_heads_kept`); (wwwwww) ANSWERED; G-RELEASE-HEADS (two shard kinds), G-RELEASE-KEEPS and
+    G-RELEASE-ASKS-AGAIN FAILED before and PASS (ASKS-AGAIN's answers corrected before the build's run, its counters
+    added after its first run); both controls FAILED as predicted; the pins 17 pass and 6 red by design; the sweep's run
+    20 the same 110 red seeds and items as run 19, as predicted; registered (aaaaaaa) to (ddddddd) (among them a paused
+    thing whose head names the released shard stays there: D-37's Slice 4 with P7); owed: HR5's coverage, the cluster
+    gates; NEXT: class 2's F7-3 ((jj), (hhhh), (mm)), its design first.
+    ★ PH65 (2026-12-19, "Commit, push and proceed"): F7-2 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `c9f901b4` with no rebase; each "NOT COMMITTED" of F7-2 now reads "committed and pushed on PH65's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 2's F7-3, (jj), (hhhh) and (mm) (a
+    revoke keeps the key's fence: the directory's next grant of a key with no record starts past the largest fence that
+    it gave that key), its design and gates first (the step 1 plan's §3.95), then its red run; FOUND AT THE FETCH: the
+    remote `perf` is at `bb601bdd` (B414 to B416, the far canopy and the coast's ring; no file of the crossing or of the
+    law).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

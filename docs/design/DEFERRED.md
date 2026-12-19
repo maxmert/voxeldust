@@ -14762,6 +14762,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the realm's authority and its transients only; so with F1 two realms hold the hull. A possible cure, F1c (the track's
   proposal): a realm that loses its realm head drops its exterior leases, so that F1b's head rule decides; its red test
   in the rig first (`docs/investigation/2026-12-14/physics_plan.md`, section 4.2);
+  ★ CURED BY F8-3 AND F7-2 (2026-12-19, PH64's build; the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on
+  PH65's word), not by the proposal above: F8-3's pause stops each child whose lease a realm holds when the realm cannot
+  confirm its lease (the paused set of its children; the step skips it), and the thing's own head ends it there. F7-2
+  adds the release: where the realm's head names another holder, each paused copy and each paused hull reads its own
+  key's head, and another holder at a newer fence ends it there. RUN: F7-2's own example (the source of a hull's
+  crossing cut off while the hull flies out) PASSES as the pin G-LL-SOURCE, with the three older pins of (ll)'s forms.
+  The thing whose head names the released shard stays paused there ((aaaaaaa));
   (mm) R4, F1b's CRASH WINDOWS (§3.40; read in the code, NOT RUN): a re-stamp that does not land before a crash gives a
   false keep in R1's form; a false release needs R2's path and also a stale row under an adoption's catch-up write that
   did not land.
@@ -15777,6 +15784,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   spare takes a realm only after a true death, so no seed runs it. Example: the launcher gives System 7 to the spare
   while System 7's own computer is cut off; at the heal the cut-off computer keeps its players paused until their own
   heads name the spare. Class 3 (stuck, not lost).
+  ★ ANSWERED BY F7-2 (2026-12-19, PH64's build; the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's
+  word): at the release each paused copy and each paused hull reads its own key's head, and asks again at each recheck
+  until its answer comes; another holder at a newer fence ends it there (G-RELEASE-HEADS on two shard kinds).
+  ★ CORRECTED (read in the code for §3.94 item 2 (g)): "the reaper's re-home of the dead shard's keys demotes them"
+  holds for a player's key only. The launcher's reaper revokes a realm's key and a hull's key, never a player's key;
+  D-3's reaper gives a player's key whose holder is latched dead a standing re-home, and its commit orders the former
+  holder to demote (F6-1). A thing whose head still names the released shard stays paused there: (aaaaaaa).
   (xxxxxx) THE PICTURE'S JUMP AT A SESSION'S RESUME (F8-3; RUN in run 18 and the planet's N11 pin). A paused session's
   picture stops, and at its resume it jumps by the walk of the paused time: 9.4 to 31.6 m in run 18's N4 seeds, 23.3 m
   in the pin. The walk comes from N12's held stick ((jjjjjj)), so F8-6 (a stick's age bound) removes most of it.
@@ -15813,6 +15827,40 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   streams meet; a login on the second gets a session of the first, and a shard gives it the first one's player. Class 2,
   by chance only.
   ⬜ NOT RUN: HR5's coverage of F8-4, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH64's build; the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's word): F7-2,
+  (ll)'s CURE. F8-3's pause already stops each child whose lease a realm holds (the red run: F7-2's own example PASSES
+  as the pin G-LL-SOURCE). F7-2 adds the release's reads: where the realm's head names another holder, each paused copy
+  and each paused hull reads its own key's head (`ask_at_release`; `RealmPause.asking`), asks again at each recheck
+  until its answer comes, and ends where another holder has a newer fence (a ghost, a released hull); any other head
+  keeps it paused (`release_heads_kept`). No new field, arm, value, minor or row. The three gates FAILED before and PASS
+  after; both controls FAILED as predicted; the pins 17 pass and 6 are red by design; the sweep's run 20 has the same
+  110 red seeds and items as run 19, as predicted.
+  (aaaaaaa) A PAUSED THING WHOSE HEAD NAMES THE RELEASED SHARD STAYS PAUSED THERE (F7-2; read in the code, and RUN by
+  G-RELEASE-KEEPS in the rig): a player whose key no reaper moved, or a hull whose key the launcher's reaper revoked. It
+  is the only copy that the directory knows, so HR2 keeps it. Its lawful end is to move with its realm to the realm's
+  new holder: D-37's Slice 4 (the realm's re-home), with P7's saved records. Until then, in production, the launcher
+  stops the retired process, and the thing is lost with it (as (cc) and (ddddd)). Example: the launcher gives System 7
+  to the spare while a ship is parked in System 7 and System 7's computer is cut off; the ship stays paused at the old
+  computer, and the spare holds no ship. Class 3 (stuck; lost with the process).
+  (bbbbbbb) THE SOURCE'S OWN END AFTER A COMMIT THAT WAITS (F7-2's design, §3.94 item 2 (e); read in the code, NOT RUN):
+  a player's hand-over swaps the gateway's route before it demotes the source. Where the gateway does not answer for the
+  source's whole budget (228 ticks at the shipped set), the source's own end clears its hold, and the player walks on
+  there until the demote comes. The destination promotes only after the demote, so no second holder, but the player's
+  picture goes back to the place of the flush at the promote. Its cure (the hand-over, not the source's clock, ends a
+  crossing whose flush left) needs its own design. Example: a player walks from System 7 into the galaxy, and just after
+  the commit the gateway's link to the orchestrator is cut for longer than the source's budget; the player walks on in
+  System 7, and at the promote the picture jumps back to the seam. Class 4.
+  (ccccccc) A RELEASED REALM ASKS FOR ITS OWN LEASE AT EACH TICK (F7-2's design, §3.94 item 5 (d); read in the code,
+  older than F8-3): the `None` arm of `request_pending_grants` sends one grant at each tick, so each released shard
+  sends one grant and gets one answer at each tick for its life. Its cure (the recheck's cadence after a release) goes
+  with F7-9. Example: the launcher gives System 7 to the spare while the old computer is cut off; after the heal the old
+  computer asks for System 7's lease at each step of its clock until the launcher stops it. Class 4.
+  (ddddddd) THE RELEASE ON THE REAL PATH IS NOT RUN (F7-2's design, §3.94 item 5 (e)): no topology of the sweep takes a
+  realm from a live shard, because the sweep's spare takes a realm only after a true death. The release's rule runs in
+  the rig's gates only. A harness fault for the launcher's false word (a retired node that still runs) is owed with the
+  close's new seeds. Example: the launcher deletes the pod of System 7 while its node is cut off, and the process still
+  runs.
+  ⬜ NOT RUN: HR5's coverage of F7-2, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

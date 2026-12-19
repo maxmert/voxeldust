@@ -4331,6 +4331,29 @@ fn g_sweep_pin_ll_a_second_holder_of_a_source_that_is_cut_off() {
     );
 }
 
+/// ★ PINNED (ll), F7-2'S OWN EXAMPLE: A HULL WHOSE SOURCE IS CUT OFF WHILE IT FLIES OUT (class 2; F7-2, the step 1
+/// plan's §3.94 item 4 (a); stated before its run): the source of a hand-over is isolated for 232 ticks from the step
+/// "Demoting" (after tick 43). Predicted: the fault fires on the hull's crossing from System 7 into the galaxy; System
+/// 7 pauses at its lapse and steps the hull no more, the orchestrator promotes the galaxy past the horizon, and at the
+/// heal the hull's own head releases System 7's paused copy, so one shard simulates the hull at each tick. **Example.**
+/// A pilot flies a ship out of System 7 into the galaxy while System 7's computer is cut off for 12 s. The ship flies
+/// on in the galaxy alone, and System 7's copy stops and then goes.
+#[test]
+fn g_sweep_pin_ll_a_hull_whose_source_is_cut_off_while_it_flies_out() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_0010,
+        vec![Fault::AtStep {
+            step: "Demoting",
+            after: 43,
+            what: AtStep::Isolate {
+                party: Party::Source,
+                ticks: 232,
+            },
+        }],
+    );
+}
+
 /// ★ PINNED N8, A CRATE LOST WHEN THE GALAXY CANNOT CONFIRM ITS LEASE (class 1, a loss; F8-3, the step 1 plan's §3.92):
 /// the galaxy's shard is cut from the orchestrator for 84 ticks at the step "Swapping" of the walker's hand-over from
 /// System 7 into the galaxy. Past the grace (tick 139) the galaxy's realm fences itself and drops each loose thing that

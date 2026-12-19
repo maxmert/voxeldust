@@ -144,6 +144,7 @@ pub(crate) fn request_pending_grants(
     dots: Res<Dots>,
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): while the realm is paused it asks for its own lease alone.
     pause: Res<crate::stub::pause::RealmPause>,
+    mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
     let paused = pause.is_paused();
@@ -195,6 +196,19 @@ pub(crate) fn request_pending_grants(
                 MsgClass::Saga,
                 &InterShardFlow::Directory(op),
             );
+            // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at each recheck, each paused thing of a
+            // released realm whose answer has not come asks again (the list is empty in the steady state).
+            if crate::directory::due_this_tick(config.realm_recheck_interval, clock.local_tick.0) {
+                let reads = crate::stub::pause::release_reads(&pause);
+                stats.release_heads_asked += reads.len() as u64;
+                for op in reads {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
+            }
         }
         Some(realm_fence) => {
             // Periodically re-read the realm head: the reply reveals a lost lease so
@@ -1014,6 +1028,7 @@ pub(crate) fn on_directory_reply(
             // Branching is hoisted into the monomorphic `affirm_realm_head` (HR5): the arm body is a
             // branchless shim.
             let had_lease = authority.0.is_some();
+            let was_released = pause.is_released();
             affirm_realm_head(
                 realm,
                 record.as_ref(),
@@ -1032,6 +1047,20 @@ pub(crate) fn on_directory_reply(
                 owned_transients,
                 stats,
             );
+            // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): a realm that this head released: each thing
+            // that the pause stopped reads its own key's head at once, and asks again at each recheck until its answer
+            // comes.
+            if !was_released & pause.is_released() {
+                let reads = crate::stub::pause::ask_at_release(pause, driven);
+                stats.release_heads_asked += reads.len() as u64;
+                for op in reads {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
+            }
             // Stage B2: the lease just landed — drain every input slot buffered while it was absent,
             // through the identical adopt path. The adopt HeadRead pump then flips each grant and
             // `PendingCrossings` drains at the flip, completing a crossing the dropped-slot posture
@@ -1099,11 +1128,15 @@ pub(crate) fn on_directory_reply(
             // A head that names this shard takes it out of the paused set, and the lease's own rule below gives it the
             // lease; a head that names another holder at a newer fence releases it; any other head leaves it paused, and
             // the hulls' grant loop asks again.
+            // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at a released realm a head that names another
+            // holder at a newer fence releases the hull, and any other head keeps it paused; each head of the hull ends
+            // its asking.
+            pause.asking.remove(&DirectoryKey::Ship(entity));
             match crate::stub::pause::paused_hull_at_head(
                 RealmId::Ship(entity),
                 record.as_ref(),
                 identity.node_id,
-                pause.is_paused(),
+                pause.state(),
                 driven,
                 stats,
             ) {
@@ -1183,6 +1216,25 @@ pub(crate) fn on_directory_reply(
             key: DirectoryKey::Entity(entity),
             record: Some(record),
         } => {
+            // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at a released realm a paused copy's own head
+            // decides its end: another holder at a newer fence makes it a ghost of that holder, and any other head
+            // keeps it paused, the only copy. Each head of the copy ends its asking. A realm that is not released goes
+            // on below.
+            if pause.is_released() {
+                pause.asking.remove(&DirectoryKey::Entity(entity));
+                if crate::stub::pause::paused_copy_at_head(
+                    entity,
+                    &record,
+                    identity.node_id,
+                    clock.local_tick,
+                    false,
+                    pause,
+                    &mut dots.0,
+                    stats,
+                ) {
+                    return;
+                }
+            }
             // The avatar's authority is now RECORDED: it becomes held, visible,
             // and attachable (fence rule 2 — authority derives from the directory).
             let Some(realm_fence) = authority.0 else {
@@ -1195,6 +1247,7 @@ pub(crate) fn on_directory_reply(
                 &record,
                 identity.node_id,
                 clock.local_tick,
+                true,
                 pause,
                 &mut dots.0,
                 stats,
@@ -1259,6 +1312,8 @@ pub(crate) fn on_directory_reply(
             // list and the picture's wait, so no recheck reads its head again.
             pause.copies.remove(&entity);
             pause.picture.answered(entity);
+            // ★ F7-2 (the step 1 plan's §3.94 item 3 (a)): and a released realm asks no more for its head.
+            pause.asking.remove(&DirectoryKey::Entity(entity));
             let gone: Vec<SessionId> = dots
                 .0
                 .iter()

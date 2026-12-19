@@ -734,6 +734,174 @@ fn g_pause_zombie_a_newer_holder_fences_the_paused_copy_and_releases_the_hull() 
     );
 }
 
+// ── ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 4): each paused thing of a released realm reads its own head ──
+
+/// The read of the hull's own head.
+fn hull_read() -> InterShardFlow {
+    InterShardFlow::Directory(DirectoryOp::HeadRead {
+        key: DirectoryKey::Ship(ship()),
+    })
+}
+
+/// How many reads of the walker's head and of the hull's head `flows` hold.
+fn thing_reads(flows: &[InterShardFlow]) -> (usize, usize) {
+    (
+        flows.iter().filter(|flow| **flow == walker_read()).count(),
+        flows.iter().filter(|flow| **flow == hull_read()).count(),
+    )
+}
+
+/// The flows to the orchestrator over the local ticks `from` to `to`, both included, with no inbound.
+fn flows_over(rig: &mut Rig, from: u64, to: u64) -> Vec<InterShardFlow> {
+    (from..=to)
+        .flat_map(|t| to_orch(&tick_at(rig, t, vec![])))
+        .collect()
+}
+
+/// The release's tick: the tick after the lapse, at which the realm's head names [`DEST_NODE`] at fence 2.
+const RELEASE_AT: u64 = LAPSE_AT + 1;
+
+/// [`pause_rig`] of the kind `kind`, walked to its lapse and released at [`RELEASE_AT`]; and the reads of the walker's
+/// head and of the hull's head at the release's tick.
+fn released_rig(kind: NodeKind, name: &str) -> (Rig, (usize, usize)) {
+    let mut rig = pause_rig(kind);
+    let _ = walk_to_the_lapse(&mut rig, name);
+    let sent = tick_at(&mut rig, RELEASE_AT, vec![realm_head(DEST_NODE, Fence(2))]);
+    assert_eq!(
+        pause_of(&rig).0.map(|mark| mark.released),
+        Some(true),
+        "{name}: a head of the realm that names another shard releases the paused realm"
+    );
+    (rig, thing_reads(&to_orch(&sent)))
+}
+
+/// What G-RELEASE-HEADS reads: the reads at the release; the walker and the hull after their heads; (copies fenced,
+/// hulls released); and the reads at the next two rechecks.
+type ReleaseReading = ((usize, usize), ThingsReading, (u64, u64), (usize, usize));
+
+/// One run of G-RELEASE-HEADS on a shard of the kind `kind`.
+fn release_heads_run(kind: NodeKind, name: &str) -> ReleaseReading {
+    let (mut rig, asked) = released_rig(kind, name);
+    let _ = tick_at(&mut rig, RELEASE_AT + 1, things_heads(DEST_NODE, Fence(2)));
+    let stats = rig.world.resource::<StubStats>().clone();
+    let reading = things_reading(&rig);
+    let later = flows_over(&mut rig, RELEASE_AT + 2, RELEASE_AT + 1 + 2 * RECHECK);
+    (
+        asked,
+        reading,
+        (stats.paused_copies_fenced, stats.paused_hulls_released),
+        thing_reads(&later),
+    )
+}
+
+/// ★ G-RELEASE-HEADS (the step 1 plan's §3.94 item 4 (b); stated before its run): the pause rig's realm lapses, and its
+/// head names another shard at fence 2 (the release). At the release's tick the walker's copy and the hull each read
+/// their own head once. At the next tick their heads name that shard at fence 2: the walker's copy becomes a ghost of
+/// it, and the hull is released. No read goes at the next two rechecks. On two shard kinds (HR4). Example: the launcher
+/// gave System 7 to the spare while System 7's computer was cut off, and the orchestrator moved the walker and the ship
+/// to the spare; when the link comes back, the cut-off computer lets both go.
+#[test]
+fn g_release_heads_each_paused_thing_reads_its_own_head_and_a_newer_holder_ends_it() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        assert_eq!(
+            release_heads_run(kind, name),
+            (
+                (1, 1),
+                (
+                    Authority::Ghost {
+                        source_fence: Fence(2),
+                        since_tick: TickId(RELEASE_AT + 1),
+                    },
+                    (None, None),
+                    None,
+                ),
+                (1, 1),
+                (0, 0),
+            ),
+            "{name}: ((the reads of the two heads at the release), (the walker, the hull's (paused, held) lease, the \
+             hull's place), (copies fenced, hulls released), (the reads at the next two rechecks))"
+        );
+    }
+}
+
+/// ★ G-RELEASE-KEEPS (the step 1 plan's §3.94 item 4 (c); stated before its run): as G-RELEASE-HEADS, but the walker's
+/// head names this shard at fence 1 and the hull's head has no record. Both stay as they were, paused: the only copies
+/// that the directory knows. No read goes at the next two rechecks, and at a resume (the realm's head names this shard
+/// at fence 3) the walker reads its head again at once. Example: the launcher gave System 7 to the spare, but no reaper
+/// moved the walker's key, and the ship's key was revoked; the cut-off computer keeps both paused. ★ ADDED after the
+/// red run (§3.94 item 8; the counter is new): `release_heads_kept` 2.
+#[test]
+fn g_release_keeps_a_paused_thing_whose_head_names_no_other_holder_stays_paused() {
+    let (mut rig, asked) = released_rig(system_kind(), "G-RELEASE-KEEPS");
+    let held = things_reading(&rig);
+    let _ = tick_at(
+        &mut rig,
+        RELEASE_AT + 1,
+        vec![
+            head(DirectoryKey::Entity(walker()), SHARD, Fence(1)),
+            no_record(DirectoryKey::Ship(ship())),
+        ],
+    );
+    let kept = things_reading(&rig) == held;
+    let kept_count = rig.world.resource::<StubStats>().release_heads_kept;
+    let later = thing_reads(&flows_over(
+        &mut rig,
+        RELEASE_AT + 2,
+        RELEASE_AT + 1 + 2 * RECHECK,
+    ));
+    let back = RELEASE_AT + 2 + 2 * RECHECK;
+    let resumed = thing_reads(&to_orch(&tick_at(
+        &mut rig,
+        back,
+        vec![realm_head(SHARD, Fence(3))],
+    )));
+    assert_eq!(
+        (asked, kept, kept_count, later, resumed.0),
+        ((1, 1), true, 2, (0, 0), 1),
+        "((the reads at the release), the walker and the hull as they were, heads kept, (the reads at the next two \
+         rechecks), the walker's reads at the resume)"
+    );
+}
+
+/// ★ G-RELEASE-ASKS-AGAIN (the step 1 plan's §3.94 item 4 (d); stated before its run): as G-RELEASE-HEADS, with no
+/// answer. Each paused thing reads its head again at each of the next two rechecks. After the answers, no read goes at
+/// the next two rechecks. Example: the orchestrator crashes just after the cut-off computer released System 7, so the
+/// reads are lost; the walker and the ship ask again until the new orchestrator answers. ★ CORRECTED after the red run
+/// and before the build's run (§3.94 item 8): the answers name another holder at the paused fence (they named this
+/// shard), so the gate also reads the keep of a head that is not newer; the prediction stays. ★ ADDED after the build's
+/// first run (§3.94 item 8; the counters are new): after the answers the walker and the hull are as they were, and the
+/// counters read `release_heads_asked` 6 (two at the release, two at each of the two rechecks) and `release_heads_kept`
+/// 2, so the gate tells a keep from a release (both send no read after the answers).
+#[test]
+fn g_release_asks_again_a_paused_thing_asks_again_until_its_answer_comes() {
+    let (mut rig, asked) = released_rig(system_kind(), "G-RELEASE-ASKS-AGAIN");
+    let again = thing_reads(&flows_over(
+        &mut rig,
+        RELEASE_AT + 1,
+        RELEASE_AT + 2 * RECHECK,
+    ));
+    let held = things_reading(&rig);
+    let answered_at = RELEASE_AT + 2 * RECHECK + 1;
+    let _ = tick_at(&mut rig, answered_at, things_heads(DEST_NODE, Fence(1)));
+    let kept = things_reading(&rig) == held;
+    let after = thing_reads(&flows_over(
+        &mut rig,
+        answered_at + 1,
+        answered_at + 2 * RECHECK,
+    ));
+    let stats = rig.world.resource::<StubStats>();
+    let counts = (stats.release_heads_asked, stats.release_heads_kept);
+    assert_eq!(
+        (asked, again, kept, counts, after),
+        ((1, 1), (2, 2), true, (6, 2), (0, 0)),
+        "(the reads at the release, the reads at the next two rechecks with no answer, the walker and the hull as they \
+         were after the answers, (heads asked, heads kept), the reads at the two rechecks after the answers)"
+    );
+}
+
 /// ★ G-PAUSE-PROMOTE (the step 1 plan's §3.92 item 4): a copy that a hand-over adopted waits for its promote when the
 /// realm pauses. A promote while the realm is paused gets no answer and flips nothing (counted, as before F8-3); its copy
 /// after the resume flips the copy `Owned` and is acknowledged. Example: a walker crosses into System 7 as System 7's
