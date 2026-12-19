@@ -20,6 +20,7 @@ use vd_core::pose::{FrameRef, RealmId, StampedPose};
 use vd_core::realm_coord::RealmCoord;
 use vd_core::rng::SplitMix64;
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
+use vd_sim::io::LifeDraw;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
 use vd_wire::intershard::InteriorRelay;
@@ -1154,5 +1155,27 @@ impl GatewaySessions {
 }
 
 /// Session-id proposal entropy (the directory insert is the authoritative mint).
+///
+/// ★ THE SESSION MINT OF A LIFE (F8-4; ruling PH63; the step 1 plan's §3.93): its stream is seeded with the configured
+/// `session_seed` XOR the life's draw ([`LifeDraw`]), so a gateway that starts again proposes no session id of an
+/// earlier life (two lives' 128-bit ids meet with a chance of about one in 2^64 for each pair of lives and logins). Its
+/// field is private: only [`SessionMint::new`] builds a mint, so no mint starts without a draw.
+///
+/// **Example.** The gateway's computer restarts, and the player of the account 1001 logs in. Its session gets an id
+/// that no session of the first life had, so the shard gives it a new player, not the player of the account 1000.
 #[derive(Resource, Debug)]
-pub(crate) struct SessionMint(pub(crate) SplitMix64);
+pub(crate) struct SessionMint(SplitMix64);
+
+impl SessionMint {
+    /// The session mint of the life whose draw is `life`, on the configured `session_seed`.
+    pub(crate) fn new(life: LifeDraw, session_seed: u64) -> Self {
+        Self(SplitMix64::new(session_seed ^ life.0))
+    }
+
+    /// The next session id that this life proposes: two draws of its stream, the first the high half.
+    pub(crate) fn propose(&mut self) -> SessionId {
+        let high = self.0.next_u64();
+        let low = self.0.next_u64();
+        SessionId((u128::from(high) << 64) | u128::from(low))
+    }
+}

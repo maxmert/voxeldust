@@ -476,14 +476,21 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   the older pass itself is registered ((tttttt), F8-9 proposed). No new field, arm or message. NEXT: the pause (F8-3),
   its design first. ★ PH62 ("Yes, proceed with the fixes"): F8-2 COMMITTED and PUSHED; NEXT: the pause (F8-3), its
   design and gates first (the step 1 plan's §3.92).
-- ★ PH62's BUILD, F8-3 (the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): N8, N10 and N11 are
-  cured for every thing that crosses. A realm or a session that cannot confirm its lease pauses and keeps its things,
-  and the directory's word resumes it or releases it; each paused thing's own head resumes it or fences it, and the
-  picture resumes with its copies. Run 18: 205 red seeds against 305 in run 17b, none with N8, N10 or N11, each with a
-  registered item. Two faults were found and cured in the build (a late demote released a paused hull; every player of a
-  resumed realm vanished for one round trip). No new field, arm or message. NEXT: class 2, F8-4 (N1), its design first.
-  ★ PH63 ("Commit and proceed"): F8-3 COMMITTED LOCALLY; NEXT: F8-4 (N1), its design and gates first (the step 1 plan's
-  §3.93).
+- ★ PH62's BUILD, F8-3 (the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64): N8,
+  N10 and N11 are cured for every thing that crosses. A realm or a session that cannot confirm its lease pauses and
+  keeps its things, and the directory's word resumes it or releases it; each paused thing's own head resumes it or
+  fences it, and the picture resumes with its copies. Run 18: 205 red seeds against 305 in run 17b, none with N8, N10 or
+  N11, each with a registered item. Two faults were found and cured in the build (a late demote released a paused hull;
+  every player of a resumed realm vanished for one round trip). No new field, arm or message. NEXT: class 2, F8-4 (N1),
+  its design first. ★ PH63 ("Commit and proceed"): F8-3 COMMITTED LOCALLY; NEXT: F8-4 (N1), its design and gates first
+  (the step 1 plan's §3.93).
+- ★ PH63's BUILD, F8-4 (the step 1 plan's §3.93; NOT A RULING; COMMITTED AND PUSHED on PH64's word): N1 is cured for
+  every process that mints: each mint of a life starts at the life's own draw from the operating system (a shard's
+  player ids, a gateway's session ids). Run 19: 110 red seeds against 205 in run 18c, none with N1, each with a
+  registered item. The new gate G-GATEWAY-RESTART ran an older takeover first (after a gateway's restart a new login
+  took the player of another account). No new field, arm or message. NEXT: class 2, F7-2 ((ll)), its design first.
+  ★ PH64 ("Commit, push and proceed"): F8-4 COMMITTED and PUSHED with F8-3 (`7dc4ecd0`); NEXT: class 2, F7-2 ((ll)), its
+  design and gates first (the step 1 plan's §3.94).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -662,10 +669,13 @@ These are not the physics track's code. They are listed so that nothing is lost:
    leaves a key that a live hand-over owns, and the launcher's word is a death that the hand-over reads); the sweep's
    run 17 has no hull lost to a reaper. NEXT: class 1, the pause (F8-3), its design first. ★ PH62 ("Yes, proceed with
    the fixes"): F8-2 COMMITTED and PUSHED.
-   ★ PH62's BUILD, F8-3 (the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): N8, N10 and N11 cured
-   (a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it
-   or releases it); the sweep's run 18 has no N8, N10 or N11 line. NEXT: class 2, F8-4 (N1). ★ PH63 ("Commit and
-   proceed"): F8-3 COMMITTED LOCALLY.
+   ★ PH62's BUILD, F8-3 (the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64): N8,
+   N10 and N11 cured (a realm or a session that cannot confirm its lease pauses and keeps its things, and the
+   directory's word resumes it or releases it); the sweep's run 18 has no N8, N10 or N11 line. NEXT: class 2, F8-4 (N1).
+   ★ PH63 ("Commit and proceed"): F8-3 COMMITTED LOCALLY.
+   ★ PH63's BUILD, F8-4 (the step 1 plan's §3.93; NOT A RULING; COMMITTED AND PUSHED on PH64's word): N1 cured (each
+   mint of a life starts at the life's own draw); the sweep's run 19 has no N1 line. NEXT: class 2, F7-2 ((ll)). ★ PH64
+   ("Commit, push and proceed"): F8-4 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

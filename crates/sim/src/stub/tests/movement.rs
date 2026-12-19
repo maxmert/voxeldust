@@ -917,10 +917,7 @@ fn two_gateways_each_get_the_frame() {
 
 #[test]
 fn minted_entities_are_unique_and_structured() {
-    let mut mint = EntityMint {
-        seq: 0,
-        rng: SplitMix64::new(1),
-    };
+    let mut mint = EntityMint::new(LifeDraw(0), 1);
     let a = mint_entity(&mut mint, SHARD);
     let b = mint_entity(&mut mint, SHARD);
     assert_ne!(a, b);

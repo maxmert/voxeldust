@@ -3243,11 +3243,11 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   drops every crate, and the gateway fences each player's session for good. The pause's aim: a fenced realm keeps its
   things and waits, and a fenced session waits, then goes on or closes.
 
-### PH62's build: F8-3, the pause: a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it or releases it (2026-12-19; NOT A RULING; COMMITTED LOCALLY on PH63's word)
+### PH62's build: F8-3, the pause: a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it or releases it (2026-12-19; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64)
 
 - Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.92 (the design
   and its gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value, minor or row, so
-  no SL6 question. COMMITTED LOCALLY on PH63's word.
+  no SL6 question. COMMITTED LOCALLY on PH63's word, pushed by PH64.
 - ★ THE RULES: (a) a realm whose lease is not confirmed past the grace PAUSES: it keeps each thing that it holds (each
   copy of a player paused at its fence, each hull's lease in the paused set of its children, each loose thing in its
   book), nothing steps, and no owner act leaves the realm; (b) the realm's own head ends the pause: a head that names
@@ -3295,11 +3295,11 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - The owner, after the track's report on PH62's build (F8-3, the pause) and its question ("May I commit F8-3 (the code,
   the tests and the records) as one commit on the branch `mc/native-6073641305012099-1797002629876`, and push that
   commit to the same branch on the remote?"): *"Commit and proceed"*.
-  1. ★ COMMIT: PH62's build, F8-3 (the step 1 plan's §3.92), with D-PHYS-1 (uuuuuu) to (yyyyyy) registered, is
-     COMMITTED LOCALLY in one commit, forward from `6a90fd74` with no rebase. The track reads no push in the word (as
-     PH45, PH49 and PH56): the commit stays on this machine until the owner's word on a push. Nothing merges into
-     `perf` (PH7). The sweep's pins after the commit: 13 pass and 9 are red by design; its six parts stay red by design
-     until their cures.
+  1. ★ COMMIT: PH62's build, F8-3 (the step 1 plan's §3.92), with D-PHYS-1 (uuuuuu) to (yyyyyy) registered, is COMMITTED
+     LOCALLY in one commit, forward from `6a90fd74` with no rebase. The track reads no push in the word (as PH45, PH49
+     and PH56): the commit stays on this machine until the owner's word on a push. Nothing merges into `perf` (PH7). The
+     sweep's pins after the commit: 13 pass and 9 are red by design; its six parts stay red by design until their cures.
+     ★ PUSHED BY PH64 (`7dc4ecd0`).
   2. ★ THE MARKERS: in the records of F8-3, each "not committed" now reads "committed locally on PH63's word". The
      commit's hash goes into the records of the next build.
   3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
@@ -3314,3 +3314,72 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: System 7's shard crashes and starts again, and a new player logs in there. Today the new player can get the
   id of a walker that the galaxy holds, so two players have one id ((xxxxx)). F8-4's aim: a shard that starts again
   never mints an id of its earlier lives.
+
+### PH63's build: F8-4, the mint of a life: a shard or a gateway that starts again never mints an id of an earlier life (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH64's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.93 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value, minor or row, so
+  no SL6 question. COMMITTED AND PUSHED on PH64's word.
+- ★ THE RULE: each mint of a process's life starts at the life's own draw (`LifeDraw`, at the sim's I/O seam; the new
+  name of D10's `AdoptLife`). The process takes it from the operating system at its boot, and without it the process
+  refuses to boot. The mints: a shard's adopt ids (as before), a shard's player ids (the seq starts at the draw and
+  wraps at 2^64) and a gateway's session ids (the stream of `session_seed` XOR the draw). Only a constructor that takes
+  the draw builds a mint. No rule names a kind of thing or realm (PH55): one rule for each mint of each process.
+- ★ AN OLDER TAKEOVER, RUN FIRST (G-GATEWAY-RESTART's red run): a gateway that started again proposed the session ids of
+  its first life, the directory granted the old id again to the same gateway number, and the shard answered the new
+  login with the player of another account. After F8-4 the new login gets a new session and a new player.
+- ★ THE COST (PH35, PH61): one addition with a wrap at each mint, as before, and one draw at each boot of a shard or a
+  gateway. No row, no message and no pass at each tick. A crash loses nothing more: the next life takes a new draw.
+- ★ THE RUNS: the four red runs FAILED as predicted, and after the build every gate PASSES. G-MINT-RANGES's prediction
+  was corrected before its first run (at a count in common the two tails differ). The pins: 16 pass and 6 are red by
+  design (13 and 9 before). The sweep's run 19 (the 600 seeds of run 18c): 110 red seeds against 205, none with N1, each
+  with a registered item, and no new item. "87 red seeds" FAILED AS WRITTEN: in 23 of the 118 seeds with N1 alone, N1
+  hid a later item (N2 in 21, N4 in 1, and (mmmmm)'s form in 1, traced). The three controls FAILED as predicted, with
+  three more reds NOT PREDICTED by name (G-MINT-WRAP and G-MINT-RANGES under control (1), N5's System 7 pin under
+  control (2)).
+- THE OLDER GATES (RUN; item 4 predicted no change): vd-connection-plane 310, vd-harness 122, vd-node 284 and vd-sim 930
+  tests pass, and none fails; the older test of the mint (`minted_entities_are_unique_and_structured`) keeps its seqs 0
+  and 1, as predicted. vd-tests (every file, a debug build, with the one skip): 201 pass and 12 fail (194 and 18 on
+  `7dc4ecd0`; G-GATEWAY-RESTART is new). The 12 reds: the matrix's M4 (f) as registered, the 2 registered reds of
+  `frame_conversion_e2e`, and 9 in the sweep's file. The sweep's file: 21 pass and 9 red (15 and 15 before). Its 6 red
+  pins are as predicted, but 3 of its 6 parts PASS now, so "no change" FAILED AS WRITTEN for that file: the 24 seeds of
+  the 6 parts (4 a part, all in run 19's 600) hold only 3 red seeds after F8-4, one in each red part, and run 19 has the
+  same 3 seeds red (the hull's 0x5eed00005 N4, the planet's 0x4eed00000 and 0x4eed0000a N2). G-GATEWAY-RESTART's check
+  of the shard's two players ((rrrrr)), added and predicted before its run, PASSES. Clippy found two findings in the new
+  gates' file (a clone of a type that is copied), CURED; then clippy found none.
+- Registered: D-PHYS-1 (xxxxx) N1 CURED; (mmmmm) AMENDED (a stale input slot after a re-home, RUN); (rrrrr) RUN; new
+  (zzzzzz): the session's two checks that remain (by chance only after F8-4).
+- Owed: HR5's coverage of F8-4, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): class 2's F7-2 ((ll)),
+  its design first.
+- Example: System 7's shard crashes and starts again while a pilot flies a ship in the galaxy, and a new player logs in
+  at System 7. Before F8-4 the new player could get the pilot's id: two players with one id. Now the new player gets an
+  id that no player had. After the gateway's restart, a new login gets a new session, not the player of another account.
+
+## PH64. COMMIT, PUSH AND PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH63's build (F8-4, the mint of a life) and its question ("May I commit F8-4
+  (the code, the tests and the records) as one commit on this machine, on the branch
+  mc/native-6073641305012099-1797002629876? May I also push that commit and the F8-3 commit 7dc4ecd0 to the same branch
+  on the remote?"): *"Commit, push and proceed"*.
+  1. ★ COMMIT AND PUSH: PH63's build, F8-4 (the step 1 plan's §3.93), with D-PHYS-1 (zzzzzz) registered, is COMMITTED
+     in one commit and PUSHED with F8-3 (`7dc4ecd0`) to the track's own branch, forward from `6a90fd74` with no
+     rebase. Nothing merges into `perf` (PH7). The sweep's pins after the commit: 16 pass and 6 are red by design; its
+     six parts stay red by design until their cures (3 of them pass in a debug run of 4 seeds a part).
+  2. ★ THE MARKERS: in the records of F8-4, each "not committed" now reads "committed and pushed on PH64's word"; in
+     the records of F8-3, each "committed locally on PH63's word" adds "pushed by PH64". The commit's hash goes into
+     the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
+     F7-2, (ll) (F1c: a realm that fences itself stops each child that it holds by a lease). Its design and gates come
+     first (the step 1 plan's §3.94). The design reads first what F8-3's pause already does for a child that a realm
+     holds by a lease, because the pause replaced the self-fence that (ll) names. Then its red run, then the build
+     (PH-Q14).
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F8-4 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cure of
+     (tttttt) (F8-9, proposed). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `fb66e7fe`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example: System 7 is cut off from the orchestrator past its lease while a pilot flies its hull out. The re-home lands
+  the hull in the galaxy. Before F8-3, System 7 still simulated the hull until the links came back (read in the code),
+  so two shards held it ((ll)). F7-2's design reads first whether F8-3's pause already ends this. Its aim: one shard
+  holds the hull at each tick.

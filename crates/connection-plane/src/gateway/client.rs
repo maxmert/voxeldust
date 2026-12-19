@@ -131,8 +131,7 @@ pub(crate) fn on_client_control(
                 return;
             }
             // Propose a session id; the DIRECTORY INSERT is the authoritative mint.
-            let proposed =
-                SessionId((u128::from(mint.0.next_u64()) << 64) | u128::from(mint.0.next_u64()));
+            let proposed = mint.propose();
             let fence = Fence::GENESIS.next();
             sessions.by_session.insert(
                 proposed,

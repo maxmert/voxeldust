@@ -402,6 +402,20 @@ pub trait Entropy {
     fn draw_u64(&mut self) -> Option<u64>;
 }
 
+/// ★ THE LIFE'S DRAW (D10, ruling PH48; F8-4, ruling PH63; the step 1 plan's §3.60 item 2.1 and §3.93): the one 64-bit
+/// number that each life of a process draws from an [`Entropy`] source at its boot, before it mints or adopts anything.
+/// Each mint of the life starts from it: a shard's adopt ids, a shard's player ids and a gateway's session ids. So a
+/// new life of a process mints no id of an earlier life, except with a chance of about one in 2^64 for each pair of
+/// ids. Each later mint of a process (a loose thing's id at a spawn, a block's id) takes the same rule. Production
+/// draws it from the operating system's own random source, and a process that cannot draw refuses to boot; a rig states
+/// it. Refused as its source: a boot count in a store (a process with no store has none), the universe tick (0 until
+/// the first clock sync) and a lease fence (a mint needs no lease, and a fence starts again after a revoke).
+///
+/// **Example.** The galaxy's shard restarts and draws a new number. The players that log in there after the restart get
+/// ids that no player of its first life had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifeDraw(pub u64);
+
 /// The message-I/O half of `ShardIo`.
 ///
 /// Contract (enforced by the SPIKE-0a tests against BOTH implementations):

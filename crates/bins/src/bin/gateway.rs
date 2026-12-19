@@ -179,6 +179,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Fail LOUD on a mis-tuned ARMED budget (mirrors `RlmTuning::validate` at the orchestrator boot): a
     // gateway that would Close healthy logins before their home could boot must never start.
     seed_injector.validate().map_err(|e| e.to_string())?;
+    // ★ F8-4 (ruling PH63; the step 1 plan's §3.93): this life's draw, from the operating system's own random source,
+    // before the gateway proposes any session id; its session ids never repeat an earlier life's. A boot that cannot
+    // draw refuses to boot (no default number).
+    let life = vd_sim::io::LifeDraw(
+        vd_sim::io::Entropy::draw_u64(&mut vd_io_prod::entropy::OsEntropy).ok_or(
+            "the operating system's random source gave no draw for this life's session ids — refusing to boot",
+        )?,
+    );
     register_gateway(
         world,
         schedule,
@@ -234,6 +242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): the stated lead.
             fine_lead: vd_connection_plane::gateway::FineLead::STATED,
         },
+        life,
     );
     let mut pacer = TickPacer::new(tick_hz);
     // Cloud-ready k3d Slice 3: the k8s probe surface (see shard.rs). Slice 1 SIGTERM flag → the with-health

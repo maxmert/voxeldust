@@ -16,16 +16,26 @@ use super::{
     self_fence_lapsed_sessions,
 };
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
-use vd_core::rng::SplitMix64;
 use vd_sim::io::{Inbound, MsgClass};
 use vd_sim::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
 use vd_wire::intershard::InterShardFlow;
 
-pub fn register_gateway(world: &mut World, schedule: &mut Schedule, config: GatewayConfig) {
+/// Install the gateway's systems and resources onto a node's world and schedule.
+///
+/// ★ `life` is this life's draw (F8-4; ruling PH63; the step 1 plan's §3.93): the gateway's session ids start from it,
+/// so a gateway that starts again never proposes a session id of an earlier life. An argument, so no caller can leave
+/// it out: production draws it from the operating system's own random source at each boot; a rig states it, and a rig
+/// that builds the gateway again gives it a new number.
+pub fn register_gateway(
+    world: &mut World,
+    schedule: &mut Schedule,
+    config: GatewayConfig,
+    life: vd_sim::io::LifeDraw,
+) {
     let session_seed = config.session_seed;
     world.insert_resource(config);
     world.insert_resource(GatewaySessions::default());
-    world.insert_resource(SessionMint(SplitMix64::new(session_seed)));
+    world.insert_resource(SessionMint::new(life, session_seed));
     world.insert_resource(GatewayStats::default());
     schedule.add_systems(
         (

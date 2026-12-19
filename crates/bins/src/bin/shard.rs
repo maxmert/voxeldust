@@ -379,12 +379,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
-    // ★ D10 (ruling PH48; the step 1 plan's §3.60 item 2.1): this life's draw, from the operating system's own random
-    // source, before the shard adopts anything; its adopt ids never repeat an earlier life's. A boot that cannot draw
-    // refuses to boot (no default number).
-    let life = vd_sim::stub::AdoptLife(
+    // ★ D10 (ruling PH48) and F8-4 (ruling PH63; the step 1 plan's §3.60 item 2.1 and §3.93): this life's draw, from
+    // the operating system's own random source, before the shard adopts or mints anything; its adopt ids and its
+    // players' ids never repeat an earlier life's. A boot that cannot draw refuses to boot (no default number).
+    let life = vd_sim::io::LifeDraw(
         vd_sim::io::Entropy::draw_u64(&mut vd_io_prod::entropy::OsEntropy).ok_or(
-            "the operating system's random source gave no draw for this life's adopt ids — refusing to boot",
+            "the operating system's random source gave no draw for this life's ids — refusing to boot",
         )?,
     );
     register_stub_shard(

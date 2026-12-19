@@ -1353,7 +1353,7 @@ mod tests {
                 handoff_hold_ttl_ticks: armed_hold_ticks(),
             },
             // ★ D10: one life for each rig shard, from its node id (no rig here builds a shard again).
-            vd_sim::stub::AdoptLife(0x5eed_0000_0000_0000 ^ B.0),
+            vd_sim::io::LifeDraw(0x5eed_0000_0000_0000 ^ B.0),
         );
         topo.add_node(Box::new(shard));
 
@@ -1770,7 +1770,7 @@ mod tests {
                     handoff_hold_ttl_ticks: armed_hold_ticks(),
                 },
                 // ★ D10: one life for each rig shard, from its node id (no rig here builds a shard again).
-                vd_sim::stub::AdoptLife(0x5eed_0000_0000_0000 ^ id.0),
+                vd_sim::io::LifeDraw(0x5eed_0000_0000_0000 ^ id.0),
             );
             shard
         };

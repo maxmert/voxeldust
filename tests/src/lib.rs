@@ -855,18 +855,55 @@ fn build_cluster_kinds_d3(
     );
     topo.add_node(Box::new(orch));
 
-    let mut gateway = build_app(
-        NodeConfig {
-            node_id: GATEWAY,
-            kind: NodeKind::Gateway,
-        },
-        fabric.register(GATEWAY),
-    );
     // The STABLE routable-shard roster (FORK 5 / 1d.2): EVERY shard in the cluster, so a
     // (render-ready) dest's frames are node-class-dispatchable. The login shard `SHARD` is
     // always a member.
     let known_shards: std::collections::BTreeSet<NodeId> =
         shards.iter().map(|(id, _, _)| *id).collect();
+    // ★ F8-4: the first life of the rig's gateway states the draw 0, so its session ids are those of the rig before
+    // F8-4 (`session_seed` XOR 0) and no older scenario changes; [`start_gateway`] draws another one.
+    topo.add_node(rig_gateway(
+        fabric.register(GATEWAY),
+        known_shards,
+        max_sessions,
+        d3,
+        0,
+    ));
+
+    for (id, kind, cfg) in shards {
+        let cfg = match d3 {
+            Some(d3) => d3.arm(cfg),
+            None => cfg,
+        };
+        // ★ D10: one life for each shard of the rig, from its node id ([`start_shard`] draws another one).
+        topo.add_node(rig_shard(
+            fabric.register(id),
+            id,
+            kind,
+            cfg,
+            RIG_LIFE ^ id.0,
+        ));
+    }
+
+    topo
+}
+
+/// The gateway of a rig as a process that has just started: its transport, the shards it may route to, its session
+/// bound, the rig's D-3 set (`None`: D-3 inert) and the life's draw of the process (F8-4).
+fn rig_gateway(
+    transport: FabricTransport,
+    known_shards: BTreeSet<NodeId>,
+    max_sessions: usize,
+    d3: Option<RigD3>,
+    life: u64,
+) -> Box<ShardNode<FabricTransport>> {
+    let mut gateway = build_app(
+        NodeConfig {
+            node_id: GATEWAY,
+            kind: NodeKind::Gateway,
+        },
+        transport,
+    );
     let (world, schedule) = gateway.parts_mut();
     register_clock_follower(world, schedule);
     register_gateway(
@@ -924,25 +961,32 @@ fn build_cluster_kinds_d3(
                 max_buffered_inputs: TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS,
             },
         },
+        vd_sim::io::LifeDraw(life),
     );
-    topo.add_node(Box::new(gateway));
+    Box::new(gateway)
+}
 
-    for (id, kind, cfg) in shards {
-        let cfg = match d3 {
-            Some(d3) => d3.arm(cfg),
-            None => cfg,
-        };
-        // ★ D10: one life for each shard of the rig, from its node id ([`start_shard`] draws another one).
-        topo.add_node(rig_shard(
-            fabric.register(id),
-            id,
-            kind,
-            cfg,
-            RIG_LIFE ^ id.0,
-        ));
-    }
-
-    topo
+/// ★ A GATEWAY THAT STARTS IN THE MIDDLE OF A SCENARIO (F8-4's gates; ruling PH63; the step 1 plan's §3.93): a new
+/// process with the gateway's number, built as the rig's gateway with D-3 inert. It remembers nothing: the old process
+/// is gone with its sessions, and the messages that nobody took come to the new one. Its life's draw is of this tick,
+/// so no life repeats (F8-4).
+///
+/// **Example.** The computer of the gateway stops, and the same computer comes back with the same number. Each player
+/// who was online logs in again.
+pub fn start_gateway(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    known_shards: BTreeSet<NodeId>,
+    max_sessions: usize,
+) {
+    let life = RIG_LIFE ^ GATEWAY.0 ^ (topo.tick().0 << 16);
+    topo.replace_node(rig_gateway(
+        fabric.reregister(GATEWAY),
+        known_shards,
+        max_sessions,
+        None,
+        life,
+    ));
 }
 
 /// One shard of a rig as a process that has just started: its transport, its number, its kind, its realm's config, and the
@@ -957,7 +1001,7 @@ fn rig_shard(
     let mut shard = build_app(NodeConfig { node_id, kind }, transport);
     let (world, schedule) = shard.parts_mut();
     register_clock_follower(world, schedule);
-    register_stub_shard(world, schedule, cfg, vd_sim::stub::AdoptLife(life));
+    register_stub_shard(world, schedule, cfg, vd_sim::io::LifeDraw(life));
     Box::new(shard)
 }
 

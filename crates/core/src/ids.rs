@@ -153,6 +153,13 @@ impl core::fmt::Display for EpochId {
 /// wait-free to mint shard-locally, never reused, never time-derived.
 ///
 /// Layout (most-significant first): `kind:8 | mint_shard:32 | seq:64 | rand:24` = 128.
+///
+/// ★ WHAT KEEPS THE LIVES OF ONE SHARD NUMBER APART (F8-4; ruling PH63; the step 1 plan's §3.93): the `seq` of a life
+/// starts at that life's draw from the operating system (the sim's `LifeDraw`) and wraps at 2^64, so a shard that
+/// starts again under its number mints no id of its earlier life, except with a chance of about one in 2^64 for each
+/// pair of ids. A count from 0 at each boot minted the first life's ids again (N1). The layout and the size on the wire
+/// do not change. Example: System 7's shard restarts, and the next player that logs in there gets an id that no player
+/// of its first life had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct EntityId(pub u128);
 

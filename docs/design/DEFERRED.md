@@ -15424,6 +15424,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ★ RUN by the sweep on F8-1's build (planet seed 0x4eed000d0, run 14): the walker's re-home past the horizon brings it
   back to the planet, and System 7, cut off from the orchestrator from tick 624 to tick 996, keeps the walker's arrival
   copy (a ghost at fence 7, adopting) for the rest of the run, 1 980 m from the seam (L4).
+  ★ RUN again on F8-4's build (planet seed 0x4eed000ef, run 19; the step 1 plan's §3.93 item 8), with a new cause: the
+  gateway's inputs that waited for System 7 behind a cut link (ticks 996 to 1034) arrive after the re-home brought the
+  player back to the planet (tick 1033). They make an input slot there (no state, adopting, fence 0) that stays to the
+  end of the run, 1 980 m from the seam. It never simulates, so no second holder and no loss. F7-9's cure takes this
+  form too.
   (nnnnn) THE B-CELL'S STEP (RUN): the largest drawn step in G-FORMER-HOLDER b is 0.30 m with F6-1 and 0.10 m before
   F6-1 (the tolerance 0.5 m), as in the runs where the galaxy's copy was not fenced but simulated at fence 2 (the
   controls (1) and (4b)). So the step follows the fenced copy that the second hand-over lands on (inferred from the
@@ -15460,6 +15465,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   but no hand-over is open, so no rule of vd-sim or vd-node ends its copy. The body stays in its realm with no client.
   Example: 100 players stand on the home planet when their gateway's machine dies; the planet's shard keeps 100 bodies
   with nobody at their sticks.
+  ★ RUN by G-GATEWAY-RESTART (F8-4; the step 1 plan's §3.93): the gateway restarts, and the shard keeps the player of
+  the account 1000 with no client to the end of the test (the rig arms no reaper). Before F8-4 a new login of another
+  account took that player (the session id came again).
   (sssss) THE HEADS OF THE END IN ONE CRASH WINDOW (read in the code, NOT RUN): an orchestrator that dies after the
   revoke's commit and before the heads go loses the heads, and its hand-over is gone. A granted copy then stays with no
   client; an adopting slot asks for its head again, and the answer removes it. The net is the head in answer to a
@@ -15517,6 +15525,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   that the galaxy holds: two players with one id. Its second form: the older player's directory record holds the id, so
   the new login is never granted. Class 2. Its cure (F8-4, NOT BUILT): the mint starts from the life's own draw (D10's
   draw at each boot).
+  ★ CURED BY F8-4 (2026-12-19, PH63's build; the step 1 plan's §3.93; NOT A RULING; COMMITTED AND PUSHED on PH64's
+  word): each mint of a life starts at the life's own draw (`LifeDraw`, from the operating system at each boot): a
+  shard's player ids (the seq starts at the draw and wraps at 2^64) and a gateway's session ids (the stream of
+  `session_seed` XOR the draw). The two N1 pins and N5's pin when System 7 crashes PASS, and the sweep's run 19 has no
+  N1 line. G-GATEWAY-RESTART RAN the gateway's form first: after a restart a new login took the player of another
+  account; now it gets a new session and a new player.
   (yyyyy) N2, A PICTURE COPY STAYS AFTER ITS OWNER WENT DOWN (S0; RUN, 84 seeds; two pins red). Example: System 7 holds
   a picture copy of a player at its seam, and the shard that owned the player goes down. The copy stays still, and the
   players in System 7 see it. Class 4. Its cure (F8-7, NOT BUILT): a picture copy retires when its source goes silent.
@@ -15576,10 +15590,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (`self_fence_drop_transients`, D-7's declared drop), it takes its realm back after the heal (`affirm_realm_head`), and
   the crates never come back. Its things at rest leave its memory too (their rows stay on the disk until the next boot).
   Class 1. Its cure: the pause (F8-3, a design first).
-  ★ CURED BY F8-3 (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): a
-  realm whose lease is not confirmed past the grace pauses, and it keeps its loose things, moving and at rest. Only a
-  head that names another holder releases them (D-7's declared loss, now only where another holder took the realm). Both
-  N8 pins PASS, and run 18 has no N8 line.
+  ★ CURED BY F8-3 (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word,
+  pushed by PH64): a realm whose lease is not confirmed past the grace pauses, and it keeps its loose things, moving and
+  at rest. Only a head that names another holder releases them (D-7's declared loss, now only where another holder took
+  the realm). Both N8 pins PASS, and run 18 has no N8 line.
   (gggggg) N9, THE DEAD-SHARD RULES OF A HAND-OVER READ A PULSE (S0; RUN, 53 seeds). Example: the galaxy's shard dies
   while a player walks into it, and the orchestrator latches it dead. The re-home rule (`rehome_event_for`) reads
   `is_confirmed_dead`, which ends about 7 ticks after the latch with the shipped re-dials, and it needs it at each
@@ -15602,18 +15616,18 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (two shards step the walker for 78 ticks, 214 in run 13); 2 seeds show it anew, where a destination is isolated at
   its Promoting step for longer than the horizon (232 and 274 ticks), and the re-home's target and the fenced
   destination both step the hull.
-  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): a source or a destination whose lease
-  lapses pauses, so it steps nothing. At the heal each paused thing's own head resumes it or fences it (the zombie
-  fences itself). D-37's cell 1 stays as it is. Both N10 pins PASS, and run 18 has no N10 line.
+  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64): a source or a
+  destination whose lease lapses pauses, so it steps nothing. At the heal each paused thing's own head resumes it or
+  fences it (the zombie fences itself). D-37's cell 1 stays as it is. Both N10 pins PASS, and run 18 has no N10 line.
   (iiiiii) N11, THE GATEWAY FENCES A SESSION FOR GOOD (S0; RUN, 61 seeds; (qqqqq)'s wider form). Example: the gateway is
   cut off from the orchestrator for 4 s. It fences each session (`SessionPhase::SelfFenced`), with no close to the
   client, no lease given back and no re-check that brings it back (a shard has `affirm_realm_head`; the gateway has
   nothing). The players' sticks move nothing, and their crossings wait in Preparing. Class 3. Its cure: the pause (F8-3:
   a fenced session waits, then it resumes or closes).
-  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): a fenced session keeps its player, its
-  lease is still renewed, and the recheck reads its head (one probe a recheck while no answer comes). Its own head
-  resumes it or closes the client at once. The hull's N11 pin PASSES. The planet's N11 pin has no N11 line, and it is
-  red by N4 ((aaaaaa)). Run 18 has no N11 line.
+  ★ CURED BY F8-3 (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64): a fenced session keeps
+  its player, its lease is still renewed, and the recheck reads its head (one probe a recheck while no answer comes).
+  Its own head resumes it or closes the client at once. The hull's N11 pin PASSES. The planet's N11 pin has no N11 line,
+  and it is red by N4 ((aaaaaa)). Run 18 has no N11 line.
   (jjjjjj) N12, A HELD STICK NEVER EXPIRES (S0; RUN, 1 seed). Example: the gateway fences a pilot's session (N11) while
   the pilot holds the full push. The ship's shard keeps the last stick (`Dot::last_stick`, with no age bound), and the
   hull speeds up from 1.3 to 126.7 m/s over 63 s. Class 3. Its cure (F8-6, NOT BUILT): a stick has an age bound, past
@@ -15630,9 +15644,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   confirmation). With N8 every realm drops its loose things, and with N11 every session stays fenced (4 seeds of run 13,
   the orchestrator down for 50 to 59 ticks). The track's conclusion (NOT RULED): a self-fence must be a pause, never a
   loss (F8-3).
-  ★ ON F8-3's BUILD (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word): the fence is a pause now. An outage
-  past the grace loses nothing and doubles nothing: each realm and each session pauses, and resumes at the first answer
-  after the outage. The liveness signal that would keep the routes working past the grace is not built ((uuuuuu)).
+  ★ ON F8-3's BUILD (PH62's build; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by PH64): the fence is a pause
+  now. An outage past the grace loses nothing and doubles nothing: each realm and each session pauses, and resumes at
+  the first answer after the outage. The liveness signal that would keep the routes working past the grace is not built
+  ((uuuuuu)).
   ★ THE OLDER ITEMS THAT S0 RAN: (ssss) and (tttt) (18 seeds of run 13), (ll) (run 10; green on the D-3 rigs), (dd)
   (N5's second pin), (oooo) in a late form (run 8), (hhh) (the seat's interim) and (vvvv)'s mechanism (N5's third seed).
   ⬜ NOT RUN: HR5's coverage of the harness's new branches, and the cluster gates (B74).
@@ -15731,19 +15746,19 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   directory keeps its keys by holder (kept at each grant and revoke), the reaper reads only the keys of a node that the
   launcher retired (once, at its retirement), and the kernel's walks are paced by their own changes. Class 4.
   ⬜ NOT RUN: HR5's coverage of F8-2, and the cluster gates (B74).
-  ★ ADDED (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word): F8-3, THE
-  PAUSE. A realm whose lease is not confirmed past the grace pauses and keeps its things (each copy of a player paused
-  at its fence, each hull's lease in the paused set, each loose thing in its book), nothing steps, and no owner act
-  leaves. The realm's own head resumes it, releases its loose things (another holder) or keeps it paused (no record).
-  Each paused thing's own head resumes it, fences it or keeps it. No thing catches up the paused time. The gateway
-  pauses a session the same way. ★ THE PICTURE RESUMES WITH ITS COPIES: after a resume no frame leaves until each paused
-  copy has had one answer, one cadence at the latest. N8 (ffffff), N10 (hhhhhh) and N11 (iiiiii) CURED. No new field,
-  arm, value, minor or row. Every gate PASSES; 5 of the 6 pause pins PASS (the planet N11 pin is red by N4); the pins 13
-  pass (8 on F8-2's build). The sweep's run 18 (the same 600 seeds): 205 red seeds (305 in run 17b), none with N8, N10
-  or N11, each with a registered item, no new item; (ssss) in no seed (6 in run 17b). Two faults found in the build and
-  cured: a late demote released a paused hull (one guard reads the paused lease too), and the resume told every client
-  that each paused player left its interest (the picture's wait). D-7's declared drop now comes only at a release, and
-  D-37's cell 1 stays as it is.
+  ★ ADDED (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by
+  PH64): F8-3, THE PAUSE. A realm whose lease is not confirmed past the grace pauses and keeps its things (each copy of
+  a player paused at its fence, each hull's lease in the paused set, each loose thing in its book), nothing steps, and
+  no owner act leaves. The realm's own head resumes it, releases its loose things (another holder) or keeps it paused
+  (no record). Each paused thing's own head resumes it, fences it or keeps it. No thing catches up the paused time. The
+  gateway pauses a session the same way. ★ THE PICTURE RESUMES WITH ITS COPIES: after a resume no frame leaves until
+  each paused copy has had one answer, one cadence at the latest. N8 (ffffff), N10 (hhhhhh) and N11 (iiiiii) CURED. No
+  new field, arm, value, minor or row. Every gate PASSES; 5 of the 6 pause pins PASS (the planet N11 pin is red by N4);
+  the pins 13 pass (8 on F8-2's build). The sweep's run 18 (the same 600 seeds): 205 red seeds (305 in run 17b), none
+  with N8, N10 or N11, each with a registered item, no new item; (ssss) in no seed (6 in run 17b). Two faults found in
+  the build and cured: a late demote released a paused hull (one guard reads the paused lease too), and the resume told
+  every client that each paused player left its interest (the picture's wait). D-7's declared drop now comes only at a
+  release, and D-37's cell 1 stays as it is.
   (uuuuuu) THE LIVENESS SIGNAL IS NOT BUILT (F8-3; read in the code). transfer_protocol §4.3's separate liveness signal
   (the shards' mesh, the gateway's view of the shards that send frames) would tell "the owner did not renew" from "the
   control plane is not available". Without it, an orchestrator outage longer than the grace (3 s at 20 Hz) pauses each
@@ -15780,6 +15795,24 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   orchestrator revokes a player's session during an outage; at the heal the gateway closes the client, and the player
   logs in again. Classes 3 to 5.
   ⬜ NOT RUN: HR5's coverage of F8-3, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH63's build; the step 1 plan's §3.93; NOT A RULING; COMMITTED AND PUSHED on PH64's word): F8-4,
+  THE MINT OF A LIFE. Each mint of a process's life starts at the life's own draw (`LifeDraw`, `vd_sim::io`; the new
+  name of D10's `AdoptLife`): a shard's adopt ids, a shard's player ids (the seq starts at the draw and wraps at 2^64)
+  and a gateway's session ids (the stream of `session_seed` XOR the draw). The gateway's program draws from the
+  operating system at each boot, as the shard's does, and refuses to boot without a draw. Only a constructor that takes
+  the draw builds a mint. N1 (xxxxx) CURED. No new field, arm, value, minor or row, and the size of an id on the wire
+  stays the same. Every gate PASSES; the pins 16 pass and 6 are red by design (13 and 9 before); the sweep's run 19 (the
+  600 seeds of run 18c): 110 red seeds (205), none with N1, each with a registered item, no new item ("87" FAILED AS
+  WRITTEN: in 23 seeds N1 hid a later item). The three controls FAILED as predicted.
+  (zzzzzz) THE SESSION'S TWO CHECKS THAT REMAIN (F8-4; read in the code, and RUN before F8-4 by G-GATEWAY-RESTART's red
+  run): the directory grants a session key again to the gateway number that holds it at the first fence (an idempotent
+  grant), and a shard answers an attach of a session that has a dot with that dot's player, with no account compared.
+  After F8-4 only a session id that comes again reaches them: two lives of a gateway meet with a chance of about
+  (n1+n2)/2^64, as two lives of a shard (the stream's state has 64 bits). A cure with no new data: the attach compares
+  the dot's account with the attach's account and refuses another account. Example: two gateways start with draws whose
+  streams meet; a login on the second gets a session of the first, and a shard gives it the first one's player. Class 2,
+  by chance only.
+  ⬜ NOT RUN: HR5's coverage of F8-4, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

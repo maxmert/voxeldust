@@ -621,6 +621,8 @@ impl Gw {
                     max_buffered_inputs: TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS,
                 },
             },
+            // ★ F8-4: one life, the draw 0 (its session ids as before F8-4).
+            vd_sim::io::LifeDraw(0),
         );
         Gw {
             world,

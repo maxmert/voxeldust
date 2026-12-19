@@ -20,7 +20,7 @@ use vd_harness::oracle::{
     verify_authority_settled, verify_authority_unique, verify_input_conservation,
 };
 use vd_harness::topology::{InspectReport, Topology};
-use vd_tests::{GATEWAY, SHARD, p1_client, p1_cluster, walk_forward};
+use vd_tests::{GATEWAY, SHARD, p1_client, p1_cluster, start_gateway, walk_forward};
 
 /// Drive the topology while checking AUTHORITY-UNIQUE at every committed tick.
 fn run_checked(topo: &mut Topology, ticks: u64) {
@@ -402,4 +402,74 @@ fn with_client<R>(topo: &mut Topology, id: NodeId, f: impl FnOnce(&mut ScriptedC
 
 fn client_view(topo: &mut Topology, id: NodeId) -> vd_harness::client::DeliveredWorldView {
     with_client(topo, id, |c| c.view.clone())
+}
+
+/// ★ G-GATEWAY-RESTART (F8-4; ruling PH63; the step 1 plan's §3.93 item 4): a gateway that starts again never gives a
+/// new login a session of its earlier life, so a new account never steers the player of an earlier account.
+///
+/// **Example.** The player of the account 1000 is online, and the gateway's computer stops. The same computer comes
+/// back with the same number, and the player of the account 1001 logs in. The account 1001 gets a new session and a new
+/// player. The player of the account 1000 stays where it was.
+#[test]
+fn g_gateway_restart_a_new_life_gives_no_session_of_an_earlier_life() {
+    let fabric = FaultFabric::new(101, 2);
+    let mut topo = p1_cluster(&fabric, 8);
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(100),
+        AccountId(1000),
+        |_| None,
+    )));
+    run_checked(&mut topo, 60);
+    let first_session = with_client(&mut topo, NodeId(100), |c| c.session())
+        .expect("the account 1000 has a session");
+    let first_player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the account 1000 has its player");
+
+    // The gateway's process stops: its client loses the connection, and a new process starts under the same number.
+    fabric.kill(NodeId(100));
+    start_gateway(&mut topo, &fabric, std::iter::once(SHARD).collect(), 8);
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(101),
+        AccountId(1001),
+        |_| None,
+    )));
+    run_checked(&mut topo, 60);
+    let second_session = with_client(&mut topo, NodeId(101), |c| c.session());
+    let second_player = client_view(&mut topo, NodeId(101)).own_entity;
+    eprintln!(
+        "[G-GATEWAY-RESTART] the account 1000: {first_session:?} {first_player:?}; the account 1001: \
+         {second_session:?} {second_player:?}"
+    );
+    assert_ne!(
+        second_session,
+        Some(first_session),
+        "[G-GATEWAY-RESTART] the new life gave the account 1001 the session of the account 1000"
+    );
+    assert_ne!(
+        second_player,
+        Some(first_player),
+        "[G-GATEWAY-RESTART] the account 1001 steers the player of the account 1000"
+    );
+    assert!(
+        second_player.is_some(),
+        "[G-GATEWAY-RESTART] the account 1001 has its own player"
+    );
+    // (rrrrr): the shard keeps the player of the account 1000 with no client (the rig arms no reaper), beside the
+    // player of the account 1001.
+    let reports = topo.inspect_all();
+    let mut held: Vec<_> = shard_report(&reports)
+        .held_entities
+        .iter()
+        .map(|(id, _)| Some(*id))
+        .collect();
+    let mut both = vec![Some(first_player), second_player];
+    held.sort();
+    both.sort();
+    assert_eq!(
+        held, both,
+        "[G-GATEWAY-RESTART] the shard holds the player of the account 1000 and the player of the account 1001"
+    );
 }

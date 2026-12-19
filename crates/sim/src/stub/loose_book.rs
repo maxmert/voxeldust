@@ -20,6 +20,7 @@
 //! **Example.** 1 000 shells fly in System 7, and one of them crosses into the galaxy. Its release reads the index by
 //! hand-over, finds that one shell and marks it released; it reads none of the other 999.
 
+use crate::io::LifeDraw;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::pose::{LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, Fence, NodeId, TransferId};
@@ -180,7 +181,7 @@ pub struct OwnedTransients(
 impl OwnedTransients {
     /// The book of a new life of a shard: empty, with the adopt ids of the life whose draw is `life`.
     #[must_use]
-    pub fn for_life(life: AdoptLife) -> Self {
+    pub fn for_life(life: LifeDraw) -> Self {
         Self(
             MovingThings::default(),
             StillThings::default(),
@@ -946,19 +947,9 @@ impl EmptyBatches {
     }
 }
 
-/// ★ THE LIFE'S DRAW (D10; ruling PH48, the SL6 yes; wire minor 54; the step 1 plan's §3.60 item 2.1): the one 64-bit
-/// number that each life of a shard draws at its boot, before it adopts anything. Production draws it from the
-/// operating system's own random source; a rig states it. Refused as its source: a boot count in the realm's store
-/// (a shard with no store has none), the universe tick (0 until the first clock sync) and the realm's lease fence (an
-/// adopt needs no lease, and the fence starts again after a revoke).
-///
-/// **Example.** The galaxy's shard restarts and draws a new number, so the ids of its new copies differ from the ids
-/// of the copies that it lost, and a late promote of a lost copy finds nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AdoptLife(pub u64);
-
 /// ★ THE ADOPT IDS OF ONE LIFE (D10; ruling PH48; the step 1 plan's §3.60 item 2.1): an adopt id is the life's draw
-/// plus the count of this life's new ids (wrapping), and never 0 (0 is the query's id: it names no copy, §3.62 item 4).
+/// ([`LifeDraw`]) plus the count of this life's new ids (wrapping), and never 0 (0 is the query's id: it names no copy,
+/// §3.62 item 4).
 /// For one batch, an id of a late promote equals the id of a copy of another life only when the two draws differ by
 /// the difference of the two counts: about one chance in 2^64 for each such pair. In RAM: a restart draws again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -970,7 +961,7 @@ pub struct AdoptIds {
 impl AdoptIds {
     /// The ids of the life whose draw is `life`; none minted yet.
     #[must_use]
-    pub fn new(life: AdoptLife) -> Self {
+    pub fn new(life: LifeDraw) -> Self {
         Self {
             life: life.0,
             count: 0,

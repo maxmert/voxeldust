@@ -11747,11 +11747,11 @@ RUN, unless it says RUN. No part adds a field, an arm, a value, a minor or a row
 
 ### 3.92 PH62: F8-3, the pause: a realm or a session that cannot confirm its lease pauses and keeps its things, and the directory's word resumes it or releases it (2026-12-19; ruling PH62; the track's decisions under PH30, PH35, PH55 and PH57; NOT A RULING)
 
-NOT A RULING. COMMITTED LOCALLY on PH63's word. PH62's word is "Yes, proceed with the fixes", and the plan's next item
-is class 1's F8-3, THE PAUSE: N8, D-PHYS-1 (ffffff); N10, (hhhhhh); and N11, (iiiiii) (§3.88 section 9, and S0's
-conclusion that a self-fence must be a pause). This section is the design and its gates, written before the code; item 8
-holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a field, an arm, a
-value, a minor or a row, so no part asks SL6.
+NOT A RULING. COMMITTED LOCALLY on PH63's word, pushed by PH64. PH62's word is "Yes, proceed with the fixes", and the
+plan's next item is class 1's F8-3, THE PAUSE: N8, D-PHYS-1 (ffffff); N10, (hhhhhh); and N11, (iiiiii) (§3.88 section 9,
+and S0's conclusion that a self-fence must be a pause). This section is the design and its gates, written before the
+code; item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a
+field, an arm, a value, a minor or a row, so no part asks SL6.
 
 **1. The owner's conditions, and how F8-3 meets them.**
 - PH55, "all only based on laws, extremely generic": F8-3 changes no law of motion. It changes what a shard and the
@@ -11982,7 +11982,8 @@ value, a minor or a row, so no part asks SL6.
     frames wait for the copies' answers, at most one cadence;
   - no new kind of message, no row and no pass at each tick over things.
 
-**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED LOCALLY on PH63's word.
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED LOCALLY on PH63's word,
+pushed by PH64.
 - THE BUILD (the parts of item 6, and two cures that the build found):
   - Part 1: the authority's `Paused` state (`authority.rs`), with the commands `Pause` (Owned → Paused at the copy's
     fence) and `Resume` (Paused → Owned at the head's fence, the copy's own or a newer one). A paused copy holds the
@@ -12187,6 +12188,245 @@ value, a minor or a row, so no part asks SL6.
   the crate floats on at once, and the player and the ship go on one round trip later, each from where it stopped. No
   player vanishes from the picture, and nothing is lost.
 
+
+### 3.93 PH63: F8-4, N1's cure: a process's mint starts from its life's own draw, so a shard or a gateway that starts again never mints an id of an earlier life (2026-12-19; ruling PH63; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH64's word. PH63's word is "Commit and proceed", and the plan's next item is
+class 2's F8-4: N1, D-PHYS-1 (xxxxx) (§3.88 section 9). This section is the design and its gates, written before the
+code; item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. No part adds a
+field, an arm, a value, a minor or a row, so no part asks SL6.
+
+**1. The owner's conditions, and how F8-4 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-4 changes no law of motion. It changes where a process starts
+  the ids that it mints. No rule names a kind of thing, a kind of realm or a body: one rule holds for each mint of each
+  process (a shard's ids of things, a gateway's ids of sessions).
+- PH57 and PH61, robust once and for all, robust and scalable: today a shard that starts again mints the same player
+  ids, in the same order, as its first life. So a new player can take the id of a player that still plays (two players
+  with one id, a double by HR2's laws), or the id of a player whose directory record still holds it (a login that never
+  ends: the client waits for ever). A gateway that starts again proposes the session ids of its first life in the same
+  way, and a shard can answer such a session with the player of another account (item 2 (f)). After F8-4 a new life's
+  ids do not meet an earlier life's (item 3 states the chance). Scalable: one addition at each mint, as today, and one
+  draw at each boot; no row, no message and no pass.
+- PH35, durable and performant: F8-4 adds no row, no message and no pass at each tick. Item 7 states what a crash loses
+  and the cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE SHARD'S MINT: each boot builds `EntityMint { seq: 0, rng: SplitMix64::new(config.mint_seed) }`
+  (`register_stub_shard`). `mint_entity` packs the kind `Player`, the shard's number, the seq and 24 bits of the stream,
+  and it adds 1 to the seq (`seq += 1`: a build with overflow checks stops at the 2^64th mint). The config's `mint_seed`
+  comes from `VD_MINT_SEED`, a launcher's constant (`DEV.mint_seed` 11, with fixed offsets for the galaxy and for shard
+  B). So each life of one shard number mints the same ids in the same order. The text of `EntityId` says that an id is
+  "never reused", and that its 24-bit tail guards "a recovered shard re-minting after losing its counter tail". But the
+  tail's stream starts at the same seed in each life, so the tail guards nothing.
+- (b) ONE MINT OF THINGS: `mint_entity` has one caller, a login's attach (`on_gateway_msg`, `AttachSession` for a
+  session that has no dot on this shard; B145's interim until P7's saved record restores a player). No code outside
+  `vd_core::ids` reads the parts of an id (`seq`, `mint_shard`, `rand24`). Each other `EntityId::pack` is a fixture or a
+  tool: a hull's id comes from its builder, and no game code mints a loose thing yet.
+- (c) THE LIFE'S DRAW (D10): each life of a shard has a draw, `AdoptLife`. Production takes it from the operating
+  system's random source at each boot, before the shard adopts anything, and the shard refuses to boot without one
+  (`shard.rs`). A rig states the draw, and a rig that builds a shard again states a new one (vd-tests' `start_shard`:
+  `RIG_LIFE ^ id ^ (tick << 16)`; vd-sim's `Rig::with_life`). Today only the adopt ids read the draw (`AdoptIds`: the
+  draw plus the life's count, never 0).
+- (d) THE TWO FORMS OF N1, RUN (S0's runs 13 to 18c): (1) a new player lands with the id of a player of an earlier life:
+  of the walker after the walker logged out, of the pilot while the pilot plays, or of a player whose bytes a crash
+  lost; (2) a new login takes the id of a player whose directory record still holds it, so its grant never comes (H13,
+  L5). In run 18c (the 600 seeds) 128 of the 205 red seeds have an N1 line (164 lines in all): 118 have N1 alone, 9 have
+  N1 and N2, and 1 has N1 and N4.
+- (e) THE PINS, RUN in the pins' run of F8-3 (item 8 of §3.92): the two N1 pins (planet seed 0x4eed00056, a new player
+  lands with an old id; hull seed 0x5eed0006d, a login with an old id is never granted) and N5's pin when System 7
+  crashes (hull seed 0x5eed0009d) are red by N1 alone.
+- (f) THE GATEWAY'S MINT: each boot builds `SessionMint(SplitMix64::new(config.session_seed))` (`register_gateway`), and
+  a login proposes the stream's next two words as its session id. The directory's insert is the authoritative mint: a
+  refused insert closes the client, which logs in again. `session_seed` comes from `VD_SESSION_SEED`, a launcher's
+  constant (`DEV.session_seed` 23). So a gateway that starts again under its own number proposes the ids of its first
+  life in the same order, and two gateways with one seed propose the same ids. The directory grants an insert of an old
+  id where the old record is gone, and where the old record names the same gateway at the first fence (an idempotent
+  grant). A shard's attach of a session that has a dot already compares no account: it answers with the player of that
+  dot (`on_gateway_msg`). So after a gateway's restart a new login can take an old session's id, and with it a player of
+  another account that a shard still holds (a player that the gateway's death left with no client, (rrrrr)). Read in the
+  code; no fault of the sweep restarts the gateway. ★ RUN by G-GATEWAY-RESTART's red run (item 8).
+- (g) THE SIZE OF AN ID ON THE WIRE: `EntityId` is a `u128`, and postcard writes it in groups of 7 bits. The kind of a
+  player is 0, so the top bits of a player's id are the shard's number (bits 88 and up). The seq (bits 24 to 87) never
+  reaches the top bit while the shard's number is not 0. No shard has the number 0: the static rigs number their shards
+  from 3, and the launcher from `first_node` (1 000 in its tests).
+
+**3. The rule** (the track's decision under PH30).
+- (a) A PROCESS'S MINT STARTS FROM ITS LIFE'S DRAW. The shard's mint starts its seq at the life's draw and adds 1 at
+  each mint, with a wrap at 2^64 (no overflow stop). Its 24-bit tail stays as today. The gateway's session mint seeds
+  its stream with `session_seed` XOR the life's draw. So:
+  - In one life no id comes again before 2^64 mints.
+  - Two lives of one shard number mint one id only where their seq ranges meet: for the draws L1 and L2 and the counts
+    n1 and n2, only where L2 is less than n1 after L1, or L1 less than n2 after L2 (around 2^64). For random draws that
+    is about (n1 + n2) / 2^64 for each pair of lives. Example: 10 000 lives of one shard number with 100 000 logins each
+    give about one chance in 2 million (5 × 10^7 pairs, each about 1.1 × 10^-14).
+  - Two shard numbers never mint one id, because the number is in the id. Two lives of a gateway, or two gateways, meet
+    with the same chance as two lives of a shard (the stream's state has 64 bits).
+- (b) ONE DRAW FOR EACH LIFE, WITH ONE NAME. The draw belongs to the life, not to the adopts, so its type takes the name
+  `LifeDraw` and moves to the seam (`vd_sim::io`, beside `Entropy`). Each reader takes it: the adopt ids, the shard's
+  mint and the gateway's mint. The gateway's register takes a draw as the shard's does (an argument, so no caller can
+  leave it out). The gateway's program takes its draw from the operating system at each boot, and it refuses to boot
+  without one.
+- (c) NO MINT WITHOUT A DRAW. Only a constructor that takes the draw builds a shard's mint or a gateway's mint (their
+  fields are private to their module), so no code can start a mint from a constant. Each later mint of a process (a
+  loose thing's id at a spawn, a block's id) takes the same rule, and the text of `LifeDraw` says so.
+- (d) What does not change: the layout of an id, the wire, the directory, the order of one life's ids (the seq grows,
+  except at the wrap), and the size of an id on the wire (item 2 (g)).
+
+**4. The red runs and the gates** (each prediction written before its run; PH-Q14).
+- G-MINT-LIFE (vd-sim, on two shard kinds, HR4): a rig of the draw L1 = 0x5eed_0000_0000_0000 holds its realm, and two
+  sessions attach (s1, then s2): the ids e1 and e2 of their players. A new rig with the same shard number and config and
+  the draw L2 = L1 ^ 2^40 (a restart) attaches s1 and s2: the ids f1 and f2. Predicted on `7dc4ecd0`: FAILED, f1 = e1
+  and f2 = e2. After the cure: the four ids differ; each is a player's id with the shard's number; a third rig with the
+  draw L1 again gives e1 and e2 (the mint reads the draw and the count, never a clock).
+- G-MINT-WRAP (vd-sim): a shard's mint whose seq is 2^64 − 2 mints three ids. Predicted on `7dc4ecd0` (the mint built
+  with that seq): FAILED, the test build stops at the second addition ("attempt to add with overflow"). After the cure
+  (the mint of the draw 2^64 − 2): the seqs 2^64 − 2, 2^64 − 1 and 0, and three different ids.
+- G-MINT-RANGES (vd-sim; it reads the cure's constructor, so it runs after the cure only): two mints whose draws are
+  2^63 apart mint 10 000 ids each: 20 000 different ids. Two mints of one seed whose draws are 5 000 apart mint 10 000
+  ids each: exactly 5 000 counts in common (the rule of item 3 (a): two ranges meet only within the count), and no id
+  in common. ★ CORRECTED before its first run (item 8): the first form said "5 000 ids in common". At a count in
+  common the two tails come from two places of the seed's stream (the place n of one mint, n − 5 000 of the other),
+  and two such tails are equal with a chance of 2^-24.
+- G-SESSION-LIFE (vd-connection-plane): two gateways of one config (`session_seed` 7) with the draws L1 and L2 each take
+  the hello of one client: the session ids that their directory grants name. Predicted on `7dc4ecd0` (both built as
+  today): FAILED, the two ids are equal. After the cure: the ids differ; with one draw they are equal (the older gate
+  that compares the welcome bytes of two gateways keeps its equal bytes).
+- G-GATEWAY-RESTART (vd-tests, the P1 cluster; the rig's new `start_gateway` builds the gateway again under its number,
+  as `start_shard` does a shard): a client of the account 1000 logs in, and its player's id is e1. The gateway starts
+  again, and a client of the account 1001 logs in. Predicted on `7dc4ecd0`: FAILED, the new client's session has the old
+  session's id, and the shard answers it with e1 (the account 1001 steers the player of the account 1000). After the
+  cure (`start_gateway` states a new draw, as `start_shard` does): the new session has another id, and its player is a
+  new one.
+- G-MINT-SIZE (vd-sim, a reading): the postcard size of a player's id from the draws 0 and 2^64 − 2, at the shard
+  numbers 3 and 1 000. Predicted: 13 bytes at the number 3 and 14 bytes at the number 1 000, the same for both draws.
+- THE PINS (vd-tests): predicted after the cure: the two N1 pins and N5's pin when System 7 crashes PASS. The pins: 16
+  pass and 6 are red by design (13 and 9 before).
+- THE SWEEP (run 19, the 600 seeds of run 18c): predicted: no seed has an N1 line. 87 red seeds (205 − 118): the 77
+  seeds with no N1 line keep their items, and the 10 seeds with N1 and N2 or N4 keep N2 or N4. Each red seed has a
+  registered item.
+- THE CONTROLS: (1) the shard's mint starts at 0 in its constructor (the draw ignored): G-MINT-LIFE, the two N1 pins and
+  N5's pin FAIL as on `7dc4ecd0`. (2) vd-tests' `start_shard` states the first draw again (the tick left out): the two
+  N1 pins FAIL (the cure rests on a new draw at each boot, which production takes from the operating system). (3) The
+  gateway's stream seeded by `session_seed` alone: G-SESSION-LIFE and G-GATEWAY-RESTART FAIL.
+- THE OLDER GATES: vd-sim, vd-node, vd-harness, vd-connection-plane, crate_isolation, and every file of vd-tests (the
+  shard's and the gateway's registers change their callers). Predicted: no change. The one older test of the mint
+  (`minted_entities_are_unique_and_structured`) builds its mint at the draw 0, so its seqs stay 0 and 1.
+
+**5. What F8-4 does not do.**
+- It does not bring back a player whose bytes a crash lost ((eeeee), P7), and it does not change what happens to that
+  player's record. It only stops a new player from taking that player's id.
+- A shard still mints a player's id at its login (B145's interim). A session that logs in again after its shard's
+  restart gets a new id, as each login does that finds no dot of its session on the shard. P7's saved record gives a
+  player its account's own id.
+- It does not end the players that a dead gateway leaves with no client ((rrrrr), F6-5). It only stops a new login from
+  taking one of them.
+- A shard's attach still compares no account for a session that has a dot. With session ids that do not come again, no
+  other account names that session.
+
+**6. The parts.**
+1. `LifeDraw` (`vd_sim::io`), the new name of `AdoptLife`, and its readers: `AdoptIds`, `OwnedTransients::for_life`,
+   `register_stub_shard`, the shard's program and the rigs.
+2. `EntityMint::new(draw, seed)`; `mint_entity` adds 1 with a wrap; the fields are private to `dot`.
+3. `register_gateway(world, schedule, config, draw)` and `SessionMint::new(draw, seed)`; the gateway's program takes its
+   draw from the operating system; the rigs state a draw; vd-tests' `start_gateway`.
+4. The text of `EntityId` (what keeps a new life's ids apart now).
+5. The gates and the controls of item 4.
+
+**7. A crash of each machine, and the cost.**
+- A shard or a gateway: its next life takes a new draw at its boot, so its mints start at new numbers. Nothing is
+  stored, and nothing is lost that is not lost today.
+- The orchestrator: no change.
+- The cost: one addition with a wrap at each mint, as today, and one draw at each boot of a gateway, as at a shard's. No
+  row, no message and no pass at each tick. The size of an id on the wire stays the same (item 2 (g)).
+- Example: System 7's shard crashes and starts again, and a player logs in there. Before F8-4 the new player could get
+  the id of the pilot that flies in the galaxy: two players with one id, or a login that never ends. After F8-4 the new
+  life's ids start at its own draw, so the new player gets an id that no player had before. In the same way, a new login
+  after the gateway's restart no longer takes the body of a player of another account.
+
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED AND PUSHED on PH64's word.
+- THE BUILD (the parts of item 6):
+  - Part 1: `LifeDraw` (`vd_sim::io`, beside `Entropy`), the new name of `AdoptLife`. Its text names each mint of a
+    life. Its readers take it: `AdoptIds`, `OwnedTransients::for_life`, `register_stub_shard`, the shard's program, the
+    harness's two rigs, vd-sim's rig and vd-tests' rigs.
+  - Part 2: `EntityMint::new(draw, seed)`. The seq starts at the life's draw, and `mint_entity` adds 1 with a wrap. The
+    fields are private to `dot`, so no code builds a mint from a constant. `register_stub_shard` builds the mint from
+    the life's draw.
+  - Part 3: `register_gateway(world, schedule, config, draw)` and `SessionMint::new(draw, seed)`: the stream of
+    `session_seed` XOR the draw, with `SessionMint::propose` and a field private to `session`. The gateway's program
+    draws from the operating system at each boot, and it refuses to boot without a draw. The rigs: the connection
+    plane's test rig, the first life of vd-tests' gateway and the lifecycle test's gateway state the draw 0, so their
+    session ids are those before F8-4 and no older scenario changes (the track's decision under PH30). The test rig's
+    `with_draw` and vd-tests' new `start_gateway` state another draw (`start_gateway`: `RIG_LIFE^GATEWAY^(tick<<16)`, as
+    `start_shard`). vd-tests builds its gateway in one function (`rig_gateway`).
+  - Part 4: the text of `EntityId` (what keeps the lives of one shard number apart).
+  - Part 5: the gates: `stub/tests/mint.rs` (G-MINT-LIFE, G-MINT-WRAP, G-MINT-RANGES and G-MINT-SIZE), G-SESSION-LIFE in
+    the gateway's tests, and G-GATEWAY-RESTART in `p1_gates.rs`.
+  - No new field, arm, value, minor or row. The size of an id on the wire stays the same (G-MINT-SIZE).
+- THE CORRECTION OF THE DESIGN'S TEXT (before its run): G-MINT-RANGES's prediction (item 4). At a count in common the
+  two tails differ, so the first form's "5 000 ids in common" was wrong before any run.
+- THE RED RUNS on `7dc4ecd0` (RUN). Each FAILED as predicted:
+  - G-MINT-LIFE: on the star system's kind the second life minted both ids of the first life (2 different ids of 4).
+  - G-MINT-WRAP: the test build stopped at the second addition ("attempt to add with overflow").
+  - G-SESSION-LIFE: the two lives proposed one session id.
+  - G-GATEWAY-RESTART: after the restart the account 1001 got the session id of the account 1000, and the shard answered
+    it with the player of the account 1000. Item 2 (f) is now RUN: a new login took the player of another account.
+- AFTER THE BUILD (RUN):
+  - The four mint gates PASS. G-MINT-RANGES: at the draws 2^63 apart, 20 000 different ids; at the draws 5 000 apart,
+    5 000 counts and no id in common. G-MINT-SIZE: 13 bytes at the shard number 3 and 14 bytes at the number 1 000, for
+    the draws 0 and 2^64 − 2.
+  - G-SESSION-LIFE PASSES. G-GATEWAY-RESTART PASSES: the account 1001 gets a new session and a new player, and the shard
+    keeps the player of the account 1000 with no client ((rrrrr); the rig arms no reaper).
+  - THE PINS: 16 pass and 6 are red by design, as predicted. The two N1 pins and N5's pin when System 7 crashes PASS.
+    The 6 reds have no N1 line: N2 in three, N4 (`L4-far-ghost`) in two, and N7 (`L5-stick`) in one.
+  - THE SWEEP'S RUN 19 (the 600 seeds of run 18c, a release build, 27.31 s): no seed has an N1 line, as predicted. 110
+    red seeds: the prediction "87" FAILED AS WRITTEN. The design read the 118 seeds with N1 alone as seeds with no other
+    item, but in 23 of them N1 hid a later item:
+    - 95 of the 118 seeds turn green;
+    - 23 stay red by an older registered item: N2 in 21, N4 in 1 (the hull's 0x5eed00063), and (mmmmm)'s form in 1 (the
+      planet's 0x4eed000ef, below);
+    - the 10 seeds with N1 and N2 or N4 keep N2 or N4, and the 77 seeds with no N1 keep their items, as predicted;
+    - no new red seed, and no new item;
+    - by item: N2 94 (73 in run 18c), N4 11 (10), N3 2 (2), and 3 by reading (the hull's 0x5eed000c5 N7; the planet's
+      0x4eed000d0 and 0x4eed000ef (mmmmm)).
+  - THE PLANET'S 0x4eed000ef, TRACED (`VD_SWEEP_TRACE=3`): in run 18c the player of the relog's client took the walker's
+    id (N1). In run 19 the player has its own id, and its path shows (mmmmm)'s form with a new cause. The player crosses
+    from the planet toward System 7 while the gateway's link to System 7 is cut (ticks 996 to 1034). The re-home brings
+    it back to the planet at tick 1033. At tick 1034 the cut heals, and the inputs that waited for System 7 arrive
+    there: they make an input slot (no state, adopting, fence 0). The slot stays to the end of the run, 1 980 m from the
+    seam. It holds no state, so it never simulates: no second holder and no loss, one stale slot. F7-9's cure (a copy
+    that never simulated leaves at the rows' life W) takes this form too (registered in (mmmmm)).
+  - THE CONTROLS (each one patches one part off, runs its gates, and restores the file; the work tree compared byte for
+    byte with the cure after each restore):
+    - (1) the mint starts at 0 (the draw ignored): G-MINT-LIFE, the two N1 pins and N5's System 7 pin FAILED as
+      predicted, each pin by N1 (the pins 13 pass and 9 red, as on `7dc4ecd0`). G-MINT-WRAP and G-MINT-RANGES FAILED too
+      (NOT PREDICTED by name: both read the mint's start);
+    - (2) `start_shard` states the first draw again: the two N1 pins FAILED as predicted. N5's System 7 pin FAILED too
+      (NOT PREDICTED by name: its crash also starts System 7's shard again through `start_shard`);
+    - (3) the session stream by `session_seed` alone: G-SESSION-LIFE and G-GATEWAY-RESTART FAILED as predicted (the
+      account 1001 took the player of the account 1000 again).
+  - THE OLDER GATES (RUN; item 4 predicted no change): vd-connection-plane 310, vd-harness 122, vd-node 284 and vd-sim
+    930 tests pass, and none fails; the older test of the mint (`minted_entities_are_unique_and_structured`) keeps its
+    seqs 0 and 1, as predicted. vd-tests (every file, a debug build, with the one skip): 201 pass and 12 fail (194 and
+    18 on `7dc4ecd0`; G-GATEWAY-RESTART is new). The 12 reds: the matrix's M4 (f) as registered, the 2 registered reds
+    of `frame_conversion_e2e`, and 9 in the sweep's file. The sweep's file: 21 pass and 9 red (15 and 15 before). Its 6
+    red pins are as predicted, but 3 of its 6 parts PASS now, so "no change" FAILED AS WRITTEN for that file: the 24
+    seeds of the 6 parts (4 a part, all in run 19's 600) hold only 3 red seeds after F8-4, one in each red part, and run
+    19 has the same 3 seeds red (the hull's 0x5eed00005 N4, the planet's 0x4eed00000 and 0x4eed0000a N2).
+    G-GATEWAY-RESTART's check of the shard's two players ((rrrrr)), added and predicted before its run, PASSES. Clippy
+    found two findings in the new gates' file (a clone of a type that is copied), CURED; then clippy found none.
+- A crash of each machine (PH35), as item 7: a shard or a gateway takes a new draw at its next boot. Nothing is stored,
+  and nothing more is lost. The orchestrator: no change.
+- The cost, as item 7: one addition with a wrap at each mint, and one draw at each boot of a shard or a gateway. No row,
+  no message and no pass at each tick.
+- Registered (D-PHYS-1): (xxxxx) N1 CURED; (mmmmm) AMENDED (the input slot of the planet's 0x4eed000ef); (rrrrr) RUN
+  (G-GATEWAY-RESTART); new: (zzzzzz) the session's two checks that remain (the directory's grant again of a session key
+  to the gateway that holds it, and an attach that compares no account).
+- Owed: HR5's coverage of F8-4, and the cluster gates (B74). NEXT (§3.88 section 9): class 2's F7-2 ((ll)), its design
+  first. The design reads first what F8-3's pause already does for a child that a realm holds by a lease.
+- Example: System 7's shard crashes and starts again while a pilot flies a ship in the galaxy, and a new player logs in
+  at System 7. Before F8-4 the new player could get the pilot's id: two players with one id. Now the new life's ids
+  start at its own draw, so the new player gets an id that no player had. In the same way, after the gateway's restart a
+  new login gets a new session, not the player of another account.
 
 ## 4. What a player and the owner see change
 

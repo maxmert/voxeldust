@@ -25,7 +25,6 @@ use crate::io::{Inbound, MsgClass};
 use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
 use vd_core::placement::PlacementLedger;
-use vd_core::rng::SplitMix64;
 use vd_wire::intershard::InterShardFlow;
 
 /// Install the stub-shard systems and resources onto a node's world + schedule.
@@ -33,15 +32,15 @@ use vd_wire::intershard::InterShardFlow;
 /// `NodeKind::StubShard` pre-5a) — never by feature code, and NEVER gated on the node kind (the
 /// carried `ShardProfile` is capability-inert at P1–P3, proven byte-identical by the 5a inertness gate).
 ///
-/// ★ `life` is this life's draw (D10; ruling PH48; the step 1 plan's §3.60 item 2.1): the seed of the ids that this
-/// life gives its adopts of loose batches. An argument, so no caller can leave it out: production draws it from the
-/// operating system's own random source at each boot; a rig states it, and a rig that builds a shard again gives it a
-/// new number.
+/// ★ `life` is this life's draw (D10, ruling PH48; F8-4, ruling PH63; the step 1 plan's §3.60 item 2.1 and §3.93): the
+/// start of the ids that this life mints — the ids of its adopts of loose batches and the ids of its players. An
+/// argument, so no caller can leave it out: production draws it from the operating system's own random source at each
+/// boot; a rig states it, and a rig that builds a shard again gives it a new number.
 pub fn register_stub_shard(
     world: &mut World,
     schedule: &mut Schedule,
     config: StubConfig,
-    life: crate::stub::AdoptLife,
+    life: crate::io::LifeDraw,
 ) {
     // Slice 3e — FAIL-LOUD boundary-tuning validation at boot (mirroring the tick-pair guard): a
     // zero dwell/pad/cell would silently disable anti-flap or divide the cell rebase. The registry is
@@ -96,10 +95,8 @@ pub fn register_stub_shard(
     world.insert_resource(RealmConfirmedAt::default());
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause, empty in the steady state.
     world.insert_resource(crate::stub::pause::RealmPause::default());
-    world.insert_resource(EntityMint {
-        seq: 0,
-        rng: SplitMix64::new(mint_seed),
-    });
+    // ★ F8-4 (ruling PH63; the step 1 plan's §3.93): the players' ids of this life start at its draw.
+    world.insert_resource(EntityMint::new(life, mint_seed));
     world.insert_resource(InputLog::new(input_log_capacity));
     world.insert_resource(FrameCounter::default());
     world.insert_resource(crate::stub::interest::InterestHeld::default());

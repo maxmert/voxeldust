@@ -98,7 +98,7 @@ fn copy_adopted(batch: TransferId, adopt: u64) -> InterShardFlow {
 /// and its rows empty), with its realm's lease. ★ CORRECTED after a review (HR4): the kind is the gate's, a star
 /// system's or a planet's (`system_kind`, `planet_kind`); it was the generic stub kind, one kind only.
 fn system_7_in_life(kind: NodeKind, life: u64) -> Rig {
-    let mut rig = Rig::with_life(config(), kind, AdoptLife(life));
+    let mut rig = Rig::with_life(config(), kind, LifeDraw(life));
     rig.grant_realm();
     rig
 }
@@ -133,14 +133,14 @@ fn promoted(rig: &Rig) -> u64 {
 /// Predicted: PASS.
 #[test]
 fn g_adopt_id_each_adopt_has_its_own_id_in_one_life_and_across_lives() {
-    let mut one_life = AdoptIds::new(AdoptLife(0x5eed));
+    let mut one_life = AdoptIds::new(LifeDraw(0x5eed));
     let minted: BTreeSet<u64> = (0..1_000).map(|_| one_life.mint()).collect();
     assert_eq!(
         (minted.len(), minted.contains(&0)),
         (1_000, false),
         "1 000 distinct ids, none 0"
     );
-    let mut at_the_wrap = AdoptIds::new(AdoptLife(u64::MAX - 1));
+    let mut at_the_wrap = AdoptIds::new(LifeDraw(u64::MAX - 1));
     assert_eq!(
         [at_the_wrap.mint(), at_the_wrap.mint(), at_the_wrap.mint()],
         [u64::MAX, 1, 2],

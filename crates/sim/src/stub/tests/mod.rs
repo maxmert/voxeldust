@@ -53,6 +53,9 @@ mod kinds;
 mod late;
 /// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
 mod loose;
+/// ★ F8-4, THE MINT OF A LIFE (ruling PH63; the step 1 plan's §3.93 item 4): G-MINT-LIFE, G-MINT-WRAP, G-MINT-RANGES
+/// and G-MINT-SIZE.
+mod mint;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
 mod movement;
 /// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
@@ -98,7 +101,7 @@ fn fm_at(p: vd_core::pose::LatticePos, tier: vd_core::pose::Tier) -> DVec3 {
 use super::*;
 use crate::authority::Authority;
 use crate::capability::NodeKind;
-use crate::io::{Durability, Inbound, MsgClass};
+use crate::io::{Durability, Inbound, LifeDraw, MsgClass};
 use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{Schedule, World};
 use glam::I64Vec3;
@@ -111,7 +114,6 @@ use vd_core::placement::{MotionFn, PlacementBook, PlacementLedger};
 use vd_core::pose::{FrameRef, RealmId, StampedPose, Tier};
 use vd_core::realm_coord::RealmCoord;
 use vd_core::realm_path::{RealmLevel, RealmPath};
-use vd_core::rng::SplitMix64;
 use vd_core::worldgen::level_of;
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
 use vd_wire::channels::{InputDatagram, RealmShape, RealmSnap, SnapshotDatagram, SubId};
@@ -136,7 +138,7 @@ use vd_wire::intershard::{DEMOTE_STEP, FLUSH_SOURCE_STEP, RE_SOLICIT_STEP, STUB_
 
 const SHARD: NodeId = NodeId(10);
 /// ★ D10: the life's draw of the test rig's shard (a rig that builds the shard again states another).
-const RIG_LIFE: crate::stub::AdoptLife = crate::stub::AdoptLife(0x5eed_0000_0000_0000);
+const RIG_LIFE: LifeDraw = LifeDraw(0x5eed_0000_0000_0000);
 
 /// ★ D10: the `n`-th adopt id that the rig's shard mints in its life (the life's draw plus the count; the rig's draw
 /// is far from the wrap, so no id is skipped). Example: the first batch that a rig's galaxy adopts takes
@@ -281,7 +283,7 @@ impl Rig {
     /// ★ D10: as [`with_config_and_kind`](Self::with_config_and_kind), with the life's draw stated. A test builds the
     /// shard again (a restart: a new World, its book and its rows empty) with a new draw. Example: the galaxy's shard
     /// restarts after its adopt of a crate's batch, and its next adopt of that batch takes an id of the new life.
-    fn with_life(cfg: StubConfig, kind: NodeKind, life: crate::stub::AdoptLife) -> Rig {
+    fn with_life(cfg: StubConfig, kind: NodeKind, life: LifeDraw) -> Rig {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(OutboundBox::default());

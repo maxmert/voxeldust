@@ -136,7 +136,13 @@ fn init_test_tracing() {
 }
 
 impl Rig {
+    /// A gateway of the draw 0: its session ids are those of the rig before F8-4 (`session_seed` XOR 0).
     fn new() -> Rig {
+        Rig::with_draw(vd_sim::io::LifeDraw(0))
+    }
+
+    /// ★ F8-4: a gateway of the life whose draw is `life` (a gateway that starts again takes another draw).
+    fn with_draw(life: vd_sim::io::LifeDraw) -> Rig {
         init_test_tracing();
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
@@ -154,7 +160,7 @@ impl Rig {
             synced: true,
         });
         let mut schedule = vd_sim::schedule::tick_schedule();
-        register_gateway(&mut world, &mut schedule, config());
+        register_gateway(&mut world, &mut schedule, config(), life);
         Rig { world, schedule }
     }
 
@@ -15889,4 +15895,23 @@ fn a_session_with_no_place_yet_has_no_picture_and_no_chain() {
         (open_pictures(&rig, pending), chain_of(&rig, pending)),
         (vec![], vec![])
     );
+}
+
+/// ★ G-SESSION-LIFE (F8-4; ruling PH63; the step 1 plan's §3.93 item 4): a gateway that starts again proposes no
+/// session id of its earlier life. **Example.** The gateway's computer restarts, and a new player logs in: the new
+/// session must not take the id of a session that the gateway served before, because a shard answers that id with its
+/// player.
+#[test]
+fn g_session_life_a_new_life_proposes_no_session_id_of_an_earlier_life() {
+    const FIRST_DRAW: u64 = 0x5eed_0000_0000_0000;
+    const SECOND_DRAW: u64 = FIRST_DRAW ^ (1 << 40);
+    let first = Rig::with_draw(vd_sim::io::LifeDraw(FIRST_DRAW)).login().0;
+    let second = Rig::with_draw(vd_sim::io::LifeDraw(SECOND_DRAW)).login().0;
+    assert_ne!(
+        first, second,
+        "[G-SESSION-LIFE] the second life proposed the first life's session id"
+    );
+    // The mint reads the draw and the seed only: a third gateway of the first draw proposes the first id again.
+    let again = Rig::with_draw(vd_sim::io::LifeDraw(FIRST_DRAW)).login().0;
+    assert_eq!(again, first, "[G-SESSION-LIFE] one draw, one stream of ids");
 }

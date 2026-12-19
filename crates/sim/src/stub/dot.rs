@@ -149,11 +149,29 @@ pub struct BeforeBytes {
 #[derive(Resource, Debug, Default)]
 pub struct Dots(pub BTreeMap<SessionId, Dot>);
 
-/// Entity minting state: a per-shard monotonic sequence + seed-derived entropy.
+/// ★ THE MINT OF A LIFE (F8-4; ruling PH63; the step 1 plan's §3.93): the players' ids of one life of a shard. The
+/// count starts at the life's draw ([`LifeDraw`](crate::io::LifeDraw)) and adds 1 at each mint, with a wrap at 2^64, so
+/// one life mints no id again before 2^64 ids, and two lives of one shard number meet only where their two ranges of
+/// counts meet (about (n1 + n2) / 2^64 for two lives that mint n1 and n2 ids). The 24-bit tail comes from the
+/// configured seed. The fields are private: only [`EntityMint::new`] builds a mint, so no mint starts without a draw.
+///
+/// **Example.** System 7's shard restarts with a new draw. The first player that logs in there gets an id that no
+/// player of the first life had, so the pilot that flew out to the galaxy keeps the only copy of its own id.
 #[derive(Resource, Debug)]
 pub struct EntityMint {
-    pub(crate) seq: u64,
-    pub(crate) rng: SplitMix64,
+    seq: u64,
+    rng: SplitMix64,
+}
+
+impl EntityMint {
+    /// The mint of the life whose draw is `life`; the tails come from the stream of `seed`.
+    #[must_use]
+    pub fn new(life: crate::io::LifeDraw, seed: u64) -> Self {
+        Self {
+            seq: life.0,
+            rng: SplitMix64::new(seed),
+        }
+    }
 }
 
 /// Why an input was not applied (typed — never a stringly warn-and-drop).
@@ -252,11 +270,11 @@ impl InputLog {
 #[derive(Resource, Debug, Default)]
 pub struct FrameCounter(pub u64);
 
-/// Mint a fresh avatar id: `{kind, mint_shard, seq, rand24}` — monotonic sequence
-/// plus seed-derived entropy; NEVER time-derived (R7).
+/// Mint a fresh avatar id: `{kind, mint_shard, seq, rand24}` — the life's count (it starts at the life's draw and wraps
+/// at 2^64, [`EntityMint`]) plus seed-derived entropy; NEVER time-derived (R7).
 pub(crate) fn mint_entity(mint: &mut EntityMint, node: NodeId) -> EntityId {
     let seq = mint.seq;
-    mint.seq += 1;
+    mint.seq = seq.wrapping_add(1);
     let rand24 = (mint.rng.next_u64() & 0x00FF_FFFF) as u32;
     // NodeIds fit u32 in every real topology; the mask documents the packing.
     let mint_shard = (node.0 & u64::from(u32::MAX)) as u32;
