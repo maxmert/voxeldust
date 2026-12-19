@@ -8713,3 +8713,121 @@ fn g_session_ended_f_no_session_and_an_unasked_state_go_on() {
         );
     }
 }
+
+// ── ★ THE DIRECTORY'S WATER (F7-3; ruling PH65; the step 1 plan's §3.95) ─────────────────────────────────────────────
+//
+// A revoke removes the record of a key. Before F7-3 the next grant of that key took the asked fence, so a key that came
+// back started again at fence 1, below the fences that rows and late messages of its earlier life still carry. The
+// water is the largest fence that a revoke took: a first grant starts past it, so each fence of a key is used once.
+
+/// The fence of the head of `key` at the orchestrator.
+fn head_fence(rig: &mut Rig, key: DirectoryKey) -> Option<Fence> {
+    rig.orch
+        .world_mut()
+        .resource::<DirectoryRes>()
+        .0
+        .head(key)
+        .map(|record| record.fence)
+}
+
+/// ★ G-WATER-SEAM (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (a); written before its run). Through the
+/// orchestrator's seam: System 7's key is granted to the source at fence 9 and revoked at 9. Then the destination asks
+/// for it at fence 1, the source asks at fence 1 for a hull's key that has no record, System 7's key is revoked at its
+/// fence, the orchestrator restarts from its store (kill-9), and the source asks for System 7's key at fence 1.
+///
+/// Required, all exact: the three heads read fence 10, 10 and 11, and the answer to each grant is its head.
+///
+/// Example: System 7's shard stops, and the realm manager revokes System 7's key at fence 9. System 7 starts again on
+/// another machine and asks for its key at fence 1. It gets fence 10, so a late message of its earlier life at fence 9
+/// reads as older.
+///
+/// Predicted on `48995629`: FAILS: the three heads read fence 1, 1 and 1.
+#[test]
+fn g_water_seam_a_key_that_comes_back_starts_past_every_fence_that_a_revoke_took() {
+    let realm = DirectoryKey::Realm(FROM_REALM);
+    let mut rig = Rig::new();
+    rig.grant_key(realm, AuthorityRef::Shard(SOURCE), Fence(9));
+    rig.revoke_key(realm, Fence(9));
+    let _ = rig.drain_source();
+    rig.grant_key(realm, AuthorityRef::Shard(DEST), Fence(1));
+    let came_back = head_fence(&mut rig, realm);
+    rig.grant_key(hull_key(), AuthorityRef::Shard(SOURCE), Fence(1));
+    let a_new_key = head_fence(&mut rig, hull_key());
+    let answers = decoded(&rig.drain_source());
+    let heads =
+        [realm, hull_key()].map(|key| rig.orch.world_mut().resource::<DirectoryRes>().0.head(key));
+    rig.revoke_key(realm, came_back.expect("the realm's key is granted"));
+    rig.rebuild();
+    rig.grant_key(realm, AuthorityRef::Shard(SOURCE), Fence(1));
+    let after_a_restart = head_fence(&mut rig, realm);
+    assert_eq!(
+        (came_back, a_new_key, after_a_restart),
+        (Some(Fence(10)), Some(Fence(10)), Some(Fence(11))),
+        "[G-WATER-SEAM] a first grant starts past the water, also after a restart"
+    );
+    assert_eq!(
+        answers,
+        vec![head_flow(realm, heads[0]), head_flow(hull_key(), heads[1])],
+        "[G-WATER-SEAM] the answer to each grant is its head, so the asking node reads its fence"
+    );
+}
+
+/// ★ G-LATE-AFTER-REVOKE, (hhhh) (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (b); written before its run). The
+/// source holds a hull's key at fence 9, the key is revoked at 9, and the source asks for it again at fence 1. Then a
+/// late request of the key's earlier life comes, at fence 9, and then the source's own request at the head's fence.
+///
+/// Required, all exact: the late request starts no saga, is counted once as late, and the source gets the hull's head
+/// (fence 10) and nothing else goes out; then the source's own request at fence 10 starts one saga.
+///
+/// Example: System 7 holds a hull at fence 9. Its shard stops, and the launcher's reaper revokes the hull's key.
+/// System 7 comes back and takes the key again. A request that System 7's old process sent at fence 9 comes late. It
+/// must not start a crossing of the hull with the id of a crossing of its earlier life.
+///
+/// Predicted on `48995629`: FAILS: the key is at fence 1 again, so the request at fence 9 is not late, and one saga
+/// starts with an id of the earlier life (live 1, started 1, late 0).
+#[test]
+fn g_late_after_revoke_a_request_of_a_key_s_earlier_life_starts_nothing() {
+    let mut rig = rig_after_a_crossing(hull_key(), SOURCE, Fence(9));
+    rig.revoke_key(hull_key(), Fence(9));
+    rig.grant_key(hull_key(), AuthorityRef::Shard(SOURCE), Fence(1));
+    let _ = request_reading(&mut rig);
+    rig.exterior_request(exterior_req(Fence(9)), false);
+    rig.settle();
+    let answered = decoded(&rig.drain_source());
+    let (live, started, late, sent) = request_reading(&mut rig);
+    assert_eq!(
+        (live, started, late),
+        (0, 0, 1),
+        "[G-LATE-AFTER-REVOKE] a request of the key's earlier life starts nothing and is counted as late"
+    );
+    let the_head = rig
+        .orch
+        .world_mut()
+        .resource::<DirectoryRes>()
+        .0
+        .head(hull_key());
+    assert_eq!(
+        (
+            the_head.map(|record| (record.authority, record.fence)),
+            answered,
+            sent
+        ),
+        (
+            Some((AuthorityRef::Shard(SOURCE), Fence(10))),
+            vec![head_flow(hull_key(), the_head)],
+            0
+        ),
+        "[G-LATE-AFTER-REVOKE] the source gets the hull's head past the water, and nothing else goes out"
+    );
+    rig.exterior_request(exterior_req(Fence(10)), false);
+    rig.settle();
+    assert_eq!(
+        (
+            rig.live(),
+            rig.count(SagaRuntimeRes::exterior_crossings_started),
+            rig.count(SagaRuntimeRes::crossing_request_late)
+        ),
+        (1, 1, 1),
+        "[G-LATE-AFTER-REVOKE] the source's own request at the head's fence starts its crossing"
+    );
+}

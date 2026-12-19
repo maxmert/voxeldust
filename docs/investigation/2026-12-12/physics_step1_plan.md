@@ -10420,7 +10420,7 @@ owner. Each cure names its part (section 7).
 | (cc), D-37's cell 3 | A player stands in System 7 when its shard's machine dies. Nothing holds the player's bytes. | 1 | read in the code | P7's saved record (PH35 item 2: the owner's later topic) |
 | (r), (yyy) 11.5, D-31 | A shard of an older build refuses a player's records after the commit, and the player is stranded. | 1, 3 | read in the code | only in a cluster of mixed builds: D-31's floor at PREPARE, an SL6 question (Q4) |
 | (ll) | System 7 is cut off from the orchestrator past its lease while its hull flies out. The re-home lands the hull in the galaxy, and System 7 still simulates it until the links come back. | 2 | read in the code | in reach: F7-2 (F1c) |
-| (jj), (hhhh), (mm) | The galaxy adopts a hull at fence 9 and dies. System 7 restarts on another machine and gets the hull's key again at fence 1. The galaxy comes back and keeps a copy. | 2 | RUN (G-STALE-HULL row 6) | in reach: F7-3 |
+| (jj), (hhhh), (mm) | The galaxy adopts a hull at fence 9 and dies. System 7 restarts on another machine and gets the hull's key again at fence 1. The galaxy comes back and keeps a copy. | 2 | RUN (G-STALE-HULL row 6) | ✅ (jj) and (hhhh) CURED BY F7-3 (§3.95 item 8, RUN; committed and pushed on PH66's word), and (mm)'s false keep; the rest (eeeeeee), (fffffff) |
 | (ooooo) | The orchestrator dies between a late promote and its order to demote. The galaxy keeps a second player. | 2 | read in the code | in reach: F7-4 |
 | (ww) | A player walks from realm A to B, to C and back to B. A keeps a copy of the player at its seam, and A's players see it. | 2 | read in the code | in reach: F7-5, after its red run |
 | (dddd), (eeee) | A late copy of a hull's placing step and a late copy of its head come together. A realm that the hull left places it again. | 2, 3 | RUN in a unit rig | S0 reads whether the transport's contract allows the pattern; class 2 only if it does |
@@ -12649,6 +12649,251 @@ field, an arm, a value, a minor or a row, so no part asks SL6.
   paused for ever after the heal. Now it releases System 7 and reads the two heads: its copy of the player becomes a
   ghost of the spare, so one shard holds the player. The ship stays paused there, because its head names no other holder
   ((aaaaaaa)).
+
+### 3.95 PH65: F7-3, (jj), (hhhh) and (mm): a revoke keeps the key's fence, so a key's fence never comes again (the directory's water) (2026-12-19; ruling PH65; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH66's word. PH65's word is "Commit, push and proceed", and the plan's next item
+is class 2's F7-3: D-PHYS-1 (jj), (hhhh) and (mm) (§3.88 section 9). This section is the design and its gates, written
+before the code; item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. F7-3 adds
+one value to the orchestrator's own store, as §3.87 item 8 wrote. It adds no field, no arm and no minor on the wire, and
+no data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F7-3 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-3 changes no law of motion. One rule acts on each key of the
+  directory (a player's, a session's, a realm's and a hull's key), and it names no kind of thing or realm.
+- PH57 and PH61, robust once and for all, robust and scalable: a revoke forgets the key's fence, so a key that comes
+  back starts again at fence 1, below the fences that rows and late messages of its earlier life still carry (item 2
+  (c)). So an old row can win over a newer holder ((jj)), and a late request of an earlier life can start a crossing
+  ((hhhh)). After F7-3 the first grant of a key with no record starts past the largest fence that a revoke took (the
+  water). So a key's fence never comes again, and each row and each message of an earlier life reads as older. Scalable:
+  one value for the whole directory at any count of keys. No set grows, and no pass walks the keys.
+- PH35, durable and performant: the water is written in the same commit as the revoke that raises it. Item 7 states what
+  a crash of each machine loses, and the cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) A REVOKE FORGETS THE FENCE. `DirectoryCore::revoke` removes the record (a durable delete at the next commit), and
+  `grant` of a key with no record takes the asked fence. Each node asks a first grant at `GENESIS.next()`: a shard for
+  its realm, for each co-hosted realm, for the `Ship` key of each built child and for each login's `Entity` key
+  (`request_pending_grants`, `pending_grant_op`), and a gateway for each new session (`client.rs`). So a key that comes
+  back after a revoke starts again at fence 1.
+- (b) WHO REVOKES, AND WHICH KEYS COME BACK. A log-out revokes the player's `Entity` key at its shard and the `Session`
+  key at its gateway; F6-2's end of a session revokes the thing's key (`execute.rs`); D-3's reaper revokes a lapsed
+  `Session` key; the realm manager revokes a `Realm` key at a teardown (`apply_revoke`); and the launcher's reaper
+  revokes each `Realm` key and each unlocked `Ship` key of a dead or retired node (`revoke_dead_holder_keys`). A realm's
+  key comes back at the realm's next start, and a hull's key comes back when a realm with its berth row asks again. A
+  player's and a session's id does not come back (F8-4's draw).
+- (c) WHAT CARRIES A FENCE OF AN EARLIER LIFE:
+  - a berth row, which F1b's release compares with the hull's head (`settle_berth_at_head`): (jj). RUN: G-STALE-HULL row
+    6 keeps a row at fence 9 under a head at fence 2;
+  - a late crossing request, which the request's guard compares with the head (`is_stale_against`): (hhhh);
+  - a crossing's id, `crossing_transfer_id(thing, fence, attempt)`: a key at fence 1 again gives the ids of its earlier
+    life again, so a late message of an earlier crossing can match a new one. A loose thing's batch id also reads its
+    source realm's fence, but its stay is new at each hand-over, so that id does not come again.
+- (d) THE READERS OF A GRANT. A shard takes the head's fence for each of its keys (`affirm_realm_head`, the co-hosted
+  map, `resolve_exterior_head`, `flip_grant`), so it holds a key at any fence that the directory gives. A gateway does
+  not: a mint is granted only when the head names this gateway at the ASKED fence (`on_directory_reply`, `granted`), and
+  any other head closes the client ("session mint refused by the directory"). So a first grant past fence 1 would close
+  each login.
+- (e) THE STORE. The orchestrator writes the directory's changes of a tick in one commit with the clock's ceiling
+  (`group_commit`, the dirty set), and a restart restores the records as they were written (`rehydrate`). A family of
+  one record has a model: the launcher's high-water (`RlmWater`, the family 7), written before each mint and never
+  derived from the records that stay.
+- (f) F1b'S FLOOR. F1b's release needs the head's fence past the larger of the row's fence and `GENESIS.next()`, "the
+  fence of every first lease". The floor keeps a row at fence 0 (a hull built in place whose first re-stamp did not
+  land) from a release at the head of its own first lease (§3.40 fact 1). With F7-3 a first lease is past the water, so
+  after any revoke the floor no longer covers that window: item 5 (b).
+- (g) THE FENCE'S OWN RULE. `Fence`'s doc reads: "one Fence(u64) per directory key, bumped on every ownership change,
+  never reused, never decreasing". A revoke and then a grant at fence 1 uses the fences again. F7-3 makes that rule
+  true.
+
+**3. The rule** (the track's decision under PH30).
+- (a) THE WATER. The directory keeps one value: the largest fence that a revoke took. A revoke raises the water to the
+  fence of the record that it removes, and the water never falls. A grant of a key with no record is granted at the
+  larger of the asked fence and the fence after the water. A grant of a key with a record keeps today's rule. Nothing
+  else reads or changes the water.
+  - Why one value is sufficient: a key's fence only rises while the key has a record (a grant replaces a record only at
+    a larger fence, a commit and the abort's CAS raise it by one, and a renewal, a lock and the fence-neutral abort keep
+    it), and only a revoke removes a record. So the revoked fence is the largest fence of that life, the water holds it,
+    and the key's next life starts past it. Each fence of a key is used once.
+  - Why not a kept fence for each revoked key: a player's and a session's key is revoked at each log-out, so that set
+    grows with each login for ever (PH47's bound), and a set that drops old keys brings the fault back for a realm or a
+    hull whose key comes back late.
+- (b) THE WATER IS DURABLE WITH ITS REVOKE. A revoke that raises the water marks it changed. The group commit writes it
+  as one record (the orchestrator store's family 8, `DirectoryWater`) in the same commit as the revoke's delete, and a
+  restart restores it (a store with no such record: `GENESIS`). So a restart never sees the delete without the water.
+- (c) THE GATEWAY TAKES THE GRANTED FENCE. A session that waits for its mint takes the fence of a head that names this
+  gateway, and it is granted at that fence. A head that names another holder, or no record, is a refusal, as today. A
+  session that holds a player keeps today's exact test of its fence.
+- (d) THE DOCS: the orchestrator's grant reply ("the caller compares (owner, fence)" becomes "the caller compares the
+  owner and takes the fence"), `GrantOutcome::Granted`, and F1b's floor.
+- Example: the galaxy adopts a hull at fence 9 and dies. F1 brings the hull back to System 7 at fence 10. System 7
+  restarts on another machine: the reaper revokes the hull's key at fence 10, and the water is 10. System 7's new shard
+  asks for the key at fence 1 and gets it at fence 11. The galaxy comes back with its row at fence 9, reads "System 7 at
+  fence 11", and releases its copy.
+
+**4. The red runs and the gates** (each prediction written before its run).
+- (a) G-WATER-SEAM (vd-node, the saga runtime's rig, through the orchestrator's seam): a key granted at fence 9 and
+  revoked at 9; then a grant of it asked at fence 1 by another shard; then a grant of a second key with no record asked
+  at 1; then a revoke of the first key at its fence, a restart of the orchestrator from its store (the kill-9 rig), and
+  a grant of the first key asked at 1. PREDICTED on `48995629`: FAILS: the three heads read fence 1, 1 and 1. After the
+  build: 10, 10 and 11, and the answer to each grant is its head (ADDED before the run).
+- (b) G-LATE-AFTER-REVOKE, (hhhh) (vd-node, G-LATE-REQUEST's rig): a hull's key granted to the source at fence 9,
+  revoked at 9, and asked again by the source at fence 1; then a late request of its earlier life at fence 9; then the
+  source's own request at the head's fence. PREDICTED on `48995629`: FAILS: the key is at fence 1 again, so the request
+  at fence 9 is not late, and one saga starts with an id of the earlier life (live 1, started 1, late 0). After the
+  build: the late request starts nothing and is counted (live 0, started 0, late 1, the hull's head sent to the source),
+  and the source's own request at fence 10 starts one saga.
+- (c) G-JJ, (jj) (vd-sim, G-STALE-HULL's rig with a real directory, on two shard kinds, HR4): the directory takes (jj)'s
+  steps (the galaxy holds the hull at fence 9; F1's re-home commits it to System 7's old node at 10; the reaper revokes
+  it at 10; System 7's new node asks at 1), and its head goes to the galaxy's restarted shard (its row at fence 9, its
+  realm head held, no lease). PREDICTED on `48995629`: FAILS: the head names System 7's new node at fence 1, so the
+  galaxy keeps its copy (row 6's residue). After the build: the head at fence 11, and the galaxy releases its copy
+  (G-STALE-HULL's "release"). G-IDENTICAL on both kinds.
+- (d) G-GATEWAY-GRANTED-FENCE (vd-connection-plane): a login whose mint head names this gateway at fence 7. PREDICTED on
+  `48995629`: FAILS: the client is closed ("session mint refused by the directory", `session_mints_refused` 1). After
+  the build: no close; the Welcome states session fence 7; the attach to the shard and its retry carry fence 7;
+  `session_mints_refused` 0; and the client's next input reaches the shard at fence 7 (ADDED before the run). The older
+  refusal test (another gateway's head) still closes the client.
+- (e) G-LOGIN-AFTER-LOGOUT (vd-tests, the P1 cluster, the real path through a gateway and a shard): a player logs in,
+  walks and logs out, so its session's and its player's keys are revoked at fence 1; then a second account logs in and
+  walks. PREDICTED on `48995629`: FAILS at the fence clause only: the second session and the second player are at fence
+  1 again. After the build: both at fence 2, past the water 1, in the directory and at the shard; the second player is
+  announced to its client and its delivered pose moves more than 0.5 m; AUTHORITY-UNIQUE at each tick and
+  INPUT-CONSERVATION at rest. The fixture (ADDED before the run): the log-out removes the first session's and the first
+  player's records.
+- (f) G-WATER (vd-sim, the directory's unit gates, after the build: they read the new staging call): a revoke at fence 9
+  sets the water and marks it changed once; a revoke at 3 after it leaves 9 and marks nothing; a refused revoke (another
+  fence or a lock) and an unknown key move nothing; a first grant asked at 1 starts at 10, and one asked at 50 takes 50;
+  a restore with a water starts its first grants past it and marks nothing.
+- (g) THE CONTROLS: with the water off (a first grant at the asked fence), (a), (b), (c), (f) and (e)'s fence clause
+  FAIL. With the gateway's take off, (d) FAILS, and (e) FAILS (the second login is closed). With the commit's write of
+  the water off, (a)'s restart clause FAILS (fence 10 after the restart, not 11).
+- (h) THE OLDER GATES: vd-sim, vd-node, vd-harness, vd-connection-plane, the pins, and vd-tests whole (with its one
+  skip). PREDICTED: each passes as on `48995629`, except a test that reads a fence after a revoke in the same directory;
+  each such test is named with its cause and corrected only where it asserted the repeated fence. The sweep's run 21
+  (the same 600 seeds): PREDICTED the same 110 red seeds with the same items as run 20.
+
+**5. What F7-3 does not do** (registered).
+- (a) AFTER A REVOKE, THE FIRST REALM THAT ASKS STILL TAKES THE KEY, also one whose row is older ((jj)'s second
+  sentence): the directory keeps no fence of each key, so it cannot see which realm's row is the newest. With F7-3 the
+  realm with the newer row then releases its copy (F1b: the head's fence is past its row), where before it kept a copy
+  with no lease and asked at each tick. So the outcome changes from a second copy to the older copy alone. Example: a
+  whole cluster restarts, and the reaper revokes each hull key of the retired nodes. The galaxy, with a stale row at
+  fence 9, asks first and takes the hull at fence 11, and System 7, with its row at fence 10, releases its copy. The
+  hull stands at the place of the galaxy's row. Its cure: F7-8's design (the grant after a reaper's revoke goes to the
+  realm that held the key; D-37's Slice 4).
+- (b) (mm)'s FALSE RELEASE GETS A SECOND WINDOW: a first lease is past the water, so F1b's floor covers a row at fence 0
+  only while no revoke happened (item 2 (f)). On R2's path ((kk): a static node that dies for good), a crash in the tick
+  between a hull's first lease and its re-stamp can release the row of a hull whose key stays with the dead node. Before
+  F7-3 only an adoption's catch-up write had that window. F7-8 (the reaper revokes each key of a dead node) cures R2's
+  path, and both windows with it.
+- (c) ONE WATER FOR ONE DIRECTORY: a directory in parts (D-32) keeps one water in each part, written in the part's own
+  commit with its revokes.
+
+**6. The parts.**
+- Part 1: the water in `DirectoryCore` (vd-sim `directory.rs`): the value, its raise at a revoke, a first grant past it,
+  its staging (`take_water`), and `restore` with it.
+- Part 2: the store (vd-node `saga_runtime/store.rs` and `systems.rs`): the family 8 `DirectoryWater`, its write in the
+  group commit, and its restore.
+- Part 3: the gateway's take of the granted fence (vd-connection-plane `gateway/directory.rs`).
+- Part 4: the gates, the docs and the records.
+
+**7. A crash of each machine, and the cost.**
+- The orchestrator: the water and the revoke's delete land in one commit. A crash before it loses both (the record
+  stands at its fence), and a crash after it loses neither. A shard or a gateway: nothing new, because each takes the
+  granted fence from the head.
+- The cost: one fence and one mark in memory; one comparison at each revoke and at each first grant; one record of 9
+  bytes (★ CORRECTED in item 8: 2 bytes with its tag at a fence under 128, and at most 11) at a tick whose revoke raised
+  the water, in the commit that the tick writes anyway (no new commit). No pass, no new message and no data across a
+  realm.
+- Example: 10 000 players log out in one tick. Their 20 000 revokes make 20 000 comparisons, and the tick's commit
+  writes the water's record once.
+
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14). COMMITTED AND PUSHED on PH66's word.
+- THE BUILD (the parts of item 6):
+  - Part 1, vd-sim `directory.rs`: `DirectoryCore` keeps the water (`water`, the largest fence that a revoke took, and
+    its mark `water_dirty`). `revoke` raises it after its delete. The `None` arm of `grant` grants at the larger of the
+    asked fence and `water.next()`. `water()` reads it, `take_water()` gives it once to the next commit after a raise,
+    and `restore` takes it. The docs of `GrantOutcome::Granted` and of the two values, with an example.
+  - Part 2, vd-node `saga_runtime/store.rs` and `systems.rs`: the family 8, `DirectoryWater` (one record: the tag and
+    the fence in postcard's varint, 2 bytes at a fence under 128 and at most 11). `group_commit` writes it in the commit
+    that holds the revoke's delete, before the clock's put, and `rehydrate` restores it (`GENESIS` where the store has
+    none). The note of the launch-intent family: D-RLM-2 takes the tag 9.
+  - Part 3, vd-connection-plane `gateway/directory.rs`: in `on_directory_reply`, a session in `AwaitingDirectory` whose
+    head names this gateway takes the head's fence before the grant's test. A held session keeps the exact test, and a
+    head of another gateway or no record stays a refusal. The ask stays at `GENESIS.next()` (a note in `client.rs`).
+    After the take, the Welcome, the attach and its retry, the inputs, the renewals and the revoke read the session's
+    fence.
+  - Part 4: the docs of the orchestrator's grant reply and of F1b's floor (`settle_berth_at_head`: the floor is the
+    fence of a first lease while no revoke happened; item 5 (b)), and the gates of item 4 in `directory.rs`,
+    `saga_runtime/tests.rs`, `stub/tests/kinds.rs`, `gateway/tests.rs` and `p1_gates.rs`.
+  - No field, arm, value or minor on the wire, and no data across a realm, so no SL6 question. One record in the
+    orchestrator's own store.
+- THE RED RUNS on `48995629` (RUN): the five gates FAILED as predicted.
+  - (a) G-WATER-SEAM: the three heads at fence 1, 1 and 1.
+  - (b) G-LATE-AFTER-REVOKE: live 1, started 1 and late 0. The late request at fence 9 started a saga.
+  - (c) G-JJ: the head names System 7's new node at fence 1, and the galaxy keeps its copy.
+  - (d) G-GATEWAY-GRANTED-FENCE: the client is closed ("session mint refused by the directory"), and
+    `session_mints_refused` is 1.
+  - (e) G-LOGIN-AFTER-LOGOUT: at its fence clause only (the second session, its player in the directory and its player
+    at the shard at fence 1, 1 and 1). The fixture, the announce, the walk and the checks of the quiesce passed.
+  - The clauses ADDED before the run are marked in item 4 ((a), (d) and (e)).
+- AFTER THE BUILD (RUN):
+  - The five gates and G-WATER PASS on the first run, and the older refusal test
+    (`mint_refusal_closes_the_client_and_clears_the_session`) passes.
+    - (a): 10, 10 and 11, and the answer to each grant is its head.
+    - (b): live 0, started 0 and late 1, and the hull's head (the source, fence 10) goes to the source. Then the
+      source's request at fence 10 starts one saga.
+    - (c), on the star system's kind and on the planet's kind (HR4): the head at fence 11, the galaxy releases its copy,
+      and both kinds read the same (G-IDENTICAL).
+    - (d): the Welcome at fence 7, the attach and its retry at fence 7, the next input at fence 7, and no refusal.
+    - (e): the second session and the second player at fence 2, in the directory and at the shard. The player is
+      announced, and its pose moves more than 0.5 m. AUTHORITY-UNIQUE and INPUT-CONSERVATION hold.
+  - The directory's and the kinds' tests of vd-sim (one filter): 42 pass.
+- THE CONTROLS (each one patches one part off, runs the gates, and restores the files; the diff compared with the cure
+  after each restore):
+  - (1) the water off (a first grant at the asked fence): (a), (b), (c), (f) and (e)'s fence clause FAILED, and (d)
+    PASSED, as predicted.
+  - (2) the gateway's take off: (d) FAILED (the close, and one refusal), and (e) FAILED at the second login (it was
+    closed, so the second account had no session), as predicted. The control's first patch did not compile (the order of
+    two operators in the patch's test). The patch was corrected before the run.
+  - (3) the commit's write of the water off: (a)'s restart clause FAILED with 10, 10 and 1: FAILED AS WRITTEN. The
+    prediction said fence 10 after the restart, but with no write the restart restores no water at all (the earlier
+    revoke's water is not written either), so the key starts again at fence 1.
+- THE OLDER GATES (RUN; item 4 (h)): vd-sim 935 tests pass (933 and the 2 new gates, G-WATER and G-JJ) and 18 are
+  ignored timing readings; vd-node 286 pass (284 and the 2 new gates) and 3 are ignored; vd-harness 122 pass;
+  vd-connection-plane 310 pass and 1 FAILED, NOT PREDICTED (the next paragraph), and after its correction 311 pass (310
+  and the new gate). The pins (a release build): 17 pass and 6 are red by design, the same names as on `48995629`. The
+  sweep's run 21 (the 600 seeds of run 20, a release build, 41.30 s): the same 110 red seeds with the same items as run
+  20 (N2 94, N4 11, N3 2, and 3 by reading), as predicted: no new red seed, no seed green and no seed changed. vd-tests
+  (every file, a debug build, with the one skip): 203 pass and 12 fail (202 and 12 on `48995629`; G-LOGIN-AFTER-LOGOUT
+  is new), and the 12 red tests are the same as on `48995629`: the matrix's M4 (f) as registered, the 2 registered reds
+  of `frame_conversion_e2e`, and 9 in the sweep's file (its 6 red pins and 3 of its 6 parts). Clippy (`-p vd-sim -p
+  vd-node -p vd-connection-plane -p vd-tests --all-targets --no-deps -D warnings`, after the correction of the gateway
+  test): clean. rustfmt: the changed files are clean after the format of the new lines (it joined lines that were split
+  by hand in two test files, and no token changed).
+- AN OLDER GATEWAY TEST FAILED, NOT PREDICTED (item 4 (h) named only the tests that read a fence after a revoke):
+  `a_wrong_fence_head_injects_no_home_demand` asserted the rule that F7-3 replaces. A head of this gateway at another
+  fence than the asked one was a refusal, so no home demand. CORRECTED as
+  `a_head_of_this_gateway_at_a_later_fence_is_the_grant_and_injects_the_home_demand` (its helper renamed
+  `later_fence_head`): the head IS the grant, so one home demand, the Welcome at fence 15, the session at fence 15 and
+  no refusal. The assert compares the whole list of the client's controls, so the test has no branch.
+- A crash of each machine (PH35), as item 7: the water and the revoke's delete land in one commit, so a crash loses both
+  or neither. A shard and a gateway take the granted fence from the head, so a crash of either loses nothing new.
+- The cost, as item 7 (CORRECTED: the record is 2 bytes with its tag at a fence under 128, and at most 11): one fence
+  and one mark in memory, one comparison at each revoke and at each first grant, and one record in the commit of a tick
+  whose revoke raised the water. No pass, no set that grows, no new message and no data across a realm.
+- Registered (D-PHYS-1): (jj) and (hhhh) CURED; (mm): its false keep CURED (it needs a fence that starts again after a
+  revoke), and its false release gets a second window; (eeee): the conflict with (jj) is gone (read in the code, not
+  built). New: (eeeeeee) item 5 (a), (fffffff) item 5 (b) and (ggggggg) item 5 (c).
+- Owed: HR5's coverage of F7-3, and the cluster gates (B74). NEXT (§3.88 section 9): class 2's F7-4 ((ooooo)), its
+  design first (it reads the two windows in the code first).
+- Example: the galaxy adopts a hull at fence 9 and its shard dies. F1 brings the hull back to System 7 at fence 10.
+  System 7 starts again on another machine: the reaper revokes the hull's key at fence 10, so the water is 10. System
+  7's new shard asks for the key at fence 1 and gets it at fence 11. The galaxy comes back with its row at fence 9,
+  reads "System 7 at fence 11" and releases its copy, so one shard holds the hull. Before F7-3 the key came back at
+  fence 1, and the galaxy kept its copy beside System 7's.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

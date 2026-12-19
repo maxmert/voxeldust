@@ -401,7 +401,9 @@ fn apply_directory_op(
     match op {
         DirectoryOp::LeaseGrant { key, owner, fence } => {
             // Outcome is communicated through the resulting head: the caller
-            // compares (owner, fence) — a refusal returns the standing record.
+            // compares the owner and takes the fence (★ F7-3: a key with no record
+            // starts past the directory's water, so the fence may be past the asked
+            // one) — a refusal returns the standing record.
             let _ = dir.grant(key, owner, fence, now);
             Some(DirectoryReply::Head {
                 key,

@@ -1398,6 +1398,108 @@ fn mint_refusal_closes_the_client_and_clears_the_session() {
     assert_eq!(rig.stats().session_mints_refused, 1);
 }
 
+/// ★ G-GATEWAY-GRANTED-FENCE (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (d); written before its run): a login
+/// whose mint head names this gateway at fence 7. The directory grants a first lease past its water, so the gateway
+/// takes the fence of a head that names it.
+///
+/// Required, all exact: no close; the Welcome states session fence 7; the attach to the shard and its retry carry fence
+/// 7; `session_mints_refused` 0; and the client's next input reaches the shard at fence 7.
+///
+/// Example: a player logs out, and the directory's water is 6. A new player logs in on this gateway, and the directory
+/// grants the new session at fence 7. The gateway welcomes the client at fence 7, and the shard reads the new player's
+/// stick at fence 7.
+///
+/// Predicted on `48995629`: FAILS: the client is closed ("session mint refused by the directory",
+/// `session_mints_refused` 1).
+#[test]
+fn g_gateway_granted_fence_a_mint_head_that_names_this_gateway_grants_at_its_fence() {
+    let mut rig = Rig::new();
+    let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
+    let session_id = rig
+        .world
+        .resource::<GatewaySessions>()
+        .sessions()
+        .next()
+        .expect("pending session");
+    let head = InterShardFlow::DirectoryReply(DirectoryReply::Head {
+        key: DirectoryKey::Session(session_id),
+        record: Some(OwnerRecord {
+            authority: AuthorityRef::Gateway(GW),
+            fence: Fence(7),
+            lease_expires: UniverseTick(1_000),
+            in_transfer: None,
+        }),
+    });
+    let sent = rig.tick(vec![wire(ORCH, MsgClass::Saga, &head)]);
+    assert_eq!(
+        (
+            decode_controls(&sent, CLIENT),
+            rig.stats().session_mints_refused
+        ),
+        (
+            vec![
+                ServerControlMsg::Welcome {
+                    version: ProtoVersion::CURRENT,
+                    session: session_id,
+                    session_fence: Fence(7),
+                    epoch: EpochId(9),
+                },
+                ServerControlMsg::UniverseRate { tick_hz: 50 },
+            ],
+            0
+        ),
+        "[G-GATEWAY-GRANTED-FENCE] the gateway takes the granted fence and welcomes the client at it"
+    );
+    let attach = postcard::to_allocvec(&GatewayToShard::AttachSession {
+        session: session_id,
+        fence: Fence(7),
+        account: AccountId(5),
+        spawn: attach_spawn(&rig),
+    })
+    .expect("encode");
+    assert_eq!(
+        sent.iter()
+            .map(|(to, class, bytes)| (*to, *class, bytes.as_slice() == attach.as_slice()))
+            .collect::<Vec<_>>(),
+        vec![
+            (CLIENT, MsgClass::Control, false),
+            (CLIENT, MsgClass::Control, false),
+            (SHARD, MsgClass::Control, true),
+            (SHARD, MsgClass::Control, true),
+        ],
+        "[G-GATEWAY-GRANTED-FENCE] the attach and its retry carry fence 7"
+    );
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Control,
+        &ShardToGateway::SessionAttached {
+            session: session_id,
+            entity: EntityId(77),
+            frame: FrameRef::SystemSpace { system_seed: 7 },
+            realm_fence: Fence(1),
+        },
+    )]);
+    let sent = rig.tick(vec![Inbound::Wire {
+        from: CLIENT,
+        class: MsgClass::Input,
+        bytes: input_bytes(1).into(),
+    }]);
+    let forwarded: Vec<GatewayToShard> = sent
+        .iter()
+        .filter(|(to, class, _)| (*to == SHARD) & (*class == MsgClass::Input))
+        .map(|(_, _, bytes)| postcard::from_bytes(bytes).expect("decode"))
+        .collect();
+    assert_eq!(
+        forwarded,
+        vec![GatewayToShard::SessionInput {
+            session: session_id,
+            fence: Fence(7),
+            input_bytes: input_bytes(1),
+        }],
+        "[G-GATEWAY-GRANTED-FENCE] the client's input reaches the shard at the session's fence 7"
+    );
+}
+
 #[test]
 fn input_routes_dedups_and_counts_every_failure_mode() {
     let mut rig = Rig::new();
@@ -6086,8 +6188,10 @@ fn foreign_head(session: SessionId) -> InterShardFlow {
     })
 }
 
-/// A Session-head reply owned by THIS gateway but at the WRONG fence (`granted` is false).
-fn wrong_fence_head(session: SessionId) -> InterShardFlow {
+/// A Session-head reply owned by THIS gateway at a fence past the asked one. ★ CORRECTED by F7-3 (ruling PH65; the
+/// step 1 plan's §3.95 item 3 (c)): it was "the WRONG fence (`granted` is false)"; the directory now grants a first
+/// lease past its water, so this head IS the grant, and a waiting session takes its fence.
+fn later_fence_head(session: SessionId) -> InterShardFlow {
     InterShardFlow::DirectoryReply(DirectoryReply::Head {
         key: DirectoryKey::Session(session),
         record: Some(OwnerRecord {
@@ -7756,10 +7860,57 @@ fn a_foreign_owned_head_injects_no_home_demand() {
     assert_no_demand_on_non_granted(foreign_head);
 }
 
+/// ★ CORRECTED by F7-3 (ruling PH65; the step 1 plan's §3.95 item 8; NOT PREDICTED by name in item 4 (h)): this test
+/// was `a_wrong_fence_head_injects_no_home_demand`, and it asserted the rule that F7-3 replaces: a head owned by THIS
+/// gateway at another fence than the asked one was a refusal. The directory now grants a first lease past its water,
+/// so that head IS the grant: the waiting session takes its fence, the client is welcomed at it, and the login
+/// injects its one home demand. A head of another gateway and no record stay refusals (the two tests above).
+///
+/// Example: a player logs out, and the directory's water is 14. The next login on this gateway is granted at fence 15,
+/// and its home realm is demanded once.
 #[test]
-fn a_wrong_fence_head_injects_no_home_demand() {
-    // Owned by THIS gateway but at the wrong fence ⇒ granted false ⇒ NO emit.
-    assert_no_demand_on_non_granted(wrong_fence_head);
+fn a_head_of_this_gateway_at_a_later_fence_is_the_grant_and_injects_the_home_demand() {
+    let mut rig = Rig::new();
+    arm_injector(
+        &mut rig,
+        armed_injector(homes_for(AccountId(5), TEST_HOME_REALM, 0.0)),
+        true,
+    );
+    let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
+    let sid = rig
+        .world
+        .resource::<GatewaySessions>()
+        .sessions()
+        .next()
+        .expect("session pending");
+    let after = rig.tick(vec![wire(ORCH, MsgClass::Saga, &later_fence_head(sid))]);
+    assert_eq!(
+        (
+            demands_to_orch(&after).len(),
+            decode_controls(&after, CLIENT),
+            rig.world
+                .resource::<GatewaySessions>()
+                .by_session
+                .get(&sid)
+                .map(|session| session.fence),
+            rig.stats().session_mints_refused,
+        ),
+        (
+            1,
+            vec![
+                ServerControlMsg::Welcome {
+                    version: ProtoVersion::CURRENT,
+                    session: sid,
+                    session_fence: Fence(0xF),
+                    epoch: EpochId(9),
+                },
+                ServerControlMsg::UniverseRate { tick_hz: 50 },
+            ],
+            Some(Fence(0xF)),
+            0
+        ),
+        "the head of this gateway at a later fence is the grant: one home demand, the Welcome and the session at it"
+    );
 }
 
 #[test]

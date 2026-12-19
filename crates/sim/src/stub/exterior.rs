@@ -509,8 +509,12 @@ pub(crate) fn release_exterior(
 ///   drain's re-stamps once after its loop ([`commit_staged_berths`]), so many leases in one drain cost one commit;
 /// - the head names ANOTHER node, this realm did not hold the child's lease before the head, it holds its own realm
 ///   head (`realm_held`), no transfer locks the head, and the head's fence is past the larger of the row's fence and
-///   `GENESIS.next()` (the fence of every first lease): the child crossed away after this realm's row was written, so
-///   the copy that a restart re-planted is stale, and this realm releases it whole, as at a demote.
+///   `GENESIS.next()` (the fence of a first lease while no revoke happened): the child crossed away after this realm's
+///   row was written, so the copy that a restart re-planted is stale, and this realm releases it whole, as at a demote.
+///   ★ F7-3 (ruling PH65; the step 1 plan's §3.95): a key that comes back after a revoke starts past the directory's
+///   water, so a row of the key's earlier life reads as older ((jj) cured). After a revoke a first lease is past
+///   `GENESIS.next()`, so the floor no longer covers a row at fence 0 in the tick between a first lease and its
+///   re-stamp (D-PHYS-1, §3.95 item 5 (b), registered; F7-8 cures it).
 ///
 /// Anything else changes nothing (today's rule). The memory checks run before the one row read, so a realm reads its
 /// store only at a head that gives it a new lease, or that names another node for a child whose lease it does not

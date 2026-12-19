@@ -473,3 +473,99 @@ fn g_gateway_restart_a_new_life_gives_no_session_of_an_earlier_life() {
         "[G-GATEWAY-RESTART] the shard holds the player of the account 1000 and the player of the account 1001"
     );
 }
+
+/// ★ G-LOGIN-AFTER-LOGOUT (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (e); written before its run): a player
+/// logs in, walks and logs out, so the directory revokes its session's key and its player's key at fence 1. Then a
+/// second account logs in through the same gateway and walks. Each first grant comes past the directory's water.
+///
+/// Required: the first player's keys are revoked (the fixture); the second player is announced to its client, and its
+/// delivered pose moves more than 0.5 m; AUTHORITY-UNIQUE at each tick, and INPUT-CONSERVATION and settled authority at
+/// rest; then the second session and the second player are at fence 2, in the directory and at the shard.
+///
+/// **Example.** The player of the account 1 walks and logs out. The player of the account 2 logs in through the same
+/// gateway. Its session and its player start at fence 2, so no message of the first player's life can act on them.
+///
+/// Predicted on `48995629`: FAILS at the fence clause only: the second session and the second player are at fence 1.
+#[test]
+fn g_login_after_logout_a_new_session_and_player_start_past_the_directory_s_water() {
+    use vd_wire::seams::directory::DirectoryKey;
+    let fabric = FaultFabric::new(404, 2);
+    let mut topo = p1_cluster(&fabric, 8);
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(100),
+        AccountId(1),
+        walk_forward(),
+    )));
+    run_checked(&mut topo, 30);
+    let first_session =
+        with_client(&mut topo, NodeId(100), |c| c.session()).expect("the account 1 has a session");
+    let first_player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the account 1 has its player");
+    with_client(&mut topo, NodeId(100), ScriptedClient::send_bye);
+    run_checked(&mut topo, 10);
+    let keys_of = |reports: &[(NodeId, InspectReport)], keys: &[DirectoryKey]| {
+        let orch = &reports
+            .iter()
+            .find(|(id, _)| *id == vd_tests::ORCH)
+            .expect("the orchestrator present")
+            .1;
+        keys.iter()
+            .map(|key| {
+                orch.directory
+                    .iter()
+                    .find_map(|(k, record)| (k == key).then_some(record.fence))
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_keys = [
+        DirectoryKey::Session(first_session),
+        DirectoryKey::Entity(first_player),
+    ];
+    assert_eq!(
+        keys_of(&topo.inspect_all(), &first_keys),
+        vec![None, None],
+        "[G-LOGIN-AFTER-LOGOUT] the fixture: the log-out revoked the first session's and the first player's keys"
+    );
+
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(101),
+        AccountId(2),
+        walk_forward(),
+    )));
+    run_checked(&mut topo, 60);
+    let second_session = with_client(&mut topo, NodeId(101), |c| c.session())
+        .expect("[G-LOGIN-AFTER-LOGOUT] the account 2 has a session");
+    let view = client_view(&mut topo, NodeId(101));
+    let second_player = view
+        .own_entity
+        .expect("[G-LOGIN-AFTER-LOGOUT] the account 2's player is announced");
+    let travelled = view.poses[&second_player]
+        .pos
+        .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
+    assert!(
+        travelled.distance(DVec3::ZERO) > 0.5,
+        "[G-LOGIN-AFTER-LOGOUT] the second player's delivered pose moved: {travelled:?}"
+    );
+    quiesce_and_verify(&mut topo, &[NodeId(100), NodeId(101)]);
+    let reports = topo.inspect_all();
+    let held = shard_report(&reports)
+        .held_entities
+        .iter()
+        .find_map(|(id, fence)| (*id == second_player).then_some(*fence));
+    let mut fences = keys_of(
+        &reports,
+        &[
+            DirectoryKey::Session(second_session),
+            DirectoryKey::Entity(second_player),
+        ],
+    );
+    fences.push(held);
+    assert_eq!(
+        fences,
+        vec![Some(vd_core::Fence(2)); 3],
+        "[G-LOGIN-AFTER-LOGOUT] the second session and the second player start past the water (fence 1)"
+    );
+}

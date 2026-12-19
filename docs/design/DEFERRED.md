@@ -14752,6 +14752,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   re-stamps its row to 1; the galaxy comes back with its row at 9, reads "System 7 at fence 1" and keeps a stale copy.
   Also, after a revoke two realms that both hold a row ask at `GENESIS.next()`, and the stale realm can win. The cure
   belongs to the directory (a fence that a revoke keeps); WHEN: its own item, not planned;
+  ★ CURED BY F7-3 (2026-12-19, PH65's build; the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's
+  word): the directory keeps its water, the largest fence that a revoke took, and the first grant of a key with no
+  record starts past it; the water is written in the commit of its revoke. RUN: G-JJ (two shard kinds): System 7's new
+  node gets the key at fence 11, and the galaxy releases its copy; G-WATER-SEAM: 10, 10 and 11, the last one after a
+  restart of the orchestrator. The second sentence above (the stale realm can win) stays: (eeeeeee);
   (kk) R2, THE `Ship` KEYS OF A DEAD STATIC NODE STAY FOR EVER (§3.40 fact 4, older than F1b; read in the code, NOT
   RUN): the lease reaper skips `Ship` keys, and a kill or a force-reap revokes the realm key only, so no shard can hold
   those hulls again; F1b keeps their rows (their only durable trace) and reads one row a tick for each such hull (about
@@ -14772,6 +14777,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (mm) R4, F1b's CRASH WINDOWS (§3.40; read in the code, NOT RUN): a re-stamp that does not land before a crash gives a
   false keep in R1's form; a false release needs R2's path and also a stale row under an adoption's catch-up write that
   did not land.
+  ★ F7-3 (2026-12-19, PH65's build; the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word; read in
+  the code, NOT RUN): THE FALSE KEEP IS CURED. It needs a key's fence that starts again after a revoke, and a key's
+  fence never comes again now; with no revoke, a row that its re-stamp did not reach has a fence under each later head.
+  THE FALSE RELEASE gets a second window: (fffffff).
   ✅ S1.8 BUILT AND RUN (2026-12-14, PH39's "Proceed"; the step 1 plan's §3.45–§3.47; NOT A RULING; COMMITTED AND PUSHED
   on PH41's word): LOOSE THINGS UNDER THE ONE LAW — `loose::step_loose_things` steps each held moving thing by the law's
   one step with the walker's gap rule, rests it by the hull's rest test (`drive::rests_at_end`) into the book's second
@@ -15106,6 +15115,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (G-PLACE-STALE's control, RUN in a unit rig).
   (eeee) AN OLDER HEAD LOWERS A HELD LEASE of a hull (RUN, §3.66: fence 7 → 6). It needs a fabric that reorders one
   lane. A rule that keeps the larger fence conflicts with (jj).
+  ★ F7-3 (2026-12-19; the step 1 plan's §3.95; COMMITTED AND PUSHED on PH66's word; read in the code, NOT RUN): (jj) is
+  cured, so a key's fence never comes again, and the conflict is gone. A rule that keeps the larger fence is open (not
+  built).
   ★ ADDED after a review (§3.70 item 8): with the guard at the request such a hull could not leave its parent until the
   parent's shard started again: stuck, not lost (RUN, G-LOWERED-LEASE, FAILED as predicted). 🟩 THAT PART IS CURED: the
   refusal of a hull's late request answers its sender with the hull's head, the lease takes the head's fence, and the
@@ -15117,6 +15129,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   100 m/s² over 8 ticks. A player has both cases too.
   (hhhh) THE GUARD AT THE REQUEST READS A FENCE THAT A REVOKE STARTS AGAIN ((jj)): a late request of a hull's older life
   carries a larger fence and passes. It needs a revoke of the hull's own key.
+  ★ CURED BY F7-3 (2026-12-19, PH65's build; the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's
+  word): after a revoke the key comes back past every fence of its earlier life, so a late request of that life is older
+  than the head. RUN: G-LATE-AFTER-REVOKE: the late request at fence 9 starts nothing and is counted late, the hull's
+  head (the source, fence 10) goes to the source, and the source's own request at fence 10 starts one saga.
   (iiii) THE GATEWAY'S OWN MESSAGES are not in G-RETIRED (the step 1 plan's §3.59 D9).
   (jjjj) THE WIDER WINDOW OF (xxx): after W a late batch of an older stay can take a `Departing` copy's place for one
   round trip. No thing is lost or doubled.
@@ -15861,6 +15877,37 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   close's new seeds. Example: the launcher deletes the pod of System 7 while its node is cut off, and the process still
   runs.
   ⬜ NOT RUN: HR5's coverage of F7-2, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH65's build; the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word): F7-3,
+  A REVOKE KEEPS THE KEY'S FENCE (the directory's water). The directory keeps one value, the largest fence that a revoke
+  took (`DirectoryCore`'s water), and the first grant of a key with no record starts past it. The orchestrator's store
+  writes it as one record (the family 8, `DirectoryWater`) in the commit of its revoke, and a restart restores it. A
+  session that waits for its mint takes the granted fence of a head that names its gateway. (jj) and (hhhh) CURED,
+  (mm)'s false keep CURED. No field, arm, value or minor on the wire. The five gates FAILED before and PASS after (G-JJ
+  on two shard kinds), with G-WATER; the three controls FAILED as predicted (control 3's number FAILED AS WRITTEN); one
+  older gateway test FAILED, NOT PREDICTED, and is CORRECTED; the pins 17 pass and 6 are red by design; the sweep's run
+  21 has the same 110 red seeds and items as run 20, as predicted.
+  (eeeeeee) AFTER A REVOKE, THE FIRST REALM THAT ASKS STILL TAKES THE KEY (F7-3's design, §3.95 item 5 (a); read in the
+  code, NOT RUN; older than F7-3): the directory keeps no fence of each key, so it cannot see which realm's row is the
+  newest. Before F7-3 the older realm took the key at fence 1 and the newer realm kept a second copy with no lease. With
+  F7-3 the newer realm releases its copy, so one copy stays: the older one. The thing is kept, and its place since the
+  older row is lost. Its cure: F7-8's design (the grant after a reaper's revoke goes to the realm that held the key;
+  D-37's Slice 4). Example: a whole cluster starts again, and the reaper revokes each hull key of the retired nodes. The
+  galaxy, with a stale row at fence 9, asks first and takes the hull at fence 11, and System 7, with its row at fence
+  10, releases its copy. The hull stands at the place of the galaxy's row.
+  (fffffff) (mm)'s FALSE RELEASE GETS A SECOND WINDOW (F7-3's design, §3.95 item 5 (b); read in the code, NOT RUN): a
+  first lease is past the water, so F1b's floor covers a row at fence 0 only while no revoke happened. On R2's path
+  ((kk): a static node that dies for good), a crash in the tick between a hull's first lease and its re-stamp can
+  release the row of a hull whose key stays with the dead node. Before F7-3 only an adoption's catch-up write had that
+  window. Its cure: F7-8 (the reaper revokes each key of a dead node), which cures R2's path and both windows with it.
+  Example: System 8's shard, on a static node, builds a hull in place and gets its first lease at fence 12 (the water is
+  11), and the node dies for good before the re-stamp lands. System 8 starts again on a minted node. The hull's head
+  still names the dead node at fence 12, which is past the row's fence 0, so System 8 releases the row of a hull that no
+  shard can hold. Class 1, in a crash window only.
+  (ggggggg) ONE WATER FOR ONE DIRECTORY (F7-3's design, §3.95 item 5 (c)): a directory in parts (D-32) keeps one water
+  in each part, written in the part's own commit with its revokes. A design note for D-32; nothing is open today.
+  Example: two orchestrators hold the keys of two halves of the galaxy; each keeps its own water, and a key of one half
+  never reads the other half's water.
+  ⬜ NOT RUN: HR5's coverage of F7-3, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

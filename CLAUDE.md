@@ -769,6 +769,27 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     it gave that key), its design and gates first (the step 1 plan's §3.95), then its red run; FOUND AT THE FETCH: the
     remote `perf` is at `bb601bdd` (B414 to B416, the far canopy and the coast's ring; no file of the crossing or of the
     law).
+    ★ PH65's BUILD, F7-3 (2026-12-19; the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word; no new
+    field or arm): A REVOKE KEEPS THE KEY'S FENCE — THE DIRECTORY'S WATER: `DirectoryCore` keeps one value, the largest
+    fence that a revoke took, and the first grant of a key with no record starts past it; the orchestrator's store
+    writes it as one record (the family 8, `DirectoryWater`) in the commit of its revoke, and a restart restores it; A
+    SESSION THAT WAITS FOR ITS MINT TAKES THE GRANTED FENCE of a head that names its gateway; so a key's fence never
+    comes again (the fence's own rule); (jj) and (hhhh) CURED, (mm)'s false keep CURED; G-WATER-SEAM,
+    G-LATE-AFTER-REVOKE, G-JJ (two shard kinds), G-GATEWAY-GRANTED-FENCE and G-LOGIN-AFTER-LOGOUT (the real path through
+    a gateway and a shard) FAILED before and PASS, with G-WATER; the three controls FAILED as predicted (control 3's
+    number FAILED AS WRITTEN); one older gateway test FAILED, NOT PREDICTED (it asserted the rule that F7-3 replaces),
+    CORRECTED; the pins 17 pass and 6 red by design; the sweep's run 21 the same 110 red seeds and items as run 20, as
+    predicted; the cost one comparison at each revoke and first grant and one record of 2 to 11 bytes in a commit that
+    the tick writes anyway; registered (eeeeeee) (after a revoke the first realm that asks still takes the key: the
+    older copy alone, F7-8), (fffffff) and (ggggggg); owed: HR5's coverage, the cluster gates; NEXT: class 2's F7-4
+    ((ooooo)), its design first.
+    ★ PH66 (2026-12-19, "Commit, push, proceed"): F7-3 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `48995629` with no rebase; each "NOT COMMITTED" of F7-3 now reads "committed and pushed on PH66's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 2's F7-4, (ooooo) (the two windows
+    of F6-1's order to demote: an order that comes to a former destination past the life of its hand-over's rows, and an
+    orchestrator that dies after the hand-over ended but before its order reaches the former destination), its design
+    and gates first (the step 1 plan's §3.96), which reads the two windows in the code first; then its red run; FOUND AT
+    THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

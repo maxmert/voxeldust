@@ -77,6 +77,21 @@ pub(crate) fn on_directory_reply(
     let Some(session) = sessions.by_session.get_mut(&session_id) else {
         return; // session left while the reply was in flight
     };
+    // ★ THE GRANTED FENCE (F7-3; ruling PH65; the step 1 plan's §3.95 item 3 (c)): the directory grants a first lease
+    // past its water, so a session that waits for its mint takes the fence of a head that names this gateway, and it is
+    // granted at that fence (the Welcome, the attach, the inputs, the renewals and the revoke carry it). A head that
+    // names another holder, or no record, stays a refusal; a session that holds a player keeps the exact test below.
+    //
+    // Example: a player logs out, and the directory's water is 6. The next login on this gateway asks for its session
+    // at fence 1 and is granted at fence 7, so the gateway welcomes the client at fence 7.
+    session.fence = match (&session.phase, record) {
+        (SessionPhase::AwaitingDirectory, Some(head))
+            if head.authority == AuthorityRef::Gateway(identity.node_id) =>
+        {
+            head.fence
+        }
+        _ => session.fence,
+    };
     let no_record = record.is_none();
     let granted = record.is_some_and(|r| {
         r.authority == AuthorityRef::Gateway(identity.node_id) && r.fence == session.fence

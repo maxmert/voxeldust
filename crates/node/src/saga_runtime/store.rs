@@ -44,6 +44,10 @@ pub(crate) enum StoreKey {
     /// (no payload key, like `Clock`). Persisted BEFORE each mint and NEVER derived from `max(survivors)`,
     /// so a torn-down id's slot is never re-minted even after every survivor's intent is deleted.
     RlmWater,
+    /// ★ F7-3 (ruling PH65; the step 1 plan's §3.95 item 3 (b)): THE DIRECTORY'S WATER — a SINGLE record (no payload
+    /// key, like `Clock` and `RlmWater`): the largest fence that a revoke took. Written in the same commit as the
+    /// revoke that raised it, and never derived from the records that stay (a revoked key leaves no record).
+    DirectoryWater,
 }
 
 impl StoreKey {
@@ -54,10 +58,13 @@ impl StoreKey {
     /// Slice 3f-D: the crossing-abort-reply family tag (5 — the next free tag after CLOCK=4).
     const ABORT_REPLY: u8 = 5;
     /// RLM Step 5b: the launch-intent family tag (6). D-RLM-2 (the deferred demand-ledger snapshot) will
-    /// take the NEXT free tag after these two when/if it lands — the tag space is append-only.
+    /// take the NEXT free tag when/if it lands (9: ★ F7-3's water took 8) — the tag space is append-only.
     const RLM_LAUNCH: u8 = 6;
     /// RLM Step 5b: the allocator-high-water family tag (7).
     const RLM_WATER: u8 = 7;
+    /// ★ F7-3: the directory's water family tag (8). The water belongs to the directory, so a directory in parts (D-32)
+    /// keeps one water in each part, written in the part's own commit with its revokes.
+    pub(crate) const DIRECTORY_WATER: u8 = 8;
 
     /// The store key bytes: family tag + postcard(id). postcard encoding of these small fixed-shape
     /// types is infallible (no I/O); `.expect` is straight-line at this monomorphic site (the panic body
@@ -87,6 +94,7 @@ impl StoreKey {
                 k.extend(postcard::to_allocvec(&n).expect("encode NodeId store key"));
             }
             StoreKey::RlmWater => k.push(Self::RLM_WATER),
+            StoreKey::DirectoryWater => k.push(Self::DIRECTORY_WATER),
         }
         k
     }
@@ -237,6 +245,14 @@ pub(crate) fn rehydrate(
         .confirm_ceiling(next)
         .expect("the recovered reservation confirms in-memory exactly once");
 
+    // ★ F7-3 (ruling PH65; the step 1 plan's §3.95 item 3 (b)): the directory's water, written with the revokes that
+    // raised it. A store that holds none (no revoke yet, or a store of an older program) starts at `GENESIS`.
+    let water = store
+        .scan(&[StoreKey::DIRECTORY_WATER])
+        .first()
+        .map_or(Fence::GENESIS, |(_k, v)| {
+            postcard::from_bytes(v).expect("decode persisted directory water")
+        });
     let directory = DirectoryCore::restore(
         dir_tuning,
         store
@@ -247,6 +263,7 @@ pub(crate) fn rehydrate(
                     postcard::from_bytes(&v).expect("decode persisted directory record");
                 (snapshot.key, snapshot.record)
             }),
+        water,
     );
 
     // ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (a)): the restart builds the index of the live hand-overs by

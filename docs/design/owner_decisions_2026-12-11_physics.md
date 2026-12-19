@@ -3458,3 +3458,69 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   machine and gets the hull's key again at fence 1, so the galaxy's copy at fence 9 reads as the newer one when the
   galaxy comes back, and two shards hold the hull. F7-3's aim: the next grant of the hull's key starts past fence 9, so
   the galaxy reads a newer fence and releases its copy.
+
+### PH65's build: F7-3, (jj), (hhhh) and (mm): a revoke keeps the key's fence (the directory's water) (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH66's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.95 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No field, arm, value or minor on the wire,
+  and no data across a realm, so no SL6 question. One record goes into the orchestrator's own store. COMMITTED AND
+  PUSHED on PH66's word.
+- ★ THE FAULT: a revoke forgot the key's fence, so a key that came back started again at fence 1, under the fences that
+  rows and late messages of its earlier life still carry. So the row of an older realm kept a copy beside the newer
+  holder ((jj)), and a late request of the earlier life could start a crossing ((hhhh)). The fence's own rule ("never
+  reused, never decreasing") was not true.
+- ★ THE RULE (the directory's water): the directory keeps one value, the largest fence that a revoke took, and the first
+  grant of a key with no record starts past it. One value is sufficient, because a key's fence only rises while the key
+  has a record, and only a revoke removes a record. The water is written in the commit of its revoke, and a restart
+  restores it. A session that waits for its mint takes the granted fence of a head that names its gateway. No rule names
+  a kind of thing or realm (PH55): one rule for a player's, a session's, a realm's and a hull's key.
+- ★ THE COST (PH35, PH61): one fence in memory, one comparison at each revoke and at each first grant, and one record of
+  2 to 11 bytes in the commit of a tick whose revoke raised the water. No pass, no set that grows and no new message. A
+  crash loses nothing more: the water and its revoke land in one commit.
+- ★ THE RUNS: the five new gates FAILED on `48995629` as predicted and PASS after the build (G-JJ on two shard kinds,
+  HR4), with G-WATER. The three controls FAILED as predicted, and the number of control 3 FAILED AS WRITTEN (fence 1,
+  not 10). One older gateway test FAILED, NOT PREDICTED (it asserted the rule that F7-3 replaces), and it is CORRECTED.
+  The pins: 17 pass and 6 are red by design, as before. The sweep's run 21: the same 110 red seeds and items as run 20,
+  as predicted.
+- The older gates (RUN): vd-sim 935, vd-node 286, vd-harness 122 and vd-connection-plane 311 pass (after the correction
+  of the one test); vd-tests (every file, with its one skip) 203 pass and the same 12 red tests as on `48995629`; clippy
+  (`--no-deps -D warnings`) and rustfmt are clean.
+- Registered: D-PHYS-1 (jj) and (hhhh) CURED; (mm)'s false keep CURED; new (eeeeeee) after a revoke the first realm that
+  asks still takes the key, so the hull goes back to the place of the older row (older than F7-3, which removes its
+  second copy; its cure F7-8's design), (fffffff) (mm)'s false release gets a second window (F7-8), (ggggggg) a
+  directory in parts keeps one water in each part (D-32).
+- Owed: HR5's coverage of F7-3, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): class 2's F7-4
+  ((ooooo)), its design first.
+- Example: the galaxy adopts a hull at fence 9 and its shard dies. F1 brings the hull back to System 7 at fence 10.
+  System 7 starts again on another machine: the reaper revokes the hull's key at fence 10, so the water is 10. System
+  7's new shard asks for the key at fence 1 and gets it at fence 11. The galaxy comes back with its row at fence 9,
+  reads "System 7 at fence 11" and releases its copy, so one shard holds the hull. Before F7-3 the key came back at
+  fence 1, and the galaxy kept its copy beside System 7's.
+
+## PH66. COMMIT, PUSH, PROCEED (2026-12-19)
+
+- The owner, after the track's report on PH65's build (F7-3, the directory's water) and its question ("May I commit F7-3
+  (the code, the tests and the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push
+  that commit to the same branch on the remote?"): *"Commit, push, proceed"*.
+  1. ★ COMMIT AND PUSH: PH65's build, F7-3 (the step 1 plan's §3.95), with D-PHYS-1 (eeeeeee) to (ggggggg)
+     registered, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `48995629` with no
+     rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-3, each "not committed" now reads "committed and pushed on PH66's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
+     F7-4, (ooooo): the two windows of F6-1's order to demote. In the first window, an order comes to a former
+     destination later than the life of its hand-over's rows there (W, 256 ticks), and it opens a hold as before F6-1.
+     In the second window, the orchestrator dies after the hand-over ended but before its order reaches the former
+     destination, so no order comes, and the second holder of (uuuu) stays. Its design and gates come first (the step
+     1 plan's §3.96), and the design reads the two windows in the code first. Then its red run, then the build
+     (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F7-3 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cure of
+     (tttttt) (F8-9, proposed). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((ooooo), its second window, as registered; read in the code, NOT RUN): a player flies from System 7 into the
+  galaxy while the galaxy's links are cut, and the orchestrator brings the player back to System 7. The galaxy gets
+  the late promote of the first hand-over. If the orchestrator dies after the hand-over ended but before its order to
+  demote reaches the galaxy, no order comes again, so the galaxy keeps a second copy of the player.

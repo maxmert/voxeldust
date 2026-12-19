@@ -375,7 +375,9 @@ pub fn validate_self_fence_cadence(grace: u64, recheck: u64) -> Result<(), SelfF
 /// typed outcome is for the orchestrator's own logic and tests).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GrantOutcome {
-    /// The record now shows (owner, fence) as requested.
+    /// The record now shows the owner as requested. Its fence is the asked fence, except for a key with no record: that
+    /// key starts at the larger of the asked fence and the fence after the directory's water (★ F7-3; ruling PH65; the
+    /// step 1 plan's §3.95 item 3), so the asking node takes the fence from the head that the grant answers.
     Granted,
     /// Refused: the key is held at an equal-or-higher fence by someone else, or is
     /// locked by an in-flight transfer. The current record is returned unchanged.
@@ -410,6 +412,18 @@ pub struct DirectoryCore {
     /// tick's deltas reconstructs the byte-identical durable set (the test-only differential oracle pins
     /// incremental == full). `restore` starts it EMPTY — restored rows are already durable, owing no delta.
     dirty: BTreeMap<DirectoryKey, Option<OwnerRecord>>,
+    /// ★ THE WATER (F7-3; ruling PH65; the step 1 plan's §3.95 item 3): the largest fence that a revoke took. A revoke
+    /// raises it to the fence of the record that it removes, and it never falls. A grant of a key with no record starts
+    /// past it. A key's fence only rises while the key has a record, and only a revoke removes a record, so the revoked
+    /// fence is the largest of that life, and each fence of a key is used once (`Fence`'s rule: never reused). One
+    /// value for the whole directory at any count of keys: no set grows, and no pass walks the keys.
+    ///
+    /// Example: the reaper revokes a hull's key at fence 10, and the water is 10. System 7's new shard asks for the key
+    /// at fence 1 and gets fence 11, so the galaxy's berth row at fence 9 reads as older.
+    water: Fence,
+    /// Whether a revoke raised [`water`](Self::water) since the last [`take_water`](Self::take_water). The group commit
+    /// writes the water in the same commit as the revoke's delete, so a restart never sees the delete without it.
+    water_dirty: bool,
 }
 
 impl DirectoryCore {
@@ -419,6 +433,8 @@ impl DirectoryCore {
             records: BTreeMap::new(),
             tuning,
             dirty: BTreeMap::new(),
+            water: Fence::GENESIS,
+            water_dirty: false,
         }
     }
 
@@ -435,15 +451,21 @@ impl DirectoryCore {
     /// not re-decide it; the single commit point is unchanged). The `Directory` key family is persisted
     /// independently of the saga WAL (a distinct prefix) so io-prod can split it into its own file
     /// without a cross-file atomic transaction (the D-32 partitioning seam).
+    ///
+    /// ★ F7-3: the `water` is the one written with the records (`GENESIS` from a store that holds none). It is already
+    /// durable, so it owes no write.
     #[must_use]
     pub fn restore(
         tuning: DirectoryTuning,
         records: impl IntoIterator<Item = (DirectoryKey, OwnerRecord)>,
+        water: Fence,
     ) -> DirectoryCore {
         DirectoryCore {
             records: records.into_iter().collect(),
             tuning,
             dirty: BTreeMap::new(),
+            water,
+            water_dirty: false,
         }
     }
 
@@ -462,6 +484,20 @@ impl DirectoryCore {
     #[must_use]
     pub fn has_dirty(&self) -> bool {
         !self.dirty.is_empty()
+    }
+
+    /// ★ The water (F7-3): the largest fence that a revoke took.
+    #[must_use]
+    pub fn water(&self) -> Fence {
+        self.water
+    }
+
+    /// ★ F7-3: the water to write in this tick's commit, if a revoke raised it since the last call (the call clears the
+    /// mark). The group commit calls it once a tick with [`take_dirty`](Self::take_dirty).
+    #[must_use]
+    pub fn take_water(&mut self) -> Option<Fence> {
+        let raised = std::mem::take(&mut self.water_dirty);
+        raised.then_some(self.water)
     }
 
     /// THE SHARD ROSTER: every distinct node this record shows holding a REALM, ascending.
@@ -530,9 +566,11 @@ impl DirectoryCore {
         let lease_expires = UniverseTick(now.0.saturating_add(self.tuning.lease_ttl_ticks));
         match self.records.get_mut(&key) {
             None => {
+                // ★ THE WATER (F7-3): a key with no record starts past every fence that a revoke took, so no fence of
+                // the key's earlier life comes again.
                 let record = OwnerRecord {
                     authority: owner,
-                    fence,
+                    fence: fence.max(self.water.next()),
                     lease_expires,
                     in_transfer: None,
                 };
@@ -586,6 +624,8 @@ impl DirectoryCore {
     /// Revoke before reassignment. Requires the exact current fence and no
     /// in-flight transfer; the record is removed (the key becomes grantable at a
     /// higher fence — the holder self-fences on receipt of the revoke).
+    ///
+    /// ★ F7-3: the water keeps the removed fence, so the key's next grant comes past it.
     pub fn revoke(&mut self, key: DirectoryKey, fence: Fence) -> RevokeOutcome {
         match self.records.get(&key) {
             None => RevokeOutcome::UnknownKey,
@@ -595,6 +635,9 @@ impl DirectoryCore {
                 }
                 self.records.remove(&key);
                 self.dirty.insert(key, None); // row removed → durable DELETE (the COMP-2 anti-zombie)
+                // ★ THE WATER (F7-3): the removed fence is the largest of the key's life (the exact fence above).
+                self.water_dirty |= fence > self.water;
+                self.water = self.water.max(fence);
                 RevokeOutcome::Revoked
             }
         }
@@ -913,7 +956,8 @@ mod tests {
         );
         assert_eq!(dir.revoke(key(), Fence(1)), RevokeOutcome::Revoked);
         assert_eq!(dir.head(key()), None);
-        // Re-grantable afterwards (at any fence — the key is fresh).
+        // Re-grantable afterwards. ★ CORRECTED by F7-3: a first grant comes past the water (here the asked fence 2 is
+        // already past the revoked fence 1), never at a fence of the key's earlier life.
         assert_eq!(
             dir.grant(key(), shard(2), Fence(2), NOW),
             GrantOutcome::Granted
@@ -1500,10 +1544,92 @@ mod tests {
             lease_expires: UniverseTick(200),
             in_transfer: None,
         };
-        let dir = DirectoryCore::restore(TUNING, [(key(), rec)]);
+        let dir = DirectoryCore::restore(TUNING, [(key(), rec)], Fence::GENESIS);
         assert!(
             !dir.has_dirty(),
             "restored rows are already durable — they owe no delta"
+        );
+    }
+
+    /// ★ G-WATER (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (f); written before its run, after the build: it
+    /// reads the new staging call). A revoke at fence 9 sets the water and marks it changed once; a revoke at 3 after
+    /// it leaves 9 and marks nothing; a refused revoke (another fence, or a lock) and an unknown key move nothing; a
+    /// first grant asked at 1 starts at 10, and one asked at 50 takes 50; a restore with a water starts its first
+    /// grants past it and marks nothing.
+    ///
+    /// Example: the reaper revokes a hull's key at fence 9. System 7's new shard asks for the key at fence 1 and gets
+    /// fence 10, so a row of the hull's earlier life reads as older.
+    #[test]
+    fn g_water_a_revoke_raises_the_water_and_a_first_grant_starts_past_it() {
+        let other = DirectoryKey::Realm(RealmId::Planet(1));
+        let third = DirectoryKey::Realm(RealmId::Planet(2));
+        let mut dir = DirectoryCore::new(TUNING);
+        let at_birth = (dir.water(), dir.take_water());
+        let _ = dir.grant(key(), shard(1), Fence(9), NOW);
+        let _ = dir.grant(other, shard(1), Fence(3), NOW);
+        let revoked_at_nine = dir.revoke(key(), Fence(9));
+        let after_nine = (dir.water(), dir.take_water(), dir.take_water());
+        let revoked_at_three = dir.revoke(other, Fence(3));
+        let after_three = (dir.water(), dir.take_water());
+        let _ = dir.grant(third, shard(1), Fence(1), NOW);
+        let third_head = dir.head(third).expect("granted");
+        let wrong_fence = dir.revoke(third, Fence(99));
+        let _ = dir.lock_transfer(third, TransferId(5));
+        let locked_head = dir.head(third).expect("locked");
+        let locked = dir.revoke(third, third_head.fence);
+        let unknown = dir.revoke(other, Fence(3));
+        let after_refusals = (dir.water(), dir.take_water());
+        let first_grants = (
+            dir.grant(key(), shard(2), Fence(1), NOW),
+            dir.head(key()).map(|record| record.fence),
+            dir.grant(other, shard(2), Fence(50), NOW),
+            dir.head(other).map(|record| record.fence),
+        );
+        let mut restored =
+            DirectoryCore::restore(TUNING, Vec::<(DirectoryKey, OwnerRecord)>::new(), Fence(12));
+        let restored_reading = (
+            restored.water(),
+            restored.take_water(),
+            restored.has_dirty(),
+        );
+        let _ = restored.grant(key(), shard(1), Fence(1), NOW);
+        assert_eq!(
+            (
+                at_birth,
+                (revoked_at_nine, after_nine),
+                (revoked_at_three, after_three),
+                third_head.fence,
+                (wrong_fence, locked, unknown),
+                after_refusals,
+                first_grants,
+                restored_reading,
+                restored.head(key()).map(|record| record.fence),
+            ),
+            (
+                (Fence::GENESIS, None),
+                (RevokeOutcome::Revoked, (Fence(9), Some(Fence(9)), None)),
+                (RevokeOutcome::Revoked, (Fence(9), None)),
+                Fence(10),
+                (
+                    RevokeOutcome::Refused {
+                        current: third_head
+                    },
+                    RevokeOutcome::Refused {
+                        current: locked_head
+                    },
+                    RevokeOutcome::UnknownKey
+                ),
+                (Fence(9), None),
+                (
+                    GrantOutcome::Granted,
+                    Some(Fence(10)),
+                    GrantOutcome::Granted,
+                    Some(Fence(50))
+                ),
+                (Fence(12), None, false),
+                Some(Fence(13)),
+            ),
+            "[G-WATER] the water keeps the largest revoked fence, and a first grant starts past it"
         );
     }
 }

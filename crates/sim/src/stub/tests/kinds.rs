@@ -2021,3 +2021,88 @@ fn g_identical_g_input_before_bytes_gives_the_same_bits_on_two_shard_kinds() {
         before_bytes_run(planet_kind())
     );
 }
+
+// ===================== F7-3: a hull's key that comes back after a revoke (the directory's water) =====================
+
+/// ★ G-JJ, (jj) (F7-3; ruling PH65; the step 1 plan's §3.95 item 4 (c); written before its run): a real directory takes
+/// (jj)'s steps. The galaxy holds the hull at fence 9, and the galaxy's shard dies. F1's re-home commits the hull to
+/// System 7's old node at fence 10. That node dies too, and the launcher's reaper revokes the hull's key at fence 10.
+/// System 7 starts again on a new node, which asks for the key at fence 1. The directory's head then goes to the
+/// galaxy's restarted shard: its berth row at fence 9, its realm head held, no lease.
+///
+/// Required, all exact, on two shard kinds (G-IDENTICAL): the head names System 7's new node at fence 11, and the
+/// galaxy's shard releases its copy (G-STALE-HULL's release).
+///
+/// Example: the galaxy's shard comes back from its file with the hull that it held at fence 9. System 7's new shard
+/// holds the hull at fence 11. The galaxy reads "System 7's new node at fence 11", past its row, and releases its copy,
+/// so one shard holds the hull.
+///
+/// Predicted on `48995629`: FAILS: the head names System 7's new node at fence 1, so the galaxy keeps its copy (row 6's
+/// residue).
+#[test]
+fn g_jj_a_hull_key_that_comes_back_after_a_revoke_releases_the_older_copy() {
+    let (hull, entity) = re_homed_hull();
+    let key = DirectoryKey::Ship(entity);
+    let system_7_old_node = NodeId(5);
+    let mut directory =
+        crate::directory::DirectoryCore::new(crate::directory::DirectoryTuning::default());
+    let now = UniverseTick(0);
+    let steps = (
+        directory.grant(key, AuthorityRef::Shard(SHARD), Fence(9), now),
+        directory.commit_cas(key, Fence(9), AuthorityRef::Shard(system_7_old_node), now),
+        directory.revoke(key, Fence(10)),
+        directory.grant(
+            key,
+            AuthorityRef::Shard(OTHER_NODE),
+            Fence::GENESIS.next(),
+            now,
+        ),
+    );
+    assert_eq!(
+        steps,
+        (
+            crate::directory::GrantOutcome::Granted,
+            vd_wire::seams::directory::CasOutcome::Won {
+                new_fence: Fence(10)
+            },
+            crate::directory::RevokeOutcome::Revoked,
+            crate::directory::GrantOutcome::Granted
+        ),
+        "[G-JJ] the fixture: the directory takes each of (jj)'s steps"
+    );
+    let head = directory.head(key);
+    let galaxy = |kind: NodeKind| {
+        let file = crate::io::mem::MemStore::new();
+        put_stale_row(&file, hull, Fence(9));
+        let mut rig = restarted(kind, hull, Some(&file), true, None);
+        one_head(
+            &mut rig,
+            hull,
+            entity,
+            wire_msg(
+                ORCH,
+                MsgClass::Saga,
+                &InterShardFlow::DirectoryReply(DirectoryReply::Head { key, record: head }),
+            ),
+        )
+    };
+    let system = galaxy(system_kind());
+    let planet = galaxy(planet_kind());
+    assert_eq!(
+        (
+            head.map(|record| (record.authority, record.fence)),
+            system.1 == released(&system.0),
+            system.1 == system.0
+        ),
+        (
+            Some((AuthorityRef::Shard(OTHER_NODE), Fence(11))),
+            true,
+            false
+        ),
+        "[G-JJ] the head comes past the water, and the galaxy's shard releases its older copy"
+    );
+    assert_eq!(
+        planet, system,
+        "[G-JJ] G-IDENTICAL: a planet's shard decides as a star system's shard does"
+    );
+}

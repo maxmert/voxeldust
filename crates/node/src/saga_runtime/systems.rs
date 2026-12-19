@@ -701,7 +701,8 @@ pub fn drive_sagas_core(
 /// The D-6 GROUP-COMMIT BARRIER body (RLM Step 3e extraction). Drains this tick's staged saga/go-token
 /// writes (`pending_writes`), then this tick's incremental DIRECTORY deltas (`dir.dirty` — `Some` ⇒ PUT the
 /// new snapshot, `None`/DELETE ⇒ the COMP-2 anti-zombie: a revoked/reaped record is deleted durably so
-/// `rehydrate` can't resurrect it), then the durable clock ceiling, then ONE `commit()`. The `dirty` set
+/// `rehydrate` can't resurrect it), then the directory's water when a revoke raised it (★ F7-3), then the
+/// durable clock ceiling, then ONE `commit()`. The `dirty` set
 /// accumulates across `serve_directory` + `drive_sagas_core` + `reconcile_realm_lifecycle`, so this single
 /// drain — the one place with both the store and the directory — captures every change this tick.
 /// `O(changes)`, not `O(directory)`: a quiescent tick stages nothing.
@@ -725,6 +726,11 @@ fn group_commit(
             }
             None => store.delete(&StoreKey::Directory(key).bytes()),
         }
+    }
+    // ★ F7-3 (ruling PH65; the step 1 plan's §3.95 item 3 (b)): the water, in the same commit as the revoke that raised
+    // it, so a restart never sees the revoke's delete without it.
+    if let Some(water) = dir.take_water() {
+        store.put(&StoreKey::DirectoryWater.bytes(), &encode(&water));
     }
     store.put(
         &StoreKey::Clock.bytes(),

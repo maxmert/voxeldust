@@ -498,6 +498,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   19 seed for seed (110 red seeds). No new field, arm or message. NEXT: class 2, F7-3 ((jj), (hhhh), (mm)), its design
   first. ★ PH65 ("Commit, push and proceed"): F7-2 COMMITTED and PUSHED; NEXT: class 2, F7-3 ((jj), (hhhh), (mm)), its
   design and gates first (the step 1 plan's §3.95).
+- ★ PH65's BUILD, F7-3 (the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word): a revoke keeps the
+  key's fence. The directory keeps one value, the largest fence that a revoke took, writes it with the revoke and
+  restores it at a restart, and the first grant of a key with no record starts past it; a session that waits for its
+  mint takes the granted fence. So a key's fence never comes again, and each row and message of an earlier life reads as
+  older: (jj) and (hhhh) are cured for every key. The sweep's run 21 matches run 20 seed for seed (110 red seeds). No
+  new field, arm or message. NEXT: class 2, F7-4 ((ooooo)), its design first. ★ PH66 ("Commit, push, proceed"): F7-3
+  COMMITTED and PUSHED; NEXT: class 2, F7-4 ((ooooo)), its design and gates first (the step 1 plan's §3.96).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -534,7 +541,7 @@ after F1's run, the step 1 plan's §3.39 item 8).**
 | D-31's trait itself (`TransferableKind`) | The stub's table of kinds is its interim form; the trait lands with the transfer's own track. |
 | D-TAXON-1: the home system's one body past the ladder's edge reads 4 kg/m³ | A taxonomy defect; the owner's word is owed. |
 | PH22's (b): a solve that the run holds, one that ends with nothing, a charter that never comes, or a refused tile leaves a waiting body waiting for the whole run (a login walker there never moves) | A cost accepted by PH24 ("a held solve is ground that comes"). No fix is planned. |
-| F1b's R1 (D-PHYS-1 (jj)): after a revoke the key's fence starts again at 1, so a stale row at a higher fence stays a copy (G-STALE-HULL row 6), and two realms with a row race for `GENESIS.next()` | The cure belongs to the directory: a fence that a revoke keeps. Its own item; not planned. |
+| F1b's R1 (D-PHYS-1 (jj)): after a revoke the key's fence starts again at 1, so a stale row at a higher fence stays a copy (G-STALE-HULL row 6), and two realms with a row race for `GENESIS.next()` | The cure belongs to the directory: a fence that a revoke keeps. Its own item; not planned. ★ CURED by F7-3, the directory's water (the step 1 plan's §3.95; COMMITTED AND PUSHED on PH66's word); the race after a revoke stays: D-PHYS-1 (eeeeeee) |
 | F1b's R2 (D-PHYS-1 (kk)): the `Ship` keys of a dead static node stay for ever, so its hulls stay stuck (F1b keeps their rows) | The lease reaper's own item (it skips `Ship` keys). |
 
 ### 4.4 Items of other tracks that this track saw
@@ -687,6 +694,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    pause stops each child that a realm holds, and at a release each paused thing reads its own head); the sweep's run 20
    is run 19's. NEXT: class 2, F7-3 ((jj), (hhhh), (mm)). ★ PH65 ("Commit, push and proceed"): F7-2 COMMITTED and
    PUSHED.
+   ★ PH65's BUILD, F7-3 (the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word): (jj) and (hhhh)
+   cured (a revoke keeps the key's fence: the directory's water); the sweep's run 21 is run 20's. NEXT: class 2, F7-4
+   ((ooooo)). ★ PH66 ("Commit, push, proceed"): F7-3 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -132,6 +132,8 @@ pub(crate) fn on_client_control(
             }
             // Propose a session id; the DIRECTORY INSERT is the authoritative mint.
             let proposed = mint.propose();
+            // The ASKED fence. ★ F7-3: the directory may grant a later one (past its water), and the mint takes the
+            // granted fence from the head (`directory::on_directory_reply`).
             let fence = Fence::GENESIS.next();
             sessions.by_session.insert(
                 proposed,
