@@ -2509,3 +2509,64 @@ projects' own published pictures side by side. It is ported into our passes in W
 - **The splash's own ring on standing water:** the puddles' ripples draw the rings where drops land.
 - **O6, the shelter** (the rain floor: no drops, splashes or wet ground under cover), ice, dust, lightning and sound.
 - **The plane switch's band** for the far grid, which stands on the eye's tangent axes.
+
+## 20. Dust (WQ16; B412's next, 2026-12-19)
+
+### 20.1 What Overcast draws, ported whole
+`overcast_weather.gd`'s dust and `dust.gdshader` (MIT), on the drops' path (`rain_particles.wesl`'s box):
+- **Motes:** grit about 2 cm drawn, streaked along the wind by their speed, eddying about their line. Up to 10 000 in a
+  24 × 10 × 24 m box round the eye.
+- **Wisps:** 15 % of the motes are soft puffs 1.5–4 m across, low to the ground.
+- **Profile:** both thin with height above the ground, an e-fold of 2.5 m (half that for wisps).
+- **Amount and suppression:** `dustiness()` sets the amount, 0 under 4 m/s and 1 at 16 m/s (a gale), gusts and all. Wet,
+  snowed or frozen ground, or falling rain, holds it down.
+- **Colour:** a fixed tan (0.6, 0.53, 0.43).
+
+Overcast draws no dust haze. Its dust cone is a scripted jet for game objects, not weather.
+
+### 20.2 The laws as its inputs
+- **Where:** bare, dry, loose ground — the drawn ground's kind (`substance::Material`), its open share (the canopy law's
+  Walter layers: what no plant covers), and none on rock, gravel, salt crust, snow, ice or water. The wet ground's share and
+  the falling rain hold it, as Overcast holds it.
+- **When it lifts:** the threshold friction velocity of the ground's grain, Shao & Lu 2000,
+  `u*t = √(A_N (σ_p g d + γ/(ρ_a d)))`: A_N 0.0123, γ 3·10⁻⁴ kg/s² (the design's row 12, named Earth wind-tunnel values),
+  the body's own g and air density. The wind is the season's surface wind at the place. Its turbulence `σ_u = 2.5 u*`
+  (row 7) and the grass's honami gust field (B316) lift it gust by gust, so wisps rise where a gust passes, not evenly.
+- **How much:** Overcast's amount becomes the law's saltation flux, White 1979's
+  `Q ∝ u*³ (1 − u*t/u*)(1 + u*t/u*)²`, as a share of its value at Overcast's own gale (16 m/s on the same bed).
+- **Its height:** the suspended grains' Rouse profile, `c ∝ z^(−w_s/(κ u*))` with the grain's settling speed `w_s`, in
+  place of the fixed 2.5 m.
+- **Its colour:** the source ground's law colour (the drawn kind's).
+
+### 20.3 MEASURED (`examples/dust_census.rs`, the stored home planet, read only)
+- **The threshold at 10 m** on a bare bed (its grain roughness d/30): 9.4 m/s for 75 µm, 9.8 m/s for 250 µm dune sand,
+  10.8 m/s for the 340 µm beach grain.
+- **The land's season winds:** p50 2.3, p90 6.0, p99 9.5, max 11.7 m/s.
+- **Dry land** (rain under 250 mm/yr): 5.8 % of the land. On 85 % of it a season's wind is past the 75–250 µm threshold
+  for more than 1 % of the season's time, and on 78–81 % for more than 10 %; the year's mean is 3.6–4.3 % of the time.
+- **So dust lifts by law in the home planet's dry country in its windy seasons.** This is a lower bound: the census holds
+  only the seasons' mean winds and the boundary layer's turbulence, without the storms' own winds.
+
+### 20.4 No new data
+The client holds every input: the climate record's season winds, the drawn kinds, the open share, the wet share and the
+rain. No SL6 crossing.
+
+### 20.5 The slices and prices (ESTIMATE)
+- **D1, the near dust:** Overcast's motes and wisps under the laws, ~0.1–0.3 ms at most. Before and after films at the
+  dry stands, chosen from the census map.
+- **D2, the far dust haze:** a medium beside the far rain (W4.3), its extinction by the dust's concentration. It needs a
+  law for the concentration from the flux and the boundary layer's mixing over the upwind fetch. Researched and priced
+  after D1.
+
+### 20.6 The questions
+- **D-Q1, the grain of each ground kind (WQ16).** The terrain holds kinds, not a grain law.
+  - (a) Each kind's grain as a named Earth calibration: dune sand's median for Sand; for the soils, alluvium and regolith,
+    the dry aggregates' most erodible size. Gravel, salt crust and rock lift nothing.
+  - (b) Wait for a grain law in the soil step.
+  - **Recommendation: (a).**
+- **D-Q2, the amount.** (a) The law's flux as a share of its value at Overcast's gale, recommended. (b) The law's flux
+  alone, its motes Overcast's at the law's own scale.
+- **D-Q3, the far haze.** D2 after D1's look (recommended), or with it.
+
+**RULED (B413, 2026-12-19):** D-Q1 (b), dust waits for the soil step's grain law. D-Q2 (a), the law's flux with Overcast's gale
+as full. D-Q3, D2 after D1's look.

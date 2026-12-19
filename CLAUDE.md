@@ -1562,6 +1562,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     LOOK GIVEN after WP6's three cures (the eye's rain only from the drawn cloud along its fall, `1 − e^(−τ)`; the puddles' and the
     ice's reflectance by Fresnel's law at n 1.333 and 1.31; the glaze clear, its frost the law's snow colour); the snow's stages on by
     default; the importer's no-clipping rule kept; committed and pushed; NEXT DUST (B407's last weather item).
+    ★ B413 (2026-12-19, "Wait for a grain law" / "Law's flux, gale = full" / "After D1's look"): DUST WAITS FOR THE SOIL STEP'S
+    GRAIN LAW (WQ16 (b); the design §20, `examples/dust_census.rs`: dust would lift by law on 85 % of the dry land in its windy
+    seasons); when built, the motes' amount the law's flux at Overcast's gale = full, the far haze after the near dust's look.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

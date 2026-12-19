@@ -7248,3 +7248,16 @@ stages and drifts, lightning by day and night — the moonlit forest's flood und
 SNOW'S PATCHY STAGES ON BY DEFAULT (`VD_SNOW_STAGES=0` the bench's before; already the code's default); THE IMPORTER'S
 NO-CLIPPING RULE KEPT (each scan's mean the law colour exactly, the bright scans' contrast what that leaves; the snow's relief
 its normals'); ONE COMMIT, PUSHED; NEXT DUST, the weather design's last item (B407).
+
+## B413 — DUST WAITS FOR A GRAIN LAW (2026-12-19; WQ16, under B412)
+
+**Context.** The dust design (the weather design §20): Overcast's motes and wisps ported whole, the laws as their inputs —
+Shao & Lu 2000's threshold on the ground's grain, White 1979's saltation flux, the Rouse profile, the open share, the wet
+share and the rain holding it. MEASURED on the stored home planet (`examples/dust_census.rs`): the threshold at 10 m 9.4–9.8 m/s
+for 75–250 µm on a bare bed; the land's season winds p99 9.5 m/s; on 85 % of the dry land (5.8 % of the land) a season is past
+the threshold more than 1 % of its time. The terrain holds ground kinds, no grain law.
+
+**Ruling** (the owner: **"Wait for a grain law"**, **"Law's flux, gale = full (Recommended)"**, **"After D1's look
+(Recommended)"**): NO DUST UNTIL THE SOIL STEP GIVES THE GROUND'S GRAIN BY LAW (WQ16 (b); no named Earth grains per kind);
+WHEN BUILT, the motes' amount is the law's flux as a share of its value at Overcast's own gale (16 m/s) on the same bed, and
+the far dust haze (D2) follows the near dust's (D1) look.
