@@ -231,9 +231,6 @@ fn advance_drops() {
 @group(0) @binding(5) var<uniform> rain_view: RainView;
 @group(0) @binding(6) var scene_depth: texture_depth_2d;
 @group(0) @binding(9) var<storage, read> falling: Falling;
-// ★ The clouds' resolved light and transmittance (`clouds.rs`; the sky's flash lights the cloud the pixel sees).
-@group(0) @binding(10) var clouds_resolved: texture_2d<f32>;
-@group(0) @binding(11) var clouds_sampler: sampler;
 
 // ★ THE DROPS' FLASH (Overcast's `_DROP_FLASH`: the drops lit by the strike): the light a drop takes, the ground's (the
 // illuminance on it over π, `here.ground`) and the flash's at the eye in the same units, `E/π`, in the flash's tint.
@@ -732,19 +729,15 @@ fn bolt_vertex(@builtin(vertex_index) c: u32, @builtin(instance_index) line: u32
     return out;
 }
 
-@fragment
-// ★ THE SKY'S FLASH (Overcast's `flash.gdshaderinc`, its form; the light by law, the bolt's own): the clouds lit from within,
-// brightest toward the strike, and the rain round it. Overcast multiplies the sky toward the flash and adds a glow, taking a
-// third of it by day; here the light is the stroke's (`lightning.rs`: Krider's energy over the eye's time, lm), so the day's
-// sky hides it by its own brightness and the night shows it whole:
-// - THE CLOUD: a storm cloud diffuses the flash out through its surface — a sphere of the storm's half depth `R` round the flash
-//   point carries its light `Φ` out over `4πR²`, a Lambertian surface of luminance `Φ/(4π²R²)`, seen over its disc's angle
-//   (softly, the disc's own flux), where the pixel sees cloud (its transmittance's complement) and no scene stands before it;
-// - THE RAIN: the rain's single scattering of the point source along the pixel's ray, its extinction the far medium's
-//   `0.365·R^0.63` km⁻¹ (the bolt's), an isotropic phase (a stated simplification: drops scatter forward, so the side glow is
-//   an upper bound), `Φσ/(16π²b)·[atan((L − l₀)/b) + atan(l₀/b)]` for a ray passing `b` from it, `l₀` along, to the scene or
-//   twice the flash's distance.
+// ★ THE RAIN'S FLASH (Overcast's `flash.gdshaderinc`, its glow; the light the stroke's own, `lightning.rs`): the rain round the
+// strike lit by it — the rain's single scattering of the point source along the pixel's ray, its extinction the far medium's
+// `0.365·R^0.63` km⁻¹ (the bolt's), the drops' phase Henyey–Greenstein's at g 0.87 (the geometric-optics asymmetry of large water
+// spheres, Hansen & Travis 1974, a NAMED reading as cited): for a ray passing `b` from the flash, `l₀` along, at the angle `α`
+// from its nearest point, `L = σΦ/(4πb)·∫ p(−sin α) dα` from the eye to the scene or twice the flash's distance (16 midpoints in
+// α). The cloud round it is lit in the clouds' own march (`clouds_march.wesl`, the flash's factor); by day the sky's own light
+// hides both, at night they show.
 const FLASH_TINT: vec3<f32> = vec3<f32>(0.9461, 0.9934, 1.2299);
+const RAIN_PHASE_G: f32 = 0.87;
 
 @fragment
 fn flash_fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -767,20 +760,22 @@ fn flash_fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let d = max(length(to_flash), 1.0);
     let l0 = dot(to_flash, dir);
     let b = max(length(to_flash - dir * l0), 1.0);
-    var light = 0.0;
-    let r = rain_box.flash_more.x;
-    if r > 0.0 && scene > d - r {
-        let theta = acos(clamp(l0 / d, -1.0, 1.0));
-        let disc = atan(r / d);
-        let cover = 1.0 - textureSampleLevel(clouds_resolved, clouds_sampler, in.uv, 0.0).a;
-        light += power / (39.4784176 * r * r) * exp(-(theta * theta) / (disc * disc)) * cover;
-    }
     let sigma = BOLT_RAIN_PER_KM * pow(max(here.rain.x, 0.0), 0.63) / 1000.0;
     let end = min(scene, max(l0, 0.0) + d);
-    light += power * sigma / (157.913670 * b) * (atan((end - l0) / b) + atan(l0 / b));
+    let a0 = atan(-l0 / b);
+    let a1 = atan((end - l0) / b);
+    let g2 = RAIN_PHASE_G * RAIN_PHASE_G;
+    var sum = 0.0;
+    for (var i = 0u; i < 16u; i++) {
+        let a = a0 + (a1 - a0) * (f32(i) + 0.5) / 16.0;
+        let c = -sin(a);
+        sum += (1.0 - g2) / (12.566371 * pow(1.0 + g2 - 2.0 * RAIN_PHASE_G * c, 1.5));
+    }
+    let light = sigma * power / (12.566371 * b) * sum * (a1 - a0) / 16.0;
     return vec4<f32>(FLASH_TINT * light * view.exposure, 0.0);
 }
 
+@fragment
 fn bolt_fragment(in: BoltOut) -> @location(0) vec4<f32> {
     let a = 1.0 - abs(in.uv.x);
     let profile = (BOLT_COLOR * a * a * 0.8 + vec3<f32>(smoothstep(0.65, 0.95, a)) * 1.5) / BOLT_PROFILE_MEAN;

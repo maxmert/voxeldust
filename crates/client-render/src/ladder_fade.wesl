@@ -4007,8 +4007,12 @@ struct KindsBlend {
 // threshold its share sets, the snow over the cover where its own quantile passes its share of the rest. The bench's switch
 // 262144 shows the kinds in ZONES by the class's second-scale scan instead (`zones`: the rock's and the cover's
 // second-scale quantile and nearness; the owner's other choice of B218's pairs). Five layers at most a pixel.
+// ★ AND THE SNOW'S PATCHY STAGES (the weather's CGAxis scans, 2026-12-18): where the slope holds snow (the snow over the cover by
+// its own height, Helbig's share — today's), a thin snow hides only `s_point` of the ground at a point (Niu & Yang's,
+// [`snow_point_share`]), drawn through the cover kind's photographed stages ([`snow_chain`]); the region's mean is the law's
+// exactly. `s_point` one: today's snow whole (`VD_SNOW_STAGES=0`, a deep pack).
 fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>,
-               dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>) -> KindsBlend {
+               dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>, s_point: f32) -> KindsBlend {
     let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
     let lr1 = kind_layer(u32(max(words.rock_pair.k1, 0)));
     let lr2 = kind_layer(u32(max(words.rock_pair.k2, 0)));
@@ -4017,7 +4021,9 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let ls = i32(fade.layers.w);
     let has_r = lr1 >= 0 && rock >= SHARE_FLOOR;
     let two_r = has_r && lr2 >= 0 && lr2 != lr1 && words.rock_pair.split < 1.0;
-    let has_c = lc1 >= 0 && cover >= SHARE_FLOOR;
+    // The stages over the cover's kind at the point's share (no reads yet); the cover seen through a thin snow too.
+    let ch = snow_chain(u32(max(words.cover_pair.k1, 0)), s_point);
+    let has_c = lc1 >= 0 && (cover >= SHARE_FLOOR || (snow >= SHARE_FLOOR && ch.lo == 0u && ch.u < 1.0));
     let two_c = has_c && lc2 >= 0 && lc2 != lc1 && words.cover_pair.split < 1.0;
     let has_s = ls >= 0 && snow >= SHARE_FLOOR;
     var r1 = none;
@@ -4073,7 +4079,12 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let rest = cover + snow;
     let t = select(0.0, snow / rest, rest > 1.0e-6);
     let sel_s = select(t, share_pick(t, sn.quantile, sn.near), has_s);
-    let w = vec3<f32>(w_r, (1.0 - w_r) * (1.0 - sel_s), (1.0 - w_r) * sel_s);
+    // Inside the snow: the chain's weights (the cover bare, its stages, the snow), the stages read where they show.
+    let in_snow = (1.0 - w_r) * sel_s;
+    let st = stage_reads(ch, in_snow, zc, slot, at, dp, dq, up, haze);
+    let cw = chain_weights(ch, upper_pick(ch, st, sn));
+    let bare_c = (1.0 - w_r) * (1.0 - sel_s) + in_snow * cw.x;
+    let w = vec3<f32>(w_r, bare_c + in_snow * (cw.y + cw.z), in_snow * cw.w);
     // Each kind at its own law colour, the pair shifted so the class's mean is its law-colour mean.
     let law_r1 = layer_law(lr1, words.rock);
     let law_r2 = select(law_r1, layer_law(lr2, words.rock), two_r);
@@ -4081,20 +4092,31 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let law_c2 = select(law_c1, layer_law(lc2, words.cover), two_c);
     let rock_colour = mix(law_r2, law_r1, sel_r) + words.rock - mix(law_r2, law_r1, rs);
     let cover_colour = mix(law_c2, law_c1, sel_c) + words.cover - mix(law_c2, law_c1, cs);
+    // The cover's slot shows the layer it shows most (its kinds, or a stage where the stage outweighs them).
+    let s1 = in_snow * cw.y;
+    let s2 = in_snow * cw.z;
+    let shown_c = select(select(select(ec2, ec1, sel_c >= 0.5), st.lb, s2 > max(bare_c, s1) && st.lb >= 0), st.la,
+                         s1 > max(bare_c, s2) && st.la >= 0);
     var out = KindsBlend(w, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0,
-                         vec3<i32>(select(er2, er1, sel_r >= 0.5), select(ec2, ec1, sel_c >= 0.5), ls));
-    out.tex = vec3<f32>(select(0.0, w.x, has_r), select(0.0, w.y, has_c), select(0.0, w.z, has_s));
+                         vec3<i32>(select(er2, er1, sel_r >= 0.5), shown_c, ls));
+    let t0 = select(0.0, bare_c, has_c);
+    let t1 = select(0.0, s1, st.la >= 0);
+    let t2 = select(0.0, s2, st.lb >= 0);
+    out.tex = vec3<f32>(select(0.0, w.x, has_r), t0 + t1 + t2, select(0.0, w.z, has_s));
     let rd = mix(r2.deviation, r1.deviation, sel_r);
     let cd = mix(c2.deviation, c1.deviation, sel_c);
     out.rock_c = w.x * rock_colour + out.tex.x * rd;
-    out.cover_c = w.y * cover_colour + out.tex.y * cd;
+    // Each stage at the cover's law colour toward the snow's by its own share, its texture's deviation over it.
+    out.cover_c = bare_c * cover_colour + t0 * cd
+        + s1 * mix(cover_colour, SNOW_ALBEDO, ch.share.x) + t1 * st.a.deviation
+        + s2 * mix(cover_colour, SNOW_ALBEDO, ch.share.y) + t2 * st.b.deviation;
     out.snow_c = w.z * SNOW_ALBEDO + out.tex.z * sn.deviation;
-    out.slope = out.tex.x * mix(r2.slope, r1.slope, sel_r) + out.tex.y * mix(c2.slope, c1.slope, sel_c)
-        + out.tex.z * sn.slope;
-    out.rough = out.tex.x * mix(r2.rough, r1.rough, sel_r) + out.tex.y * mix(c2.rough, c1.rough, sel_c)
-        + out.tex.z * sn.rough;
-    out.occlusion = out.tex.x * mix(r2.occlusion, r1.occlusion, sel_r)
-        + out.tex.y * mix(c2.occlusion, c1.occlusion, sel_c) + out.tex.z * sn.occlusion;
+    out.slope = out.tex.x * mix(r2.slope, r1.slope, sel_r) + t0 * mix(c2.slope, c1.slope, sel_c) + t1 * st.a.slope
+        + t2 * st.b.slope + out.tex.z * sn.slope;
+    out.rough = out.tex.x * mix(r2.rough, r1.rough, sel_r) + t0 * mix(c2.rough, c1.rough, sel_c) + t1 * st.a.rough
+        + t2 * st.b.rough + out.tex.z * sn.rough;
+    out.occlusion = out.tex.x * mix(r2.occlusion, r1.occlusion, sel_r) + t0 * mix(c2.occlusion, c1.occlusion, sel_c)
+        + t1 * st.a.occlusion + t2 * st.b.occlusion + out.tex.z * sn.occlusion;
     return out;
 }
 
@@ -4221,136 +4243,6 @@ fn upper_pick(c: SnowChain, st: StageReads, sn: LayerRead) -> f32 {
     return share_pick(c.u, q, near);
 }
 
-// A region's colour, textured share, slope, roughness and occlusion from its weights `w` (bare, stages, snow left out): the
-// bare kind at its law colour `law` with its read `bare` (`has_bare`), each stage at the law colour toward the snow's by its
-// own share with its read.
-struct RegionSum {
-    colour: vec3<f32>,
-    tex: f32,
-    slope: vec3<f32>,
-    rough: f32,
-    occlusion: f32,
-    shown: i32,
-}
-
-fn region_sum(w: vec4<f32>, law: vec3<f32>, bare: LayerRead, has_bare: bool, bare_layer: i32, c: SnowChain,
-              st: StageReads) -> RegionSum {
-    let t0 = select(0.0, w.x, has_bare);
-    let t1 = select(0.0, w.y, st.la >= 0);
-    let t2 = select(0.0, w.z, st.lb >= 0);
-    var out: RegionSum;
-    out.colour = w.x * law + t0 * bare.deviation
-        + w.y * mix(law, SNOW_ALBEDO, c.share.x) + t1 * st.a.deviation
-        + w.z * mix(law, SNOW_ALBEDO, c.share.y) + t2 * st.b.deviation;
-    out.tex = t0 + t1 + t2;
-    out.slope = t0 * bare.slope + t1 * st.a.slope + t2 * st.b.slope;
-    out.rough = t0 * bare.rough + t1 * st.a.rough + t2 * st.b.rough;
-    out.occlusion = t0 * bare.occlusion + t1 * st.a.occlusion + t2 * st.b.occlusion;
-    out.shown = select(select(bare_layer, st.lb, w.z > max(w.x, w.y) && st.lb >= 0), st.la, w.y > max(w.x, w.z) && st.la >= 0);
-    return out;
-}
-
-// ★ THE CLASSES BLENDED WITH THE SNOW'S STAGES (the snow's patchy stages; `VD_SNOW_STAGES=0` [`kinds_blend`]): the rock's region
-// by its BARE share (`bare_rock`, before the snow) and the cover's the rest, each its two kinds by their split as before; then in
-// each region the snow's share `snow` drawn through that region's chain ([`snow_chain`]) — so the snow lies on the rock as on
-// the cover, every share kept (the rock `bare·(1 − snow)`, the snow `snow`, the cover the rest, as before). The stages count in
-// their region's class (its second scale, its wet rock), the snow in the snow's.
-fn kinds_blend_staged(words: MaterialWords, bare_rock: f32, snow: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>,
-                      dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>) -> KindsBlend {
-    let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
-    let lr1 = kind_layer(u32(max(words.rock_pair.k1, 0)));
-    let lr2 = kind_layer(u32(max(words.rock_pair.k2, 0)));
-    let lc1 = kind_layer(u32(max(words.cover_pair.k1, 0)));
-    let lc2 = kind_layer(u32(max(words.cover_pair.k2, 0)));
-    let ls = i32(fade.layers.w);
-    let zr = select(-1.0, zones.x, zones.y > 0.0);
-    let zc = select(-1.0, zones.z, zones.w > 0.0);
-    let by_zones = (u32(fade.surface.z) & 262144u) != 0u;
-    // The rock's region by its bare share and its kinds, read for the region's pick.
-    let has_r = lr1 >= 0 && bare_rock >= SHARE_FLOOR;
-    let two_r = has_r && lr2 >= 0 && lr2 != lr1 && words.rock_pair.split < 1.0;
-    var r1 = none;
-    var r2 = none;
-    var er1 = lr1;
-    var er2 = lr2;
-    if has_r {
-        let k = kind_read(lr1, kind_variant(u32(max(words.rock_pair.k1, 0))), zr, slot, at, dp, dq, up, haze);
-        r1 = k.read;
-        er1 = k.layer;
-    }
-    if two_r {
-        let k = kind_read(lr2, kind_variant(u32(max(words.rock_pair.k2, 0))), zr, slot, at, dp, dq, up, haze);
-        r2 = k.read;
-        er2 = k.layer;
-    }
-    let rs = select(1.0, words.rock_pair.split, two_r);
-    let sel_r = select(1.0, select(pair_pick(rs, r1.quantile - r2.quantile, max(r1.near, r2.near)),
-                                   share_pick(rs, zones.x, zones.y), by_zones), two_r);
-    var w_r = bare_rock;
-    if has_r && by_zones {
-        w_r = share_pick(bare_rock, mix(r2.quantile, r1.quantile, sel_r), mix(r2.near, r1.near, sel_r));
-    } else if has_r {
-        w_r = select(share_pick(bare_rock, r1.quantile, r1.near),
-                     max_pick(bare_rock, max(r1.quantile, r2.quantile), max(r1.near, r2.near)), two_r);
-    }
-    let w_c = 1.0 - w_r;
-    // Each region's chain by its first kind, and its stages read where they show.
-    let ch_r = snow_chain(u32(max(words.rock_pair.k1, 0)), snow);
-    let ch_c = snow_chain(u32(max(words.cover_pair.k1, 0)), snow);
-    let st_r = stage_reads(ch_r, w_r, zr, slot, at, dp, dq, up, haze);
-    let st_c = stage_reads(ch_c, w_c, zc, slot, at, dp, dq, up, haze);
-    // The snow read where a region's segment reaches it.
-    let need_s = ls >= 0 && ((w_r >= SHARE_FLOOR && ch_r.hi == 3u && ch_r.u > 0.0)
-                             || (w_c >= SHARE_FLOOR && ch_c.hi == 3u && ch_c.u > 0.0));
-    var sn = none;
-    if need_s {
-        sn = ground_layer(u32(ls), slot, at, dp, dq, up, false, haze);
-    }
-    // The cover's bare kinds where its segment still shows them.
-    let has_c = lc1 >= 0 && w_c >= SHARE_FLOOR && ch_c.lo == 0u && ch_c.u < 1.0;
-    let two_c = has_c && lc2 >= 0 && lc2 != lc1 && words.cover_pair.split < 1.0;
-    var c1 = none;
-    var c2 = none;
-    var ec1 = lc1;
-    var ec2 = lc2;
-    if has_c {
-        let k = kind_read(lc1, kind_variant(u32(max(words.cover_pair.k1, 0))), zc, slot, at, dp, dq, up, haze);
-        c1 = k.read;
-        ec1 = k.layer;
-    }
-    if two_c {
-        let k = kind_read(lc2, kind_variant(u32(max(words.cover_pair.k2, 0))), zc, slot, at, dp, dq, up, haze);
-        c2 = k.read;
-        ec2 = k.layer;
-    }
-    let cs = select(1.0, words.cover_pair.split, two_c);
-    let sel_c = select(1.0, select(pair_pick(cs, c1.quantile - c2.quantile, max(c1.near, c2.near)),
-                                   share_pick(cs, zones.z, zones.w), by_zones), two_c);
-    // The regions' weights through their chains.
-    let wr = chain_weights(ch_r, upper_pick(ch_r, st_r, sn)) * w_r;
-    let wc = chain_weights(ch_c, upper_pick(ch_c, st_c, sn)) * w_c;
-    // Each kind at its own law colour, the pair shifted so the class's mean is its law-colour mean (as [`kinds_blend`]).
-    let law_r1 = layer_law(lr1, words.rock);
-    let law_r2 = select(law_r1, layer_law(lr2, words.rock), two_r);
-    let law_c1 = layer_law(lc1, words.cover);
-    let law_c2 = select(law_c1, layer_law(lc2, words.cover), two_c);
-    let rock_colour = mix(law_r2, law_r1, sel_r) + words.rock - mix(law_r2, law_r1, rs);
-    let cover_colour = mix(law_c2, law_c1, sel_c) + words.cover - mix(law_c2, law_c1, cs);
-    let bare_r = LayerRead(mix(r2.deviation, r1.deviation, sel_r), mix(r2.slope, r1.slope, sel_r),
-                           mix(r2.rough, r1.rough, sel_r), mix(r2.occlusion, r1.occlusion, sel_r), 0.5, 0.0);
-    let bare_c = LayerRead(mix(c2.deviation, c1.deviation, sel_c), mix(c2.slope, c1.slope, sel_c),
-                           mix(c2.rough, c1.rough, sel_c), mix(c2.occlusion, c1.occlusion, sel_c), 0.5, 0.0);
-    let sum_r = region_sum(wr, rock_colour, bare_r, has_r, select(er2, er1, sel_r >= 0.5), ch_r, st_r);
-    let sum_c = region_sum(wc, cover_colour, bare_c, has_c, select(ec2, ec1, sel_c >= 0.5), ch_c, st_c);
-    let w_s = wr.w + wc.w;
-    let t_s = select(0.0, w_s, need_s);
-    var out = KindsBlend(vec3<f32>(wr.x + wr.y + wr.z, wc.x + wc.y + wc.z, w_s), vec3<f32>(sum_r.tex, sum_c.tex, t_s),
-                         sum_r.colour, sum_c.colour, w_s * SNOW_ALBEDO + t_s * sn.deviation,
-                         sum_r.slope + sum_c.slope + t_s * sn.slope, sum_r.rough + sum_c.rough + t_s * sn.rough,
-                         sum_r.occlusion + sum_c.occlusion + t_s * sn.occlusion, vec3<i32>(sum_r.shown, sum_c.shown, ls));
-    return out;
-}
-
 fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsAt) -> DetailShade {
     @if(DETAIL_MAP)
     let place = in.world_tangent;
@@ -4447,22 +4339,20 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
     @if(DETAIL_MAP)
     let staged = fade.splat.w > 0.5;
     @if(DETAIL_MAP)
-    let snow = max(
-        snow_held_share(tan2, line_above, band_gain)
-            * select(1.0, snow_point_share(snow_held_depth(tan2, line_above, band_gain)), staged),
-        snow_held_share(tan2, season_depth, 1.0)
-            * select(1.0, snow_point_share(snow_held_depth(tan2, season_depth, 1.0)), staged),
-    );
+    let snow = max(snow_held_share(tan2, line_above, band_gain), snow_held_share(tan2, season_depth, 1.0));
+    // The point's share under the deeper of the two held snows (Helbig decides where it lies, Niu & Yang how much of the ground
+    // it hides there); one before (`VD_SNOW_STAGES=0`).
+    @if(DETAIL_MAP)
+    let s_point = select(1.0, snow_point_share(max(snow_held_depth(tan2, line_above, band_gain),
+                                                   snow_held_depth(tan2, season_depth, 1.0))), staged);
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
     let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
     @if(DETAIL_MAP)
-    let bare_rock = slope_part + (1.0 - slope_part) * words.exposure;
+    let rock = (slope_part + (1.0 - slope_part) * words.exposure) * (1.0 - snow);
     @if(DETAIL_MAP)
-    let rock = bare_rock * (1.0 - snow);
-    @if(DETAIL_MAP)
-    var ground = words.rock * rock + SNOW_ALBEDO * snow + words.cover * (1.0 - rock - snow);
+    var ground = words.rock * rock + SNOW_ALBEDO * snow * s_point + words.cover * (1.0 - rock - snow * s_point);
     // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
@@ -4539,13 +4429,8 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
             shade.rough = tex.x * read_r.rough + tex.y * read_c.rough + tex.z * read_s.rough;
             occlusion = tex.x * read_r.occlusion + tex.y * read_c.occlusion + tex.z * read_s.occlusion;
         } else {
-            let zones = vec4<f32>(m_rock.quantile, m_rock.near, m_cover.quantile, m_cover.near);
-            var b: KindsBlend;
-            if staged {
-                b = kinds_blend_staged(words, bare_rock, snow, slot, at, at_dx, at_dy, up, haze, zones);
-            } else {
-                b = kinds_blend(words, rock, cover, snow, slot, at, at_dx, at_dy, up, haze, zones);
-            }
+            let b = kinds_blend(words, rock, cover, snow, slot, at, at_dx, at_dy, up, haze,
+                                vec4<f32>(m_rock.quantile, m_rock.near, m_cover.quantile, m_cover.near), s_point);
             w = b.w;
             tex = b.tex;
             rock_c = b.rock_c;

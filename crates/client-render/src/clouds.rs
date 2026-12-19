@@ -40,7 +40,7 @@ use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_2d_array,
     texture_3d, texture_depth_2d, texture_storage_2d, texture_storage_2d_array, texture_storage_3d,
-    uniform_buffer,
+    uniform_buffer, uniform_buffer_sized,
 };
 use bevy::render::render_resource::{
     AddressMode, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
@@ -1302,6 +1302,9 @@ struct CloudsUniform {
     debug: u32,
     /// ★ THE CLOUDS' SHELL over the eye's cap (ruling B161): its bottom and top over the sea's level.
     shell: Vec2,
+    /// ★ THE FLASH IN THE CLOUDS (the night's whiteout cure, 2026-12-19): xyz the flash point in render space, w one while a
+    /// flash lives (`lightning.rs`'s `BoltsNow::flash`); the march writes the clouds' factor for its light (`flash_out`).
+    flash: Vec4,
 }
 
 /// The resolve's uniform: `Resolve` in `clouds_resolve.wesl` (takram's `temporalAlpha` 0.1).
@@ -1445,6 +1448,13 @@ impl Default for RainBox {
 /// ms, Burr 1980), a NAMED reading until Barlow 1958 is read at source; its rise toward ~100 ms in the dark (rod vision) by the
 /// eye's adaptation is owed.
 pub(crate) const EYE_INTEGRATION_S: f32 = 0.025;
+
+/// ★ THE FLASH FACTOR'S SCALE (the night's whiteout cure): the march stores the clouds' factor for the flash's light times
+/// the exposure and this, so a half float holds it (a factor of ~10⁻⁷ m⁻² sr⁻¹ by a day's exposure of ~10⁻⁴ underflows);
+/// the composite takes the flash's light over it.
+pub(crate) const FLASH_FACTOR_SCALE: f32 = 1.0e9;
+/// The flash's tint (Overcast's sky flash `(1.0, 1.05, 1.3)` at unit luminance), as the rain's pass takes it.
+const FLASH_TINT: [f32; 3] = [0.9461, 0.9934, 1.2299];
 
 /// ★ THE NEAR PASS'S LAYERS (`rain.wesl`'s `CELL_DENSITY`, `CELL_ALONG_M`, `LAYER_RATIO`, `CELL_LEAST_PIXELS`): the layer whose
 /// cells across reach two display pixels ends the near pass, `d = √(1/(n·c·(q − 1)·2·δ))` for a pixel of `δ` radians — where the far
@@ -1800,6 +1810,11 @@ fn init_clouds(
             ),
             (63, storage_buffer_sized(false, None)),
             (64, uniform_buffer::<RainInput>(false)),
+            // ★ The flash's factor in the clouds (`clouds_march.wesl`'s `flash_out`).
+            (
+                65,
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+            ),
         ),
     ));
     let march_layout = BindGroupLayoutDescriptor::new("vd_clouds_march_layout", &march_entries);
@@ -1966,6 +1981,9 @@ fn init_clouds(
             (
                 (0, texture_2d(TextureSampleType::Float { filterable: true })),
                 (1, sampler(SamplerBindingType::Filtering)),
+                // ★ The flash in the clouds: the march's factor and this frame's light (rgb, over the factor's scale).
+                (2, texture_2d(TextureSampleType::Float { filterable: true })),
+                (3, uniform_buffer_sized(false, None)),
             ),
         ),
     );
@@ -2043,9 +2061,6 @@ fn init_clouds(
                 (5, uniform_buffer::<RainView>(false)),
                 (6, texture_depth_2d()),
                 (9, storage_buffer_read_only_sized(false, None)),
-                // ★ The clouds' resolved light and transmittance (the sky's flash lights the cloud the pixel sees).
-                (10, texture_2d(TextureSampleType::Float { filterable: true })),
-                (11, sampler(SamplerBindingType::Filtering)),
             ),
         ),
     );
@@ -3426,6 +3441,9 @@ struct ViewRain {
 struct CloudsView {
     march: CachedTexture,
     motion: CachedTexture,
+    /// ★ The clouds' factor for the flash's light (the night's whiteout cure): per unit of the flash's light, the light the
+    /// marched cloud scatters toward the eye, times the exposure and [`FLASH_FACTOR_SCALE`].
+    flash: CachedTexture,
     resolved: CachedTexture,
     history: CachedTexture,
     shadow_map: TextureView,
@@ -3624,6 +3642,7 @@ fn prepare_clouds(
         );
         let march = march_texture(&mut textures, &device, "vd_clouds_march", size);
         let motion = march_texture(&mut textures, &device, "vd_clouds_motion", size);
+        let flash = march_texture(&mut textures, &device, "vd_clouds_flash", size);
         let a = march_texture(&mut textures, &device, "vd_clouds_resolve_a", size);
         let b = march_texture(&mut textures, &device, "vd_clouds_resolve_b", size);
         let (resolved, history) = if write_a { (a, b) } else { (b, a) };
@@ -3932,6 +3951,10 @@ fn prepare_clouds(
             frame: count,
             debug: *CLOUDS_DEBUG,
             shell: Vec2::new(slab.0 as f32, slab.1.max(CLOUD_TOP_M) as f32),
+            flash: {
+                let held = crate::lightning::BOLTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                Vec4::new(held.flash[0], held.flash[1], held.flash[2], f32::from(u8::from(held.flash[3] > 0.0)))
+            },
         });
         uniform.write_buffer(&device, &queue);
         // ★ A HISTORY only after a resolve at this size, with last frame's camera and the planet's step both known.
@@ -4213,6 +4236,7 @@ fn prepare_clouds(
         commands.entity(entity).insert(CloudsView {
             march,
             motion,
+            flash,
             resolved,
             history,
             shadow_map: shadow_view,
@@ -4602,6 +4626,7 @@ fn march_group<'w>(
         (62, &cover.air_view),
         (63, clouds_view.rain_here.as_entire_binding()),
         (64, clouds_view.rain_input.as_entire_binding()),
+        (65, &clouds_view.flash.default_view),
     )));
     let layout = match cube {
         Some(cube) => {
@@ -5128,12 +5153,27 @@ fn clouds_pass(
         );
         span.end(&mut pass);
     }
+    // ★ THE FLASH'S LIGHT THIS FRAME (the night's whiteout cure): its luminous power over the eye's time in its tint, over the
+    // factor's scale — the composite multiplies the march's factor by it at the display's rate, so the strokes' timing is
+    // exact while the factor's shape follows the march (under the checkerboard, every texel's block written each frame).
+    let flash_light = {
+        let held = crate::lightning::BOLTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let k = held.flash[3] / FLASH_FACTOR_SCALE;
+        [FLASH_TINT[0] * k, FLASH_TINT[1] * k, FLASH_TINT[2] * k, 0.0f32]
+    };
+    let flash_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("vd_clouds_flash_light"),
+        contents: &flash_light.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(),
+        usage: BufferUsages::UNIFORM,
+    });
     let composite_group = device.create_bind_group(
         "vd_clouds_composite_group",
         &cache.get_bind_group_layout(&pipeline.composite_layout),
         &BindGroupEntries::with_indices((
             (0, &clouds_view.resolved.default_view),
             (1, &textures.march_sampler),
+            (2, &clouds_view.flash.default_view),
+            (3, flash_buffer.as_entire_binding()),
         )),
     );
     // ★ THE NEAR RAIN (WP4, W4.2): its group, drawn in the composite's pass after the clouds.
@@ -5185,8 +5225,6 @@ fn clouds_pass(
                     (5, clouds_view.rain_view.as_entire_binding()),
                     (6, depth),
                     (9, clouds_view.falling.as_entire_binding()),
-                    (10, &clouds_view.resolved.default_view),
-                    (11, &textures.march_sampler),
                 )),
             );
             (drop_pipeline, group)

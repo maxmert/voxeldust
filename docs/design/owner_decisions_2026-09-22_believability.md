@@ -7204,3 +7204,47 @@ DROPS' FLASH, by the stroke's own light (Krider's energy over the eye's time) �
 the bolt's coarse joints MEASURED (31° on average, twice Hill's 16°) and left as Overcast's; a NIGHT STAND found by fitting the
 sun's direction to the stands' recorded star elevations (the cluster starts at one tick each session); films by day and night
 for the owner's look. Thunder waits for a sound system.
+
+## B410 — WP6 NEXT: THE OWNER'S LOOK AT THE WEATHER (2026-12-18; under B407)
+
+**Context.** Lightning finished (B409: the sky's and the drops' flash; the coarse joints measured and kept); the snow's stages
+reworked on their first pairs (two scales, two laws: Helbig where the snow lies, Niu & Yang how much of the ground it hides
+there; the frame back to 74 ms against 66 off, from 260–317). The owner asked what was next.
+
+**Ruling** (the owner: **"WP6 weather films (Recommended)"**): AFTER the stages' pairs and the flash films land, WP6 — one on-foot
+film set at the weather stands for the owner's look at the whole weather step (rain, the wet ground and puddles, ice, the snow's
+stages and drifts, lightning by day and night), each beside its before; on the home planet only (the far planets' solves stay
+parked, B269); the second sun a night where a stand allows; the window's flight legs on the owner's word.
+
+## B411 — THE NIGHT FLASH MARCHED IN THE CLOUDS; THE LOCAL SNAPSHOTS DELETED (2026-12-19; under B409)
+
+**Context.** The night stands found by the fitted sun (the star −26° and −69°) showed every strike whiting out the frame: the
+flash lights the land like an overcast day (~265 lux at 3 km) for a night-adapted eye, and the sky's glow (a diffusing sphere of
+the storm's half depth) was a smooth disc with none of the cloud's own structure, the rain's glow an isotropic upper bound. The
+WP6 films stood under the 8 GB guard: 12 GB deleted (the unused `target/debug`, judged films) were held by a Time Machine local
+snapshot.
+
+**Ruling** (the owner: **"March it in the clouds (Recommended)"**, **"Delete local snapshots (Recommended)"**): THE FLASH LIT IN THE
+CLOUDS' OWN MARCH — each lit sample takes the fluence a point source of the stroke's light makes in a scattering medium (ballistic
+and Fick's diffusion past a transport length, the sample's own reduced extinction), seen as the isotropic radiance it scatters, so
+the glow follows the cloud's density; the march stores the factor per unit light, the composite multiplies it by the frame's light
+(the strokes' timing exact under the checkerboard); the rain's glow by the drops' forward phase (Henyey–Greenstein g 0.87, named);
+the sphere retired. This Mac's local Time Machine snapshots deleted (the LaCie's backups untouched): 7.4 → 32 GB free.
+
+## B412 — THE WEATHER STEP'S LOOK GIVEN; DUST NEXT (2026-12-19; under B407, B410)
+
+**Context.** WP6's films (session 150: six on-foot stands, the weather off and on — the meadow in rain, the plain wet after
+rain, the snow falling, the deep season, the ice, a high view at 1.3 km) showed three faults, cured by law and filmed again
+(sessions 151–152): the eye's rain fell from a clear sky (it read the layer's mean top and the raining share, never the drawn
+cloud — now `1 − e^(−τ)` of the drawn clouds along the line the drops fall from; at the high view an 8.5 m/s wind slants the
+drops ~60°, so lighter rain from a cloud ~3 km upwind stays, lawful); the puddles and the ice reflected seven to eight times
+water's and ice's Fresnel reflectance (Overcast's 1.0 and 0.9; now n 1.333 and 1.31); the ice's glaze was tinted blue and its
+frost blue (now a clear glaze and the law's snow colour). The blue left on the glazed slope is the clear sky's mirror. The
+snow's stages at season 125 and the night flash's films (B411) were sent with them.
+
+**Ruling** (the owner: **"Accept, then dust (Recommended)"**, **"On by default (Recommended)"**, **"Keep no-clipping
+(Recommended)"**, **"Commit and push all"**): THE WEATHER STEP'S LOOK GIVEN (rain, the wet ground and puddles, ice, the snow's
+stages and drifts, lightning by day and night — the moonlit forest's flood under a strike is the stroke's own light, kept); THE
+SNOW'S PATCHY STAGES ON BY DEFAULT (`VD_SNOW_STAGES=0` the bench's before; already the code's default); THE IMPORTER'S
+NO-CLIPPING RULE KEPT (each scan's mean the law colour exactly, the bright scans' contrast what that leaves; the snow's relief
+its normals'); ONE COMMIT, PUSHED; NEXT DUST, the weather design's last item (B407).

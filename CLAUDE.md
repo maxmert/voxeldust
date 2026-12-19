@@ -1553,6 +1553,15 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B409 (2026-12-18, "Finish lightning"): THE SKY'S AND THE DROPS' FLASH by the stroke's own light (the storm cloud a
     diffusing sphere of its half depth, the rain's single scattering, the drops lit by its illuminance); the coarse joints
     MEASURED 31° (Hill 16°) and kept; a night stand by the sun's fitted direction; day and night films for the look.
+    ★ B410 (2026-12-18, "WP6 weather films (Recommended)"): WP6 NEXT — one on-foot film set at the weather stands, each beside
+    its before, for the owner's look at the whole weather step (home planet only, B269; a night where a stand allows).
+    ★ B411 (2026-12-19, "March it in the clouds" / "Delete local snapshots"): THE NIGHT FLASH LIT IN THE CLOUDS' OWN MARCH (a point
+    source's ballistic and diffused fluence at each lit sample, the factor stored per unit light, the composite's light by frame);
+    the rain's glow by the drops' forward phase (g 0.87); the local Time Machine snapshots deleted (32 GB free).
+    ★ B412 (2026-12-19, "Accept, then dust" / "On by default" / "Keep no-clipping" / "Commit and push all"): THE WEATHER STEP'S
+    LOOK GIVEN after WP6's three cures (the eye's rain only from the drawn cloud along its fall, `1 − e^(−τ)`; the puddles' and the
+    ice's reflectance by Fresnel's law at n 1.333 and 1.31; the glaze clear, its frost the law's snow colour); the snow's stages on by
+    default; the importer's no-clipping rule kept; committed and pushed; NEXT DUST (B407's last weather item).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

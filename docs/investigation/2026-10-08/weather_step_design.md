@@ -2409,12 +2409,17 @@ projects' own published pictures side by side. It is ported into our passes in W
   and `fall_light`, `lightning.rs`'s `BoltsNow::flash`): Overcast's form (the sky lit toward the strike, a glow; the drops lit),
   the light the stroke's own (Krider over the eye's time, lm), drawn as a full-screen pass in the drops' group while a flash
   lives:
-  - the storm cloud diffuses it out through a sphere of the storm's half depth (`(top − floor)/2`, the read-back storm) round
-    the flash point: a Lambertian surface of luminance `Φ/(4π²R²)`, seen over its disc's angle (softly, the same flux) where
-    the pixel sees cloud (the clouds' resolved transmittance's complement) and no scene stands before it;
-  - the rain scatters it singly along each ray: `Φσ/(16π²b)·[atan((L − l₀)/b) + atan(l₀/b)]`, σ the far medium's
-    `0.365·R^0.63` km⁻¹, an isotropic phase (an upper bound: drops scatter forward), to the scene or twice the flash's
-    distance;
+  - the storm cloud is lit in the clouds' own march (ruling B411, replacing a first form — a diffusing sphere of the storm's
+    half depth, MEASURED in session 149 to draw a smooth disc and white night frames): at each lit sample the fluence a point
+    source of unit light makes in a scattering medium, `(1 + 3σ′r)/(4πr²)` (ballistic, then Fick's diffusion past a transport
+    length; σ′ = σ(1 − g) the sample's reduced extinction; an unbounded medium, an upper bound near a cloud's edge), seen as the
+    isotropic radiance `φ/(4π)` it scatters by its own extinction — the glow follows the cloud's density. The march stores the
+    factor per unit light (times the exposure and 10⁹, a half float's range) in its own texture, each texel's whole 2 × 2 block
+    under the checkerboard; the composite multiplies it by the frame's light, so the strokes' timing is exact at the display's
+    rate;
+  - the rain scatters it singly along each ray: `σΦ/(4πb)·∫ p(−sin α) dα` (16 midpoints), σ the far medium's `0.365·R^0.63`
+    km⁻¹, the drops' phase Henyey–Greenstein's at g 0.87 (large water spheres' geometric optics, Hansen & Travis 1974, NAMED as
+    cited), to the scene or twice the flash's distance;
   - the drops, the flakes, the splashes and the far rain take its illuminance at the eye over π, `Φ/(4π²d²)`, beside the
     ground's light they already take (Overcast's opacity lift is not ported: the light alone makes them seen).
   Overcast's day share (0.3) is not used: by day the sky's own light hides the flash (~30 cd/m² on a cloud of a few thousand),
@@ -2422,22 +2427,25 @@ projects' own published pictures side by side. It is ported into our passes in W
 - **The snow's patchy stages** (2026-12-18, the CGAxis scans the owner bought for the weather; `ladder_fade.wesl`'s
   `kinds_blend_staged`, `snow_point_share`): today the ground went from its own texture straight to the snow scan by the snow
   texture's height, and the light pass dusted Overcast's noise patches over the same season's pack (a double drawing). Now:
-  - **the share at a point** is Niu & Yang 2007's (JGR 112 D21101, eq. 4) beside Helbig's share of the slope:
-    `tanh(d / (2.5·z0g·(ρ/ρ_new)^m))` of a flat ground hidden by a snow `d` deep, z0g 0.01 m, ρ_new 100 kg/m³ and m 1.0 as
-    they state, ρ the pack's Sturm et al. 2010 seasonal starting density (217–258 kg/m³, their mean 240, a NAMED Earth
-    calibration): 1 cm hides 17 %, 5 cm 68 %, 15 cm 99 %. It multiplies Helbig's share for the season's pack and the line's
-    snow (each at its held depth), at every rung the detail map draws, so the rungs agree.
+  - **two scales, two laws:** Helbig's share of the slope (today's) decides WHERE the snow lies, the snow over the cover by its
+    own height as before; inside it, Niu & Yang 2007's (JGR 112 D21101, eq. 4) share at a point decides how much of the
+    ground a thin snow hides: `tanh(d / (2.5·z0g·(ρ/ρ_new)^m))` for a snow `d` deep (the deeper of the line's and the season's
+    held depths), z0g 0.01 m, ρ_new 100 kg/m³ and m 1.0 as they state, ρ the pack's Sturm et al. 2010 seasonal starting
+    density (217–258 kg/m³, their mean 240, a NAMED Earth calibration): 1 cm hides 17 %, 5 cm 68 %, 15 cm 99 %. The pixel's
+    mean snow is their product; the untextured paint takes the same, so the far rungs agree. MEASURED first (session 145): the
+    first build walked the stages by the PRODUCT as one share — Helbig's 0.9 on a deep pack's slopes drew mostly the snow
+    over grass and dirt scan, the deep snowfields grey and streaked, and up to eight layers read a pixel (the frame 62–73 →
+    260–317 ms); corrected so, the stages draw only inside the snow, a deep pack reads as today.
   - **the look** is the photographed stages of a thin snow, each a layer with its OWN SNOW SHARE measured at import (texels
     bright, sRGB luma over 0.62, and grey, chroma under 0.12, on a 512² copy; the scratch tool `snow_share.py`): Grass With
     Little Snow 2 (0.25) and Frozen Grass With Snow (0.20) as `snow_grass_thin`, Snow Covering Grass And Dirt (0.84) as
     `snow_grass_deep`, Snow With Forest Litter (0.81) as `snow_litter`, Dark Grey Rock With Snow 6110 (0.30; the bought
-    shale's own snowy twin) as `snow_rock`. Each region (the rock's by its BARE share, the cover's the rest) walks its kind's
-    chain — the bare kind, the stages thinner first, the snow — and between the two stages round the law's share `s` shows
-    the upper where its own texture stands highest, at the mean weight `u` that keeps `(1 − u)·f_lo + u·f_hi = s`: the
-    region's mean snow and colour are the law's exactly, so the far view's mean does not move. The grass's two over the plants'
-    grounds, the dirt's over the bare ground, soils, alluvium and mud, the litter's over the forest floors, the rock's over the
-    rocks, gravel, regolith and shingle; the sands, salt, ice and the sea floor's kinds as before. The snow now lies on the
-    rock as on the cover (every share as before: the rock `bare·(1 − s)`).
+    shale's own snowy twin) as `snow_rock`. Inside the snow the cover kind's chain — the kind bare, its stages thinner first,
+    the snow — shows, between the two stages round the point's share `s`, the upper where its own texture stands highest, at
+    the mean weight `u` that keeps `(1 − u)·f_lo + u·f_hi = s`: the mean snow and colour are the law's exactly. The grass's
+    two over the plants' grounds, the dirt's over the bare ground, soils, alluvium and mud, the litter's over the forest
+    floors, the rock's over the gravel, regolith, shingle and any rock the cover names; the sands, salt, ice and the sea
+    floor's kinds as before. The rock's own region keeps no snow, as before.
   - **one drawing:** the ground flags its pixels (vendored `STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT`, the G-buffer's bit 5)
     and the light pass leaves the season's pack out there; its fresh snow and the drifts' floor stay Overcast's dusting until
     the material reads the fresh map (the deferred G-buffer pass has no view bindings for it).
@@ -2459,6 +2467,29 @@ projects' own published pictures side by side. It is ported into our passes in W
     Moss 6109 (B284's lichen rocks wait for the lichen's wet-day law), Brown Rough Rock With Snow (a frost, ~3 % snow) and Rock
     Slates With Snow (snow in the joints of flags), Frozen Lake With Snow (for the lakes' ice), Wet Ground Soil 8092 (its
     archive held no textures).
+  - **WP6's films (B410, 2026-12-19):** six on-foot stands, each filmed with the weather off and on (session 150,
+    `cmp106/w6_*.jpg`): the meadow in rain, the plain wet after rain, the snow falling, the deep season (125), the ice (135),
+    a high view at 1.3 km. Two faults were found and cured by law:
+    - **The rain fell from a clear sky.** The eye's drops and the far streaks read the cover map's raining share and the
+      layer's MEAN top, so an eye in a gap between cumulus, or over a lower one, stood in rain under blue sky. Now the eye's
+      water is weighted by `1 − e^(−τ)`, where τ is the drawn clouds' optical depth along the line the drops fall from,
+      upstream of their motion, from the lowest base to the highest top any parcel there takes. It reads the same media the
+      march draws, low and middle layers only. A gap reads nought, a cloud's core one, and its thin edge in between, so
+      nothing steps under its rim (`clouds_march.wesl`'s `cloud_over_eye`, 24 steps, once a frame). The bench's held rate
+      stays unweighted.
+      MEASURED (session 151–152, the same stand and clouds): lighter rain remains at the high view. The wind at the eye is
+      8.5 m/s (`VD_WEATHER_LOG=1`) and light rain falls at ~4 m/s, so the drops slant ~60° and their cloud stands ~3 km
+      upwind, past the blue overhead. Lawful. The meadow's rain and the snow stand's flakes stay under their clouds.
+    - **Puddles and ice reflected seven to eight times too much.** Overcast's reflectance words, 1.0 for a puddle and 0.9
+      for ice (F0 0.16 and 0.13), give way to Fresnel's law at normal incidence, `((n − 1)/(n + 1))²`: water n = 1.333
+      (F0 0.020373, the coat's own) and ice n = 1.31 (Warren & Brandt 2008, F0 0.018009), carried as Filament's
+      `√(F0/0.16)` (vendored `PUDDLE_REFLECTANCE`, `ICE_REFLECTANCE`). The glazed slope had turned blue under a clear
+      sky; MEASURED after it alone the near slope's mean moved only (92, 95, 99) → (88, 92, 96): the blue was Overcast's ice TINT
+      and frost (0.86, 0.93, 1.0 and 0.75, 0.82, 0.9). A glaze is millimetres of clear ice (its visible absorption under
+      0.1 m⁻¹), so the wet ground shows through it in its own colour, and its frost is ice crystals at the ground's law snow
+      colour (0.949, 0.979, 0.981). MEASURED after both: (88, 91, 95). The blue that stays is the clear sky's mirror in the
+      glaze (F ≈ 0.14 at 70°) over the wet ground's darkened diffuse light, as an icy road shows under a blue sky. At a graze a puddle still mirrors the sky as Fresnel's law gives (0.64 at 85°): the meadow forest floor's pale
+      sheets under the overcast are that.
 **OWED:**
 - **Fresh snow settling while it snows** (BUILT 2026-12-18): a second bake texture beside the cover map
   (`clouds_media.wesl`'s `fresh_snow_over`). Each upwind sample's snowfall in mm of water an hour is summed over the time the

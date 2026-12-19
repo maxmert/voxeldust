@@ -329,8 +329,8 @@ fn calculate_contact_shadow(
 // them). A lit surface there is wet through by Lekner & Dorf 1988's law (water over a mineral of index 2, each colour channel
 // alone; the game's `vd_client::wet::LEKNER_DORF`) as far as it is porous (one less its metalness), its roughness Overcast's
 // (`addons/overcast/shaders/wet.gdshaderinc`, MIT: wet toward 0.3 at most, a puddle 0.02); on flat ground Overcast's PUDDLES
-// (where its noise passes the edge the puddles' level sets) darker under the water, mirror-smooth and brighter in their
-// reflection, and while it rains Overcast's RIPPLES (rings spreading where drops land, three offset layers of cells a third of a
+// (where its noise passes the edge the puddles' level sets) darker under the water, mirror-smooth and reflecting as water does
+// (`PUDDLE_REFLECTANCE`, Fresnel's law; the ice `ICE_REFLECTANCE`), and while it rains Overcast's RIPPLES (rings spreading where drops land, three offset layers of cells a third of a
 // metre, a ring 0.7 s). The noise and the cells stand on the weather's lattice: the eye's place split in f64 by the client
 // (`cloud_shadow.weather_*`), each pixel's small offset from the eye added in f32, so every cell is the world's own. In the
 // forward pass and the deferred lighting alike; nought off the map.
@@ -572,9 +572,19 @@ const SNOW_ALBEDO_OVERCAST: vec3<f32> = vec3<f32>(0.8, 0.82, 0.85);
 const SNOW_HOLLOWS: f32 = 1.2;
 const SNOW_GROUND: f32 = 0.4;
 const SNOW_FRAY: f32 = 0.5;
-// Overcast's ice (`wet.gdshaderinc`): its tint and frost.
-const ICE_TINT: vec3<f32> = vec3<f32>(0.86, 0.93, 1.0);
-const ICE_FROST: vec3<f32> = vec3<f32>(0.75, 0.82, 0.9);
+// Overcast's ice (`wet.gdshaderinc`): its frost's blotches and streaks over the glaze — ITS COLOURS BY LAW (2026-12-19, WP6's
+// ice films; T9): a glaze is millimetres of clear ice, whose absorption in the visible (under 0.1 m⁻¹, Warren & Brandt 2008)
+// leaves the ground under it its own colour, so it takes no tint (Overcast's (0.86, 0.93, 1.0) turned every glazed slope
+// blue); its frost is ice crystals, white as snow — the ground's law snow colour (`ladder_fade.wesl`'s `SNOW_ALBEDO`, measured
+// spectra under an equal-energy light) in place of Overcast's blue (0.75, 0.82, 0.9).
+const ICE_FROST: vec3<f32> = vec3<f32>(0.949, 0.979, 0.981);
+// ★ THE PUDDLE'S AND THE ICE'S OWN REFLECTANCE BY FRESNEL'S LAW (2026-12-19, WP6's films; T9 — no physical number drawn):
+// a puddle's top is water, the glaze ice, each reflecting `((n − 1)/(n + 1))²` at normal incidence; the material's
+// reflectance word carries it as `√(F0 / 0.16)` (Filament's mapping). Water n = 1.333 (F0 0.020373, the coat's
+// `WATER_COAT_F0`), ice n = 1.31 (Warren & Brandt 2008, visible; F0 0.018009). Overcast's 1.0 and 0.9 (F0 0.16 and 0.13,
+// eight and seven times the law's) made a puddle a metal sheet and the glazed slope blue.
+const PUDDLE_REFLECTANCE: f32 = 0.35684;
+const ICE_REFLECTANCE: f32 = 0.3355;
 
 // The weather's lattice point of the plane the ground's up `up` (the planet's frame) leans on most, at the offset `d` from the
 // eye (the planet's frame, m).
@@ -604,20 +614,20 @@ fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
     var reflectance = raw.material.reflectance;
     var normal = raw.N;
     if wet > 0.0 {
-        let dry = albedo;
         let porous = 1.0 - raw.material.metallic;
         albedo = mix(albedo, rain_wet_albedo(albedo), wet * porous);
         rough = mix(rough, min(rough, 0.3), wet);
-        // ★ OVERCAST'S ICE where the wet ground's air freezes: paler, frosted in blotches, glossy, unrippled.
+        // ★ OVERCAST'S ICE where the wet ground's air freezes: the wet ground seen through its clear glaze, frosted in blotches,
+        // glossy, unrippled.
         let ice = max(-words.w, 0.0) * wet;
         if ice > 0.0 {
             let w = weather_major(up, d);
             let blotch = smoothstep(0.35, 0.75, weather_noise(w, 3, 0x7feb352du));
             let streak = smoothstep(0.55, 0.85, weather_noise(w, 1, 0x846ca68bu));
             let frost = clamp(0.35 + 0.45 * blotch + 0.3 * streak, 0.0, 1.0);
-            albedo = mix(albedo, mix(dry * ICE_TINT, ICE_FROST, 0.35 * frost), ice);
+            albedo = mix(albedo, mix(albedo, ICE_FROST, 0.35 * frost), ice);
             rough = mix(rough, 0.04, ice);
-            reflectance = mix(reflectance, vec3<f32>(0.9), ice);
+            reflectance = mix(reflectance, vec3<f32>(ICE_REFLECTANCE), ice);
         }
         // ★ OVERCAST'S PUDDLES on what faces up, and its RIPPLES on them while it rains.
         let puddles = max(words.w, 0.0);
@@ -650,7 +660,7 @@ fn wet_by_rain(raw: pbr_types::PbrInput) -> pbr_types::PbrInput {
                 let shine = clamp(1.0 + (grad_planet.x + grad_planet.y + grad_planet.z) * pool * ripple_k * 1.2, 0.2, 2.5);
                 albedo *= mix(1.0, 0.6, pool);
                 rough = mix(rough, 0.02, pool);
-                reflectance = clamp(mix(reflectance, vec3<f32>(1.0), pool) * shine, vec3<f32>(0.0), vec3<f32>(1.0));
+                reflectance = clamp(mix(reflectance, vec3<f32>(PUDDLE_REFLECTANCE), pool) * shine, vec3<f32>(0.0), vec3<f32>(1.0));
                 // The water's surface is level (Lagarde 2013: the normal lerped to the water's by the water held): the ground's
                 // own relief under it no longer bends its mirror — MEASURED, a puddle over a scan's normals read as glittering
                 // grain — and the rings tilt that level surface.

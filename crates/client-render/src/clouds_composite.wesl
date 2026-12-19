@@ -7,8 +7,14 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @group(0) @binding(0) var march_tex: texture_2d<f32>;
 @group(0) @binding(1) var march_sampler: sampler;
+// ★ THE FLASH IN THE CLOUDS (the night's whiteout cure, `clouds_march.wesl`'s `flash_out`): the march's factor and this frame's
+// light (rgb: the flash's luminous power in its tint over the factor's scale), added over the clouds at the display's rate.
+@group(0) @binding(2) var flash_tex: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> flash_light: vec4<f32>;
 
 @fragment
 fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    return textureSampleLevel(march_tex, march_sampler, in.uv, 0.0);
+    let clouds = textureSampleLevel(march_tex, march_sampler, in.uv, 0.0);
+    let flash = textureSampleLevel(flash_tex, march_sampler, in.uv, 0.0).x;
+    return vec4<f32>(clouds.rgb + flash * flash_light.rgb, clouds.a);
 }

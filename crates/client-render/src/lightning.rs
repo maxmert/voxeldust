@@ -35,11 +35,13 @@
 //!
 //! **THE SKY'S AND THE DROPS' FLASH (Overcast's `flash.gdshaderinc`, `_DROP_FLASH`; the light the stroke's).** Overcast lights
 //! the sky toward the bolt and adds a glow, a third of it by day, and lifts the drops' light. Here the flash's own light does
-//! it (`rain_particles.wesl`'s `flash_fragment`, `fall_light`): the storm cloud diffuses it out through a sphere of the storm's
-//! half depth round the flash point, a Lambertian surface of luminance `Φ/(4π²R²)` seen over its disc where the pixel sees
-//! cloud; the rain scatters it singly along each ray (the far medium's extinction, an isotropic phase — an upper bound, as
-//! drops scatter forward); the drops take its illuminance at the eye, `Φ/(4πd²)`, as they take the ground's. By day the
-//! sky's own light hides it; at night it lights the cloud whole.
+//! it: THE CLOUD in its own march (ruling B411, `clouds_march.wesl`'s flash factor: at each lit sample the fluence a point
+//! source makes in a scattering medium, ballistic and diffused by Fick's law past a transport length, seen as the radiance the
+//! sample scatters — the glow follows the cloud's own density; the composite multiplies the stored factor by the frame's light);
+//! THE RAIN by its single scattering along each ray (`rain_particles.wesl`'s `flash_fragment`, the drops' forward phase); THE
+//! DROPS by its illuminance at the eye, `Φ/(4πd²)`, as they take the ground's (`fall_light`). By day the sky's own light hides
+//! it; at night it lights the cloud. MEASURED first (session 149): the sphere of the storm's half depth drew a smooth disc and
+//! the night frames white.
 //!
 //! **THE COARSE JOINTS (MEASURED, 2026-12-18).** Overcast's damped walk turns its segments by 31° on average (a simulation
 //! of the walk), twice Hill's 16°: the bolt reads as a few long strokes because successive turns lean the same way (the walk
