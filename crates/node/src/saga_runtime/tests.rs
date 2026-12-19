@@ -59,6 +59,10 @@ mod n9;
 /// thing from its bytes at the live owner of the realm of its flushed place.
 mod no_copy;
 
+/// ★ F8-2, N6's cure (ruling PH61; the step 1 plan's §3.91): a reaper leaves a key that a live hand-over owns, and the
+/// launcher's word is a death that the hand-over reads.
+mod reap_owned;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -155,18 +159,25 @@ fn ctx(class: vd_core::entity_kind::DurabilityClass, expected_fence: Fence) -> S
     }
 }
 
-/// A TRANSIENT batch saga ctx (D-7): the subject is the dest realm (inert provenance — never
-/// enters the directory, since `locks_directory_key(Transient)=false`); `expected_fence` is the
-/// dest realm-lease fence the batched go-token commits at; `session` is the session-less sentinel
-/// (`SessionId::NONE`) — faithful to production, which builds exactly this ctx in
-/// `handle_transient_crossing_request` (D-43 #9). The transient short-path never reads it.
+/// A TRANSIENT batch saga ctx (D-7): the subject is THE LOOSE THING'S OWN KEY, as production's
+/// `loose_ctx` builds it from the source's request (ruling PH48; the step 1 plan's §3.62 item 1.4). It
+/// never enters the directory (`locks_directory_key(Transient)=false`), but the index of the live
+/// hand-overs reads it (F8-2, §3.91): a realm's key here would tell a reaper that a hand-over owns
+/// that realm. `expected_fence` is the dest realm-lease fence the batched go-token commits at;
+/// `session` is the session-less sentinel (`SessionId::NONE`), which the transient short-path never
+/// reads (D-43 #9).
 fn transient_ctx(expected_fence: Fence) -> SagaCtx {
     SagaCtx {
         exterior: false,
-        subject: DirectoryKey::Realm(TO_REALM),
+        subject: loose_subject(),
         session: SessionId::NONE,
         ..ctx(DurabilityClass::Transient, expected_fence)
     }
+}
+
+/// The loose thing of [`transient_ctx`]: a crate of debris, never the rig's player.
+fn loose_subject() -> DirectoryKey {
+    DirectoryKey::Entity(EntityId::pack(EntityKind::Debris, 1, 7, 4))
 }
 
 /// The wire form of an orchestrator→shard `InterShardFlow` as the source/dest receive it (D-7b:
@@ -2787,10 +2798,27 @@ fn deadline_for_maps_every_phase_to_its_risk_class() {
 
 /// Inject a live saga directly (controlled state + `since`) for the producer tests.
 fn inject_saga(runtime: &mut SagaRuntimeRes, state: SagaState, since: UniverseTick) {
+    inject_saga_ctx(
+        runtime,
+        ctx(DurabilityClass::Durable, Fence(1)),
+        state,
+        since,
+    );
+}
+
+/// Inject a live saga with its whole context: its id (`ctx.transfer`), its thing and its parties. ★ F8-2 (ruling
+/// PH61; the step 1 plan's §3.91 item 3 (a)): a test sets the context at the insert and never changes it after the
+/// insert, as the orchestrator does (the index of the live hand-overs by their thing reads it at the insert).
+fn inject_saga_ctx(
+    runtime: &mut SagaRuntimeRes,
+    ctx: SagaCtx,
+    state: SagaState,
+    since: UniverseTick,
+) {
     runtime.sagas.insert(
-        XFER,
+        ctx.transfer,
         LiveSaga {
-            ctx: ctx(DurabilityClass::Durable, Fence(1)),
+            ctx,
             state,
             gateway: GATEWAY,
             since,
@@ -5782,21 +5810,7 @@ fn inject_saga_id(
 ) {
     let mut ctx = ctx(class, Fence(1));
     ctx.transfer = transfer;
-    runtime.sagas.insert(
-        transfer,
-        LiveSaga {
-            ctx,
-            state,
-            gateway: GATEWAY,
-            since: UniverseTick(0),
-            flushed_pose: None,
-            flushed_state: Vec::new(),
-            dead_observed_since: None,
-            adopt: None,
-            opened: UniverseTick(0),
-            no_copy: NoCopyRun::default(),
-        },
-    );
+    inject_saga_ctx(runtime, ctx, state, UniverseTick(0));
 }
 
 /// The terminal `Aborted` state (a pre-CAS failure) a tombstoning saga carries.

@@ -15554,6 +15554,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   977, the re-home finds no record, and no shard holds the hull.
   ★ ON F7-1's BUILD (the sweep's runs 15 and 16): 3 hull seeds (0x5eed00129, 0x5eed00059 and 0x5eed000c1), which the
   attribution names "N3" (the line L2 of a lost hull).
+  ★ CURED BY F8-2 (PH61's build; the step 1 plan's §3.91; NOT A RULING; COMMITTED AND PUSHED on PH62's word): the
+  reapers of a dead shard's keys leave each key that a live hand-over names (one index of the live hand-overs by their
+  thing). The N6 pin PASSES: the spare takes System 7's realm at tick 887 and leaves the hull's key, and the re-home
+  lands the hull at the spare at tick 977. In the sweep's run 17, seed 0x5eed00129 turned green, and the other two seeds
+  lost their "N3" line.
   (dddddd) N7, A STICK STRANDED BY A NEW LIFE (S0; RUN, 1 seed; its pin red). Example: a pilot flies a hull into System
   7 as System 7's shard crashes. The new life plants the hull again from its file, but it owes the hull no lineage (the
   debt was in memory only), so it refuses each drive as misrouted (1 384 refusals), and the stick never moves the hull
@@ -15626,6 +15631,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   shard's process is gone (the reaper's second leg, `retired`), no process can hold a copy, and a hand-over could act at
   once. F8-1 waits for the horizon there too. Example: a pod is deleted, and a hand-over toward its shard waits 7.4 s
   that it does not need. Class 5 (a cost, no loss). The rigs have no launcher.
+  ★ AMENDED BY F8-2 (part (c); RUN): the launcher's word now latches each retired party at the first deadline of a
+  hand-over that names it, so a hand-over acts where no notice of a failed send ever comes (G-RETIRED-DEATH: no re-home
+  in 400 steps on `2d38240f`, the re-home 24 ticks after the latch on F8-2's build). The horizon's wait stands: in the
+  N6 pin the hull has no holder from tick 832 to tick 977 (about 7 s; the rigs' launcher retires nobody, so there the
+  latch comes from the notices).
   (mmmmmm) A LATE ANSWER AFTER A ONE-WAY HEAL (F8-1; read in the code, NOT RUN). An answer to a shard's head read that
   waits in a cut and comes after the orchestrator's side of the link heals re-arms the shard's fence clock late (the
   shard reads the answer's arrival, not its request), so the shard can hold its realm past the horizon. F6-1's order to
@@ -15674,6 +15684,33 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   of a newer build for a planet whose shard runs an older build; the hull waits with no holder. Its end: D-31's floor at
   PREPARE. Class 3.
   ⬜ NOT RUN: HR5's coverage of F7-1, and the cluster gates (B74).
+  ★ ADDED (2026-12-19, PH61's build; the step 1 plan's §3.91; NOT A RULING; COMMITTED AND PUSHED on PH62's word): F8-2,
+  A REAPER LEAVES A KEY THAT A LIVE HAND-OVER OWNS, AND THE LAUNCHER'S WORD IS A DEATH THAT THE HAND-OVER READS. N6
+  (cccccc) CURED: one index of the live hand-overs by their thing (`LiveSagas`); the launcher's reaper, the sweep's
+  spare and D-3's reaper leave each key that a live hand-over names; the launcher's word latches a retired party at the
+  first deadline (part (c), (llllll) amended). No new field, arm, value or row. Every gate PASSES, both controls FAILED
+  as predicted; the N6 pin PASSES; the pins 8 pass (7 on F7-1's build); the sweep's run 17 (the same 600 seeds) 305 red
+  seeds, each with a registered item. Three predictions FAILED AS WRITTEN (G-INDEX's first restart, the N6 pin's "to the
+  end", the reading of the form kept at 100 000 keys). The harness checks the index after each step of each
+  orchestrator. A test fixture of a loose hand-over named a realm's key: corrected to the thing's own key, as production
+  names it since PH48.
+  (ssssss) A CROSSING TOWARD A RETIRED DESTINATION WITH NO LATCH STILL STARTS (F8-2; read in the code, NOT RUN): F1's
+  refusal reads the latch, and the launcher's word latches a node only at a deadline of a hand-over that names it. So
+  the first crossing toward a destination that the launcher retired starts; its first deadline latches the
+  destination, and F8-1's rules end it (a cost: one hand-over that waits; nothing lost). Example: the pod of System 8's
+  computer is deleted, and a pilot flies a ship from System 7 toward System 8; the crossing starts and waits, and the
+  ship stays in System 7. A cure (F1's refusal reads the launcher's word too) needs the launcher's reader at the
+  request. Class 5.
+  (tttttt) THE LAUNCHER'S REAPER PASSES OVER THE WHOLE DIRECTORY AT EACH TICK (older than F8-2; RUN). An orchestrator
+  that spawns its shards on demand sweeps its reconciler at each tick (`RlmTuning::cloud`, a reconcile interval of one
+  tick), and its reaper passes over every key (players', sessions', hulls' and realms') to find a dead holder: 0.10 to
+  0.29 ms a tick at 10 000 keys and 2.05 to 2.70 ms at 100 000 keys on this Mac (G-LAUNCHER-PASS-COST, the form that
+  F8-2 kept). The reconcile kernel also walks its ledger twice at each tick (read in the code, NOT RUN). A pass at each
+  tick that grows with the count (SL9's kind). Example: 50 000 players online hold about 100 000 keys, and each tick of
+  the orchestrator spends about 2 ms only to find that no computer died. Its cure (proposed as F8-9, NOT BUILT): the
+  directory keeps its keys by holder (kept at each grant and revoke), the reaper reads only the keys of a node that the
+  launcher retired (once, at its retirement), and the kernel's walks are paced by their own changes. Class 4.
+  ⬜ NOT RUN: HR5's coverage of F8-2, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

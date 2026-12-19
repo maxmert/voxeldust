@@ -696,6 +696,22 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     class 1's F8-2, N6 (D-PHYS-1 (cccccc): a reaper keeps a key that a live hand-over owns), its design and gates first
     (the step 1 plan's §3.91), then the pause (F8-3); FOUND AT THE FETCH: the remote `perf` is at `fb66e7fe` (B413, the
     dust; no file of the crossing or of the law).
+    ★ PH61's BUILD, F8-2 (2026-12-19; the step 1 plan's §3.91; NOT A RULING; COMMITTED AND PUSHED on PH62's word; no new
+    field or arm): A REAPER LEAVES A KEY THAT A LIVE HAND-OVER OWNS (one index of the live hand-overs by their thing,
+    `LiveSagas`; the launcher's reaper, the sweep's spare and D-3's reaper read it) AND THE LAUNCHER'S WORD IS A DEATH
+    THAT THE HAND-OVER READS (a retired party latched at the first deadline); N6 (cccccc) CURED: the N6 pin PASSES (the
+    re-home lands the hull at the spare at tick 977); every gate PASSES, both controls FAILED as predicted; the sweep's
+    run 17 305 red seeds (306 in run 16), each with a registered item; the pins 8 pass; three predictions FAILED AS
+    WRITTEN; FOUND IN THE BUILD and cured: the demand-spawning orchestrator sweeps its reconciler at each tick, and the
+    first form read the index for every key (5.6 to 6.5 ms a pass at 100 000 keys; the form kept 2.05 to 2.70 ms, the
+    older pass itself); a loose hand-over's test fixture named a realm's key (corrected); registered (ssssss), (tttttt)
+    (the older pass at each tick, F8-9 proposed), (llllll) amended; owed: HR5's coverage, the cluster gates; NEXT: the
+    pause (F8-3), its design first.
+    ★ PH62 (2026-12-19, "Yes, proceed with the fixes"): F8-2 COMMITTED in one commit and PUSHED to the track's own
+    branch, forward from `2d38240f` with no rebase; each "NOT COMMITTED" of F8-2 now reads "committed and pushed on
+    PH62's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 1's F8-3, THE PAUSE (N8
+    (ffffff), N10 (hhhhhh), N11 (iiiiii)), its design and gates first (the step 1 plan's §3.92), with D-7's declared
+    drop and D-37's cell 1 read again (the owner's word where either is a ruling).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

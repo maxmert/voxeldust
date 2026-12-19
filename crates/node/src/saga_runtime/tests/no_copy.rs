@@ -50,8 +50,8 @@ fn realm_grant() -> InterShardFlow {
 
 /// The thing of a gate: its key, its hand-over's context, the state in which its hand-over waits, the bytes that its
 /// source flushed, and the re-home that brings it back to the source at fence 3 (the flushed place with those bytes).
-struct Thing {
-    key: DirectoryKey,
+pub(super) struct Thing {
+    pub(super) key: DirectoryKey,
     ctx: SagaCtx,
     waits: SagaState,
     bytes: Vec<u8>,
@@ -73,7 +73,7 @@ fn rehome_of(key: DirectoryKey, state: ReHomeState) -> InterShardFlow {
 
 /// A player: its hand-over waits for the promote and for the delivery of its picture. The rig's flush ships no bytes,
 /// so its re-home carries the flushed place alone.
-fn player() -> Thing {
+pub(super) fn player() -> Thing {
     Thing {
         key: subject(),
         ctx: ctx(DurabilityClass::Durable, Fence(1)),
@@ -92,7 +92,7 @@ fn player() -> Thing {
 const HULL_BYTES: [u8; 12] = [0xE7; 12];
 
 /// A hull's walk (a ship's realm): its key, no session, its delivery done at its commit, and its exterior bytes.
-fn hull() -> Thing {
+pub(super) fn hull() -> Thing {
     Thing {
         key: hull_key(),
         ctx: SagaCtx {
@@ -120,7 +120,7 @@ fn hull() -> Thing {
 
 /// The rig of a gate: `thing`'s hand-over waits in `Promoting` at fence 2 with no re-home, its head names the
 /// destination at fence 2, the session stands, and the flushed place and bytes are stored. Returns the rig and t0.
-fn waiting(thing: &Thing) -> (Rig, u64) {
+pub(super) fn waiting(thing: &Thing) -> (Rig, u64) {
     let mut rig = Rig::new();
     rig.grant_key(
         DirectoryKey::Session(SESSION),
@@ -131,8 +131,7 @@ fn waiting(thing: &Thing) -> (Rig, u64) {
     let _ = (rig.drain_source(), rig.drain_dest(), rig.drain_gateway());
     let t0 = clock(&mut rig);
     let mut runtime = rig.orch.world_mut().resource_mut::<SagaRuntimeRes>();
-    inject_saga(&mut runtime, thing.waits, UniverseTick(t0));
-    runtime.sagas.get_mut(&XFER).expect("injected").ctx = thing.ctx;
+    inject_saga_ctx(&mut runtime, thing.ctx, thing.waits, UniverseTick(t0));
     stash_flush(&mut runtime, XFER, flushed_pose(), thing.bytes.clone());
     (rig, t0)
 }
@@ -155,16 +154,16 @@ fn send(rig: &mut Rig, from_dest: bool, flow: &InterShardFlow) {
 /// The first tick (from t0) of each reading of a run: a promote at the destination, the re-home at the source, the
 /// order to the destination to demote at the re-home's fence. `None`: never in the run.
 #[derive(Debug, PartialEq, Eq)]
-struct Firsts {
-    promote: Option<u64>,
-    rehome: Option<u64>,
-    demote: Option<u64>,
+pub(super) struct Firsts {
+    pub(super) promote: Option<u64>,
+    pub(super) rehome: Option<u64>,
+    pub(super) demote: Option<u64>,
 }
 
 /// Drive the rig for [`LAST`] steps. At step `realm_at` (from 1) the source's grant of System 7's realm comes (0: never).
 /// One step after the k-th promote (k from 0) reached the destination, `reply(k)` comes: (the destination sends it,
 /// else the source; the flow), or nothing.
-fn drive(
+pub(super) fn drive(
     rig: &mut Rig,
     t0: u64,
     thing: &Thing,
@@ -218,7 +217,7 @@ fn drive(
 }
 
 /// The thing's head after a run: (who holds it, at which fence).
-fn head_of(rig: &mut Rig, key: DirectoryKey) -> Option<(AuthorityRef, Fence)> {
+pub(super) fn head_of(rig: &mut Rig, key: DirectoryKey) -> Option<(AuthorityRef, Fence)> {
     rig.orch
         .world_mut()
         .resource::<DirectoryRes>()

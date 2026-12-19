@@ -11510,6 +11510,241 @@ PUSHED on PH61's word).
 - NEXT (§3.88 section 9, item 2): class 1 goes on with N6's cure (F8-2: a reaper keeps a key that a live hand-over
   owns), then the pause (F8-3), its design first.
 
+### 3.91 PH61: F8-2, N6's cure: a reaper leaves a key that a live hand-over owns, and the launcher's word is a death that the hand-over reads (2026-12-19; ruling PH61; the track's decisions under PH30, PH35, PH55 and PH57; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH62's word. PH61's word is "Proceed with the fixes. We need to have a robust and
+scalable solution", and the plan's next item is class 1's F8-2: N6, D-PHYS-1 (cccccc) (§3.88 section 9). This section is
+the design and its gates, written before the code; item 8 holds the build's runs. Each fact is read in the code and NOT
+RUN, unless it says RUN. No part adds a field, an arm, a value, a minor or a row, so no part asks SL6.
+
+
+**1. The owner's conditions, and how F8-2 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-2 changes no law of motion. It changes which keys a reaper of a
+  dead shard revokes, and which word of a death a hand-over's rules read. No rule names a kind of thing, a kind of
+  realm or a body. The new check reads only a directory key: a hull (a ship's realm), a player and each later thing
+  with a key take the same rule.
+- PH57 and PH61, robust once and for all, robust and scalable: today a reaper revokes the key of a hull whose crossing
+  committed into a shard that then died. The hand-over's re-home then finds no record and ends, and the hull's bytes
+  go with it (N6, a loss). After F8-2 only the hand-over that owns a key moves or ends it while the hand-over lives.
+  The reapers revoke each other key of the dead shard, as before. Scalable: one index of the live hand-overs by their
+  thing, kept at each start and each end of a hand-over. Each check is one lookup, never a walk over the hand-overs;
+  D-3's reaper loses its walk over every live hand-over for each key that it may reap.
+- PH35, durable and performant: F8-2 adds no row, no message and no pass at each tick. Item 7 states what a crash
+  loses and the cost.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE REAPERS OF A DEAD SHARD'S KEYS:
+  - The launcher's reaper (`RlmReconcilerRes::reap_retired_heads`) runs at each sweep of the realm reconciler (a
+    launcher that mints its shards, the demand spawner). It revokes each `Realm` and `Ship` key whose holder the
+    launcher states retired (minted here and no longer live). It does not ask whether a hand-over owns the key. A lock
+    refuses a revoke until the next sweep, but a hand-over's lock ends at its commit (`commit_cas` clears
+    `in_transfer`), so the key of a hand-over after its commit is revoked.
+  - D-3's expiry reaper (`liveness::reap_lapsed_leases`) leaves each `Realm` and `Ship` key. It re-homes an `Entity`
+    key only where no lock and no live hand-over owns it (`subject_has_live_saga`: a walk over every live hand-over
+    for each key that the reaper may reap).
+  - The sweep's spare (`spare_takes`) stands for the launcher's reaper: it revokes each `Realm` and `Ship` key of the
+    dead shard, then boots the realm with an empty file.
+- (b) A HAND-OVER AFTER ITS COMMIT reads its thing's directory head at each deadline (`scan_deadlines`): the holder
+  that the head names, or the first destination where no head is left (`subject_owner`). Past F8-1's budget and
+  horizon, a dead holder starts a re-home in `Promoting` to the live owner of the lower realm of the crossing
+  (`select_rehome_target`). The re-home's commit (`commit_cas`) finds no record where a reaper revoked the key: the
+  commit is lost (`CasLost`), and the hand-over ends as if another winner held the thing (the FSM's rule 3). The
+  thing's bytes go with the hand-over.
+- (c) THE RED RUN, RUN on `2d38240f` (the N6 pin, hull seed 0x5eed0011a, the tape [the death of System 7's shard at
+  tick 827], with the sweep's trace): the hull's crossing from the galaxy into System 7 starts at tick 829 and
+  commits at tick 831 (fence 5), with System 7's shard dead already. The galaxy releases the hull at tick 833. System
+  7's shard is latched dead at tick 842. At tick 887 the spare takes System 7's realm, and the hull's key leaves the
+  directory. At tick 977 the hand-over ends. From then on no live shard holds the hull and no hand-over names it (the
+  red items L5-none, L4-holders, L4-copies and L2-hull).
+- (d) THE LATCH AND THE LAUNCHER'S WORD: a hand-over's rules read the latch only (F8-1). The two reapers read the
+  latch or the launcher's word (`should_reap_with`; `reap_retired_heads`). A latch needs notices of failed sends. A
+  shard that died with the orchestrator's pod has no address after the orchestrator's restart, so the latch never
+  comes for it (the launcher's word, foundation slice 5, measured in k3d). The rigs' launcher mints none of the rigs'
+  shards, so its word is never true there.
+- (e) More than one live hand-over can name one thing: an older one in `Promoting` beside a newer crossing (F7-1's
+  part (d)).
+- (f) A re-home's commit queues the hull realm's new parent (`committed_home` into `pending_reparents`, F4), so the
+  hull's own realm learns the shard that holds the hull after the re-home.
+
+**3. The rule** (the track's decision under PH30).
+- (a) ONE INDEX OF THE LIVE HAND-OVERS BY THEIR THING. The orchestrator keeps, beside its live hand-overs, each
+  thing's key with the ids of its live hand-overs. The start of a hand-over adds it, its end removes it, and the
+  orchestrator's restart builds the index again from the stored hand-overs. One type holds the hand-overs and the
+  index together (`LiveSagas`), and it is the only way to add or remove a live hand-over, so no code can change one
+  without the other.
+- (b) A REAPER LEAVES A KEY THAT A LIVE HAND-OVER OWNS. The launcher's reaper and the sweep's spare revoke a dead
+  holder's keys through one function (`revoke_dead_holder_keys`), which skips each key that the index names. D-3's
+  reaper reads the same index in place of its walk. The hand-over moves the key by its own rules (D-37's cell 2, F1,
+  F8-1), or ends it (F6-2's log-out, F7-1's overtaken end).
+- (c) THE LAUNCHER'S WORD IS A DEATH THAT THE HAND-OVER READS. At each deadline of a hand-over, each of its parties
+  that the launcher states retired is latched dead, its anchor at that deadline, unless it is latched already. The
+  parties are the holder of its thing, its source, its destination and the owner of the lower realm of its crossing.
+  F8-1's rules then act past the budget and the horizon from that anchor, and a retired node is never a re-home's
+  target. So each key that a reaper leaves to a hand-over is taken up by it. A retired node never sends again, so its
+  latch stays; a word that was wrong is cleared by the node's next message, as each latch is.
+
+**4. The red runs and the gates** (each prediction written before its run; PH-Q14).
+- G-REAP-OWNED (vd-node, the reconciler's own system): a launcher mints a node, the directory names it as the holder of
+  two `Ship` keys and one `Realm` key, and a live hand-over in `Promoting` names the first `Ship` key. The node dies
+  (the launcher's `crash`), and one sweep of the reconciler runs. Predicted on `2d38240f`: FAILED, all three keys
+  revoked. After the cure: the owned key stays at its holder and fence, the other two keys are revoked, and the
+  reaper counts 2.
+- G-INDEX (vd-node): the index follows each add, each replace with another thing, each removal, two hand-overs of one
+  thing, and the restart's rebuild. The key is owned while any live hand-over names it, and not after the last one
+  ends.
+- G-D3-OWNED (vd-node): D-3's reaper with two dead-owner `Entity` keys past the reassign deadline, one owned by a live
+  hand-over after its commit (no lock). Predicted the same before and after the cure: no re-home for the owned key,
+  one re-home for the other.
+- G-RETIRED-DEATH (vd-node, through the orchestrator's own tick in F7-1's rig): a hand-over in `Promoting` at fence 2
+  waits for its promote; its thing's head names the destination at fence 2; the source holds System 7's realm (the
+  lower realm), its grant at the first step; the launcher states the destination retired, so no notice of a failed
+  send comes and no latch; the rig's horizon is 0 (its renewals are off), its deadlines 8 ticks apart and its abort
+  budget 24 ticks; a player and a hull. Predicted on `2d38240f`: FAILED, the promote at t0 + 8 and no re-home in 400
+  steps. After the cure: the deadline at t0 + 8 latches the destination, the deadlines at t0 + 16 and t0 + 24 send the
+  promote again, and at t0 + 32 the re-home to the source at fence 3 and the order to the destination to demote come;
+  the thing's head then names the source at fence 3. With the source retired too (the owner of the lower realm): no
+  re-home in 400 steps, before and after the cure (a retired node is never the target), and the head stays at the
+  destination at fence 2.
+- G-RETIRED-HORIZON (vd-node, the deadline scan with the launcher's reader; it reads the new API, so it runs after the
+  cure only): F8-1's rig (the shipped cloud set at 20 ticks a second, the reaper off: a horizon of 140 ticks), a
+  player's hand-over in `Promoting` stored at tick 0, its destination retired by the launcher's word and never named
+  in a notice. Predicted: the deadline at tick 8 latches the destination with its anchor at tick 8; the deadlines from
+  tick 16 to tick 144 send the promote again; the first re-home comes at tick 152, the first deadline past 8 + 140
+  (the same tick as F8-1's gates, whose anchor is the first notice at tick 7).
+- THE N6 PIN (vd-tests, RUN red in item 2 (c)): predicted after the cure: PASS. At tick 887 the spare takes System 7's
+  realm and leaves the hull's key at fence 5. The first deadline past the horizon (about tick 977) re-homes the hull
+  to the spare at fence 6, the spare holds the hull to the end, and the pilot's stick moves it.
+- THE SWEEP (run 17, the 600 seeds of runs 13 to 16): predicted: the three N6 seeds of run 16 (hull 0x5eed00129,
+  0x5eed00059 and 0x5eed000c1) each lose their "N3" line, and one of them turns green; each other seed keeps its
+  items. So 305 red seeds of 600 (306 in run 16), each with a registered item.
+- THE CONTROLS: (1) the index's answer forced to "not owned" in `revoke_dead_holder_keys`: G-REAP-OWNED and the N6 pin
+  FAIL as on `2d38240f`. (2) part (c) off: G-RETIRED-DEATH FAILS as on `2d38240f`, and the N6 pin still PASSES (the
+  rigs' launcher retires nobody, so part (c) acts in no rig).
+- G-REAP-COST (vd-node, a reading in a release build, not a gate): one sweep of D-3's reaper with 10 000 live
+  hand-overs and 10 000 dead-owner `Entity` keys that it may reap. Predicted: 50 to 500 ms on `2d38240f` (the walk),
+  under 10 ms after the cure (the index).
+- THE OLDER GATES: vd-node's saga runtime and reconciler tests, vd-sim's saga tests, the crossing matrix, and the
+  sweep's other pins. Predicted: no change (the rigs' launcher retires nobody, and only the spare's revoke changes).
+
+**5. What F8-2 does not do.**
+- It does not shorten the time with no holder: from the galaxy's release (tick 833) to the re-home (about tick 977)
+  no shard simulates the hull, and the pilot's stick moves nothing for about 7 s (F8-1's horizon, D-3's bound).
+- It does not give the spare the dead machine's file ((eeeee), P7).
+- A crossing request toward a destination that the launcher retired, with no latch yet, still starts a hand-over
+  (F1's refusal reads the latch). Its first deadline latches the destination, and F8-1's rules end it. Registered.
+- The reapers' sweeps still pass over the whole directory once each sweep (paced by their intervals, as today).
+  Registered.
+
+**6. The parts.**
+1. `LiveSagas` (`saga_runtime/state.rs`): the hand-overs and the index; its four users in the code (the start, the
+   re-home's start, the end, the restart).
+2. `revoke_dead_holder_keys` (`rlm_runtime.rs`): the launcher's reaper through it; `reconcile_and_drive` takes the
+   index's reader, and the reconciler's system passes `LiveSagas::owns`.
+3. D-3's reaper reads the index (`subject_has_live_saga` goes).
+4. Part (c): the deadline scan takes the launcher's reader and latches each retired party at a due deadline
+   (`LivenessTracker::latch_retired`). The tests keep the scan with no launcher (`scan_deadlines`); the orchestrator
+   calls it with its launcher (`scan_deadlines_with`).
+5. The sweep's spare calls `revoke_dead_holder_keys` with the orchestrator's index.
+6. The gates and the controls of item 4.
+
+**7. A crash of each machine, and the cost.**
+- The orchestrator: the index is built again from the stored hand-overs at its restart (no row), and the launcher's
+  word comes again from the launcher. The latch of a retired party comes again at the first deadline after the
+  restart. Nothing is lost that is not lost today.
+- A shard or the gateway: no change.
+- The cost: one index entry for each live hand-over (a key and an id, about 50 bytes), removed at its end. One lookup
+  for each key that a reaper may revoke, in place of a walk over every live hand-over (D-3's reaper). One read of the
+  launcher's word for each party at each due deadline (four set lookups). No new message, no row and no pass at each
+  tick.
+
+**8. The build and its runs.** Each prediction was written before its run (PH-Q14).
+- THE BUILD (the parts of item 6):
+  - `LiveSagas` (`saga_runtime/state.rs`) holds the live hand-overs and the index by thing. It stores each hand-over's
+    thing at its insert, so no later change of a hand-over can make the index wrong. Its users: the start, the
+    re-home's start, the end, and the restart (`store.rs` builds it again from the stored hand-overs).
+  - `revoke_dead_holder_keys` (`rlm_runtime.rs`): the launcher's reaper calls it; `reconcile_and_drive` takes the
+    index's reader, and the reconciler's system passes `SagaRuntimeRes::owns`. The 31 older calls in the tests pass a
+    reader that owns nothing.
+  - D-3's reaper reads the index; `subject_has_live_saga` is deleted.
+  - Part (c): `scan_deadlines_with` takes the launcher's reader, and `LivenessTracker::latch_retired` latches each
+    retired party at a due deadline. `scan_deadlines` stays as a test helper only (no launcher).
+  - The sweep's spare calls `revoke_dead_holder_keys` with the orchestrator's index.
+  - THE HARNESS CHECKS THE INDEX after each step of each orchestrator (`Topology`'s `hand_overs_are_indexed`): a wrong
+    index stops the run. A control test shows it (a broken index stops the topology).
+  - The gates are in `saga_runtime/tests/reap_owned.rs`.
+- THE RED RUNS on `2d38240f` with the gates' test code (RUN):
+  - G-REAP-OWNED FAILED as predicted: the three keys revoked, 3 reaped.
+  - G-RETIRED-DEATH FAILED as predicted: for the player and for the hull, the promote at t0 + 8 and no re-home in 400
+    steps, the head at the destination at fence 2. With the source retired too: the same, as predicted.
+  - G-D3-OWNED PASSED, as predicted (the same before and after the cure).
+  - G-REAP-COST: 3.89 ms at 1 000 and 308.42 ms at 10 000 live hand-overs (one run; predicted 50 to 500 ms at 10 000).
+- AFTER THE BUILD (RUN):
+  - G-REAP-OWNED PASSES: the owned key stays at its holder at fence 5, the other two keys are revoked, and 2 reaped.
+  - G-RETIRED-DEATH PASSES: for the player and for the hull, the first promote at t0 + 8, the re-home to the source and
+    the order to the destination to demote at t0 + 32, and the head at the source at fence 3. With the source retired
+    too: no re-home in 400 steps, and the head at the destination at fence 2.
+  - G-INDEX FAILED AS WRITTEN at its first run. Its restart came in `Preparing`, and a hand-over that a restart finds in
+    `Preparing` aborts at its first deadline (the restart's own rule, `PrepareTimeout`), so the path ended before the
+    commit. The index held at each step. CORRECTED: the restart moved after the commit (`Demoting`). Then it PASSES.
+  - G-RETIRED-HORIZON PASSES: the latch's anchor at tick 8, the promote at each deadline from tick 8 to tick 144, the
+    first re-home at tick 152, and the player's head at the source at fence 2.
+  - G-REAP-COST after the cure: 0.21, 1.21 and 0.10 ms at 1 000 live hand-overs, and 0.61, 0.49 and 0.82 ms at 10 000
+    (three runs; predicted under 10 ms).
+  - THE N6 PIN PASSES. Its trace: the commit at tick 831 (the head at System 7's shard, fence 5); the galaxy's release
+    at tick 832; the spare takes System 7's realm at tick 887 and leaves the hull's key at fence 5; the re-home to the
+    spare at tick 977 (fence 6); the spare simulates the hull from tick 978. The prediction "the spare holds the hull to
+    the end" FAILED AS WRITTEN: the pilot flies the hull on, into the galaxy at tick 1032 (fence 7) and back to the
+    spare at tick 1170 (fence 8), and the pin's laws hold at each tick. The walker of the same seed ends at tick 827 by
+    (eeeee), as before.
+  - THE CONTROLS, each FAILED as predicted: (1) the index's answer forced to "not owned": G-REAP-OWNED FAILS, and the
+    N6 pin FAILS with L5, L4 (no holder, no copy) and L2 from tick 977; (2) part (c) off: G-RETIRED-DEATH and
+    G-RETIRED-HORIZON FAIL, and the N6 pin PASSES. After each restore every gate passes (the files compared byte for
+    byte).
+  - THE SWEEP'S RUN 17 (the 600 seeds of runs 13 to 16, a release build, 36.78 s): 305 red seeds, as predicted. Seed
+    0x5eed00129 turned green; 0x5eed00059 and 0x5eed000c1 lost their "N3" line (now N11 and N2); no new red seed and
+    no other change; the same 6 seeds with lines that no item names as in run 16. By item: N1 126, N8 106, N2 66, N11
+    64, N4 9, (ssss) 6, N10 3, N3 2 (the form of (eeeee)).
+  - THE PINS: 8 pass and 8 are red by design (7 and 9 on F7-1's build). Only N6's pin changed.
+  - The older gates: vd-node 279 pass (3 timing readings ignored), vd-harness 122 pass, the crossing matrix 54 pass and
+    M4 (f) red as registered. No run hit the harness's new check. Clippy and rustfmt are clean on every changed file.
+- ★ A REVIEW OF THE LOOSE HAND-OVER (read in the code). The index reads each hand-over's thing, so a hand-over that
+  named a realm's key would keep that key from the reapers. Production's loose hand-over names the loose thing's own
+  key (the source's request names `DirectoryKey::Entity`, and `loose_ctx` copies it, since PH48); a player's and a
+  hull's hand-overs name their own keys; a re-home names the key that it moves. So no live hand-over names a realm's
+  key. The test fixture of a loose hand-over (`transient_ctx`) still named the destination realm's key, with a comment
+  that called it production's form: CORRECTED to a loose thing's own key (a crate of debris). The tests that use it
+  pass.
+- ★ FOUND IN THE BUILD, A COST AT EACH TICK, CURED (RUN). An orchestrator that spawns its shards on demand sweeps its
+  reconciler at each tick (`RlmTuning::cloud`, a reconcile interval of one tick), so the launcher's reaper passes over
+  the whole directory at each tick. The first form of `revoke_dead_holder_keys` asked the launcher and the index for
+  every key (one bitwise `&`, for HR5's branches): one lookup of the index for each key at each tick.
+  G-LAUNCHER-PASS-COST, a reading in a release build, was rewritten before its first run so that it reads a real index
+  (1 000 live hand-overs; a key in ten a hull's, a key in ten a realm's, the rest players'; no holder dead; three
+  passes):
+  - the first form: 41.4 to 55.0 ns a key, 0.41 to 0.55 ms at 10 000 keys and 5.62 to 6.49 ms at 100 000 keys
+    (predicted 30 to 150 ns a key: within);
+  - THE FORM KEPT (three filters in order: the key's kind, then the launcher, then the index, so the index is read only
+    for a realm's or a hull's key of a dead holder): 10.3 to 28.5 ns a key, 0.10 to 0.29 ms at 10 000 keys and 2.05 to
+    2.70 ms at 100 000 keys. The prediction (3 to 20 ns a key; 0.03 to 0.2 ms at 10 000 keys; 0.3 to 2 ms at 100 000
+    keys) FAILED AS WRITTEN at 100 000 keys (all three passes) and in the first pass at 10 000 keys; not widened.
+  - On the form kept: vd-node 279 pass, vd-harness 122 pass, clippy clean. Every file of vd-tests ran, with the slow
+    `the_linear_carry_chord_error_sizes_the_placement_skew_cap` skipped as in the earlier full runs: the failures are
+    the 8 red pins, M4 (f) and `frame_conversion_e2e`'s 2 registered reds. The sweep's run 17b is run 17 seed for
+    seed. Control 1 FAILED again as predicted (G-REAP-OWNED; the N6 pin with L5, L4 and L2 from tick 977), and its
+    restore passes.
+  - What is left is the older pass itself, about 2 ms a tick at 100 000 keys (the pass of `2d38240f` asks the same
+    steps in the steady state; read in the code, NOT RUN): registered, D-PHYS-1 (tttttt), its cure proposed as F8-9.
+- A crash of each machine and the cost: as item 7. The pass kept adds nothing at each tick to the pass of `2d38240f`.
+- Registered: D-PHYS-1 (cccccc) CURED; (llllll) AMENDED (the time with no holder, about 7 s in the N6 pin, is its
+  horizon's wait); (ssssss) a crossing toward a retired destination with no latch still starts; (tttttt) the
+  launcher's reaper and the reconcile kernel pass over all their entries at each tick (older).
+- Owed: HR5's coverage of F8-2, and the cluster gates (B74). NEXT (§3.88 section 9): the pause (F8-3), its design
+  first.
+- Example: System 7's computer dies right after a pilot's ship crosses into System 7 from the galaxy. Before F8-2 the
+  reaper of the dead computer's keys removed the ship's key, and the ship was lost. Now the reaper leaves that key: the
+  spare computer takes System 7 at tick 887, the hand-over lands the ship there from its bytes at tick 977, and the
+  pilot flies on.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

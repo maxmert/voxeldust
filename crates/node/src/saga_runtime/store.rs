@@ -8,7 +8,7 @@
 //! Does NOT own: when anything is written. The group-commit barrier decides that, and it is one
 //! barrier per tick — this module only says what the bytes are.
 
-use super::{LiveSaga, NoCopyRun, PendingAbortReply, SagaRuntimeRes};
+use super::{LiveSaga, LiveSagas, NoCopyRun, PendingAbortReply, SagaRuntimeRes};
 use crate::universe_clock::{CeilingClock, ClockAction};
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -249,7 +249,9 @@ pub(crate) fn rehydrate(
             }),
     );
 
-    let mut sagas: BTreeMap<TransferId, LiveSaga> = BTreeMap::new();
+    // ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (a)): the restart builds the index of the live hand-overs by
+    // their thing again with them.
+    let mut sagas = LiveSagas::default();
     for (_k, v) in store.scan(&[StoreKey::SAGA]) {
         let snapshot: SagaSnapshot =
             postcard::from_bytes(&v).expect("decode persisted saga snapshot");

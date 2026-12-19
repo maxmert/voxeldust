@@ -3179,3 +3179,66 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example: System 7's shard dies right after a hull's crossing into it commits. The reaper of the dead shard's keys
   removes the hull's key, which the live hand-over still owns, so the hand-over finds no record, and no shard holds the
   hull (N6). F8-2's aim: the reaper keeps that key, and the re-home lands the hull at System 7's new shard.
+
+### PH61's build: F8-2, N6's cure: a reaper leaves a key that a live hand-over owns, and the launcher's word is a death that the hand-over reads (2026-12-19; NOT A RULING; COMMITTED AND PUSHED on PH62's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.91 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No new field, arm, value, minor or row, so
+  no SL6 question. COMMITTED AND PUSHED on PH62's word.
+- ★ THE RULES: (a) one index of the live hand-overs by their thing (`LiveSagas`, the only way to add or remove a live
+  hand-over; the orchestrator's restart builds it again from the stored hand-overs); (b) a reaper of a dead shard's
+  keys (the launcher's reaper, the sweep's spare, D-3's reaper) leaves each key that a live hand-over names, and the
+  hand-over moves or ends that key by its own rules (before, the launcher's reaper revoked the key of a hull whose
+  crossing had committed, the re-home found no record, and the hull was lost: N6); (c) the launcher's word that a node
+  is retired latches that node at the first deadline of each hand-over that names it, so F8-1's rules act where no
+  notice of a failed send ever comes. No rule names a kind of thing or realm (PH55): a player, a hull and a crate meet
+  them.
+- ★ THE COST (PH35, PH61): one index entry for each live hand-over, removed at its end; one lookup for each key that a
+  reaper may revoke. D-3's reaper lost its walk over every live hand-over for each key (G-REAP-COST: 308 ms at 10 000
+  live hand-overs before, 0.49 to 0.82 ms after). FOUND IN THE BUILD: an orchestrator that spawns its shards on demand
+  sweeps its reconciler at each tick, and the first form of the launcher's reaper read the index for every key (5.6 to
+  6.5 ms a pass at 100 000 keys); the form kept reads it only for a dead holder's realm or hull key (2.05 to 2.70 ms a
+  pass at 100 000 keys, the older pass itself; its prediction FAILED AS WRITTEN, not widened).
+- ★ THE RUNS: every gate PASSES, and each red run FAILED as predicted; both controls FAILED as predicted (control 1
+  again on the form kept). Two predictions FAILED AS WRITTEN (G-INDEX's first restart; the N6 pin's "to the end": the
+  pilot flies the hull on), and so did one reading (the form kept at 100 000 keys). The N6 pin PASSES. The sweep's
+  run 17 (the same 600 seeds): 305 red seeds against 306 in run 16, as predicted; no new red seed; each red seed with a
+  registered item; run 17b on the form kept is run 17 seed for seed. The pins: 8 pass (7 on F7-1's build).
+- ★ A TEST FIXTURE CORRECTED (read in the code): the fixture of a loose hand-over named the destination realm's key and
+  called it production's form; production names the loose thing's own key since PH48. No live hand-over names a realm's
+  key, so the index never keeps a realm's key from a reaper.
+- Registered: D-PHYS-1 (cccccc) CURED; (llllll) AMENDED (the launcher's word now latches at the first deadline; the
+  horizon's wait stands, about 7 s with no holder in the N6 pin); (ssssss) a crossing toward a retired destination with
+  no latch still starts; (tttttt) the launcher's reaper and the reconcile kernel pass over all their entries at each
+  tick (older; its cure proposed as F8-9).
+- Owed: HR5's coverage of F8-2, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): the pause (F8-3), its
+  design first.
+- Example: System 7's computer dies right after a pilot's ship crosses into System 7 from the galaxy. Before F8-2 the
+  reaper of the dead computer's keys removed the ship's key, and the ship was lost. Now the reaper leaves that key: the
+  spare computer takes System 7, about 7 s later the hand-over lands the ship there from its bytes, and the pilot flies
+  on.
+
+## PH62. COMMIT AND PUSH F8-2; PROCEED WITH THE FIXES (2026-12-19)
+
+- The owner, after the track's report on PH61's build (F8-2) and its question ("May I commit F8-2 (the code, the tests
+  and the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that commit to the
+  same branch on the remote?"): *"Yes, proceed with the fixes"*.
+  1. ★ COMMIT AND PUSH: PH61's build, F8-2 (the step 1 plan's §3.91), with D-PHYS-1 (ssssss) and (tttttt) registered
+     and (llllll) amended, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `2d38240f`
+     with no rebase. Nothing merges into `perf` (PH7). The sweep's pins after the commit: 8 pass and 8 are red by
+     design; its six parts stay red by design until their cures.
+  2. ★ THE MARKERS: in the records of F8-2, each "not committed" now reads "committed and pushed on PH62's word".
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 1's
+     F8-3, THE PAUSE: N8 (D-PHYS-1 (ffffff), a realm's self-fence drops its loose things), N10 ((hhhhhh), a false death
+     promotes while the source runs) and N11 ((iiiiii), the gateway fences a session for good). Its design and gates
+     come first (the step 1 plan's §3.92), then its red runs, then the build (PH-Q14). The design reads D-7's declared
+     drop and D-37's cell 1 again; where either is a ruling, the owner's word comes before the build.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F8-2 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cure of
+     (tttttt) (F8-9, proposed). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `fb66e7fe`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example: the orchestrator stops for 3 s while 1 000 crates fly through System 7. Today System 7 fences itself and
+  drops every crate, and the gateway fences each player's session for good. The pause's aim: a fenced realm keeps its
+  things and waits, and a fenced session waits, then goes on or closes.

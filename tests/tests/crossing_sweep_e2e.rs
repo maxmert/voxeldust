@@ -2585,24 +2585,20 @@ impl Sweep {
 
     /// ★ THE SPARE TAKES THE REALM OF A DEAD SHARD (as G-NEW-SHARD's other computer): the dead shard's leases are freed,
     /// and the spare boots with the realm's config and forest and an empty file (the dead machine's file is gone, P7).
+    /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 6 part 5): the leases are freed by the launcher's own revoke
+    /// (`revoke_dead_holder_keys`), which leaves each key that a live hand-over of the orchestrator names.
     fn spare_takes(&mut self, dead: NodeId) {
         let shard = self.shards[&dead].clone();
-        {
-            let directory = &mut world_of(&mut self.topo, ORCH)
-                .resource_mut::<vd_node::orchestrator::DirectoryRes>()
-                .0;
-            let leases: Vec<(DirectoryKey, Fence)> = directory
-                .entries()
-                .filter(|(key, record)| {
-                    matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_))
-                        & (record.authority.node() == dead)
-                })
-                .map(|(key, record)| (*key, record.fence))
-                .collect();
-            for (key, fence) in leases {
-                let _ = directory.revoke(key, fence);
-            }
-        }
+        world_of(&mut self.topo, ORCH).resource_scope(
+            |world, mut directory: bevy_ecs::prelude::Mut<vd_node::orchestrator::DirectoryRes>| {
+                let runtime = world.resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+                let _ = vd_node::rlm_runtime::revoke_dead_holder_keys(
+                    &mut directory.0,
+                    &|node| node == dead,
+                    &|key| runtime.owns(key),
+                );
+            },
+        );
         let config = self.boot_config(dead);
         start_shard(
             &mut self.topo,

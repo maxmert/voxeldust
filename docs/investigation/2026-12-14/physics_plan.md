@@ -469,6 +469,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   robust and scalable solution"; F7-1's commit asked and answered "Commit and push"): F7-1 COMMITTED and PUSHED; THE
   FULL LIST of the fixes; NEXT: N6's cure (F8-2), its design and gates first (the step 1 plan's §3.91), then the pause
   (F8-3), its design first.
+- ★ PH61's BUILD, F8-2 (the step 1 plan's §3.91; NOT A RULING; COMMITTED AND PUSHED on PH62's word): N6 is cured for
+  every thing that crosses. A reaper of a dead shard's keys leaves each key that a live hand-over names, and the
+  launcher's word latches a retired party at the first deadline. Run 17: 305 red seeds against 306 in run 16, each with
+  a registered item. A cost at each tick was found and cured in the build (the first form read the index for every key);
+  the older pass itself is registered ((tttttt), F8-9 proposed). No new field, arm or message. NEXT: the pause (F8-3),
+  its design first. ★ PH62 ("Yes, proceed with the fixes"): F8-2 COMMITTED and PUSHED; NEXT: the pause (F8-3), its
+  design and gates first (the step 1 plan's §3.92).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -643,6 +650,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    acknowledgement forms cured (a promote is acknowledged only by a shard that holds the thing, and a run of "no copy"
    answers brings the thing back from its bytes), with the overtaken end of (ssss); the sweep's run 16 has no loss at a
    promote and no N5 form. NEXT: class 1, N6's cure (F8-2), then the pause (F8-3).
+   ★ PH61's BUILD, F8-2 (the step 1 plan's §3.91; NOT A RULING; COMMITTED AND PUSHED on PH62's word): N6 cured (a reaper
+   leaves a key that a live hand-over owns, and the launcher's word is a death that the hand-over reads); the sweep's
+   run 17 has no hull lost to a reaper. NEXT: class 1, the pause (F8-3), its design first. ★ PH62 ("Yes, proceed with
+   the fixes"): F8-2 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

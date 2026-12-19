@@ -8,9 +8,8 @@
 //! ordering that prevents split-brain — a holder self-fences strictly before anyone may reassign —
 //! is a relationship between budgets, not a property of any one of them.
 
-use super::{LiveSaga, PendingReHome, SagaRuntimeRes};
-use std::collections::BTreeMap;
-use vd_core::{Fence, NodeId, TransferId, UniverseTick};
+use super::{PendingReHome, SagaRuntimeRes};
+use vd_core::{Fence, NodeId, UniverseTick};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::saga::LivenessTuning;
 use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
@@ -122,6 +121,26 @@ impl LivenessTracker {
             .is_some_and(|since| now.0 > since.0.saturating_add(horizon))
     }
 
+    /// ★ F8-2 PART (c) (ruling PH61; the step 1 plan's §3.91 item 3 (c)): THE LAUNCHER'S WORD IS A DEATH. Where the
+    /// launcher states `node` retired (`retired`: it minted `node`, and `node` runs no more, so it never sends again) and
+    /// no latch stands, latch `node` dead with its anchor at `now`, as if a run of notices had latched it at `now`. A
+    /// latch that stands keeps its anchor. A word that was wrong is cleared by the node's next message
+    /// ([`record_ack`](LivenessTracker::record_ack)), as each latch is.
+    ///
+    /// **Example.** The orchestrator starts again after the cloud's pod went down, and the galaxy's computer died with
+    /// that pod. No message goes to it, so no notice comes. At the next deadline of a hand-over that names it, the
+    /// launcher's word latches it, and from then the hand-over's dead-shard rules act on it.
+    pub(crate) fn latch_retired(&mut self, node: NodeId, now: UniverseTick, retired: bool) {
+        if retired {
+            let evidence = self.seen.entry(node).or_insert(UnreachEvidence {
+                consecutive: 0,
+                first_unreachable_tick: now,
+                latched_since: None,
+            });
+            let _ = evidence.latched_since.get_or_insert(now);
+        }
+    }
+
     /// Re-tune the discriminator (the prod config path sets it via `with_tunings`; a test scenario that
     /// needs a specific confirmation margin — e.g. the CSCALE-1 flap cells at `n = 3` — sets it here).
     pub(crate) fn set_tuning(&mut self, tuning: LivenessTuning) {
@@ -192,18 +211,15 @@ pub(crate) fn should_reap_with(
 /// INERT when `reaper_interval_ticks == 0` (the pre-D-3 default). Runs INSIDE the D-6 group-commit barrier
 /// (before the directory reconcile, and immediately before `process_rehome_starts`) so a revoke / a locked +
 /// armed re-home is captured by the same tick's reconcile + commit (durable — never resurrects on a kill-9).
-/// Whether a LIVE saga already owns this subject key's recovery. The standing re-home MUST consult this,
-/// not just `record.in_transfer`: `commit_cas` CLEARS `in_transfer` at the commit point while a
-/// POST-commit `Promoting`/`ReHoming` saga lives on (it re-homes a dead committed owner via
-/// `scan_deadlines`), so a dead-owner key can be UNLOCKED yet still owned by an in-flight saga. Without
-/// this check the reaper would arm a SECOND re-home on that key — a double recovery-arm that steals the
-/// lock and leaks a parked saga (audit `wf_3b9eb7f0`). This makes "one re-home arm per key" an ENFORCED
-/// invariant (the in_transfer lock alone does not, post-commit). O(live sagas) per reapable key — the
-/// reaper is interval-paced; a subject→saga index is the MMO-scale optimization, not built now.
-fn subject_has_live_saga(sagas: &BTreeMap<TransferId, LiveSaga>, subject: DirectoryKey) -> bool {
-    sagas.values().any(|s| s.ctx.subject == subject)
-}
-
+///
+/// A standing re-home of an `Entity` key also asks whether a LIVE hand-over already owns the key's recovery, not just
+/// `record.in_transfer`: `commit_cas` CLEARS `in_transfer` at the commit point while a POST-commit
+/// `Promoting`/`ReHoming` saga lives on (it re-homes a dead committed owner via `scan_deadlines`), so a dead-owner key
+/// can be UNLOCKED yet still owned by an in-flight saga. Without this check the reaper would arm a SECOND re-home on
+/// that key — a double recovery-arm that steals the lock and leaks a parked saga (audit `wf_3b9eb7f0`). This makes
+/// "one re-home arm per key" an ENFORCED invariant (the in_transfer lock alone does not, post-commit). ★ F8-2 (ruling
+/// PH61; the step 1 plan's §3.91 item 3 (b)): the question is one lookup in the index of the live hand-overs by their
+/// thing ([`LiveSagas::owns`](super::LiveSagas::owns)), never a walk over every live hand-over for each key.
 pub(crate) fn reap_lapsed_leases(
     runtime: &mut SagaRuntimeRes,
     dir: &mut DirectoryCore,
@@ -239,9 +255,7 @@ pub(crate) fn reap_lapsed_leases(
             // post-commit `Promoting` saga's key is UNLOCKED (commit_cas cleared the lock) yet still owned
             // by that in-flight saga (which re-homes it itself) — arming a second re-home here would
             // double-arm + leak. Bitwise `&` (HR5: both predicates always evaluated, no short-circuit gap).
-            DirectoryKey::Entity(_)
-                if record.in_transfer.is_none() & !subject_has_live_saga(&runtime.sagas, *key) =>
-            {
+            DirectoryKey::Entity(_) if record.in_transfer.is_none() & !runtime.sagas.owns(*key) => {
                 to_rehome.push(PendingReHome {
                     subject: *key,
                     dead_owner: record.authority.node(),

@@ -11,7 +11,7 @@ use super::{
     DirSnapshot, LiveSaga, NoCopyRun, PendingStart, SagaRuntimeRes, StoreKey, StoreRes,
     ack_to_event, commit_result, deliver, drop_applied_event, encode, handle_crossing_request,
     handle_exterior_crossing_request, handle_transient_crossing_request, process_rehome_starts,
-    reap_lapsed_leases, run_to_quiescence, scan_deadlines, stash_flush, waits_for_its_promote,
+    reap_lapsed_leases, run_to_quiescence, scan_deadlines_with, stash_flush, waits_for_its_promote,
 };
 use crate::orchestrator::{DirectoryRes, UniverseClockRes};
 use bevy_ecs::prelude::{Res, ResMut};
@@ -437,9 +437,13 @@ pub fn drive_sagas_core(
     // exact budget-maturity tick would otherwise be seen too late (the discard would already have fired +
     // tombstoned). This pre-scan latch makes the AwaitAdopt over-discard guarantee HARD (see the latch doc).
     latch_adopted_from_inbox(&mut runtime, &inbox);
+    // The launcher's word (an orchestrator holds a launcher; a node that launches nothing has none): a node that the
+    // launcher minted and that runs no more. D-3's reaper reads it beside the latch (2026-09-06), and ★ F8-2 part (c)
+    // (ruling PH61; the step 1 plan's §3.91 item 3 (c)) the deadline scan latches each retired party of a hand-over.
+    let retired = |node: NodeId| rlm.as_ref().is_some_and(|r| r.retired(node));
     // Slice 2a: fire due deadlines BEFORE the ack loop — a saga that loses its ack this tick still
     // gets its Timeout re-drive/abort next tick (the producer is the R1 backstop, never a wedge).
-    scan_deadlines(&mut runtime, &mut dir.0, &mut outbox, epoch, now);
+    scan_deadlines_with(&mut runtime, &mut dir.0, &mut outbox, epoch, now, &retired);
     for msg in &inbox.0 {
         // `from` is the transport ORIGIN — carried past the class filter because the transient crossing
         // consumer (3f-C) replies to it (a transient has no directory `OwnerRecord`, so the connection it
@@ -680,7 +684,6 @@ pub fn drive_sagas_core(
     // reconcile + the single commit (the revoke is durable this tick as a DELETE; a reaped record never
     // resurrects on a kill-9 — the COMP-2 guarantee). It mutates the directory in RAM; the reconcile then
     // drains the delta set the mutation recorded.
-    let retired = |node: vd_core::NodeId| rlm.as_ref().is_some_and(|r| r.retired(node));
     reap_lapsed_leases(&mut runtime, &mut dir.0, now, &retired);
     // D-37 Slice 3: ARM the standing re-homes the reaper just enqueued — SAME tick, still inside the
     // barrier, so the `lock_transfer` + the armed parked saga are captured by the reconcile + commit below

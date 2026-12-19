@@ -211,12 +211,38 @@ pub(crate) fn overtaken_event(
 /// a still-stale saga re-fires at most once per its deadline window, never every tick (no storm).
 /// O(live sagas)/tick — matches the existing `views()`/`active_transfers()` scans; a deadline-ordered
 /// structure (pop only the due) is a P3/MMO-scale optimization, not built now.
+///
+/// The scan with no launcher's word (the tests): no node is retired by a launcher. The orchestrator's tick calls
+/// [`scan_deadlines_with`] with its launcher.
+#[cfg(test)]
 pub(crate) fn scan_deadlines(
     runtime: &mut SagaRuntimeRes,
     dir: &mut DirectoryCore,
     outbox: &mut OutboundBox,
     epoch: EpochId,
     now: UniverseTick,
+) {
+    scan_deadlines_with(runtime, dir, outbox, epoch, now, &|_node| false);
+}
+
+/// [`scan_deadlines`] with the launcher's word: `retired` states each node that the launcher minted and that runs no
+/// more. ★ F8-2 PART (c) (ruling PH61; the step 1 plan's §3.91 item 3 (c)): at each due deadline of a hand-over, each
+/// of its parties that the launcher states retired is latched dead with its anchor at that deadline
+/// ([`LivenessTracker::latch_retired`](super::LivenessTracker::latch_retired)). The parties are the holder of its
+/// thing, its source, its destination and the owner of the lower realm of its crossing (the realm of the flushed
+/// place). So F8-1's dead-shard rules read one death, whether a run of notices or the launcher's word gave it, and a
+/// retired node is never a re-home's target.
+///
+/// **Example.** A ship's crossing into System 7 committed, and System 7's computer died with the cloud's pod; nothing is
+/// ever sent to it, so no notice comes. At the hand-over's next deadline the launcher's word latches System 7's dead
+/// computer, and past the abort budget and the reassign horizon the hand-over re-homes the ship.
+pub(crate) fn scan_deadlines_with(
+    runtime: &mut SagaRuntimeRes,
+    dir: &mut DirectoryCore,
+    outbox: &mut OutboundBox,
+    epoch: EpochId,
+    now: UniverseTick,
+    retired: &dyn Fn(NodeId) -> bool,
 ) {
     let tuning = runtime.tuning;
     // ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): D-3's reassign horizon, read once a scan (0 where the
@@ -248,6 +274,13 @@ pub(crate) fn scan_deadlines(
                 .map(|p| p.frame.realm())
                 .and_then(|realm| dir.head(DirectoryKey::Realm(realm)))
                 .map(|r| r.authority.node());
+            // ★ F8-2 PART (c) (ruling PH61; §3.91 item 3 (c)): the launcher's word latches each retired party, before
+            // any rule below reads the latch. `liveness` is a field of `runtime` disjoint from `sagas` (a sound partial
+            // borrow, as `roster`'s).
+            let parties = [subject_owner, live.ctx.source, live.ctx.dest];
+            for party in parties.into_iter().chain(pose_realm_owner) {
+                runtime.liveness.latch_retired(party, now, retired(party));
+            }
             // The dead-aware deadline event: a re-drive toward a CONFIRMED-DEAD participant becomes a
             // RESOLUTION instead of looping at a corpse forever. ALL branching lives in the monomorphic
             // `rehome_event_for` helper (see its doc) so this scan stays a branchless dispatch (HR5). The

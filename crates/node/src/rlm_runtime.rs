@@ -344,14 +344,18 @@ impl RlmReconcilerRes {
     /// — the caller commits it in the group-commit barrier, slice 3e); `liveness_dead` is the
     /// orchestrator's `is_latched_dead`. Deterministic given identical inputs (the pure kernel decides;
     /// this only executes).
+    ///
+    /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): `owned` states each key that a live hand-over names
+    /// (the saga runtime's index); the launcher's reaper leaves such a key to its hand-over.
     pub fn reconcile_and_drive(
         &mut self,
         dir: &mut DirectoryCore,
         liveness_dead: &dyn Fn(NodeId) -> bool,
+        owned: &dyn Fn(DirectoryKey) -> bool,
         now: UniverseTick,
         arriving: &BTreeSet<RealmId>,
     ) {
-        self.reap_retired_heads(dir);
+        self.reap_retired_heads(dir, owned);
         // ★ DEAD IS THE LATCH **OR** THE LAUNCHER'S OWN LEDGER (foundation slice 5, 2026-09-06). The
         // latch needs frames to fail; a shard that died with this orchestrator's pod has no address,
         // gets no frames, and would hold its head "running" forever. `RealmSpawner::retired` is the
@@ -481,28 +485,24 @@ impl RlmReconcilerRes {
     /// zombie by the launcher's own truth, whoever wants the realm. One pass over the directory's
     /// realm rows per sweep — the running realms, the same order as the ledger walk the sweep already
     /// makes, never a realm's children. A refused revoke (a transfer lock) stands until the next sweep.
-    fn reap_retired_heads(&mut self, dir: &mut DirectoryCore) {
-        // ★ EVERY KEY A RETIRED SHARD HOLDS, not the realm keys alone (the dormant-then-return hull,
-        // MEASURED 2026-09-20 12:35: the tree drained, the window re-spawned it, and the new hull
-        // addressed its parent as the FIRST planet's node for a minute — "PEER LOCATE UNANSWERED").
-        // A hull learns its parent from its EXTERIOR key (`Ship(hull)`): whoever authors its
-        // placement. The dead planet's exterior lease stood, the new planet's grant at genesis was
-        // refused against it, and the hull read the corpse. The reaper now revokes the exterior
-        // keys of a retired shard with its realm keys, so the new parent's grant lands.
-        let retired: Vec<(DirectoryKey, Fence)> = dir
-            .entries()
-            .filter_map(|(key, record)| match key {
-                DirectoryKey::Realm(_) | DirectoryKey::Ship(_)
-                    if self.spawner.retired(record.authority.node()) =>
-                {
-                    Some((*key, record.fence))
-                }
-                _ => None,
-            })
-            .collect();
-        for (key, fence) in retired {
-            let revoked = dir.revoke(key, fence) == RevokeOutcome::Revoked;
-            self.retired_heads_reaped += u64::from(revoked);
+    ///
+    /// ★ EVERY KEY A RETIRED SHARD HOLDS, not the realm keys alone (the dormant-then-return hull,
+    /// MEASURED 2026-09-20 12:35: the tree drained, the window re-spawned it, and the new hull
+    /// addressed its parent as the FIRST planet's node for a minute — "PEER LOCATE UNANSWERED").
+    /// A hull learns its parent from its EXTERIOR key (`Ship(hull)`): whoever authors its
+    /// placement. The dead planet's exterior lease stood, the new planet's grant at genesis was
+    /// refused against it, and the hull read the corpse. The reaper now revokes the exterior
+    /// keys of a retired shard with its realm keys, so the new parent's grant lands. ★ F8-2 (ruling PH61; the step 1
+    /// plan's §3.91 item 3 (b)): except a key that a live hand-over names (`owned`), which the hand-over moves or ends.
+    fn reap_retired_heads(
+        &mut self,
+        dir: &mut DirectoryCore,
+        owned: &dyn Fn(DirectoryKey) -> bool,
+    ) {
+        let spawner = &*self.spawner;
+        let attempts = revoke_dead_holder_keys(dir, &|node| spawner.retired(node), owned);
+        for (key, outcome) in attempts {
+            self.retired_heads_reaped += u64::from(outcome == RevokeOutcome::Revoked);
             // The launch that put a realm head up is over: drop its minted entry (as a `ForceReap`
             // does), or the pending-launch guard would hold the re-spawn for a whole launch TTL.
             if let DirectoryKey::Realm(rid) = key {
@@ -689,6 +689,41 @@ pub fn record_realm_demands(
     }
 }
 
+/// ★ REVOKE EACH `Realm` AND `Ship` KEY THAT A DEAD HOLDER HOLDS, EXCEPT A KEY THAT A LIVE HAND-OVER OWNS (F8-2;
+/// ruling PH61; the step 1 plan's §3.91 item 3 (b)). The one revoke of a dead holder's keys: the launcher's reaper calls
+/// it with the launcher's word (`dead`: a node that it minted and that runs no more), and the harness's stand-in for a
+/// launcher (a spare that takes a dead shard's realm) calls it with that shard. `owned` states each key that a live
+/// hand-over names (the saga runtime's index, [`SagaRuntimeRes::owns`](crate::saga_runtime::SagaRuntimeRes::owns));
+/// such a key stays at its dead holder until its hand-over moves it (D-37's cell 2, F1, F8-1) or ends it (F6-2's
+/// log-out, F7-1's overtaken end), because a revoke would leave the hand-over's re-home no record to commit against,
+/// and the thing would be lost with its bytes (N6, D-PHYS-1 (cccccc)). A lock refuses a revoke as before (a refused
+/// revoke stands until the next sweep). One pass over the directory, paced by the caller. The pass asks `dead` only for
+/// a `Realm` or `Ship` key, and `owned` only for such a key of a dead holder (§3.91 item 8: the first form asked both
+/// for every key, 41 to 65 ns a key in the steady state, 5.6 to 6.5 ms a pass at 100 000 keys, a pass that the cloud
+/// set runs at each tick). Returns each key that it tried to revoke, with the outcome, in the directory's order.
+///
+/// **Example.** A pilot flies a ship from the galaxy into System 7 as System 7's computer dies; the crossing committed.
+/// The launcher's reaper revokes System 7's realm key and the key of a ship parked there, and it leaves the flying
+/// ship's key, so the hand-over re-homes that ship to System 7's new computer.
+pub fn revoke_dead_holder_keys(
+    dir: &mut DirectoryCore,
+    dead: &dyn Fn(NodeId) -> bool,
+    owned: &dyn Fn(DirectoryKey) -> bool,
+) -> Vec<(DirectoryKey, RevokeOutcome)> {
+    // Three filters in this order, so each reader is asked only where the one before it holds: a player's or a
+    // session's key costs the kind's test alone, and the index is read only for a key that the pass would revoke.
+    let held: Vec<(DirectoryKey, Fence)> = dir
+        .entries()
+        .filter(|(key, _)| matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_)))
+        .filter(|(_, record)| dead(record.authority.node()))
+        .filter(|(key, _)| !owned(**key))
+        .map(|(key, record)| (*key, record.fence))
+        .collect();
+    held.into_iter()
+        .map(|(key, fence)| (key, dir.revoke(key, fence)))
+        .collect()
+}
+
 /// Slice 3e — the orchestrator's realm-lifecycle reconcile SWEEP, chained BETWEEN `drive_sagas_core` (the
 /// reaper + rehome-arm) and `commit_barrier` (the ONE fsync). Reads this tick's post-CAS directory heads +
 /// the D-3 liveness latch, runs the pure kernel decision, and executes it — staging any grant/revoke into
@@ -738,11 +773,14 @@ pub fn reconcile_realm_lifecycle(
         return; // scale cadence: sweep only every `interval` ticks.
     }
     let dead = |node: NodeId| runtime.is_node_latched_dead(node);
+    // ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): the keys that a live hand-over names, read in the saga
+    // runtime's index (one lookup a key); the launcher's reaper leaves them to their hand-overs.
+    let owned = |key: DirectoryKey| runtime.owns(key);
     // THE ARRIVAL SET, read from the same saga runtime this system already borrows, on the same tick,
     // right after `drive_sagas_core` produced it. No message to lose, no countdown to beat.
     let (arriving, expired) = runtime.arriving_dest_realms(now, rlm.tuning().arrival_shield_ticks);
     rlm.report_expired_arrivals(&expired);
-    rlm.reconcile_and_drive(&mut dir.0, &dead, now, &arriving);
+    rlm.reconcile_and_drive(&mut dir.0, &dead, &owned, now, &arriving);
     // RLM 5f-4c: republish the live spawned-node roster so the clock broadcast (next tick) reaches every
     // demand-spawned shard — a node spawned in THIS sweep is included immediately, a reaped one drops next
     // sweep. Assigned (not merged) so the set can only shrink when the roster does (no unbounded growth).
@@ -1396,14 +1434,26 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.spins_requested, 1);
         assert_eq!(
             rlm.launches.minted.get(sys(7).path()).map(BTreeMap::len),
             Some(1)
         );
         // Next sweep: launching (minted, no head) ⇒ NO second spawn (BUG-B).
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(101), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(101),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.spins_requested, 1, "no double-spawn while launching");
         // RLM 5d C-1 idempotency-by-coord.path: a genuinely RE-ISSUED SpinUp on the still-launching coord
         // is ALSO a no-op. The suppression is keyed on the minted node under `sys(7).path()` (the lineage
@@ -1411,7 +1461,13 @@ mod tests {
         // for the path blocks the emit. So a re-issued demand can never orphan a second incarnation.
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(102), Fence(2));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(102), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(102),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.spins_requested, 1,
             "a re-issued SpinUp on a live/launching coord is idempotent (path-keyed, not incarnation-keyed)"
@@ -1467,7 +1523,13 @@ mod tests {
         // reconcile+drive at tick 100 (NONZERO — a post-ClockSync tick).
         let mut rlm = run(vec![demand_frame(&deepest, DemandVerb::SpinUp, 100, 1)]);
         let mut d = dir();
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.spins_requested, 5,
             "one leaf demand spins the whole 5-level home lineage in one sweep"
@@ -1482,7 +1544,13 @@ mod tests {
 
         // A SECOND sweep at the next tick is a NO-OP: the chain is launching (minted, no head) ⇒ nothing
         // re-spawns (idempotent, launching-not-double-spawned).
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(101), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(101),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.spins_requested, 5,
             "second sweep is idempotent — a launching chain is not re-spawned"
@@ -1495,7 +1563,13 @@ mod tests {
             rlm,
             vec![demand_frame(&deepest, DemandVerb::SpinUp, 102, 999)],
         );
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(102), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(102),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.spins_requested, 5,
             "a different parent_fence changes nothing — the fence is carried, never authorising"
@@ -1519,7 +1593,13 @@ mod tests {
         seeded
             .ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        seeded.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        seeded.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             seeded.spins_requested, 0,
             "the recovered launch seed suppresses the re-spawn (path-keyed launch_present)"
@@ -1531,7 +1611,13 @@ mod tests {
         let mut d2 = dir();
         cold.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        cold.reconcile_and_drive(&mut d2, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        cold.reconcile_and_drive(
+            &mut d2,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             cold.spins_requested, 1,
             "an unseeded (genesis) reconciler spawns the demanded realm"
@@ -1544,14 +1630,26 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.launches.minted.get(sys(7).path()).map(BTreeMap::len),
             Some(1)
         );
         // The shard self-grants its head ⇒ the launch reconcile drains the minted node.
         grant(&mut d, RealmId::System(7), 50, 1);
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(102), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(102),
+            &BTreeSet::new(),
+        );
         assert!(
             !rlm.launches.minted.contains_key(sys(7).path()),
             "head appeared ⇒ launch drained (BUG-B)"
@@ -1576,7 +1674,7 @@ mod tests {
             Some(UniverseTick(now.0 - rlm.tuning.teardown_drain_ticks)),
         );
         rlm.ledger.apply_delta(&open);
-        rlm.reconcile_and_drive(&mut d, &|_n| false, now, &BTreeSet::new());
+        rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
         assert_eq!(rlm.teardowns_reaped, 1);
         assert!(
             !head_present(&d, RealmId::System(7)),
@@ -1600,7 +1698,13 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.spins_requested, 1);
         assert_eq!(sp.live_nodes(), BTreeSet::from([NodeId(1000)]));
         // The shard registered (its head is up), then the pod died: the process is simply gone.
@@ -1626,6 +1730,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|_n| false,
+            &|_k| false,
             UniverseTick(100 + cd),
             &BTreeSet::new(),
         );
@@ -1663,6 +1768,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|_n| false,
+            &|_k| false,
             UniverseTick(100 + 2 * cd),
             &BTreeSet::new(),
         );
@@ -1718,7 +1824,13 @@ mod tests {
             .insert(NodeId(2), UniverseTick(1));
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.retired_heads_reaped, 2);
         // The reader the lease reaper uses: the launcher's word on a node it minted, and silence
         // on an anchor it never did.
@@ -1768,7 +1880,13 @@ mod tests {
         let mut rlm = RlmReconcilerRes::with_launch_seed(t, Box::new(sp.clone()), seed);
         let mut d = dir();
         grant(&mut d, RealmId::System(7), seeded.0, 3);
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(5_000), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(5_000),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.boot_ticks_observed_max(),
             0,
@@ -1778,10 +1896,22 @@ mod tests {
         // A fresh fork: minted at 5,000, its head up at 5,050 ⇒ the gauge reads fifty.
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(5_000), Fence(1));
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(5_000), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(5_000),
+            &BTreeSet::new(),
+        );
         let fresh = *sp.live_nodes().iter().max().expect("a fresh shard");
         grant(&mut d, RealmId::System(8), fresh.0, 4);
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(5_050), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(5_050),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.boot_ticks_observed_max(), 50);
     }
 
@@ -1796,6 +1926,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|n| n == NodeId(50),
+            &|_k| false,
             UniverseTick(100),
             &BTreeSet::new(),
         );
@@ -1809,7 +1940,13 @@ mod tests {
             "no spawn the same sweep as the reap"
         );
         // Next sweep: head gone, still demanded ⇒ re-spawn (self-heal).
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(101), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(101),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.spins_requested, 1);
     }
 
@@ -1822,7 +1959,13 @@ mod tests {
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         // Sweep 1: spawn fails ⇒ streak 1.
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.spins_requested, 1);
         assert_eq!(rlm.spins_failed, 1);
         assert_eq!(
@@ -1833,6 +1976,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|_n| false,
+            &|_k| false,
             UniverseTick(100 + cd),
             &BTreeSet::new(),
         );
@@ -1841,6 +1985,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|_n| false,
+            &|_k| false,
             UniverseTick(100 + 2 * cd),
             &BTreeSet::new(),
         );
@@ -1861,7 +2006,13 @@ mod tests {
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         // Sweep 1: spawns (minted 999), NOT live yet, but within the launch TTL ⇒ HELD (a real pod may
         // still be registering — never drop a just-launched node).
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert!(
             rlm.launches.minted.contains_key(sys(7).path()),
             "a fresh launch is held through its TTL grace"
@@ -1871,6 +2022,7 @@ mod tests {
         rlm.reconcile_and_drive(
             &mut d,
             &|_n| false,
+            &|_k| false,
             UniverseTick(100 + ttl),
             &BTreeSet::new(),
         );
@@ -1890,7 +2042,13 @@ mod tests {
             .record_demand(&sys(7), DemandVerb::KeepAlive, UniverseTick(100), Fence(1));
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(100), Fence(1)); // desired, not running
-        rlm.reconcile_and_drive(&mut d, &|_n| false, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|_n| false,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(rlm.running_gauge, 1, "only sys7 has a live head");
         assert_eq!(rlm.desired_gauge, 2, "both are demanded");
     }
@@ -1913,7 +2071,7 @@ mod tests {
             UniverseTick(now.0 - 2),
             Fence(1),
         );
-        rlm.reconcile_and_drive(&mut d, &|_n| false, now, &BTreeSet::new());
+        rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
         assert_eq!(rlm.teardowns_reaped, 0, "quiesce blocks the reap");
         assert!(head_present(&d, RealmId::System(7)));
     }
@@ -2130,7 +2288,13 @@ mod tests {
         // Demand + reconcile at tick 100 ⇒ sys(7) spins up (a node minted AT 100), no head yet ⇒ boot 0.
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(&mut dir, &dead, UniverseTick(100), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut dir,
+            &dead,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.boot_ticks_observed_max(),
             0,
@@ -2143,7 +2307,13 @@ mod tests {
             Fence(1),
             UniverseTick(137),
         );
-        rlm.reconcile_and_drive(&mut dir, &dead, UniverseTick(137), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut dir,
+            &dead,
+            &|_k| false,
+            UniverseTick(137),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.boot_ticks_observed_max(),
             37,
@@ -2152,14 +2322,26 @@ mod tests {
         // A LATER, SHORTER boot does NOT lower the monotone max (the `.max()` keep arm).
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(200), Fence(1));
-        rlm.reconcile_and_drive(&mut dir, &dead, UniverseTick(200), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut dir,
+            &dead,
+            &|_k| false,
+            UniverseTick(200),
+            &BTreeSet::new(),
+        );
         let _ = dir.grant(
             DirectoryKey::Realm(RealmId::System(8)),
             AuthorityRef::Shard(NodeId(51)),
             Fence(1),
             UniverseTick(203),
         );
-        rlm.reconcile_and_drive(&mut dir, &dead, UniverseTick(203), &BTreeSet::new());
+        rlm.reconcile_and_drive(
+            &mut dir,
+            &dead,
+            &|_k| false,
+            UniverseTick(203),
+            &BTreeSet::new(),
+        );
         assert_eq!(
             rlm.boot_ticks_observed_max(),
             37,

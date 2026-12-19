@@ -212,10 +212,124 @@ pub(crate) struct PendingAbortReply {
     pub subject: DirectoryKey,
 }
 
+/// ★ THE LIVE HAND-OVERS, AND ONE INDEX OF THEM BY THEIR THING (F8-2; ruling PH61; the step 1 plan's §3.91 item 3
+/// (a)). This type is the only way to add or remove a live hand-over, so the index never disagrees with the hand-overs:
+/// the start of a hand-over adds it, its end removes it, and the orchestrator's restart builds both again from the
+/// stored hand-overs. Each entry keeps the thing that its hand-over named at its insert (no code changes the thing of
+/// a stored hand-over), and its removal reads that thing, so no entry of the index outlives its hand-over. A question
+/// "does a live hand-over name this thing?" is one lookup, never a walk over the hand-overs.
+///
+/// **Example.** A pilot flies a ship from the galaxy into System 7. While that hand-over lives, the index names the
+/// ship's key, so a reaper of System 7's dead computer leaves the key to the hand-over. When the hand-over ends, the
+/// index forgets the key.
+#[derive(Default)]
+pub(crate) struct LiveSagas {
+    by_id: BTreeMap<TransferId, Indexed>,
+    by_thing: BTreeSet<(DirectoryKey, TransferId)>,
+}
+
+/// One live hand-over, and the thing that the index names for it (its thing at its insert).
+struct Indexed {
+    thing: DirectoryKey,
+    live: LiveSaga,
+}
+
+impl LiveSagas {
+    /// Add the hand-over `transfer`, or put `live` in place of the hand-over of that id. Returns the hand-over that it
+    /// replaced.
+    pub(crate) fn insert(&mut self, transfer: TransferId, live: LiveSaga) -> Option<LiveSaga> {
+        let replaced = self.remove(&transfer);
+        let thing = live.ctx.subject;
+        let _ = self.by_thing.insert((thing, transfer));
+        let _ = self.by_id.insert(transfer, Indexed { thing, live });
+        replaced
+    }
+
+    /// Remove the hand-over `transfer` and its entry in the index. Returns it.
+    pub(crate) fn remove(&mut self, transfer: &TransferId) -> Option<LiveSaga> {
+        let gone = self.by_id.remove(transfer)?;
+        let _ = self.by_thing.remove(&(gone.thing, *transfer));
+        Some(gone.live)
+    }
+
+    /// ★ Whether a live hand-over names `thing` (F8-2; §3.91 item 3 (b)): one lookup in the index.
+    #[must_use]
+    pub(crate) fn owns(&self, thing: DirectoryKey) -> bool {
+        self.by_thing
+            .range((thing, TransferId(0))..=(thing, TransferId(u128::MAX)))
+            .next()
+            .is_some()
+    }
+
+    /// The hand-over `transfer`.
+    #[must_use]
+    pub(crate) fn get(&self, transfer: &TransferId) -> Option<&LiveSaga> {
+        self.by_id.get(transfer).map(|entry| &entry.live)
+    }
+
+    /// The hand-over `transfer`, to change its state (never its thing: see the type's note).
+    pub(crate) fn get_mut(&mut self, transfer: &TransferId) -> Option<&mut LiveSaga> {
+        self.by_id.get_mut(transfer).map(|entry| &mut entry.live)
+    }
+
+    /// Whether the hand-over `transfer` lives.
+    #[must_use]
+    pub(crate) fn contains_key(&self, transfer: &TransferId) -> bool {
+        self.by_id.contains_key(transfer)
+    }
+
+    /// The count of live hand-overs.
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    /// Each live hand-over with its id, in the order of the ids.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&TransferId, &LiveSaga)> {
+        self.by_id
+            .iter()
+            .map(|(transfer, entry)| (transfer, &entry.live))
+    }
+
+    /// Each live hand-over with its id, in the order of the ids, to change its state (never its thing).
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&TransferId, &mut LiveSaga)> {
+        self.by_id
+            .iter_mut()
+            .map(|(transfer, entry)| (transfer, &mut entry.live))
+    }
+
+    /// Each live hand-over, in the order of the ids.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &LiveSaga> {
+        self.by_id.values().map(|entry| &entry.live)
+    }
+
+    /// ★ G-INDEX's check (F8-2; §3.91 item 4): the index holds exactly one entry for each live hand-over, at the thing
+    /// that the hand-over names now. A walk over the hand-overs: for a gate, never for a rule.
+    #[must_use]
+    pub(crate) fn index_holds(&self) -> bool {
+        let named: BTreeSet<(DirectoryKey, TransferId)> = self
+            .by_id
+            .iter()
+            .map(|(transfer, entry)| (entry.live.ctx.subject, *transfer))
+            .collect();
+        named == self.by_thing
+    }
+}
+
+/// The tests read a live hand-over by its id as they read a map.
+#[cfg(test)]
+impl std::ops::Index<&TransferId> for LiveSagas {
+    type Output = LiveSaga;
+
+    fn index(&self, transfer: &TransferId) -> &LiveSaga {
+        &self.by_id[transfer].live
+    }
+}
+
 /// The live-saga set + the trigger queue, resource-wrapped (single writer: this schedule).
 #[derive(Resource, Default)]
 pub struct SagaRuntimeRes {
-    pub(crate) sagas: BTreeMap<TransferId, LiveSaga>,
+    pub(crate) sagas: LiveSagas,
     pub(crate) pending: Vec<PendingStart>,
     /// ★ THIS TICK'S LOOSE STARTS (slice 2's part 2f; the step 1 plan's §3.73 item 4): the hand-overs of loose things
     /// that this tick's requests started, by their ids. `process_loose_starts` drains it at the end of the same tick
@@ -508,6 +622,25 @@ impl SagaRuntimeRes {
         self.sagas.len()
     }
 
+    /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): whether a live hand-over names `key` (one lookup in
+    /// the index of the live hand-overs by their thing). A reaper of a dead holder's keys leaves such a key to its
+    /// hand-over ([`revoke_dead_holder_keys`](crate::rlm_runtime::revoke_dead_holder_keys)).
+    ///
+    /// **Example.** A ship's crossing into System 7 committed, and System 7's computer died. This answers true for the
+    /// ship's key until the hand-over re-homes the ship or ends.
+    #[must_use]
+    pub fn owns(&self, key: DirectoryKey) -> bool {
+        self.sagas.owns(key)
+    }
+
+    /// ★ G-INDEX's check (F8-2; ruling PH61; the step 1 plan's §3.91 item 4): the index of the live hand-overs by their
+    /// thing holds exactly one entry for each live hand-over, at the thing that it names. A walk over the hand-overs: the
+    /// harness asserts it after each step of each orchestrator; never on a tick of the game.
+    #[must_use]
+    pub fn hand_overs_are_indexed(&self) -> bool {
+        self.sagas.index_holds()
+    }
+
     /// THE ARRIVAL SET — every realm a live hand-off is currently delivering someone INTO, so the
     /// lifecycle reconciler can refuse to shut down a place somebody is on their way to.
     ///
@@ -534,7 +667,7 @@ impl SagaRuntimeRes {
         if max_age == 0 {
             return (shielded, expired); // disarmed
         }
-        for (transfer, live) in &self.sagas {
+        for (transfer, live) in self.sagas.iter() {
             let Some(realm) = arrival_dest(live) else {
                 continue;
             };

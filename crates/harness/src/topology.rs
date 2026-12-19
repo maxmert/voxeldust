@@ -223,6 +223,11 @@ pub trait SteppableNode {
     fn loose_book_is_exact(&mut self) -> bool {
         true
     }
+    /// ★ Whether the node's index of its live hand-overs by their thing holds exactly one entry for each live hand-over
+    /// (F8-2; ruling PH61; the step 1 plan's §3.91 item 3 (a)) (default: the node is no orchestrator).
+    fn hand_overs_are_indexed(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -246,6 +251,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn loose_book_is_exact(&mut self) -> bool {
         loose_book_of_is_exact(self.world_mut())
+    }
+    fn hand_overs_are_indexed(&mut self) -> bool {
+        hand_overs_of_are_indexed(self.world_mut())
     }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
@@ -273,6 +281,15 @@ fn loose_book_of_is_exact(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_sim::stub::OwnedTransients>()
         .is_none_or(vd_sim::stub::OwnedTransients::indexes_are_exact)
+}
+
+/// ★ Whether one world's index of its live hand-overs by their thing is exact
+/// ([`vd_node::saga_runtime::SagaRuntimeRes::hand_overs_are_indexed`]); so is a world with no hand-overs (a shard, a
+/// gateway).
+fn hand_overs_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_node::saga_runtime::SagaRuntimeRes>()
+        .is_none_or(vd_node::saga_runtime::SagaRuntimeRes::hand_overs_are_indexed)
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -675,6 +692,7 @@ impl Topology {
             let report = node.step();
             let tokens = node.go_tokens();
             let book_is_exact = node.loose_book_is_exact();
+            let hand_overs_are_indexed = node.hand_overs_are_indexed();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
@@ -684,6 +702,12 @@ impl Topology {
             assert!(
                 book_is_exact,
                 "an index of the book of loose things at {id} is not exact at {tick}"
+            );
+            // ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (a)): no start or end of a hand-over, in any scenario,
+            // leaves the orchestrator's index of its live hand-overs by their thing behind.
+            assert!(
+                hand_overs_are_indexed,
+                "the index of the live hand-overs at {id} is not exact at {tick}"
             );
             self.trace.push(TraceEvent::Stepped {
                 tick,
@@ -955,6 +979,31 @@ mod tests {
         let _ = fabric.register(A);
         let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
         topo.add_node(Box::new(Forgetful));
+        topo.step();
+    }
+
+    /// ★ THE CONTROL OF THE INDEX ASSERTION (F8-2; ruling PH61; the step 1 plan's §3.91 item 4): an orchestrator whose
+    /// index of its live hand-overs is not exact after a step stops the topology at that tick. The game's own check has
+    /// its gate in vd-node (G-INDEX).
+    #[test]
+    #[should_panic(expected = "the index of the live hand-overs at")]
+    fn an_orchestrator_whose_hand_overs_are_not_indexed_after_a_step_stops_the_topology() {
+        struct Unindexed;
+        impl SteppableNode for Unindexed {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn hand_overs_are_indexed(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Unindexed));
         topo.step();
     }
 
