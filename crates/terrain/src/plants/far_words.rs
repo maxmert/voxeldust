@@ -41,8 +41,9 @@ use crate::structure::outcrop::{BlockContacts, ColumnField, drawn_basement, draw
 use crate::structure::{OutcropLaws, PointRock};
 use crate::substance::MATERIALS;
 
-/// ★ THE ROW'S VERSION: bumped when a law the words read or their form changes (the store's words are made again).
-pub const FAR_WORDS_VERSION: u8 = 1;
+/// ★ THE ROW'S VERSION: bumped when a law the words read or their form changes (the store's words are made again; 2: a coarse
+/// cell's sub-cells by the side rows and the flats' run-on by the coarser surface, rulings B414–B415).
+pub const FAR_WORDS_VERSION: u8 = 2;
 /// The store row's first byte.
 pub const FAR_WORDS_FORM: u8 = 0xD1;
 /// The first level a tile's words are computed at: the run-on fold's (512 m cells on the home planet).

@@ -1565,6 +1565,16 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B413 (2026-12-19, "Wait for a grain law" / "Law's flux, gale = full" / "After D1's look"): DUST WAITS FOR THE SOIL STEP'S
     GRAIN LAW (WQ16 (b); the design §20, `examples/dust_census.rs`: dust would lift by law on 85 % of the dry land in its windy
     seasons); when built, the motes' amount the law's flux at Overcast's gale = full, the far haze after the near dust's look.
+    ★ B414 (2026-12-19, "Research sub-cell law first"): the descent checked at every level (the far design §18): the far canopy's
+    128 m law disagrees with the 16 m fold (a plain 0.753 crowns against 0.445; the rung 8/9 wave); a lawful sub-cell soil and flow
+    law researched and benched first, adopted with the drainage expectation in one change and one far-words pass.
+    ★ B415 (2026-12-19, "Yes, bench then adopt" / "Solve the ring"): FLAT ROUTING in the one run-on (Barnes et al. 2014; the plain's
+    16 m flats gathered no water), benched then adopted with the 16 m plants again; THE ADVANCE SOLVES THE COAST'S RING (5 849 km of
+    coast lay on solved tiles' edges facing the rows' sea).
+    ★ B416 (2026-12-19, "1:51-1:54 still a wave change instead of blending through" / "Cloud switch" / "Commit and push"): the cure
+    (the flats by the coarser surface, the 16 m halo 256, the side rows, far words v2) NOT YET APPROVED — the rung 8/9 front over the
+    dissected uplands still seen (§17: the channel lines drawn open over whole 128 m cells; a channel opens only its width's share,
+    folded alike at every rung, owed); THE CLOUDS' FAR/NEAR SWITCH NEXT (measured, cured by law, films); committed and pushed.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

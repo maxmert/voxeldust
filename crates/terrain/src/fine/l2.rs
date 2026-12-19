@@ -189,6 +189,52 @@ fn flow(
     })
 }
 
+/// ★ (A bench's, the sub-cell law of ruling B414: `docs/investigation/2026-12-19/subcell_canopy_sources.md` §1.1 and §4 B1) EACH
+/// 128 m CELL OF THE 128 m TILE `key`: the joint law's rate read back over the drawn 128 m links as the 16 m solve reads it
+/// ([`flow`]'s, m a body year), its bed's erodibility at its drawn height and its rain (m a body year) — `[rate, k, rain]`, row by
+/// row over the tile's cells; `None` for a cell no flow point stands in. `book` the 128 m level's; `None` where a flow cannot be
+/// built (a finished 128 m tile it reads is not held). Four flows, one a quarter of the tile's 8 × 8 nodes, each cell read from
+/// its own quarter's (every node within two of its flow's centre, the flow reaching [`FLOW_NODES`]).
+#[must_use]
+pub fn subcell_inputs(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    book: &FineBook,
+    key: super::l1::TileKey,
+) -> Option<Vec<Option<[f64; 3]>>> {
+    let per = 1i32 << super::level::FineLevel::L1.tile_nodes_shift();
+    let half = per >> 1;
+    let side = book.side() as i32;
+    // (A node's cells along a side as a shift: the tile's side and its nodes are powers of two.)
+    let node_shift = (side as u32).trailing_zeros() - super::level::FineLevel::L1.tile_nodes_shift();
+    let mut out = vec![None; (side * side) as usize];
+    for (qa, qb) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let (ni, nj) = (key.tx * per + qa * half + (half >> 1), key.ty * per + qb * half + (half >> 1));
+        let f = flow(body, lattice, artifact, book, key.face, (ni, nj))?;
+        for (p, c) in f.d.cells.iter().enumerate() {
+            if c.face != key.face.index() {
+                continue;
+            }
+            let (x, y) = (c.i - key.tx * side, c.j - key.ty * side);
+            if x < 0 || y < 0 || x >= side || y >= side {
+                continue;
+            }
+            // (The cell's quarter: its node's place in the tile.)
+            let (na, nb) = (x >> node_shift, y >> node_shift);
+            if (na >= half) != (qa == 1) || (nb >= half) != (qb == 1) {
+                continue;
+            }
+            let slot = &mut out[(y * side + x) as usize];
+            if slot.is_none() {
+                let k = f.d.beds.erodibility_on(f.h[p], f.d.ground(p)).to_f64();
+                *slot = Some([f.rate[p].to_f64(), k, f.rain[p].to_f64()]);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// ★ THE 16 m DOMAIN of the node `key` under the 128 m flow: the flow over the node and [`FLOW_NODES`] each side, and the
 /// 16 m points of the node and its buffer set up by [`super::refine::setup`] (the graph, the drawn 128 m ground, the read,
 /// the rim). The 16 m tile solves on it; the 4 m level's 16 m flow record ([`super::l3`]) is built on it too.

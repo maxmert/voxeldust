@@ -1213,6 +1213,26 @@ impl FineWork {
                 });
             }
         }
+        // ★ THE COAST'S RING (2026-12-19, the descent's straight coasts; the owner: "Solve the ring"): every tile beside a land or
+        // shallow one on its face is solved too — MEASURED (`examples/coast_tiles.rs`): 5 849 km of the home planet's coast lay on
+        // a solved tile's edge facing an unsolved sea tile (the solved ground's land against the 8 km rows' sea, a straight 64 km
+        // line); with the ring every coast lies inside solved ground and the rows begin out in open water — MEASURED after the
+        // advance: 61 332 stored tiles, 0 km of coast on such an edge, no unsolved tile beside a stored one holding land.
+        let tiles_per = ((lattice.edge + (1 << shift) - 1) >> shift) as i32;
+        let ring: Vec<TileKey> = all
+            .iter()
+            .flat_map(|t| {
+                (-1..=1).flat_map(move |dy| {
+                    (-1..=1).map(move |dx| TileKey {
+                        face: t.face,
+                        tx: t.tx + dx,
+                        ty: t.ty + dy,
+                    })
+                })
+            })
+            .filter(|t| t.tx >= 0 && t.ty >= 0 && t.tx < tiles_per && t.ty < tiles_per)
+            .collect();
+        all.extend(ring);
         let centre = |t: &TileKey| -> [f64; 3] {
             let half = 1 << (shift - 1);
             let d = lattice.direction(lattice.index(

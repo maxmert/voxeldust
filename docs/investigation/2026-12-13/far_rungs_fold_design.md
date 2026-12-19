@@ -543,3 +543,111 @@ far fold of that share at every rung (the same view, only coarser: B227), so the
 **THE CLIENT'S DISK.** A changed far-words row keeps the tile's input word, and a client's disk keeps a far record without the
 words' version: a client that cached these tiles before the pass keeps their old words until its tile cache is cleared (the
 captures start empty). A version on the record (or the world move's new word) is owed with the next change of the words.
+
+## 18. The descent checked at every level (2026-12-19; the owner: "check descent on all levels … no sims … show it to me")
+
+The film: 20 000 km to the stand on the soil, the game's defaults (no bench ramp), `client-v22-rb95`, a fresh tile cache
+(`film153/descent_orbit_to_stand_b412.mp4` in the scratch folder, sent as the "before"). No frame-to-frame step above the
+landing (`tools/colour_steps.py`: every step it flags lies in the landing's dive through the crowns and the stand's turn). The
+changes the eye sees are slow fronts and switches:
+
+1. **THE FAR CANOPY'S 128 m LAW AGAINST THE 16 m FOLD** — the rung 8/9 wave and the plains' colour on every far rung.
+   `examples/canopy_levels.rs` on a 128 m tile with all 64 16 m tiles (NegZ 124 56, a plain beside dissected uplands): the
+   client's 128 m plane (rungs 7–8; the far words fold the same law) 0.674 crowns against the fold's 0.504, RMS 0.30 a cell;
+   the plain 0.753 against 0.445, the uplands 0.540 against 0.564, the channel cells +0.35 (every point of a 128 m cell read
+   at its OUTLET's whole upslope area). B371's three readings: no run-on 0.395 (RMS 0.160), the outlet's area 0.832 (0.347),
+   the power law's expectation 0.475–0.572 (0.134–0.140); on a mountain tile the outlet's area holds (0.036) and the power
+   law with β 0.43 does better (0.031). The expectation (Rodríguez-Iturbe's law, β 0.43, 8 quantiles,
+   `patches/drainage_quantiles.patch` in the scratch folder) halves the error but leaves the far canopy flat (sd 0.01 against
+   the fold's 0.07–0.12) and the plain too dense (0.586). RULED B414: the sub-cell law researched first
+   (`docs/investigation/2026-12-19/subcell_canopy_sources.md`), adopted together with the drainage expectation in one change.
+2. **THE PLAIN'S 16 m RUN-ON STOPS ON FLATS** (the sub-cell study's B0): on that plain 30–76 % of a 16 m tile's cells have no
+   lower neighbour, nearly all exact flats of the quarter-metre heights; the run-on passed water only on a strict drop, so the
+   plain gathered none (crowns 0.42–0.45 there against ~0.6 on the uplands, under 1 % flats). RULED B415: FLAT ROUTING
+   (Barnes, Lehman & Mulla 2014 after Garbrecht & Martz 1997, `fine::runon::flat_mask`) benched, then adopted; the 16 m
+   plants computed again once.
+3. **THE SEA'S FAR COAST ON TILE EDGES**: the coast's pieces stand on their full ground (`VD_DEBUG_PIECE_STATE=1/2`,
+   `film90/far_s_c154*`), but `examples/coast_tiles.rs` finds 5 849 km of coast on a solved 128 m tile's edge facing an
+   unsolved sea tile (the solved land against the 8 km rows' sea: a straight 64 km line; 3 955 unsolved tiles beside solved
+   ones, 5 with land). RULED B415: THE COAST'S RING solved by the advance (every tile beside a land or shallow one,
+   `fine_source::ahead_begin`).
+4. **THE CLOUDS' FAR FIELD AGAINST THE NEAR MARCH** (2 000 → 700 km): past a footprint of the shape's repeat the far field
+   draws the place's cover as an unresolved veil (C5's two-state mean); nearer, the shape noise resolves the cumulus, and over
+   the sea the resolved clouds hold less light than the veil (0:58 against 1:06). OPEN: the near field's realized cloud
+   fraction against the cover share, measured next in the clouds.
+5. **THE VALLEYS' OPEN GROUND** (37–11 km): the valley floors drawn open (the river's ground) with hard edges and round lobes
+   between the nodes — the far canopy's family (1), judged again after it.
+6. **THE TREES' HANDOVER** (3 → 0.5 km): the speckle resolves into single crowns with the open streaks in place, the colour
+   greening as the haze thins — no pop seen.
+
+## 19. The far canopy's cure: the flats routed by the coarser surface and the side rows (2026-12-19, rulings B414–B415 benched)
+
+All on the stored home planet with the cluster down, `examples/canopy_levels.rs` (`VD_BENCH_SUBCELL=1` for the variants; the
+plain NegZ 124 56 with all 64 16 m tiles, the mountain NegY 134 14), the 128 m law against the 16 m law folded to the same cells
+(B227), the crowns:
+
+1. **COAST RING DONE.** The advance solved 5 136 tiles beside land and shallow ones (56 196 → 61 332 stored 128 m tiles);
+   `examples/coast_tiles.rs`: coast on a stored tile's edge facing an unsolved sea tile **5 849 km → 0 km** (no unsolved tile
+   beside a stored one holds land).
+2. **BARNES' FLAT ROUTING REFUSED.** Read per run-on window (`patches/flat_routing.patch`, archived), each 16 m tile found its own
+   outlets on a flat far wider than its window: the plain's fold showed the 16 m tiles' SQUARES and radial FANS (B233). The
+   flats are the 8 km world's dead-flat filled plains (B114/B343's registered deposit defect), wider than any window.
+3. **THE TIE BY THE COARSER SURFACE (adopted, `fine::runon::TIE_BY_COARSE`).** A quarter-metre tie is a slope under the heights'
+   quantum; the coarser level's mean surface (each 8 × 8 block's mean read bilinearly, `coarse_surface`) is that slope and the
+   same on every window. The plain's 16 m fold 0.504 → 0.730; no fan; a level flat on a level surface still keeps its own rain.
+4. **THE 16 m HALO 256 (adopted, `runon::HALO_FINE`).** With the flats routed the plain's paths run kilometres and the window's
+   64 cells cut them: the 16 m tiles' edge step (the mean |Δ crowns| of neighbours across an edge over the pairs beside it) 1.04
+   before, 1.17 at 64, **1.05 at 256** — the area at which the law's crowns stand at their plateau (0.832 at 2⁷ cells, 0.836 at
+   2⁸). The 128 m level keeps 64 (the shard's fold; its rows saturate within 32 cells).
+5. **THE SUB-CELL VARIANTS** (the research note §4 B2), trees, with the flats routed:
+
+   | variant | plain 128 m (fold 0.730) | RMS | corr | mountain (fold 0.595) | RMS |
+   |---|---|---|---|---|---|
+   | (a) the outlet's area ×64 (today) | 0.832 | 0.155 | +0.58 | 0.621 | 0.235 |
+   | (b) the network law β 0.43 (the drainage expectation) | 0.572 | 0.190 | +0.74 | 0.581 | 0.218 |
+   | **(c) the side rows** | **0.781** | **0.088** | **+0.81** | 0.610 | 0.232 |
+   | (d) (c) + the steady hillslope soil | = (c) | | | = (c) | |
+   | (e) the two-regime set β 0.43 / 0.5 | 0.751 | 0.109 | +0.48 | 0.603 | 0.227 |
+
+   (d) = (c): the read-back rates are 0–1.3 m/Myr, so `h₀·ln(P₀/e)` stands past the grasses' root depth everywhere (the soil
+   matters only past ~52 m/Myr). B1: the channel head 26–82 cells, so the two-regime's valley share is ~1 % and β does not show.
+   B0 (the fold's own quantile set): under the 128 m cells draining only themselves the 16 m areas stand 12 / 37 / 41 / 9 % in
+   1, 2–3, 4–7, 8 cells (plain) and 16 / 34 / 36 / 12 % (mountain) — the side rows' 12.5 / 25 / 50 / 12.5 %. **ADOPTED (c)**
+   (`plants::field::side_rows`, the game's `SubCell::Rows`): the 128 m plane, the far words' and far canopy's classes, the
+   client's coarse grounds. The drainage expectation (b), named by B414, measured worse once the flats were routed (−0.16).
+6. **THE GAME'S DEFAULTS AFTER (3)–(5)**: the plain 0.781 against 0.732, RMS 0.087 (before: 0.832 against 0.504, RMS 0.347); the
+   mountain 0.610 against 0.595. `PLANTS_VERSION` 4 (the 16 m plants made again on demand), `FAR_WORDS_VERSION` 2 (the pass
+   `examples/far_words.rs` over every stored tile); no tile solved again (the 128 m level's crowns 0.832 with and without the
+   tie: its stored run-on classes stand).
+7. **OPEN — THE MOUNTAIN'S BARE ROCK PLACEMENT.** The mean holds (0.212 against the fold's 0.215) but RMS 0.307 a cell: the 128 m
+   level lays its node's landslide share on whole cells (the lowest potentials), the 16 m level spreads it within them; the
+   128 m crowns' spread 0.28 against the fold's 0.14 (own cells −0.22, channels +0.13). Its sub-cell law (the share of a cell's
+   16 m potentials under the node's threshold) is the next bench.
+8. **THE FIRST FILM ON THE CURE (`orbit155`, `orbit155c9` in the scratch folder) — STARVED, NOT JUDGED.** The far words pass
+   (version 2) wrote all 56 692 tiles (0 refused, 3.7 GB, 4.6 h). The descent then ran with the swap at 1.8 → 14 GB (frames
+   0.4–1.0 s against the previous film's 0.07–0.28 s): `PLANTS_VERSION` 4 left every stored plants record stale, so the shard made
+   them again one at a time during the flight (the client held 0–3 plant tiles against 42–47 before; the trees' stand-in drawn),
+   beside another program's 7.7 GB. **THE PLANTS AHEAD** (`examples/plants_ahead.rs`): with the cluster down, every finished 16 m
+   tile within the trees' reach of a flight's views gets its record by the shard's own code under the shard's own key — VERIFIED
+   byte for byte against the six records the shard made in the flight (14 of 14 the same bytes; ~28 s a record on all cores).
+   Run for the 81 finished tiles within 32 km of the stand (67 made, 14 kept, 1 628 s), then the descent filmed again
+   (`orbit156`, `film156/descent_orbit_to_stand_b415.mp4`): 44–49 plant tiles held (orbit153 42–47), no forget, frames as
+   orbit153's (33 ms median above 4 000 km, 255–267 ms to 100 km, 189 ms on the ground); `tools/colour_steps.py`: NO STEP ABOVE THE
+   LANDING (every step flagged at 132 s or later: the dive through the crowns and the stand's turn — as orbit153). THE LOOK: under
+   60 km the mountain stand reads as before (the cure moves a mountain's crowns 0.621 → 0.610); the far lowland at 1 500 and 600 km
+   no longer reads uniform grey-green over a patchy near band — the open and forested mosaic the near rungs draw now stands at
+   every distance (`film156/lowland_before_after.jpg`). The filled flats (B114/B343's registered deposit defect) read there as open
+   ground with the flats' own outlines, now seen from afar as they were near.
+9. **FOUND IN THE STARVED FILMS — A FAR PLANET FORGOTTEN AT A LONG FRAME (a client defect, registered).** At a frame of 0.4–0.9 s
+   the delivered scene held one row of 26 (`realm_windows.blended` 1) and the desert world's row lapsed past the grace (the
+   interpolation buffer, ~0.1–0.15 s): its ladder was forgotten (`ladders_forgotten` 0 → 4 → 8, at 4 539 / 3 250 km and again at
+   ~1 600 km), every placement moved (874–1 334) and that frame drew the planet DARK or BLACK without the star (the sun's disc
+   read 1.74° for a frame); the eye's adaptation then overexposed the next frame to WHITE. Never in `orbit153` (no forget, no
+   frame over 0.3 s above the landing). The grace is a time while a starved client's frames are longer than it: the cure is
+   owed (a row lapses by the scenes delivered, not by the clock alone; a frame with an incomplete scene draws the last whole one).
+10. **THE CLOUDS' FAR/NEAR SWITCH MEASURED (`VD_CLOUDS_DEBUG=9`, the near field forced at every height).** At the same places
+    and heights the far field draws broad bright decks over the sea where the near field draws sparse cumulus speckle (3 000 /
+    2 000 / 1 600 km); between 1 600 and 900 km the decks fade out as the near field takes over — the cover the eye sees changes
+    in the descent. (`film155/clouds_switch_sheet.jpg`: the previous film, this one, the near field forced.) The two fields'
+    mean cover and brightness must agree at the hand-over; the cause (the parent field's cover against the cover map's, or the
+    near march's sub-pixel cumulus from afar) is the next clouds bench.

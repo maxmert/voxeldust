@@ -291,6 +291,23 @@ fn main() {
         .filter(|k| !finished_only || finished.contains(k))
         .step_by(every)
         .collect();
+    // (`--resume`: a tile whose stored words row already holds this build's version is left as it is — a stopped pass goes on.)
+    if args.iter().any(|a| a == "--resume") {
+        let before = tiles.len();
+        tiles.retain(|key| {
+            let at = FineAt {
+                form: FineForm::FarWords,
+                input,
+                level: FineLevel::L1.id(),
+                face: key.face.index(),
+                tx: key.tx as u32,
+                ty: key.ty as u32,
+            };
+            !matches!(read_fine_record(&store, &at), Ok(Some(row))
+                if row.get(1) == Some(&vd_terrain::plants::far_words::FAR_WORDS_VERSION))
+        });
+        println!("--resume: {} tiles already hold version {}", before - tiles.len(), vd_terrain::plants::far_words::FAR_WORDS_VERSION);
+    }
     if let Some(n) = limit {
         tiles.truncate(n);
     }
@@ -359,13 +376,14 @@ fn main() {
             }
             held.insert(*key, got);
         }
+        // (Each worker takes the batch's next tile — a finished tile's 128 m cells cost tens of a copy's, so fixed parts left the
+        // other workers idle behind one; each tile's words are the same whichever worker makes them.)
+        let next = std::sync::atomic::AtomicUsize::new(0);
         let rows: Vec<(TileKey, Option<Vec<u8>>)> = std::thread::scope(|s| {
-            let chunk = batch.len().div_ceil(threads).max(1);
-            let handles: Vec<_> = batch
-                .chunks(chunk)
-                .map(|part| {
-                    let (lattice, artifact, laws, outcrop, columns, book, held) =
-                        (&lattice, &artifact, &laws, &outcrop, &columns, &book, &held);
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let (lattice, artifact, laws, outcrop, columns, book, held, next) =
+                        (&lattice, &artifact, &laws, &outcrop, &columns, &book, &held, &next);
                     s.spawn(move || {
                         let mut field = vd_terrain::plants::field::LawField::new(
                             std::sync::Arc::clone(laws),
@@ -373,7 +391,7 @@ fn main() {
                             sub,
                             artifact.sea_m,
                         );
-                        part.iter()
+                        std::iter::from_fn(|| batch.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
                             .map(|key| {
                                 let row = held.get(key).cloned().flatten().and_then(|f| {
                                     let (copies, classes) = (&f.copies, f.classes.as_deref());

@@ -7261,3 +7261,46 @@ the threshold more than 1 % of its time. The terrain holds ground kinds, no grai
 (Recommended)"**): NO DUST UNTIL THE SOIL STEP GIVES THE GROUND'S GRAIN BY LAW (WQ16 (b); no named Earth grains per kind);
 WHEN BUILT, the motes' amount is the law's flux as a share of its value at Overcast's own gale (16 m/s) on the same bed, and
 the far dust haze (D2) follows the near dust's (D1) look.
+
+## B414 — THE FAR CANOPY'S SUB-CELL LAW RESEARCHED FIRST (2026-12-19; the descent check)
+
+**Context.** The owner asked to check the descent at every level, from far orbit to the stand on the soil, with no stand-ins.
+The film's changes measured (the far design §18): the rung 8/9 wave and the plains' far colour are the 128 m canopy law
+against the fold of the 16 m law (a plain 0.753 crowns against 0.445; the channel cells +0.35); Rodríguez-Iturbe's drainage
+expectation halves the error (RMS 0.30 → 0.14) but flattens the far canopy and leaves the plain too dense.
+
+**Ruling** (the owner: **"Research sub-cell law first (Recommended)"**): a lawful sub-cell distribution of the soil and the
+flow inside a 128 m cell researched and benched first, then adopted with the drainage correction in ONE change and ONE pass
+of the far words, with pairs at the wave.
+
+## B415 — FLAT ROUTING IN THE RUN-ON; THE COAST'S RING SOLVED (2026-12-19; the descent check)
+
+**Context.** The sub-cell study's first bench (B0): the plain's 16 m run-on stopped on flats (30–76 % of the cells, the
+quarter-metre heights' ties), so the near law drew a plain gathering no water — the far rungs could not match it lawfully. The
+straight coasts: 5 849 km of the home planet's coast on solved 128 m tiles' edges facing unsolved sea tiles drawn from the rows.
+
+**Ruling** (the owner: **"Yes, bench then adopt (Recommended)"**, **"Solve the ring (Recommended)"**): FLAT ROUTING (Barnes,
+Lehman & Mulla 2014 after Garbrecht & Martz 1997) in the one run-on code of both hosts, benched on the plain with renders,
+then adopted with the 16 m plants computed again; THE ADVANCE SOLVES THE COAST'S RING (every tile beside a land or shallow
+one), then the coast filmed again.
+
+**Built and measured (the far design §18–§19).** The ring solved (0 km of coast on a tile's edge). Barnes' flat routing benched and
+REFUSED (per window it drew 16 m tile squares and radial fans — B233); in its place the flats pass their water down the COARSER
+SURFACE (each 8 × 8 block's mean read bilinearly, the same on every window; a level flat keeps its own rain), the 16 m halo 256, and
+the 128 m level's SIDE ROWS (each cell's hillslope cells, Quinn/Ducharne — the drainage expectation measured worse once the flats
+were routed); the plain 0.832 against the fold's 0.504 (RMS 0.347) → 0.781 against 0.732 (RMS 0.087). `PLANTS_VERSION` 4,
+`FAR_WORDS_VERSION` 2 (every stored tile's words written again). The plants' records round the descent's stand made ahead by
+`examples/plants_ahead.rs` (the shard's own bytes, verified 14 of 14).
+
+## B416 — THE DESCENT'S WAVE STILL SEEN; THE CLOUDS' SWITCH NEXT; COMMIT AND PUSH (2026-12-19)
+
+**Context.** The descent from 20 000 km to the soil on the cure (`film156/descent_orbit_to_stand_b415.mp4`): no colour step above
+the landing by `colour_steps.py`, the far lowland's open/forest mosaic the near rungs' at every distance; found beside it the
+clouds' far/near switch (the far decks over the sea fading 1 600 → 900 km) and, on starved frames only, a far planet's ladder
+forgotten with one frame drawn without the star.
+
+**Ruling** (the owner: **"1:51-1:54 still a wave change instead of blending through"**, **"Cloud switch (Recommended)"**, **"Commit
+and push"**): THE CURE NOT YET APPROVED — the front at 106 → 81 km (rungs 8/9 over the dissected uplands) is still seen: §17's
+carrier, the canopy law's channel lines drawn open over whole 128 m cells, which no far fold holds; its lawful cure (a channel opens
+its own width's share of a cell, folded alike at every rung) is owed with the cure's approval; THE CLOUDS' FAR/NEAR SWITCH NEXT
+(measured, then cured by law, films before and after); the day's work COMMITTED AND PUSHED.

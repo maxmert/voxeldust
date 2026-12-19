@@ -663,7 +663,6 @@ pub fn draws_canopy() -> bool {
 
 /// The run-on plane's halo (cells of its level round a tile): the inflow of up to this far uphill is counted — the planet's shard's
 /// fold routes the same window (ruling B377, [`vd_terrain::fine::runon::HALO`]).
-const RUNON_HALO: i64 = vd_terrain::fine::runon::HALO as i64;
 
 /// What the laws read on one ground of one realm.
 struct Laws {
@@ -1487,6 +1486,10 @@ const SRC_FAR_WORDS: usize = SRC_FAR_FOLD;
 #[derive(Clone, Copy, Debug)]
 enum Ground {
     One((f64, f64, Option<f64>, f64)),
+    /// ★ A COARSE CELL's ground (rulings B414–B415, the far design §19): its height, its OUTLET's whole upslope area (16 m cells),
+    /// its topsoil's capacity and its dry share — the law read over its 16 m sub-cells' side rows
+    /// ([`vd_terrain::plants::field::side_rows`]), as the generator's 128 m plane reads it.
+    Coarse((f64, f64, Option<f64>, f64)),
     Classes {
         z: f64,
         dry: f64,
@@ -1502,7 +1505,7 @@ impl Ground {
     /// (A bench's reading: the height, the upslope area — the classes' weighted mean — and the dry share.)
     fn reading(self) -> (f64, f64, f64) {
         match self {
-            Ground::One((z, upslope, _, dry)) => (z, upslope, dry),
+            Ground::One((z, upslope, _, dry)) | Ground::Coarse((z, upslope, _, dry)) => (z, upslope, dry),
             Ground::Classes { z, dry, classes } => {
                 (z, classes.iter().map(|(w, a)| w * a).sum(), dry)
             }
@@ -1534,7 +1537,7 @@ fn word_parts(book: &FineBook, face: Face, u: f64, v: f64, k: u32) -> Option<[f6
 impl Field<'_> {
     /// The run-on plane of the tile `(tx, ty)` of `book` on `face`: each cell's multiple-flow upslope cells
     /// ([`vd_terrain::fine::runon::runon_cells`], one implementation with the planet's shard's fold: ruling B377) over the tile
-    /// and a [`RUNON_HALO`] of cells round it from the tiles beside it where held.
+    /// and its level's halo of cells round it from the tiles beside it where held ([`vd_terrain::fine::runon::halo_of`]).
     fn runon_plane(
         &mut self,
         book: &FineBook,
@@ -1572,11 +1575,9 @@ impl Field<'_> {
             self.runon.insert((level, tx, ty), p.clone());
             return p;
         }
-        let w = side + 2 * RUNON_HALO;
-        let (x0, y0) = (
-            i64::from(tx) * side - RUNON_HALO,
-            i64::from(ty) * side - RUNON_HALO,
-        );
+        let halo = vd_terrain::fine::runon::halo_of(book.level()) as i64;
+        let w = side + 2 * halo;
+        let (x0, y0) = (i64::from(tx) * side - halo, i64::from(ty) * side - halo);
         let mut h = Vec::with_capacity((w * w) as usize);
         let mut held = 0usize;
         for y in 0..w {
@@ -1588,8 +1589,8 @@ impl Field<'_> {
                     book.sample0(face, cx, cy)
                 };
                 if z.is_some()
-                    && (RUNON_HALO..RUNON_HALO + side).contains(&x)
-                    && (RUNON_HALO..RUNON_HALO + side).contains(&y)
+                    && (halo..halo + side).contains(&x)
+                    && (halo..halo + side).contains(&y)
                 {
                     held += 1;
                 }
@@ -1600,7 +1601,7 @@ impl Field<'_> {
         // trees, MEASURED: the whole-tile demand drew a straight forest edge at the treeline.)
         // ★ The square's areas by the one function the planet's shard folds (ruling B377: `vd_terrain::fine::runon::inner_areas`).
         let plane = (held > 0)
-            .then(|| vd_terrain::fine::runon::inner_areas(&h, side as usize, RUNON_HALO as usize))
+            .then(|| vd_terrain::fine::runon::inner_areas(&h, side as usize, halo as usize))
             .flatten()
             .map(|area| Arc::new(area.iter().map(|&a| a as f32).collect()));
         {
@@ -2068,10 +2069,10 @@ impl Field<'_> {
         let mut crowns = 0.0;
         for (b, &n) in counts.iter().enumerate() {
             if n > 0 {
-                let c = self
-                    .parts_on((z, class_area(b) * per, None, dry), nodes)
-                    .map_or(0.0, |p| p.0);
-                crowns += f64::from(n) / whole * c;
+                for (q, a) in vd_terrain::plants::field::side_rows(class_area(b) * per) {
+                    let c = self.parts_on((z, a, None, dry), nodes).map_or(0.0, |p| p.0);
+                    crowns += f64::from(n) / whole * q * c;
+                }
             }
         }
         Some(crowns)
@@ -2083,9 +2084,21 @@ impl Field<'_> {
     fn parts_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, f64, f64, f64)> {
         match ground {
             Ground::One(g) => self.parts_on(g, nodes),
+            Ground::Coarse((z, outlet, cap, dry)) => {
+                let mut sum = (0.0, 0.0, 0.0, 0.0);
+                for (w, a) in vd_terrain::plants::field::side_rows(outlet) {
+                    let p = self.parts_on((z, a, cap, dry), nodes)?;
+                    sum = (sum.0 + w * p.0, sum.1 + w * p.1, sum.2 + w * p.2, sum.3 + w * p.3);
+                }
+                Some(sum)
+            }
             Ground::Words(p) => Some((p[0], p[1], p[2], p[3])),
             Ground::Classes { z, dry, classes } => {
                 let mut sum = (0.0, 0.0, 0.0, 0.0);
+                // ★ Each class a 128 m cell's whole area, read over its 16 m sub-cells' side rows.
+                let classes = classes.iter().filter(|(w, _)| *w > 0.0).flat_map(|&(w, a)| {
+                    vd_terrain::plants::field::side_rows(a).map(move |(q, aq)| (w * q, aq))
+                });
                 for (w, a) in classes {
                     if w > 0.0 {
                         let p = self.parts_on((z, a, None, dry), nodes)?;
@@ -2200,9 +2213,22 @@ impl Field<'_> {
     fn shrub_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, bool, f64)> {
         match ground {
             Ground::One(g) => self.shrub_on(g, nodes),
+            Ground::Coarse((z, outlet, cap, dry)) => {
+                let (mut share, mut wet, mut height) = (0.0, 0.0, 0.0);
+                for (w, a) in vd_terrain::plants::field::side_rows(outlet) {
+                    let (s, is_wet, h) = self.shrub_on((z, a, cap, dry), nodes)?;
+                    share += w * s;
+                    wet += w * f64::from(u8::from(is_wet));
+                    height = h;
+                }
+                Some((share, wet >= 0.5, height))
+            }
             Ground::Words(p) => Some((p[4], p[6] >= 0.5, p[5])),
             Ground::Classes { z, dry, classes } => {
                 let (mut share, mut wet, mut height) = (0.0, 0.0, 0.0);
+                let classes = classes.iter().filter(|(w, _)| *w > 0.0).flat_map(|&(w, a)| {
+                    vd_terrain::plants::field::side_rows(a).map(move |(q, aq)| (w * q, aq))
+                });
                 for (w, a) in classes {
                     if w > 0.0 {
                         let (s, is_wet, h) = self.shrub_on((z, a, None, dry), nodes)?;
@@ -2369,6 +2395,8 @@ impl Field<'_> {
         // its plane cannot be made (the tile's level 0 not held), the place's own rain as before (`VD_BENCH_COARSE_RUNON=0` the
         // control).
         let mut fine = None;
+        // ★ Whether the ground came from a coarser level's own run-on: its cells read over their side rows (`Ground::Coarse`).
+        let mut coarse_cell = false;
         let r16 = vd_terrain::fine::level::FineLevel::L2.rung();
         for (k, book) in books.into_iter().enumerate() {
             let Some(book) = book else {
@@ -2390,6 +2418,7 @@ impl Field<'_> {
             if let Some((z, upslope)) = got {
                 let cap = self.sample(book, face, u, v).map(|(_, c, _)| c);
                 fine = Some(((z, upslope, cap), dry_share(book, face, u, v)));
+                coarse_cell = k != 0 && upslope > 1.0;
                 self.src_last = if k == 0 {
                     0
                 } else if upslope > 1.0 {
@@ -2460,7 +2489,11 @@ impl Field<'_> {
                 (z / w, 1.0, None)
             }
         };
-        Some(Ground::One((z, upslope, cap, dry)))
+        Some(if coarse_cell {
+            Ground::Coarse((z, upslope, cap, dry))
+        } else {
+            Ground::One((z, upslope, cap, dry))
+        })
     }
 
     /// A node's OPEN ground's form (B297): BIOME1 at its row's air and today's α (`min(1, P/PET)`), a forest form's open ground
@@ -3243,6 +3276,95 @@ impl Field<'_> {
             side: book.side(),
             cells,
         })
+    }
+
+    /// ★ (A bench's, the descent's rung 8/9 front, 2026-12-19) THE CANOPY PLANE'S CELLS of the tile `(tx, ty)` of `level` on
+    /// `face` by `law` — the 128 m level's own plane the client draws at rungs 7–8 as well as the 16 m one; `None` while the
+    /// tile is not held.
+    pub fn canopy_plane_cells_at(
+        &mut self,
+        level: vd_terrain::fine::level::FineLevel,
+        face: Face,
+        (tx, ty): (i32, i32),
+        law: PlaneLaw,
+    ) -> Option<PlaneCells> {
+        let artifact = self.artifact;
+        let book: &FineBook = level_book(artifact, level)?;
+        if Self::held_mask(book, face, tx, ty) & (1 << 4) == 0 {
+            return None;
+        }
+        // (The game's own builder for the table — the generator's law, as `canopy_plane` builds it; the client's law for `Exact`.)
+        let cells = if law == PlaneLaw::Table {
+            vd_terrain::plants::field::LawField::new(
+                Arc::clone(&self.field_laws),
+                (self.lattice, &**self.artifact.tiles()),
+                self.words,
+                self.artifact.head.sea_m,
+            )
+            .tile_plane(book, face, (tx, ty))
+        } else {
+            self.plane_cells(book, face, (tx, ty), law, &mut [])
+        };
+        Some(PlaneCells {
+            side: book.side(),
+            cells,
+        })
+    }
+
+    /// ★ (A bench's, ruling B414) [`Field::canopy_plane_cells_at`]'s table plane with the coarse cells read by the sub-cell `law`
+    /// over the tile's cells' `inputs` (`vd_terrain::fine::l2::subcell_inputs`); `None` while the tile is not held.
+    pub fn canopy_plane_cells_subcell(
+        &mut self,
+        level: vd_terrain::fine::level::FineLevel,
+        face: Face,
+        (tx, ty): (i32, i32),
+        (law, inputs): (vd_terrain::plants::field::SubCell, Vec<Option<[f64; 3]>>),
+    ) -> Option<PlaneCells> {
+        let artifact = self.artifact;
+        let book: &FineBook = level_book(artifact, level)?;
+        if Self::held_mask(book, face, tx, ty) & (1 << 4) == 0 {
+            return None;
+        }
+        let mut field = vd_terrain::plants::field::LawField::new(
+            Arc::clone(&self.field_laws),
+            (self.lattice, &**self.artifact.tiles()),
+            self.words,
+            self.artifact.head.sea_m,
+        );
+        field.set_subcell(law, inputs);
+        Some(PlaneCells {
+            side: book.side(),
+            cells: field.tile_plane(book, face, (tx, ty)),
+        })
+    }
+
+    /// ★ (A bench's) the run-on plane (each cell's multiple-flow upslope cells, the level's own) and the dry share of each cell
+    /// of the tile `(tx, ty)` of `level` on `face`, as the canopy law reads them; `None` while the tile is not held.
+    pub fn runon_and_dry_at(
+        &mut self,
+        level: vd_terrain::fine::level::FineLevel,
+        face: Face,
+        (tx, ty): (i32, i32),
+    ) -> Option<(Vec<f32>, Vec<f64>)> {
+        let artifact = self.artifact;
+        let book: &FineBook = level_book(artifact, level)?;
+        let side = book.side();
+        let runon: Vec<f32> = self
+            .runon_plane(book, face, tx, ty)?
+            .iter()
+            .map(|&a| a as f32)
+            .collect();
+        let mut dry = Vec::with_capacity(side * side);
+        for y in 0..side {
+            for x in 0..side {
+                let (u, v) = (
+                    f64::from(tx) * side as f64 + x as f64 + 0.5,
+                    f64::from(ty) * side as f64 + y as f64 + 0.5,
+                );
+                dry.push(dry_share(book, face, u, v));
+            }
+        }
+        Some((runon, dry))
     }
 
     /// ★ READ THE CANOPY PLANES AHEAD (ruling B379, the owner: "Tabulate + ahead"): while the builder ahead runs

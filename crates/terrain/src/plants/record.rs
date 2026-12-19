@@ -16,8 +16,9 @@ use crate::plants::rocks::RockField;
 
 /// The record's first byte.
 pub const PLANTS_FORM: u8 = 0x50;
-/// ★ THE PLANTS' LAW'S VERSION: a record made under another is made again (3: the rocks' field joins the record, B389).
-pub const PLANTS_VERSION: u32 = 3;
+/// ★ THE PLANTS' LAW'S VERSION: a record made under another is made again (3: the rocks' field joins the record, B389; 4: the
+/// run-on's flats routed by the coarser surface and its 16 m halo by the law's plateau, rulings B414–B415).
+pub const PLANTS_VERSION: u32 = 4;
 
 /// One standing plant: its cell on its level, counted from the tile's first cell there, and its candidate; a tree's layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
