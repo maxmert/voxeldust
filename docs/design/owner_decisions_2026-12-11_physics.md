@@ -4008,3 +4008,84 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example ((kk), as registered): a static node that holds System 8 dies for good while a hull is parked in System 8. The
   hull's key stays with the dead node, so System 8's new shard keeps the hull's row but can never hold the hull, and it
   reads that row at each tick.
+
+### PH73's build: F7-8, (kk) with (eeeeeee) and (fffffff): the force-reap of a dead holder's realm takes each other key of that holder with it (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH74's word)
+
+- The track's build under PH73's PROCEED (the step 1 plan's §3.103). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part
+  asks SL6.
+- ★ THE DESIGN'S FACTS (§3.103 item 2): three reapers act on a dead holder's keys. The launcher's reaper revokes each
+  `Realm` and `Ship` key of a node that the launcher minted and that runs no more, except a key that a live hand-over
+  owns (F8-2). The reconciler's force-reap revokes the realm head of a dead holder at the latch, and the realm's key
+  only. D-3's lease reaper leaves `Realm` and `Ship` keys. So the keys of a minted node go one sweep after its
+  force-reap, before any new shard of its realm starts, and the keys of a node that the launcher did not start (an
+  anchor) stay for ever: (kk). No shipped shape reaches (kk) (the orchestrator refuses a demand-spawning launcher beside
+  a static forest, and k3d and the Demand shape have no static shard), but the rigs of the armed reconciler do
+  (`arrival_race_e2e.rs`, `realm_lifecycle_e2e.rs`). A minted shard opens the same realm file in the dev cluster; in k3d
+  no shard opens a realm store at all ((sssssss)).
+- ★ (a) THE FORCE-REAP TAKES EACH OTHER KEY OF THE DEAD HOLDER (the cure of (kk) and (fffffff)): in the sweep in which a
+  force-reap's revoke of a realm head lands, the reconciler revokes each other `Realm` and `Ship` key of that holder,
+  except a key that a live hand-over owns, with the launcher's own revoke (`revoke_dead_holder_keys`). These revokes are
+  in the same sweep as the head's, so in the same commit, and before any `SpinUp` of the realm. A holder whose head's
+  revoke was refused (a lock) keeps its keys until a later sweep.
+- (b) NOT BUILT: (eeeeeee) (the grant after a revoke to the realm with the newest row). Each form needs new data (an SL6
+  question) or a kept record of each revoked key that ends only when the newest row comes back, which would strand a
+  hull where that row's file is gone (k3d; the sweep's spare). Registered for P7's durable store and D-37's Slice 4.
+- (c) NOT BUILT: the force-reap's own timing for an anchor ((ttttttt)). Part (a) moves the hulls' keys with the realm
+  head and makes nothing earlier.
+- No kind of thing or realm is named: part (a) acts on each `Realm` and `Ship` key of a dead holder (a planet, a star
+  system, a galaxy, a hull's realm, any hull).
+- THE RUNS: gates 1 and 3 FAILED on the scaffold as predicted, gate 2 PASSED as predicted, and gate 4 PASSED at (i) and
+  FAILED at (ii) and (iii) as predicted. After the build every gate PASSES: the reconciler asks for the dead planet
+  again 1 tick after the latch, the parked hull's key has no record at that tick, and the planet's new shard gets the
+  hull's key at fence 6 (before: the key named the dead shard for ever). The three controls FAILED as predicted (control
+  2 changed two more values that its prediction did not name). vd-node 299, vd-sim 958, vd-harness 122 and
+  vd-connection-plane 318 PASS, as predicted. The pins: 19 PASS and 4 red by design. The sweep's run 29 is run 28, seed
+  for seed (113 red seeds, each one with a registered item), as predicted. vd-tests whole: 224 PASS and 10 red by
+  design. Clippy's first run found one complex type in gate 4's test (NOT PREDICTED), CORRECTED with a type alias; then
+  clippy is clean.
+- THE COST (MEASURED, G-REAP-KEYS-COST, a release build): one sweep with one force-reap over 100 000 keys takes 1.55 to
+  2.25 ms more than a sweep with none (the prediction 1.5 to 4 ms). Only a death causes such a sweep: no pass at each
+  tick, no message, no row and no byte on a thing. A crash of each machine loses what it lost before; the revokes commit
+  with the realm head's revoke in one write, or none of them commits.
+- Registered: (kk) and (fffffff) CURED; (eeeeeee) NOT CURED (part (b)'s reason); NEW (sssssss), THE SHARDS OF K3D HAVE
+  NO REALM STORE (class 1 in k3d; its cure a change of the deployment, the owner's word), and NEW (ttttttt), THE
+  FORCE-REAP OF AN ANCHOR COMES AT THE LATCH (no shipped shape). Owed: HR5's coverage of F7-8, and the cluster gates
+  (B74). NEXT (§3.88 section 9): class 3's F6-4 ((vvvv), with N5's watermark: the wait for the picture asks about its
+  own session, with no pass over all sessions), its design first.
+- Example: the planet's shard runs on a node that the launcher did not start, and a player's hull is parked on the
+  planet. The shard dies. The reconciler revokes the planet's head and the hull's key in the same sweep, starts the
+  planet again on a new node 1 tick later, and the planet's new shard takes the hull at fence 6, so the hull can move
+  again.
+
+## PH74. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH73's build (F7-8, (kk) with (eeeeeee) and (fffffff): the force-reap of a dead
+  holder's realm takes each other key of that holder with it) and its question ("May I commit F7-8 (the code, the tests
+  and the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that commit to the
+  same branch on the remote?"): *"Commit, push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH73's build, F7-8 (the step 1 plan's §3.103), with D-PHYS-1 (kk) and (fffffff) cured, (eeeeeee)
+     not cured, and (sssssss) and (ttttttt) registered, is COMMITTED in one commit and PUSHED to the track's own branch,
+     forward from `4fca3082` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-8, each "not committed" now reads "committed and pushed on PH74's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F6-4, D-PHYS-1 (vvvv) with N5's watermark: a hand-over counts its picture as delivered when every session that
+     watches the destination's shard got a frame, not when its own player's session did, so another player's frames can
+     pass the release, and one other player with no frame yet holds it back; and the wait passes over all sessions for
+     each open hand-over at each tick. Its cure (§3.87 item 7): the gateway answers for a hand-over when the crossing
+     session's own subscription to the destination's shard got a frame after the commit, and it keeps an index of the
+     sessions with a hand-over in flight, so no tick passes over all sessions. Its design and gates come first (the step
+     1 plan's §3.104), and the design reads first the gateway's delivery watermark and what the other watchers of the
+     destination need (1d.5a); then its red run, then the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F7-8
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, the SL6 question of (ppppppp) (the session's id on the re-home's command; asked at its turn), the change of
+     k3d's deployment for (sssssss) (asked separately), and the cures of (eeeeeee), (ttttttt), (tttttt) (F8-9,
+     proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn), (ooooooo), (qqqqqqq), (rrrrrrr) and the
+     rest of (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((vvvv), as registered): 1 000 players stand in the galaxy when a player flies in. Their frames count for its
+  hand-over before its own picture is open, and one other player with no frame yet holds it back.

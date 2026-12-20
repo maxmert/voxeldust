@@ -14774,6 +14774,15 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   those hulls again; F1b keeps their rows (their only durable trace) and reads one row a tick for each such hull (about
   8 µs with the decode, debug build). Two links are not read: whether a static node's realm is asked for in a real
   cluster, and whether a minted shard opens the same realm file; WHEN: with the reaper's own item;
+  ★ CURED BY F7-8 (2026-12-20, PH73's build; the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's
+  word): the two links are read (§3.103 item 2 (d) and (e)): no shipped shape runs a static node beside the armed
+  reconciler (the orchestrator refuses a demand-spawning launcher beside a static forest), but the rigs do; and a minted
+  shard opens the same realm file in the dev cluster (in k3d no shard opens a realm store: (sssssss)). In the sweep in
+  which a force-reap revokes a dead holder's realm head, the reconciler revokes each other `Realm` and `Ship` key of
+  that holder, except a key that a live hand-over owns. RUN: G-REAP-KEYS (a) and (c) and G-KK-REMINT (the planet's new
+  shard takes the parked hull's key at fence 6; before F7-8 the key named the dead shard) FAILED before and PASS. In a
+  static shape (the reconciler inert) the keys stay until the operator starts the node again under its own id (D-37's
+  Slice 4);
   (ll) ★ R3, A REALM CUT OFF BUT ALIVE KEEPS ITS COPY (§3.40 fact 5; read in the code, NOT RUN): its renewals get no
   reply, it asks for no head of a child whose lease it holds, and D-3's self-fence (`self_fence_lapsed_realm`) clears
   the realm's authority and its transients only; so with F1 two realms hold the hull. A possible cure, F1c (the track's
@@ -15971,6 +15980,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   D-37's Slice 4). Example: a whole cluster starts again, and the reaper revokes each hull key of the retired nodes. The
   galaxy, with a stale row at fence 9, asks first and takes the hull at fence 11, and System 7, with its row at fence
   10, releases its copy. The hull stands at the place of the galaxy's row.
+  ★ F7-8 (2026-12-20, PH73's build; the step 1 plan's §3.103 item 3 (b); NOT A RULING; COMMITTED AND PUSHED on PH74's
+  word): NOT CURED. Each form that gives the key to the realm with the newest row needs new data (the request states its
+  row's fence in the field of `LeaseGrant`: an SL6 question) or a kept record of each revoked key that ends only when
+  the newest row comes back. Where that row's file is gone (k3d, (sssssss); the sweep's spare, which boots with an empty
+  file) the hull would wait for ever, and today it lives at the older place. The cure belongs to P7's durable store and
+  to D-37's Slice 4.
   (fffffff) (mm)'s FALSE RELEASE GETS A SECOND WINDOW (F7-3's design, §3.95 item 5 (b); read in the code, NOT RUN): a
   first lease is past the water, so F1b's floor covers a row at fence 0 only while no revoke happened. On R2's path
   ((kk): a static node that dies for good), a crash in the tick between a hull's first lease and its re-stamp can
@@ -15980,6 +15995,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   11), and the node dies for good before the re-stamp lands. System 8 starts again on a minted node. The hull's head
   still names the dead node at fence 12, which is past the row's fence 0, so System 8 releases the row of a hull that no
   shard can hold. Class 1, in a crash window only.
+  ★ CURED BY F7-8 (2026-12-20, PH73's build; the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's
+  word; the crash window itself read in the code, NOT RUN): where the reconciler runs, the force-reap of the dead node's
+  realm head revokes the hull's key in the same sweep, so the hull's head has no record when the realm's new shard
+  boots; F1b keeps a row under a head with no record, and the realm takes the key past the water and re-stamps the row
+  (G-KK-REMINT RUNS the key's path). In a static shape the node starts again under its own id, and F1b keeps a row under
+  its own head.
   (ggggggg) ONE WATER FOR ONE DIRECTORY (F7-3's design, §3.95 item 5 (c)): a directory in parts (D-32) keeps one water
   in each part, written in the part's own commit with its revokes. A design note for D-32; nothing is open today.
   Example: two orchestrators hold the keys of two halves of the galaxy; each keeps its own water, and a key of one half
@@ -16167,6 +16188,33 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   shard dies after the commit; the planet's new shard has the older build, which has no row for that kind; the planet
   boots again at most once each 4 s until the hand-over ends.
   ⬜ NOT RUN: HR5's coverage of F7-7, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH73's build; the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's word): F7-8,
+  THE FORCE-REAP OF A DEAD HOLDER'S REALM TAKES EACH OTHER KEY OF THAT HOLDER WITH IT
+  (`RlmReconcilerRes::revoke_force_reaped_keys`, the shared record keeping `settle_revoked_keys`, the count
+  `force_reap_keys_revoked`; `exec_force_reap` states whether its revoke landed). (kk) and (fffffff) CURED; (eeeeeee)
+  NOT CURED. No field, arm, value or minor on the wire, no row and no message. Gates 1 and 3 FAILED on the scaffold as
+  predicted and PASS; gate 2 PASSED as predicted and PASSES; gate 4 FAILED at (ii) and (iii) as predicted and PASSES;
+  the three controls FAILED as predicted. vd-node 299, vd-sim 958, vd-harness 122 and vd-connection-plane 318 PASS; the
+  pins 19 PASS and 4 red by design; the sweep's run 29 is run 28 seed for seed (113 red seeds, each one with a
+  registered item); vd-tests whole 224 PASS and 10 red by design; clippy's first run FAILED on one complex type in gate
+  4's test (NOT PREDICTED), CORRECTED; clippy clean. The cost (MEASURED): 1.55 to 2.25 ms for one sweep with a
+  force-reap over 100 000 keys, only in a sweep that a death causes.
+  (sssssss) THE SHARDS OF K3D HAVE NO REALM STORE (§3.103 item 2 (e); read in the code, NOT RUN; older): no environment
+  of k3d names a realm store (`deploy/k3d/10-configmap.yaml`, `30-orch.yaml`), and the orchestrator's launcher does not
+  forward one, so each shard opens no realm store (`open_realm_store` gives none): no berth row, no row of a thing at
+  rest (PH52's guarantee does not hold there), and no stored artifact of a solved world. Its cure:
+  `VD_REALM_STORE_DIR` under the durable root in k3d's configuration (a change of the deployment, the owner's word).
+  Class 1 in k3d. Example: in k3d a player parks a hull on the home planet and logs out; the planet's shard stops after
+  its dwell, and at the next login the planet starts again with no hull.
+  (ttttttt) THE FORCE-REAP OF AN ANCHOR COMES AT THE LATCH (§3.103 item 3 (c); read in the code, NOT RUN; older; no
+  shipped shape): the force-reap of a node that the launcher can stop is safe at the latch (the launcher stops it), but
+  an anchor that is alive behind a cut link loses its realm head before D-3's reassign horizon
+  (`lease_ttl + max_self_fence_grace`, 140 ticks in the cloud set at 20 Hz), which D-3's design holds past a holder's
+  self-fence; part (a) moves the hulls' keys with that head. Its cure: a zombie is a head whose holder is retired, or
+  latched past the horizon (a rig whose renewals are off has a horizon of 0, so it keeps its timing). Example: in a rig
+  the planet's shard (an anchor) runs on, but its link to the orchestrator is cut for 2 s; at the latch the reconciler
+  revokes the planet's head and the parked hull's key, before the 7 s of D-3's horizon have passed.
+  ⬜ NOT RUN: HR5's coverage of F7-8, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

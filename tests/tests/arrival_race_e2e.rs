@@ -36,7 +36,7 @@ use vd_sim::saga::{LivenessTuning, SagaCtx, SagaTuning};
 use vd_wire::intershard::{
     DemandVerb, FLUSH_SOURCE_STEP, InterShardFlow, RealmDemand, TransferAck,
 };
-use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, OwnerRecord};
+use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, OwnerRecord};
 use vd_wire::seams::transfer_control::{PrepareResult, TransferControlAck};
 
 use vd_core::entity_kind::{DurabilityClass, EntityKind};
@@ -804,5 +804,115 @@ fn g_dest_dies_early_the_shield_starts_the_dead_realm_again() {
         rig.rlm().arrival_waits_gauge,
         rig.rlm().force_reaps,
         rig.saga_states()
+    );
+}
+
+// ---- ★ F7-8: the force-reap of a dead holder's realm takes each other key of that holder with it -------------------
+
+/// The key of a hull that is parked on the planet.
+fn parked_hull() -> DirectoryKey {
+    DirectoryKey::Ship(EntityId::pack(EntityKind::Ship, 1, 9, 0))
+}
+
+/// The fence of the parked hull's lease at the planet's shard (the hull's berth row holds it after its re-stamp).
+const HULL_FENCE: u64 = 5;
+
+/// A key's head: its holder and its fence, or `None` with no record.
+type Head = Option<(AuthorityRef, Fence)>;
+
+/// Where `key`'s head is: its holder and its fence, or `None` with no record.
+fn head_of(rig: &Rig, key: DirectoryKey) -> Head {
+    rig.world
+        .resource::<DirectoryRes>()
+        .0
+        .head(key)
+        .map(|r| (r.authority, r.fence))
+}
+
+/// The system's shard demands the planet (its area of interest), as at each tick of the fixture.
+fn keep_the_planet(rig: &Rig) -> Vec<Inbound> {
+    vec![demand(&planet_coord(), DemandVerb::KeepAlive, rig.now())]
+}
+
+/// ★ F7-8 (ruling PH73; the step 1 plan's §3.103 item 4, gate 4): the planet's shard (DEST, a node under the spawner's
+/// band: an anchor) holds the planet's head and the parked hull's key, and the system's shard demands the planet at each
+/// tick, through a settle past the planet's dwell.
+fn a_planet_with_a_parked_hull() -> Rig {
+    let mut rig = Rig::with_saga(SagaTuning::default());
+    rig.tick(vec![]);
+    rig.grant(DirectoryKey::Realm(FROM_REALM), SOURCE, Fence(1));
+    rig.grant(DirectoryKey::Realm(TO_REALM), DEST, Fence(1));
+    rig.grant(parked_hull(), DEST, Fence(HULL_FENCE));
+    let settle = RlmTuning::cloud(20).min_dwell_ticks() + 5;
+    for _ in 0..settle {
+        let frames = keep_the_planet(&rig);
+        rig.tick(frames);
+    }
+    rig
+}
+
+/// ★ G-KK-REMINT (F7-8; ruling PH73; the step 1 plan's §3.103 item 4, gate 4; written before its run): the planet's
+/// shard dies, and one notice latches it. Required: (i) within [`SPIN_MOST_TICKS`] of the latch the reconciler asks the
+/// spawner for the planet again; (ii) at that tick the parked hull's key has no record; (iii) the minted node registers
+/// the planet's head (F7-7's model of a booted shard) and asks for the hull's key at `GENESIS.next()` through the
+/// directory's own service; after that tick the hull's head names the minted node at a fence past [`HULL_FENCE`].
+/// PREDICTED on `4fca3082`: (i) PASSES; (ii) and (iii) FAIL (the key names DEST at fence 5, and the request is refused).
+///
+/// **Example.** The planet's computer, which the launcher did not start, dies with a hull parked on the planet. The
+/// orchestrator starts the planet on a new computer, which re-plants the hull from the planet's file and takes its key.
+#[test]
+fn g_kk_remint_the_dead_anchors_hull_goes_with_its_realm() {
+    let mut rig = a_planet_with_a_parked_hull();
+    let spins = rig.rlm().spins_requested;
+    let mut frames = keep_the_planet(&rig);
+    frames.push(dest_unreachable());
+    rig.tick(frames);
+    let latch = rig.now().0;
+    let mut spin: Option<(u64, NodeId, Head)> = None;
+    for _ in 0..REHOME_MOST_TICKS {
+        if spin.is_some() {
+            break;
+        }
+        let frames = keep_the_planet(&rig);
+        rig.tick(frames);
+        if rig.rlm().spins_requested > spins {
+            let node = rig
+                .rlm()
+                .live_nodes()
+                .into_iter()
+                .next()
+                .expect("the spawner minted a node for the planet");
+            spin = Some((rig.now().0 - latch, node, head_of(&rig, parked_hull())));
+        }
+    }
+    let (at, node, hull_at_spin) =
+        spin.expect("[G-KK-REMINT] (i) the reconciler asked the spawner for the planet again");
+    rig.grant(DirectoryKey::Realm(TO_REALM), node, Fence(2));
+    let ask = wire(
+        node,
+        &InterShardFlow::Directory(DirectoryOp::LeaseGrant {
+            key: parked_hull(),
+            owner: AuthorityRef::Shard(node),
+            fence: Fence::GENESIS.next(),
+        }),
+    );
+    let mut frames = keep_the_planet(&rig);
+    frames.push(ask);
+    rig.tick(frames);
+    let hull_after = head_of(&rig, parked_hull());
+    println!(
+        "  reading [G-KK-REMINT]: the spin {at} ticks after the latch; the hull's head at the spin {hull_at_spin:?}; \
+         after the minted node's request {hull_after:?}; the force-reaps {}, the keys revoked with them {}",
+        rig.rlm().force_reaps,
+        rig.rlm().force_reap_keys_revoked
+    );
+    let past = hull_after.is_some_and(|(owner, fence)| {
+        (owner == AuthorityRef::Shard(node)) & (fence > Fence(HULL_FENCE))
+    });
+    assert_eq!(
+        (at <= SPIN_MOST_TICKS, hull_at_spin, past),
+        (true, None, true),
+        "[G-KK-REMINT] (i) the spin-up in its bound, (ii) the hull's key at the spin, (iii) the minted node holds the \
+         hull's key past fence {HULL_FENCE}: the spin {at}, the head at the spin {hull_at_spin:?}, after {hull_after:?}"
     );
 }

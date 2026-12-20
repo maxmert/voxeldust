@@ -552,6 +552,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   death's latch. No new field, arm or message kind. NEXT: class 3, F7-8 ((kk), with (eeeeeee) and (fffffff)). ★ PH73
   ("Commit, push and proceed."): F7-7 COMMITTED and PUSHED; NEXT: class 3, F7-8 ((kk), (eeeeeee), (fffffff)), its design
   first (the step 1 plan's §3.103), then its red run.
+- ★ PH73's BUILD, F7-8 (the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's word): the force-reap of
+  a dead holder's realm takes each other key of that holder with it, so a hull parked in a realm whose shard dies comes
+  back with the realm's new shard. (kk) and (fffffff) cured; (eeeeeee) not cured (it needs new data or P7's store). No
+  new field, arm or message kind. NEXT: class 3, F6-4 ((vvvv), with N5's watermark). ★ PH74 ("Commit, push and
+  proceed"): F7-8 COMMITTED and PUSHED; NEXT: class 3, F6-4 ((vvvv), with N5's watermark), its design first (the step 1
+  plan's §3.104), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -766,6 +772,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH72's BUILD, F7-7 (the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's word): (dd) and (uuuuu)
    cured (a hand-over that waits for the owner of its thing's realm wants that realm alive; a missing record reads as no
    owner). NEXT: class 3, F7-8. ★ PH73 ("Commit, push and proceed."): F7-7 COMMITTED and PUSHED.
+   ★ PH73's BUILD, F7-8 (the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's word): (kk) and
+   (fffffff) cured (the force-reap of a dead holder's realm takes each other key of that holder with it). NEXT: class 3,
+   F6-4. ★ PH74 ("Commit, push and proceed"): F7-8 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -15107,6 +15107,258 @@ wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
   planet's shard dies after the commit; the planet's new shard has the older build, which has no row for that kind; the
   planet boots again at most once each 4 s until the hand-over ends.
 
+### 3.103 PH73: F7-8, (kk) with (eeeeeee) and (fffffff): the force-reap of a dead holder's realm takes each other key of that holder with it (2026-12-20; ruling PH73; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH74's word. PH73's word is "Commit, push and proceed.", and the plan's next item
+is class 3's F7-8: D-PHYS-1 (kk) with (eeeeeee) and (fffffff) (§3.88 section 9). Its order (§3.87 item 8): its design
+and gates first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run.
+Item 9 holds the runs. Each fact is read in the code and NOT RUN, unless it says RUN. F7-8 adds no field, no arm and no
+minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F7-8 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-8 changes no law of motion. Its part names no kind of thing and
+  no kind of realm: each key of a dead holder follows the head of the realm that the holder held, whatever the realm is
+  and whatever its child is (a hull, or any other child whose exterior key the realm holds).
+- PH57 and PH61, robust once and for all, robust and scalable: today a hull whose parent realm runs on a node that the
+  launcher did not start stays held by that node for ever when the node dies (fact (c)), and in a crash window its only
+  row is deleted (fact (f)). After F7-8 the hull comes back with its realm. Scalable: no new pass at each tick (item 5).
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THREE REAPERS. (i) The launcher's reaper (`RlmReconcilerRes::reap_retired_heads`, the first step of each sweep of
+  the reconciler) runs the one revoke of a dead holder's keys (`rlm_runtime::revoke_dead_holder_keys`) for each node
+  that the launcher minted and that runs no more (`RealmSpawner::retired`): each `Realm` and `Ship` key, except a key
+  that a live hand-over owns (F8-2). (ii) The force-reap (`vd_sim::rlm::reconcile`'s step 2, `exec_force_reap`) revokes
+  the head of each realm in the reconciler's ledger whose holder is dead by the sweep's reading (latched, or retired),
+  and the realm's key ONLY. (iii) D-3's lease reaper (`saga_runtime::liveness::reap_lapsed_leases`) acts on a lapsed key
+  of a latched or retired holder past its reassign deadline: it revokes a `Session` key, re-homes an `Entity` key, and
+  leaves a `Realm` or a `Ship` key ("the durable Realm/Ship re-home is owed Slice 4").
+- (b) A NODE THAT THE LAUNCHER MINTED. The force-reap kills it, and `kill_realm` takes it out of the launcher's live set
+  at once, so it reads retired. A crash takes it out at the end of a sweep (`live_nodes`, which `reconcile_launches`
+  reads). The first step of the next sweep, the launcher's reaper, revokes its `Ship` keys. A `SpinUp` needs the realm's
+  head absent at the sweep's start (`reconcile`'s step 3), so the realm's new shard is asked for in that sweep at the
+  earliest, after the revoke. So no new shard of the realm can read a hull's head that names the dead node (§3.40 fact
+  2, read again).
+- (c) A NODE THAT THE LAUNCHER DID NOT MINT (an anchor: a node under the launcher's mint band; the `retired` of
+  `MemSpawner` and of `SpawnCore` reads the band). Only the latch judges it (the doc of `RealmSpawner::retired`). The
+  force-reap revokes its realm's head, and a `SpinUp` of a later sweep starts the realm on a minted node. Nothing
+  revokes its `Ship` keys: the launcher's reaper never reads it as retired, and D-3's reaper leaves `Ship` keys. So each
+  hull of that realm stays held by the dead node: (kk). The realm's new shard re-plants the hull from the realm's file
+  and asks for its key at `GENESIS.next()` at each tick; the directory refuses (`DirectoryCore::grant`: a fence at or
+  under the record's) and answers with the dead node's head; F1b keeps the hull (its row holds that fence, so condition
+  (d) of §3.40 is false), and the realm reads one row a tick for it.
+- (d) WHERE A STATIC NODE MEETS THE ARMED RECONCILER. The dev cluster's static shapes (Single, Dual and Chain) set
+  `VD_STATIC_FOREST` on the orchestrator, and the orchestrator refuses `VD_DEMAND` beside it (`bin/orchestrator.rs`;
+  `rlm_kill9_spawn.rs` pins the refusal). So their reconciler is inert, and nothing starts a dead static node's realm on
+  another node: the operator starts the node again under its own id, its heads name it, and it holds its hulls again
+  (the refusal of its request at `GENESIS.next()` answers with its own head, and that head affirms its lease). The
+  demand shape (the dev cluster's Demand, and k3d) has no static shard
+  (`shipped_cloud_manifests_pin_the_cloud_profile`). So NO SHIPPED SHAPE REACHES (kk). Two things reach it: the rigs of
+  the armed reconciler (`arrival_race_e2e.rs` and `realm_lifecycle_e2e.rs` model their shards at fixed ids under the
+  mint band, so each one is an anchor, and F7-7's gates 3 and 4 start an anchor's realm again on a minted node), and an
+  operator who arms an orchestrator beside a static shard without the marker. The realm manager's own code and tests
+  name such a node (an "anchor", `a_rebuilt_orchestrator_reaps_every_head_its_dead_shards_hold_demanded_or_not`).
+- (e) A MINTED SHARD OPENS THE SAME REALM FILE (the second link of (kk) that was not read). In the dev cluster the
+  orchestrator's environment holds `VD_REALM_STORE_DIR` (`common_env`), a forked shard inherits the orchestrator's
+  environment (`spawn_node_grouped` sets its own keys over the inherited ones), and the file's name comes from the realm
+  (`realm_store_path`). So a realm that starts again re-plants its berth rows. ★ In k3d no environment names a realm
+  store (`10-configmap.yaml`, `30-orch.yaml`), so `open_realm_store` gives none: a k3d shard keeps no berth row and no
+  row of a thing at rest (an older gap, item 7).
+- (f) THE WINDOW OF (fffffff). A row at fence 0 (its re-stamp did not land) under a head of the dead node at a fence
+  past 0: the realm's new shard releases the row (conditions (a) to (d) of §3.40 are all true), and the dead node holds
+  the hull with no row. With fact (c) this needs only a crash in the tick between the hull's first lease and its
+  re-stamp.
+- (g) THE RACE OF (eeeeeee). After a revoke the directory keeps no fence of the key (only the water, F7-3), so the first
+  realm that asks takes the key, also with an older row; the realm with the newer row then releases its copy (§3.40).
+  The thing is kept, at the older row's place.
+- (h) A head with no record makes a realm drop the hull's lease and ask again (`resolve_exterior_head`), and the first
+  grant of a key with no record starts past the water (F7-3). So a live node whose key the directory revoked gets it
+  back at its next request where no other shard asked first.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE FORCE-REAP TAKES EACH OTHER KEY OF THE DEAD HOLDER (the cure of (kk) and (fffffff)). In `reconcile_and_drive`,
+  after the sweep's actions, the realm manager revokes each `Realm` and `Ship` key of each holder whose realm head a
+  force-reap of this sweep revoked, except a key that a live hand-over owns. It uses the one revoke of a dead holder's
+  keys (`revoke_dead_holder_keys`), as the launcher's reaper does for a retired node. A holder whose realm head's revoke
+  was refused (a lock) is not in the set: its keys go with its head at a later sweep. The revokes are in the same sweep
+  as the realm's head, so in the same commit (`commit_barrier`), and before any `SpinUp` of the realm. The count
+  `force_reap_keys_revoked` stays in the orchestrator's memory (the admin's view in vd-wire does not name it, as F7-7's
+  gauge). The launcher's reaper and this part share their record keeping: a revoked realm key drops its launch entry
+  (`launches.minted`).
+  **Example.** The planet's shard runs on a node that the launcher did not start, and it holds a parked hull's key at
+  fence 5. The shard dies. At the latch the reconciler force-reaps the planet's head and revokes the hull's key in the
+  same sweep. A later sweep starts the planet on a new node, which re-plants the hull from the planet's file and asks
+  for its key; the directory grants it past the water (fence 6), and the realm re-stamps the row.
+- (b) NOT BUILT: (eeeeeee). Each form that gives the key to the realm with the newest row needs either new data (the
+  request states its row's fence in the field of `LeaseGrant`, an SL6 question) or a kept record of each revoked key
+  (the realm that held it). That record ends only when the newest row comes back. Where that row's file is gone (k3d,
+  fact (e); the sweep's spare, which boots with an empty file), the hull would wait for ever, and today it lives at the
+  older place. The cure belongs to P7's durable store and to D-37's Slice 4 (the re-home of a realm with its file).
+  Registered with this reason.
+- (c) NOT BUILT: the force-reap's own timing for a node that the launcher did not mint (item 7, (ttttttt)). Part (a)
+  moves the keys with the realm's head and makes nothing earlier.
+
+**4. The gates** (each one written before its run, with its prediction on `4fca3082`).
+- vd-node (in the tests of `rlm_runtime.rs`, beside `drive_force_reaps_a_zombie_then_respawns_next_sweep`; the test
+  spawner mints from node 1 000, so node 50 is an anchor):
+  - 1. G-REAP-KEYS (a) THE ANCHOR: System 7 in the ledger (demanded), its head at node 50 (fence 3), and node 50 latched
+    dead. Node 50 also holds System 8's head (fence 2; no cell in the ledger), a parked hull's key `Ship(h1)` (fence 5)
+    and a hull's key `Ship(h2)` (fence 6) that a live hand-over owns; node 60 (alive) holds `Ship(h3)` (fence 4). One
+    sweep. Required: System 7's head gone (as today); System 8's head and `Ship(h1)` gone; `Ship(h2)` and `Ship(h3)`
+    kept; `force_reap_keys_revoked` 2; and a later request of node 70 for `Ship(h1)` at `GENESIS.next()` granted at
+    fence 6. Predicted on `4fca3082`: FAILS (System 8's head and `Ship(h1)` stay at node 50, and the request is
+    refused).
+  - 2. G-REAP-KEYS (b) THE REFUSED REVOKE: gate 1's directory with System 7's head locked by a transfer. One sweep.
+    Required: System 7's head, System 8's head and `Ship(h1)` stay at node 50, and the count is 0. Predicted on
+    `4fca3082`: PASSES (the control of part (a)'s condition).
+  - 3. G-REAP-KEYS (c) THE MINTED NODE: a node that the spawner minted holds System 7's head (in the ledger) and
+    `Ship(h1)`, and the latch reads it dead while the launcher's live set still holds it. Required: after the first
+    sweep `Ship(h1)` has no record; after the second sweep the realm is asked for again (`spins_requested` 1), the
+    launcher's reaper revoked nothing (`retired_heads_reaped` 0), and no key names the node. Predicted on `4fca3082`:
+    FAILS at the first sweep (the launcher's reaper revokes `Ship(h1)` at the start of the second sweep, so after that
+    sweep the directory is the same and `retired_heads_reaped` reads 1).
+- vd-tests (`arrival_race_e2e.rs`, the orchestrator's whole chain with the armed reconciler; the peers' frames
+  modelled):
+  - 4. G-KK-REMINT: the planet's shard (DEST, an anchor) holds the planet's head and a parked hull's key at fence 5, and
+    the system's shard demands the planet at each tick (its area of interest), through the settle and after it. The
+    planet's shard dies: one notice latches it. Required: (i) within F7-7's bound (3 ticks of the latch) the reconciler
+    asks the spawner for the planet again; (ii) at that tick the hull's key has no record; (iii) the minted node
+    registers the planet's head (F7-7's model of a booted shard) and asks for the hull's key at `GENESIS.next()` through
+    the directory's own service (a `LeaseGrant` frame); after that tick the hull's head names the minted node at a fence
+    past 5. Predicted on `4fca3082`: (i) PASSES; (ii) and (iii) FAIL (the key names DEST at fence 5, and the request is
+    refused).
+- The older gates stay as they are. PREDICTED: vd-sim 958, vd-harness 122 and vd-connection-plane 318 PASS whole (no
+  change in their code); vd-node PASSES whole with the new tests (no older test of a force-reap holds a hull's key or a
+  second realm of the reaped holder); the older tests of `arrival_race_e2e.rs` and `realm_lifecycle_e2e.rs` PASS; the
+  matrix 60 PASS and M4 (f) as registered; the pins 19 PASS and 4 red by design. The sweep (run 28's 600 seeds): its
+  reconciler is inert (`orch_config`: `RlmTuning::default()`), so part (a) never acts, and run 29 has the same 113 red
+  seeds and items as run 28, seed for seed. vd-tests whole: 224 PASS and the same 10 red by design.
+
+**5. The cost, and what a crash loses.**
+- A sweep in which no force-reap's revoke landed: one test of an empty set. A sweep with one or more: one pass over the
+  directory's entries for all of them (the pass of the launcher's reaper, which runs at each sweep already). Only a
+  death causes it, so it is not a pass at each tick. MEASURED at the build (G-REAP-KEYS-COST, `#[ignore]`, a release
+  build): one sweep with one force-reap in a directory of 100 000 keys at live holders. PREDICTED: 1.5 to 4 ms (F8-2's
+  pass: 2.05 to 2.70 ms at 100 000 keys).
+- No message, no store row and no byte on a thing. The revokes delete directory records in the commit that the tick
+  writes anyway; a revoke can raise the water (one record of 2 to 11 bytes, F7-3).
+- WHAT A CRASH LOSES: the orchestrator: the pass runs before the commit barrier, so its revokes commit with the realm
+  head's revoke in one write, or none of them commits; after the orchestrator's restart its latch is empty (D-6's
+  freeze), so the force-reap and the keys come at the next latch of the dead node. A shard: the case cured (its realm
+  comes back with its hulls). A gateway: no change.
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (a)'s pass off: gates 1 and 3 FAIL; gate 4 FAILS at (ii) and (iii); gate 2 PASSES.
+- (2) The pass revokes a key that a live hand-over owns (`owned` read as false in the pass): gate 1 FAILS at `Ship(h2)`.
+- (3) The set takes each force-reaped holder, whether its head's revoke landed or not: gate 2 FAILS (System 8's head and
+  `Ship(h1)` revoked).
+
+**7. What stays registered.**
+- (eeeeeee), with part (b)'s reason.
+- ★ NEW, D-PHYS-1 (sssssss), THE SHARDS OF K3D HAVE NO REALM STORE (fact (e); read in the code, NOT RUN; older): no
+  berth row, no row of a thing at rest (PH52's guarantee does not hold there), and no stored artifact of a solved world.
+  Its cure: `VD_REALM_STORE_DIR` under the durable root in k3d's configuration (a change of the deployment, the owner's
+  word). Class 1 in k3d: a parked hull and a dormant crate are lost when their realm's shard stops. Example: in k3d a
+  player parks a hull on the home planet and logs out; the planet's shard stops after its dwell, and at the next login
+  the planet starts again with no hull.
+- ★ NEW, D-PHYS-1 (ttttttt), THE FORCE-REAP OF AN ANCHOR COMES AT THE LATCH (read in the code, NOT RUN; older; no
+  shipped shape): the force-reap of a node that the launcher can kill is safe at the latch (the launcher stops it), but
+  an anchor that is alive behind a cut link loses its realm before D-3's reassign horizon
+  (`lease_ttl + max_self_fence_grace`), which the D-3 design holds past a holder's self-fence. Part (a) moves the hulls'
+  keys with that realm head. Its cure: a zombie is a head whose holder is retired, or latched past the horizon (a rig
+  whose renewals are off has a horizon of 0, so it keeps its timing).
+- A static shape (the reconciler inert): a dead static node's keys stay until the operator starts the node again (no
+  launcher; D-37's Slice 4).
+
+**8. The order of the work.**
+- The red runs first, on `4fca3082` with the scaffold (the count's field, at 0; no new behaviour): gates 1 to 3 as new
+  tests of vd-node, gate 4 as a new test of `arrival_race_e2e.rs`. Then the build (part (a)), then the gates, the
+  controls, the older targeted tests, the sweep (run 29), clippy and the format; then the records.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (item 3 (a), as designed; parts (b) and (c) not built):
+  - vd-node, `rlm_runtime.rs`: `reconcile_and_drive` collects each holder whose realm head a force-reap of the sweep
+    revoked: `exec_force_reap` now returns whether the head is gone (`apply_revoke`: revoked, or no record left), and a
+    refused revoke (a lock) keeps the holder out of the set. After the sweep's actions and before `reconcile_launches`,
+    `revoke_force_reaped_keys` makes the one revoke of a dead holder's keys (`revoke_dead_holder_keys`) for the holders
+    in the set, except a key that a live hand-over owns. An empty set costs one test. The count
+    `force_reap_keys_revoked` stays in the orchestrator's memory; the admin's view (`RlmView` in vd-wire) does not name
+    it, so vd-wire is untouched.
+  - The launcher's reaper and part (a) share their record keeping (`settle_revoked_keys`): each counts the keys that the
+    revoke took, and each realm key that the revoke tried drops its launch entry (`launches.minted`), as before.
+  - The tests: gates 1 to 3 and the cost's reading (`g_reap_keys_cost_one_sweep_with_a_force_reap_over_the_directory`,
+    `#[ignore]`, with a wall-time helper under the lint's allow, as F7-7's) in the tests of `rlm_runtime.rs`; gate 4 in
+    `arrival_race_e2e.rs`.
+  - No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+    No new pass at each tick: the pass runs only in a sweep in which a force-reap's revoke landed, and only a death
+    causes such a sweep.
+- THE RED RUNS on the scaffold (`4fca3082` with the count's field at 0; no new behaviour), each one as predicted:
+  - Gate 1 FAILED: `(1, None, Some((50, 2)), Some((50, 5)), Some((50, 6)), Some((60, 4)), 0)` against
+    `(1, None, None, Some((70, 6)), Some((50, 6)), Some((60, 4)), 2)` (the force-reaps, System 7, System 8, h1 after
+    node 70's request, h2, h3, the count). System 8's head and `Ship(h1)` stayed at node 50, and node 70's request for
+    `Ship(h1)` was refused.
+  - Gate 2 PASSED.
+  - Gate 3 FAILED at the first sweep: `(Some((1000, 5)), 1, 1, 0)` against `(None, 1, 0, 0)`. The launcher's reaper
+    revoked `Ship(h1)` at the start of the second sweep.
+  - Gate 4: (i) PASSED (the spin-up 1 tick after the latch); (ii) and (iii) FAILED: at the spin and after the minted
+    node's request the hull's key named the planet's dead shard (DEST) at fence 5, and the request was refused.
+  - The first compile of the red run FAILED on a defect of the test (its hull's helper passed a `u32` where
+    `EntityId::pack` takes a `u64`), corrected before the run; it is no prediction.
+- THE GATES AFTER THE BUILD:
+  - Gates 1, 2 and 3 PASS.
+  - Gate 4 PASSES: the reconciler asks the spawner for the planet 1 tick after the latch; at that tick the hull's key
+    has no record; after the minted node's request the hull's head names the minted node (1 000 000) at fence 6. The
+    force-reaps 1, the keys revoked with them 1.
+- THE CONTROLS (item 6; the predictions written before the runs). After each run the file was restored from its saved
+  copy (the build), checked for no line of a control, and built again:
+  - (1) Part (a)'s pass off: gates 1 and 3 FAILED (the same values as their red runs); gate 4 FAILED at (ii) and (iii)
+    (the same values as its red run); gate 2 PASSED. As predicted.
+  - (2) The pass reads no live hand-over (`owned` read as false): gate 1 FAILED at `Ship(h2)` (no record, against node
+    50 at fence 6), as predicted. NOT PREDICTED by name: the count read 3, and node 70 got `Ship(h1)` at fence 7,
+    because the revoke of `Ship(h2)` at fence 6 raised the water to 6. Gates 2 and 3 PASSED.
+  - (3) The set takes each force-reaped holder, whether its head's revoke landed or not: gate 2 FAILED
+    (`(Some((50, 3)), None, None, 2)` against `(Some((50, 3)), Some((50, 2)), Some((50, 5)), 0)`: System 8's head and
+    `Ship(h1)` revoked), as predicted. Gates 1 and 3 PASSED.
+- THE COST (MEASURED; G-REAP-KEYS-COST in a release build on this Mac, which another session also loaded): one sweep of
+  the realm manager over 100 000 keys at live holders, three rounds. With no force-reap (part (a) tests an empty set):
+  3.105, 2.104 and 2.252 ms. With one force-reap (part (a) makes its pass and revokes the anchor's ten hulls): 5.358,
+  3.655 and 4.312 ms. The difference, which is part (a)'s pass: 2.253, 1.551 and 2.060 ms, inside the prediction (1.5 to
+  4 ms). Only a death causes such a sweep, so it is no pass at each tick.
+- THE OLDER TARGETED TESTS: vd-node 299 PASS (294 of its library, the 291 of F7-7's run and gates 1 to 3, and the 5 of
+  `spike0a_virtual`) and 6 ignored (5 and the new reading); vd-sim 958 PASS and 20 ignored; vd-harness 122 PASS;
+  vd-connection-plane 318 PASS; as predicted.
+- THE PINS: 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's crash), as predicted:
+  each of the 30 tests of the pins' run gives the same result as in F7-7's run, test for test. G-DD-PLAYER (a) and (b),
+  `g_sweep_aaaa`, the rigs' re-dial gate, G-N7-STICK and the two G-N12 cells PASS.
+- THE SWEEP'S RUN 29 (run 28's 600 seeds): 113 red seeds, the same seeds and the same items as run 28, seed for seed (no
+  seed turned green, no seed turned red, and no seed changed its items), as predicted: N2 in 103, N4 in 5 and N3 in 2;
+  110 attributed whole, and the same 3 in part as in runs 22 to 28 ((mmmmm) in `0x4eed000d0` and `0x4eed000ef`,
+  (hhhhhhh) in `0x5eed000ee`). The rigs run the reconciler inert, so part (a) never acts there.
+- VD-TESTS WHOLE: 224 PASS and 10 FAILED, each one red by design and the same 10 as in F7-7's run, as predicted: the
+  matrix's M4 (f) (the matrix 60 PASS), the 2 registered reds of `frame_conversion_e2e`, the 4 red pins and the same 3
+  red debug parts of the sweep (the hull rig's part 1 and the planet rig's parts 1 and 3). `arrival_race_e2e` 9 PASS
+  (its 8 older tests and gate 4) and `realm_lifecycle_e2e` 12 PASS. Each older test gives the same result as in F7-7's
+  run, test for test.
+- ★ CLIPPY FAILED at the first run, NOT PREDICTED: one finding in gate 4's test (`type_complexity`: the type of the
+  spin's reading, `Option<(u64, NodeId, Option<(AuthorityRef, Fence)>)>`, in `arrival_race_e2e.rs`), and the run stopped
+  at that file. CORRECTED with a type alias (`Head`, a key's head, which `head_of` returns too). Then clippy
+  (`-p vd-sim -p vd-node -p vd-connection-plane -p vd-harness -p vd-tests --all-targets --no-deps -D warnings`) is
+  clean, and `arrival_race_e2e` 9 PASS again; `-p vd-bins --no-deps -D warnings` is clean. rustfmt finds nothing in the
+  two changed files of code.
+- WHAT A CRASH LOSES (as item 5): an orchestrator's crash loses no revoke of part (a) apart from the realm head's own
+  (they commit in one write, or none commits); after its restart the latch is empty, so the force-reap and the keys come
+  at the next latch of the dead node. A shard's crash: the case cured (its realm comes back with its hulls). A gateway's
+  crash: no change.
+- REGISTERED: (kk) and (fffffff) CURED; (eeeeeee) NOT CURED, with part (b)'s reason; NEW (sssssss) and (ttttttt) (item
+  7). Owed: HR5's coverage of F7-8, and the cluster gates (B74). NEXT (§3.88 section 9): class 3's F6-4 ((vvvv), with
+  N5's watermark: the wait for the picture asks about its own session, with no pass over all sessions), its design
+  first.
+- **Example.** The planet's shard runs on a node that the launcher did not start, and a player's hull is parked on the
+  planet. The shard dies, and nothing else holds the planet. At the latch the reconciler revokes the planet's head and
+  the hull's key in the same sweep. One tick later it starts the planet on a new node, which plants the hull again from
+  the planet's file and gets the hull's key at fence 6 (before: the key named the dead shard for ever, and the hull
+  could never move again).
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

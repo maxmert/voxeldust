@@ -118,6 +118,10 @@ pub struct RlmReconcilerRes {
     /// Realm heads force-revoked because their holder is RETIRED by the launcher (a shard that died
     /// with the launcher's pod), demanded or not — foundation slice 5.
     pub retired_heads_reaped: u64,
+    /// ★ F7-8 (ruling PH73; the step 1 plan's §3.103 item 3 (a)): the keys revoked with a force-reap — each `Realm` and
+    /// `Ship` key of a holder whose realm head a force-reap of the same sweep revoked, except a key that a live hand-over
+    /// owns. Monotone; 0 on a healthy run. The orchestrator's memory only: the admin's view does not name it.
+    pub force_reap_keys_revoked: u64,
     /// Saga-class frames that did not decode to a `RealmDemand` payload (ROB honesty; 0 in a healthy run).
     pub undecodable_demands: u64,
     /// Demands whose SENDER the directory head does not show holding the demanded realm's PARENT or the
@@ -202,6 +206,7 @@ impl RlmReconcilerRes {
             teardowns_reaped: 0,
             force_reaps: 0,
             retired_heads_reaped: 0,
+            force_reap_keys_revoked: 0,
             undecodable_demands: 0,
             demand_sender_mismatch: 0,
             desired_gauge: 0,
@@ -384,6 +389,9 @@ impl RlmReconcilerRes {
         self.arrival_shield_gauge = delta.arrival_shielded.len() as u64;
         self.arrival_shield_vetoes += self.arrival_shield_gauge;
         self.ledger.apply_delta(&delta);
+        // ★ F7-8 (ruling PH73; the step 1 plan's §3.103 item 3 (a)): each holder whose realm head a force-reap of this
+        // sweep revoked. Empty in the steady state.
+        let mut reaped: BTreeSet<NodeId> = BTreeSet::new();
         for action in actions {
             match action {
                 LifecycleAction::SpinUp { coord } => self.exec_spinup(&coord, now),
@@ -391,10 +399,13 @@ impl RlmReconcilerRes {
                     self.exec_kill(dir, &path, node, fence, now);
                 }
                 LifecycleAction::ForceReap { path, node, fence } => {
-                    self.exec_force_reap(dir, &path, node, fence);
+                    if self.exec_force_reap(dir, &path, node, fence) {
+                        let _ = reaped.insert(node);
+                    }
                 }
             }
         }
+        self.revoke_force_reaped_keys(dir, &reaped, owned);
         self.reconcile_launches(dir, now);
         self.update_gauges(dir, liveness_dead, now, arriving);
     }
@@ -506,32 +517,69 @@ impl RlmReconcilerRes {
     ) {
         let spawner = &*self.spawner;
         let attempts = revoke_dead_holder_keys(dir, &|node| spawner.retired(node), owned);
+        self.retired_heads_reaped += self.settle_revoked_keys(attempts);
+    }
+
+    /// ★ F7-8, THE FORCE-REAP TAKES EACH OTHER KEY OF THE DEAD HOLDER (ruling PH73; the step 1 plan's §3.103 item 3 (a)):
+    /// after the sweep's actions, the one revoke of a dead holder's keys ([`revoke_dead_holder_keys`]) for each holder in
+    /// `reaped` (each holder whose realm head a force-reap of this sweep revoked), except a key that a live hand-over
+    /// owns, as the launcher's reaper does for a retired node. It runs in the same sweep as the realm's head, so in the
+    /// same commit and before any `SpinUp` of the realm: no new shard of the realm can read a head of a hull that names
+    /// the dead holder (D-PHYS-1 (kk), (fffffff)). For a minted holder the launcher's reaper of the next sweep would revoke
+    /// the same keys; for a holder that the launcher did not mint (an anchor) nothing else does. An empty set costs one
+    /// test; else one pass over the directory, in a sweep that a death causes.
+    ///
+    /// **Example.** The planet's computer, which the launcher did not start, dies with a hull parked on the planet. The
+    /// sweep that force-reaps the planet's head revokes the hull's key too, so the planet's new computer takes the hull
+    /// past the water and re-stamps its row.
+    fn revoke_force_reaped_keys(
+        &mut self,
+        dir: &mut DirectoryCore,
+        reaped: &BTreeSet<NodeId>,
+        owned: &dyn Fn(DirectoryKey) -> bool,
+    ) {
+        if reaped.is_empty() {
+            return;
+        }
+        let attempts = revoke_dead_holder_keys(dir, &|node| reaped.contains(&node), owned);
+        self.force_reap_keys_revoked += self.settle_revoked_keys(attempts);
+    }
+
+    /// The record keeping of a revoke of a dead holder's keys, for the launcher's reaper and for F7-8's force-reap
+    /// ([`revoke_force_reaped_keys`](RlmReconcilerRes::revoke_force_reaped_keys)): it returns the count of the keys
+    /// revoked, and for each realm key that the revoke tried, the launch that put the head up is over, so its minted entry
+    /// goes (as a `ForceReap` does), or the pending-launch guard would hold the re-spawn for a whole launch TTL. A refused
+    /// revoke stands until a later sweep.
+    fn settle_revoked_keys(&mut self, attempts: Vec<(DirectoryKey, RevokeOutcome)>) -> u64 {
+        let mut revoked = 0;
         for (key, outcome) in attempts {
-            self.retired_heads_reaped += u64::from(outcome == RevokeOutcome::Revoked);
-            // The launch that put a realm head up is over: drop its minted entry (as a `ForceReap`
-            // does), or the pending-launch guard would hold the re-spawn for a whole launch TTL.
+            revoked += u64::from(outcome == RevokeOutcome::Revoked);
             if let DirectoryKey::Realm(rid) = key {
                 self.launches
                     .minted
                     .retain(|path, _| path.realm_id() != Some(rid));
             }
         }
+        revoked
     }
 
     /// Execute a `ForceReap` (BUG-A zombie) — kill the corpse (idempotent) + force-revoke the stale head so
     /// it stops reading "running". The ledger cell is kept: if still demanded the next sweep re-spawns a
-    /// FRESH incarnation (monotone ids never resurrect the dead one); else it retires.
+    /// FRESH incarnation (monotone ids never resurrect the dead one); else it retires. ★ F7-8 (ruling PH73; the step 1
+    /// plan's §3.103 item 3 (a)): returns whether the head is gone (revoked, or no record left), which puts the holder's
+    /// other keys into the sweep's revoke; a refused revoke (a lock) keeps them with the head.
     fn exec_force_reap(
         &mut self,
         dir: &mut DirectoryCore,
         path: &RealmPath,
         node: NodeId,
         fence: Fence,
-    ) {
+    ) -> bool {
         self.force_reaps += 1;
         let _ = self.spawner.kill_realm(node);
-        let _ = apply_revoke(dir, path, fence);
+        let landed = apply_revoke(dir, path, fence);
         self.launches.minted.remove(path);
+        landed
     }
 
     /// Drain the launch bookkeeping (BUG-B). A minted node is kept ONLY while its realm has no head yet AND
@@ -1959,6 +2007,272 @@ mod tests {
             &BTreeSet::new(),
         );
         assert_eq!(rlm.spins_requested, 1);
+    }
+
+    // ---- ★ F7-8: the force-reap of a dead holder's realm takes each other key of that holder with it ----------------
+
+    /// The key of the hull `n` (`Ship(h_n)` in the step 1 plan's §3.103 item 4).
+    fn hull(n: u64) -> DirectoryKey {
+        DirectoryKey::Ship(vd_core::EntityId::pack(
+            vd_core::entity_kind::EntityKind::Ship,
+            1,
+            n,
+            0,
+        ))
+    }
+
+    /// Grant `key` to the shard `node` at `fence`.
+    fn grant_key(dir: &mut DirectoryCore, key: DirectoryKey, node: NodeId, fence: u64) {
+        let _ = dir.grant(
+            key,
+            AuthorityRef::Shard(node),
+            Fence(fence),
+            UniverseTick(0),
+        );
+    }
+
+    /// Where `key`'s head is: its holder and its fence, or `None` with no record.
+    fn at(dir: &DirectoryCore, key: DirectoryKey) -> Option<(NodeId, Fence)> {
+        dir.head(key).map(|r| (r.authority.node(), r.fence))
+    }
+
+    /// The directory of G-REAP-KEYS (a) and (b): the anchor (node 50, under the test spawner's band, so never retired)
+    /// holds System 7 (fence 3, demanded), System 8 (fence 2, no cell), the parked hull h1 (fence 5) and the hull h2
+    /// (fence 6) that a live hand-over owns; the live node 60 holds the hull h3 (fence 4).
+    fn anchor_directory(rlm: &mut RlmReconcilerRes) -> DirectoryCore {
+        let mut d = dir();
+        grant(&mut d, RealmId::System(7), 50, 3);
+        grant(&mut d, RealmId::System(8), 50, 2);
+        grant_key(&mut d, hull(1), NodeId(50), 5);
+        grant_key(&mut d, hull(2), NodeId(50), 6);
+        grant_key(&mut d, hull(3), NodeId(60), 4);
+        rlm.ledger
+            .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        d
+    }
+
+    /// One sweep of G-REAP-KEYS (a) and (b): node 50 latched dead, the hull h2 owned by a live hand-over.
+    fn anchor_sweep(rlm: &mut RlmReconcilerRes, d: &mut DirectoryCore) {
+        rlm.reconcile_and_drive(
+            d,
+            &|n| n == NodeId(50),
+            &|k| k == hull(2),
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
+    }
+
+    /// ★ G-REAP-KEYS (a) THE ANCHOR (F7-8; ruling PH73; the step 1 plan's §3.103 item 4, gate 1; written before its run):
+    /// one sweep force-reaps System 7's head at the dead anchor and, in the same sweep, revokes each other `Realm` and
+    /// `Ship` key of the anchor, except the key that a live hand-over owns; a key of a live node stays. Then the water
+    /// gives a later request for h1 the fence 6. PREDICTED on `4fca3082`: FAILS (System 8's head and h1 stay at node 50,
+    /// and the later request is refused).
+    ///
+    /// **Example.** The planet's computer, which the launcher did not start, dies with a parked hull's key; the
+    /// orchestrator reaps the planet and the hull's key together, so the planet's new computer can take the hull.
+    #[test]
+    fn g_reap_keys_a_the_force_reap_takes_each_other_key_of_the_anchor() {
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+        let mut d = anchor_directory(&mut rlm);
+        anchor_sweep(&mut rlm, &mut d);
+        let _ = d.grant(
+            hull(1),
+            AuthorityRef::Shard(NodeId(70)),
+            Fence::GENESIS.next(),
+            UniverseTick(101),
+        );
+        assert_eq!(
+            (
+                rlm.force_reaps,
+                at(&d, DirectoryKey::Realm(RealmId::System(7))),
+                at(&d, DirectoryKey::Realm(RealmId::System(8))),
+                at(&d, hull(1)),
+                at(&d, hull(2)),
+                at(&d, hull(3)),
+                rlm.force_reap_keys_revoked,
+            ),
+            (
+                1,
+                None,
+                None,
+                Some((NodeId(70), Fence(6))),
+                Some((NodeId(50), Fence(6))),
+                Some((NodeId(60), Fence(4))),
+                2,
+            ),
+            "[G-REAP-KEYS (a)] (the force-reaps, System 7, System 8, h1 after node 70's request, h2, h3, the keys revoked \
+             with the force-reap)"
+        );
+    }
+
+    /// ★ G-REAP-KEYS (b) THE REFUSED REVOKE (F7-8; §3.103 item 4, gate 2; written before its run): gate 1's directory
+    /// with System 7's head locked by a transfer. The force-reap's revoke is refused, so the anchor's other keys stay
+    /// with it: they go with its head at a later sweep. PREDICTED on `4fca3082`: PASSES (the control of part (a)'s
+    /// condition).
+    #[test]
+    fn g_reap_keys_b_a_refused_head_keeps_the_holders_other_keys() {
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+        let mut d = anchor_directory(&mut rlm);
+        assert!(d.lock_transfer(
+            DirectoryKey::Realm(RealmId::System(7)),
+            vd_core::TransferId(1)
+        ));
+        anchor_sweep(&mut rlm, &mut d);
+        assert_eq!(
+            (
+                at(&d, DirectoryKey::Realm(RealmId::System(7))),
+                at(&d, DirectoryKey::Realm(RealmId::System(8))),
+                at(&d, hull(1)),
+                rlm.force_reap_keys_revoked,
+            ),
+            (
+                Some((NodeId(50), Fence(3))),
+                Some((NodeId(50), Fence(2))),
+                Some((NodeId(50), Fence(5))),
+                0,
+            ),
+            "[G-REAP-KEYS (b)] (System 7, System 8, h1, the keys revoked with the force-reap)"
+        );
+    }
+
+    /// ★ G-REAP-KEYS (c) THE MINTED NODE (F7-8; §3.103 item 4, gate 3; written before its run): a node that the spawner
+    /// minted holds System 7's head (demanded) and the hull h1, and the latch reads it dead while the launcher's live set
+    /// still holds it. The first sweep force-reaps it (the launcher stops it) and revokes h1 with the head; the second
+    /// sweep asks for System 7 again, and the launcher's reaper has nothing left to revoke. PREDICTED on `4fca3082`: FAILS
+    /// at the first sweep (the launcher's reaper revokes h1 at the start of the second sweep).
+    #[test]
+    fn g_reap_keys_c_a_minted_nodes_keys_go_with_its_force_reap() {
+        let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
+        let node = sp.spawn_realm(&sys(7), UniverseTick(1)).expect("minted");
+        let mut d = dir();
+        grant(&mut d, RealmId::System(7), node.0, 3);
+        grant_key(&mut d, hull(1), node, 5);
+        rlm.ledger
+            .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|n| n == node,
+            &|_k| false,
+            UniverseTick(100),
+            &BTreeSet::new(),
+        );
+        let after_first = at(&d, hull(1));
+        rlm.reconcile_and_drive(
+            &mut d,
+            &|n| n == node,
+            &|_k| false,
+            UniverseTick(101),
+            &BTreeSet::new(),
+        );
+        let named = d
+            .entries()
+            .filter(|(_, r)| r.authority.node() == node)
+            .count();
+        assert_eq!(
+            (
+                after_first,
+                rlm.spins_requested,
+                rlm.retired_heads_reaped,
+                named
+            ),
+            (None, 1, 0, 0),
+            "[G-REAP-KEYS (c)] (h1 after the first sweep, the spins after the second, the launcher's reaps, the keys \
+             that name the node)"
+        );
+    }
+
+    /// The wall time of `run`, in milliseconds.
+    // A hand-run measurement of WALL time, which is the thing it measures; the orchestrator's own clock is what this
+    // lint protects, and no orchestrator logic reads the wall here.
+    #[allow(clippy::disallowed_methods)]
+    fn wall_ms(run: impl FnOnce()) -> f64 {
+        let start = std::time::Instant::now();
+        run();
+        start.elapsed().as_secs_f64() * 1.0e3
+    }
+
+    /// The directory of G-REAP-KEYS-COST: `n` keys at the live node 3 (a key in ten a hull's, a key in ten a realm's
+    /// with no cell in the ledger, the rest players'), and the anchor (node 50) with System 7's head (fence 3, demanded)
+    /// and ten parked hulls' keys (fence 5).
+    fn cost_directory(rlm: &mut RlmReconcilerRes, n: u64) -> DirectoryCore {
+        let mut d = dir();
+        for i in 1..=n {
+            let key = match i % 10 {
+                0 => DirectoryKey::Ship(vd_core::EntityId::pack(
+                    vd_core::entity_kind::EntityKind::Ship,
+                    2,
+                    i,
+                    0,
+                )),
+                5 => DirectoryKey::Realm(RealmId::System(1_000_000 + i)),
+                _ => DirectoryKey::Entity(vd_core::EntityId::pack(
+                    vd_core::entity_kind::EntityKind::Player,
+                    2,
+                    i,
+                    0,
+                )),
+            };
+            grant_key(&mut d, key, NodeId(3), 1);
+        }
+        grant(&mut d, RealmId::System(7), 50, 3);
+        for h in 1..=10 {
+            grant_key(&mut d, hull(h), NodeId(50), 5);
+        }
+        rlm.ledger
+            .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        d
+    }
+
+    /// ★ G-REAP-KEYS-COST (F7-8; the step 1 plan's §3.103 item 5; a reading in a release build on this Mac, not a gate;
+    /// its prediction written before its run). One sweep of the realm manager over a directory of 100 000 keys, three
+    /// rounds of two sweeps: the anchor alive (no force-reap, so part (a) tests an empty set), and the anchor latched
+    /// dead (one force-reap, so part (a) makes its one pass and revokes the anchor's ten hulls). The difference is part
+    /// (a)'s pass. PREDICTED: 1.5 to 4 ms (F8-2's pass of the launcher's reaper: 2.05 to 2.70 ms at 100 000 keys).
+    ///
+    /// `cargo test --release -p vd-node --lib g_reap_keys_cost -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "a timing reading: run in a release build on the owner's word"]
+    fn g_reap_keys_cost_one_sweep_with_a_force_reap_over_the_directory() {
+        let n = 100_000;
+        for round in 1..=3 {
+            let mut alive = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+            let mut alive_dir = cost_directory(&mut alive, n);
+            let alive_ms = wall_ms(|| {
+                alive.reconcile_and_drive(
+                    &mut alive_dir,
+                    &|_n| false,
+                    &|_k| false,
+                    UniverseTick(100),
+                    &BTreeSet::new(),
+                );
+            });
+            let mut dead = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+            let mut dead_dir = cost_directory(&mut dead, n);
+            let dead_ms = wall_ms(|| {
+                dead.reconcile_and_drive(
+                    &mut dead_dir,
+                    &|node| node == NodeId(50),
+                    &|_k| false,
+                    UniverseTick(100),
+                    &BTreeSet::new(),
+                );
+            });
+            assert_eq!(
+                (
+                    alive.force_reap_keys_revoked,
+                    dead.force_reaps,
+                    dead.force_reap_keys_revoked
+                ),
+                (0, 1, 10),
+                "[G-REAP-KEYS-COST] (the keys revoked with no force-reap, the force-reaps, the keys revoked with it)"
+            );
+            println!(
+                "G-REAP-KEYS-COST, {n} keys, round {round}: a sweep with no force-reap {alive_ms:.3} ms, with one \
+                 {dead_ms:.3} ms, the difference {:.3} ms",
+                dead_ms - alive_ms
+            );
+        }
     }
 
     #[test]

@@ -961,6 +961,36 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     held the key), its design and gates first (the step 1 plan's §3.103), which reads first whether a static node exists
     in a real cluster and what F8-2's launcher's reaper already revokes; then its red run; FOUND AT THE FETCH: the
     remote `perf` is still at `bb601bdd`.
+    ★ PH73's BUILD, F7-8 (2026-12-20; the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's word; no
+    new field or arm): THE DESIGN READ THE THREE REAPERS (the launcher's reaper takes each `Realm` and `Ship` key of a
+    node that it minted and that runs no more; the force-reap takes a dead holder's realm head only; D-3's reaper leaves
+    both kinds) and FOUND THAT NO SHIPPED SHAPE REACHES (kk) (a demand-spawning launcher beside a static forest is
+    refused) but the rigs do; THE FORCE-REAP TAKES EACH OTHER KEY OF THE DEAD HOLDER WITH IT (in the sweep in which a
+    force-reap's revoke of a realm head lands, the reconciler revokes each other `Realm` and `Ship` key of that holder,
+    except a key that a live hand-over owns, in the same commit and before any `SpinUp`; `revoke_force_reaped_keys`, the
+    count `force_reap_keys_revoked`); (kk) and (fffffff) CURED: gates 1 and 3 FAILED on the scaffold as predicted and
+    PASS, gate 2 PASSED as predicted and PASSES, gate 4 FAILED at (ii) and (iii) as predicted and PASSES (the planet
+    starts again 1 tick after the latch, and its new shard takes the parked hull's key at fence 6; before: the key named
+    the dead shard for ever); the three controls FAILED as predicted (control 2 changed two more values, NOT PREDICTED
+    by name); vd-node 299, vd-sim 958, vd-harness 122 and vd-connection-plane 318 PASS; the pins 19 PASS and 4 red by
+    design; the sweep's run 29 is run 28 seed for seed (113 red seeds, each one with a registered item); vd-tests whole
+    224 PASS and 10 red by design; clippy's first run FAILED on one complex type in gate 4's test (NOT PREDICTED),
+    CORRECTED; clippy clean; THE COST MEASURED: 1.55 to 2.25 ms for one sweep with a force-reap over 100 000 keys (the
+    prediction 1.5 to 4 ms), only in a sweep that a death causes, no message; (eeeeeee) NOT CURED (it needs new data, an
+    SL6 question, or P7's store); registered (sssssss) (the shards of k3d have no realm store: no berth row and no row
+    of a thing at rest there; its cure a change of the deployment) and (ttttttt) (the force-reap of an anchor comes at
+    the latch, before D-3's horizon; no shipped shape); owed: HR5's coverage, the cluster gates; NEXT: class 3's F6-4
+    ((vvvv), with N5's watermark), its design first.
+    ★ PH74 (2026-12-21, "Commit, push and proceed"): F7-8 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `4fca3082` with no rebase; each "NOT COMMITTED" of F7-8 now reads "committed and pushed on PH74's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F6-4, (vvvv) with N5's watermark
+    (a hand-over counts its picture as delivered when every session that watches the destination's shard got a frame,
+    not when its own player's session did, so another player's frames can pass the release and one player with no frame
+    yet holds it back; and the wait passes over all sessions for each open hand-over at each tick; the cure: the wait
+    asks about the crossing session's own subscription, with an index of the sessions in a hand-over and no pass over
+    all sessions), its design and gates first (the step 1 plan's §3.104), which reads first the gateway's delivery
+    watermark and what the other watchers of the destination need; then its red run; FOUND AT THE FETCH: the remote
+    `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to
