@@ -805,7 +805,18 @@ fn overtaken_run(
         rig.settle();
         let now = clock(&mut rig) - t0;
         let (to_dest, to_src) = (decoded(&rig.drain_dest()), decoded(&rig.drain_source()));
-        let _ = rig.drain_gateway();
+        // ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (b)): the overtaken end is a release, so the run answers
+        // the release as the gateway does, and the hand-over ends in the same tick.
+        let to_gateway = decoded(&rig.drain_gateway());
+        let released = to_gateway.iter().any(|flow| {
+            matches!(
+                flow,
+                InterShardFlow::Saga(TransferControl::ReleaseSubscribe { .. })
+            )
+        });
+        if released {
+            rig.ack(TransferControlAck::Released { transfer: XFER });
+        }
         let reached = if to_source { to_src } else { to_dest };
         if reached.contains(redrive) {
             readings.last_redrive = Some(now);
@@ -961,7 +972,8 @@ fn g_overtaken_not_no_acknowledgement_no_newer_head_or_no_record_keeps_the_hand_
 /// the state (`Promoting` with its promote acknowledged, with a re-home or none; `Promoting` with no acknowledgement;
 /// `Demoting`; `Releasing`), the head's fence (newer, equal, older, no record) and the event that the rules before gave
 /// (a re-drive, a re-home of the run, the session's end). PREDICTED: `Overtaken` only for an acknowledged `Promoting`
-/// under a newer head, whatever the event; else the event stands.
+/// under a newer head, whatever the event; else the event stands. ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's
+/// §3.98 item 4 (b)): the session's end stands over the overtaken end.
 ///
 /// **Example.** A player's hand-over waits for its picture after System 7 acknowledged the re-home at fence 3, and the
 /// head names fence 4: the deadline ends it, even where the run or the session's end gave another event.
@@ -1003,7 +1015,8 @@ fn overtaken_event_takes_each_operand() {
     ];
     for (state, head, overtaken) in rows {
         for event in events {
-            let required = if overtaken {
+            // ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (b)): the session's end stands.
+            let required = if overtaken & (event != SagaEvent::SessionEnded) {
                 SagaEvent::Overtaken
             } else {
                 event

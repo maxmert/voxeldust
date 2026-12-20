@@ -108,6 +108,23 @@ fn saga_wire(cmd: TransferControl) -> Inbound {
     }
 }
 
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (c)): the directory's head of the subject on the wire, as the
+/// gateway receives it before each release.
+fn head_wire(record: Option<vd_wire::seams::directory::OwnerRecord>) -> Inbound {
+    Inbound::Wire {
+        from: ORCH,
+        class: MsgClass::Saga,
+        bytes: postcard::to_allocvec(&InterShardFlow::DirectoryReply(
+            vd_wire::seams::directory::DirectoryReply::Head {
+                key: subject(),
+                record,
+            },
+        ))
+        .expect("encode")
+        .into(),
+    }
+}
+
 /// The wire form of the ordered `Demote` as the SOURCE receives it (1d.5b.1).
 fn demote_wire(new_owner_fence: Fence) -> Inbound {
     Inbound::Wire {
@@ -907,20 +924,25 @@ fn durable_happy_path_drives_the_gateway_through_the_direct_commit() {
     );
     assert_eq!(rig.live(), 1);
 
-    // PromoteAck alone holds; DeliveredToObservers completes the seamless gate → ReleaseSubscribe.
+    // PromoteAck alone holds; DeliveredToObservers completes the seamless gate → ReleaseSubscribe. ★ CORRECTED by F6-5
+    // (ruling PH68; the step 1 plan's §3.98 item 4 (c)): the player's head goes first, on the same lane.
     rig.promote_ack(XFER);
     assert!(
         rig.drain_gateway().is_empty(),
         "promote-ack alone does not release — the delivery half is still pending"
     );
+    let head = rig.subject_head();
     rig.ack(TransferControlAck::DeliveredToObservers { transfer: XFER });
     assert_eq!(
         rig.drain_gateway(),
-        vec![saga_wire(TransferControl::ReleaseSubscribe {
-            transfer: XFER,
-            session: SESSION,
-            src: SOURCE,
-        })],
+        vec![
+            head_wire(Some(head)),
+            saga_wire(TransferControl::ReleaseSubscribe {
+                transfer: XFER,
+                session: SESSION,
+                src: SOURCE,
+            })
+        ],
         "promote-ack AND delivery release the source sub (the seamless gate)"
     );
     assert_eq!(rig.live(), 1);
@@ -994,18 +1016,103 @@ fn early_delivery_in_demoting_is_carried_into_promoting_and_never_lost() {
 
     // PromoteAck ALONE now completes the gate (the early delivery was carried forward) →
     // ReleaseSubscribe — proving the watermark was never lost across the Demoting→Promoting edge.
+    // ★ CORRECTED by F6-5 (§3.98 item 4 (c)): the player's head goes first.
+    let head = rig.subject_head();
     rig.promote_ack(XFER);
     assert_eq!(
         rig.drain_gateway(),
-        vec![saga_wire(TransferControl::ReleaseSubscribe {
-            transfer: XFER,
-            session: SESSION,
-            src: SOURCE,
-        })],
+        vec![
+            head_wire(Some(head)),
+            saga_wire(TransferControl::ReleaseSubscribe {
+                transfer: XFER,
+                session: SESSION,
+                src: SOURCE,
+            })
+        ],
         "the carried delivery + the promote-ack release the source sub"
     );
     rig.ack(TransferControlAck::Released { transfer: XFER });
     assert_eq!(rig.live(), 0, "the ordered tail reached Done");
+}
+
+/// ★ G-HEAD-BEFORE-RELEASE (F6-5; ruling PH68; the step 1 plan's §3.98 item 6; its prediction written before its run): THE
+/// HEAD GOES WITH EACH RELEASE. Before each release of a player's hand-over, the orchestrator sends the gateway the
+/// directory's head of the player, on the same saga lane, so the gateway reads the head first: (a) at the move to
+/// `Releasing` (the promote's acknowledgement completes the gate), and (b) at a deadline in `Releasing` (the release
+/// again). PREDICTED on `c19c2eac`: FAILS (the release alone); PASSES after the build.
+///
+/// **Example.** The galaxy's shard dies, the player is back in System 7 at fence 3, and the orchestrator dies before the
+/// re-home's head reaches the gateway. The restored hand-over sends the head again with its release, so the gateway moves
+/// the stick to System 7 before it closes any picture.
+#[test]
+fn g_head_before_release_the_head_goes_first_at_each_release() {
+    let release = InterShardFlow::Saga(TransferControl::ReleaseSubscribe {
+        transfer: XFER,
+        session: SESSION,
+        src: SOURCE,
+    });
+    let on_the_saga_lane = |flow: &InterShardFlow| Inbound::Wire {
+        from: ORCH,
+        class: MsgClass::Saga,
+        bytes: postcard::to_allocvec(flow).expect("encode").into(),
+    };
+    // (a) The move to `Releasing`.
+    let mut rig = Rig::new();
+    rig.grant_subject(Fence(1));
+    {
+        let mut runtime = rig.orch.world_mut().resource_mut::<SagaRuntimeRes>();
+        inject_saga(
+            &mut runtime,
+            SagaState::Promoting {
+                new_fence: Fence(2),
+                promote_acked: false,
+                dest_delivered: true,
+                rehome_target: None,
+            },
+            UniverseTick(0),
+        );
+    }
+    let head = rig.subject_head();
+    let _ = rig.drain_gateway();
+    rig.promote_ack(XFER);
+    assert_eq!(
+        rig.drain_gateway(),
+        vec![
+            on_the_saga_lane(&head_flow(subject(), Some(head))),
+            on_the_saga_lane(&release),
+        ],
+        "(a) the move to `Releasing`: the head, then the release"
+    );
+    // (b) A deadline in `Releasing`.
+    let (mut runtime, mut dir) = one_hand_over(
+        SagaState::Releasing {
+            new_fence: Fence(2),
+        },
+        Some((DEST, Fence(2), false)),
+        true,
+    );
+    let mut outbox = OutboundBox::default();
+    scan_deadlines(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(8),
+    );
+    let to_gateway: Vec<(MsgClass, InterShardFlow)> = outbox
+        .0
+        .iter()
+        .filter(|(to, _, _, _)| *to == GATEWAY)
+        .map(|(_, class, bytes, _)| (*class, postcard::from_bytes(bytes).expect("a flow")))
+        .collect();
+    assert_eq!(
+        to_gateway,
+        vec![
+            (MsgClass::Saga, head_flow(subject(), dir.head(subject()))),
+            (MsgClass::Saga, release),
+        ],
+        "(b) a deadline in `Releasing`: the head, then the release"
+    );
 }
 
 #[test]
@@ -8594,7 +8701,9 @@ fn g_session_ended_d_before_the_commit_the_hand_over_aborts_and_its_record_goes(
 /// ★ CORRECTED by F7-1's part (d) (ruling PH60; the step 1 plan's §3.90 item 8; NOT PREDICTED before its run): the cell
 /// of a newer fence is an overtaken hand-over (its promote acknowledged at fence 2, the head at fence 3), so it ends by
 /// the overtaken end, the scan's last rule. The end is the same (nothing goes, the record stays), but it is counted as
-/// an overtaken end, not as a session's end.
+/// an overtaken end, not as a session's end. ★ CORRECTED AGAIN by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4
+/// (b)): where the session ended, the session's end stands, because the overtaken end is a release now and a release
+/// needs the gateway's session. So the cell is a session's end again, as F6-2 wrote it.
 #[test]
 fn g_session_ended_e_a_record_that_moved_on_stays_and_a_gone_record_still_sends_the_heads() {
     let promoting = SagaState::Promoting {
@@ -8610,10 +8719,10 @@ fn g_session_ended_e_a_record_that_moved_on_stays_and_a_gone_record_still_sends_
             runtime.hand_overs_overtaken()
         ),
         (
-            (false, Some(Fence(3)), [vec![], vec![], vec![], vec![]], 0),
-            1
+            (false, Some(Fence(3)), [vec![], vec![], vec![], vec![]], 1),
+            0
         ),
-        "a newer fence: an overtaken end"
+        "a newer fence: the session's end"
     );
     let (mut runtime, mut dir) = one_hand_over(promoting, Some((DEST, Fence(2), false)), false);
     assert!(

@@ -204,6 +204,11 @@ pub(crate) fn run_to_quiescence(
                 } => {
                     order_demote(ctx, node, new_owner_fence, outbox);
                 }
+                // ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (c)): the directory's head of the subject to the
+                // hand-over's gateway, on the saga lane, right before the release that follows it in this batch.
+                SagaAction::HeadToGateway => {
+                    super::crossing::push_head(gateway, ctx.subject, dir, outbox);
+                }
                 // Push the ORDERED Promote to the DEST shard (1d.5b.1, D-2), emitted only after
                 // DemoteAcked (demote-before-promote). Pure egress to ctx.dest (its PromoteAck rides
                 // SagaAck back); no synchronous feedback (FF-1).

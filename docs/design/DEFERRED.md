@@ -185,6 +185,11 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
   dead shard, but the orchestrator then ends the hand-over at its next deadline, revokes the record and sends the head
   with no record to the living shard, which removes the body (D-PHYS-1 (rrrr) CURED). The session's own home field stays
   owed here.
+- **★ The physics track's F6-5 (2026-12-20, PH68's build; the step 1 plan's §3.98 item 3 (i); COMMITTED AND PUSHED on
+  PH69's word):** A1 READ AGAIN. A log-out sends its detach to the session's route (`end_session_of` →
+  `session_target`), and the commit's move and the head's move keep the route at the holder (RLM 5f-4, F4). So A1's leak
+  is closed (read in the code). F6-5 adds that the exit gives back the claims of each open hand-over. A2 (the login's
+  landing by the orchestrator) stays owed here.
 - **Pin (exists-to-be-flipped):** `gateway.rs` `Bye` `DetachSession` site + the session-creation site name the
   `config.shard` assumption + this entry. Flips 🟩 when a session that transferred A→B is `Bye`'d and B frees its
   `SessionTable` (a multi-shard Bye test: login A → transfer to B → Bye → assert B detached), AND login lands a session
@@ -15300,11 +15305,21 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   run 15); in each a hand-over waits under a head at its own fence, and the seed has N11 (the gateway fenced the session
   for good, so the delivery never comes). Not cured (F6-5): the older hand-over's source picture that the later one does
   not close, and an older hand-over whose later one aborts before any fence moves.
+  ★ CURED BY F6-5 (2026-12-20, PH68's build; the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's
+  word): each open hand-over of a session keeps its own progress at the gateway, the overtaken end of a hand-over with a
+  session is a release, and an end keeps each picture that another open hand-over of the session names. G-OVERTAKEN a
+  (the later hand-over commits) and b (it aborts) FAILED on `c19c2eac` as predicted and PASS. The chain of the session's
+  realms in case (a) is not cured ((mmmmmmm)).
   (tttt) A DESTINATION THAT STARTS AGAIN UNDER ITS OWN NUMBER inside a hand-over never gets its input slot again,
   because the gateway sends the slot once for each move of the route (read in the code, NOT RUN; the neighbour of
   (ffff)).
   ★ ITS PIN PASSES ON F7-1's BUILD (2026-12-19, PH60's build; the step 1 plan's §3.90 item 8; NOT A RULING;
   COMMITTED AND PUSHED on PH61's word; NOT PREDICTED). Its mechanism is NOT READ; the slot's rule is unchanged.
+  ★ ITS MECHANISM READ (2026-12-20, PH68's build; the step 1 plan's §3.98 items 2 (d), (e) and 3 (h); NOT A RULING;
+  COMMITTED AND PUSHED on PH69's word): a new process with the old number holds no input slot, so it holds no copy at a
+  re-driven promote. A run of "no copy" answers as old as the abort budget re-homes the player (F7-1's part (c)), and
+  the re-home's head moves the stick (F4). CURED by those parts; no build. Its gates: G-DEST-RESTART a and b (the galaxy
+  starts again before and after its promote), RUN, PASS before and after F6-5.
   (uuuu) THE LATE SECOND HOLDER (RUN). The galaxy's shard is only cut off, the orchestrator takes it as dead, and the
   player is back in System 7. Then the links are good again and the held order to promote comes: the galaxy simulates a
   second player, 600 ticks later still. The gateway refuses the galaxy's word, so the stick and the picture stay right.
@@ -15325,6 +15340,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   before the death, the release can leave the orchestrator 2 ticks after the re-home. If the orchestrator dies then, and
   the link to the gateway did not carry the head yet, the restart sends only the release. The stick then stays dead
   until the player's next crossing.
+  ★ CURED BY F6-5 (2026-12-20, PH68's build; the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's
+  word): before each release of a hand-over with a session, the orchestrator sends the gateway the directory's head of
+  the thing, so a restored release first moves the stick to the holder. G-STICK-WINDOW FAILED on `c19c2eac` as predicted
+  and PASSES.
   (xxxx) A HULL HAS TWO LIFECYCLE ROWS AFTER EACH ORDINARY CROSSING (RUN over 1 600 ticks with three crossings): one
   tick after the commit the old parent's last keep-alive makes a row under the old path again. That row is desired for
   ever, so the hull's realm never shuts down by its own emptiness. The facts for its cure: (a) the right rule refuses a
@@ -15986,6 +16005,42 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the sweep's run 23 the same 110 red seeds and items as run 22, seed for seed; vd-tests whole 205 PASS and 13 red by
   design; clippy clean.
   ⬜ NOT RUN: HR5's coverage of F7-5, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH68's build; the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's word): F6-5,
+  EACH OPEN HAND-OVER KEEPS ITS OWN PROGRESS AND ENDS BY ITS OWN RELEASE, AND EACH RELEASE FIRST TELLS THE GATEWAY WHERE
+  THE PLAYER IS. The gateway keeps each open hand-over of a session (`Session::earlier`, the progress's `source`); the
+  overtaken end of a hand-over with a session is a release (the session's end stands); an end keeps each picture that
+  another open hand-over names (rule (d)); the orchestrator sends the thing's head before each release
+  (`SagaAction::HeadToGateway`, not on the wire). (ssss) and (wwww) CURED; (tttt) cured by F7-1's part (c) and F4;
+  D-34's A1 closed. No field, arm, value or minor on the wire. G-STICK-WINDOW, G-OVERTAKEN a and b FAILED on `c19c2eac`
+  and PASS; the five controls FAILED as predicted. vd-sim 945, vd-node 288, vd-connection-plane 316 and vd-harness 122
+  PASS; the pins 17 PASS and 6 red by design; the sweep's run 24 has 111 red seeds, each one with a registered item, and
+  its one new seed is moved by the head's extra message, not by its content; vd-tests whole 210 PASS and 13 red by
+  design; clippy clean after one finding in the new cells was corrected.
+  (kkkkkkk) A LOST RE-HOME HEAD AND A NEW HAND-OVER FROM ITS TARGET (§3.98 item 8's second limit; read in the code, NOT
+  RUN, NOT BUILT): where an orchestrator's death lost a re-home's head, and the player starts a new hand-over from the
+  re-home's target before the restored release goes, the head with that release moves nothing (the new hand-over stands
+  before its commit), and the release closes the target's picture, which is the player's own. The client then sees no
+  new frame until the new hand-over's destination opens its picture (about 10 ticks). A cure with no new data: rule (d)
+  also keeps the picture of the holder that the newest head names. Class 4 (a wrong picture for a short time). Example:
+  the galaxy's shard dies, the orchestrator re-homes the player to System 7 and dies, and the player crosses into the
+  galaxy again before the orchestrator is back; for about 10 ticks the player sees no frame.
+  (lllllll) THE HOLDER'S SECOND WORD IN A PICTURE'S DRAIN TICK (§3.98 item 8's first limit; read in the code, NOT RUN):
+  the gateway takes the holder's word "the player is here" (`SubscriptionReady`) for a shard whose picture is still in
+  its drain tick as a second copy, and it opens nothing, so the picture goes when the tick ends. F6-5's rule (d) removes
+  the one case of it that F6-5 would add (an end that closes the picture of an open hand-over's destination). The read
+  found no other case today; it is registered so that a later change that closes a picture checks it. Example: a
+  player's first hand-over ends and closes System 7's picture in the tick in which System 7 says that the player is here
+  for a second hand-over; the player then sees no frame of System 7 until its next crossing.
+  (mmmmmmm) THE CHAIN AFTER A HOLDER'S WORD THAT NEVER CAME (older; RUN in G-OVERTAKEN a before and after F6-5; NOT
+  CURED): the gateway's chain of a session's realms follows the holders' words (a realm in the chain truncates it, any
+  other realm is appended under the last one). Where one hand-over's word never comes (its link to the gateway held,
+  then refused as a former holder's word), the next hand-over's word appends its realm under the wrong realm. Example: a
+  player flies from System 7 through the galaxy into System 8 while the gateway cannot hear the galaxy's shard; the
+  chain reads [Universe, Galaxy 1, System 7, System 8]. By the window lane's rule a wrong hop is refused by the shard
+  (`window_child_unrostered`), so the chain's windows end at System 7's, and the chain heals when the player next
+  crosses out into the galaxy (read in the code; the picture NOT RUN). Class 4. Its cure needs its own design (for
+  example, the holder's word or the head names the realm's parent).
+  ⬜ NOT RUN: HR5's coverage of F6-5, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

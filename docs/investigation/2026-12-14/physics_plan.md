@@ -520,6 +520,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   tick). No new field, arm or message. NEXT: class 3, F6-5 ((ssss), (tttt) and (wwww)), the red runs first. ★ PH68
   ("Commit, pish and proceed"; the track reads "pish" as "push"): F7-5 COMMITTED and PUSHED; NEXT: class 3, F6-5, the
   red run of each item first, then its design (the step 1 plan's §3.98).
+- ★ PH68's BUILD, F6-5 (the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's word): each open hand-over
+  of a session keeps its own progress at the gateway and ends by its own release (the overtaken end is a release), an
+  end keeps each picture that another open hand-over names, and the orchestrator sends the thing's head before each
+  release, so a restored release first moves the stick to the holder. (ssss) and (wwww) cured, (tttt) cured by F7-1's
+  part (c) and F4, D-34's A1 closed. No new field, arm or message kind. NEXT: class 3, F8-5 (N7). ★ PH69 ("Commit, push
+  and proceed"): F6-5 COMMITTED and PUSHED; NEXT: class 3, F8-5 (N7, (dddddd)), its pin its red run, then its design
+  (the step 1 plan's §3.99).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -719,6 +726,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH67's BUILD, F7-5 (the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's word): (ww) cured (one
    entry for each copy at the seam) and its class corrected to 4. NEXT: class 3, F6-5. ★ PH68 ("Commit, pish and
    proceed"): F7-5 COMMITTED and PUSHED.
+   ★ PH68's BUILD, F6-5 (the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's word): (ssss) and (wwww)
+   cured (each open hand-over keeps its progress and ends by its own release; the head goes before each release), (tttt)
+   cured by F7-1 (c) and F4. NEXT: class 3, F8-5 (N7). ★ PH69 ("Commit, push and proceed"): F6-5 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

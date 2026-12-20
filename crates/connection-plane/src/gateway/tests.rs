@@ -4472,6 +4472,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             confirmed_at: TickId(confirmed),
             negotiated_minor: 1,
             transfer: None,
+            earlier: Vec::new(),
             subs: BTreeMap::new(),
             delivered: BTreeMap::new(),
             lineage: Vec::new(),
@@ -4578,6 +4579,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             confirmed_at: TickId(0),
             negotiated_minor: 1,
             transfer: None,
+            earlier: Vec::new(),
             subs: BTreeMap::new(),
             delivered: BTreeMap::new(),
             lineage: Vec::new(),
@@ -4847,6 +4849,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             confirmed_at: TickId(0),
             negotiated_minor: 1,
             transfer: None,
+            earlier: Vec::new(),
             subs: BTreeMap::new(),
             delivered: BTreeMap::new(),
             lineage: Vec::new(),
@@ -5514,6 +5517,9 @@ fn abort_defensively_closes_an_opened_dest_sub() {
     // ★ The dest's word opens no sub before its commit (F4), so the open sub is the one of the shard that the player
     // left: the player crossed SHARD → DEST, the picture of SHARD is still open, and a second hand-over goes back to
     // SHARD and aborts.
+    // ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (d)): the first hand-over stays open and names
+    // SHARD's picture (its source), so an abort keeps that picture while the first hand-over is open (G-ABORT-NAMED). So
+    // the first hand-over's release comes first here: it keeps SHARD's picture, because the second hand-over names it.
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // SubId(0) on SHARD
     let _ = cross_to(&mut rig, sid, XFER, DEST);
@@ -5523,6 +5529,7 @@ fn abort_defensively_closes_an_opened_dest_sub() {
         session: sid,
         dest: SHARD,
     })]);
+    let _ = rig.tick(vec![release_of(sid, SHARD)]);
     assert_eq!(sub_for(&rig, sid, SHARD).map(|e| e.sub), Some(SubId(0)));
     let sent = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
         transfer: XFER2,
@@ -5951,6 +5958,7 @@ fn active_session() -> Session {
         confirmed_at: TickId(1),
         negotiated_minor: 1,
         transfer: None,
+        earlier: Vec::new(),
         subs: BTreeMap::new(),
         delivered: BTreeMap::new(),
         lineage: Vec::new(),
@@ -5973,7 +5981,7 @@ fn apply_prepare_inert_lever_replies_ready() {
     let mut session = active_session();
     let mut stats = GatewayStats::default();
     let mut lever: Option<PrepareReject> = None;
-    let ack = apply_prepare(&mut session, XFER, DEST, &mut stats, &mut lever);
+    let ack = apply_prepare(&mut session, XFER, DEST, SHARD, &mut stats, &mut lever);
     assert_eq!(
         ack,
         Some(TransferControlAck::Prepared {
@@ -6002,7 +6010,7 @@ fn apply_prepare_armed_lever_rejects_once_then_self_clears() {
 
     let mut first = active_session();
     let mut stats = GatewayStats::default();
-    let ack1 = apply_prepare(&mut first, XFER, DEST, &mut stats, &mut lever);
+    let ack1 = apply_prepare(&mut first, XFER, DEST, SHARD, &mut stats, &mut lever);
     assert_eq!(
         ack1,
         Some(TransferControlAck::Prepared {
@@ -6015,7 +6023,7 @@ fn apply_prepare_armed_lever_rejects_once_then_self_clears() {
 
     // A SECOND prepare on a fresh Active session now sees the cleared lever → Ready.
     let mut second = active_session();
-    let ack2 = apply_prepare(&mut second, XFER, DEST, &mut stats, &mut lever);
+    let ack2 = apply_prepare(&mut second, XFER, DEST, SHARD, &mut stats, &mut lever);
     assert_eq!(
         ack2,
         Some(TransferControlAck::Prepared {
@@ -6040,7 +6048,7 @@ fn apply_prepare_not_active_does_not_consume_the_lever() {
     let mut session = active_session();
     session.phase = SessionPhase::AwaitingAttach; // NOT Active
     let mut stats = GatewayStats::default();
-    let ack = apply_prepare(&mut session, XFER, DEST, &mut stats, &mut lever);
+    let ack = apply_prepare(&mut session, XFER, DEST, SHARD, &mut stats, &mut lever);
     assert_eq!(
         ack, None,
         "a not-Active prepare is un-acked (pins the saga, WEDGE-1)"
@@ -9390,11 +9398,35 @@ fn cross_to(
     transfer: TransferId,
     dest: NodeId,
 ) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    cross_at(rig, sid, transfer, dest, Fence(2))
+}
+
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98): the crossing of [`cross_to`], committed at `fence`, so a second
+/// hand-over of the session can commit at a newer fence.
+fn cross_at(
+    rig: &mut Rig,
+    sid: SessionId,
+    transfer: TransferId,
+    dest: NodeId,
+    fence: Fence,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
     let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
         transfer,
         session: sid,
         dest,
     })]);
+    commit_after_prepare(rig, sid, transfer, dest, fence)
+}
+
+/// ★ F6-5: the rest of a crossing after its prepare, one command a tick: the cut, the freeze and the commit at `fence`.
+/// Returns the commit tick's sends.
+fn commit_after_prepare(
+    rig: &mut Rig,
+    sid: SessionId,
+    transfer: TransferId,
+    dest: NodeId,
+    fence: Fence,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
     let _ = rig.tick(vec![saga_cmd(TransferControl::RequestCut {
         transfer,
         session: sid,
@@ -9408,7 +9440,7 @@ fn cross_to(
     rig.tick(vec![saga_cmd(TransferControl::CommitAuthority {
         transfer,
         session: sid,
-        new_fence: Fence(2),
+        new_fence: fence,
         subject: XFER_SUBJECT,
     })])
 }
@@ -10209,10 +10241,14 @@ fn a_bye_inside_the_demote_tail_returns_the_stashed_source_claim_too() {
 }
 
 #[test]
-fn a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim() {
+fn a_second_prepare_inside_the_demote_tail_keeps_the_first_hand_over_and_its_claims() {
     // THE DEFENSIVE REPLACE. A second `PrepareSubscribe` OVERWRITES the progress, and the replacement
     // starts `demoting_home: None` — so unless the DISPLACED progress's stash is handed back alongside
     // its displaced dest, the first crossing's source is stranded with no holder left able to name it.
+    // ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a); renamed from
+    // `a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim`): a progress PAST ITS COMMIT is no
+    // longer displaced. The first hand-over stays open with its claims (the crossing's dest and the stashed source),
+    // which its own release, its abort or the session's exit hands back; the exit still gives every claim back.
     let mut rig = dynamic_rig();
     let sid = dynamic_active_on_home(&mut rig, CLIENT);
     let _ = cross_to(&mut rig, sid, XFER, DYN_DEST);
@@ -10226,12 +10262,12 @@ fn a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim
     assert_eq!(
         demoting_home_of(&rig, sid),
         None,
-        "the replacement progress is demoting nothing of its own"
+        "the new progress is demoting nothing of its own"
     );
     assert_eq!(
         roster(&rig),
-        BTreeMap::from([(DYN_DEST, 1), (DYN_DEST2, 1)]),
-        "the displaced dest AND the displaced source both went back; the new dest was claimed"
+        BTreeMap::from([(HOME, 1), (DYN_DEST, 2), (DYN_DEST2, 1)]),
+        "the first hand-over keeps its claims; the new dest was claimed"
     );
     let _ = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
         transfer: XFER2,
@@ -10239,7 +10275,7 @@ fn a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim
     })]);
     assert_eq!(
         roster(&rig),
-        BTreeMap::from([(DYN_DEST, 1)]),
+        BTreeMap::from([(HOME, 1), (DYN_DEST, 2)]),
         "the second crossing's terminal drains its dest (its own stash was None — the no-op arm)"
     );
     let _ = rig.tick(vec![wire(
@@ -11409,6 +11445,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             confirmed_at: TickId(0),
             negotiated_minor: 1,
             transfer: None,
+            earlier: Vec::new(),
             subs: BTreeMap::new(),
             delivered: BTreeMap::new(),
             lineage: (0..DEPTH as u64)
@@ -16065,4 +16102,198 @@ fn g_session_life_a_new_life_proposes_no_session_id_of_an_earlier_life() {
     // The mint reads the draw and the seed only: a third gateway of the first draw proposes the first id again.
     let again = Rig::with_draw(vd_sim::io::LifeDraw(FIRST_DRAW)).login().0;
     assert_eq!(again, first, "[G-SESSION-LIFE] one draw, one stream of ids");
+}
+
+// ---- F6-5: each open hand-over keeps its own progress and ends by its own release (ruling PH68; §3.98) ----------------
+//
+// The gates of the step 1 plan's §3.98 item 6, each prediction written before its run. D1 and D2 are shards that the
+// cluster started on demand (their claims show on the roster); SHARD is the login's shard. H1 is the hand-over XFER,
+// H2 the hand-over XFER2.
+
+/// The release of the hand-over `transfer`: the gateway closes the picture of `src`.
+fn release_named(session: SessionId, transfer: TransferId, src: NodeId) -> Inbound {
+    saga_cmd(TransferControl::ReleaseSubscribe {
+        transfer,
+        session,
+        src,
+    })
+}
+
+/// The prepare of the hand-over `transfer` toward `dest`.
+fn prepare_named(session: SessionId, transfer: TransferId, dest: NodeId) -> Inbound {
+    saga_cmd(TransferControl::PrepareSubscribe {
+        transfer,
+        session,
+        dest,
+    })
+}
+
+/// One frame of the login's shard at its realm fence (1).
+fn login_frame() -> Inbound {
+    wire(SHARD, MsgClass::Snapshot, &frame_msg(Fence(1), 1))
+}
+
+/// ★ G-KEEP-EARLIER (F6-5 part (a)): A SECOND HAND-OVER KEEPS THE FIRST ONE'S PROGRESS. H1 commits from SHARD to D1, and
+/// D1's picture opens; H2's prepare keeps H1; H2 commits from D1 to D2, and D2's picture opens. D1's frames report H1's
+/// delivery, and D2's frames report H2's, each by its own id. H2's release, then H1's: then the one open picture is D2's,
+/// no progress stays (a tick later reports nothing), and the roster holds D2's claim alone.
+///
+/// THE PREDICTION, written before the run: on `c19c2eac` it FAILS (H2's prepare discards H1, so D1's frames report
+/// nothing, and SHARD's picture stays open at the end); after the build it PASSES.
+///
+/// **Example.** A player walks from System 7 into the galaxy and on into System 8 before the galaxy's picture reached
+/// the client. Each hand-over waits for its own picture and ends by its own release.
+#[test]
+fn g_keep_earlier_a_second_hand_over_keeps_the_first_ones_progress() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = cross_at(&mut rig, session, XFER2, DYN_DEST2, Fence(3));
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST2, session)]);
+    let first_seen = rig.tick(dest_frames(DYN_DEST));
+    let both_seen = rig.tick(dest_frames(DYN_DEST2));
+    let delivered = |transfer| TransferControlAck::DeliveredToObservers { transfer };
+    assert_eq!(
+        (acks_to_orch(&first_seen), acks_to_orch(&both_seen)),
+        (
+            vec![delivered(XFER)],
+            vec![delivered(XFER), delivered(XFER2)]
+        ),
+        "each hand-over's delivery, by its own id"
+    );
+    let _ = rig.tick(vec![release_named(session, XFER2, DYN_DEST)]);
+    let after_h2 = open_pictures(&rig, session);
+    let _ = rig.tick(vec![release_named(session, XFER, SHARD)]);
+    let after_h1 = open_pictures(&rig, session);
+    let later = rig.tick(vec![]);
+    assert_eq!(
+        (after_h2, after_h1, acks_to_orch(&later), roster(&rig)),
+        (
+            vec![
+                (SHARD, SubId(0)),
+                (DYN_DEST, SubId(1)),
+                (DYN_DEST2, SubId(2))
+            ],
+            vec![(DYN_DEST2, SubId(2))],
+            vec![],
+            BTreeMap::from([(DYN_DEST2, 1)])
+        ),
+        "(after H2's release, after H1's release, a tick later, the roster)"
+    );
+}
+
+/// ★ G-RELEASE-NAMED (F6-5 rule (d)): A RELEASE KEEPS A PICTURE THAT ANOTHER OPEN HAND-OVER NAMES. H1 commits from SHARD
+/// to D1; H2 from D1 back to SHARD is prepared; H1's release keeps SHARD's picture (H2 names it); H2 commits, and its
+/// release closes D1's. Then the one open picture is SHARD's first one (subscription 0).
+///
+/// THE PREDICTION, written before the run: on `c19c2eac` it PASSES (the replace drops H1, so its release closes
+/// nothing); after the build it PASSES; control (4) (rule (d) off) FAILS it.
+///
+/// **Example.** A player walks from System 7 into the galaxy and turns back at once. The first hand-over's release
+/// keeps System 7's picture, because the player goes back there.
+#[test]
+fn g_release_named_a_release_keeps_a_picture_that_another_hand_over_names() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = rig.tick(vec![prepare_named(session, XFER2, SHARD)]);
+    let _ = rig.tick(vec![release_named(session, XFER, SHARD)]);
+    let kept = open_pictures(&rig, session);
+    let _ = commit_after_prepare(&mut rig, session, XFER2, SHARD, Fence(3));
+    let _ = rig.tick(vec![release_named(session, XFER2, DYN_DEST)]);
+    assert_eq!(
+        (kept, open_pictures(&rig, session)),
+        (
+            vec![(SHARD, SubId(0)), (DYN_DEST, SubId(1))],
+            vec![(SHARD, SubId(0))]
+        ),
+        "(after H1's release, after H2's release)"
+    );
+}
+
+/// ★ G-ABORT-NAMED (F6-5 rule (d)): AN ABORT KEEPS A PICTURE THAT ANOTHER OPEN HAND-OVER NAMES. H1 commits from SHARD to
+/// D1; H2 from D1 back to SHARD is prepared and aborted. H2's abort keeps SHARD's picture, which H1 names; H1's release
+/// then closes it.
+///
+/// THE PREDICTION, written before the run: on `c19c2eac` it FAILS (H2's abort closes SHARD's picture while H1 is open);
+/// after the build it PASSES; control (4) FAILS it.
+///
+/// **Example.** A player walks from System 7 into the galaxy, starts back and stops before the line. The aborted
+/// hand-over leaves System 7's picture to the first one, which closes it when the galaxy's picture is seen.
+#[test]
+fn g_abort_named_an_abort_keeps_a_picture_that_another_hand_over_names() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = rig.tick(vec![prepare_named(session, XFER2, SHARD)]);
+    let _ = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
+        transfer: XFER2,
+        session,
+    })]);
+    let after_abort = open_pictures(&rig, session);
+    let _ = rig.tick(vec![release_named(session, XFER, SHARD)]);
+    assert_eq!(
+        (after_abort, open_pictures(&rig, session)),
+        (
+            vec![(SHARD, SubId(0)), (DYN_DEST, SubId(1))],
+            vec![(DYN_DEST, SubId(1))]
+        ),
+        "(after H2's abort, after H1's release)"
+    );
+}
+
+/// ★ G-EXIT-CLAIMS (F6-5 part (a)): THE EXIT GIVES BACK THE CLAIMS OF EACH OPEN HAND-OVER. H1 commits to D1, H2 is
+/// prepared toward D2, and the client logs out. Then the roster holds no claim.
+///
+/// THE PREDICTION, written before the run: on `c19c2eac` it PASSES (the replace gave H1's claims back at H2's prepare);
+/// after the build it PASSES; control (5) (the exit gives back the newest progress's claims only) FAILS it.
+///
+/// **Example.** A player walks from System 7 into the galaxy, starts on toward System 8 and logs out. Neither the
+/// galaxy's shard nor System 8's stays routable for that player.
+#[test]
+fn g_exit_claims_the_exit_gives_back_the_claims_of_each_open_hand_over() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![prepare_named(session, XFER2, DYN_DEST2)]);
+    let _ = rig.tick(vec![wire(
+        CLIENT,
+        MsgClass::Control,
+        &ClientControlMsg::Bye,
+    )]);
+    assert_eq!(roster(&rig), BTreeMap::new());
+}
+
+/// ★ G-HEAD-EARLIER (F6-5; the head's move of each progress): A HEAD MOVES THE DESTINATION OF THE HAND-OVER WHOSE
+/// DESTINATION THE ROUTE LEAVES, AND NO OTHER. H1 commits from SHARD to D1, and H2 from D1 to D2; a re-home's head names
+/// SHARD at fence 4. The route moves to SHARD; H2's destination becomes SHARD (SHARD's frame reports H2's delivery); H1's
+/// destination stays D1 (D1's frames report H1's delivery).
+///
+/// THE PREDICTION, written before the run: on `c19c2eac` it FAILS (H1 has no progress, so only H2's delivery is
+/// reported); after the build it PASSES.
+///
+/// **Example.** A player walks from System 7 into the galaxy and on into System 8; System 8's shard dies, and the player
+/// is back in System 7. The second hand-over waits for System 7's picture, and the first one still waits for the
+/// galaxy's.
+#[test]
+fn g_head_earlier_a_head_moves_only_the_hand_over_whose_destination_the_route_leaves() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = cross_at(&mut rig, session, XFER2, DYN_DEST2, Fence(3));
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST2, session)]);
+    let _ = rig.tick(vec![held_by(SHARD, 4)]);
+    let mut frames = vec![login_frame()];
+    frames.extend(dest_frames(DYN_DEST));
+    let seen = rig.tick(frames);
+    let delivered = |transfer| TransferControlAck::DeliveredToObservers { transfer };
+    assert_eq!(
+        (route_state(&rig, session).authority, acks_to_orch(&seen)),
+        (SHARD, vec![delivered(XFER), delivered(XFER2)]),
+        "(the route, each hand-over's delivery)"
+    );
 }

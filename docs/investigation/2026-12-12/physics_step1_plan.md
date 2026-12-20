@@ -9703,7 +9703,7 @@ its controls and its records.
 | F6-2 | (rrrr) (a) and (b); D-23's WEDGE-1 after the commit; its twin before the commit | (rrrr) RUN; the twin NOT RUN | none |
 | F6-3 | (yyyy): the quick turn of a player and of a hull; a late copy of a request | the quick turn RUN; the copy NOT RUN | none: the existing `Rejected` |
 | F6-4 | (vvvv): the wait for the picture asks about its own session, with no pass over all sessions | NOT RUN | none |
-| F6-5 | (ssss), (tttt), (wwww): the red run of each first, then its design | NOT RUN | stated at its design |
+| F6-5 | (ssss), (tttt), (wwww): the red run of each first, then its design | ★ RUN and BUILT (§3.98 items 2 and 9) | ★ none: the existing head (`DirectoryReply::Head`) |
 
 **4. F6-1: the re-home orders the shard that the earlier commit named to demote.**
 - THE RULE: each commit that moves a thing away from a shard orders that shard to demote, at the commit's fence. The
@@ -10432,10 +10432,10 @@ owner. Each cure names its part (section 7).
 | (dddd), (eeee) | A late copy of a hull's placing step and a late copy of its head come together. A realm that the hull left places it again. | 2, 3 | RUN in a unit rig | S0 reads whether the transport's contract allows the pattern; class 2 only if it does. ★ (eeee)'s lowered lease ✅ CURED BY F7-4's guard (§3.96 item 8; RUN: G-LOWERED-LEASE) |
 | (cccc) | A crate's late request and a late copy of its batch come after two restarts. The galaxy holds a second crate. | 2 | read in the code | the owner's word: SL6 on the release's proof (Q3) |
 | (yyyy) | A player turns back in the tick after its shard asked for the hand-over. Its stick is dead for 28 ticks. A hull flies into the galaxy and back. | 3 | RUN | ✅ CURED BY F6-3 (§3.86 item 6, RUN; committed and pushed on PH58's word) |
-| (ssss), D-36 | A player's next hand-over starts before the end of the one before it. The older one waits for ever. | 3 | read in the code | in reach: F6-5 |
-| (tttt), (ffff), D-36 | The galaxy's shard restarts under its own number during a player's hand-over. The player's stick never answers again. | 3 | read in the code | in reach: F6-5 |
-| (wwww) | The orchestrator dies 2 ticks after a re-home. The stick stays dead until the player's next crossing. | 3 | read in the code | in reach: F6-5 |
-| D-34 (A1) | A player logs out after a crossing. The detach goes to the old shard, and the new shard keeps the session's entry until its lease check. | 4 | read before F4 | in reach: F6-5 reads it again (F4 moved the route) |
+| (ssss), D-36 | A player's next hand-over starts before the end of the one before it. The older one waits for ever. | 3 | RUN (§3.98 item 2 (b), (c): G-OVERTAKEN a and b) | ✅ CURED BY F6-5 (§3.98 item 9) |
+| (tttt), (ffff), D-36 | The galaxy's shard restarts under its own number during a player's hand-over. The player's stick never answers again. | 3 | RUN (§3.98 item 2 (d), (e): G-DEST-RESTART a and b PASS) | ✅ CURED BY F7-1's part (c) and F4 (§3.98 item 3 (h)); no build |
+| (wwww) | The orchestrator dies 2 ticks after a re-home. The stick stays dead until the player's next crossing. | 3 | RUN (§3.98 item 2 (a): G-STICK-WINDOW) | ✅ CURED BY F6-5 (§3.98 item 9) |
+| D-34 (A1) | A player logs out after a crossing. The detach goes to the old shard, and the new shard keeps the session's entry until its lease check. | 4 | read again (§3.98 item 3 (i)) | ✅ CLOSED (§3.98 item 3 (i)) |
 | (vvvv) | 1 000 players stand in the galaxy. One player with no new frame holds a newcomer's hand-over back, and each tick passes over all sessions. | 3, 4 | read in the code | in reach: F6-4 |
 | (rrrrr) | 100 players stand on the home planet when their gateway's machine dies. Their bodies stay there for ever. | 3 | read in the code | in reach: F7-6 |
 | (sssss) | The orchestrator dies in the tick in which it ends a logged-out player's hand-over. System 7 keeps the body. | 3 | read in the code | ✅ CURED BY F7-4's net (§3.96 item 8; RUN: G-NET-END (a)) |
@@ -12329,7 +12329,7 @@ field, an arm, a value, a minor or a row, so no part asks SL6.
   restart gets a new id, as each login does that finds no dot of its session on the shard. P7's saved record gives a
   player its account's own id.
 - It does not end the players that a dead gateway leaves with no client ((rrrrr), F6-5). It only stops a new login from
-  taking one of them.
+  taking one of them. ★ CORRECTED by §3.98 item 9: (rrrrr)'s part is F7-6 (§3.87's table), not F6-5.
 - A shard's attach still compares no account for a session that has a dot. With session ids that do not come again, no
   other account names that session.
 
@@ -13460,6 +13460,411 @@ and a planet's shard kind with equal readings (HR4).
 - ⬜ NOT RUN: HR5's coverage of F7-5, and the cluster gates (B74).
 - NEXT (§3.88 section 9): class 3's F6-5, (ssss), (tttt) and (wwww): the red run of each one first, then its design
   (§3.98).
+
+### 3.98 PH68: F6-5, (ssss), (tttt) and (wwww): each open hand-over keeps its own progress at the gateway and ends by its own release, and each release first tells the gateway where the player is (2026-12-20; ruling PH68; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH69's word. PH68's word is "Commit, pish and proceed" (the track reads "pish" as
+"push"), and the plan's next item is class 3's F6-5: D-PHYS-1 (ssss), (tttt) and (wwww) (§3.88 section 9). Its order
+(§3.87 item 8): the red run of each item first, then its design, then the build. Item 2 holds the red runs (RUN). Items
+3 to 8 are the design and its gates, written before the code. Item 9 holds the build's runs. Each fact is read in the
+code and NOT RUN, unless it says RUN. F6-5 adds no field, no arm and no minor on the wire, and no row in a store, and no
+data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F6-5 meets them.**
+- PH55, "all only based on laws, extremely generic": F6-5 changes no law of motion. Its rules name no kind of thing or
+  realm: the gateway keeps each open hand-over of a session by its id, the head goes with each release of a hand-over
+  that names a session, and an overtaken hand-over ends by its own release. A player is the one thing with a session
+  today. A hull and a loose thing name no session, and they keep today's ends.
+- PH57 and PH61, robust once and for all, robust and scalable: today one hand-over of a player can discard the gateway's
+  progress of the hand-over before it. The older one then waits for ever, or it leaves its source's picture open
+  ((ssss)). And a head that an orchestrator's death lost lets the release close the player's own picture ((wwww)). After
+  F6-5 each open hand-over ends by its own release, and each release first says where the player is. Scalable: one
+  progress for each open hand-over of a session, each one ends at its release, and no new pass.
+- PH35, durable and performant: item 8 states what a crash of each machine loses, and the cost.
+
+**2. The red runs** (RUN on `c19c2eac` with the new cells of the matrix; no line of the game changed; each prediction
+written before its run).
+- (a) G-STICK-WINDOW ((wwww); the hull rig on the shipped mesh): FAILED at its claim (2), as predicted. The re-home
+  committed 40 ticks after the galaxy's death, and the hand-over entered its release 2 ticks later. Then the
+  orchestrator died and started again from its store, and its restored hand-over sent its release again and ended after
+  3 ticks. The head named System 7 at fence 3, but the gateway's one open picture was the dead galaxy's (picture 1), the
+  chain [Universe, Galaxy], and no head moved the session. The stick did not answer: released, the player did not stop,
+  and its speed outward stayed 2.0 m/s. One live shard simulated the player at each tick.
+- (b) G-OVERTAKEN a ((ssss); the hull rig with M15's shells; the gateway's link from the galaxy held): FAILED at its
+  claim (2), as predicted. H1 (System 7 to the galaxy) committed at fence 2 and waited for its delivery. H2 (the galaxy
+  to System 8) started 2 ticks after the galaxy's ask, with H1 live, committed at fence 3 and ended 15 ticks later. Both
+  hand-overs ended (claim (1) PASSES: H1 by F7-1's overtaken end). But System 7's picture stayed open beside System 8's,
+  and the chain held System 7: [Universe, Galaxy, System 7, System 8].
+- (c) G-OVERTAKEN b ((ssss)): its fixture FAILED AS WRITTEN seven times before it held. In each run H2 committed, or a
+  third hand-over started and committed. The causes, in the cell's comments: the flush asks whether System 8 holds the
+  player's place, and System 8's band reaches 2 m outside its shell; the abort waits for the gateway's acknowledgement,
+  so it keeps its lock; a late copy of the galaxy's request starts a hand-over after H2's end. Its eighth form holds:
+  the player turns back at the galaxy's ask, and the gateway's link to the orchestrator holds its messages from H2's
+  start until H2 aborts and the player stands 3 m outside System 8's shell. Then the cell FAILED at its claim (2), as
+  predicted. H2 aborted after 24 ticks and ended after 56, and the head stayed at the galaxy at fence 2. H1 waited in
+  its promote ("Promoting {Fence(2), promote_acked: true, dest_delivered: false}") for the whole 200 ticks after H2's
+  end. System 7's picture stayed open beside the galaxy's, so the claim (3) fails too.
+- (d) G-DEST-RESTART a ((tttt); the galaxy's shard crashes in the tick after it holds the player's copy, before its
+  promote, and starts again under its own number 20 ticks later): PASSED, as predicted. The heads: the galaxy at fence
+  2, System 7 at fence 3 (a re-home), the galaxy at fence 4 (the player crossed again by its stick). The player was in
+  the galaxy with no hand-over open 47 ticks after the restart. One head moved the session, one live shard simulated the
+  player at each tick, and the stick answered as before.
+- (e) G-DEST-RESTART b ((tttt)'s second window; written after (d) PASSED and before its own run; the galaxy's shard
+  starts again after its promote, with its word and its frames held on its link to the gateway; on the shipped mesh, so
+  the held messages die with the old process): its prediction "(3) FAILS" FAILED AS WRITTEN. The other outcome that the
+  prediction named came, and all its claims PASS. The new process answered the re-driven promote "no copy" 4 times, and
+  F7-1's part (c) re-homed the player by those answers once. The heads were the same as in (d), and the player was
+  settled 54 ticks after the restart. The cause, read in the code after the run: the re-driven crossing waits at the new
+  process for its input slot (`PendingCrossings`), and the gateway sent that slot to the old process, so the new process
+  holds no copy at the promote.
+- (f) The eleventh run (the four cells of (a) to (d) on their final code) gave the same readings as the runs before,
+  tick for tick. The twelfth (cell (d) on its two new helpers, and cell (e)) and the thirteenth (cell (e) with the
+  counters of the re-home's cause) gave the same readings too.
+
+**3. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) ONE PROGRESS FOR EACH SESSION. The gateway keeps the progress of one hand-over for each session
+  (`Session::transfer`). The prepare of another hand-over replaces it (`apply_prepare`; D-23's RACE-1, which its comment
+  calls "impossible today"): the prepare gives back the claims of the progress that it displaces, it closes no picture,
+  and the displaced journal, destination and source go. Then each later command of the displaced hand-over finds no
+  progress: its release closes nothing (`ReleaseSubscribe` closes `src` only for the matching progress) and is
+  acknowledged, and its delivery is never reported (`recompute_delivery_watermarks` reads the one progress).
+- (b) TWO HAND-OVERS OF ONE PLAYER CAN BE OPEN. The directory's lock of a thing ends at the commit (`commit_cas` clears
+  `in_transfer`). So a hand-over can start after the commit of the hand-over before it, while that one waits for its
+  promote, its delivery or its release. Before its commit a hand-over holds the lock, so at most one hand-over of a
+  thing stands before its commit.
+- (c) THE OVERTAKEN END SENDS NOTHING (F7-1's part (d)). A hand-over whose promote was acknowledged ends `Done` at a
+  deadline where its thing's head names a newer fence, with no message, because "a release would name a transfer that
+  the gateway does not hold". So its source's picture stays open: (ssss)'s case (a), RUN.
+- (d) WHERE THE LATER ONE ABORTS before any fence moves, the older one's progress is gone at the gateway, and the head
+  names the older one's own fence. So neither its delivery nor the overtaken end comes. The older hand-over waits for
+  ever, it sends its promote again at each deadline, and its source's picture stays open: (ssss)'s case (b), RUN. Its
+  row stays in the orchestrator's store until the session ends (F6-2).
+- (e) THE HEAD GOES ONLY WITH A RE-HOME'S ADOPT (F4: `ReHomeAdopt`, at the commit of the re-home and at each re-drive).
+  The release (`Send(ReleaseSubscribe)`) goes alone, at the move to `Releasing` and at each deadline in `Releasing`. An
+  orchestrator that dies loses the messages that its links held (S0's H22), and its restored hand-over sends only its
+  release again. So the gateway's route still names the dead shard; its report of the delivery came from the frames that
+  the dead shard's picture delivered before the death; and the release closes the picture of the source, which is the
+  player's own after the re-home: (wwww), RUN.
+- (f) THE HEAD AT THE GATEWAY (`on_player_head`) moves the route only where its fence is newer than the session's last
+  move and no hand-over of the session stands before its commit. So a head at the fence of the route's holder moves
+  nothing (`player_heads_idle`). A head that moves the route sets the open hand-over's destination to the holder, and it
+  closes the picture of the shard that the route leaves.
+- (g) THE ENDS OF THE PICTURES. A release closes its `src`; an abort closes its destination, and after a commit its
+  source too; `close_sub` refuses to close the route's own picture (`sub_close_refused_authority`). A closed picture
+  drains for one tick. In that tick the holder's word "the player is here" (`SubscriptionReady`) finds it open and opens
+  nothing (its rule for a second word). The session's exit gives back the claims of its one progress
+  (`release_session_claims`).
+- (h) (tttt) IS CURED BY F7-1's PART (c) AND F4 (RUN, item 2 (d) and (e)). A new process with the old number holds no
+  input slot, so it holds no copy at a re-driven promote. A run of "no copy" answers as old as the abort budget re-homes
+  the player to the live owner of the realm of its flushed place, and the re-home's head moves the stick there. The
+  player's next crossing sends the slot to the new process with its commit. The player's way: back to System 7 and out
+  again (the picture's catch-up after a gap is (rrrrrr)).
+- (i) D-34 (A1), READ AGAIN (§3.87's table asks it): a log-out sends its detach to the session's route (`end_session_of`
+  → `session_target`), and the commit's move and the head's move keep the route at the holder (RLM 5f-4, F4). So A1 is
+  closed. Its second clause, that each source's picture closes only at its own release, is the part that F6-5 makes true
+  for each open hand-over.
+
+**4. The cure** (the track's decisions under PH30).
+- (a) EACH OPEN HAND-OVER KEEPS ITS PROGRESS AT THE GATEWAY ((ssss)). A prepare that finds the session's newest progress
+  past its commit keeps that progress in the session's list of earlier hand-overs. A newest progress before its commit
+  is displaced as today (by fact (b), its hand-over ended). Each command finds its own progress by its transfer: the
+  redelivery gate, the journal, the release and the abort. The delivery report runs for each open progress. A release or
+  an abort removes its own progress. The session's exit gives back the claims of each one. The cut and its buffer stay
+  with the newest progress, because only it can stand before its commit. The progress records its source (the route at
+  its prepare), so rule (d) knows each picture that it names.
+- (b) THE OVERTAKEN END IS A RELEASE. A hand-over with a session whose promote was acknowledged moves to `Releasing` at
+  a deadline where the head names a newer fence, and it sends its release. The gateway closes its pictures by rule (d)
+  and acknowledges, and the hand-over ends `Done` as an ordinary one does. A hand-over with no session (a hull's
+  exterior walk) ends `Done` as today.
+  ★ ADDED before the build (read in the code while the gates were written): WHERE THE SESSION ENDED, THE SESSION'S END
+  STANDS. The scan gives the overtaken end last, over every other event (F7-1's part (d)). But a release needs the
+  gateway's session: the gateway drops each command of a session that it does not hold and acknowledges nothing
+  (`transfer_unroutable`). So an overtaken hand-over whose session has no head would wait in `Releasing` for one more
+  deadline, send the head and the release for nothing, and end there by the session's end. Now the session's end
+  stands over the overtaken end ([`overtaken_event`]), and the hand-over ends as a log-out ends: its revoke at its own
+  fence is refused where the record moved on, so nothing else goes. Example: a player logs out while its older
+  hand-over waits for the galaxy's picture after its later crossing committed; the older hand-over ends at its next
+  deadline with no message to the gateway.
+- (c) THE HEAD GOES WITH EACH RELEASE ((wwww)). Before each release of a hand-over with a session (the move to
+  `Releasing`, each deadline in `Releasing`, the overtaken end), the orchestrator sends the gateway the directory's head
+  of the hand-over's thing, on the same saga lane, so the gateway reads the head first. Where a re-home's head was lost,
+  this head moves the route to the holder, and the release then finds the player's own picture as the route's. Where
+  nothing was lost, the head is at the route's fence and moves nothing. The FSM states it as a new action
+  (`SagaAction::HeadToGateway`), which is not on the wire and not in a store.
+- (d) A HAND-OVER'S END CLOSES EACH PICTURE THAT IT NAMES (its source, its destination, and the release's `src`), EXCEPT
+  THE ROUTE'S OWN (today's rule) AND A PICTURE THAT ANOTHER OPEN HAND-OVER OF THE SESSION NAMES. So the last end among
+  the hand-overs that name a picture closes it.
+  Example: a player crosses from System 7 into the galaxy (H1) and turns back into System 7 (H2) before the galaxy's
+  picture reached the client. H1's release keeps System 7's picture, because H2 names it. Without rule (d), the release
+  would close the picture, and System 7's word after H2's promote could come in its drain tick and open nothing.
+- (e) (tttt): no build. The two G-DEST-RESTART cells stay as its gates.
+- (f) REFUSED:
+  - a field in the release that names the holder: a change of the wire (SL6), and the head that the gateway already
+    reads says it;
+  - an end of an older progress by the gateway itself at a newer commit: a second place that ends a hand-over, and the
+    older hand-over still waits for its deadline at the orchestrator;
+  - the input slot again at each word of the holder: a slot that meets the player makes the shard say its word again, so
+    the two messages would loop;
+  - a cap on the list of earlier hand-overs: each entry ends by its release, which its hand-over sends again at each
+    deadline.
+
+**5. Where the code changes** (the plan of the build).
+- vd-sim `saga.rs`: the action `HeadToGateway`; the moves to `Releasing` (`promoting_advance`, the deadline in
+  `Releasing`, the overtaken end) send it before the release; the overtaken end's arm for a hand-over with a session.
+- vd-node `saga_runtime/execute.rs`: the action's arm sends the head (`crossing::push_head`) to the hand-over's gateway;
+  `deadlines.rs`: the doc of the overtaken rule.
+- vd-connection-plane `gateway/session.rs`: the session's list of earlier hand-overs, the progress's source, the lookup
+  by transfer, and the claims at the exit; `gateway/transfer.rs`: the prepare keeps a newest progress past its commit;
+  the gate and the journal by transfer; the release and the abort of any open progress, with rule (d); the delivery
+  report for each; the head's move of each progress whose destination is the route that it leaves; `gateway/client.rs`:
+  the log-out's note counts each open hand-over.
+- vd-tests: the cells of item 2 become gates. The older tests that assert the release's actions are named in item 6.
+- No change in vd-wire, vd-core or the stores. The orchestrator's and the gateway's code names no shard kind; the
+  matrix's cells run between the hull rig's star systems and its galaxy.
+
+**6. The gates** (written before their runs; the predictions on `c19c2eac` and after the build).
+- G-STICK-WINDOW: PASSES after the build. The restored hand-over's release carries the head; the head moves the stick to
+  System 7 and closes the galaxy's picture; the release keeps System 7's picture as the route's own (one refusal
+  counted).
+- G-OVERTAKEN a: PASSES after the build (H1's overtaken end releases, and System 7's picture closes; the one picture is
+  System 8's).
+- G-OVERTAKEN b: PASSES after the build (H1 keeps its progress through H2's prepare and abort; the galaxy's frames come
+  when its link is good again; H1 releases; the one picture is the galaxy's).
+- G-DEST-RESTART a and b: PASS before and after.
+- THE GATEWAY'S GATES (vd-connection-plane, its rig; each command in an exact order):
+  - G-KEEP-EARLIER: H1 commits to D1, and D1's picture opens; H2's prepare keeps H1; H2 commits from D1 to D2, and D2's
+    picture opens. D1's frames report H1's delivery, and D2's frames report H2's, each by its own id. H2's release, then
+    H1's: then the one open picture is D2's, no progress stays, and the roster holds D2's claim alone. Predicted on
+    `c19c2eac`: FAILS (H2's prepare discards H1, so H1's delivery is never reported, and the login shard's picture stays
+    open).
+  - G-RELEASE-NAMED (rule (d)): H1 commits to D1; H2 from D1 back to the login shard is prepared; H1's release keeps the
+    login shard's picture; H2 commits, and its release closes D1's. Then the one open picture is the login shard's first
+    one (subscription 0). Predicted on `c19c2eac`: PASSES (the replace drops H1, so its release closes nothing); its
+    control is (4).
+  - G-ABORT-NAMED (rule (d)): H1 commits to D1; H2 from D1 back to the login shard is prepared and aborted. H2's abort
+    keeps the login shard's picture, which H1 names; H1's release then closes it. Predicted on `c19c2eac`: FAILS (H2's
+    abort closes the login shard's picture while H1 is open).
+  - G-EXIT-CLAIMS: H1 commits to a node that the cluster started on demand, and H2 is prepared to another one; the
+    client logs out. Then the roster holds no claim. Predicted on `c19c2eac`: PASSES (the replace gave H1's claims back
+    at H2's prepare); its control is (5).
+  - G-HEAD-EARLIER: H1 commits to D1; H2 commits from D1 to D2; a re-home's head names the login shard at fence 4. The
+    route moves to the login shard, H2's destination becomes the login shard, and H1's destination stays D1. Predicted
+    on `c19c2eac`: FAILS (H1 has no progress).
+- THE ORCHESTRATOR'S GATES:
+  - G-HEAD-WITH-RELEASE (vd-sim): the move to `Releasing` (in both orders of its two conditions), each deadline in
+    `Releasing` and the overtaken end each give `[HeadToGateway, Send(ReleaseSubscribe)]`; an exterior walk never sends
+    the head. Predicted on `c19c2eac`: it does not build (the action is new).
+  - G-OVERTAKEN-RELEASES (vd-sim): `Promoting` with its promote acknowledged and the overtaken event gives `Releasing`
+    and `[HeadToGateway, Send(ReleaseSubscribe { src: the source })]`, and then `Released` gives `Done`; an exterior
+    walk gives `Done` and its tombstone, as today; every other state absorbs the event. Predicted on `c19c2eac`: FAILS
+    (`Done`, and no message).
+  - G-HEAD-BEFORE-RELEASE (vd-node): the orchestrator sends the gateway the directory's head of the thing before the
+    release, on the saga lane, at the move to `Releasing` and at a deadline in `Releasing`. Predicted on `c19c2eac`:
+    FAILS (the release alone).
+- THE OLDER TESTS THAT F6-5 CHANGES (named before the run): vd-sim's tests of the saga that assert the release's actions
+  (`promoting_gate_*`, `an_early_delivery_in_demoting_*`, and the overtaken arm's test); vd-node's tests that assert the
+  gateway's flows at the release and the overtaken end (`saga_runtime/tests.rs`); the gateway's tests of the replace at
+  a prepare after a commit. Each claim stays where the cure keeps it, and each change is named in item 9.
+  ★ ADDED with the session's end (item 4 (b)), read in the tests before the build: vd-node's
+  `overtaken_event_takes_each_operand` (its rows with the session's end: the session's end stands),
+  `g_session_ended_e_*` (its first cell is a session's end again, as F6-2 wrote it), and G-OVERTAKEN-REHOMED and
+  G-OVERTAKEN-FIRST (`tests/no_copy.rs`: the overtaken end moves to `Releasing` and sends the head and the release;
+  their run answers the release as the gateway does, so each still ends at t0 + 24); the gateway's
+  `abort_defensively_closes_an_opened_dest_sub` (its abort keeps the picture of the shard that the player left while the
+  first hand-over names it, so the test releases the first hand-over before the abort) and
+  `a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim` (the second prepare keeps the first
+  hand-over and its claims; the exit still gives every claim back).
+- THE OLDER GATES (predicted): vd-sim, vd-node, vd-connection-plane and vd-harness PASS with the changes above; the
+  matrix PASSES, with M4 (f) FAILED as registered; the pins as before (17 PASS and 6 red by design); the sweep's run 24
+  (run 23's 600 seeds) has 110 ± 8 red seeds, each one with a registered item (the head's messages move the fabric's
+  draws, as at F7-4).
+
+**7. The controls** (each one part of the build off; predicted).
+- (1) No head with the release (part (c) off): G-STICK-WINDOW fails as on `c19c2eac`, and G-HEAD-WITH-RELEASE and
+  G-HEAD-BEFORE-RELEASE fail.
+- (2) The prepare discards a newest progress past its commit (part (a) off): G-OVERTAKEN b fails (H1 waits), G-OVERTAKEN
+  a fails at its picture (H1's release closes nothing), and G-KEEP-EARLIER fails.
+- (3) The overtaken end sends nothing (part (b) off): G-OVERTAKEN a fails (System 7's picture stays), and
+  G-OVERTAKEN-RELEASES fails.
+- (4) An end closes each picture that it names, except the route's own (rule (d) off): G-RELEASE-NAMED and G-ABORT-NAMED
+  fail.
+- (5) The exit gives back the claims of the newest progress only: G-EXIT-CLAIMS fails (H1's claim stays).
+
+**8. What a crash loses, and the cost** (PH35; PH47, PH48).
+- A gateway's crash: its sessions die with it, as before, and their lists of hand-overs with them.
+- The orchestrator's crash: its hand-overs are in its store, as before. A restored hand-over in `Releasing` sends the
+  head and the release at its next deadline: part (c)'s point.
+- A shard's crash: no change.
+- THE COST. One head message for each release of a hand-over with a session (about 60 bytes on the saga lane; where
+  nothing was lost, the gateway reads it and moves nothing). One progress for each open hand-over of a session after its
+  commit (today one at most): its journal (a few acknowledgements), its destination, its source and its source's claim;
+  each one ends at its release. The delivery report reads each open progress at each tick, as it reads the one progress
+  today (its pass over the sessions at each tick is older: (vvvv), F6-4). Rule (d) compares each picture of an end with
+  the names of the session's other open hand-overs: a few comparisons at each end. No new pass over things, sessions,
+  sagas or children, no new kind of message, and no new row.
+- THE BOUND. A session's earlier hand-overs are those that committed before the end of the hand-over before them. Each
+  one ends by its release (sent again at each deadline until it is acknowledged), by the overtaken end at its first
+  deadline after a newer commit, or with the session. So their count is at most the player's commits within one deadline
+  of each other.
+- THE LIMITS, known before the build (read in the code, NOT RUN):
+  - a picture that closes and is needed again within its drain tick is not opened again by the holder's word (older; the
+    rule for a second word). Rule (d) removes the one case of it that F6-5 would add;
+  - where an orchestrator's death lost a re-home's head, and the player starts a new hand-over from the re-home's target
+    before the restored release goes, the head with that release moves nothing (the new hand-over stands before its
+    commit), and the release closes the target's picture, which is the player's own. The client then sees no new frame
+    until the new hand-over's destination opens its picture (about 10 ticks). A cure with no new data: rule (d) also
+    keeps the picture of the holder that the newest head names. NOT BUILT; it is registered with the build.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (item 4, as designed; the files of item 5, with one change more):
+  - vd-sim `saga.rs`: the action `HeadToGateway` (not on the wire and not in a store). `release_with_head` gives the
+    head and then the release. The move to `Releasing` (`promoting_advance`), each deadline in `Releasing` and the
+    overtaken end of a hand-over with a session give both. The overtaken end of an exterior walk gives `Done` and its
+    tombstone, as before (`overtaken_end`).
+  - vd-node `saga_runtime/execute.rs`: the action's arm sends the directory's head of the hand-over's thing to the
+    hand-over's gateway on the saga lane (`crossing::push_head`). The same run sends the release next, so the gateway
+    reads the head first. ★ ONE CHANGE MORE THAN ITEM 5 NAMED: `deadlines.rs`'s `overtaken_event` lets the session's end
+    stand over the overtaken end (the rule that item 4 (b) added before the build; item 5 named only the doc).
+  - vd-connection-plane `gateway/session.rs`: the progress's `source` (the route at its prepare), the session's list
+    `earlier`, and the calls `open_progress`, `open_progress_mut`, `progress`, `progress_mut`, `end_progress` and
+    `names`; `release_session_claims` gives back the claims of each open progress. `gateway/transfer.rs`: the prepare
+    keeps a newest progress past its commit in `earlier` and displaces only one before its commit; the redelivery gate,
+    the journal, the release and the abort find their own progress by its transfer; `pictures_to_close` is rule (d); the
+    delivery report reads each open progress; the head moves each progress whose destination is the shard that the route
+    leaves. `gateway/client.rs`: the log-out's note counts each open hand-over.
+  - No field, arm, value or minor on the wire, no row in a store, and no new pass at each tick.
+- THE RED RUNS OF THE UNIT GATES on `c19c2eac` (the tests added, no line of the game changed; the predictions written
+  before the run), each one as predicted:
+  - G-OVERTAKEN-RELEASES FAILED: the overtaken end gave `Done` and one action, the tombstone.
+  - G-HEAD-BEFORE-RELEASE FAILED: the gateway got the release alone.
+  - G-KEEP-EARLIER FAILED (no delivery of H1 was reported), G-ABORT-NAMED FAILED (after H2's abort only D1's picture
+    stayed open), and G-HEAD-EARLIER FAILED (only H2's delivery was reported). G-RELEASE-NAMED and G-EXIT-CLAIMS PASSED.
+  - G-HEAD-WITH-RELEASE did not build (no variant `HeadToGateway`).
+- THE GATES AFTER THE BUILD (the predictions of item 6, written before the runs):
+  - G-STICK-WINDOW PASSES. The re-home committed 40 ticks after the galaxy's death, and the hand-over moved to its
+    release 2 ticks later. The orchestrator died and started again from its store. Its restored hand-over sent the head
+    and then the release, and it ended after 3 ticks. One head moved the session to System 7 at fence 3, and the gateway
+    refused the release's close of System 7's picture once, as the route's own. The one open picture is System 7's first
+    one (subscription 0), and the chain is [Universe, Galaxy 1, System 7]. The stick answers as before the player left:
+    the player stops 3 ticks after the stick is let go, and it turns back within 3 ticks. One live shard simulated the
+    player at each tick.
+  - G-OVERTAKEN a PASSES. H2 committed at System 8 at fence 3 and ended 15 ticks later. H1's overtaken end released it,
+    and System 7's picture closed. All hand-overs ended 1 tick after H2's end, and the one open picture is System 8's
+    (subscription 1). ★ NOT CURED, AND NOT A CLAIM OF THE CELL: the gateway's chain still reads [Universe, Galaxy 1,
+    System 7, System 8], as on `c19c2eac` (item 2 (b)). The chain follows the holders' words, and H1's word never came.
+    Registered as (mmmmmmm).
+  - G-OVERTAKEN b PASSES. H2 aborted after 24 ticks and ended after 56, and the head stayed at the galaxy at fence 2. H1
+    kept its progress at the gateway: 3 ticks after H2's end it moved to its release (its delivery came when the
+    galaxy's link was good again), and 5 ticks after H2's end it ended. The one open picture is the galaxy's
+    (subscription 1), and the chain is [Universe, Galaxy 1].
+  - G-DEST-RESTART a and b PASS, with the readings of item 2 (d) and (e), tick for tick.
+  - The unit gates PASS: G-HEAD-WITH-RELEASE and G-OVERTAKEN-RELEASES (vd-sim), G-HEAD-BEFORE-RELEASE (vd-node), and
+    G-KEEP-EARLIER, G-RELEASE-NAMED, G-ABORT-NAMED, G-EXIT-CLAIMS and G-HEAD-EARLIER (the gateway).
+- THE OLDER TESTS CORRECTED (item 6 named their classes before the run; each change states the cure's claim):
+  - vd-sim: `promoting_gate_completes_in_either_arrival_order` and
+    `g_overtaken_arm_ends_only_a_promoting_whose_promote_was_acknowledged`, as named;
+    `ordered_demote_before_promote_gates_release_on_both_acks` (★ read in the code before the run; item 6 did not name
+    it); `post_commit_timeouts_retry_forward_only` (★ NOT PREDICTED BY NAME: it FAILED at the first run, two actions
+    against one, and it is CORRECTED to the exact two actions). Each one now asserts the head and then the release.
+    `an_early_delivery_in_demoting_is_latched_and_carried_into_promoting`, which item 6 named, needed no change.
+  - vd-node: `durable_happy_path_drives_the_gateway_through_the_direct_commit` and
+    `early_delivery_in_demoting_is_carried_into_promoting_and_never_lost` (the head and then the release);
+    `g_session_ended_e_*` (its first cell is a session's end again) and `overtaken_event_takes_each_operand` (the
+    session's end stands); the run of G-OVERTAKEN-REHOMED and G-OVERTAKEN-FIRST answers the release as the gateway does,
+    and each one still ends at t0 + 24.
+  - The gateway: `abort_defensively_closes_an_opened_dest_sub` (the first hand-over's release comes before the abort)
+    and `a_second_prepare_inside_the_demote_tail_hands_back_the_displaced_source_claim`, RENAMED
+    `a_second_prepare_inside_the_demote_tail_keeps_the_first_hand_over_and_its_claims` (the second prepare keeps the
+    first hand-over and its claims, and the exit gives back every claim). The test helpers: `cross_to` commits by the
+    new `cross_at` and `commit_after_prepare`; each test session made by hand has an empty list `earlier`; each direct
+    call of `apply_prepare` names its source.
+- THE CONTROLS (item 7; the predictions written before the runs). Each one FAILED as predicted. After each run the three
+  files were restored and compared byte for byte with the build:
+  - (1) The head off: G-STICK-WINDOW FAILED at its claim (2), as on `c19c2eac`, and G-HEAD-WITH-RELEASE and
+    G-HEAD-BEFORE-RELEASE FAILED. ★ NOT PREDICTED BY NAME: G-OVERTAKEN-RELEASES and the six older tests that F6-5
+    corrected to the head (four in vd-sim, two in vd-node) FAILED too; each one asserts the head. G-OVERTAKEN a and b
+    PASSED.
+  - (2) The prepare discards a newest progress past its commit: G-OVERTAKEN b FAILED at its claim (2) (H1 waited in its
+    promote for the whole 200 ticks), G-OVERTAKEN a FAILED at its picture (System 7's stayed open), and G-KEEP-EARLIER
+    FAILED. ★ NOT PREDICTED BY NAME: G-ABORT-NAMED, G-HEAD-EARLIER and `a_second_prepare_inside_the_demote_tail_*`
+    FAILED too; each one needs the first hand-over's progress.
+  - (3) The overtaken end sends nothing: G-OVERTAKEN a FAILED at its claim (2) (System 7's picture stayed open beside
+    System 8's), and G-OVERTAKEN-RELEASES FAILED. ★ NOT PREDICTED BY NAME: G-HEAD-WITH-RELEASE (its two rows of the
+    overtaken end) and `g_overtaken_arm_*` FAILED too. vd-node's 161 tests of the hand-over PASSED.
+  - (4) Rule (d) off: G-RELEASE-NAMED and G-ABORT-NAMED FAILED. ★ NOT PREDICTED BY NAME: G-KEEP-EARLIER FAILED too (H2's
+    release closed D1's picture while H1 named it), and so did `abort_defensively_closes_an_opened_dest_sub` (H1's
+    release closed the login shard's picture, which H2 named, before the abort). The five cells PASSED.
+  - (5) The exit gives back the newest progress's claims only: G-EXIT-CLAIMS FAILED (D1's claim stayed). ★ NOT PREDICTED
+    BY NAME: `a_second_prepare_inside_the_demote_tail_*` FAILED too (two claims stayed after the exit). The five cells
+    PASSED.
+  - ★ A DEFECT OF THE CONTROL SCRIPT, FOUND AND CORRECTED: its first form restored each file with the file's old time,
+    so cargo did not build a crate again after its restore. So controls 2, 4 and 5 first ran with control 3's change
+    still in vd-sim's build, and G-OVERTAKEN a FAILED in each one. The restore now writes each file anew, and controls
+    2, 4 and 5 ran again: the results above. Controls 1 and 3 each wrote their own change into the file, so their builds
+    were right.
+- THE OLDER GATES (RUN; the predictions written before the runs):
+  - vd-sim 945 PASS and 18 ignored timing readings, as predicted (F7-5's 943 and the two new gates). vd-node 288 PASS
+    and 3 ignored (its library 283 and its own test file 5), vd-connection-plane 316 PASS and vd-harness 122 PASS, as
+    predicted.
+  - THE PINS (a release build): 17 PASS and the same 6 FAILED by design, as predicted; `g_sweep_aaaa` and the rigs'
+    re-dial gate PASS.
+  - THE SWEEP'S RUN 24 (run 23's 600 seeds, a release build): 111 red seeds, inside the prediction's 110 ± 8, and each
+    one has a registered item (N2 in 94, N4 in 12 and N3 in 3; 108 attributed whole and the same 3 in part as in run
+    23). No seed became green, and no other seed changed its items. One seed is new: the hull rig's 0x5eed000a9, with
+    N4's form (at tick 2726 System 7 keeps a copy of the pilot 28.6 m from the seam).
+  - THE NEW SEED CHECKED (a release build, the seed alone): it is red on the build, green with the head off (control 1's
+    change), and red with the overtaken release off (control 3's change). ★ Then the head was sent for a thing that no
+    session holds (the same lane and the same count of messages; the gateway reads it and moves nothing): the seed stays
+    red, with the same reading. So the head's extra message moves the fabric's draws (as at F7-4, H27), and the head's
+    content does not change the run.
+  - vd-tests whole (a debug build, with the one skip): 210 PASS and 13 FAILED by design, as predicted: the matrix's M4
+    (f), the 2 registered reds of `frame_conversion_e2e`, the 6 red pins and the same 4 red debug parts of the sweep.
+    The whole matrix file: 60 PASS (55 and the five new cells), and M4 (f) FAILED as registered.
+  - The format (`rustfmt --check --edition 2024` on each changed Rust file): no finding, as predicted. Clippy (`-p
+    vd-sim -p vd-node -p vd-tests -p vd-connection-plane --all-targets --no-deps -D warnings`): ★ FAILED once, NOT
+    PREDICTED: one finding in the new cells (`clippy::type_complexity`, the list of a run's changes). It is CORRECTED by
+    a type alias (`RunChange`), with no other change. Then clippy is clean, the format is clean, and the whole matrix
+    file ran again with the same results.
+- THE COST (MEASURED by a program outside the repo with postcard and vd-wire's stream frame `encode_frame`, before the
+  transport's own header): the head is 26 bytes in its frame for a player's id from a life's draw, at node 3, fence 3
+  and one day of ticks at 20 Hz; 31 bytes at node 300, fence 20 000 and ten years of ticks; and 50 bytes where the
+  record holds a newer hand-over's lock (a 128-bit id). The rig's head is 17 bytes. ★ Item 8's estimate "about 60 bytes"
+  was higher than each of these. One head goes with each release of a hand-over with a session: one for each crossing,
+  and one more at each deadline in `Releasing`. The list `earlier` holds one progress for each open hand-over of a
+  session past its commit, and each one ends at its release (item 8's bound).
+- WHAT A CRASH LOSES: as item 8 says. The orchestrator's crash: a restored hand-over in `Releasing` sends the head and
+  the release at its next deadline, and the head moves the stick first (RUN: G-STICK-WINDOW).
+- REGISTERED (D-PHYS-1): (ssss) and (wwww) CURED; (tttt)'s mechanism read (item 3 (h)), cured by F7-1's part (c) and F4,
+  its gates the two G-DEST-RESTART cells; D-34's A1 closed (item 3 (i)). NEW: (kkkkkkk), (lllllll) and (mmmmmmm):
+  - (kkkkkkk) A LOST RE-HOME HEAD AND A NEW HAND-OVER FROM ITS TARGET (§3.98 item 8's second limit; read in the code,
+    NOT RUN, NOT BUILT): where an orchestrator's death lost a re-home's head, and the player starts a new hand-over from
+    the re-home's target before the restored release goes, the head with that release moves nothing (the new hand-over
+    stands before its commit), and the release closes the target's picture, which is the player's own. The client then
+    sees no new frame until the new hand-over's destination opens its picture (about 10 ticks). A cure with no new data:
+    rule (d) also keeps the picture of the holder that the newest head names. Class 4 (a wrong picture for a short
+    time). Example: the galaxy's shard dies, the orchestrator re-homes the player to System 7 and dies, and the player
+    crosses into the galaxy again before the orchestrator is back; for about 10 ticks the player sees no frame.
+  - (lllllll) THE HOLDER'S SECOND WORD IN A PICTURE'S DRAIN TICK (§3.98 item 8's first limit; read in the code, NOT
+    RUN): the gateway takes the holder's word "the player is here" (`SubscriptionReady`) for a shard whose picture is
+    still in its drain tick as a second copy, and it opens nothing, so the picture goes when the tick ends. F6-5's rule
+    (d) removes the one case of it that F6-5 would add (an end that closes the picture of an open hand-over's
+    destination). The read found no other case today; it is registered so that a later change that closes a picture
+    checks it. Example: a player's first hand-over ends and closes System 7's picture in the tick in which System 7 says
+    that the player is here for a second hand-over; the player then sees no frame of System 7 until its next crossing.
+  - (mmmmmmm) THE CHAIN AFTER A HOLDER'S WORD THAT NEVER CAME (older; RUN in G-OVERTAKEN a before and after F6-5; NOT
+    CURED): the gateway's chain of a session's realms follows the holders' words (a realm in the chain truncates it, any
+    other realm is appended under the last one). Where one hand-over's word never comes (its link to the gateway held,
+    then refused as a former holder's word), the next hand-over's word appends its realm under the wrong realm. Example:
+    a player flies from System 7 through the galaxy into System 8 while the gateway cannot hear the galaxy's shard; the
+    chain reads [Universe, Galaxy 1, System 7, System 8]. By the window lane's rule a wrong hop is refused by the shard
+    (`window_child_unrostered`), so the chain's windows end at System 7's, and the chain heals when the player next
+    crosses out into the galaxy (read in the code; the picture NOT RUN). Class 4. Its cure needs its own design (for
+    example, the holder's word or the head names the realm's parent).
+  - ★ CORRECTED: §3.93's line "((rrrrr), F6-5)" names the wrong part. (rrrrr)'s part is F7-6 (§3.87's table and its F7-6
+    entry).
+- ⬜ NOT RUN: HR5's coverage of F6-5, and the cluster gates (B74).
+- NEXT (§3.88 section 9): class 3's F8-5, N7 ((dddddd): a new life owes the lineage of each child that it plants again
+  from its file). Its red run is its pin (red by design); its design comes first (§3.99).
 
 ## 4. What a player and the owner see change
 

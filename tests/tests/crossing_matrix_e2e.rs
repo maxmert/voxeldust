@@ -97,12 +97,12 @@ use vd_tests::rigs::{
     simulates_on, stats, steered, step_until, tick, with_client, world_of,
 };
 use vd_tests::{
-    DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, SHARD,
-    SPARE, armed_crossing_redrive_budget, armed_request_ttl_ticks, armed_rows_life_ticks,
+    DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, RIG_TICK_HZ,
+    SHARD, SPARE, armed_crossing_redrive_budget, armed_request_ttl_ticks, armed_rows_life_ticks,
     crossing_requests_refused, entity_head_node, hand_over_census, hand_over_sets,
-    hull_crossing_cluster_and, hull_entity, hull_realm, live_sagas, p2_cluster_cohost,
-    p2_cluster_planet_in_system_and, plant_seed_neighbourhood_held, read_subject, realm_fence,
-    saga_states, start_shard,
+    hull_crossing_cluster_and, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
+    p2_cluster_cohost, p2_cluster_planet_in_system_and, plant_seed_neighbourhood_held,
+    read_subject, realm_fence, rebuild_orchestrator_as, saga_states, start_shard,
 };
 use vd_wire::channels::SubId;
 use vd_wire::intershard::InterShardFlow;
@@ -5347,4 +5347,540 @@ fn g_burst_b_a_hundred_crates_cross_each_way_at_once_beside_nine_hundred() {
             c.thing
         );
     }
+}
+
+// ── ★ F6-5's RED RUNS (ruling PH68; the step 1 plan's §3.98): the stick's window, the overtaken hand-over, a destination
+// that starts again ──
+//
+// Each cell is written before its first run, with its prediction (the step 1 plan's §3.98 item 1).
+
+/// The clock peers of the hull rig's orchestrator, as its builder gave them: a rebuild reads the same config.
+const HULL_RIG_CLOCK_PEERS: [NodeId; 5] = [GATEWAY, SHARD, GALAXY, DEST, HULL_NODE];
+
+/// [`a_player_leaves`] on the shipped mesh (S0's H20: the re-dials, and a process that dies takes its held messages with
+/// it), with the orchestrator's store.
+fn a_player_leaves_system_7_on_the_mesh(seed: u64) -> (Leaver, MemStore) {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let stick = Stick::default();
+    let (topo, store, _session, player) = boot_hull_cell_with_store(&fabric, &stick, 20.0, false);
+    stick.set(1);
+    let run = Leaver {
+        fabric,
+        topo,
+        stick,
+        key: DirectoryKey::Entity(player),
+        thing: player,
+        home: FROM_SYSTEM_7,
+        far: INTO_THE_GALAXY,
+        shards: HULL_RIG_SHARDS.to_vec(),
+        trace: Trace::default(),
+        most: 0,
+    };
+    (run, store)
+}
+
+/// Whether the state of a live hand-over contains `part`.
+fn a_saga_in(topo: &mut Topology, part: &str) -> bool {
+    saga_states(topo).iter().any(|state| state.contains(part))
+}
+
+/// ★ G-STICK-WINDOW ((wwww); F6-5; the step 1 plan's §3.98; the red run first): a re-home brings the player back to
+/// System 7 after the galaxy's picture reached the client. The orchestrator dies 2 ticks after the re-home, and its last
+/// messages to the gateway (the player's head and the release) die with it. The restarted orchestrator sends the release
+/// again. The claims: (1) the hand-over ends; (2) the one open picture is System 7's, the same subscription as at the
+/// start; (3) the stick answers as it did before the player left.
+///
+/// Example: a player flies from System 7 into the galaxy, and the galaxy's computer dies. The orchestrator brings the
+/// player back to System 7, and it dies 2 ticks later. When it starts again, the player sees System 7, and its stick
+/// works.
+///
+/// Predicted on `c19c2eac`: (1) PASSES; (2) and (3) FAIL (the release closes System 7's picture, and the stick goes to
+/// the dead galaxy).
+#[test]
+fn g_stick_window_a_player_keeps_its_stick_when_the_orchestrator_dies_after_the_re_home() {
+    let label = "G-STICK-WINDOW";
+    let (mut run, store) = a_player_leaves_system_7_on_the_mesh(0x0051_9320);
+    let home = run.home.node;
+    let (first_pictures, first_chain) = pictures_and_chain(&mut run.topo);
+    let (out, stick_before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    let (far, thing) = (run.far.node, run.thing);
+    let promoted = run.until(40, |run| simulates_on(&mut run.topo, far, thing));
+    // The galaxy's word "promoted" waits on its link; its picture goes to the gateway.
+    hold_link(&run.fabric, far, ORCH, true);
+    let seen = run.until(100, |run| {
+        let (pictures, _) = pictures_and_chain(&mut run.topo);
+        pictures
+            .iter()
+            .any(|(shard, sub)| (*shard == far) & newest_frame_on(&mut run.topo, *sub).is_some())
+    });
+    run.fabric.kill(far);
+    // The re-home commits. From the next tick, the orchestrator's messages to the gateway wait on their link.
+    let re_homed = run.until(1_500, |run| a_saga_in(&mut run.topo, "rehome_target: Some"));
+    hold_link(&run.fabric, ORCH, GATEWAY, true);
+    let releasing = run.until(40, |run| a_saga_in(&mut run.topo, "Releasing"));
+    let state_then = saga_states(&mut run.topo);
+    // The orchestrator dies, and it starts again from its store 2 ticks later.
+    run.fabric.crash(ORCH);
+    let _ = run.until(2, |_| false);
+    rebuild_orchestrator_as(
+        &mut run.topo,
+        &run.fabric,
+        store,
+        HULL_RIG_CLOCK_PEERS.to_vec(),
+        &HULL_RIG_SHARDS,
+    );
+    hold_link(&run.fabric, ORCH, GATEWAY, false);
+    let recovered = saga_states(&mut run.topo);
+    let ended = run.until(200, |run| live_sagas(&mut run.topo) == 0);
+    let _ = run.until(COPY_SETTLE_TICKS as u64, |_| false);
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let head =
+        head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence));
+    let gateway = gateway_stats(&mut run.topo);
+    let stick_after = run.stick_answers(home, out);
+    println!(
+        "[{label}] reading: the pictures at the start {first_pictures:?}, the chain {first_chain:?}; out after \
+         {committed:?} ticks, promoted after {promoted:?} more, the galaxy's picture at the client after {seen:?} more; \
+         the re-home committed {re_homed:?} ticks after the death, the hand-over in its release {releasing:?} ticks later \
+         ({state_then:?}); after the restart the hand-overs {recovered:?}, all at their end after {ended:?} ticks; the head \
+         {head:?}; the pictures {pictures:?}, the chain {chain:?}; heads of the player that moved the session {}, that \
+         moved nothing {}; closes of the route's own picture refused {}; the stick before {stick_before:?} and after \
+         {stick_after:?}; at most {} live shards simulated the player",
+        gateway.player_heads_applied,
+        gateway.player_heads_idle,
+        gateway.sub_close_refused_authority,
+        run.most,
+    );
+    assert!(
+        committed.is_some()
+            & promoted.is_some()
+            & seen.is_some()
+            & re_homed.is_some()
+            & releasing.is_some(),
+        "[{label}] the fixture: the player leaves, the galaxy promotes it and its picture reaches the client, the re-home \
+         commits, and the hand-over enters its release",
+    );
+    assert!(
+        ended.is_some(),
+        "[{label}] (1) the hand-over ends within 200 ticks of the restart: {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        pictures, first_pictures,
+        "[{label}] (2) the one open picture is System 7's, the same subscription as at the start",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] (3) the stick answers after the restart as it did before the player left",
+    );
+}
+
+/// Where the player's turn in G-OVERTAKEN (b) ends, along the line of System 8's centre: 3 m outside System 8's shell
+/// (z = −2 000 m), past the band of 2 m by which System 8 still holds a point, so the flush of a late copy of the
+/// galaxy's request finds the player outside, and that hand-over aborts too. System 7's entry stands at z = −1 993 m.
+const OVERTAKEN_TURN_BACK_Z_M: f64 = -1_997.0;
+
+/// How the later hand-over of [`an_overtaken_hand_over`] ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Later {
+    /// (a) It commits: the player flies on into System 8.
+    Commits,
+    /// (b) It aborts before any fence moves: the player turns back at the galaxy's ask, and from H2's start the gateway's
+    /// link to the orchestrator holds its messages until H2 aborts and the player stands 3 m outside System 8's shell.
+    Aborts,
+}
+
+/// The realm that `node` asks the orchestrator to hand `thing` to now, if it asks.
+fn asks_on(topo: &mut Topology, node: NodeId, thing: EntityId) -> Option<RealmId> {
+    world_of(topo, node)
+        .resource::<vd_sim::stub::CrossingProgress>()
+        .0
+        .get(&thing)?
+        .latched_crossing
+        .map(|request| request.to_realm)
+}
+
+/// One change of a run after the later hand-over's end (G-OVERTAKEN): the tick, the thing's head (its holder and
+/// fence), and the live hand-overs' states.
+type RunChange = (u64, Option<(NodeId, Fence)>, Vec<String>);
+
+/// The player's place and speed along the line of System 8's centre on `node`, in metres and metres a second (the
+/// frame's z; System 8's shell stands at z = −2 000 m), if `node` holds it.
+fn along_the_line(topo: &mut Topology, node: NodeId, thing: EntityId) -> Option<(f64, f64)> {
+    held(topo, node, thing).map(|h| {
+        (
+            h.pose
+                .pos
+                .delta_m(LatticePos::ORIGIN, h.pose.frame.tier())
+                .z,
+            h.pose.vel.z,
+        )
+    })
+}
+
+/// ★ G-OVERTAKEN ((ssss); F6-5; the step 1 plan's §3.98; the red run first): THE OVERTAKEN HAND-OVER. The player stands
+/// 3 m inside System 7's shell on the line to System 8's centre (M15's shells). The gateway hears nothing of the galaxy's
+/// shard, so the first hand-over (H1, System 7 to the galaxy) commits and waits for its picture. The player flies on, and
+/// the second hand-over (H2, the galaxy to System 8) starts while H1 is live: its prepare replaces H1's progress at the
+/// gateway (D-23's RACE-1). The claims:
+/// - (a) H2 commits: (1) both hand-overs end within 400 ticks of H2's start; (2) the one open picture is System 8's.
+/// - (b) H2 aborts: (1) the fixture, the head stays at H1's holder and fence; (2) H1 ends within 200 ticks of H2's end;
+///   (3) the one open picture is the galaxy's.
+///
+/// Example: a player flies through the galaxy into System 8 while the gateway cannot hear the galaxy's computer. The player
+/// sees System 8, and no picture of System 7 stays open.
+///
+/// Predicted on `c19c2eac`: (a) (1) PASSES and (2) FAILS (System 7's picture stays open); (b) (1) holds, (2) and (3) FAIL
+/// (H1 waits for ever, and System 7's picture stays open).
+fn an_overtaken_hand_over(label: &str, seed: u64, later: Later) {
+    let fabric = FaultFabric::new(seed, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) =
+        boot_hull_cell(&fabric, &stick, M15_SYSTEM_7_SHELL_M, false);
+    let key = DirectoryKey::Entity(subject);
+    let now = now_on(&mut topo, SHARD);
+    with_player(&mut topo, SHARD, subject, |dot| {
+        dot.pose = StampedPose::at_rest(
+            dot.pose.frame,
+            DVec3::new(0.0, 0.0, -(M15_SYSTEM_7_SHELL_M - 3.0)),
+            now,
+        );
+        dot.yaw = 0.0;
+        dot.pitch = 0.0;
+        dot.prev_offset = dot.pose.pos;
+    });
+    let (first_pictures, _) = pictures_and_chain(&mut topo);
+    // The gateway hears nothing of the galaxy's shard.
+    hold_link(&fabric, GALAXY, GATEWAY, true);
+    stick.set(1);
+    // H1: out of System 7 into the galaxy, past its commit.
+    let h1_committed = step_until(&mut topo, 400, |t| {
+        entity_head_node(t, subject) == Some(GALAXY)
+    });
+    let h1_head = head_of(&mut topo, key).map(|record| (record.authority.node(), record.fence));
+    let h1: Vec<String> = live_saga_views(&mut topo)
+        .into_iter()
+        .map(|view| view.transfer)
+        .collect();
+    // The galaxy asks for System 8 while H1 is live. ★ CORRECTED after the first four runs (the fixture FAILED AS
+    // WRITTEN four times): a turn at H2's start, then at the galaxy's ask, did not abort H2, because the flush asks only
+    // whether the player is inside System 8's sphere, with no band, and a turn at 2 m/s does not leave it before the
+    // freeze; a hold of the galaxy's link to the orchestrator from the ask held the galaxy's request too; and a hold of
+    // that link from H2's start held H2's flush, but the freeze held the player's turn and a late copy of the request
+    // started a third hand-over that committed. Now in (b) the player turns back at the galaxy's ask, and from H2's
+    // start the gateway's link to the orchestrator holds its messages: H2 waits in its prepare and aborts at its
+    // deadline, before any fence moves, and its lock refuses each new request until its end. ★ CORRECTED after the
+    // fifth, sixth and seventh runs: the abort waits for the gateway's acknowledgement, so H2 keeps its lock until the
+    // link is good again; and a late copy of the galaxy's request starts a hand-over after H2's end, whose flush asks only
+    // whether System 8 holds the player's place (its shell's band reaches 2 m out). So the link stays held, and H2 keeps
+    // its lock, until the player stands 3 m outside System 8's shell; there the stick is let go.
+    let asked = step_until(&mut topo, 400, |t| asks_on(t, GALAXY, subject).is_some());
+    let at_the_ask = along_the_line(&mut topo, GALAXY, subject);
+    if later == Later::Aborts {
+        stick.set(-1);
+    }
+    // H2 starts while H1 is live.
+    let h2_started = step_until(&mut topo, 40, |t| {
+        live_saga_views(t)
+            .iter()
+            .any(|view| !h1.contains(&view.transfer))
+    });
+    if later == Later::Aborts {
+        hold_link(&fabric, GATEWAY, ORCH, true);
+    }
+    let views_then = live_saga_views(&mut topo);
+    let h1_live = views_then.iter().any(|view| h1.contains(&view.transfer));
+    let h2: Vec<String> = views_then
+        .iter()
+        .filter(|view| !h1.contains(&view.transfer))
+        .map(|view| view.transfer.clone())
+        .collect();
+    let h2_live = |t: &mut Topology| {
+        live_saga_views(t)
+            .iter()
+            .any(|view| h2.contains(&view.transfer))
+    };
+    let mut h2_ended = None;
+    let mut aborting = None;
+    for n in 1..=400_u64 {
+        tick(&mut topo);
+        let views = live_saga_views(&mut topo);
+        let h2_aborts = views
+            .iter()
+            .any(|view| h2.contains(&view.transfer) & view.state.starts_with("Aborting"));
+        aborting = aborting.or(h2_aborts.then_some(n));
+        let turned = along_the_line(&mut topo, GALAXY, subject)
+            .is_some_and(|(z, _)| z >= OVERTAKEN_TURN_BACK_Z_M);
+        if (later == Later::Aborts) & turned {
+            stick.set(0);
+        }
+        if (later == Later::Aborts) & turned & aborting.is_some() {
+            hold_link(&fabric, GATEWAY, ORCH, false);
+        }
+        if !h2_live(&mut topo) {
+            h2_ended = Some(n);
+            break;
+        }
+    }
+    let head_after_h2 =
+        head_of(&mut topo, key).map(|record| (record.authority.node(), record.fence));
+    let at_h2_end = along_the_line(&mut topo, GALAXY, subject);
+    stick.set(0);
+    // The links are good again.
+    hold_link(&fabric, GATEWAY, ORCH, false);
+    hold_link(&fabric, GALAXY, GATEWAY, false);
+    let budget = match later {
+        Later::Commits => 400_u64.saturating_sub(h2_ended.unwrap_or(400)),
+        Later::Aborts => 200,
+    };
+    let mut changes: Vec<RunChange> = Vec::new();
+    let mut places: Vec<(u64, Option<(f64, f64)>)> = Vec::new();
+    let mut all_ended = None;
+    for n in 1..=budget {
+        tick(&mut topo);
+        let head = head_of(&mut topo, key).map(|record| (record.authority.node(), record.fence));
+        let states = saga_states(&mut topo);
+        if changes.last().is_none_or(|(_, last_head, last_states)| {
+            (*last_head != head) | (*last_states != states)
+        }) {
+            changes.push((n, head, states.clone()));
+            places.push((n, along_the_line(&mut topo, GALAXY, subject)));
+        }
+        if states.is_empty() {
+            all_ended = Some(n);
+            break;
+        }
+    }
+    let left = saga_states(&mut topo);
+    for _ in 0..20 {
+        tick(&mut topo);
+    }
+    let (pictures, chain) = pictures_and_chain(&mut topo);
+    let shards: Vec<NodeId> = pictures.iter().map(|(shard, _)| *shard).collect();
+    println!(
+        "[{label}] reading: {later:?}; the pictures at the start {first_pictures:?}; H1 {h1:?} committed after \
+         {h1_committed:?} ticks at {h1_head:?}; the galaxy asked after {asked:?} more; H2 {h2:?} started \
+         {h2_started:?} ticks later with H1 live {h1_live} \
+         ({:?}); H2 in its abort after {aborting:?} ticks, at its end after {h2_ended:?}, the head then \
+         {head_after_h2:?}; the place and speed along the line at the ask {at_the_ask:?}, at H2's end {at_h2_end:?}, at \
+         each change {places:?}; then the heads and hand-overs at each change {changes:?}; all hand-overs at their end after \
+         {all_ended:?} more ticks, else live {left:?}; the pictures \
+         {pictures:?}, the chain {chain:?}",
+        views_then
+            .iter()
+            .map(|view| view.state.as_str())
+            .collect::<Vec<_>>(),
+    );
+    assert!(
+        h1_committed.is_some()
+            & asked.is_some()
+            & h2_started.is_some()
+            & h1_live
+            & h2_ended.is_some(),
+        "[{label}] the fixture: H1 commits, the galaxy asks, H2 starts while H1 is live, and H2 ends",
+    );
+    match later {
+        Later::Commits => {
+            assert!(
+                all_ended.is_some(),
+                "[{label}] (a) (1) both hand-overs end within 400 ticks of H2's start: {left:?}",
+            );
+            assert_eq!(
+                shards,
+                vec![DEST],
+                "[{label}] (a) (2) the one open picture is System 8's: {pictures:?}",
+            );
+        }
+        Later::Aborts => {
+            assert_eq!(
+                head_after_h2, h1_head,
+                "[{label}] (b) (1) the fixture: H2 aborts, and the head stays at H1's holder and fence",
+            );
+            assert!(
+                all_ended.is_some(),
+                "[{label}] (b) (2) H1 ends within 200 ticks of H2's end: {left:?}",
+            );
+            assert_eq!(
+                shards,
+                vec![GALAXY],
+                "[{label}] (b) (3) the one open picture is the galaxy's: {pictures:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn g_overtaken_a_the_later_hand_over_commits_and_no_picture_of_system_7_stays() {
+    an_overtaken_hand_over("G-OVERTAKEN a", 0x0051_9321, Later::Commits);
+}
+
+#[test]
+fn g_overtaken_b_the_later_hand_over_aborts_and_the_first_one_ends() {
+    an_overtaken_hand_over("G-OVERTAKEN b", 0x0051_9322, Later::Aborts);
+}
+
+/// ★ G-DEST-RESTART ((tttt); F6-5; the step 1 plan's §3.98; the red run first): A DESTINATION THAT STARTS AGAIN UNDER ITS
+/// OWN NUMBER inside a hand-over. The player flies out of System 7. The galaxy's shard crashes in the tick after it holds
+/// a copy of the player (the commit's slot or envelope), and a new process with its number starts 20 ticks later. The
+/// stick stays outward. The claims: (1) at most one live shard simulates the player at each tick; (2) within 1 500 ticks
+/// of the restart the player is in the galaxy with no hand-over open; (3) the stick answers there as it did before the
+/// player left.
+///
+/// Example: a player flies out of System 7 into the galaxy, and the galaxy's computer starts again in the middle of the
+/// hand-over. The player ends in the galaxy, and its stick works.
+///
+/// Predicted on `c19c2eac` (its mechanism is NOT READ): PASSES (F7-1's part (c) and F4).
+#[test]
+fn g_dest_restart_a_player_whose_destination_starts_again_keeps_its_stick() {
+    let label = "G-DEST-RESTART";
+    let mut run = a_player_leaves_system_7(0x0051_9323, &[]);
+    let (out, stick_before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    let (far, thing) = (run.far.node, run.thing);
+    let copy = run.until(40, |run| held(&mut run.topo, far, thing).is_some());
+    let simulated_then = simulates_on(&mut run.topo, far, thing);
+    let state_then = saga_states(&mut run.topo);
+    a_shard_starts_again(&mut run, far);
+    let (holders, settled) = the_heads_until_settled(&mut run, far);
+    let left = saga_states(&mut run.topo);
+    let gateway = gateway_stats(&mut run.topo);
+    let stick_after = run.stick_answers(far, out);
+    println!(
+        "[{label}] reading: out after {committed:?} ticks; the galaxy held a copy after {copy:?} more (simulated \
+         {simulated_then}; the hand-overs {state_then:?}); after its restart the heads {holders:?}; in the galaxy with no \
+         hand-over open after {settled:?} ticks, else live {left:?}; heads of the player that moved the session {}, that \
+         moved nothing {}; at most {} live shards simulated the player; the stick before {stick_before:?} and after \
+         {stick_after:?}",
+        gateway.player_heads_applied, gateway.player_heads_idle, run.most,
+    );
+    assert!(
+        committed.is_some() & copy.is_some(),
+        "[{label}] the fixture: the player leaves, and the galaxy holds a copy of it",
+    );
+    assert!(
+        run.most <= 1,
+        "[{label}] (1) at most one live shard simulates the player at each tick: {}",
+        run.most,
+    );
+    assert!(
+        settled.is_some(),
+        "[{label}] (2) within 1 500 ticks of the restart the player is in the galaxy with no hand-over open: {left:?}",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] (3) the stick answers in the galaxy as it did before the player left",
+    );
+}
+
+/// A shard's process crashes, and a new process with its number starts 20 ticks later, with the realms that the
+/// rig's forest names (G-DEST-RESTART).
+fn a_shard_starts_again(run: &mut Leaver, node: NodeId) {
+    let (config, kind, forest) = {
+        let world = world_of(&mut run.topo, node);
+        let forest = std::mem::take(&mut *world.resource_mut::<vd_sim::stub::RealmRegions>());
+        (
+            world.resource::<vd_sim::stub::StubConfig>().clone(),
+            world.resource::<vd_sim::runtime::NodeIdentity>().kind,
+            forest,
+        )
+    };
+    run.fabric.crash(node);
+    let _ = run.until(20, |_| false);
+    start_shard(&mut run.topo, &run.fabric, node, kind, config);
+    *world_of(&mut run.topo, node).resource_mut::<vd_sim::stub::RealmRegions>() = forest;
+}
+
+/// Step at most 1 500 ticks until the thing is at `node` with no hand-over open: each head of the thing that the steps
+/// passed (its holder and fence, the first one now), and the ticks, or `None`.
+fn the_heads_until_settled(
+    run: &mut Leaver,
+    node: NodeId,
+) -> (Vec<Option<(NodeId, Fence)>>, Option<u64>) {
+    let mut holders =
+        vec![head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence))];
+    for n in 1..=1_500_u64 {
+        let _ = run.until(1, |_| false);
+        let head =
+            head_of(&mut run.topo, run.key).map(|record| (record.authority.node(), record.fence));
+        if holders.last() != Some(&head) {
+            holders.push(head);
+        }
+        if run.is_settled_at(node) {
+            return (holders, Some(n));
+        }
+    }
+    (holders, None)
+}
+
+/// ★ G-DEST-RESTART b ((tttt)'s second window; F6-5; the step 1 plan's §3.98; written after cell (a) PASSED, before its own
+/// first run): THE DESTINATION STARTS AGAIN AFTER ITS PROMOTE, on the shipped mesh (a process that dies takes its held
+/// messages with it, S0's H22). The player flies out of System 7. The galaxy's shard promotes it, and its acknowledgement
+/// reaches the orchestrator, but its word "the player is here" and its frames wait on its link to the gateway, so the
+/// hand-over waits for its delivery. Then the galaxy's shard crashes, a new process with its number starts 20 ticks later,
+/// and its link to the gateway is good again. The stick stays outward. The claims are cell (a)'s: (1) at most one live
+/// shard simulates the player at each tick; (2) within 1 500 ticks of the restart the player is in the galaxy with no
+/// hand-over open; (3) the stick answers there as it did before the player left.
+///
+/// Example: a player flies out of System 7 into the galaxy, and the galaxy's computer starts again after it took the
+/// player, before the client saw the galaxy. The player ends in the galaxy, and its stick works.
+///
+/// Predicted on `c19c2eac` (read in the code, NOT RUN): (1) and (2) PASS: the hand-over's re-drive at its deadline lands
+/// the player at the new process from its flushed bytes and promotes it there, that process's word opens the galaxy's
+/// picture, and the hand-over ends; (3) FAILS: the gateway sent the input slot once, to the old process, so the new
+/// process drops each stick.
+#[test]
+fn g_dest_restart_b_a_destination_that_starts_again_after_its_promote_keeps_the_stick() {
+    let label = "G-DEST-RESTART b";
+    let (mut run, _store) = a_player_leaves_system_7_on_the_mesh(0x0051_9324);
+    let (out, stick_before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    let (far, thing) = (run.far.node, run.thing);
+    // The galaxy's word and its frames wait on its link to the gateway.
+    hold_link(&run.fabric, far, GATEWAY, true);
+    let promoted = run.until(40, |run| {
+        simulates_on(&mut run.topo, far, thing) & a_saga_in(&mut run.topo, "promote_acked: true")
+    });
+    let state_then = saga_states(&mut run.topo);
+    a_shard_starts_again(&mut run, far);
+    hold_link(&run.fabric, far, GATEWAY, false);
+    let (holders, settled) = the_heads_until_settled(&mut run, far);
+    let left = saga_states(&mut run.topo);
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let gateway = gateway_stats(&mut run.topo);
+    let (no_copy_answers, no_copy_re_homes) = {
+        let sagas =
+            world_of(&mut run.topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        (
+            sagas.promote_no_copy_answers(),
+            sagas.promote_no_copy_rehomes(),
+        )
+    };
+    let stick_after = run.stick_answers(far, out);
+    println!(
+        "[{label}] reading: out after {committed:?} ticks; the galaxy promoted the player and the orchestrator holds its \
+         acknowledgement after {promoted:?} more (the hand-overs {state_then:?}); after its restart the heads {holders:?}; \
+         in the galaxy with no hand-over open after {settled:?} ticks, else live {left:?}; the pictures {pictures:?}, the \
+         chain {chain:?}; heads of the player that moved the session {}, that moved nothing {}; promotes answered \"no \
+         copy\" {no_copy_answers}, re-homes by those answers {no_copy_re_homes}; at most {} live shards simulated the \
+         player; the stick before {stick_before:?} and after {stick_after:?}",
+        gateway.player_heads_applied, gateway.player_heads_idle, run.most,
+    );
+    assert!(
+        committed.is_some() & promoted.is_some(),
+        "[{label}] the fixture: the player leaves, and the galaxy promotes it",
+    );
+    assert!(
+        run.most <= 1,
+        "[{label}] (1) at most one live shard simulates the player at each tick: {}",
+        run.most,
+    );
+    assert!(
+        settled.is_some(),
+        "[{label}] (2) within 1 500 ticks of the restart the player is in the galaxy with no hand-over open: {left:?}",
+    );
+    assert_eq!(
+        stick_after, stick_before,
+        "[{label}] (3) the stick answers in the galaxy as it did before the player left",
+    );
 }

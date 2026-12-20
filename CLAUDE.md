@@ -834,6 +834,28 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     F6-5, (ssss), (tttt) and (wwww) (the overtaken hand-over; a destination that starts again under its own number
     inside a hand-over; the stick's window when the orchestrator dies 2 ticks after a re-home), the red run of each one
     first, then its design (the step 1 plan's §3.98); FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH68's BUILD, F6-5 (2026-12-20; the step 1 plan's §3.98; NOT A RULING; COMMITTED AND PUSHED on PH69's word; no new
+    field or arm): EACH OPEN HAND-OVER KEEPS ITS OWN PROGRESS AT THE GATEWAY (`Session::earlier`, the progress's
+    `source`; a prepare keeps a newest progress past its commit) AND ENDS BY ITS OWN RELEASE (the overtaken end of a
+    hand-over with a session is a release; where the session ended, the session's end stands); AN END KEEPS EACH PICTURE
+    THAT ANOTHER OPEN HAND-OVER OF THE SESSION NAMES (rule (d)); THE HEAD GOES WITH EACH RELEASE
+    (`SagaAction::HeadToGateway`: the thing's head on the saga lane before the release, so a restored release first
+    moves the stick to the holder); (ssss) and (wwww) CURED, (tttt) cured by F7-1's part (c) and F4 (no build), D-34's
+    A1 closed; G-STICK-WINDOW, G-OVERTAKEN a and b FAILED on `c19c2eac` as predicted and PASS, G-DEST-RESTART a and b
+    PASS before and after; the five controls FAILED as predicted (the control script's stale build after a restore
+    CORRECTED, controls 2, 4 and 5 run again); vd-sim 945, vd-node 288, vd-connection-plane 316 and vd-harness 122 PASS;
+    the pins 17 PASS and 6 red by design; the sweep's run 24 has 111 red seeds, each one with a registered item, and its
+    one new seed is moved by the head's extra message, not by its content; vd-tests whole 210 PASS and 13 red by design;
+    clippy clean after one finding in the new cells was corrected; the head 26 to 31 bytes in its frame (50 with a lock;
+    MEASURED); registered (kkkkkkk) to (mmmmmmm) (among them the chain of a session's realms after a holder's word that
+    never came, older, NOT CURED); owed: HR5's coverage, the cluster gates; NEXT: class 3's F8-5 (N7), its design first.
+    ★ PH69 (2026-12-20, "Commit, push and proceed"): F6-5 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `c19c2eac` with no rebase; each "NOT COMMITTED" of F6-5 now reads "committed and pushed on PH69's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F8-5, N7 ((dddddd): a new life
+    of a realm's shard plants a hull again from its file but owes it no lineage, so it refuses each drive of its pilot
+    as misrouted and the stick never moves the hull again; the cure: a new life owes the lineage of each child that it
+    plants again from its file), its pin its red run (red by design, H27), its design and gates first (the step 1 plan's
+    §3.99); FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

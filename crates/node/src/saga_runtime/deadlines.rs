@@ -172,14 +172,20 @@ pub(crate) fn no_copy_event(
 /// deadline after every other rule gave `event`. Where the hand-over waits in `Promoting` with its promote acknowledged
 /// and the directory's head of its thing (`head`, the head's fence) names a fence newer than the hand-over's own, a later
 /// hand-over of the thing committed: the fence moves only by a hand-over of the thing (its commit, its re-home, or an
-/// abort that races a commit), and a hand-over's own re-home moves its own fence with it. That later hand-over replaced
-/// this one at the gateway (one open hand-over for each session), so this one's delivery can never come: the event is
-/// [`SagaEvent::Overtaken`], whatever the rules before gave, because each of their acts belongs to the later hand-over
-/// now. Else `event` stands. No new read: the scan reads the head for D-37's rules already. Monomorphic (HR5): each
-/// operand's outcomes are covered by the gates and the helper's table.
+/// abort that races a commit), and a hand-over's own re-home moves its own fence with it. So this one may wait for a
+/// delivery that never comes: the event is [`SagaEvent::Overtaken`] (★ F6-5: the end is a release, with the head
+/// first), whatever the rules before gave, because each of their acts belongs to the later hand-over now. Else `event`
+/// stands. No new read: the scan reads the head for D-37's rules already. Monomorphic (HR5): each operand's outcomes are
+/// covered by the gates and the helper's table.
+///
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (b)): WHERE THE SESSION ENDED, THE SESSION'S END STANDS. A release
+/// needs the gateway's session: the gateway drops each command of a session that it does not hold and acknowledges
+/// nothing. So the session's end ends the hand-over as a log-out ends; its revoke at its own fence is refused where the
+/// record moved on, so nothing else goes.
 ///
 /// **Example.** A player re-homed to System 7 at fence 3 crosses into the galaxy again, and that hand-over commits at
-/// fence 4. At the older hand-over's next deadline the head names fence 4, so the event is `Overtaken`.
+/// fence 4. At the older hand-over's next deadline the head names fence 4, so the event is `Overtaken`. Where the player
+/// logged out before that deadline, the event is the session's end.
 #[must_use]
 pub(crate) fn overtaken_event(
     state: &SagaState,
@@ -197,7 +203,8 @@ pub(crate) fn overtaken_event(
     let overtaken = acknowledged_at
         .zip(head)
         .is_some_and(|(own, head)| own.is_stale_against(head));
-    if overtaken {
+    let session_ended = event == SagaEvent::SessionEnded;
+    if overtaken & !session_ended {
         SagaEvent::Overtaken
     } else {
         event
@@ -339,7 +346,8 @@ pub(crate) fn scan_deadlines_with(
             SagaEvent::SourceUnreachablePreAdopt => runtime.batch_lost_source_crash += 1,
             // ★ F6-2 (ruling PH56): the end of a hand-over whose session ended (terminal on its first fire).
             SagaEvent::SessionEnded => runtime.sessions_ended += 1,
-            // ★ F7-1 part (d) (ruling PH60): the overtaken end (terminal on its first fire).
+            // ★ F7-1 part (d) (ruling PH60): the overtaken end (it leaves `Promoting` on its first fire; ★ F6-5: for a
+            // release, ruling PH68).
             SagaEvent::Overtaken => runtime.hand_overs_overtaken += 1,
             _ => {}
         }

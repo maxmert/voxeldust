@@ -3660,3 +3660,69 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   galaxy's shard dies. The orchestrator re-homes the player and dies 2 ticks later, before the player's head reaches
   the gateway. At its restart it sends only the release, so the player's stick stays dead until the player's next
   crossing.
+
+### PH68's build: F6-5, (ssss), (tttt) and (wwww): each open hand-over keeps its own progress, and each release first tells the gateway where the player is (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH69's word)
+
+- The track's build under PH68's PROCEED (the step 1 plan's §3.98). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, and no data crosses a realm, so no part asks
+  SL6.
+- ★ EACH OPEN HAND-OVER KEEPS ITS PROGRESS AT THE GATEWAY ((ssss)). A prepare keeps a newest progress past its commit in
+  the session's list of earlier hand-overs. Each command finds its own progress by its transfer, the delivery report
+  runs for each, and the exit gives back the claims of each.
+- ★ THE OVERTAKEN END IS A RELEASE. A hand-over with a session whose promote was acknowledged moves to `Releasing` where
+  the head names a newer fence, and its release closes its pictures. Where the session ended, the session's end stands.
+- ★ AN END CLOSES EACH PICTURE THAT IT NAMES, EXCEPT THE ROUTE'S OWN AND A PICTURE THAT ANOTHER OPEN HAND-OVER OF THE
+  SESSION NAMES (rule (d)).
+- ★ THE HEAD GOES WITH EACH RELEASE ((wwww)). Before each release of a hand-over with a session, the orchestrator sends
+  the gateway the directory's head of the thing on the same lane (`SagaAction::HeadToGateway`, not on the wire). So a
+  restored release first moves the stick to the holder.
+- ★ (tttt): its mechanism read; it is cured by F7-1's part (c) and F4 (§3.98 item 3 (h)), so it needs no build. Its
+  gates are the two G-DEST-RESTART cells. ★ D-34's A1 is closed (read again, §3.98 item 3 (i)).
+- THE RUNS: G-STICK-WINDOW, G-OVERTAKEN a and G-OVERTAKEN b (the real path on the hull rig) FAILED on `c19c2eac` as
+  predicted and PASS after the build; G-DEST-RESTART a and b PASS before and after; the unit gates FAILED, or did not
+  build, on `c19c2eac` where predicted and PASS; the five controls FAILED as predicted, each one with results NOT
+  PREDICTED BY NAME (§3.98 item 9); vd-sim 945, vd-node 288, vd-connection-plane 316 and vd-harness 122 PASS; the pins
+  17 PASS and 6 red by design; the sweep's run 24 has 111 red seeds, each one with a registered item, and its one new
+  seed is moved by the head's extra message, not by its content; vd-tests whole 210 PASS and 13 red by design; clippy
+  clean after one finding in the new cells was corrected. One older test FAILED at the first run, NOT PREDICTED BY NAME,
+  and it is CORRECTED. The first form of the control script kept a stale build after its restore; it is CORRECTED, and
+  controls 2, 4 and 5 ran again.
+- THE COST: one head with each release of a hand-over with a session, 26 to 31 bytes in its frame (50 with a newer
+  hand-over's lock; MEASURED outside the repo); one progress for each open hand-over of a session past its commit; no
+  new pass at each tick. A crash of each machine loses what it lost before, and a restored release now moves the stick
+  first (RUN: G-STICK-WINDOW).
+- Registered: (kkkkkkk) (a lost re-home head and a new hand-over from its target: about 10 ticks with no frame; NOT
+  BUILT), (lllllll) (the holder's second word in a picture's drain tick) and (mmmmmmm) (the chain after a holder's word
+  that never came: older, RUN, NOT CURED). Owed: HR5's coverage of F6-5, and the cluster gates (B74). NEXT (§3.88
+  section 9): class 3's F8-5, N7 ((dddddd)): its pin is its red run, and its design comes first (§3.99).
+- Example: a player crosses from System 7 into the galaxy, and the galaxy's shard dies. The orchestrator re-homes the
+  player to System 7 and dies 2 ticks later. At its restart it sends the head and then the release. The head moves the
+  stick to System 7, the release keeps System 7's picture as the player's own, and the player stops when the stick is
+  let go.
+
+## PH69. COMMIT, PUSH AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH68's build (F6-5, (ssss), (tttt) and (wwww): each open hand-over keeps its
+  own progress, and each release first tells the gateway where the player is) and its question ("May I commit F6-5 (the
+  code, the tests and the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that
+  commit to the same branch on the remote?"): *"Commit, push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH68's build, F6-5 (the step 1 plan's §3.98), with D-PHYS-1 (ssss) and (wwww) cured, (tttt)'s
+     mechanism read (cured by F7-1's part (c) and F4) and D-34's A1 closed, is COMMITTED in one commit and PUSHED to the
+     track's own branch, forward from `c19c2eac` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F6-5, each "not committed" now reads "committed and pushed on PH69's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F8-5, N7 (D-PHYS-1 (dddddd)): a new life of a realm's shard plants a child again from its file, but it owes the
+     child no lineage, so it refuses each drive of the child's pilot as misrouted, and the stick never moves the child
+     again. Its pin is its red run (red by design, H27); its design and gates come first (the step 1 plan's §3.99), then
+     the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F6-5
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, and the cures of (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk) and (mmmmmmm) (each one its
+     own design). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((dddddd), as registered; RUN in S0, one seed): a pilot flies a hull into System 7 as System 7's shard
+  crashes. The new life plants the hull again from its file, but it owes the hull no lineage, so it refuses each drive
+  as misrouted (1 384 refusals in the seed), and the stick never moves the hull again.

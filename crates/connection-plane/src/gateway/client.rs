@@ -178,6 +178,7 @@ pub(crate) fn on_client_control(
                     confirmed_at: TickId(0),
                     negotiated_minor: negotiated.minor,
                     transfer: None,
+                    earlier: Vec::new(),
                     subs: BTreeMap::new(),
                     delivered: BTreeMap::new(),
                     // THE WINDOW LANE (Slice B): no home yet ⇒ no lineage and an empty shadow
@@ -353,12 +354,14 @@ pub(crate) fn end_session_of(
     // `transfer_unroutable` with NO producer to unstick the pinned saga. The real
     // backstop is the Slice-2 saga timeout/abort producer; pin loud here so the
     // dropped in-flight transfer is never silent.
-    if let Some(tp) = session.transfer.as_ref() {
+    // ★ F6-5 (ruling PH68; §3.98): each open hand-over of the session, the earlier ones too. ★ F6-2 (ruling PH56) ended
+    // the pin: each hand-over ends at its next deadline, where the session has no head (`SagaEvent::SessionEnded`).
+    for tp in session.open_progress() {
         tracing::warn!(
             session = %session_id,
             transfer = tp.transfer.0,
-            "client Bye dropped a session with an in-flight transfer — the saga will \
-             pin until the Slice-2 timeout producer lands (D-23)"
+            "client Bye dropped a session with an in-flight transfer — the hand-over \
+             ends at its next deadline as a log-out ends (F6-2)"
         );
     }
     // 5f-3d: the detach goes to the session's ROUTING TARGET — its dynamically resolved home shard

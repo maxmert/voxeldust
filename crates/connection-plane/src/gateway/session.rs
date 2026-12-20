@@ -62,14 +62,21 @@ pub struct SeqCut {
 /// (`on_transfer_control` + the cut-marker observer). It lives on the cold [`Session`],
 /// NEVER on the `Arc<SessionHot>` shared with the (future, threaded) 20 Hz forwarder, so
 /// that forwarder can never race it. `Session.transfer` is `None` when no transfer is in
-/// flight. ONE in-flight transfer per session: the orchestrator serializes a session's
+/// flight. ONE in-flight transfer per session BEFORE ITS COMMIT: the orchestrator serializes a session's
 /// saga on its `DirectoryKey` (`DirectoryCore::lock_transfer`), so a second concurrent
-/// transfer on the same subject is refused upstream — no `by_transfer` index is needed.
+/// transfer on the same subject is refused upstream until the first one commits — no `by_transfer` index is needed.
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): the directory's lock ends at the commit, so a later
+/// hand-over can start while an earlier one waits for its promote, its delivery or its release. The earlier one stays
+/// open in [`Session::earlier`] until its own release or abort.
 #[derive(Debug)]
 pub(crate) struct TransferProgress {
     /// Binds this progress to ONE transfer; a command/marker for a different transfer on
     /// this session is rejected (counted), never absorbed against the wrong saga.
     pub(crate) transfer: TransferId,
+    /// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): the shard that the session's route named at this
+    /// hand-over's prepare — the picture that the hand-over starts from. Rule (d) reads it: an end keeps a picture that
+    /// another open hand-over of the session names ([`Session::names`]).
+    pub(crate) source: NodeId,
     /// Whether `RequestCut` has been issued for this transfer — the precondition for
     /// confirming a cut marker. A marker that arrives before `RequestCut` (a premature or
     /// forged emit) is dropped, so a `CutConfirmed` can never be journaled before its
@@ -169,6 +176,48 @@ impl TransferProgress {
             transfer: self.transfer,
         };
         self.recorded(commit.step_id()).is_some()
+    }
+}
+
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): the session's open hand-overs, found by their transfer.
+impl Session {
+    /// Each open hand-over of the session: the earlier ones in the order of their prepares, then the newest.
+    pub(crate) fn open_progress(&self) -> impl Iterator<Item = &TransferProgress> {
+        self.earlier.iter().chain(&self.transfer)
+    }
+
+    /// Each open hand-over of the session, to change: the earlier ones, then the newest.
+    pub(crate) fn open_progress_mut(&mut self) -> impl Iterator<Item = &mut TransferProgress> {
+        self.earlier.iter_mut().chain(&mut self.transfer)
+    }
+
+    /// The open progress of the hand-over `transfer`, the newest or an earlier one.
+    pub(crate) fn progress(&self, transfer: TransferId) -> Option<&TransferProgress> {
+        self.open_progress().find(|tp| tp.transfer == transfer)
+    }
+
+    /// The open progress of the hand-over `transfer`, to change.
+    pub(crate) fn progress_mut(&mut self, transfer: TransferId) -> Option<&mut TransferProgress> {
+        self.open_progress_mut().find(|tp| tp.transfer == transfer)
+    }
+
+    /// End the open hand-over `transfer` (the newest or an earlier one); whether it was the newest, whose cut is the
+    /// session's.
+    pub(crate) fn end_progress(&mut self, transfer: TransferId) -> bool {
+        let newest = self
+            .transfer
+            .take_if(|tp| tp.transfer == transfer)
+            .is_some();
+        self.earlier.retain(|tp| tp.transfer != transfer);
+        newest
+    }
+
+    /// ★ RULE (d) (§3.98 item 4 (d)): whether an open hand-over of the session names `shard` — its source, its
+    /// destination, or the home that its commit demotes. An end keeps such a picture: the last end among the hand-overs
+    /// that name it closes it.
+    pub(crate) fn names(&self, shard: NodeId) -> bool {
+        self.open_progress()
+            .any(|tp| (tp.source == shard) | (tp.dest == shard) | (tp.demoting_home == Some(shard)))
     }
 }
 
@@ -500,7 +549,18 @@ pub(crate) struct Session {
     pub(crate) negotiated_minor: u16,
     /// COLD transfer state, `None` until a saga's `PrepareSubscribe` opens one (1c.2).
     /// Dropped whole on the in-flight terminal (`AbortTransfer`) or when the session ends.
+    /// ★ F6-5: the NEWEST hand-over; only it can stand before its commit, so the cut and its buffer are its own.
     pub(crate) transfer: Option<TransferProgress>,
+    /// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): THE EARLIER HAND-OVERS that are still open, in the
+    /// order of their prepares. A prepare that finds the newest progress past its commit keeps that progress here, so
+    /// each command of that hand-over still finds its own progress, its delivery is still reported, and it ends by its
+    /// own release (or abort), which closes the pictures that only it names. Bounded: an entry ends by its release
+    /// (sent again at each deadline until it is acknowledged), by the overtaken end at its first deadline after a newer
+    /// commit, or with the session; so the count is at most the player's commits within one deadline of each other.
+    ///
+    /// **Example.** A player walks from System 7 into the galaxy and on into System 8 before the galaxy's picture
+    /// reached the client: the first hand-over waits here for the galaxy's picture, and its release closes System 7's.
+    pub(crate) earlier: Vec<TransferProgress>,
     /// The COLD authoritative subscription set, keyed by shard `NodeId` (1d.2a; ≤ ~4).
     /// Mutated ONLY through `open_sub`/`close_sub`/the drain-sweep, each followed by
     /// `publish_subs` (the sole `SubTable` writer — HR3). The hot `SubTable` is its
@@ -1013,10 +1073,15 @@ impl GatewaySessions {
     /// always `None`) — is the no-op arm of [`Self::release_dynamic_shard`]. Role 3 is `None` for the
     /// bounded-TTL exit BY CONSTRUCTION (that deadline is cleared at the `Active` promote and a transfer
     /// requires `Active`), so only `Bye` can observe it `Some`.
+    ///
+    /// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): roles 2 and 3 of EACH open hand-over, the earlier ones
+    /// too ([`Session::open_progress`]).
     pub(crate) fn release_session_claims(&mut self, session: &Session) {
         self.release_dynamic_shard(session.home_shard);
-        self.release_dynamic_shard(session.transfer.as_ref().map(|tp| tp.dest));
-        self.release_dynamic_shard(session.transfer.as_ref().and_then(|tp| tp.demoting_home));
+        for progress in session.open_progress() {
+            self.release_dynamic_shard(Some(progress.dest));
+            self.release_dynamic_shard(progress.demoting_home);
+        }
     }
 
     /// THE one open primitive (HR3): allocate a never-reused `sub` id, insert the cold

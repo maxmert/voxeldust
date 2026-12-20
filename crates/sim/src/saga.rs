@@ -669,11 +669,12 @@ pub enum SagaEvent {
     SessionEnded,
     /// ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): at one of the hand-over's
     /// deadlines its promote was acknowledged and the directory's head of its thing names a fence newer than its own
-    /// (`scan_deadlines` reads the head at each deadline). A later hand-over of the thing committed and replaced this one
-    /// at the gateway, so this one's delivery can never come: `Promoting` with its promote acknowledged ends `Done` with
-    /// its tombstone and no message. A stale one in any other state is the terminal-absorb no-op. The event never leaves
-    /// the orchestrator. Example: a player re-homed to System 7 at fence 3 crosses into the galaxy again at fence 4,
-    /// and at the older hand-over's next deadline it ends.
+    /// (`scan_deadlines` reads the head at each deadline). A later hand-over of the thing committed, so this one may wait
+    /// for a delivery that never comes. ★ F6-5 PART (b) (ruling PH68; the step 1 plan's §3.98 item 4 (b)): `Promoting`
+    /// with its promote acknowledged moves to `Releasing` and releases its source's picture, with the head first
+    /// ([`overtaken_end`]); a hull's exterior walk ends `Done` with its tombstone. A stale one in any other state is the
+    /// terminal-absorb no-op. The event never leaves the orchestrator. Example: a player re-homed to System 7 at fence 3
+    /// crosses into the galaxy again at fence 4, and at the older hand-over's next deadline it releases.
     Overtaken,
 }
 
@@ -742,6 +743,14 @@ pub enum SagaAction {
         node: NodeId,
         new_owner_fence: Fence,
     },
+    /// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (c)): send the hand-over's gateway the directory's head of the
+    /// subject, on the saga lane, right before a release, so the gateway reads where the player is before it closes any
+    /// picture. Emitted before each `Send(ReleaseSubscribe)` ([`release_with_head`]: the move to `Releasing`, each
+    /// deadline in `Releasing`, the overtaken end); never for an exterior walk, which releases nothing. Where a re-home's
+    /// head was lost (the orchestrator died after the re-home's commit), this head moves the session to the holder; where
+    /// nothing was lost, the head names the route's own fence and moves nothing. UNIT: the wrapper reads the head from
+    /// its directory and resolves the gateway; the FSM holds no transport detail.
+    HeadToGateway,
     /// Issue the BATCHED `TransientGo` go-token (commit point for a TRANSIENT
     /// subject) — the same Fence-CAS amortized across a batch (HR2). Present and
     /// classified now; the batched transient flow is driven at P3.
@@ -1436,10 +1445,11 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             E::DestDelivered,
         ) => promoting_advance(ctx, new_fence, promote_acked, true, rehome_target),
         // ★ F7-1 PART (d), THE OVERTAKEN END (ruling PH60; the step 1 plan's §3.90 item 3 (d)): a later hand-over
-        // of the thing committed after this one's acknowledged promote, and the gateway keeps one open hand-over for
-        // each session, so this one's delivery can never come. It ends with its tombstone and sends nothing: a
-        // release would name a transfer that the gateway does not hold, so it would close nothing. The holder
-        // acknowledged, so the thing is safe.
+        // of the thing committed after this one's acknowledged promote, so this one waits for a delivery that the later
+        // one's move may never give. The holder acknowledged, so the thing is safe. ★ F6-5 PART (b) (ruling PH68; the
+        // step 1 plan's §3.98 item 4 (b)): THE OVERTAKEN END IS A RELEASE ([`overtaken_end`]). The gateway keeps this
+        // hand-over's progress beside the later one's (F6-5 part (a)), so the release closes the pictures that only this
+        // hand-over names; before F6-5 it ended with no message and its source's picture stayed open ((ssss)).
         (
             S::Promoting {
                 new_fence,
@@ -1447,7 +1457,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 ..
             },
             E::Overtaken,
-        ) => (S::Done { new_fence }, vec![A::Tombstone]),
+        ) => overtaken_end(ctx, new_fence),
         // A Promoting timeout RE-EMITS the ordered Promote (idempotent at the dest — promotes_redelivered),
         // never aborts. ✅ Slice 2a: `scan_deadlines` drives this in production (redrive_deadline_ticks).
         // ⚠️ a STARVED delivery watermark (the dest never latches `DeliveredToObservers`) is a DIFFERENT
@@ -1541,14 +1551,11 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             vec![A::Tombstone],
         ),
         (S::Releasing { new_fence }, E::Released) => (S::Done { new_fence }, vec![A::Tombstone]),
-        (S::Releasing { new_fence }, E::Timeout) => (
-            S::Releasing { new_fence },
-            vec![A::Send(TransferControl::ReleaseSubscribe {
-                transfer: ctx.transfer,
-                session: ctx.session,
-                src: ctx.source,
-            })],
-        ),
+        // ★ F6-5 (ruling PH68; §3.98 item 4 (c)): the release again, with the head first ((wwww): a restored hand-over
+        // whose re-home's head died with the orchestrator moves the session to the holder before the release).
+        (S::Releasing { new_fence }, E::Timeout) => {
+            (S::Releasing { new_fence }, release_with_head(ctx))
+        }
 
         // ---- ★ F6-2: a hand-over whose session ended ends as a log-out ends -------------------------
         // (ruling PH56; the step 1 plan's §3.86 item 5.) A hand-over that names no session (a hull's exterior walk, a
@@ -1638,14 +1645,7 @@ fn promoting_advance(
         (true, true) if ctx.exterior => {
             (SagaState::Done { new_fence }, vec![SagaAction::Tombstone])
         }
-        (true, true) => (
-            SagaState::Releasing { new_fence },
-            vec![SagaAction::Send(TransferControl::ReleaseSubscribe {
-                transfer: ctx.transfer,
-                session: ctx.session,
-                src: ctx.source,
-            })],
-        ),
+        (true, true) => (SagaState::Releasing { new_fence }, release_with_head(ctx)),
         // Stay in Promoting recording the condition that just arrived — preserving `rehome_target`
         // so a re-homed saga's later Timeout still re-drives the adopt to the live target (D-37 2d).
         _ => (
@@ -1657,6 +1657,39 @@ fn promoting_advance(
             },
             vec![],
         ),
+    }
+}
+
+/// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (c)): THE ONE SHAPE OF EACH RELEASE — the directory's head of the
+/// subject to the gateway, then the release of the source's picture. The gateway reads them in this order on the saga
+/// lane, so a head that a re-home's death lost moves the session to the holder before the release closes any picture.
+///
+/// **Example.** A player's hand-over toward the galaxy was re-homed to System 7, and the orchestrator died before the
+/// re-home's head reached the gateway. At the restored hand-over's deadline the head moves the stick to System 7, and the
+/// release then finds System 7's picture as the player's own and keeps it.
+fn release_with_head(ctx: &SagaCtx) -> Vec<SagaAction> {
+    vec![
+        SagaAction::HeadToGateway,
+        SagaAction::Send(TransferControl::ReleaseSubscribe {
+            transfer: ctx.transfer,
+            session: ctx.session,
+            src: ctx.source,
+        }),
+    ]
+}
+
+/// ★ F6-5 PART (b) (ruling PH68; the step 1 plan's §3.98 item 4 (b)): THE OVERTAKEN END IS A RELEASE. A player's
+/// hand-over moves to `Releasing` at its own fence and releases its source's picture, with the head first; the
+/// gateway's `Released` then ends it `Done` as an ordinary one ends. A hull's exterior walk has no picture to release
+/// and ends `Done` with its tombstone, as before F6-5.
+///
+/// **Example.** A player walks from System 7 into the galaxy, the galaxy acknowledges, and the player turns back into
+/// System 7 before the galaxy's picture reaches the client. The later hand-over commits, and at the older one's next
+/// deadline the older one releases the picture of System 7 that it started from.
+fn overtaken_end(ctx: &SagaCtx, new_fence: Fence) -> (SagaState, Vec<SagaAction>) {
+    match ctx.exterior {
+        true => (SagaState::Done { new_fence }, vec![SagaAction::Tombstone]),
+        false => (SagaState::Releasing { new_fence }, release_with_head(ctx)),
     }
 }
 
@@ -3205,7 +3238,19 @@ mod tests {
         };
         let (next, actions) = step(&c, state, SagaEvent::Timeout);
         assert_eq!(next, state);
-        assert_eq!(actions.len(), 1);
+        // ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (c); NOT PREDICTED BY NAME, in the class of
+        // tests that item 6 named): the release again, with the player's head first.
+        assert_eq!(
+            actions,
+            vec![
+                SagaAction::HeadToGateway,
+                SagaAction::Send(TransferControl::ReleaseSubscribe {
+                    transfer: c.transfer,
+                    session: c.session,
+                    src: c.source,
+                }),
+            ]
+        );
     }
 
     #[test]
@@ -3290,7 +3335,8 @@ mod tests {
         );
         assert!(acts.is_empty(), "promote-ack alone holds the source sub");
 
-        // DestDelivered completes the gate → ReleaseSubscribe.
+        // DestDelivered completes the gate → ReleaseSubscribe. ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98
+        // item 4 (c)): the release goes with the player's head first.
         let (state, acts) = step(&c, state, SagaEvent::DestDelivered);
         assert_eq!(
             state,
@@ -3300,11 +3346,14 @@ mod tests {
         );
         assert_eq!(
             acts,
-            vec![SagaAction::Send(TransferControl::ReleaseSubscribe {
-                transfer: c.transfer,
-                session: c.session,
-                src: c.source,
-            })]
+            vec![
+                SagaAction::HeadToGateway,
+                SagaAction::Send(TransferControl::ReleaseSubscribe {
+                    transfer: c.transfer,
+                    session: c.session,
+                    src: c.source,
+                })
+            ]
         );
     }
 
@@ -3337,7 +3386,12 @@ mod tests {
                 new_fence: Fence(6)
             }
         );
-        assert_eq!(acts.len(), 1, "the second condition fires ReleaseSubscribe");
+        // ★ CORRECTED by F6-5 (§3.98 item 4 (c)): the head, then the release.
+        assert_eq!(
+            acts.len(),
+            2,
+            "the second condition fires the head and ReleaseSubscribe"
+        );
     }
 
     #[test]
@@ -3772,11 +3826,12 @@ mod tests {
     }
 
     /// ★ G-OVERTAKEN-ARM (F7-1 part (d); the step 1 plan's §3.90 item 4; its prediction written before its run): THE
-    /// OVERTAKEN END TAKES ONLY A `Promoting` WITH ITS PROMOTE ACKNOWLEDGED, with a re-home or none, to `Done` at its own
-    /// fence with its tombstone and no message; every other state of [`every_state`] (a `Promoting` with no
-    /// acknowledgement, `Demoting`, `Releasing`, `Done` and the others) absorbs it. PREDICTED: PASSES with the build.
-    /// Example: a player's hand-over re-homed to System 7 at fence 3, its promote acknowledged, ends when a later
-    /// crossing of the player committed; a hand-over whose promote was not acknowledged goes on.
+    /// OVERTAKEN END TAKES ONLY A `Promoting` WITH ITS PROMOTE ACKNOWLEDGED, with a re-home or none; every other state of
+    /// [`every_state`] (a `Promoting` with no acknowledgement, `Demoting`, `Releasing`, `Done` and the others) absorbs
+    /// it. PREDICTED: PASSES with the build. Example: a player's hand-over re-homed to System 7 at fence 3, its promote
+    /// acknowledged, ends when a later crossing of the player committed; a hand-over whose promote was not acknowledged
+    /// goes on. ★ CORRECTED by F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (b)): the end is a release (`Releasing`
+    /// at its own fence, the head and then the release), no longer `Done` with no message.
     #[test]
     fn g_overtaken_arm_ends_only_a_promoting_whose_promote_was_acknowledged() {
         let c = ctx(false);
@@ -3786,14 +3841,22 @@ mod tests {
             dest_delivered: false,
             rehome_target: Some(NodeId(9)),
         };
+        let release_at = |new_fence| {
+            (
+                SagaState::Releasing { new_fence },
+                vec![
+                    SagaAction::HeadToGateway,
+                    SagaAction::Send(TransferControl::ReleaseSubscribe {
+                        transfer: c.transfer,
+                        session: c.session,
+                        src: c.source,
+                    }),
+                ],
+            )
+        };
         assert_eq!(
             step(&c, rehomed, SagaEvent::Overtaken),
-            (
-                SagaState::Done {
-                    new_fence: Fence(8)
-                },
-                vec![SagaAction::Tombstone]
-            ),
+            release_at(Fence(8)),
             "a re-homed hand-over, its promote acknowledged"
         );
         for state in every_state() {
@@ -3805,12 +3868,7 @@ mod tests {
                 }
             );
             let required = if acknowledged {
-                (
-                    SagaState::Done {
-                        new_fence: Fence(6),
-                    },
-                    vec![SagaAction::Tombstone],
-                )
+                release_at(Fence(6))
             } else {
                 (state, vec![])
             };
@@ -3819,6 +3877,175 @@ mod tests {
                 required,
                 "the overtaken end in {state:?}"
             );
+        }
+    }
+
+    /// ★ G-OVERTAKEN-RELEASES (F6-5; ruling PH68; the step 1 plan's §3.98 item 6; its prediction written before its run):
+    /// THE OVERTAKEN END IS A RELEASE. A player's hand-over in `Promoting` with its promote acknowledged moves to
+    /// `Releasing` at its own fence, and its last action is the release of its source's picture; the gateway's
+    /// `Released` then ends it `Done` with its tombstone. A hull's exterior walk ends `Done` with its tombstone, as
+    /// before. Every other state of [`every_state`] absorbs the event. PREDICTED on `c19c2eac`: FAILS (`Done`, and no
+    /// message); PASSES after the build. The action before the release (the head) is G-HEAD-WITH-RELEASE's.
+    ///
+    /// **Example.** A player walks from System 7 into the galaxy, the galaxy acknowledges, and the player turns back into
+    /// System 7 before the galaxy's picture reaches the client. The later hand-over commits, and at the older one's next
+    /// deadline the older one releases the picture of System 7 that it started from.
+    #[test]
+    fn g_overtaken_releases_the_overtaken_end_is_a_release() {
+        let c = ctx(false);
+        let release = SagaAction::Send(TransferControl::ReleaseSubscribe {
+            transfer: c.transfer,
+            session: c.session,
+            src: c.source,
+        });
+        let releasing = SagaState::Releasing {
+            new_fence: Fence(6),
+        };
+        let done = (
+            SagaState::Done {
+                new_fence: Fence(6),
+            },
+            vec![SagaAction::Tombstone],
+        );
+        for state in every_state() {
+            let acknowledged = matches!(
+                state,
+                SagaState::Promoting {
+                    promote_acked: true,
+                    ..
+                }
+            );
+            let required = if acknowledged {
+                (releasing, 2, Some(release))
+            } else {
+                (state, 0, None)
+            };
+            let (next, acts) = step(&c, state, SagaEvent::Overtaken);
+            assert_eq!(
+                (next, acts.len(), acts.last().copied()),
+                required,
+                "the overtaken end in {state:?}"
+            );
+        }
+        assert_eq!(
+            step(&c, releasing, SagaEvent::Released),
+            done,
+            "the gateway's answer ends the release"
+        );
+        let exterior = SagaCtx {
+            exterior: true,
+            session: SessionId::NONE,
+            ..ctx(false)
+        };
+        let acknowledged = SagaState::Promoting {
+            new_fence: Fence(6),
+            promote_acked: true,
+            dest_delivered: false,
+            rehome_target: None,
+        };
+        assert_eq!(
+            step(&exterior, acknowledged, SagaEvent::Overtaken),
+            done,
+            "a hull's exterior walk ends as before"
+        );
+    }
+
+    /// ★ G-HEAD-WITH-RELEASE (F6-5; ruling PH68; the step 1 plan's §3.98 item 6; its prediction written before its run):
+    /// EACH RELEASE GOES WITH THE HEAD FIRST. The move to `Releasing` (the promote's acknowledgement after the delivery,
+    /// and the delivery after the acknowledgement, with a re-home or none), the overtaken end and each deadline in
+    /// `Releasing` give exactly the head and then the release. A hull's exterior walk never sends the head: it ends `Done`
+    /// at the promote's acknowledgement and at the overtaken end. PREDICTED on `c19c2eac`: does not build (the action is
+    /// new); PASSES after the build.
+    ///
+    /// **Example.** The orchestrator dies after a re-home, and the restored hand-over waits in `Releasing`: at each
+    /// deadline it sends the player's head and then the release, so the gateway follows the re-home first.
+    #[test]
+    fn g_head_with_release_each_release_goes_with_the_head_first() {
+        let c = ctx(false);
+        let exterior = SagaCtx {
+            exterior: true,
+            session: SessionId::NONE,
+            ..ctx(false)
+        };
+        let promoting = |promote_acked, dest_delivered, rehome_target| SagaState::Promoting {
+            new_fence: Fence(6),
+            promote_acked,
+            dest_delivered,
+            rehome_target,
+        };
+        let releasing = SagaState::Releasing {
+            new_fence: Fence(6),
+        };
+        let with_head = (
+            releasing,
+            vec![
+                SagaAction::HeadToGateway,
+                SagaAction::Send(TransferControl::ReleaseSubscribe {
+                    transfer: c.transfer,
+                    session: c.session,
+                    src: c.source,
+                }),
+            ],
+        );
+        let done = (
+            SagaState::Done {
+                new_fence: Fence(6),
+            },
+            vec![SagaAction::Tombstone],
+        );
+        let rows = [
+            (
+                &c,
+                promoting(false, true, None),
+                SagaEvent::PromoteAcked,
+                &with_head,
+            ),
+            (
+                &c,
+                promoting(true, false, None),
+                SagaEvent::DestDelivered,
+                &with_head,
+            ),
+            (
+                &c,
+                promoting(false, true, Some(NodeId(9))),
+                SagaEvent::PromoteAcked,
+                &with_head,
+            ),
+            (
+                &c,
+                promoting(true, false, Some(NodeId(9))),
+                SagaEvent::DestDelivered,
+                &with_head,
+            ),
+            (
+                &c,
+                promoting(true, false, None),
+                SagaEvent::Overtaken,
+                &with_head,
+            ),
+            (
+                &c,
+                promoting(true, false, Some(NodeId(9))),
+                SagaEvent::Overtaken,
+                &with_head,
+            ),
+            (&c, releasing, SagaEvent::Timeout, &with_head),
+            (
+                &exterior,
+                promoting(false, true, None),
+                SagaEvent::PromoteAcked,
+                &done,
+            ),
+            (
+                &exterior,
+                promoting(true, false, None),
+                SagaEvent::Overtaken,
+                &done,
+            ),
+        ];
+        for (at, state, event, required) in rows {
+            assert_eq!(&step(at, state, event), required, "{event:?} in {state:?}");
         }
     }
 

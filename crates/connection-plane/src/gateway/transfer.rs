@@ -40,18 +40,19 @@ pub(crate) fn recompute_delivery_watermarks(
     config: &GatewayConfig,
     outbox: &mut OutboundBox,
 ) {
+    // ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): each open hand-over of a session, the earlier ones too,
+    // reports its own delivery by its own id.
     for session in sessions.by_session.values() {
-        let Some(progress) = session.transfer.as_ref() else {
-            continue;
-        };
-        if every_observer_delivered(sessions, progress.dest) {
-            reply_ack(
-                outbox,
-                config.orchestrator,
-                TransferControlAck::DeliveredToObservers {
-                    transfer: progress.transfer,
-                },
-            );
+        for progress in session.open_progress() {
+            if every_observer_delivered(sessions, progress.dest) {
+                reply_ack(
+                    outbox,
+                    config.orchestrator,
+                    TransferControlAck::DeliveredToObservers {
+                        transfer: progress.transfer,
+                    },
+                );
+            }
         }
     }
 }
@@ -108,8 +109,8 @@ pub(crate) fn on_transfer_control(
     // this gate — a redelivered `RequestCut` re-serves the recorded `CutConfirmed` verbatim, never
     // re-pushing the client `RequestCut` or re-generating the ack. (The old exclusion existed only
     // because the now-inert cut-marker observer owned the step-1 journal; the server owns it now.)
-    if let Some(tp) = session.transfer.as_ref()
-        && tp.transfer == transfer
+    // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): the hand-over's own progress, the newest or an earlier one.
+    if let Some(tp) = session.progress(transfer)
         && let Some(prior) = tp.recorded(step)
     {
         reply_ack(outbox, config.orchestrator, prior);
@@ -134,18 +135,24 @@ pub(crate) fn on_transfer_control(
             // `apply_prepare` overwrites the progress, because that displaced dest's roster claim must be
             // released WITH it or a second Prepare on this session leaks a refcount that pins the old dest
             // on the roster forever.
-            let displaced = session.transfer.as_ref().map(|tp| tp.dest);
+            // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): only a newest progress BEFORE its commit is displaced; one past its
+            // commit stays open in `Session::earlier` with its claims, which its own release or abort hands back.
+            let displaced_progress = session.transfer.as_ref().filter(|tp| !tp.committed());
+            let displaced = displaced_progress.map(|tp| tp.dest);
             // RLM 5f-4e: and the displaced progress's DEMOTING SOURCE home. A second Prepare on a session
             // that ALREADY committed a crossing (its demote tail still open) would otherwise strand that
             // source claim: the replacement progress starts `demoting_home: None`, so after the overwrite NO
             // holder can name the old source and no terminal will ever release it.
-            let displaced_home = session.transfer.as_ref().and_then(|tp| tp.demoting_home);
+            let displaced_home = displaced_progress.and_then(|tp| tp.demoting_home);
+            // ★ F6-5: the picture that the hand-over starts from — the route at its prepare (rule (d) reads it).
+            let source = session_target(session, config);
             // Split borrow: `session` from `sessions`, `&mut config.reject_next_prepare` from
             // `config` (disjoint resources / a disjoint field) — the one-shot 3g reject lever.
             let ack = apply_prepare(
                 session,
                 transfer,
                 dest,
+                source,
                 stats,
                 &mut config.reject_next_prepare,
             );
@@ -175,11 +182,9 @@ pub(crate) fn on_transfer_control(
             // Close EXACTLY this transfer's dest sub (`tp.dest`), mirroring ReleaseSubscribe's
             // precise `src`; a foreign/absent abort matches no `tp` and closes nothing. `close_sub`
             // no-ops if the dest sub is not (yet) open — the normal pre-CAS abort case.
-            if let Some(tp) = session
-                .transfer
-                .as_ref()
-                .filter(|tp| tp.transfer == transfer)
-            {
+            // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): the hand-over's own progress, the newest or an earlier one; rule (d)
+            // below keeps each picture that another open hand-over names.
+            if let Some(tp) = session.progress(transfer) {
                 subs_to_close.push(tp.dest);
                 // RLM 5f-4e: a POST-CAS abort ALSO closes the DEMOTING SOURCE sub, so the un-route below
                 // never outlives its subscription (the invariant the whole `demoting_home` stash exists to
@@ -216,12 +221,13 @@ pub(crate) fn on_transfer_control(
         TransferControl::ReleaseSubscribe { src, .. } => {
             // Close the SOURCE sub ONLY for the matching in-flight transfer (mirroring
             // `apply_release`'s prune); a foreign/absent release closes nothing.
-            if let Some(tp) = session
-                .transfer
-                .as_ref()
-                .filter(|tp| tp.transfer == transfer)
-            {
-                subs_to_close.push(src);
+            // ★ F6-5 (ruling PH68; §3.98 item 4 (a) and (d)): the hand-over's own progress, the newest or an earlier one.
+            // Its end names the release's `src`, its own source and its destination: the route's own picture is refused
+            // by `close_sub`, and rule (d) below keeps each picture that another open hand-over names. Example: the first
+            // of two hand-overs releases after the second one ended; its destination (the galaxy) is no longer the route,
+            // and no other hand-over names it, so its picture closes here.
+            if let Some(tp) = session.progress(transfer) {
+                subs_to_close.extend([src, tp.source, tp.dest]);
                 // RLM 5f-4: the demote tail releases this transfer's crossing-dest claim. The dest stays
                 // ROUTABLE because `CommitAuthority` claimed it a SECOND time for the session's new home
                 // role — that claim lives until the session exits, so the post-crossing player keeps
@@ -248,13 +254,15 @@ pub(crate) fn on_transfer_control(
     // terminal AbortTransfer prunes `session.transfer` inside `apply_abort`, so `as_mut()`
     // is already `None` there — no record, the abort being idempotently re-ackable anyway.)
     if let Some(ack) = ack {
-        if let Some(tp) = session.transfer.as_mut()
-            && tp.transfer == transfer
-        {
+        // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): the hand-over's own journal, the newest or an earlier one.
+        if let Some(tp) = session.progress_mut(transfer) {
             tp.journal(step, ack);
         }
         reply_ack(outbox, config.orchestrator, ack);
     }
+    // ★ F6-5 RULE (d) (ruling PH68; §3.98 item 4 (d)): an end closes each picture that it names once, except a picture
+    // that another open hand-over of the session names; the route's own is refused by `close_sub`, as before.
+    let subs_to_close = pictures_to_close(subs_to_close, session);
     // The `&mut Session` borrow has ended. RLM 5f-4: apply the runtime-roster edits FIRST — claims before
     // releases (see [`RosterEdits`]) — so a just-admitted dest is node-class-dispatchable for the REST of
     // this very tick's inbound batch, not only from the next tick.
@@ -264,6 +272,24 @@ pub(crate) fn on_transfer_control(
     for shard in subs_to_close {
         sessions.close_sub(session_id, shard, config, outbox, stats);
     }
+}
+
+/// ★ F6-5 RULE (d) (ruling PH68; the step 1 plan's §3.98 item 4 (d)): the pictures that an end closes — each picture
+/// that it names once, in the order named, except a picture that another open hand-over of the session names
+/// ([`Session::names`]; the ending hand-over's own progress is already gone). So the last end among the hand-overs that
+/// name a picture closes it. The route's own picture stays `close_sub`'s refusal, as before.
+///
+/// **Example.** A player crosses from System 7 into the galaxy and turns back into System 7 before the galaxy's picture
+/// reached the client. The first hand-over's release keeps System 7's picture, because the second one names it.
+fn pictures_to_close(named: Vec<NodeId>, session: &Session) -> Vec<NodeId> {
+    let mut close = Vec::with_capacity(named.len());
+    for shard in named {
+        let keep = close.contains(&shard) | session.names(shard);
+        if !keep {
+            close.push(shard);
+        }
+    }
+    close
 }
 
 /// `PrepareSubscribe` (step 0): open the per-session transfer progress + reply `Prepared`.
@@ -283,6 +309,7 @@ pub(crate) fn apply_prepare(
     session: &mut Session,
     transfer: TransferId,
     dest: NodeId,
+    source: NodeId,
     stats: &mut GatewayStats,
     // 3g abort-leg (INERT test lever): consumed ONCE when this prepare would otherwise reply `Ready`.
     // The not-Active guard below stays ABOVE this and MUST NOT consume it — the lever fires only for a
@@ -293,6 +320,12 @@ pub(crate) fn apply_prepare(
         stats.transfer_unroutable += 1;
         return None;
     }
+    // ★ F6-5 PART (a) (ruling PH68; the step 1 plan's §3.98 item 4 (a)): a newest progress PAST ITS COMMIT stays open in
+    // the session's list of earlier hand-overs (the directory's lock ends at the commit, so this prepare is lawful while
+    // that hand-over waits for its promote, its delivery or its release). Only a progress before its commit reaches the
+    // replace below.
+    let committed = session.transfer.take_if(|tp| tp.committed());
+    session.earlier.extend(committed);
     // RACE-1 (pinned to Slice 2 — DEFERRED D-23): replacing a LIVE, different transfer's
     // progress discards its journal. Impossible today — the orchestrator serializes one
     // saga per session-subject (`DirectoryCore::lock_transfer`), and a redelivered SAME
@@ -309,6 +342,7 @@ pub(crate) fn apply_prepare(
     }
     session.transfer = Some(TransferProgress {
         transfer,
+        source,
         cut_requested: false,
         dest, // captured here for the precise abort-time dest-sub close (1d.2)
         // RLM 5f-4e: a FRESH progress is demoting nothing — the stash is written ONLY by
@@ -676,7 +710,12 @@ pub(crate) fn on_player_head(
         &mut roster,
     );
     roster.release.push(home_left);
-    if let Some(progress) = session.transfer.as_mut() {
+    // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): each open hand-over whose destination is the shard that the route leaves
+    // takes the holder as its destination (the newest one, as before F6-5, and an earlier one that the same death
+    // left); an earlier hand-over toward another shard keeps its own. Example: a player walks from System 7 into the
+    // galaxy and on into System 8, and System 8's shard dies: the second hand-over waits for System 7's picture, and the
+    // first one still waits for the galaxy's.
+    for progress in session.open_progress_mut().filter(|tp| tp.dest == left) {
         roster.claim.push(holder);
         let dest_left = std::mem::replace(&mut progress.dest, holder);
         roster.release.push(Some(dest_left));
@@ -729,12 +768,9 @@ fn apply_thaw(
 /// never held, is a benign no-op re-ack — NOT a routing failure (F2: it is uncounted, so
 /// `transfer_unroutable` stays about genuine failures). Always acks `Aborted`.
 fn apply_abort(session: &mut Session, transfer: TransferId) -> Option<TransferControlAck> {
-    if session
-        .transfer
-        .as_ref()
-        .is_some_and(|tp| tp.transfer == transfer)
-    {
-        session.transfer = None; // prune ONLY the matching in-flight transfer
+    // Prune ONLY the matching transfer: the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98 item 4 (a)), which has
+    // no cut of its own (it passed its commit).
+    if session.end_progress(transfer) {
         // ROB-1c3: clear any installed cut LOCALLY. The saga emits ThawSource before
         // AbortTransfer over reliable CONTROL, so today the cut is usually already clear —
         // but abort must be LOCALLY fail-safe, not borrow that ordering: once the cut READ
@@ -761,13 +797,9 @@ fn apply_abort(session: &mut Session, transfer: TransferId) -> Option<TransferCo
 /// `apply_abort`). NOT a routing failure (uncounted) — `transfer_unroutable` stays about genuine
 /// failures. Always acks `Released`.
 fn apply_release(session: &mut Session, transfer: TransferId) -> Option<TransferControlAck> {
-    if session
-        .transfer
-        .as_ref()
-        .is_some_and(|tp| tp.transfer == transfer)
-    {
-        session.transfer = None; // prune ONLY the matching in-flight transfer (the last remnant)
-    }
+    // Prune ONLY the matching transfer (the last remnant): the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98
+    // item 4 (a)).
+    let _ = session.end_progress(transfer);
     tracing::debug!(
         transfer = transfer.0,
         "ReleaseSubscribe closes the source subscription (demote tail) + clears session.transfer"
