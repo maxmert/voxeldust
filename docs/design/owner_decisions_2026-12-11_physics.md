@@ -3600,3 +3600,63 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   System 8, and back into the galaxy before System 7's copy of the player at the seam is deleted. The galaxy's new
   registration of the player overwrites its registration toward System 7, so System 7 keeps its copy at the seam, and
   System 7's players see a still player there.
+  - ★ CORRECTED by the step 1 plan's §3.97 item 2 (d) (read in the code; M15's red run showed the copy kept): System 7
+    keeps the copy but does not draw it, so its players do not see it. The copy holds nothing and renews no lease, and
+    it costs System 7's passes at each tick for the life of its realm: class 4, not class 2.
+
+### PH67's build: F7-5, (ww): one entry for each copy at the seam (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH68's word)
+
+- The track's build under PH67's PROCEED (the step 1 plan's §3.97). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, so no part asks SL6.
+- ★ ONE ENTRY FOR EACH COPY. The book of copies at the seam (`GhostColliderRegistration`) is keyed by the thing and the
+  node that keeps the copy. A promote or a re-home from another node adds its entry beside the older one, and from the
+  same node it replaces that node's entry (a node keeps one dot of a thing). The sweep ends each entry with its own
+  delete and fence, and the join moves each entry of the thing. Its calls `register`, `get`, `of` and `of_mut` keep the
+  key's rule in one place.
+- ★ (ww) CURED, AND ITS CLASS CORRECTED to 4: the kept copy is not drawn, holds nothing and renews nothing; it costs its
+  realm's passes at each tick (§3.97 item 2 (d)).
+- THE RUNS: G-COPY-SOURCES and M15 (the real path: a player dips from the galaxy into System 8 and back, then logs out)
+  FAILED on `5cd65fde` as predicted and PASS after the build; G-COPY-SAME-SOURCE, G-COPY-JOIN and G-IDENTICAL PASS; the
+  three controls FAILED as predicted; vd-sim 943 PASS; the matrix 55 PASS and M4 (f) as registered; vd-node 287,
+  vd-harness 122 and vd-connection-plane 311 PASS; the pins 17 PASS and 6 red by design; the sweep's run 23 the same 110
+  red seeds and items as run 22, seed for seed; vd-tests whole 205 PASS and 13 red by design; clippy clean. Two
+  predictions FAILED AS WRITTEN (a count of tests, and the cost of two copies of one thing, which is lower), and one
+  reading was NOT PREDICTED (both deletes of G-COPY-SOURCES in one tick).
+- THE COST: the sweep's cost of a copy is the same before and after, within the noise (35.333 and 34.834 µs a tick at
+  2 400 copies). A crash of each machine loses what it lost before.
+- Owed: HR5's coverage of F7-5, and the cluster gates (B74). NEXT (§3.88 section 9): class 3's F6-5 ((ssss), (tttt) and
+  (wwww)), the red run of each one first, then its design (§3.98).
+- Example: a player walks out of a berthed hull's realm into System 7, steps out into the galaxy and comes back into
+  System 7 at once, then flies on. System 7 keeps one entry for the hull's copy and one for the galaxy's. When the
+  player passes the hull's copy's edge, System 7 deletes that copy, and the hull's shard keeps no copy of the player for
+  the life of its realm.
+
+## PH68. COMMIT, PUSH AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH67's build (F7-5, (ww): one entry for each copy at the seam) and its
+  question ("May I commit F7-5 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, pish
+  and proceed"*. The track reads "pish" as "push": the word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH67's build, F7-5 (the step 1 plan's §3.97), with D-PHYS-1 (ww) cured and its class corrected
+     to 4, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `5cd65fde` with no rebase.
+     Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-5, each "not committed" now reads "committed and pushed on PH68's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F6-5. Its items: (ssss), the overtaken hand-over (a player's next hand-over starts before the end of the one
+     before it, and the older one closes no picture, or it waits for ever; F7-1's part (d) cured its wait after a later
+     commit); (tttt), a destination that starts again under its own number inside a hand-over never gets its input
+     slot again (its pin passes on F7-1's build, and its mechanism is not read); (wwww), the orchestrator dies 2 ticks
+     after a re-home, and the stick stays dead until the player's next crossing. The red run of each one comes first,
+     then its design (the step 1 plan's §3.98), then the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F7-5 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cures of
+     (tttttt) (F8-9, proposed) and (hhhhhhh) (F8-10, proposed). Each one waits for its own word or its place in the
+     list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((wwww), as registered; read in the code, NOT RUN): a player crosses from System 7 into the galaxy, and the
+  galaxy's shard dies. The orchestrator re-homes the player and dies 2 ticks later, before the player's head reaches
+  the gateway. At its restart it sends only the release, so the player's stick stays dead until the player's next
+  crossing.

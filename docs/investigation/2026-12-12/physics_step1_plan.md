@@ -10428,7 +10428,7 @@ owner. Each cure names its part (section 7).
 | (ll) | System 7 is cut off from the orchestrator past its lease while its hull flies out. The re-home lands the hull in the galaxy, and System 7 still simulates it until the links come back. | 2 | read in the code | in reach: F7-2 (F1c) |
 | (jj), (hhhh), (mm) | The galaxy adopts a hull at fence 9 and dies. System 7 restarts on another machine and gets the hull's key again at fence 1. The galaxy comes back and keeps a copy. | 2 | RUN (G-STALE-HULL row 6) | ✅ (jj) and (hhhh) CURED BY F7-3 (§3.95 item 8, RUN; committed and pushed on PH66's word), and (mm)'s false keep; the rest (eeeeeee), (fffffff) |
 | (ooooo) | The orchestrator dies between a late promote and its order to demote. The galaxy keeps a second player. | 2 | read in the code | ✅ CURED BY F7-4 (§3.96 item 8; RUN in unit rigs and by G-NET-END (b)) |
-| (ww) | A player walks from realm A to B, to C and back to B. A keeps a copy of the player at its seam, and A's players see it. | 2 | read in the code | in reach: F7-5, after its red run |
+| (ww) | A player walks from realm A to B, to C and back to B. A keeps a copy of the player at its seam for the life of A's realm. ★ CORRECTED by §3.97 item 2 (d): A's players do not see it, and it costs A's passes at each tick. | ★ 4 (CORRECTED from 2) | RUN (§3.97 item 8: G-COPY-SOURCES and M15) | ✅ CURED BY F7-5 (§3.97 item 8) |
 | (dddd), (eeee) | A late copy of a hull's placing step and a late copy of its head come together. A realm that the hull left places it again. | 2, 3 | RUN in a unit rig | S0 reads whether the transport's contract allows the pattern; class 2 only if it does. ★ (eeee)'s lowered lease ✅ CURED BY F7-4's guard (§3.96 item 8; RUN: G-LOWERED-LEASE) |
 | (cccc) | A crate's late request and a late copy of its batch come after two restarts. The galaxy holds a second crate. | 2 | read in the code | the owner's word: SL6 on the release's proof (Q3) |
 | (yyyy) | A player turns back in the tick after its shard asked for the hand-over. Its stick is dead for 28 ticks. A hull flies into the galaxy and back. | 3 | RUN | ✅ CURED BY F6-3 (§3.86 item 6, RUN; committed and pushed on PH58's word) |
@@ -10469,7 +10469,8 @@ CLASS 5, registered, with no build in this design:
    ★ BUILT AND RUN (§3.88; COMMITTED AND PUSHED on PH59's word): thirteen runs and twelve new items. ★ AMENDED by §3.88
    section 9: N9's cure comes first, and S0's new parts F8-1 to F8-8 join their classes.
 3. Class 1 in reach: F7-1.
-4. Class 2 in reach: F7-2, F7-3, F7-4 and F7-5, and (dddd) and (eeee) if S0 puts them in class 2.
+4. Class 2 in reach: F7-2, F7-3, F7-4 and F7-5, and (dddd) and (eeee) if S0 puts them in class 2. ★ CORRECTED by
+   §3.97 item 2 (d): (ww), F7-5's item, is class 4, and F7-5 kept its place in this order.
 5. Class 3 in reach: F6-5, F7-6, F7-7, F7-8 and F6-4.
 6. Class 4 in reach: F7-9.
 7. THE CLOSE (section 6), then the owner's questions together, then the physics.
@@ -10819,7 +10820,8 @@ tick 106.
    keeps a key that a live hand-over owns); THE PAUSE (F8-3, a design first: a self-fenced realm keeps its loose things
    and its players still, and a fenced session waits). The pause cures N8, N10's two forms and N11's strand. It reads
    D-7's declared drop and D-37's cell 1 again, with the owner's word where they are rulings.
-3. Class 2: N1 (F8-4: the mint starts from the life's own draw); F7-2 to F7-5.
+3. Class 2: N1 (F8-4: the mint starts from the life's own draw); F7-2 to F7-5. ★ CORRECTED by §3.97 item 2 (d):
+   (ww), F7-5's item, is class 4, and F7-5 kept its place in this order.
 4. Class 3: F6-5; N7 (F8-5: a new life owes the lineage of each child that it plants again from its file); N12 (F8-6: a
    stick has an age bound, past which the shard takes it as released, SL1 clause 6's principle); F7-6, F7-7 and F7-8;
    F6-4 with N5's watermark (the wait for the picture asks about its own session).
@@ -13227,6 +13229,237 @@ and a planet's shard kind with equal readings (HR4).
   arm or message, and nothing at each tick.
 - ⬜ NOT RUN: window 2's real sequence end to end (the harness's lanes give it no width; G-NET-END makes its state by an
   edit of the record), HR5's coverage of F7-4, and the cluster gates (B74).
+
+### 3.97 PH67: F7-5, (ww): one entry for each copy at the seam: a return to a realm no longer drops the end of an older copy (2026-12-20; ruling PH67; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH68's word. PH67's word is "Commit, push, and proceed", and the plan's next item
+is class 2's F7-5: D-PHYS-1 (ww) (§3.88 section 9). This section is the design and its gates, written before the code;
+item 8 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. F7-5 changes the key of a
+shard's own book of copies at the seam. It adds no field, no arm and no minor on the wire, and no data crosses a realm,
+so no part asks SL6. ★ Item 2 (d) CORRECTS the class of (ww): it is class 4, not class 2 (§3.87's table said "A's
+players see it", and the code does not show that).
+
+**1. The owner's conditions, and how F7-5 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-5 changes no law of motion. The book of copies holds one entry
+  for each copy, by the copy's thing and the node that keeps the copy, and it names no kind of thing or realm. A
+  player's copy is the one copy today (a hull and a loose thing make no copy), and each later kind that makes a copy
+  uses the same book.
+- PH57 and PH61, robust once and for all, robust and scalable: today a return to a realm can drop the entry that ends an
+  older copy, and that copy then stays for as long as its realm runs. After F7-5 each copy keeps its own entry, and each
+  entry ends by today's rule. Scalable: at most one entry for each node that keeps a copy of the thing, and no new pass.
+- PH35, durable and performant: item 7 states what a crash of each machine loses, and the cost at a realm's count.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE BOOK OF COPIES HAS ONE ENTRY FOR EACH THING. A destination that promotes a thing, and a target that a re-home
+  lands it on, register the copy that the source keeps (`register_and_spawn_source_ghost`): the source node, the anchor
+  (the place where the thing crossed), the session of the thing's dot, the promote's fence and no edge yet. The book is
+  `GhostColliderRegistration(BTreeMap<EntityId, GhostNeighbor>)`, so the insert replaces any entry of the thing. Its doc
+  names a set as a later step ("the registration generalizes to a neighbor SET, an additive extension"). The insert is
+  the one writer; the sweep removes an entry, and the join (item (f)) moves an entry's session.
+- (b) HOW A COPY ENDS. At each tick the sweep (`feed_source_ghosts`) reads each entry and finds the thing's dot by the
+  entry's session (`watch_copy`):
+  - no dot: the owner left, and the sweep deletes the copy (`ghost_owner_left`);
+  - a dot that departs, or that is a copy itself: the sweep keeps the entry (`ghost_feed_skipped`);
+  - past the edge (the dot's distance from the anchor at its first stated reach, plus that reach): the sweep deletes the
+    copy (`ghost_band_exits`).
+  The delete (`GhostFlow::Despawn`) goes on the reliable lane with the entry's own fence, and the entry ends. The source
+  removes only the copy of that fence (`remove_retained_ghost`). In a chain A → B → C, C's sweep ends B's copy past C's
+  edge, and then B's entry finds B's dot gone and ends A's copy.
+- (c) THE OVERWRITE (A → B → C → B). The thing comes back from C to B before C's sweep ends B's copy, and while the
+  thing is still within the edge of B's entry toward A. The return lands on B's copy, as a return lands on any copy (the
+  designed path; the matrix's M2). Its promote registers C's copy at B, and the insert replaces B's entry toward A. No
+  entry is left that ends A's copy, and nothing else ends it: no hand-over names A again, a log-out reaches only the
+  shard that holds the player, and F6-2's end of a session reaches only the shards that an open hand-over names. So A
+  keeps its copy for as long as A's realm runs, or until the player comes back to A (the return then lands on it).
+  Example: a player walks out of a hull that is berthed near System 7's edge into System 7, steps out into the galaxy
+  and back into System 7 at once, and then flies on to its planet. The hull's shard keeps its copy of the player for as
+  long as the hull's realm runs.
+- (d) ★ WHAT THE KEPT COPY DOES (this CORRECTS (ww)'s class in §3.87's table, "A's players see it", class 2, and the
+  example in PH67). The copy is a ghost whose source hold closed at B's take-over proof (`GhostFlow::SpawnV2`), or at
+  the end of the hold's life. So:
+  - A does not draw it (`emits`: a ghost emits only while its source hold is open), and A's players do not see it;
+  - it does not speak for A's occupancy (`speaks_for`), and it renews no lease (F7-4: its fence is newer than its
+    recorded fence);
+  - it holds nothing (`Authority::holds`), so it is no second holder.
+  What it costs, for as long as it stays:
+  - one dot in A's book of things, read by each pass over A's dots at each tick (about ten: the picture, the interest,
+    the containment, the renewals, the grants, the walker's step and others);
+  - an observer in A's picture pass (`emit_frames` takes each dot as an observer): where A has players near the seam, A
+    sends the rows of their cubes to the player's gateway at each tick, and the gateway drops them, because the session
+    no longer subscribes to A (`interest_recipient_unsubscribed`);
+  - its memory.
+  So (ww) is class 4 (a cost at each tick that grows with each return of this shape), not class 2. Example: players walk
+  back and forth at a seam where a berthed hull's realm, System 7 and the galaxy meet. Each return of the shape of item
+  (c) leaves one more dot at the hull's shard for the life of the hull's realm.
+- (e) A RETURN FROM THE SAME SOURCE REPLACES RIGHTLY (A → B → A → B). B's new entry toward A carries the newer fence.
+  A's copy is the one dot of the thing at A, which the newer hand-over demoted again. The older entry's copy is that
+  same dot at an older fence, so its delete would remove nothing. So the right key is the thing and the node that keeps
+  the copy: a node keeps at most one dot of a thing (AUTHORITY-UNIQUE).
+- (f) THE JOIN (F4). A body that a re-home landed with no client takes the input slot's session, and the book's entry of
+  the thing follows it (`adopt_input_slot`, `registration.0.get_mut`): one entry today. A second re-home that flips the
+  same body before its slot comes registers a second source at the same body's key.
+- (g) THE SWEEP'S COST: one pass over the book's entries at each tick, each with one lookup of its dot by its session
+  (S1.9 part 3; G-SWEEP-SCALE: 30.6 µs a tick at 2 400 copies, §3.51). The book holds only the copies that are within
+  their things' reach, so the pass follows the recent crossings, not the count of things.
+
+**3. The cure** (the track's decisions under PH30).
+- (a) ONE ENTRY FOR EACH COPY. The book is keyed by the thing and the node that keeps the copy (`BTreeMap<(EntityId,
+  NodeId), GhostNeighbor>`). A promote or a re-home adds the entry of its own source, and it replaces only an entry of
+  the same source node (item 2 (e)). Today's rule watches each entry and ends it (its own edge, or the owner left), and
+  its delete carries its own fence. Example: in item 2 (c)'s shape, B keeps two entries after the return, A's and C's.
+  When the player passes A's edge from A's anchor, or logs out, B deletes A's copy with A's fence.
+- (b) THE JOIN moves the session of each entry of the thing: one range of the book by the thing, with no walk over the
+  other things.
+- (c) The book's own calls (`register`, `get`, `of`, `of_mut`) keep the key's rule in one place, and the tests read the
+  book by them.
+- (d) REFUSED:
+  - a delete of the older copy at the overwrite: it ends A's copy while the player can still be within A's reach (the
+    copy is the return's target and the P5 collision skeleton), and it adds a second path that deletes a copy;
+  - a list of sources in one entry of each thing: one book with a pair key gives the same bound with today's sweep;
+  - an end of a copy by a clock at its source: a copy needs no clock, and a clock ends a copy that a return still needs.
+
+**4. Where the code changes** (the plan of the build).
+- vd-sim: `ghost.rs` (the book's key and its calls; the sweep's list of ended entries by the pair); `saga_arms.rs` (the
+  insert by `register`); `session.rs` (the join by `of_mut`). The tests that read the book by the thing alone
+  (`walker/one_body.rs`, `handoff.rs`, `copy.rs`, `crossing.rs`) read it by the new calls.
+- vd-tests: the matrix's helpers `copy_anchor` and `copies_registered` and the two counts of copies in M4 and M5 read
+  the book by the new calls; the new cell M15.
+- No change in vd-wire, vd-core, vd-node or the gateway.
+
+**5. The gates** (written before their runs; the predictions on `5cd65fde`). Each gate of vd-sim runs on a star system's
+and a planet's shard kind with equal readings (HR4).
+- G-COPY-SOURCES (vd-sim; item 2 (c)): the walker crosses in from FIRST at fence 2 (the copy at FIRST is registered),
+  crosses on to NEXT (the saga's demote at fence 3 leaves the dot a copy), and comes back from NEXT before NEXT's sweep
+  ends this copy (the return's crossing at fence 4 lands on the copy 1 m from FIRST's anchor, and NEXT's promote flips
+  it). Then the stick is full forward for the gate's bound of ticks. Required: (a) after the return the book holds two
+  entries of the walker, FIRST's at fence 2 and NEXT's at fence 4; (b) one delete to FIRST with fence 2 at the first
+  sweep past FIRST's edge, and one delete to NEXT with fence 4 at the first sweep past NEXT's edge, each once; (c) then
+  the book is empty, and the sweep sends nothing. The ticks of the deletes are readings. Predicted on `5cd65fde`: (a)
+  FAILS (one entry, NEXT's), and (b) FAILS (no delete to FIRST in the bound).
+- G-COPY-SAME-SOURCE (vd-sim; item 2 (e)): the walker crosses in from FIRST at fence 2, crosses back to FIRST (the
+  demote at fence 3) and comes in from FIRST again (the return's crossing at fence 4 and FIRST's promote). Required: one
+  entry, FIRST's at fence 4 with the second landing as its anchor; then one delete to FIRST with fence 4 past its edge,
+  and no delete with fence 2. Predicted on `5cd65fde`: PASS (the control of the replace rule).
+- G-COPY-JOIN (vd-sim; item 2 (f)): a re-home lands the player here from one node with no client (its entry at the
+  body's key), and a second re-home from another node flips the same body before its slot comes (a second entry at the
+  same key). Then the input slot joins the body. Required: both entries carry the slot's session, and the body's walk
+  past both edges sends both deletes, each once. Predicted: it does not build on `5cd65fde` (the book's calls are new).
+  It is a gate of the cure's own part, with control (2).
+- G-IDENTICAL (HR4): G-COPY-SOURCES and G-COPY-SAME-SOURCE on a star system's and a planet's shard kind give equal
+  readings, bit for bit.
+- M15 (vd-tests, the matrix; the real path, PH42): the hull rig with System 7's shell at 1 995 m, 5 m short of System
+  8's shell (System 8's centre is 3 000 m from System 7's, and its shell is 1 000 m; the rig's band is 2 m in and 2 m
+  out). The player stands 3 m inside System 7's shell on the line to System 8's centre and faces System 8. Its stick
+  takes it out of System 7 into the galaxy, on into System 8, and back into the galaxy at once (the return lands on the
+  galaxy's copy). Then it stands still between the two shells, and it logs out. Required: within 600 ticks of the
+  galaxy's release of the player, System 7 and System 8 keep no copy of it, and the galaxy registers none. Readings: the
+  galaxy's entries after the return, the player's place, the ticks. Predicted on `5cd65fde`: FAILS (System 7 keeps its
+  copy for the whole wait, and after the return the galaxy registers one entry, System 8's). After the build: PASS, with
+  two entries after the return. The two shells are 5 m apart only in this test's geometry: the player must leave System
+  7's copy's edge after the return, and stay out of both systems.
+- G-SWEEP-SCALE (a reading; a release build, as before): the sweep's cost a tick at 1, 600 and 2 400 entries, and at
+  2 400 entries made of 1 200 things with two copies each (after the build only: the old book cannot hold two copies of
+  one thing). Predicted: the cost of one entry within the noise of the five runs' medians before and after the build.
+- THE OLDER TESTS THAT F7-5 CHANGES (named before the run): the reads of the book by the thing alone (item 4's list)
+  change to the new calls. Their claims stay, and each one is predicted to PASS.
+
+**6. The controls** (each one part of the build off; predicted).
+- (1) The book keyed by the thing alone (`register` removes the thing's other entries first): G-COPY-SOURCES (a) and (b)
+  fail, and M15 fails.
+- (2) The join moves the first entry of the thing only: G-COPY-JOIN fails.
+- (3) One entry for each crossing (the key with the fence): G-COPY-SAME-SOURCE fails (two entries after the second
+  promote, and a delete with fence 2 that finds no copy at FIRST).
+
+**7. What a crash loses, and the cost** (PH35; PH47, PH48).
+- A shard's crash: its book dies with it, as before. F7-5 changes nothing there.
+- The orchestrator's crash and a gateway's crash: no change.
+- THE COST. One more entry for each further node that keeps a copy of a thing, and only after a return of item 2 (c)'s
+  shape. The sweep reads each entry with one lookup, as today. The join reads one range. The key grows by 8 bytes. No
+  new pass over things, sessions, sagas or children, and no new message. What F7-5 removes: for each such return, one
+  dot at the first source for the life of its realm, with its passes at each tick and its observer in the picture pass.
+- THE BOUND. A thing's entries at one shard are at most the nodes that keep a copy of it from this shard's own promotes
+  and re-homes, and each one ends at its edge or when the owner leaves. A node keeps one dot of a thing, so a node is
+  never in two entries of one thing.
+- THE LIMITS, known before the build (read in the code): a return that lands on its copy drops the inputs between the
+  slot's opening and the promote ((eee), older; M15's return lands on the galaxy's copy).
+
+**8. The build and its runs.** (Written after the runs.)
+- THE RED RUN on `5cd65fde` (the tests added, no line of the game changed; the predictions written before the run):
+  - G-COPY-SOURCES FAILED at (a), as predicted: after the return the book held one entry of the walker, NEXT's at fence
+    4, and the walk's flows held one delete, to NEXT with fence 4 at tick 91, and none to FIRST.
+  - G-COPY-SAME-SOURCE and the new G-IDENTICAL PASSED, as predicted.
+  - M15 FAILED at its claim, as predicted. After the return the galaxy registered one entry (System 8's). System 7 kept
+    its copy of the player for the whole wait of 600 ticks, and System 8 kept none after the release. The readings: in
+    the dip the player stood at z 996.65 m from System 8's centre (3.35 m inside its shell); after the return it stood
+    at z −1 996.40 m in the galaxy, 1.35 m from System 7's seam.
+- THE BUILD (item 3, as designed; item 4's files):
+  - `stub/ghost.rs`: the book is `GhostColliderRegistration(BTreeMap<(EntityId, NodeId), GhostNeighbor>)`, with its
+    calls `register` (it replaces only the entry of the same node), `get`, `of` and `of_mut` (one range of the book by
+    the thing). The sweep ends each entry by its own key, and it sends the delete to the entry's node with the entry's
+    fence.
+  - `stub/saga_arms.rs`: the promote and the re-home register the copy by `register`.
+  - `stub/session.rs`: the join moves the session of each entry of the thing.
+  - The tests that used the book by the thing alone use it by the calls: `handoff.rs` (9 reads and 2 inserts),
+    `crossing.rs`, `walker/one_body.rs`, `copy.rs`, and the matrix's `copy_anchor` and its counts of copies in M4 and
+    M5. No field, arm, value or minor on the wire, and no new pass.
+- THE GATES AFTER THE BUILD (the predictions written before the runs):
+  - G-COPY-SOURCES PASSES: (a) two entries after the return, NEXT's at fence 4 with the second landing and FIRST's at
+    fence 2 with the first; (b) one delete to FIRST with fence 2 and one to NEXT with fence 4, each once; (c) the book
+    is empty after the walk. ★ One reading NOT PREDICTED: both deletes come at tick 91 (the prediction said FIRST's
+    first). FIRST's copy was a copy itself until the return, so one sweep fixes both edges, the first after the return
+    at which the walker states its reach, and the walk passes both edges in the same tick.
+  - G-COPY-SAME-SOURCE PASSES (one entry, FIRST's at fence 4; one delete with fence 4 at tick 91).
+  - G-COPY-JOIN PASSES: both entries carry the slot's session; one delete to FIRST with fence 2 and one to NEXT with
+    fence 3, both at tick 90; then the book is empty. Its prediction on `5cd65fde` ("it does not build") was not run:
+    its calls are the build's.
+  - G-IDENTICAL PASSES: the three runs give the same bits on a star system's and on a planet's shard kind (HR4).
+  - M15 PASSES. After the return the galaxy registers two entries (System 7's and System 8's). 1 tick after the galaxy's
+    release of the player, System 7 and System 8 keep no copy of it, and the galaxy registers none.
+  - vd-sim: 943 PASS and 18 ignored timing readings. ★ The count in the prediction FAILED AS WRITTEN: it named 933 tests
+    before F7-5 (the count at F7-2); `5cd65fde` has 939, and F7-5 adds 4.
+  - The matrix file: 55 PASS, and M4 (f) FAILED as registered ((aaa), the seam that left).
+- THE CONTROLS (item 6; the predictions written before the runs). Each one FAILED as predicted. After each run the three
+  files were restored and compared byte for byte with the build:
+  - (1) The book keyed by the thing alone: G-COPY-SOURCES FAILED at (a) (one entry, NEXT's), G-COPY-JOIN FAILED at its
+    first claim (one entry, NEXT's), and M15 FAILED at its claim (System 7 kept its copy, and the galaxy registered one
+    entry after the return). The 7 other copy gates PASSED.
+  - (2) The join moves the first entry only: G-COPY-JOIN FAILED at its first claim. FIRST's entry kept the body's old
+    key, and the sweep ended it at the slot's tick as the owner that left (one of the two forms that the prediction
+    named), so FIRST's copy went before the player left its edge. The 8 other copy gates PASSED.
+  - (3) One entry for each crossing (the key with the fence): G-COPY-SAME-SOURCE FAILED at its first claim (two entries
+    of FIRST: fence 2 with the first landing and fence 4 with the second), and the walk sent two deletes to FIRST at
+    tick 91, with fences 2 and 4 (the one with fence 2 finds no copy there). The 8 other copy gates PASSED.
+- THE COST (G-SWEEP-SCALE; a release build on this Mac; the sweep alone, five runs of 1 000 ticks each, the median of
+  each run; before on `5cd65fde` in a temporary work tree on the same target folder, after on the build):
+  - 1 copy: 0.042 µs a tick before and after (the noise 0).
+  - 600 copies: 7.833 µs a tick before (the noise 0.625 µs) and 7.750 µs after (the noise 0.250 µs).
+  - 2 400 copies: 35.333 µs a tick before (the noise 1.084 µs) and 34.834 µs after (the noise 1.749 µs).
+  - So the cost of a copy is the same within the noise, as predicted: 0.0147 µs before and 0.0145 µs after, at 2 400
+    copies.
+  - 1 200 things with two copies each (2 400 entries): 30.875 µs a tick (0.0129 µs a copy; the noise 0.458 µs). ★ The
+    prediction "within the noise of 2 400 things with one copy each" FAILED AS WRITTEN: two copies of one thing cost
+    less, by 3.96 µs a tick, more than both noises. Its cause is NOT MEASURED. The likely cause: the book of things is
+    half the size, and the second entry looks up the dot that the first one read.
+- THE OLDER GATES (RUN; the predictions written before the runs):
+  - vd-connection-plane 311 PASS and vd-harness 122 PASS, as predicted. vd-node 287 PASS and 3 ignored, as at F7-4 (the
+    prediction said "lib": the library holds 282 tests and the crate's own test file 5).
+  - THE PINS (a release build): 17 PASS and the same 6 FAILED by design, as predicted; `g_sweep_aaaa` and the rigs'
+    re-dial gate PASS.
+  - THE SWEEP'S RUN 23 (run 22's 600 seeds, a release build): 110 red seeds, the same seeds and items as run 22, seed
+    for seed (N2 in 94, N4 in 11 and N3 in 3; 107 attributed whole and the same 3 in part), as predicted. No seed
+    changed, so the cure's deletes did not move the fabric's timing in these seeds.
+  - vd-tests whole (a debug build, with the one skip): 205 PASS and 13 FAILED by design, as predicted: the matrix's M4
+    (f), the 2 registered reds of `frame_conversion_e2e`, the 6 red pins and the sweep's 4 red debug parts.
+  - Clippy (`-p vd-sim -p vd-node -p vd-tests --all-targets --no-deps -D warnings`): no finding, as predicted. The
+    format (`rustfmt --check --edition 2024` on each changed file): FAILED once on the book's `of` (a chain on one
+    line), formatted by rustfmt with no other change, then clean. The new comment lines over 120 characters were wrapped
+    again, with no change of code.
+- WHAT A CRASH LOSES, AND THE COST: as item 7 says. No new field, arm or message, and no new pass at each tick.
+- NOTHING NEW IS REGISTERED. (ww) is CURED. Runs 22 and 23 of the sweep are the same seed for seed, so the sweep shows
+  no outcome of (ww)'s shape; M15 is the cure's one run on the real path.
+- ⬜ NOT RUN: HR5's coverage of F7-5, and the cluster gates (B74).
+- NEXT (§3.88 section 9): class 3's F6-5, (ssss), (tttt) and (wwww): the red run of each one first, then its design
+  (§3.98).
 
 ## 4. What a player and the owner see change
 

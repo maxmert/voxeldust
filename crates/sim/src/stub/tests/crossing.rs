@@ -871,7 +871,11 @@ fn producer_less_reliable_flows_push_with_the_retained_marker() {
     // ★ CORRECTED by S1.9 part 3 (NOT predicted in the step 1 plan's §3.48 gate 13; FAILED as written, no delete came): the
     // same cause as `the_dest_feed_despawns_on_band_exit_and_deregisters`, whose setup this reuses — the copy's edge is the
     // thing's own reach (8.906 m here), so the dot moves 1 m past that edge in place of +3 m.
-    let copy = rig.world.resource::<GhostColliderRegistration>().0[&SUBJECT];
+    let copy = *rig
+        .world
+        .resource::<GhostColliderRegistration>()
+        .get(SUBJECT, NodeId(99))
+        .expect("the copy's entry");
     let edge = copy.edge_m.expect("the walker stated its reach at tick 6");
     let exit_pos = fm(copy.anchor) + DVec3::new(edge + 1.0, 0.0, 0.0);
     rig.world

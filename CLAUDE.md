@@ -814,6 +814,26 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     delete overwrites B's registration toward A, and A keeps a copy of the player at its seam), its design and gates
     first (the step 1 plan's §3.97), which reads the registration of a copy at the seam in the code first; then its red
     run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH67's BUILD, F7-5 (2026-12-20; the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's word; no new
+    field or arm): ONE ENTRY FOR EACH COPY AT THE SEAM — the book of copies (`GhostColliderRegistration`) is keyed by
+    the thing and the node that keeps the copy (its calls `register`, `get`, `of`, `of_mut`); a promote or a re-home
+    from another node adds its entry beside the older one, from the same node it replaces that node's entry; the sweep
+    ends each entry with its own delete; the join moves each entry of the thing; (ww) CURED, and ★ ITS CLASS CORRECTED
+    to 4 (the kept copy is not drawn, holds nothing and renews nothing; it costs its realm's passes at each tick);
+    G-COPY-SOURCES and M15 (a player dips from the galaxy into System 8 and back, then logs out) FAILED on `5cd65fde` as
+    predicted and PASS; G-COPY-SAME-SOURCE, G-COPY-JOIN and G-IDENTICAL PASS; the three controls FAILED as predicted;
+    vd-sim 943, the matrix 55 and M4 (f) as registered; vd-node 287, vd-harness 122 and vd-connection-plane 311 PASS;
+    the pins 17 PASS and 6 red by design; the sweep's run 23 the same 110 red seeds and items as run 22, seed for seed;
+    vd-tests whole 205 PASS and 13 red by design; clippy clean; the sweep's cost of a copy the same before and after
+    (34.834 against 35.333 µs a tick at 2 400 copies, within the noise); two predictions FAILED AS WRITTEN (a count, and
+    two copies of one thing cost less); owed: HR5's coverage, the cluster gates; NEXT: class 3's F6-5 ((ssss), (tttt),
+    (wwww)), the red runs first.
+    ★ PH68 (2026-12-20, "Commit, pish and proceed"; the track reads "pish" as "push"): F7-5 COMMITTED in one commit and
+    PUSHED to the track's own branch, forward from `5cd65fde` with no rebase; each "NOT COMMITTED" of F7-5 now reads
+    "committed and pushed on PH68's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's
+    F6-5, (ssss), (tttt) and (wwww) (the overtaken hand-over; a destination that starts again under its own number
+    inside a hand-over; the stick's window when the orchestrator dies 2 ticks after a re-home), the red run of each one
+    first, then its design (the step 1 plan's §3.98); FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

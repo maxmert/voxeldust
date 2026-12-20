@@ -118,8 +118,8 @@ fn left_at(rig: &Rig, entity: EntityId, said: Vec<Vec<ShardToGateway>>) -> Left 
         copy: rig
             .world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&entity)
+            .of(entity)
+            .next()
             .map(|n| (n.source, n.session)),
         said,
         sticks: (

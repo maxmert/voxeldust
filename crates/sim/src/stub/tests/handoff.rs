@@ -364,10 +364,10 @@ fn the_saga_promote_flips_owned_announces_the_sub_and_spawns_the_ghost() {
     assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&SUBJECT)
-            .map(|n| n.source),
-        Some(source),
+            .of(SUBJECT)
+            .map(|n| n.source)
+            .collect::<Vec<_>>(),
+        vec![source],
         "the source ghost-neighbor is registered"
     );
     assert!(
@@ -439,8 +439,8 @@ fn the_saga_promote_re_owns_a_source_equals_dest_ghost_at_the_exact_cas_fence() 
     assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&SUBJECT),
+            .of(SUBJECT)
+            .next(),
         None,
         "a source==dest promote registers NO self-ghost neighbor",
     );
@@ -490,10 +490,10 @@ fn on_re_home_creates_an_owned_dot_from_the_pose_acks_and_spawns_the_ghost() {
     assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&SUBJECT)
-            .map(|n| n.source),
-        Some(source),
+            .of(SUBJECT)
+            .map(|n| n.source)
+            .collect::<Vec<_>>(),
+        vec![source],
         "the source ghost-neighbor is registered"
     );
     assert!(
@@ -557,8 +557,8 @@ fn a_same_node_re_home_registers_no_self_ghost_and_spawns_none() {
     assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&SUBJECT),
+            .of(SUBJECT)
+            .next(),
         None,
         "a source==dest re-home registers NO self-ghost neighbor",
     );
@@ -647,8 +647,8 @@ fn a_re_home_colliding_with_the_retained_ghost_flips_it_and_never_mints_a_second
     assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .get(&SUBJECT),
+            .of(SUBJECT)
+            .next(),
         None,
         "a source==dest re-home registers NO self-ghost neighbor",
     );
@@ -722,8 +722,7 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
     // The sweep deletes the copy with the registration's own fence and ends the registration, once.
     rig.world
         .resource_mut::<GhostColliderRegistration>()
-        .0
-        .insert(
+        .register(
             EntityId(0xABCD),
             GhostNeighbor {
                 source,
@@ -751,11 +750,12 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
         (1, skipped_before),
         "counted as the owner that left, not as a skip"
     );
-    assert!(
-        !rig.world
+    assert_eq!(
+        rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .contains_key(&EntityId(0xABCD)),
+            .of(EntityId(0xABCD))
+            .next(),
+        None,
         "the registration ends"
     );
 }
@@ -768,8 +768,7 @@ fn the_dest_feed_pass_skips_a_ghost_dot_registration() {
     let entity = make_retained_ghost(&mut rig, Fence(2)); // a granted Ghost dot for `entity`
     rig.world
         .resource_mut::<GhostColliderRegistration>()
-        .0
-        .insert(
+        .register(
             entity,
             GhostNeighbor {
                 source: NodeId(88),
@@ -965,11 +964,12 @@ fn the_dest_feed_despawns_on_band_exit_and_deregisters() {
         flows_to(&sent, source).is_empty(),
         "in-band: the sweep streams nothing (no Delta exists; Despawn waits for band-exit): {sent:?}"
     );
-    assert!(
+    assert_eq!(
         rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .contains_key(&SUBJECT),
+            .of(SUBJECT)
+            .count(),
+        1,
         "in-band: the registration is kept"
     );
     let exits_before = rig.world.resource::<StubStats>().ghost_band_exits;
@@ -978,7 +978,11 @@ fn the_dest_feed_despawns_on_band_exit_and_deregisters() {
     // plan's §3.48 gate 13, predicted before the run; FAILED as written, the copy stayed): the edge is the thing's own
     // reach, fixed at its first statement (the walker's hold step at tick 6: 8.906 m at rest with the rig's suit), no longer
     // the server speed's 2.0 m (`for_motion(move_speed*dt)`), so +3 m stays inside it. The dot moves 1 m past the edge.
-    let copy = rig.world.resource::<GhostColliderRegistration>().0[&SUBJECT];
+    let copy = *rig
+        .world
+        .resource::<GhostColliderRegistration>()
+        .get(SUBJECT, source)
+        .expect("the copy's entry");
     let edge = copy.edge_m.expect("the walker stated its reach at tick 6");
     let exit_pos = fm(copy.anchor) + DVec3::new(edge + 1.0, 0.0, 0.0);
     rig.world
@@ -996,11 +1000,12 @@ fn the_dest_feed_despawns_on_band_exit_and_deregisters() {
         })),
         "band-exit: the dest Despawns the ghost on the reliable carrier: {sent:?}"
     );
-    assert!(
-        !rig.world
+    assert_eq!(
+        rig.world
             .resource::<GhostColliderRegistration>()
-            .0
-            .contains_key(&SUBJECT),
+            .of(SUBJECT)
+            .next(),
+        None,
         "band-exit: the feed is deregistered"
     );
     assert_eq!(

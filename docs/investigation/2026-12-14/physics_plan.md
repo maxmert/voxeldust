@@ -513,6 +513,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   realm before that realm hears its new parent (F8-10 proposed). No new field, arm or message. NEXT: class 2, F7-5
   ((ww)), its design first. ★ PH67 ("Commit, push, and proceed"): F7-4 COMMITTED and PUSHED; NEXT: class 2, F7-5 ((ww)),
   its design and gates first (the step 1 plan's §3.97).
+- ★ PH67's BUILD, F7-5 (the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's word): one entry for each
+  copy at the seam. The book of copies is keyed by the thing and the node that keeps the copy, so a return to a realm
+  from another node keeps the entry of the older copy, and each entry ends its own copy: (ww) is cured for every thing
+  that leaves a copy, and its class is corrected to 4 (the kept copy was not drawn; it cost its realm's passes at each
+  tick). No new field, arm or message. NEXT: class 3, F6-5 ((ssss), (tttt) and (wwww)), the red runs first. ★ PH68
+  ("Commit, pish and proceed"; the track reads "pish" as "push"): F7-5 COMMITTED and PUSHED; NEXT: class 3, F6-5, the
+  red run of each item first, then its design (the step 1 plan's §3.98).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -709,6 +716,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    and (eeee) cured (a copy knows the hand-over that placed it; a refused renewal gets the head); the sweep's run 22 has
    110 red seeds, its timing moved by the traffic; new (hhhhhhh) (F8-10 proposed). NEXT: class 2, F7-5 ((ww)). ★ PH67
    ("Commit, push, and proceed"): F7-4 COMMITTED and PUSHED.
+   ★ PH67's BUILD, F7-5 (the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's word): (ww) cured (one
+   entry for each copy at the seam) and its class corrected to 4. NEXT: class 3, F6-5. ★ PH68 ("Commit, pish and
+   proceed"): F7-5 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

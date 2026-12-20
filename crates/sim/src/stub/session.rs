@@ -469,9 +469,10 @@ fn adopt_input_slot(
         dot.session_fence = fence;
         dot.last_applied_seq = Some(resume_from_seq);
         dots.0.insert(session, dot);
-        // The sweep finds the body of a kept copy by the body's key (`ghost::feed_source_ghosts`), so the row follows it. A
-        // body that came back to its own shard after a restart has no such row.
-        if let Some(copy) = registration.0.get_mut(&subject_entity) {
+        // The sweep finds the body of a kept copy by the body's key (`ghost::feed_source_ghosts`), so the rows follow
+        // it: ★ each entry of the thing (F7-5; two re-homes can flip one body before its slot comes). A body that came
+        // back to its own shard after a restart has no such row.
+        for copy in registration.of_mut(subject_entity) {
             copy.session = session;
         }
         stats.input_slots_joined += 1;

@@ -65,9 +65,52 @@ pub struct GhostNeighbor {
 /// in 1d.5b.3b — the dest, on becoming owner, registers the transfer source as a ghost-host. The
 /// SAME machinery serves the future band-driven multi-neighbor ghost (the owner fans `Delta` to
 /// every overlap neighbor — the registration generalizes to a neighbor SET, an additive extension).
-/// Torn down on band-exit `Despawn` (1d.5b.3c). One entry per owned, ghosted entity.
+/// Torn down on band-exit `Despawn` (1d.5b.3c).
+///
+/// ★ ONE ENTRY FOR EACH COPY (F7-5; the step 1 plan's §3.97 item 3): the key is the thing and the node that keeps the
+/// copy. A promote or a re-home from another node adds its entry beside the older ones, and each entry ends its own
+/// copy by its own edge and fence. A node keeps at most one dot of a thing, so a promote or a re-home from the same
+/// node replaces that node's entry (its copy is the same dot at a newer fence). Read and write the book by its calls
+/// ([`Self::register`], [`Self::get`], [`Self::of`], [`Self::of_mut`]), so the key's rule stays in one place.
+///
+/// **Example.** A player walks out of a berthed hull's realm into System 7, steps out into the galaxy and comes back
+/// into System 7 at once. System 7 keeps two entries of the player: the hull's copy and the galaxy's copy. Each one
+/// ends at its own edge, or when the player logs out.
 #[derive(Resource, Debug, Default)]
-pub struct GhostColliderRegistration(pub BTreeMap<EntityId, GhostNeighbor>);
+pub struct GhostColliderRegistration(pub BTreeMap<(EntityId, NodeId), GhostNeighbor>);
+
+impl GhostColliderRegistration {
+    /// ★ F7-5: adds the entry of the copy that `neighbor.source` keeps of `entity`. It replaces only the entry of the
+    /// same node: that node's copy is the same dot at a newer fence.
+    pub fn register(&mut self, entity: EntityId, neighbor: GhostNeighbor) {
+        self.0.insert((entity, neighbor.source), neighbor);
+    }
+
+    /// ★ F7-5: the entry of the copy that `source` keeps of `entity`, if any.
+    #[must_use]
+    pub fn get(&self, entity: EntityId, source: NodeId) -> Option<&GhostNeighbor> {
+        self.0.get(&(entity, source))
+    }
+
+    /// ★ F7-5: each entry of `entity`, in the order of their nodes: one range of the book, no walk over other things.
+    pub fn of(&self, entity: EntityId) -> impl Iterator<Item = &GhostNeighbor> {
+        self.0
+            .range(Self::span(entity))
+            .map(|(_, neighbor)| neighbor)
+    }
+
+    /// ★ F7-5: each entry of `entity`, to change (the join moves their session): one range, as [`Self::of`].
+    pub fn of_mut(&mut self, entity: EntityId) -> impl Iterator<Item = &mut GhostNeighbor> {
+        self.0
+            .range_mut(Self::span(entity))
+            .map(|(_, neighbor)| neighbor)
+    }
+
+    /// The keys of one thing: each node, from the least to the greatest.
+    fn span(entity: EntityId) -> std::ops::RangeInclusive<(EntityId, NodeId)> {
+        (entity, NodeId(u64::MIN))..=(entity, NodeId(u64::MAX))
+    }
+}
 
 /// SOURCE-side ghost lifecycle consumer (1d.5b.3b → slice F): the dest (new owner) drives
 /// `GhostFlow` to this shard (the ghost-host) — `SpawnV2` is the pose-free take-over proof (closes
@@ -241,35 +284,33 @@ fn copy_of_crossing(d: &Dot, fence: Fence) -> bool {
 /// finds its dot by its session (one lookup) and [`watch_copy`] decides. The delete goes on the RELIABLE carrier (a lost
 /// delete would leak the copy) with the registration's own fence, and the registration ends; the source tears the copy
 /// down on receipt (`on_ghost_flow`), and its clients were already told to evict it at hold closure (the `SpawnV2` proof).
-/// The sweep reads no server speed.
+/// The sweep reads no server speed. ★ Each entry is one copy (F7-5): the delete goes to the entry's own node with the
+/// entry's own fence, and only that entry ends.
 pub(crate) fn feed_source_ghosts(
     dots: Res<Dots>,
     mut registration: ResMut<GhostColliderRegistration>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    let mut ended: Vec<EntityId> = Vec::new();
-    for (entity, neighbor) in registration.0.iter_mut() {
-        let dot = dots
-            .0
-            .get(&neighbor.session)
-            .filter(|d| d.entity == *entity);
+    let mut ended: Vec<(EntityId, NodeId)> = Vec::new();
+    for (&(entity, source), neighbor) in registration.0.iter_mut() {
+        let dot = dots.0.get(&neighbor.session).filter(|d| d.entity == entity);
         if watch_copy(neighbor, dot, &mut stats) {
             outbox.push_flow_durable(
-                neighbor.source,
+                source,
                 MsgClass::GhostReliable,
                 &InterShardFlow::Ghost(GhostFlow::Despawn {
-                    entity: *entity,
+                    entity,
                     source_fence: neighbor.fence,
                 }),
                 Durability::Retained,
             );
-            ended.push(*entity);
+            ended.push((entity, source));
         }
     }
     // End the registrations whose copy goes (the sweep stops; the source teardown is driven by the delete).
-    for entity in ended {
-        registration.0.remove(&entity);
+    for key in ended {
+        registration.0.remove(&key);
     }
 }
 

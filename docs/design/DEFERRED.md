@@ -14873,6 +14873,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ⬜ REGISTERED by part 3:
   (ww) a registration is one per entity: a return to B before the chain's delete (A → B → C → B) overwrites B's
   registration toward A at the promote, and A's copy stays (older than part 3; read in the code, NOT RUN);
+  ★ CURED BY F7-5 (2026-12-20, PH67's build; the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's
+  word): the book holds one entry for each copy, keyed by the thing and the node that keeps the copy (G-COPY-SOURCES and
+  M15 FAILED on `5cd65fde` and PASS). ★ ITS CLASS CORRECTED to 4: A does not draw the kept copy, and the copy holds
+  nothing; it costs A's passes at each tick.
   (xx) the p2 band-exit test's margin is 3 ticks (the walker passes its edge at the 77th of the test's 80 ticks);
   (yy) the harness's scripted client still pauses at the cut marker, and it sends no action bits, so no scenario can
   press the switch key across a crossing without a change of that client. A look can be scripted today, but no matrix
@@ -15971,6 +15975,17 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   and it costs one read and one reply for each crossing. Example: 1 000 players cross a seam once a minute each, so
   about 17 reads a second more at the orchestrator.
   ⬜ NOT RUN: HR5's coverage of F7-4, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH67's build; the step 1 plan's §3.97; NOT A RULING; COMMITTED AND PUSHED on PH68's word): F7-5,
+  ONE ENTRY FOR EACH COPY AT THE SEAM. The book of copies (`GhostColliderRegistration`) is keyed by the thing and the
+  node that keeps the copy, with its calls `register`, `get`, `of` and `of_mut`. A promote or a re-home from another
+  node adds its entry, and from the same node it replaces that node's entry. The sweep ends each entry with its own
+  delete, and the join moves each entry of the thing. (ww) CURED, and its class CORRECTED to 4. No field, arm, value or
+  minor on the wire. G-COPY-SOURCES and M15 FAILED on `5cd65fde` as predicted and PASS; G-COPY-SAME-SOURCE, G-COPY-JOIN
+  and G-IDENTICAL PASS; the three controls FAILED as predicted; the sweep's cost of a copy is the same before and after,
+  within the noise. vd-node 287, vd-harness 122 and vd-connection-plane 311 PASS; the pins 17 PASS and 6 red by design;
+  the sweep's run 23 the same 110 red seeds and items as run 22, seed for seed; vd-tests whole 205 PASS and 13 red by
+  design; clippy clean.
+  ⬜ NOT RUN: HR5's coverage of F7-5, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

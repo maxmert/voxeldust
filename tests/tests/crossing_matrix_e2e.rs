@@ -63,6 +63,9 @@
 //! System 7 while 100 others cross into it, beside 900 that stand there: none is lost, none has two holders, nothing of
 //! the hand-overs is left, and a crate in the burst moves bit for bit as it does alone.
 //!
+//! ★ M15 (ADDED with F7-5; the step 1 plan's §3.97 item 5): a player flies out of System 7 into the galaxy, dips into
+//! System 8 and comes back into the galaxy at once, then logs out there. No node keeps a copy of the player after it.
+//!
 //! THE ORDER (PH42 item 3): this file runs FIRST on the code before part 3 (`67edfaa1`; the plan's §3.49), and then on
 //! the build with no edit (§3.50). A cell that is red before part 3 shows an older defect. The tolerances are the
 //! plan's, written before the first run (PH-Q14); a reading is printed, never asserted.
@@ -87,11 +90,11 @@ use vd_sim::io::MsgClass;
 use vd_sim::io::mem::MemStore;
 use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::rigs::{
-    BERTH_M, PLANET, PLANET_AT_M, PLANET_SHELL_M, SYSTEM, SYSTEM_8_CENTRE_M, Stick, TICK_S,
-    applied_count, boot_hull_cell, boot_hull_cell_with_store, boot_hull_rig, boot_planet_cell,
-    boot_planet_cell_at, boot_planet_rig, crossed_to, fly_on, galaxy, head_of, held, hold_link,
-    hull_body, hull_holders, loose_pose, metres, now_on, report, seed_loose, simulates_on, stats,
-    steered, step_until, tick, with_client, world_of,
+    BERTH_M, PLANET, PLANET_AT_M, PLANET_SHELL_M, SYSTEM, SYSTEM_8_CENTRE_M, SYSTEM_8_SHELL_M,
+    Stick, TICK_S, applied_count, boot_hull_cell, boot_hull_cell_with_store, boot_hull_rig,
+    boot_planet_cell, boot_planet_cell_at, boot_planet_rig, crossed_to, fly_on, galaxy, head_of,
+    held, hold_link, hull_body, hull_holders, loose_pose, metres, now_on, report, seed_loose,
+    simulates_on, stats, steered, step_until, tick, with_client, world_of,
 };
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, SHARD,
@@ -132,12 +135,13 @@ fn with_player(
     f(dot);
 }
 
-/// The anchor of the copy that `node` registered for `entity` (the place where it crossed), if any.
+/// The anchor of the copy that `node` registered for `entity` (the place where it crossed), if any. ★ F7-5: the entry
+/// of the least node, where `node` keeps entries of more than one copy.
 fn copy_anchor(topo: &mut Topology, node: NodeId, entity: EntityId) -> Option<LatticePos> {
     world_of(topo, node)
         .resource::<vd_sim::stub::GhostColliderRegistration>()
-        .0
-        .get(&entity)
+        .of(entity)
+        .next()
         .map(|n| n.anchor)
 }
 
@@ -613,8 +617,9 @@ fn m4_a_player_boards_a_hull_and_its_stick_flies_the_hull_to_the_next_system() {
         for node in [SHARD, GALAXY, DEST, HULL_NODE] {
             if world_of(t, node)
                 .resource::<vd_sim::stub::GhostColliderRegistration>()
-                .0
-                .contains_key(&hull_entity())
+                .of(hull_entity())
+                .next()
+                .is_some()
             {
                 hull_copies += 1;
             }
@@ -910,8 +915,9 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
                 usize::from(
                     world_of(t, node)
                         .resource::<vd_sim::stub::GhostColliderRegistration>()
-                        .0
-                        .contains_key(&debris),
+                        .of(debris)
+                        .next()
+                        .is_some(),
                 )
             })
             .sum::<usize>()
@@ -1883,6 +1889,131 @@ fn m9_a_delete_held_on_the_link_does_not_remove_a_return_that_landed_on_the_copy
         step_until(&mut topo, 600, |t| live_sagas(t) == 0).is_some(),
         "the sagas settle: {:?}",
         saga_states(&mut topo),
+    );
+}
+
+// ── ★ M15 (F7-5; the step 1 plan's §3.97 item 5): a copy for each node that keeps one ────────────────────────────────
+
+/// ★ M15's System 7 shell: 5 m short of System 8's (System 8's centre is 3 000 m from System 7's, and its shell is
+/// 1 000 m). The rig's band is 2 m in and 2 m out, so a player that leaves System 7 at 1 997 m enters System 8 at
+/// 2 002 m, within the reach of the galaxy's entry toward System 7, and a player that leaves System 8 at 1 998 m enters
+/// System 7 only at 1 993 m.
+const M15_SYSTEM_7_SHELL_M: f64 = 1_995.0;
+
+/// ★ M15 (F7-5; the step 1 plan's §3.97 item 5; the red run first): a player flies out of System 7 into the galaxy, on
+/// into System 8 and back into the galaxy at once, before System 8 ends the galaxy's copy: the return lands on the
+/// galaxy's copy. Then the player stands still between the two shells and logs out. The claim: no node keeps a copy of
+/// the player, and the galaxy registers none. Before F7-5 the return's promote replaced the galaxy's entry toward
+/// System 7, so System 7 kept its copy for as long as its realm ran.
+#[test]
+fn m15_a_player_that_dips_into_the_next_star_system_and_logs_out_in_the_galaxy_leaves_no_copy() {
+    let fabric = FaultFabric::new(0x0051_9315, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) =
+        boot_hull_cell(&fabric, &stick, M15_SYSTEM_7_SHELL_M, false);
+    assert_eq!(
+        (SYSTEM_8_CENTRE_M.z, SYSTEM_8_SHELL_M),
+        (-3_000.0, 1_000.0),
+        "the fixture: System 8 stands as M15's shell assumes",
+    );
+    // The fixture: the player stands 3 m inside System 7's shell on the line to System 8's centre, at rest, and faces
+    // System 8 (the stick's forward is the facing's −Z).
+    let now = now_on(&mut topo, SHARD);
+    with_player(&mut topo, SHARD, subject, |dot| {
+        dot.pose = StampedPose::at_rest(
+            dot.pose.frame,
+            DVec3::new(0.0, 0.0, -(M15_SYSTEM_7_SHELL_M - 3.0)),
+            now,
+        );
+        dot.yaw = 0.0;
+        dot.pitch = 0.0;
+        dot.prev_offset = dot.pose.pos;
+    });
+    // OUT of System 7 into the galaxy.
+    stick.set(1);
+    let out = step_until(&mut topo, 400, |t| crossed_to(t, GALAXY, subject));
+    assert!(
+        out.is_some(),
+        "the fixture: the galaxy takes the player within 400 ticks: head {:?}, sagas {:?}",
+        entity_head_node(&mut topo, subject),
+        saga_states(&mut topo),
+    );
+    let s7_anchor = copy_anchor(&mut topo, GALAXY, subject)
+        .expect("the galaxy registers System 7's copy at the promote");
+    // ON into System 8.
+    let on = step_until(&mut topo, 400, |t| crossed_to(t, DEST, subject));
+    assert!(
+        on.is_some(),
+        "the fixture: System 8 takes the player within 400 ticks: head {:?}, sagas {:?}",
+        entity_head_node(&mut topo, subject),
+        saga_states(&mut topo),
+    );
+    let at_dip = held(&mut topo, DEST, subject).expect("System 8 holds the player");
+    // BACK into the galaxy at once, then still.
+    stick.set(-1);
+    let back = step_until(&mut topo, 400, |t| crossed_to(t, GALAXY, subject));
+    stick.set(0);
+    assert!(
+        back.is_some(),
+        "the fixture: the galaxy takes the player again within 400 ticks: head {:?}, sagas {:?}",
+        entity_head_node(&mut topo, subject),
+        saga_states(&mut topo),
+    );
+    for _ in 0..20 {
+        tick(&mut topo);
+    }
+    let still = held(&mut topo, GALAXY, subject).expect("the galaxy holds the player");
+    let still_z = still
+        .pose
+        .pos
+        .delta_m(LatticePos::ORIGIN, still.pose.frame.tier())
+        .z;
+    let from_s7_anchor_m = still
+        .pose
+        .pos
+        .delta_m(s7_anchor, still.pose.frame.tier())
+        .length();
+    let after_return = copies_registered(&mut topo, GALAXY);
+    println!(
+        "[M15] reading: in the dip the player stood at z {:.4} m from System 8's centre; after the return it stands \
+         at z {still_z:.4} m in the galaxy, {from_s7_anchor_m:.4} m from System 7's seam; the galaxy registers \
+         {after_return} copy entries; System 7 keeps {:?} of the player, System 8 {:?}",
+        at_dip
+            .pose
+            .pos
+            .delta_m(LatticePos::ORIGIN, at_dip.pose.frame.tier())
+            .z,
+        held(&mut topo, SHARD, subject).map(|h| h.copy),
+        held(&mut topo, DEST, subject).map(|h| h.copy),
+    );
+    assert!(
+        crossed_to(&mut topo, GALAXY, subject),
+        "the fixture: the player stands still in the galaxy, between the two shells"
+    );
+    // The player logs out.
+    with_client(&mut topo, ScriptedClient::send_bye);
+    let released = step_until(&mut topo, 600, |t| held(t, GALAXY, subject).is_none());
+    assert!(
+        released.is_some(),
+        "the galaxy releases the player within 600 ticks of its logout",
+    );
+    // THE CLAIM: no node keeps a copy, and the galaxy registers none.
+    let cleaned = step_until(&mut topo, 600, |t| {
+        held(t, SHARD, subject).is_none()
+            & held(t, DEST, subject).is_none()
+            & (copies_registered(t, GALAXY) == 0)
+    });
+    println!(
+        "[M15] reading: {cleaned:?} ticks after the release, System 7 keeps {:?} of the player, System 8 {:?}, and the \
+         galaxy registers {} copy entries",
+        held(&mut topo, SHARD, subject).map(|h| h.copy),
+        held(&mut topo, DEST, subject).map(|h| h.copy),
+        copies_registered(&mut topo, GALAXY),
+    );
+    assert!(
+        cleaned.is_some(),
+        "within 600 ticks of the release, System 7 and System 8 keep no copy of the player, and the galaxy registers \
+         none",
     );
 }
 

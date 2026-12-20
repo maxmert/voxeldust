@@ -583,7 +583,8 @@ fn promote_apply(
 ///
 /// ★ S1.9 part 3 (the step 1 plan's §3.48 items 3 and 4): the registration keeps the dot's `session` (the sweep finds the
 /// dot by it), the promote's fence (the delete carries it) and no edge yet (the sweep fixes it at the first reach the dot
-/// states).
+/// states). ★ The entry is the copy's own (F7-5; §3.97 item 3): a promote or a re-home from another node keeps the
+/// entries of the older copies, and each one ends its own copy.
 #[allow(clippy::too_many_arguments)]
 fn register_and_spawn_source_ghost(
     entity: EntityId,
@@ -600,7 +601,7 @@ fn register_and_spawn_source_ghost(
         // self-feed loop). The dot is already Owned + rendered here — nothing else is owed.
         return;
     }
-    registration.0.insert(
+    registration.register(
         entity,
         GhostNeighbor {
             source,
