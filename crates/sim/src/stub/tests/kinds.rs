@@ -1523,6 +1523,12 @@ fn g_stale_hull_9_10_13_with_no_row_or_no_file_the_shard_makes_and_deletes_no_ro
 ///
 /// Example: System 7 restarts under its own node id. The directory still names System 7 at fence 6, the row's fence:
 /// System 7 takes the lease and writes nothing (row 12).
+///
+/// ★ ROW 11 CORRECTED BY F7-4 (ruling PH66; the step 1 plan's §3.96 item 8; FAILED, NOT PREDICTED, at F7-4's build): a
+/// head of another node at fence 7 is never late against a lease held at fence 6, as a key's fences only grow (F7-3).
+/// It says that the directory gave the hull to another node after this realm's lease, and no crossing of the hull is in
+/// flight here, so the stale holder's rule (`stub::stale`) releases the hull at this head. Before, the head dropped the
+/// lease only, the hull asked again, and F1b's release came at the second head: the same end, one round trip later.
 #[test]
 fn g_stale_hull_11_12_14_a_held_lease_the_own_restart_and_an_absent_head_keep_todays_rule() {
     let (hull, entity) = re_homed_hull();
@@ -1564,11 +1570,16 @@ fn g_stale_hull_11_12_14_a_held_lease_the_own_restart_and_an_absent_head_keep_to
     assert_eq!(
         eleven.1,
         StaleOutcome {
+            on_roster: false,
+            in_book: false,
+            row: None,
             lease: None,
-            asks: true,
-            ..eleven.0.clone()
+            stale_released: 0,
+            restamped: 0,
+            asks: false,
         },
-        "row 11: a late head drops only the lease; the hull and its row stay"
+        "row 11 (F7-4): a head of another node at a newer fence than the held lease releases the hull and its row at \
+         once (the stale holder's rule, not F1b's counter), and the shard asks nothing"
     );
     assert_eq!(
         twelve.1,

@@ -285,6 +285,14 @@ pub struct StubStats {
     /// ★ F7-2: the heads of a paused thing at a released realm that left it paused (this shard, a fence that is not
     /// newer, or no record of a hull): the only copy that the directory knows.
     pub release_heads_kept: u64,
+    /// ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (c)): the owned copies of players that their own head fenced
+    /// (the head named another holder at a newer fence, and no crossing of the thing was in flight here).
+    pub stale_copies_fenced: u64,
+    /// ★ F7-4: the hulls that this realm held by a lease at an older fence than their head's, released at the head.
+    pub stale_hulls_released: u64,
+    /// ★ F7-4: the heads of a thing at a newer fence on another holder that the rule left to the crossing in flight
+    /// here (its own order comes).
+    pub stale_heads_in_flight: u64,
     /// HANDOVER-attributable LOSS per kind (D-7b.3): on a realm self-fence, ONLY transients in a
     /// hand-over (`TransientStatus::hand_over` — emitted/Departing/Crossing source items + Arriving dest
     /// items) are an in-flight transfer LOSS bucketed here; a settled `Held{outbound:None}` dropped on

@@ -87,7 +87,7 @@ fn self_fence_foreign_entity(
     transfer: TransferId,
     at_tick: TickId,
     stats: &mut StubStats,
-) -> DemoteMet {
+) -> (DemoteMet, Option<TransferId>) {
     // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's first run): where no granted copy
     // is here, an arrival that waits for its grant is the copy that the guard below fences.
     let Some(session) = dots
@@ -96,14 +96,16 @@ fn self_fence_foreign_entity(
         .or_else(|| dots.iter().find(|(_, d)| arrival_before_grant(d, entity)))
         .map(|(session, _)| *session)
     else {
-        return DemoteMet::NoCopy; // no matching dot: never held here — a clean no-op
+        return (DemoteMet::NoCopy, None); // no matching dot: never held here — a clean no-op
     };
     let dot = dots
         .get_mut(&session)
         .expect("a finder above just matched this session");
+    // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (a)): the hand-over that placed the met copy here, if any.
+    let placed_by = dot.placed_by;
     if dot.authority.step_is_late(new_owner_fence) {
         stats.demotes_late += 1;
-        return DemoteMet::AsIs;
+        return (DemoteMet::AsIs, placed_by);
     }
     // Idempotency WITHOUT relying on IllegalTransition as control flow: only an Owned source
     // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm). ★ F8-3 (ruling PH62; the step 1
@@ -134,9 +136,9 @@ fn self_fence_foreign_entity(
                     "a copy that does not simulate is a ghost, and a ghost takes a newer fence",
                 );
             stats.ghosts_fenced_by_demote += 1;
-            return DemoteMet::AsIs;
+            return (DemoteMet::AsIs, placed_by);
         }
-        return DemoteMet::Again;
+        return (DemoteMet::Again, placed_by);
     }
     // Owned → Frozen (always legal) → Ghost (the foreign CAS fence is strictly newer than the
     // source's own grant fence — the directory CAS is fence-monotone). An Err here is a real
@@ -157,7 +159,7 @@ fn self_fence_foreign_entity(
     // KEEP the dot (no remove) and KEEP `granted` == true — it survives as the retained Ghost, holding
     // the pose it last had under this shard's authority. That dot IS the subject's pose truth across the
     // hand-off (FG-2), which is why the hand-off hold stores no pose of its own.
-    DemoteMet::Flipped
+    (DemoteMet::Flipped, placed_by)
 }
 
 /// SOURCE consumer of the saga-pushed ordered `Demote` (1d.5b.1, D-2): the binding fence-enforced
@@ -210,7 +212,7 @@ pub(crate) fn on_saga_demote(
     }
     match cmd.subject.transfer_subject_entity() {
         Some(entity) => {
-            let met = self_fence_foreign_entity(
+            let (met, placed_by) = self_fence_foreign_entity(
                 &mut dots.0,
                 entity,
                 cmd.new_owner_fence,
@@ -221,8 +223,14 @@ pub(crate) fn on_saga_demote(
             // ★ F6-1's THIRD CURE (ruling PH55; the step 1 plan's §3.86 item 4, the third correction): a copy that this
             // hand-over placed here, by its promote or by its re-home, is a former destination, never the source. A source
             // never promotes and never re-homes in its own hand-over, and its own order comes before any re-home.
-            let at_source = !(applied.is_applied(cmd.transfer, PROMOTE_STEP)
-                | applied.is_applied(cmd.transfer, RE_HOME_STEP));
+            // ★ F7-4, WINDOW 1 (ruling PH66; the step 1 plan's §3.96 item 3 (a)): the copy also knows the hand-over
+            // that placed it, so an order that comes after the hand-over's rows left this shard (W ticks) still meets a
+            // former destination. The journal stays for a promote that this shard took and whose copy it no longer
+            // holds.
+            let placed_here = applied.is_applied(cmd.transfer, PROMOTE_STEP)
+                | applied.is_applied(cmd.transfer, RE_HOME_STEP)
+                | (placed_by == Some(cmd.transfer));
+            let at_source = !placed_here;
             // ★ D1 (slice 2): a late order leaves the latch of the thing's newer crossing and its hold as they are.
             // ★ F6-1 (ruling PH55): so do an order that only fenced a copy that never simulated here, a repeated order and
             // an order at a former destination. Slice 3e: the durable COMMIT terminal at the source — POSITIVELY clear the
@@ -533,6 +541,8 @@ fn promote_apply(
                 "cross-node dest Ghost promotes at the post-CAS fence (strictly newer than GENESIS)",
             )
     };
+    // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (a)): this hand-over placed the copy here.
+    dot.placed_by = Some(cmd.transfer);
     let pose = dot.pose;
     stats.promotes_confirmed += 1;
     // RELOCATED here from the adopt flip (1d.5b.3b): a crossing announces the dest read-sub ONLY now, at
@@ -922,6 +932,8 @@ fn re_home_occupant(
             dot.granted = true;
             dot.departing = false;
             dot.adopting = false;
+            // ★ F7-4 (§3.96 item 3 (a)): this hand-over's re-home placed the copy here.
+            dot.placed_by = Some(cmd.transfer);
             // The whole arriving pose (2026-09-14): position, the facing the conversion computed, and
             // the swept prior — ONE write, the same the crossing ingress uses. The held dot this flips
             // may carry the angle pair of the realm it LEFT, and the look rebuilds the orientation from
@@ -987,6 +999,8 @@ fn re_home_occupant(
                 look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                 prev_offset: pose.pos,
                 before_bytes: None,
+                // ★ F7-4 (§3.96 item 3 (a)): this hand-over's re-home placed the copy here.
+                placed_by: Some(cmd.transfer),
             };
             // ★ THE THING LANDS FROM ITS BYTES, THEN AS AN ARRIVAL (PH33; the track's decision under PH30): the one landing of
             // the crossing and the flip — its own state from the bytes, then the whole arriving pose through the one write,

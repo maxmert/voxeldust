@@ -2879,6 +2879,7 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::default(),
             before_bytes: None,
+            placed_by: None,
         },
     );
     let open = GatewayToShard::WindowOpen {

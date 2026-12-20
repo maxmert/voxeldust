@@ -3524,3 +3524,79 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   galaxy while the galaxy's links are cut, and the orchestrator brings the player back to System 7. The galaxy gets
   the late promote of the first hand-over. If the orchestrator dies after the hand-over ended but before its order to
   demote reaches the galaxy, no order comes again, so the galaxy keeps a second copy of the player.
+
+### PH66's build: F7-4, (ooooo): a copy knows the hand-over that placed it, and a refused renewal gets the head (D-3's net) (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH67's word)
+
+- Built and run by the track's decisions under PH30, PH35, PH55, PH57 and PH61, by the step 1 plan's §3.96 (the design
+  and its gates before the code, the red runs first; item 8 holds the runs). No field, arm, value or minor on the wire,
+  and no data across a realm, so no SL6 question. COMMITTED AND PUSHED on PH67's word.
+- ★ THE FAULT ((ooooo)): F6-1's order to demote had two open windows. An order that came to a former destination after
+  its hand-over's rows left read the destination's copy as the source's, and it opened a hold (window 1). An order that
+  nobody sent again (the orchestrator died between the late promote and the order) left a second holder for ever (window
+  2). (sssss) was a third form: an orchestrator that died before the heads of an end went left a copy with no client.
+- ★ THE RULES: (a) A COPY KNOWS THE HAND-OVER THAT PLACED IT (`Dot::placed_by`, set at a promote and at a re-home's
+  landing), so an order's test of its source has no W. (b) THE DIRECTORY ANSWERS A REFUSED RENEWAL WITH THE KEY'S HEAD
+  (D-3's net, moved from F7-6), on the existing reply. (c) THE STALE HOLDER: a shard that holds a thing at an older
+  fence than its head, where the head names another holder, stops holding it (an owned copy of a player becomes a ghost
+  of that holder; a hull that a lease holds is released), except where a crossing of the thing from this shard is in
+  flight. (d) A ghost of a newer holder renews no lease. No rule names a kind of thing or realm (PH55): the answer acts
+  on every key, and the rule reads only the head and the shard's own hold.
+- ★ THE COST (PH35, PH61): 16 bytes on each copy and nothing at each tick; one read and one reply for each refused
+  renewal, and fewer renewals than before: in a run with no fault the orchestrator answers 0 and 2 renewals over 11 and
+  12 crossings (G-NET-QUIET), and with the old renewal set 294 and 275. A crash loses nothing more: the net keeps no
+  state.
+- ★ THE RUNS: each gate FAILED on `e99c7fdc` as predicted (G-ORDER-PAST-W after a correction of its test's clock) and
+  PASSES after the build; G-NET-END's three cases end 9 ticks after the edit. Two changes at the build: the hull's gate
+  is RENAMED G-STALE-LEASE, and THE GUARD (a head that names this shard never lowers a held lease) came with its case
+  (d), which FAILED on the cure's first form. The guard also cures (eeee): the matrix's G-LOWERED-LEASE FAILED, NOT
+  PREDICTED, at its fixture (the older head no longer lowers the lease), and is CORRECTED (the hull leaves at its first
+  attempt, 46 ticks against 279). F1b's row 11 FAILED, NOT PREDICTED (after F7-3 a head of another node at a newer fence
+  is never late), and is CORRECTED. The five controls FAILED as predicted, with four results NOT PREDICTED (§3.96 item
+  8), among them G-NET-END (c) under the rule's control: F1b's rule ends a hull with a berth row one head later.
+- ★ THE TRAFFIC MOVES THE TIMING (RUN): at the first run the pins read 18 pass and 5 red (N7's pin PASSED, NOT
+  PREDICTED), and the sweep's run 22 has 110 red seeds, as run 21, but 4 turned red and 4 green (the prediction FAILED).
+  With the answer and the renewal set off, each new red seed passes: the fabric draws each delivery from one seeded
+  stream. H27 re-aims N7's pin (the crash at tick 685), and the pins are then 17 pass and 6 red, as predicted.
+- ★ THE OLDER GATES (RUN): vd-sim 939, vd-node 287, vd-harness 122 and vd-connection-plane 311 pass; vd-tests whole 202
+  pass and 15 fail at its first run (the prediction 204 and 13 FAILED AS WRITTEN by G-LOWERED-LEASE's two cells), and
+  204 pass and 13 red by design after their correction; clippy finds nothing; the format is clean after one rustfmt pass
+  over the sweep's new code.
+- Registered: D-PHYS-1 (ooooo), (sssss) and (eeee) CURED; new (hhhhhhh) A LOOSE THING THAT LEAVES A HULL'S REALM BEFORE
+  THAT REALM HEARS ITS NEW PARENT IS LOST (RUN by run 22's seed H 0x5eed000ee; older than F7-4; class 1; F8-10
+  proposed), (iiiiiii) F1b's re-stamp at an older head of this shard (NOT RUN), (jjjjjjj) the option of a head read at
+  each promote's flip (NOT BUILT).
+- Owed: HR5's coverage of F7-4, and the cluster gates (B74). NEXT (the track's, §3.88 section 9): class 2's F7-5 ((ww)),
+  its design first.
+- Example (window 2, G-NET-END (b)): the orchestrator's machine dies in the tick in which it moves a walker's record to
+  the galaxy, so its order to System 7 never goes. System 7's next renewal of the walker's lease is refused, the answer
+  names the galaxy, and System 7's copy stops 9 ticks after the move (less than half a second at 20 Hz). Before F7-4
+  nothing answered the renewal, and System 7 simulated a second walker with no stick for ever.
+
+## PH67. COMMIT, PUSH, AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH66's build (F7-4, (ooooo): a copy knows the hand-over that placed it, and a
+  refused renewal gets the head) and its question ("May I commit F7-4 (the code, the tests and the records) as one
+  commit on the branch mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the
+  remote?"): *"Commit, push, and proceed"*.
+  1. ★ COMMIT AND PUSH: PH66's build, F7-4 (the step 1 plan's §3.96), with D-PHYS-1 (ooooo), (sssss) and (eeee) cured
+     and (hhhhhhh) to (jjjjjjj) registered, is COMMITTED in one commit and PUSHED to the track's own branch, forward
+     from `e99c7fdc` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-4, each "not committed" now reads "committed and pushed on PH67's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 2's
+     F7-5, (ww): a registration of a copy at the seam is one per entity, so a player that walks from realm A to B, to
+     C and back to B before the chain's delete overwrites B's registration toward A at the promote, and A keeps a copy
+     of the player at its seam. Its design and gates come first (the step 1 plan's §3.97), and the design reads the
+     registration of a copy at the seam in the code first. Then its red run, then the build (PH-Q14). A form that
+     needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of F6-1 to F7-4 and of S0's
+     harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to Q4, and the cures of
+     (tttttt) (F8-9, proposed) and (hhhhhhh) (F8-10, proposed). Each one waits for its own word or its place in the
+     list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((ww), as registered; read in the code, NOT RUN): a player walks from System 7 into the galaxy, on into
+  System 8, and back into the galaxy before System 7's copy of the player at the seam is deleted. The galaxy's new
+  registration of the player overwrites its registration toward System 7, so System 7 keeps its copy at the seam, and
+  System 7's players see a still player there.

@@ -790,6 +790,30 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     orchestrator that dies after the hand-over ended but before its order reaches the former destination), its design
     and gates first (the step 1 plan's §3.96), which reads the two windows in the code first; then its red run; FOUND AT
     THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH66's BUILD, F7-4 (2026-12-20; the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's word; no new
+    field or arm): A COPY KNOWS THE HAND-OVER THAT PLACED IT (`Dot::placed_by`, set at a promote and at a re-home's
+    landing; an order's test of its source has no W) AND A REFUSED RENEWAL GETS THE KEY'S HEAD (D-3's net, moved from
+    F7-6; the existing reply); THE STALE HOLDER (`stub/stale.rs`): a shard that holds a thing at an older fence than a
+    head of another holder stops holding it (a player's owned copy becomes a ghost, a hull is released), except where
+    its crossing from that shard is in flight; a ghost of a newer holder renews no lease; a head that names the shard
+    never lowers a held lease; (ooooo), (sssss) and (eeee) (the lowered lease) CURED; every gate FAILED on `e99c7fdc` as
+    predicted and PASSES (G-ORDER-PAST-W, G-STALE-COPY, G-STALE-LEASE (renamed; its case (d) for the guard),
+    G-RENEW-SET, G-RENEW-ANSWER, G-NET-END, G-NET-QUIET); F1b's row 11 FAILED, NOT PREDICTED, CORRECTED; the matrix's
+    G-LOWERED-LEASE FAILED, NOT PREDICTED (an older head lowers the lease no more), CORRECTED; the five controls FAILED
+    as predicted, four results NOT PREDICTED; THE TRAFFIC MOVES THE TIMING (the fabric draws each delivery from one
+    seeded stream): N7's pin PASSED, NOT PREDICTED, and is re-aimed (H27), then the pins 17 pass and 6 red; the sweep's
+    run 22 has 110 red seeds, 4 new and 4 gone, each new one green with the answer and the renewal set off; the cost 16
+    bytes a copy and 0 to 2 answers over 11 to 12 crossings (294 with the old renewal set); registered (hhhhhhh) (A
+    LOOSE THING THAT LEAVES A HULL'S REALM BEFORE THAT REALM HEARS ITS NEW PARENT IS LOST; older; class 1; F8-10
+    proposed), (iiiiiii) and (jjjjjjj); owed: HR5's coverage, the cluster gates; NEXT: class 2's F7-5 ((ww)), its design
+    first.
+    ★ PH67 (2026-12-20, "Commit, push, and proceed"): F7-4 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `e99c7fdc` with no rebase; each "NOT COMMITTED" of F7-4 now reads "committed and pushed on PH67's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 2's F7-5, (ww) (a registration of a
+    copy at the seam is one per entity: a player that walks from realm A to B, to C and back to B before the chain's
+    delete overwrites B's registration toward A, and A keeps a copy of the player at its seam), its design and gates
+    first (the step 1 plan's §3.97), which reads the registration of a copy at the seam in the code first; then its red
+    run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

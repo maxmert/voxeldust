@@ -19,7 +19,7 @@ use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
 use vd_core::pose::{LatticePos, StampedPose};
 use vd_core::rng::SplitMix64;
-use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId};
+use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TransferId};
 use vd_wire::channels::InputDatagram;
 
 /// One connected avatar.
@@ -133,6 +133,14 @@ pub struct Dot {
     /// holds no state for its thing, the inputs it applies keep their action bits (the latest) and their look (summed)
     /// here; the landing applies them once ([`Dot::adopt_pose`]). `None` on every other dot.
     pub before_bytes: Option<BeforeBytes>,
+    /// ★ THE HAND-OVER THAT PLACED THIS COPY HERE (F7-4, window 1; ruling PH66; the step 1 plan's §3.96 item 3 (a)):
+    /// the promote that flipped it or the re-home that landed it sets it; a login and an arrival that waits for its
+    /// promote hold `None`. An order of the same hand-over then meets a former destination, never the source, also
+    /// after the hand-over's rows left this shard (the journal's life, W ticks). Example: the galaxy's shard took a
+    /// player's promote at fence 2 and lost only its acknowledgement; a re-home took the player back to System 7 at
+    /// fence 3, and the order comes to the galaxy 300 ticks later. The galaxy's copy knows that this hand-over placed
+    /// it, so the galaxy opens no hold and draws no frozen copy of the player at the seam.
+    pub placed_by: Option<TransferId>,
 }
 
 /// ★ WHAT THE INPUTS BEFORE THE BYTES STATED (S1.9 part 3, rider (x)): the latest action bits and the summed look, rad.
@@ -434,6 +442,14 @@ impl Dot {
         self.gateway != orchestrator
     }
 
+    /// ★ WHETHER THIS COPY RENEWS ITS LEASE (F7-4; ruling PH66; the step 1 plan's §3.96 item 3 (d)): a granted copy
+    /// renews its recorded fence (`entity_fence`), except a ghost of a holder at a newer fence: the directory gave that
+    /// lease to another holder, so the renewal would only be refused. Monomorphic (HR5). Example: the galaxy's copy of
+    /// a player became a ghost at fence 3 when System 7 took the player; it renews no lease at fence 2 any more.
+    pub(crate) fn renews_its_lease(&self) -> bool {
+        self.authority.simulates() | (self.authority.fence() <= self.entity_fence)
+    }
+
     fn orient_from_angles(&mut self) {
         self.pose.orient = kinematics::orient_in_frame(self.up, self.yaw, self.pitch);
     }
@@ -646,6 +662,7 @@ mod stick_tests {
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::ORIGIN,
             before_bytes: None,
+            placed_by: None,
         };
         // A zero look leaves the stand where it was born: no roll appears, the nose stays 8° down.
         face(&mut dot, [0.0, 0.0]);

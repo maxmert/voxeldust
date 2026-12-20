@@ -15122,6 +15122,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   parent's shard started again: stuck, not lost (RUN, G-LOWERED-LEASE, FAILED as predicted). 🟩 THAT PART IS CURED: the
   refusal of a hull's late request answers its sender with the hull's head, the lease takes the head's fence, and the
   parent's next attempt crosses (RUN: 279 ticks at a star system, 278 at the galaxy). The lowering itself stays.
+  ★ CURED BY F7-4's guard (2026-12-20, PH66's build; the step 1 plan's §3.96 item 8; NOT A RULING; COMMITTED AND PUSHED
+  on PH67's word): a head that names this shard never lowers a held lease (`resolve_exterior_head`; after F7-3 a key's
+  fences only grow). RUN: G-LOWERED-LEASE FAILED, NOT PREDICTED, at its fixture (the second copy of the older head no
+  longer lowers the lease: 3 stays 3 at System 7, 4 stays 4 at the galaxy), and it is CORRECTED to the guard's outcome:
+  the hull leaves at its first attempt after 46 ticks at System 7 and 45 at the galaxy (279 and 278 before, through the
+  refusal and its head), and no request is refused. The refusal's answer with the head stays for a lease that is older
+  because its newer head has not come yet.
   (ffff) THE INPUT SLOT THAT WAITS FOR ITS ADOPT (`PendingInputSlots`) has no life: the gateway sends the slot once, so
   a slot that leaves would strand a live adopt.
   (gggg) A SOURCE THAT LOST ITS LATCH between a hull's request and its flush (a restart, or its own abort while the saga
@@ -15379,7 +15386,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (the track's recommendation), or each batch in an object store.
   ★ RUN by the sweep on F7-1's build (runs 15 and 16; hull seeds 0x5eed000b7 and 0x5eed0010e): System 7's shard dies
   during the hull's crossing, the hand-over aborts, and the rig's spare takes System 7's realm on another node, with no
-  rows: no shard holds the hull. The sweep reds it, and the attribution names it "N3".
+  rows: no shard holds the hull. The sweep reds it, and the attribution names it "N3". ★ RUN again by the sweep's
+  run 22 (hull seed 0x5eed0001b, F7-4's build).
   (fffff) A RESTORED THING WAKES WHEN ITS FINE GROUND LOADS after the boot: a load is a change of the ground (S1.8), so
   the thing settles on that ground, rests again and dwells again (read in the code, NOT RUN). Example: the planet boots
   with 10 000 dormant crates; when its 16 m ground loads, the crates over it wake, and they keep the planet's shard
@@ -15460,6 +15468,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (ooooo) TWO WINDOWS (read in the code, NOT RUN): an order that comes to a former destination more than W ticks (256)
   after its hand-over's last new row there opens a hold as before; and where the orchestrator dies between the late
   promote and the order on one lane after its saga ended, no order comes, and the second holder of (uuuu) stays.
+  ★ CURED BY F7-4 (2026-12-20, PH66's build; the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's
+  word): window 1 by the copy's own fact (`Dot::placed_by`: an order's test of its source has no W; G-ORDER-PAST-W (g)
+  and (h)); window 2 by D-3's net and the stale holder's rule (a refused renewal gets the head, and a holder at an older
+  fence than a head of another holder stops; G-NET-END (b): System 7's copy stops 9 ticks after the edit). Window 2's
+  real sequence is NOT RUN end to end (the harness's lanes give it no width).
   (ppppp) THE TRANSPORT'S ORDER END TO END (NOT RUN): the test fabric does not keep the order of a lane through a cut,
   so no matrix run put the late promote before the order. That order is RUN in vd-sim only (G-DEMOTE-FIRST (d) and (e));
   there the galaxy's copy simulates at fence 2 for a moment before the order (within G-FORMER-HOLDER's bound of 2
@@ -15496,6 +15509,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   client; an adopting slot asks for its head again, and the answer removes it. The net is the head in answer to a
   refused renewal (D-3), NOT BUILT. Example: the orchestrator's machine dies in the tick in which it ends a logged-out
   player's hand-over; System 7 keeps the body that the re-home landed there.
+  ★ CURED BY F7-4's net (2026-12-20, PH66's build; the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's
+  word): the copy's next renewal is refused, the answer is the head with no record, and F6-2's rule removes the copy
+  (G-NET-END (a): 9 ticks after the revoke).
   (ttttt) THE STANDING RE-HOME'S PLACEHOLDER SESSION (read in the code, NOT RUN): the reaper's standing re-home
   (`rehome_ctx`) names the session `SessionId(entity)`, which never has a head. Today its saga parks in ReHoming, which
   does not ask. When D-37's Slice 4 lets it leave ReHoming, F6-2's rule would end it at its first deadline and remove
@@ -15605,6 +15621,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   debt was in memory only), so it refuses each drive as misrouted (1 384 refusals), and the stick never moves the hull
   again. Class 3. Its cure (F8-5, NOT BUILT): a new life owes the lineage of each child that it plants again from its
   file.
+  ★ H27 (F7-4's build, the step 1 plan's §3.96 item 8): its pin's crash moved from tick 614 to tick 685, because F7-4's
+  traffic moved the hull's adoption by System 7 (the fabric draws each delivery from one seeded stream). The re-aimed
+  pin is red by L5, and by N2 too. Not cured.
   (eeeeee) THE RIGS' FIXED LOGIN SHARD (S0; class 5, the reach of a test). The rigs' gateway logs a player in at a fixed
   shard, so a login there after its death for good never lands, and the sweep accounts it. The shipped gateway resolves
   the login realm's head (RLM 5f-3c).
@@ -15908,6 +15927,50 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Example: two orchestrators hold the keys of two halves of the galaxy; each keeps its own water, and a key of one half
   never reads the other half's water.
   ⬜ NOT RUN: HR5's coverage of F7-3, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH66's build; the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's word): F7-4,
+  A COPY KNOWS THE HAND-OVER THAT PLACED IT, AND A REFUSED RENEWAL GETS THE HEAD (D-3's net). Each copy of a player
+  keeps the id of the hand-over that placed it (`Dot::placed_by`), so an order's test of its source has no W; the
+  directory answers a refused renewal with the key's head on the existing reply; a shard that holds a thing at an older
+  fence than a head of another holder stops holding it, except where a crossing of the thing from it is in flight
+  (`stub/stale.rs`); a ghost of a newer holder renews no lease; a head that names this shard never lowers a held lease.
+  (ooooo), (sssss) and (eeee) CURED. No field, arm, value or minor on the wire. Every gate FAILED on `e99c7fdc` as
+  predicted and PASSES after the build (G-STALE-LEASE, renamed; its case (d) added for the guard); F1b's row 11 FAILED,
+  NOT PREDICTED, and is CORRECTED; the matrix's G-LOWERED-LEASE FAILED, NOT PREDICTED, at its fixture, and is CORRECTED;
+  the five controls FAILED as predicted, with four results NOT PREDICTED; the pins 17 pass and 6 are red by design after
+  H27 (N7's pin re-aimed); the sweep's run 22 has 110 red seeds, as run 21, and its 4 new red seeds come from the moved
+  timing (each passes with the answer and the renewal set off).
+  (hhhhhhh) A LOOSE THING THAT LEAVES A HULL'S REALM BEFORE THAT REALM HEARS ITS NEW PARENT IS LOST (F7-4's build, the
+  step 1 plan's §3.96 item 8; RUN by the sweep's run 22, hull seed 0x5eed000ee; read in the code: older than F7-4). A
+  hull's realm names its parent from its own lineage (`outward_dest`), and the lineage changes only when the new
+  parent's statement lands (`LineageStated`, `apply_lineage`). In the time between the hull's commit and that statement,
+  a loose thing that leaves the hull goes to the old parent. The old parent holds the hull no more, so it cannot place
+  the thing (`transient_arrivals_unplaceable`), keeps the batch with no item (E-3) and acknowledges it. The hull's realm
+  then drops the thing, and the saga promotes the empty batch: D-7's counted loss of an item that the destination cannot
+  place (`adopt_transient_batch`). In the seed the hull flies from System 7 into the galaxy at ticks 7 to 12, the crate
+  floats from the galaxy into the hull at ticks 102 to 111, and the hull flies back into System 7 at ticks 193 to 198
+  (fence 3). The crate's hand-over out of the hull names the galaxy at tick 202, the galaxy refuses the crate at tick
+  204, and no shard holds the crate from tick 210. A player is safe in the same time: its destination refuses the whole
+  crossing, and its source keeps it. Example: a crate floats out of a ship's door a moment after the ship flew from the
+  galaxy into System 7. The crate goes to the galaxy, which no longer holds the ship, and the crate is gone. Class 1.
+  Its cure needs its own design (proposed as F8-10, NOT BUILT): for example, the destination's refusal of an item keeps
+  the thing at its source, as for a player, or a loose thing's hand-over starts only toward the holder of its realm's
+  exterior.
+  (iiiiiii) F1b'S RE-STAMP AT AN OLDER HEAD OF THIS SHARD (F7-4's build, §3.96 item 8; read in the code, NOT RUN): a
+  head that names this shard and gives this realm a lease that it did not hold before the head writes its fence into the
+  hull's berth row (`restamp_berth`), also where that fence is older than the row's. F7-4's guard keeps a HELD lease
+  from an older head, and a held lease is never re-stamped; the case is a lease that a late head of another node dropped
+  just before a late second copy of an older head of this shard comes. The lease comes back with the next head, and the
+  row stays lower, so a later late head of another node at a fence between the two can pass F1b's test. Under the
+  transport's contract (one lane delivers in the order of its sends) no such late copy comes; a fabric that reorders a
+  lane brings it, as for (eeee). The cure is one comparison (a re-stamp never lowers a row), with F7-8's work on the
+  berth rows. Example: System 7 holds the hull at fence 9. A late head of the galaxy at fence 8 drops the lease, and a
+  late second copy of System 7's head at fence 6 gives the lease again and writes 6 into the berth row. The next head
+  gives the lease 9, and the row stays at 6.
+  (jjjjjjj) AN OPTION OF F7-4's DESIGN (§3.96 item 3 (e); NOT BUILT): a read of the head at each promote's flip. It cuts
+  a second holder's time from one renewal interval and a round trip (about half a second at 20 Hz) to one round trip,
+  and it costs one read and one reply for each crossing. Example: 1 000 players cross a seam once a minute each, so
+  about 17 reads a second more at the orchestrator.
+  ⬜ NOT RUN: HR5's coverage of F7-4, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

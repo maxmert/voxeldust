@@ -550,6 +550,9 @@ pub(crate) fn settle_berth_at_head(
     }
     // The memory checks first: a held lease keeps today's rule (a late head drops only the lease), a realm that does
     // not hold its own head decides nothing (the boot before the reaper), and a locked head is a crossing in flight.
+    // ★ F7-4 (the step 1 plan's §3.96 item 8): a head of another node at a newer fence than a held lease, with no
+    // crossing of the hull in flight here, released the hull before this rule (`stub::stale`); so a held lease here
+    // meets only a late head (a fence that is not newer) or a crossing in flight.
     if held_before | !realm_held | record.in_transfer.is_some() {
         return;
     }

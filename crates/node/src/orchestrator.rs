@@ -81,6 +81,9 @@ pub struct OrchestratorStats {
     pub peer_locates_answered: u64,
     /// `PeerLocate` asks about a node this orchestrator never launched — unanswered, counted.
     pub peer_locates_unknown: u64,
+    /// ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (b)): the refused renewals answered with the key's head
+    /// (D-3's net).
+    pub renewals_answered: u64,
 }
 
 /// Install the orchestrator systems. Genesis-reserves the clock ceiling and
@@ -331,7 +334,7 @@ fn serve_directory(
         let InterShardFlow::Directory(op) = flow else {
             continue;
         };
-        if let Some(reply) = apply_directory_op(&mut dir.0, op, &clock) {
+        if let Some(reply) = apply_directory_op(&mut dir.0, op, &clock, &mut stats) {
             // Wrap the reply in its own InterShardFlow arm (DRY-1 site 4 + the dispatch
             // fix): the requester decodes InterShardFlow once and routes by variant, so a
             // reply and a Saga(TransferControl) on the same MsgClass::Saga never collide.
@@ -344,8 +347,8 @@ fn serve_directory(
     }
 }
 
-/// One directory operation → at most one reply. Fire-and-forget ops (renewals)
-/// reply nothing; reads and side-effecting ops return the resulting head/outcome.
+/// One directory operation → at most one reply. An applied renewal replies nothing; reads,
+/// side-effecting ops and ★ a refused renewal (F7-4) return the resulting head/outcome.
 /// ★ THE PEER BOOK'S ANSWER (D-RLM-6 mechanism C): a node with a frame for a node it has no lane to
 /// asks on the Membership class; the answer is the launch ledger's live slot, sent back to the asker
 /// on the same class. A node this orchestrator never launched (an anchor, a static shard, a stranger)
@@ -396,6 +399,7 @@ fn apply_directory_op(
     dir: &mut DirectoryCore,
     op: DirectoryOp,
     clock: &ClockSample,
+    stats: &mut OrchestratorStats,
 ) -> Option<DirectoryReply> {
     let now = clock.universe_tick;
     match op {
@@ -411,9 +415,17 @@ fn apply_directory_op(
             })
         }
         DirectoryOp::LeaseRenew { key, fence } => {
-            // Soft renewal: loss-tolerated, no reply traffic.
-            let _ = dir.renew(key, fence, now);
-            None
+            // An applied renewal stays silent (loss-tolerated). ★ F7-4, D-3's NET (ruling PH66; the step 1 plan's §3.96
+            // item 3 (b)): a refused renewal is answered with the key's head, so a holder that the directory moved on
+            // (another holder, a newer fence, no record) learns it at its next renewal, by the rule of its own arm.
+            // Example: the galaxy's shard renews a player's lease at fence 2 after a re-home gave the player to
+            // System 7 at fence 3; the galaxy gets the head that names System 7, and its copy becomes a ghost.
+            let refused = !dir.renew(key, fence, now);
+            stats.renewals_answered += u64::from(refused);
+            refused.then(|| DirectoryReply::Head {
+                key,
+                record: dir.head(key),
+            })
         }
         DirectoryOp::LeaseRevoke { key, fence } => {
             let _ = dir.revoke(key, fence);
@@ -993,15 +1005,23 @@ mod tests {
         );
     }
 
+    /// ★ CORRECTED BY F7-4 (ruling PH66; the step 1 plan's §3.96 item 5, predicted before the build): before, this test
+    /// was `renewals_are_silent_and_cas_replies_with_the_outcome` and stated that a renewal of a key with no record
+    /// gets no reply. D-3's net answers every refused renewal with the key's head, here a head with no record; an
+    /// applied renewal stays silent (G-RENEW-ANSWER).
     #[test]
-    fn renewals_are_silent_and_cas_replies_with_the_outcome() {
+    fn a_refused_renewal_gets_the_head_and_cas_replies_with_the_outcome() {
+        let unknown = DirectoryKey::Session(SessionId(1));
         assert_eq!(
             roundtrip(DirectoryOp::LeaseRenew {
-                key: DirectoryKey::Session(SessionId(1)),
+                key: unknown,
                 fence: Fence(1),
             }),
-            vec![],
-            "fire-and-forget renewal"
+            vec![reply_wire(&DirectoryReply::Head {
+                key: unknown,
+                record: None
+            })],
+            "a renewal of a key with no record is refused and answered with the head with no record"
         );
 
         let key = DirectoryKey::Session(SessionId(2));
@@ -1028,6 +1048,150 @@ mod tests {
                 transfer: vd_core::TransferId(9),
             }),
             vec![lost]
+        );
+    }
+
+    /// One orchestrator that takes `ops`, each in a tick of its own from [`SHARD`]: the replies to each op, the
+    /// directory's heads of `keys` after the last op, and the count of the answered renewals.
+    fn replies_and_heads(
+        ops: Vec<DirectoryOp>,
+        keys: &[DirectoryKey],
+    ) -> (
+        Vec<Vec<Inbound>>,
+        Vec<Option<vd_wire::seams::directory::OwnerRecord>>,
+        u64,
+    ) {
+        let hub = MemHub::new();
+        let mut orch = build_app(
+            NodeConfig {
+                node_id: ORCH,
+                kind: NodeKind::Orchestrator,
+            },
+            hub.register(ORCH, 64),
+        );
+        {
+            let (world, schedule) = orch.parts_mut();
+            register_orchestrator(
+                world,
+                schedule,
+                &OrchestratorConfig {
+                    clock_peers: vec![],
+                    ..cfg()
+                },
+            );
+        }
+        let mut requester = hub.register(SHARD, 64);
+        let replies = ops
+            .into_iter()
+            .map(|op| {
+                requester
+                    .send(ORCH, MsgClass::Saga, flow_bytes(op))
+                    .expect("sent");
+                hub.pump();
+                let _ = orch.step_tick();
+                hub.pump();
+                requester.drain_inbound()
+            })
+            .collect();
+        let (world, _) = orch.parts_mut();
+        let dir = &world.resource::<DirectoryRes>().0;
+        let heads = keys.iter().map(|key| dir.head(*key)).collect();
+        (
+            replies,
+            heads,
+            world.resource::<OrchestratorStats>().renewals_answered,
+        )
+    }
+
+    /// ★ G-RENEW-ANSWER (F7-4, D-3's net; ruling PH66; the step 1 plan's §3.96 item 5; written before its run): for a
+    /// player's, a hull's, a realm's and a session's key, each granted at fence 1 and moved to another holder at fence
+    /// 2, a renewal at fence 2 is applied with no reply, and a renewal at fence 1 (the former holder's) gets the key's
+    /// head; a renewal of a key with no record gets the head with no record. The orchestrator counts each answer.
+    ///
+    /// Predicted on `e99c7fdc`: no refused renewal gets a reply, and the count is 0 (FAILS); the applied renewals PASS.
+    /// The control (2), no answer: it fails.
+    #[test]
+    fn g_renew_answer_a_refused_renewal_gets_the_head_and_an_applied_one_nothing() {
+        const OTHER: NodeId = NodeId(77);
+        let keys = [
+            DirectoryKey::Entity(vd_core::EntityId(0xBEEF)),
+            DirectoryKey::Ship(vd_core::EntityId::pack(
+                vd_core::entity_kind::EntityKind::Ship,
+                1,
+                1,
+                0,
+            )),
+            DirectoryKey::Realm(RealmId::System(7)),
+            DirectoryKey::Session(SessionId(3)),
+        ];
+        let missing = DirectoryKey::Entity(vd_core::EntityId(0xCAFE));
+        // A session is a gateway's; every other key is a shard's.
+        let holder = |key: DirectoryKey, node: NodeId| match key {
+            DirectoryKey::Session(_) => AuthorityRef::Gateway(node),
+            _ => AuthorityRef::Shard(node),
+        };
+        let ops = keys
+            .iter()
+            .flat_map(|key| {
+                [
+                    DirectoryOp::LeaseGrant {
+                        key: *key,
+                        owner: holder(*key, SHARD),
+                        fence: Fence(1),
+                    },
+                    DirectoryOp::CommitCas {
+                        key: *key,
+                        expected: Fence(1),
+                        transfer: vd_core::TransferId(9),
+                        new_owner: holder(*key, OTHER),
+                    },
+                    DirectoryOp::LeaseRenew {
+                        key: *key,
+                        fence: Fence(2),
+                    },
+                    DirectoryOp::LeaseRenew {
+                        key: *key,
+                        fence: Fence(1),
+                    },
+                ]
+            })
+            .chain([DirectoryOp::LeaseRenew {
+                key: missing,
+                fence: Fence(1),
+            }])
+            .collect();
+        let (replies, heads, answered) = replies_and_heads(ops, &keys);
+        // The replies to each key's two renewals (the third and the fourth op of its four), and to the missing key's.
+        let readings: Vec<(Vec<Inbound>, Vec<Inbound>)> = replies
+            .chunks(4)
+            .take(keys.len())
+            .map(|four| (four[2].clone(), four[3].clone()))
+            .collect();
+        let required: Vec<(Vec<Inbound>, Vec<Inbound>)> = keys
+            .iter()
+            .zip(&heads)
+            .map(|(key, record)| {
+                (
+                    vec![],
+                    vec![reply_wire(&DirectoryReply::Head {
+                        key: *key,
+                        record: *record,
+                    })],
+                )
+            })
+            .collect();
+        assert_eq!(
+            (readings, replies.last().cloned(), answered),
+            (
+                required,
+                Some(vec![reply_wire(&DirectoryReply::Head {
+                    key: missing,
+                    record: None,
+                })]),
+                5
+            ),
+            "(each key's applied renewal gets nothing and its refused renewal gets its head; the missing key's renewal \
+             gets the head with no record; five answers counted)"
         );
     }
 

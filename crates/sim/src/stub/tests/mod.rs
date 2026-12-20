@@ -75,6 +75,9 @@ mod promote_answer;
 mod regions_roster;
 /// ★ REST BY LAW (S1.5): G-REST items 1, 2 and 5 and G-SCALE through the stand and the placement writer, on the home planet's realm.
 mod rest;
+/// ★ F7-4 (ruling PH66; the step 1 plan's §3.96): the two windows of F6-1's order to demote (G-ORDER-PAST-W,
+/// G-STALE-COPY, G-STALE-HULL, G-RENEW-SET).
+mod stale;
 mod stand;
 /// The whole D-7 transient/debris batched-crossing machinery: status tiers, re-advance of held items, emit/adopt/release/promote/complete, discard/abandon poisoning, re-drive and re-solicit, and the inbound dispatch arms.
 mod transients;
@@ -721,6 +724,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
         prev_offset: LatticePos::ORIGIN,
         before_bytes: None,
+        placed_by: None,
     }
 }
 
@@ -1162,6 +1166,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
+            placed_by: None,
         },
     );
 }
@@ -1637,6 +1642,7 @@ fn insert_owned_dot_framed(
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
+            placed_by: None,
         },
     );
 }

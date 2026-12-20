@@ -4251,6 +4251,10 @@ fn g_sweep_pin_n6_a_hull_lost_to_the_reaper_of_a_dead_shard() {
 /// the pilot's stick never moves the hull again. **Example.** A pilot flies a ship into System 7 as System 7's computer
 /// starts again, and the ship does not answer the pilot's stick any more. Red until N7's cure (a new life owes the
 /// lineage of each child that it plants again from its file).
+///
+/// ★ H27, RE-AIMED AT F7-4's BUILD (the step 1 plan's §3.96 item 8): F7-4 changes the traffic of a run, and the fabric
+/// draws each delivery from one seeded stream, so the hull now leaves System 7 at tick 612 and comes back at tick 684.
+/// The crash moved from tick 614 to tick 685, the tick after that adoption.
 #[test]
 fn g_sweep_pin_n7_a_stick_stranded_by_a_new_life() {
     pinned(
@@ -4258,7 +4262,7 @@ fn g_sweep_pin_n7_a_stick_stranded_by_a_new_life() {
         0x5_eed0_00c5,
         vec![Fault::Crash {
             node: SHARD,
-            at: 614,
+            at: 685,
             ticks: 19,
         }],
     );
@@ -4478,5 +4482,191 @@ fn g_sweep_pin_n11_a_stick_that_moves_nothing_on_the_planet_after_a_gateway_outa
             at: 872,
             ticks: 289,
         }],
+    );
+}
+
+// ── ★ F7-4 (ruling PH66; the step 1 plan's §3.96): D-3's net on the sweep's rig ──────────────────────────────────────
+
+/// ★ F7-4: the ticks that G-NET-END watches after its edit (§3.96 item 5).
+const NET_WATCH_TICKS: u64 = 100;
+
+/// ★ F7-4: the most ticks from the edit to the end of the stale holder (§3.96 item 5): the renewal interval of the rig
+/// (10 ticks at 20 Hz), a tick to the orchestrator, a tick back, and the tick of the edit.
+const NET_END_MOST_TICKS: u64 = 13;
+
+/// ★ F7-4: the orchestrator's directory in the sweep's rig, changed by `edit` at the orchestrator's clock: a white-box
+/// edit that leaves the record as a crash window of the orchestrator leaves it, with no head and no order sent.
+fn edit_directory(
+    sweep: &mut Sweep,
+    edit: impl FnOnce(&mut vd_sim::directory::DirectoryCore, vd_core::ids::UniverseTick),
+) {
+    let world = world_of(&mut sweep.topo, ORCH);
+    let now = world
+        .resource::<vd_sim::runtime::ClockSample>()
+        .universe_tick;
+    edit(
+        &mut world
+            .resource_mut::<vd_node::orchestrator::DirectoryRes>()
+            .0,
+        now,
+    );
+}
+
+/// ★ F7-4: G-NET-END's watch of System 7's hold of `thing` for [`NET_WATCH_TICKS`] steps: the first step after which
+/// `ends` holds (`None` where it never holds), and whether System 7 simulated the thing at any step after that one.
+fn watch_end(
+    sweep: &mut Sweep,
+    kind: Kind,
+    thing: EntityId,
+    ends: impl Fn(Hold) -> bool,
+) -> (Option<u64>, bool) {
+    let (mut first, mut again) = (None, false);
+    for step in 1..=NET_WATCH_TICKS {
+        sweep.step();
+        let hold = sweep.hold_on(SHARD, kind, thing);
+        again |= first.is_some() & hold.simulates;
+        first = first.or(ends(hold).then_some(step));
+    }
+    (first, again)
+}
+
+/// ★ F7-4: the hull rig with no fault, its walker live in System 7, and the record of `key` changed at the orchestrator
+/// by `edit` (given the record's fence and the clock); then G-NET-END's watch of System 7's hold of `thing`.
+fn net_end_case(
+    key_of: impl Fn(EntityId) -> DirectoryKey,
+    kind: Kind,
+    edit: impl FnOnce(
+        &mut vd_sim::directory::DirectoryCore,
+        DirectoryKey,
+        Fence,
+        vd_core::ids::UniverseTick,
+    ),
+    ends: impl Fn(Hold) -> bool,
+) -> (Option<u64>, bool) {
+    let mut sweep = Sweep::boot_hull(DEFAULT_BASE);
+    let thing = match kind {
+        Kind::Hull => hull_entity(),
+        _ => sweep.clients[1]
+            .player
+            .expect("the fixture: the walker is live"),
+    };
+    let key = key_of(thing);
+    let fence = vd_tests::rigs::head_of(&mut sweep.topo, key)
+        .expect("the fixture: the thing has a head")
+        .fence;
+    edit_directory(&mut sweep, |dir, now| edit(dir, key, fence, now));
+    let reading = watch_end(&mut sweep, kind, thing, ends);
+    // A reading: System 7's counts of the rules that can end the holder (F7-4's, F1b's and the release itself).
+    let stats = vd_tests::rigs::stats(&mut sweep.topo, SHARD);
+    println!(
+        "[G-NET-END] {kind:?}: {reading:?}; System 7: stale copies fenced {}, stale hulls released {}, heads in flight \
+         {}, F1b's stale releases {}, hulls released {}",
+        stats.stale_copies_fenced,
+        stats.stale_hulls_released,
+        stats.stale_heads_in_flight,
+        stats.exterior_stale_released,
+        stats.exterior_released,
+    );
+    reading
+}
+
+/// ★ G-NET-END (F7-4, D-3's net and the stale holder's rule on the shipped path; ruling PH66; the step 1 plan's §3.96
+/// item 5; written before its run): the hull rig at 20 Hz with D-3's cloud set (the renewal every 10 ticks), its lane
+/// order and its re-dials, no fault; the orchestrator's record of a thing changed as a crash window leaves it (no head,
+/// no order). Three cases:
+/// - (a) NO RECORD ((sssss)): the walker's record revoked. Required: System 7 holds no copy of the walker within
+///   [`NET_END_MOST_TICKS`] (F6-2's rule at the head that answers System 7's refused renewal).
+/// - (b) ANOTHER HOLDER (window 2): the walker's record moved to the galaxy's shard at a newer fence. Required: System
+///   7's copy stops simulating within [`NET_END_MOST_TICKS`] and never simulates again in the watch.
+/// - (c) A HULL: the berthed hull's record moved to the galaxy's shard at a newer fence. Required: System 7 releases
+///   the hull within [`NET_END_MOST_TICKS`].
+///
+/// **Example.** The orchestrator's machine dies in the tick in which it moves a walker's record to the galaxy; its
+/// order to System 7 never goes. System 7's next renewal of the walker's lease is refused, the answer names the galaxy,
+/// and System 7's copy stops.
+///
+/// Predicted on `e99c7fdc`: (a), (b) and (c) FAIL (a refused renewal gets no answer, so the copy and the hull stay for
+/// the whole watch). The controls: (2), no answer: every case fails; (5), the rule off: (b) and (c) fail, (a) passes.
+#[test]
+fn g_net_end_a_holder_that_the_directory_moved_on_learns_it_at_its_next_renewal() {
+    let galaxy = vd_wire::seams::directory::AuthorityRef::Shard(GALAXY);
+    let a = net_end_case(
+        DirectoryKey::Entity,
+        Kind::Player,
+        |dir, key, fence, _| {
+            let _ = dir.revoke(key, fence);
+        },
+        |hold| !hold.copy,
+    );
+    let b = net_end_case(
+        DirectoryKey::Entity,
+        Kind::Player,
+        |dir, key, fence, now| {
+            let _ = dir.commit_cas(key, fence, galaxy, now);
+        },
+        |hold| !hold.simulates,
+    );
+    let c = net_end_case(
+        DirectoryKey::Ship,
+        Kind::Hull,
+        |dir, key, fence, now| {
+            let _ = dir.commit_cas(key, fence, galaxy, now);
+        },
+        |hold| !hold.copy,
+    );
+    let readings = [a, b, c];
+    let verdicts =
+        readings.map(|(first, again)| (first.is_some_and(|t| t <= NET_END_MOST_TICKS), again));
+    assert_eq!(
+        verdicts,
+        [(true, false); 3],
+        "(ended within {NET_END_MOST_TICKS} ticks, simulated again) for (a) no record, (b) another holder, (c) a hull; \
+         the first ticks and the again marks read {readings:?}"
+    );
+}
+
+/// ★ F7-4: one seed of the hull rig with no fault (its walker and its pilot move by their sticks, its crate floats):
+/// the refused renewals that the orchestrator answered from the end of the boot to the end of the settle, and the
+/// crossings of the things that hold a lease (the players and the hull).
+fn net_quiet_run(seed: u64) -> (u64, u64) {
+    let mut sweep = Sweep::boot_hull(seed);
+    sweep.seed_crate();
+    let answered = |sweep: &mut Sweep| {
+        world_of(&mut sweep.topo, ORCH)
+            .resource::<vd_node::orchestrator::OrchestratorStats>()
+            .renewals_answered
+    };
+    let at_boot = answered(&mut sweep);
+    while sweep.t < MOTION_TICKS {
+        sweep.tick(&[], false);
+    }
+    for _ in 0..SETTLE_MAX_TICKS {
+        sweep.tick(&[], true);
+    }
+    let crossings = sweep
+        .things
+        .iter()
+        .filter(|thing| thing.kind != Kind::Crate)
+        .map(|thing| thing.crossings)
+        .sum();
+    (answered(&mut sweep) - at_boot, crossings)
+}
+
+/// ★ G-NET-QUIET (F7-4, the net's cost; ruling PH66; the step 1 plan's §3.96 item 5; written before its run): in two
+/// seeds of the hull rig with no fault, the orchestrator answers at most one refused renewal for each hand-over of a
+/// thing that holds a lease (its source's renewal between the commit and the order). The number of answers is a
+/// reading.
+///
+/// Predicted: PASS after the build; on `e99c7fdc` the orchestrator answers none (no answer exists). The control (4), no
+/// exception for a ghost that knows a newer holder: the answers rise past the crossings (each retained ghost is
+/// answered at each interval).
+#[test]
+fn g_net_quiet_a_run_with_no_fault_answers_at_most_one_renewal_for_each_hand_over() {
+    let readings = [DEFAULT_BASE, DEFAULT_BASE + 1].map(net_quiet_run);
+    println!("[G-NET-QUIET] (the answered renewals, the crossings) of each seed: {readings:?}");
+    assert_eq!(
+        readings.map(|(answered, crossings)| answered <= crossings),
+        [true, true],
+        "(the answered renewals, the crossings) of each seed read {readings:?}"
     );
 }

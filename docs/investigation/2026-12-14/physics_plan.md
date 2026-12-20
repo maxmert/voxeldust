@@ -505,6 +505,14 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   older: (jj) and (hhhh) are cured for every key. The sweep's run 21 matches run 20 seed for seed (110 red seeds). No
   new field, arm or message. NEXT: class 2, F7-4 ((ooooo)), its design first. ★ PH66 ("Commit, push, proceed"): F7-3
   COMMITTED and PUSHED; NEXT: class 2, F7-4 ((ooooo)), its design and gates first (the step 1 plan's §3.96).
+- ★ PH66's BUILD, F7-4 (the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's word): a copy knows the
+  hand-over that placed it, and a refused renewal gets the head (D-3's net). So an order that comes after its rows left
+  opens no hold, and any holder that the directory moved on stops at its next renewal: (ooooo) and (sssss) are cured for
+  every key, and (eeee) (an older head lowered a hull's lease) with them. The sweep's run 22 has 110 red seeds, as run
+  21; its timing moved with the traffic, and one older loss came to light: (hhhhhhh), a loose thing that leaves a hull's
+  realm before that realm hears its new parent (F8-10 proposed). No new field, arm or message. NEXT: class 2, F7-5
+  ((ww)), its design first. ★ PH67 ("Commit, push, and proceed"): F7-4 COMMITTED and PUSHED; NEXT: class 2, F7-5 ((ww)),
+  its design and gates first (the step 1 plan's §3.97).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -697,6 +705,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH65's BUILD, F7-3 (the step 1 plan's §3.95; NOT A RULING; COMMITTED AND PUSHED on PH66's word): (jj) and (hhhh)
    cured (a revoke keeps the key's fence: the directory's water); the sweep's run 21 is run 20's. NEXT: class 2, F7-4
    ((ooooo)). ★ PH66 ("Commit, push, proceed"): F7-3 COMMITTED and PUSHED.
+   ★ PH66's BUILD, F7-4 (the step 1 plan's §3.96; NOT A RULING; COMMITTED AND PUSHED on PH67's word): (ooooo), (sssss)
+   and (eeee) cured (a copy knows the hand-over that placed it; a refused renewal gets the head); the sweep's run 22 has
+   110 red seeds, its timing moved by the traffic; new (hhhhhhh) (F8-10 proposed). NEXT: class 2, F7-5 ((ww)). ★ PH67
+   ("Commit, push, and proceed"): F7-4 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -63,6 +63,7 @@ pub mod relay;
 pub mod rest_rows;
 mod saga_arms;
 mod session;
+mod stale;
 pub mod stand;
 mod stats;
 pub mod told;

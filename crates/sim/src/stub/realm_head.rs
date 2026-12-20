@@ -246,10 +246,12 @@ pub(crate) fn request_pending_grants(
                             .iter()
                             .map(|(realm, fence)| (DirectoryKey::Realm(*realm), *fence)),
                     )
+                    // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (d)): not a ghost of a holder at a newer
+                    // fence, whose lease the directory gave to another holder.
                     .chain(
                         dots.0
                             .values()
-                            .filter(|d| d.granted && !d.departing)
+                            .filter(|d| d.granted && !d.departing && d.renews_its_lease())
                             .map(|d| (DirectoryKey::Entity(d.entity), d.entity_fence)),
                     )
                     // The exterior leases of my built children ride the same heartbeat: a lapsed
@@ -558,7 +560,12 @@ pub(crate) fn resolve_exterior_head(
     if regions.parent_of(child) == Some(config.realm) {
         match record {
             Some(r) if r.authority == AuthorityRef::Shard(self_node) => {
-                exterior.0.insert(child, r.fence);
+                // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 8): a head that names this shard never lowers a
+                // held lease (a key's fences only grow, F7-3). Else a late head of this shard at an older fence, then a
+                // late head of another node, would let the stale holder's rule release a hull that the directory names
+                // here.
+                let held = exterior.0.get(&child).copied().unwrap_or(r.fence);
+                exterior.0.insert(child, held.max(r.fence));
             }
             _ => {
                 exterior.0.remove(&child);
@@ -1163,6 +1170,35 @@ pub(crate) fn on_directory_reply(
                 crate::stub::pause::PausedHull::Resumed
                 | crate::stub::pause::PausedHull::NotPaused => {}
             }
+            // ★ F7-4, THE STALE HOLDER (ruling PH66; the step 1 plan's §3.96 item 3 (c)): a hull that this realm holds
+            // by a lease at a fence older than its head, where the head names another node, and that no crossing in
+            // flight here holds, is released here: its new holder has it.
+            if crate::stub::stale::stale_hull_at_head(
+                entity,
+                record.as_ref(),
+                identity.node_id,
+                exterior,
+                in_flight,
+                stats,
+            ) {
+                crate::stub::exterior::release_exterior(
+                    entity,
+                    config,
+                    crate::stub::exterior::ReleaseSide {
+                        regions: &mut *regions,
+                        driven: &mut *driven,
+                        exterior: &mut *exterior,
+                        child_nodes: &mut *child_nodes,
+                        child_liveness: &mut *child_liveness,
+                        relay_held: &mut *relay_held,
+                        store: &mut *store,
+                        tables,
+                        owed: &mut *lineage.owed,
+                    },
+                    stats,
+                );
+                return;
+            }
             let parent_before = parent_node.0;
             // ★ F1b: whether this realm held the child's lease BEFORE this head. The lease's own rule below drops a
             // lease that the head does not name, so after it every child looks unheld.
@@ -1285,13 +1321,21 @@ pub(crate) fn on_directory_reply(
                     GrantFlip::NoOp => {}
                 }
             } else {
-                // FOREIGN owner of an entity this shard holds: IGNORED here (1d.5b.2). The source
-                // self-fence is now driven SOLELY by the saga-pushed ordered `Demote`
-                // (`on_saga_demote`) — the 1c.8 cooperative poll that DISCOVERED a foreign takeover
-                // from a directory head is gone. The EXPLICIT else keeps the outer `if`'s FALSE arm
-                // a covered branch (a pre-grant race still surfaces a foreign-owner head, exercised by
-                // `foreign_entity_grants_and_pregrant_races_are_survived`) — never an implicit
-                // uncovered else.
+                // FOREIGN owner of an entity this shard holds. The source self-fence of a hand-over is driven by the
+                // saga-pushed ordered `Demote` (`on_saga_demote`, 1d.5b.2). ★ F7-4, THE STALE HOLDER (ruling PH66; the
+                // step 1 plan's §3.96 item 3 (c)): an owned copy that the head names no more, at a fence older than the
+                // head's, and that no crossing in flight here holds, becomes a ghost of its new holder; the order that
+                // would have done it never came (window 2). A copy with a crossing in flight here waits for its own
+                // order, and a pre-grant race (`foreign_entity_grants_and_pregrant_races_are_survived`) meets no owned
+                // copy and changes nothing.
+                crate::stub::stale::stale_copy_at_head(
+                    entity,
+                    &record,
+                    clock.local_tick,
+                    in_flight,
+                    &mut dots.0,
+                    stats,
+                );
             }
         }
         DirectoryReply::Head {

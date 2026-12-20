@@ -42,6 +42,8 @@
 //! ★ G-REHOME-AGAIN and G-LOWERED-LEASE (ADDED after a review of part 2d; the step 1 plan's §3.70 items 7 and 8): the
 //! orchestrator refuses a request older than its subject's head, so a holder's fence must be the head's fence. A player and
 //! a hull that a re-home brought back leave again, and a hull whose lease an older head lowered still leaves its parent.
+//! ★ CORRECTED at F7-4's build (the step 1 plan's §3.96 item 8): an older head no longer lowers a held lease, so
+//! G-LOWERED-LEASE now proves that a second copy of an older head leaves the lease and the crossing as they were.
 //!
 //! ★ F4's GATES (ADDED by ruling PH50; the step 1 plan's §3.77 item 10): the stick, the picture, the chain of realms and the
 //! hand-over of a thing that a re-home brought back (G-REHOME-STICK, G-REHOME-ENDS, G-REHOME-PICTURE, G-LATE-HEAD,
@@ -4629,12 +4631,15 @@ fn g_late_request_a_hulls_late_request_ends_at_its_flush() {
 
 // ── ★ G-LOWERED-LEASE (ADDED after the same review; the step 1 plan's §3.70 item 8): an older head, then the hull leaves ──
 //
-// A parent holds its hull at a lease, and the lease takes the fence of each head that names the parent. A second copy of an
-// older head lowers it (limit (eeee)), and the parent never reads the hull's head again by itself. Its request then states
-// the lowered fence, and the orchestrator refuses it as late:
-// (a) the fixture: the late head lowers the lease;
+// A parent holds its hull at a lease, and the lease took the fence of each head that names the parent. A second copy
+// of an older head lowered it (limit (eeee)), and the parent never read the hull's head again by itself. Its request
+// then stated the lowered fence, and the orchestrator refused it as late.
+// ★ CORRECTED at F7-4's build (the step 1 plan's §3.96 item 8): a head that names this shard never lowers a held lease
+// (F7-4's guard in `resolve_exterior_head`; after F7-3 a key's fences only grow), so (eeee) is cured. The cell before:
+// (a) the lease went from 3 to 1 (4 to 2), (b) the hull left after 279 (278) ticks, (c) 4 requests were refused. Now:
+// (a) the second copy of the older head comes, and the lease stays as it was;
 // (b) the hull still leaves that parent, and its hand-over ends;
-// (c) the orchestrator refused the first attempt's requests only: the request and its 3 re-drives.
+// (c) the orchestrator refuses no request of the hull: its first attempt crosses.
 
 /// The lease at which `parent` holds the hull, if it holds it.
 fn lease_at(topo: &mut Topology, parent: NodeId) -> Option<Fence> {
@@ -4687,10 +4692,11 @@ fn fly_to_the_centre(out_m: f64, out_mps: f64) -> i32 {
 }
 
 /// ★ G-LOWERED-LEASE for the parent that the hull reaches after `legs` (each one the stick and the parent it ends at): the
-/// late head lowers the lease from `lease.0` to `lease.1`; then the pilot flies the hull by `pilot` to `next`. One function
-/// for both kinds of parent. ★ CORRECTED after the red run: the pilot brakes inside System 7, because the hull came in at
-/// about 20 m/s and left its 120 m on the other side before the first attempt's 228 ticks (11.4 s) were over.
-fn a_hull_leaves_at_a_lowered_lease(
+/// parent holds the hull at `lease.0`, and a second copy of its older head at `lease.1` comes; then the pilot flies the
+/// hull by `pilot` to `next`. One function for both kinds of parent. ★ CORRECTED after the red run: the pilot brakes
+/// inside System 7, because the hull came in at about 20 m/s and left its 120 m on the other side before the first
+/// attempt's 228 ticks (11.4 s) were over. ★ CORRECTED at F7-4's build: the lease stays at `lease.0` (the guard).
+fn a_hull_leaves_after_an_older_head(
     label: &str,
     legs: &[(i32, NodeId)],
     lease: (Fence, Fence),
@@ -4723,9 +4729,9 @@ fn a_hull_leaves_at_a_lowered_lease(
          {left:?} ticks; requests refused as late or from a wrong sender {refused:?}",
     );
     assert_eq!(
-        (held, lowered),
-        (Some(lease.0), Some(lease.1)),
-        "[{label}] (a) the fixture: the late head lowers the lease",
+        (held, older, lowered),
+        (Some(lease.0), lease.1, Some(lease.0)),
+        "[{label}] (a) the second copy of the older head leaves the lease as it was (F7-4's guard)",
     );
     assert!(
         left.is_some(),
@@ -4735,14 +4741,14 @@ fn a_hull_leaves_at_a_lowered_lease(
     );
     assert_eq!(
         refused,
-        (4, 0),
-        "[{label}] (c) the first attempt's requests are refused as late: the request and its 3 re-drives",
+        (0, 0),
+        "[{label}] (c) no request of the hull is refused: its first attempt crosses",
     );
 }
 
 #[test]
 fn g_lowered_lease_a_hull_still_leaves_a_star_system() {
-    a_hull_leaves_at_a_lowered_lease(
+    a_hull_leaves_after_an_older_head(
         "G-LOWERED-LEASE, a star system",
         &[(1, GALAXY), (-1, SHARD)],
         (Fence(3), Fence(1)),
@@ -4752,7 +4758,7 @@ fn g_lowered_lease_a_hull_still_leaves_a_star_system() {
 
 #[test]
 fn g_lowered_lease_a_hull_still_leaves_the_galaxy() {
-    a_hull_leaves_at_a_lowered_lease(
+    a_hull_leaves_after_an_older_head(
         "G-LOWERED-LEASE, the galaxy",
         &[(1, GALAXY), (-1, SHARD), (1, GALAXY)],
         (Fence(4), Fence(2)),

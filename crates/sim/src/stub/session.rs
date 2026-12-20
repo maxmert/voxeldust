@@ -199,6 +199,8 @@ pub(crate) fn on_gateway_msg(
                     look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                     prev_offset: pose.pos,
                     before_bytes: None,
+                    // ★ F7-4: a login is placed by no hand-over.
+                    placed_by: None,
                 }
             });
             // Idempotent re-attach: refresh the fence if the gateway's advanced.
@@ -508,6 +510,8 @@ fn adopt_input_slot(
         prev_offset: LatticePos::ORIGIN,
         // ★ The slot keeps an input before the bytes here (rider (x)).
         before_bytes: None,
+        // ★ F7-4: an input slot waits for its promote, which sets it.
+        placed_by: None,
     });
     // STALE-GATEWAY-DROP (the binding day-one rule, `wire::session_flow`): a slot whose
     // fence is BELOW the dot's session fence is a replay or a partitioned old gateway —

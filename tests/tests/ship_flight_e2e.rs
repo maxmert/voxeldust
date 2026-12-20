@@ -194,6 +194,7 @@ fn pilot() -> vd_sim::stub::Dot {
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
         prev_offset: pos,
         before_bytes: None,
+        placed_by: None,
     }
 }
 
