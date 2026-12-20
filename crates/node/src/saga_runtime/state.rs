@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{BatchId, Fence, NodeId, TransferId, UniverseTick};
 use vd_sim::capability::ShardProfile;
+use vd_sim::directory::DirectoryCore;
 use vd_sim::io::Bytes;
 use vd_sim::saga::{AbortReason, LivenessTuning, SagaCtx, SagaState, SagaTuning};
 use vd_wire::seams::directory::DirectoryKey;
@@ -126,6 +127,19 @@ pub struct ExpiredArrival {
     pub age_ticks: u64,
 }
 
+/// ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 3 (b)): THE REALMS THAT THE LIVE HAND-OVERS WANT ALIVE at one sweep
+/// of the lifecycle reconciler, from one walk over the live hand-overs ([`SagaRuntimeRes::wanted_realms`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WantedRealms {
+    /// Each realm that a live hand-over wants alive: the arrival set within its age, and each realm that a hand-over
+    /// waits for.
+    pub realms: BTreeSet<RealmId>,
+    /// Each hand-over whose arrival shield ran out of its budget (as [`SagaRuntimeRes::arriving_dest_realms`]).
+    pub expired: Vec<ExpiredArrival>,
+    /// The count of the hand-overs that want a realm because they wait for its owner.
+    pub waits: u64,
+}
+
 /// THE ARRIVAL CLASSIFIER: the realm this saga is currently delivering its subject INTO, or `None` if
 /// nobody is on their way anywhere because of it. EXHAUSTIVE with no wildcard — a new saga shape does
 /// not compile until someone decides which side of this line it falls on.
@@ -161,6 +175,54 @@ pub(crate) fn arrival_dest(live: &LiveSaga) -> Option<RealmId> {
         }
         | SagaState::Releasing { .. } => Some(live.ctx.to_realm),
     }
+}
+
+/// The arrival shield of one hand-over ([`SagaRuntimeRes::arriving_dest_realms`]): `Some(Ok(realm))` while it shields
+/// `realm`, `Some(Err(..))` past its age (the hand-over is reported), `None` where nobody is on the way.
+fn shield_of(
+    transfer: TransferId,
+    live: &LiveSaga,
+    now: UniverseTick,
+    max_age: u64,
+) -> Option<Result<RealmId, ExpiredArrival>> {
+    let realm = arrival_dest(live)?;
+    let age = now.0.saturating_sub(live.opened.0);
+    if age > max_age {
+        Some(Err(ExpiredArrival {
+            transfer,
+            realm,
+            state: format!("{:?}", live.state),
+            age_ticks: age,
+        }))
+    } else {
+        Some(Ok(realm))
+    }
+}
+
+/// ★ F7-7, (dd)'s CURE (ruling PH72; the step 1 plan's §3.102 item 3 (b)): THE REALM THAT A HAND-OVER WAITS FOR — the
+/// realm of its flushed place, where the hand-over waits in `Promoting` and the record of its thing names a holder that
+/// `dead` states dead. D-37's cell 2 re-homes the thing to that realm's live owner (the destination's when the thing
+/// goes down, the source's when it goes up: F7-1's frame), so that realm must have an owner. `None` in any other state,
+/// with no flushed place (a standing re-home's form), with no record (part (c): no owner), or with a live holder (a
+/// wedged hand-over keeps the shield's leak bound). No age bound: the want ends when the re-home commits (the record then
+/// names a live owner), when the holder answers again, or when the hand-over ends. It names no kind of thing and no kind
+/// of realm. The state is read first, so only a hand-over in `Promoting` with a flushed place costs a lookup in the
+/// directory and one in `dead`.
+///
+/// **Example.** A player walks from System 7 into its planet, and the planet's computer dies after the commit. The
+/// player's record names the dead computer, and its flushed place is in the planet's frame, so the hand-over wants the
+/// planet.
+fn waits_for(
+    live: &LiveSaga,
+    dir: &DirectoryCore,
+    dead: &dyn Fn(NodeId) -> bool,
+) -> Option<RealmId> {
+    if !matches!(live.state, SagaState::Promoting { .. }) {
+        return None;
+    }
+    let realm = live.flushed_pose.map(|pose| pose.frame.realm())?;
+    let holder = dir.head(live.ctx.subject)?.authority.node();
+    dead(holder).then_some(realm)
 }
 
 /// A pending create-on-trigger. Enqueued by [`SagaRuntimeRes::start_transfer`] and processed
@@ -673,22 +735,56 @@ impl SagaRuntimeRes {
             return (shielded, expired); // disarmed
         }
         for (transfer, live) in self.sagas.iter() {
-            let Some(realm) = arrival_dest(live) else {
-                continue;
-            };
-            let age = now.0.saturating_sub(live.opened.0);
-            if age > max_age {
-                expired.push(ExpiredArrival {
-                    transfer: *transfer,
-                    realm,
-                    state: format!("{:?}", live.state),
-                    age_ticks: age,
-                });
-            } else {
-                shielded.insert(realm);
+            match shield_of(*transfer, live, now, max_age) {
+                Some(Ok(realm)) => {
+                    shielded.insert(realm);
+                }
+                Some(Err(lapsed)) => expired.push(lapsed),
+                None => {}
             }
         }
         (shielded, expired)
+    }
+
+    /// ★ F7-7, (dd)'s CURE (ruling PH72; the step 1 plan's §3.102 item 3 (b)): THE WANTED REALMS — in ONE walk over the
+    /// live hand-overs (the walk that the arrival set makes; no second pass), the arrival set within its age
+    /// ([`SagaRuntimeRes::arriving_dest_realms`], arm C's leak bound) and each realm that a hand-over waits for
+    /// ([`waits_for`]: the realm of its flushed place, its thing's holder `dead`). Both are reasons to want a realm alive
+    /// for an arrival, so both join arm C, and a want flows up the realm's whole chain. `dead` is the reconciler's own
+    /// death (the latch, or the launcher's word), so the want and arm B read one death: at the sweep where a dead head
+    /// leaves arm B, the wait wants the realm, its dead head is force-reaped, its cell stays, and the next sweep starts
+    /// the realm again by the launcher's fenced mint. `max_age == 0` disarms arm C whole, the wait too (the inert
+    /// default: no reconciler sweeps).
+    ///
+    /// **Example.** A player walks from System 7 into its planet, the promote is late, and the planet's computer dies
+    /// 3 s after the hand-over began (past the shield's age). The sweep wants the planet; the planet starts again on a new
+    /// computer, and the player lands there.
+    #[must_use]
+    pub fn wanted_realms(
+        &self,
+        now: UniverseTick,
+        max_age: u64,
+        dir: &DirectoryCore,
+        dead: &dyn Fn(NodeId) -> bool,
+    ) -> WantedRealms {
+        let mut wanted = WantedRealms::default();
+        if max_age == 0 {
+            return wanted; // disarmed
+        }
+        for (transfer, live) in self.sagas.iter() {
+            match shield_of(*transfer, live, now, max_age) {
+                Some(Ok(realm)) => {
+                    wanted.realms.insert(realm);
+                }
+                Some(Err(lapsed)) => wanted.expired.push(lapsed),
+                None => {}
+            }
+            if let Some(realm) = waits_for(live, dir, dead) {
+                wanted.realms.insert(realm);
+                wanted.waits += 1;
+            }
+        }
+        wanted
     }
 
     /// Operator-facing view of every live (in-flight) saga — the admin snapshot's

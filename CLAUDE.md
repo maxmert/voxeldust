@@ -930,6 +930,37 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     missing record reads as no owner), its design and gates first (the step 1 plan's §3.102), which reads first what
     F7-1's part (c) and F8-1 already do for such a hand-over; then its red run; FOUND AT THE FETCH: the remote `perf` is
     still at `bb601bdd`.
+    ★ PH72's BUILD, F7-7 (2026-12-20; the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's word; no
+    new field or arm): THE DESIGN FOUND THE RESUME BUILT ALREADY (D-37's cell 2 with F7-1's frame, F8-1's latch and
+    F8-2's kept key; part (a) no build), AND THE GAP ANOTHER ONE: a dead realm comes back only where something wants it,
+    and the arrival shield (56 ticks at 20 Hz) ends before the latch of a later death; so A HAND-OVER THAT WAITS FOR THE
+    OWNER OF ITS THING'S REALM WANTS THAT REALM ALIVE (`SagaRuntimeRes::wanted_realms`: in the walk that builds the
+    arrival set, a hand-over in `Promoting` with a flushed place whose thing's record names a dead holder, latched or
+    retired, wants the realm of its flushed place; no age bound; the gauge `arrival_waits_gauge`) AND A MISSING RECORD
+    READS AS NO OWNER (the deadline scan's holder an `Option`); (dd) and (uuuuu) CURED: gates 1 to 3 FAILED on the
+    scaffold as predicted and PASS (the planet starts again 1 tick after the latch, the player re-homes to its new shard
+    28 ticks after it; before: never); gate 2's case (h) ADDED before the first run; gate 5 FAILED AS WRITTEN on the
+    scaffold (the run's end, not the re-home: the walker crosses back into System 7), CORRECTED, then PASSES (the
+    re-home lands the walker at the spare at tick 257); the two controls FAILED as predicted; vd-sim 958, vd-node 296,
+    vd-harness 122 and vd-connection-plane 318 PASS; the pins 19 PASS and 4 red by design; the sweep's run 28 is run 27
+    seed for seed (113 red seeds, each one with a registered item); vd-tests whole 223 PASS and 10 red by design;
+    clippy's first run FAILED on one `Instant::now` in the new cost reading (NOT PREDICTED), CORRECTED; clippy clean;
+    THE COST MEASURED: about 30 to 35 ns for each hand-over in `Promoting` with a flushed place at each sweep of the
+    reconciler (0.3 to 0.35 ms a tick at 10 000), no message; read in the code, NOT RUN: the leak bound's end now
+    completes (a killed destination comes back, and the thing re-homes there); registered (qqqqqqq) (the cell after an
+    orchestrator's restart) and (rrrrrrr) (a thing that no receiver lands makes its realm boot again at each cycle; a
+    mixed build only); owed: HR5's coverage, the cluster gates; NEXT: class 3's F7-8 ((kk), (eeeeeee), (fffffff)), its
+    design first.
+    ★ PH73 (2026-12-20, "Commit, push and proceed."): F7-7 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `5db556c5` with no rebase; each "NOT COMMITTED" of F7-7 now reads "committed and pushed on PH73's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F7-8, (kk) with (eeeeeee) and
+    (fffffff) (the keys of a node that dies for good stay for ever, so no shard can hold its hulls again, and their rows
+    cost a read at each tick; after a reaper's revoke the first realm that asks takes the key, also with an older row; a
+    crash window can release the only row of a hull whose key stays with a dead node; the cure: the force-reap of a dead
+    node revokes each key that it held, with F7-3's kept fence, and the grant after such a revoke goes to the realm that
+    held the key), its design and gates first (the step 1 plan's §3.103), which reads first whether a static node exists
+    in a real cluster and what F8-2's launcher's reaper already revokes; then its red run; FOUND AT THE FETCH: the
+    remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

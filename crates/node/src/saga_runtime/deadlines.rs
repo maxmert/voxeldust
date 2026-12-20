@@ -235,10 +235,10 @@ pub(crate) fn scan_deadlines(
 /// [`scan_deadlines`] with the launcher's word: `retired` states each node that the launcher minted and that runs no
 /// more. ★ F8-2 PART (c) (ruling PH61; the step 1 plan's §3.91 item 3 (c)): at each due deadline of a hand-over, each
 /// of its parties that the launcher states retired is latched dead with its anchor at that deadline
-/// ([`LivenessTracker::latch_retired`](super::LivenessTracker::latch_retired)). The parties are the holder of its
-/// thing, its source, its destination and the owner of the lower realm of its crossing (the realm of the flushed
-/// place). So F8-1's dead-shard rules read one death, whether a run of notices or the launcher's word gave it, and a
-/// retired node is never a re-home's target.
+/// ([`LivenessTracker::latch_retired`](super::LivenessTracker::latch_retired)). The parties are its source, its
+/// destination, the holder of its thing (where its record names one: ★ F7-7, a missing record reads as no owner) and
+/// the owner of the lower realm of its crossing (the realm of the flushed place). So F8-1's dead-shard rules read one
+/// death, whether a run of notices or the launcher's word gave it, and a retired node is never a re-home's target.
 ///
 /// **Example.** A ship's crossing into System 7 committed, and System 7's computer died with the cloud's pod; nothing is
 /// ever sent to it, so no notice comes. At the hand-over's next deadline the launcher's word latches System 7's dead
@@ -268,11 +268,13 @@ pub(crate) fn scan_deadlines_with(
         if now.0.saturating_sub(live.since.0) >= deadline_for(&live.state, &tuning) {
             live.since = now; // re-arm BEFORE delivery — one fire per window, never a per-tick storm
             // The CURRENT directory owner of the subject (the re-home liveness check keys on THIS, not the
-            // stale `ctx.dest`, so a re-home fires AT MOST once — the next fire sees the live target). The
-            // `ctx.dest` fallback covers a (transient) subject with no directory record. `dir.head` is a
-            // shared reborrow disjoint from `runtime.sagas.iter_mut()` (dir is a separate param).
+            // stale `ctx.dest`, so a re-home fires AT MOST once — the next fire sees the live target). `dir.head` is a
+            // shared reborrow disjoint from `runtime.sagas.iter_mut()` (dir is a separate param). ★ F7-7, (uuuuu)'s CURE
+            // (ruling PH72; the step 1 plan's §3.102 item 3 (c)): a missing record reads as NO OWNER. The old fallback
+            // to `ctx.dest` read a dead first destination as the holder of a thing that no shard holds (a loose thing,
+            // for which it was written, never reaches D-37's cell 2, and `ctx.dest` is a party below anyway).
             let head = dir.head(live.ctx.subject);
-            let subject_owner = head.map_or(live.ctx.dest, |r| r.authority.node());
+            let subject_owner = head.map(|r| r.authority.node());
             // The forward-re-home target's ONLY lawful value (see `select_rehome_target`): the live
             // directory owner of the stashed pose's OWN realm — the node whose `place_arriving_pose`
             // accepts that frame. Resolved from the SAME fenced directory as every authority answer.
@@ -284,8 +286,12 @@ pub(crate) fn scan_deadlines_with(
             // ★ F8-2 PART (c) (ruling PH61; §3.91 item 3 (c)): the launcher's word latches each retired party, before
             // any rule below reads the latch. `liveness` is a field of `runtime` disjoint from `sagas` (a sound partial
             // borrow, as `roster`'s).
-            let parties = [subject_owner, live.ctx.source, live.ctx.dest];
-            for party in parties.into_iter().chain(pose_realm_owner) {
+            let parties = [live.ctx.source, live.ctx.dest];
+            for party in parties
+                .into_iter()
+                .chain(subject_owner)
+                .chain(pose_realm_owner)
+            {
                 runtime.liveness.latch_retired(party, now, retired(party));
             }
             // The dead-aware deadline event: a re-drive toward a CONFIRMED-DEAD participant becomes a

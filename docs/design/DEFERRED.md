@@ -14701,6 +14701,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   frame, so only a live owner of that realm can place it; the saga keeps the pose and the bytes and parks until that
   realm has a live owner again (D-37 slice 4). For a hull and for an occupant alike (a hull that enters a planet's realm
   from its star system);
+  ★ CURED BY F7-7 (2026-12-20, PH72's build; the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's
+  word): the resume was built already (D-37's cell 2 re-homes the thing to the live owner of the realm of its flushed
+  place; F7-1's frame, F8-1's latch and F8-2's kept key; RUN by the N6 pin and by G-DD-PLAYER, where the re-home lands
+  the walker at the spare at tick 257). F7-7 makes the dead realm come back where nothing else wants it: a hand-over in
+  `Promoting` whose thing's record names a dead holder wants the realm of its flushed place, so the reconciler starts
+  that realm again, and the hand-over re-homes there. RUN: G-DEST-DIES-LATE (the spin-up 1 tick and the re-home 28 ticks
+  after the latch; before F7-7, none) PASSES.
   (ee) the steps with no live holder after a destination's death (32–34 steps in the rig, the tolerance 100): the
   death's confirmation and the saga's abort budget (D-37); for that time the thing flies with no parent to author it;
   (ff) ★ A LOSS PATH (read for F1, older than F1 and not changed by it): an exterior that its destination refuses after
@@ -15549,6 +15556,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   hand-over's first destination (`map_or(ctx.dest, ..)`). So a re-homed hand-over whose record went fires its re-home
   again, and it ends only by a lost commit (`CasLost`). F6-2's rule acts first where the session ended; the misreading
   of a missing record stays.
+  ★ CURED BY F7-7 (2026-12-20, PH72's build; the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's
+  word): the scan reads the thing's holder only where its record names one; with no record, D-37's cell 2 acts on no
+  death, and F6-2's rule ends the hand-over when its session's head goes. RUN: G-NO-OWNER (a) (the hand-over stays open
+  and fires no commit) FAILED before and PASSES; (b) and (c) PASS.
   (vvvvv) A COPY THAT WAITS FOR THE DIRECTORY ASKS AT EACH TICK (older; read in the code, NOT RUN as a cost):
   `request_pending_grants` passes over the shard's copies at each tick and sends one message for each copy that waits
   for its grant, its head or its revoke, also while the orchestrator's link is cut. Before F6-2 an input slot whose
@@ -16128,6 +16139,34 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   and the gateway dies before the player's input reaches the planet. The planet keeps the player's body with nobody at
   its stick.
   ⬜ NOT RUN: HR5's coverage of F7-6, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH72's build; the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's word): F7-7,
+  A HAND-OVER THAT WAITS FOR THE OWNER OF ITS THING'S REALM WANTS THAT REALM ALIVE, AND A MISSING RECORD READS AS NO
+  OWNER (`SagaRuntimeRes::wanted_realms`, `WantedRealms`, the gauge `RlmReconcilerRes::arrival_waits_gauge`; the
+  deadline scan's holder an `Option`). (dd) and (uuuuu) CURED. No field, arm, value or minor on the wire, no row and no
+  message. Gates 1 to 3 FAILED on the scaffold as predicted and PASS; gate 5 FAILED AS WRITTEN at its first run on the
+  scaffold (the run's end, not the re-home), CORRECTED, then PASSES; the two controls FAILED as predicted. vd-sim 958,
+  vd-node 296, vd-harness 122 and vd-connection-plane 318 PASS; the pins 19 PASS and 4 red by design; the sweep's run 28
+  is run 27 seed for seed (113 red seeds, each one with a registered item); vd-tests whole 223 PASS and 10 red by
+  design; clippy's first run FAILED on one `Instant::now` in the new cost reading (NOT PREDICTED), CORRECTED; clippy
+  clean. The cost (MEASURED): about 30 to 35 ns for each hand-over in `Promoting` with a flushed place, at each sweep of
+  the reconciler.
+  (qqqqqqq) THE CELL AFTER AN ORCHESTRATOR'S RESTART (§3.102 item 7; read in the code, NOT RUN): the reconciler's
+  ledger lives in RAM and starts empty after a restart (D-6), and a want can act only on a cell that the ledger holds. A
+  dead realm that nothing demands has no cell after a restart, and the want holds only the realm's id, not its lineage
+  (`RealmCoord`), so it cannot make the cell. So where the orchestrator starts again while a hand-over waits for such a
+  realm, the realm does not come back until a demand makes its cell (a parent's area of interest, a login). Class 3.
+  Example: the orchestrator restarts while a player waits for its dead planet, and no other player is near that planet;
+  the player waits until it logs out.
+  (rrrrrrr) THE WANT AND A THING THAT NO RECEIVER LANDS (§3.102 item 9; read in the code, NOT RUN): where the realm that
+  F7-7's want starts cannot land the thing after the commit (a kind with no row in a mixed build, D-31), its new shard
+  holds nothing, reports itself empty and is killed after its dwell; its node is retired, so the want starts the realm
+  again. So the realm boots again once in each cycle of at least the reconciler's dwell (80 ticks, 4 s at 20 Hz), for
+  as long as the hand-over waits; before F7-7 the hand-over waited with no boot. Today no such hand-over starts (the
+  source asks the table of kinds first, PH34), so only a mixed build (D-31's floor, owed) reaches it. Class 4.
+  Example: a cluster runs two builds; a thing of a new kind crosses from System 7 into its planet, and the planet's
+  shard dies after the commit; the planet's new shard has the older build, which has no row for that kind; the planet
+  boots again at most once each 4 s until the hand-over ends.
+  ⬜ NOT RUN: HR5's coverage of F7-7, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

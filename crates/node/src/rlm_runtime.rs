@@ -145,6 +145,10 @@ pub struct RlmReconcilerRes {
     /// hand-off is wedged and a player may have been dropped onto the orphan-recovery path — the loudest
     /// number in this struct, and 0 in every healthy run.
     pub arrivals_shield_expired: u64,
+    /// ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 3 (b)): how many hand-overs want a realm RIGHT NOW because they
+    /// wait for its owner (the thing's holder dead, the thing's flushed place in that realm; last sweep's gauge). 0 on a
+    /// healthy run.
+    pub arrival_waits_gauge: u64,
     /// Which hand-offs have already been alarmed about, so a wedged one alarms once rather than every
     /// sweep forever. Pruned each sweep to the still-expiring set — bounded by the live saga count.
     arrivals_shield_expired_seen: std::collections::BTreeSet<vd_core::TransferId>,
@@ -206,6 +210,7 @@ impl RlmReconcilerRes {
             arrival_shield_vetoes: 0,
             arrival_shield_gauge: 0,
             arrivals_shield_expired: 0,
+            arrival_waits_gauge: 0,
             arrivals_shield_expired_seen: std::collections::BTreeSet::new(),
         }
     }
@@ -777,10 +782,16 @@ pub fn reconcile_realm_lifecycle(
     // runtime's index (one lookup a key); the launcher's reaper leaves them to their hand-overs.
     let owned = |key: DirectoryKey| runtime.owns(key);
     // THE ARRIVAL SET, read from the same saga runtime this system already borrows, on the same tick,
-    // right after `drive_sagas_core` produced it. No message to lose, no countdown to beat.
-    let (arriving, expired) = runtime.arriving_dest_realms(now, rlm.tuning().arrival_shield_ticks);
-    rlm.report_expired_arrivals(&expired);
-    rlm.reconcile_and_drive(&mut dir.0, &dead, &owned, now, &arriving);
+    // right after `drive_sagas_core` produced it. No message to lose, no countdown to beat. ★ F7-7 (ruling PH72; the
+    // step 1 plan's §3.102 item 3 (b)): with each realm that a hand-over waits for, by the sweep's own death (the latch
+    // or the launcher's word, as `reconcile_and_drive` reads it).
+    let wanted = {
+        let gone = |node: NodeId| runtime.is_node_latched_dead(node) | rlm.retired(node);
+        runtime.wanted_realms(now, rlm.tuning().arrival_shield_ticks, &dir.0, &gone)
+    };
+    rlm.report_expired_arrivals(&wanted.expired);
+    rlm.arrival_waits_gauge = wanted.waits;
+    rlm.reconcile_and_drive(&mut dir.0, &dead, &owned, now, &wanted.realms);
     // RLM 5f-4c: republish the live spawned-node roster so the clock broadcast (next tick) reaches every
     // demand-spawned shard — a node spawned in THIS sweep is included immediately, a reaped one drops next
     // sweep. Assigned (not merged) so the set can only shrink when the roster does (no unbounded growth).

@@ -170,7 +170,7 @@ pub(crate) fn rehome_event_for(
     now: UniverseTick,
     roster: &BTreeMap<NodeId, ShardProfile>,
     req: &CapRequest,
-    subject_owner: NodeId,
+    subject_owner: Option<NodeId>,
     pose_realm_owner: Option<NodeId>,
     dest_adopted: bool,
     reassign_horizon: u64,
@@ -294,28 +294,39 @@ pub(crate) fn rehome_event_for(
         // the target's ack and, for a player, its picture's delivery come; ★ D-36 CURED by F4: each re-drive tells the
         // gateway where the player is). Checking `ctx.dest` would re-home EVERY fire (it stays
         // dead forever), bumping the fence past the journal-gated adopt into a FenceMismatch.
-        SagaState::Promoting { .. } => match party_death(
-            liveness,
-            dead_observed_since,
-            // Keyed by subject_owner (the committed dead dest); a Promoting saga only ever times this
-            // one participant, but the keyed anchor keeps the budget honest if the owner ever changes.
-            subject_owner,
-            now,
-            budget,
-            reassign_horizon,
-        ) {
-            PartyDeath::Past => {
-                match select_rehome_target(req, pose_realm_owner, roster, liveness) {
-                    Some(target) => SagaEvent::ReHomeTo { target },
-                    None => SagaEvent::Timeout, // no capable live target → stay parked
-                }
-            }
-            // A cheap re-drive while the budget and the horizon accrue (a dead dest won't ack).
-            PartyDeath::Waiting => SagaEvent::Timeout,
-            PartyDeath::Alive => {
-                *dead_observed_since = None; // dest healthy/recovered → clear stale budget, re-drive
+        SagaState::Promoting { .. } => match subject_owner {
+            // ★ F7-7, (uuuuu)'s CURE (ruling PH72; the step 1 plan's §3.102 item 3 (c)): NO RECORD, NO OWNER, so no death
+            // to read. While a hand-over names a key no reaper revokes it (F8-2), so the record of a durable thing goes
+            // only by its holder's own revoke (a log-out), and F6-2's rule ends the hand-over when the session's head
+            // goes too. Before F7-7 the scan read the dead first destination here, re-homed toward the realm of the
+            // flushed place, and the commit lost (`Aborted { CasLost }`).
+            None => {
+                *dead_observed_since = None;
                 SagaEvent::Timeout
             }
+            Some(owner) => match party_death(
+                liveness,
+                dead_observed_since,
+                // Keyed by the owner (the committed dead dest); a Promoting saga only ever times this
+                // one participant, but the keyed anchor keeps the budget honest if the owner ever changes.
+                owner,
+                now,
+                budget,
+                reassign_horizon,
+            ) {
+                PartyDeath::Past => {
+                    match select_rehome_target(req, pose_realm_owner, roster, liveness) {
+                        Some(target) => SagaEvent::ReHomeTo { target },
+                        None => SagaEvent::Timeout, // no capable live target → stay parked
+                    }
+                }
+                // A cheap re-drive while the budget and the horizon accrue (a dead dest won't ack).
+                PartyDeath::Waiting => SagaEvent::Timeout,
+                PartyDeath::Alive => {
+                    *dead_observed_since = None; // dest healthy/recovered → clear stale budget, re-drive
+                    SagaEvent::Timeout
+                }
+            },
         },
         // Every other phase (pre-commit + the forward-only Swapping/Releasing tail + the transient ReHoming
         // CAS-in-flight) → the idempotent Timeout re-drive.

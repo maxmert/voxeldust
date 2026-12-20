@@ -44,7 +44,7 @@ use vd_core::glam::DVec3;
 use vd_core::pose::{FrameRef, RealmId, StampedPose};
 use vd_core::realm_coord::RealmCoord;
 use vd_core::realm_path::{RealmKindTag, RealmLevel, RealmPath};
-use vd_core::{EntityId, EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
+use vd_core::{EntityId, EpochId, Fence, MsgId, NodeId, SessionId, TransferId, UniverseTick};
 
 // ---- the cast -----------------------------------------------------------------------------------
 
@@ -242,18 +242,21 @@ fn promote_ack() -> Inbound {
 
 /// The source shard shipping its authoritative pose (the second half of the pose-before-promote gate).
 fn source_flush() -> Inbound {
+    source_flush_in(FrameRef::SystemSpace {
+        system_seed: SYSTEM_SEED,
+    })
+}
+
+/// [`source_flush`] with its place in `frame`. ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 4, gate 3): a
+/// downward crossing ships its place in the child's own frame (`stub::conversion::flush_pose_for_dest`), so a crossing
+/// from the system into the planet ships it in the planet's frame.
+fn source_flush_in(frame: FrameRef) -> Inbound {
     wire(
         SOURCE,
         &InterShardFlow::TransferAck(TransferAck::SourceFlushed {
             transfer_id: XFER,
             step_id: FLUSH_SOURCE_STEP,
-            pose: StampedPose::at_rest(
-                FrameRef::SystemSpace {
-                    system_seed: SYSTEM_SEED,
-                },
-                DVec3::new(1.0, 2.0, 3.0),
-                UniverseTick(5),
-            ),
+            pose: StampedPose::at_rest(frame, DVec3::new(1.0, 2.0, 3.0), UniverseTick(5)),
             drained_seq: 42,
             state: vec![],
         }),
@@ -288,6 +291,30 @@ fn crossing_parked_with_no_cover() -> Rig {
 }
 
 fn crossing_parked_after_commit_with(saga: SagaTuning, source_keeps_dest_alive: bool) -> Rig {
+    let cover = if source_keeps_dest_alive {
+        Cover::EveryTick
+    } else {
+        Cover::Never
+    };
+    crossing_parked(saga, cover, source_flush())
+}
+
+/// What wants the destination before and during the crossing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    /// The source's keep-alive at each tick, through the settle and the crossing's steps.
+    EveryTick,
+    /// No demand at all.
+    Never,
+    /// ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 4, gate 3): one demand at the settle's first tick, then none:
+    /// a planet that a player visited a while ago. Its cell stays in the ledger, and the demand's life ends before the
+    /// crossing starts.
+    Once,
+}
+
+/// The fixture: the settle with `cover`, then a real crossing through the commit and the demote, with `flush` as the
+/// source's flushed place.
+fn crossing_parked(saga: SagaTuning, cover: Cover, flush: Inbound) -> Rig {
     let mut rig = Rig::with_saga(saga);
     rig.tick(vec![]); // tick 1 — the clock starts
 
@@ -316,8 +343,8 @@ fn crossing_parked_after_commit_with(saga: SagaTuning, source_keeps_dest_alive: 
     // a demand here would leave its own freshness window covering the destination for long after, and
     // the test would then be measuring that window rather than the shield.
     let settle = RlmTuning::cloud(20).min_dwell_ticks() + 5;
-    for _ in 0..settle {
-        let frames = if source_keeps_dest_alive {
+    for i in 0..settle {
+        let frames = if (cover == Cover::EveryTick) | ((cover == Cover::Once) & (i == 0)) {
             vec![demand(&planet_coord(), DemandVerb::KeepAlive, rig.now())]
         } else {
             vec![]
@@ -329,7 +356,7 @@ fn crossing_parked_after_commit_with(saga: SagaTuning, source_keeps_dest_alive: 
     // destination demand-alive every tick (its in-flight latch is held).
     rig.start_crossing();
     let ka = |rig: &Rig| {
-        if source_keeps_dest_alive {
+        if cover == Cover::EveryTick {
             vec![demand(&planet_coord(), DemandVerb::KeepAlive, rig.now())]
         } else {
             vec![]
@@ -367,7 +394,7 @@ fn crossing_parked_after_commit_with(saga: SagaTuning, source_keeps_dest_alive: 
         })),
     );
     // THE COMMIT: both gate halves land, the CAS wins in-process, authority flips to DEST.
-    step(&mut rig, Some(source_flush()));
+    step(&mut rig, Some(flush));
     assert_eq!(
         rig.world
             .resource::<DirectoryRes>()
@@ -612,5 +639,170 @@ fn a_healthy_crossing_keeps_the_planet_alive_all_the_way_to_done() {
     assert!(
         rig.realm_head(TO_REALM).is_some(),
         "the planet is still running under the arrived player"
+    );
+}
+
+// ---- ★ F7-7: a hand-over that waits for the owner of its thing's realm wants that realm alive -----------------------
+
+/// ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 4, gates 3 and 4): a crossing from the system into the planet,
+/// parked after its commit, with its flushed place in the planet's own frame, and the planet wanted once at the
+/// settle's first tick (no other demand and no empty report follows).
+fn crossing_into_a_planet_visited_once() -> Rig {
+    crossing_parked(
+        SagaTuning::default(),
+        Cover::Once,
+        source_flush_in(FrameRef::PlanetCentered {
+            planet_seed: PLANET_SEED,
+        }),
+    )
+}
+
+/// One notice of the orchestrator's transport: a send toward the planet's shard could not be delivered (the rig's
+/// liveness latches a death at the first notice).
+fn dest_unreachable() -> Inbound {
+    Inbound::NodeUnreachable {
+        to: DEST,
+        class: MsgClass::Saga,
+        undelivered: MsgId(0),
+    }
+}
+
+/// The longest wait, in ticks after the latch, for the reconciler to ask the spawner for the planet again.
+const SPIN_MOST_TICKS: u64 = 3;
+
+/// The longest wait, in ticks after the latch, for the hand-over to re-home the player to the planet's new shard.
+const REHOME_MOST_TICKS: u64 = 48;
+
+/// What the planet's death leads to: the tick of the spin-up and the tick of the re-home, each counted from the latch.
+#[derive(Debug, PartialEq, Eq)]
+struct AfterTheDeath {
+    spin: Option<u64>,
+    rehome: Option<u64>,
+}
+
+/// The planet's shard dies: one notice latches it at tick L (no frame comes from it after L, as before). Then the rig
+/// runs [`REHOME_MOST_TICKS`] ticks with no frame. When the reconciler mints a node for the planet, the node registers
+/// the planet's head at once (modelled as a booted shard's grant, at fence 2, past the reaped head's fence 1). Returns
+/// the ticks after L of the spin-up and of the re-home to the minted node (the player's record names it, and the
+/// hand-over waits in `Promoting` with it as its re-home's target).
+fn the_planet_dies(rig: &mut Rig) -> AfterTheDeath {
+    let spins = rig.rlm().spins_requested;
+    rig.tick(vec![dest_unreachable()]);
+    let latch = rig.now().0;
+    let mut after = AfterTheDeath {
+        spin: None,
+        rehome: None,
+    };
+    let mut minted = None;
+    for _ in 0..REHOME_MOST_TICKS {
+        rig.tick(vec![]);
+        let at = rig.now().0 - latch;
+        if (after.spin.is_none()) & (rig.rlm().spins_requested > spins) {
+            after.spin = Some(at);
+            let node = rig
+                .rlm()
+                .live_nodes()
+                .into_iter()
+                .next()
+                .expect("the spawner minted a node for the planet");
+            rig.grant(DirectoryKey::Realm(TO_REALM), node, Fence(2));
+            minted = Some(node);
+        }
+        let record = rig
+            .world
+            .resource::<DirectoryRes>()
+            .0
+            .head(subject())
+            .map(|r| r.authority);
+        let waits = minted.is_some_and(|node| {
+            rig.saga_states().iter().any(|s| {
+                s.starts_with("Promoting") & s.contains(&format!("rehome_target: Some({node:?})"))
+            })
+        });
+        if (after.rehome.is_none())
+            & minted.is_some_and(|node| record == Some(AuthorityRef::Shard(node)))
+            & waits
+        {
+            after.rehome = Some(at);
+        }
+    }
+    after
+}
+
+/// ★ G-DEST-DIES-LATE (F7-7; ruling PH72; the step 1 plan's §3.102 item 4, gate 3; written before its run): the planet's
+/// shard dies when the hand-over's arrival shield has expired. Required: (i) within [`SPIN_MOST_TICKS`] of the latch
+/// the reconciler asks the spawner for the planet again (`spins_requested` grows by 1); (ii) within
+/// [`REHOME_MOST_TICKS`] of the latch the hand-over re-homes the player to the minted node. PREDICTED on `5db556c5`:
+/// FAILS at (i) (no spin-up: the planet is not wanted at the latch, so its dead head is force-reaped and its cell
+/// retired) and so at (ii) (no owner of the planet: the hand-over gives `Timeout` at each deadline).
+///
+/// **Example.** A player walks from the star system into its planet, the promote is late, and the planet's computer
+/// dies 3 s after the hand-over began. The orchestrator starts the planet again on a new computer, and the player lands
+/// there from the bytes and the place that the star system flushed.
+#[test]
+fn g_dest_dies_late_a_waiting_hand_over_starts_its_dead_realm_again() {
+    let mut rig = crossing_into_a_planet_visited_once();
+    for _ in 0..200 {
+        if rig.rlm().arrivals_shield_expired == 1 {
+            break;
+        }
+        rig.tick(vec![]);
+    }
+    assert_eq!(
+        (rig.rlm().arrivals_shield_expired, rig.rlm().spins_requested),
+        (1, 0),
+        "the fixture: the shield expired, and nothing has started the planet yet"
+    );
+    let after = the_planet_dies(&mut rig);
+    println!(
+        "  reading [G-DEST-DIES-LATE]: {after:?}; the wait gauge {}, the force-reaps {}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().force_reaps
+    );
+    let spin_ok = after.spin.is_some_and(|t| t <= SPIN_MOST_TICKS);
+    let rehome_ok = after.rehome.is_some_and(|t| t <= REHOME_MOST_TICKS);
+    assert_eq!(
+        (spin_ok, rehome_ok),
+        (true, true),
+        "[G-DEST-DIES-LATE] (i) the spin-up and (ii) the re-home, each in its bound: {after:?}; the wait gauge {}, \
+         the force-reaps {}, the hand-overs {:?}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().force_reaps,
+        rig.saga_states()
+    );
+}
+
+/// ★ G-DEST-DIES-EARLY (F7-7; ruling PH72; the step 1 plan's §3.102 item 4, gate 4; written before its run): gate 3 with
+/// the death 2 ticks after the hand-over parks (inside the shield's age). Required: as gate 3. PREDICTED on `5db556c5`:
+/// PASSES (arm C, the shield, wants the planet at the latch).
+///
+/// **Example.** A player walks from the star system into its planet, and the planet's computer dies right after the
+/// commit. The orchestrator starts the planet again on a new computer, and the player lands there.
+#[test]
+fn g_dest_dies_early_the_shield_starts_the_dead_realm_again() {
+    let mut rig = crossing_into_a_planet_visited_once();
+    rig.tick(vec![]);
+    rig.tick(vec![]);
+    assert_eq!(
+        (rig.rlm().arrivals_shield_expired, rig.rlm().spins_requested),
+        (0, 0),
+        "the fixture: the shield holds, and nothing has started the planet yet"
+    );
+    let after = the_planet_dies(&mut rig);
+    println!(
+        "  reading [G-DEST-DIES-EARLY]: {after:?}; the wait gauge {}, the force-reaps {}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().force_reaps
+    );
+    let spin_ok = after.spin.is_some_and(|t| t <= SPIN_MOST_TICKS);
+    let rehome_ok = after.rehome.is_some_and(|t| t <= REHOME_MOST_TICKS);
+    assert_eq!(
+        (spin_ok, rehome_ok),
+        (true, true),
+        "[G-DEST-DIES-EARLY] (i) the spin-up and (ii) the re-home, each in its bound: {after:?}; the wait gauge {}, \
+         the force-reaps {}, the hand-overs {:?}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().force_reaps,
+        rig.saga_states()
     );
 }

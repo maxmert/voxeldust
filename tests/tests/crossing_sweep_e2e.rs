@@ -3711,6 +3711,107 @@ fn n7_tape(seed: u64) -> Vec<Fault> {
     }]
 }
 
+/// ★ F7-7 (ruling PH72; the step 1 plan's §3.102 item 4, gate 5; the track's decision under PH30, as H28 aims N7's
+/// crash): THE WALKER'S COMMIT INTO THE PLANET AND ITS PROMOTE. In a run of `seed` on the planet rig with no fault: (a)
+/// the first tick at which the walker's record names the planet's shard after it named System 7's shard (the commit of a
+/// crossing into the planet), and (b) the first tick after (a) at which the planet's shard simulates the walker (its
+/// owned copy). A run with a fault is the same run up to the fault's tick, so a death at the next tick meets the walker
+/// in that step of its hand-over. `None` where the walker does not come back into the planet within the motion.
+fn walker_into_the_planet(seed: u64) -> Option<(u64, u64)> {
+    let mut sweep = Sweep::boot_planet(seed);
+    sweep.seed_crate();
+    let walker = sweep
+        .things
+        .iter()
+        .position(|thing| thing.kind == Kind::Player)?;
+    let entity = sweep.things[walker].entity;
+    let mut left = false;
+    let mut commit = None;
+    while sweep.t < MOTION_TICKS {
+        let t = sweep.t;
+        sweep.tick(&[], false);
+        let holder = vd_tests::rigs::head_of(&mut sweep.topo, DirectoryKey::Entity(entity))
+            .map(|record| record.authority.node());
+        match (holder, commit) {
+            (Some(SHARD), None) => left = true,
+            (Some(DEST), None) if left => commit = Some(t),
+            _ => {}
+        }
+        if let Some(at) = commit
+            && sweep.hold_on(DEST, Kind::Player, entity).simulates
+        {
+            return Some((at, t));
+        }
+    }
+    None
+}
+
+/// ★ F7-7 (gate 5): the first seed of the planet rig's default part 0 and on whose walker comes back into the planet
+/// within the motion, with its two ticks ([`walker_into_the_planet`]).
+fn dd_player_seed() -> (u64, (u64, u64)) {
+    let first = DEFAULT_BASE ^ (1 << 32);
+    (first..first + 16)
+        .find_map(|seed| walker_into_the_planet(seed).map(|ticks| (seed, ticks)))
+        .expect("a walker of the planet rig comes back into the planet within the motion")
+}
+
+/// ★ F7-7 (gate 5's reading (i), CORRECTED after its first run on `5db556c5`; the step 1 plan's §3.102 item 9): in a run
+/// of `seed` with `tape` (the same run as [`run_sweep`]'s, tick for tick, through the motion and the tape), the first
+/// tick at or after `death` at which the walker's record names the spare and the spare simulates the walker: the
+/// re-home's landing. `None` where it does not come before the motion and the tape end.
+fn walker_lands_at_the_spare(seed: u64, tape: &[Fault], death: u64) -> Option<u64> {
+    let mut sweep = Sweep::boot_planet(seed);
+    sweep.seed_crate();
+    let walker = sweep
+        .things
+        .iter()
+        .position(|thing| thing.kind == Kind::Player)?;
+    let entity = sweep.things[walker].entity;
+    let tape_end = tape.iter().map(Fault::end).max().unwrap_or(0);
+    while sweep.t < MOTION_TICKS.max(tape_end + 1) {
+        let t = sweep.t;
+        let settling = t >= MOTION_TICKS;
+        sweep.tick(tape, settling);
+        if (t < death) | !sweep.shards.contains_key(&SPARE) {
+            continue;
+        }
+        let record = vd_tests::rigs::head_of(&mut sweep.topo, DirectoryKey::Entity(entity))
+            .map(|record| record.authority.node());
+        if (record == Some(SPARE)) && sweep.hold_on(SPARE, Kind::Player, entity).simulates {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// ★ G-DD-PLAYER (F7-7; ruling PH72; the step 1 plan's §3.102 item 4, gate 5; written before its run): the planet's
+/// shard dies for good at the tick after `aimed`, and the spare takes the planet 60 ticks after the death. Required: (i)
+/// ★ CORRECTED after the first run (§3.102 item 9; the first form, "at the run's end the spare simulates the walker",
+/// FAILED AS WRITTEN: the walker walks on after its re-home and crosses back into System 7): at a tick after the death
+/// the walker's record names the spare and the spare simulates the walker (the re-home's landing,
+/// [`walker_lands_at_the_spare`]); (ii) and (iii) every red is "N2" (no red of L1, L2, L3 or L5 names the walker, and
+/// each other red is N2, the walker's stale picture, registered, P7).
+fn g_dd_player(aimed: impl Fn((u64, u64)) -> u64, gate: &str) {
+    let (seed, ticks) = dd_player_seed();
+    let at = aimed(ticks) + 1;
+    let tape = vec![Fault::Death { node: DEST, at }];
+    let landed = walker_lands_at_the_spare(seed, &tape, at);
+    let (outcome, _) = run_sweep(Rig::Planet, seed, Some(tape));
+    println!("{}", report(&outcome));
+    println!(
+        "  reading [{gate}]: seed {seed:#x}, the commit and the promote at {ticks:?}, the death at {at}, the re-home's \
+         landing at the spare at {landed:?}"
+    );
+    let items: Vec<String> = outcome.reds.iter().map(item_of).collect();
+    let other: Vec<&String> = items.iter().filter(|item| item.as_str() != "N2").collect();
+    assert_eq!(
+        (landed.is_some(), other),
+        (true, Vec::<&String>::new()),
+        "[{gate}] seed {seed:#x}, the commit and the promote at {ticks:?}, the death at {at}: (i) the re-home lands the \
+         walker at the spare (at tick {landed:?}); (ii, iii) every red is N2: items {items:?}"
+    );
+}
+
 /// Run one seed and catch a panic of the harness or of a node as a red.
 fn run_caught(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
     let tape_seen = tape.clone().unwrap_or_else(|| {
@@ -4370,6 +4471,29 @@ fn g_n7_stick_a_new_life_tells_the_hull_where_it_is_and_the_stick_moves_it() {
         stats.child_drive_misrouted,
         stats.lineage_stated,
     );
+}
+
+/// ★ G-DD-PLAYER (a) (F7-7; ruling PH72; the step 1 plan's §3.102 item 4, gate 5): the planet's shard dies at the tick
+/// after the walker's commit into the planet (its record names the planet's shard, and the promote has not landed).
+/// Required: as [`g_dd_player`]. PREDICTED on `5db556c5`: PASSES (D-37's cell 2, F7-1's frame, F8-1 and F8-2: the
+/// re-home lands the walker at the spare, from the bytes and the place that System 7 flushed).
+///
+/// **Example.** A player walks from System 7 down into the home planet, and the planet's computer dies right after the
+/// commit. Another computer takes the planet, and the player lands there.
+#[test]
+fn g_dd_player_a_the_planet_dies_after_the_commit_into_it() {
+    g_dd_player(|(commit, _)| commit, "G-DD-PLAYER (a)");
+}
+
+/// ★ G-DD-PLAYER (b) (F7-7; ruling PH72; the step 1 plan's §3.102 item 4, gate 5): the planet's shard dies at the tick
+/// after it first simulates the walker that crossed into it (its promote landed). Required: as [`g_dd_player`].
+/// PREDICTED on `5db556c5`: PASSES.
+///
+/// **Example.** A player walks from System 7 down into the home planet, the planet takes the player up, and the
+/// planet's computer dies in the next tick. Another computer takes the planet, and the player lands there.
+#[test]
+fn g_dd_player_b_the_planet_dies_after_the_promote() {
+    g_dd_player(|(_, promote)| promote, "G-DD-PLAYER (b)");
 }
 
 /// ★ PINNED N9, A CRATE WAITS FOR A DEAD GALAXY (class 3; CURED by F8-1, the step 1 plan's §3.89): a crate's hand-over

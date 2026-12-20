@@ -14814,6 +14814,299 @@ of a D-3 number that the orchestrator already has) and one field to a copy's own
   any more, and the gateway dies before the player's input reaches the planet. The planet keeps the player's body with
   nobody at its stick.
 
+### 3.102 PH72: F7-7, (dd) and (uuuuu): a hand-over that waits for the owner of its thing's realm wants that realm alive for as long as it waits, and a missing record reads as no owner (2026-12-20; ruling PH72; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH73's word. PH72's word is "Commit, push, and proceed", and the plan's next item
+is class 3's F7-7: D-PHYS-1 (dd) and (uuuuu) (§3.88 section 9). Its order (§3.87 item 8): its design and gates first,
+then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run. Item 9 holds the
+runs. Each fact is read in the code and NOT RUN, unless it says RUN. F7-7 adds no field, no arm and no minor on the
+wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F7-7 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-7 changes no law of motion. Its parts name no kind of thing and
+  no kind of realm. Part (b) acts on any hand-over whose thing's holder died, for the realm of the thing's flushed
+  place, whatever that realm is (a planet, a star system, a galaxy, a hull's realm). Part (c) acts on any hand-over of a
+  thing that has a directory record.
+- PH57 and PH61, robust once and for all, robust and scalable: today a player whose destination's shard dies after the
+  commit can wait for ever where nothing else wants the destination realm (fact (e)): no picture and no stick until the
+  player logs out. After F7-7 the realm comes back, and the player lands there. Scalable: no new pass at each tick (item
+  5).
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE RESUME (D-37's cell 2, `saga_runtime::rehome::rehome_event_for`). At each deadline of a hand-over in
+  `Promoting`, the scan reads the death of the holder that the thing's record names (`subject_owner`). Past the abort
+  budget and D-3's reassign horizon (F8-1), the thing goes to the live owner of the realm of its flushed place
+  (`select_rehome_target`). With no live owner the event is `Timeout`, and the scan asks again at the next deadline.
+- (b) THE FRAME (F7-1's correction). Where the thing goes down into a child, the source ships the flushed place in the
+  child's frame (`stub::conversion::flush_pose_for_dest`), so the target is the destination realm's next owner. Where
+  the thing goes up, the target is the source realm's owner.
+- (c) THE KEY STAYS (F8-2). No reaper revokes a key that a live hand-over names. The launcher's reaper
+  (`rlm_runtime::revoke_dead_holder_keys`) revokes the dead shard's `Realm` keys, so a new shard can take the realm.
+- (d) RUN, THE HULL'S FORM: the N6 pin (`g_sweep_pin_n6_a_hull_lost_to_the_reaper_of_a_dead_shard`, the hull rig).
+  System 7's shard dies at tick 827, just after the hull's crossing from the galaxy into System 7 committed; the sweep's
+  spare takes System 7 60 ticks later, and the re-home lands the hull at the spare at tick 977 (F8-2, §3.91 item 8).
+- (e) A DEAD REALM COMES BACK ONLY WHERE SOMETHING WANTS IT. The orchestrator's lifecycle reconciler
+  (`vd_sim::rlm::reconcile`, armed in a demand deployment) starts a realm only where its ledger cell is desired: arm A,
+  a demand within its life (`demand_ttl_ticks`, 4 s: a parent's area of interest, a login); arm B, a running head that
+  did not report itself empty; arm C, an arrival (`SagaRuntimeRes::arriving_dest_realms`). Arm C is the hand-over's own
+  want, and its doc says that "a pending arrival can also START a realm whose shard has vanished"
+  (`rlm::desired_alive`). But arm C:
+  - lasts `arrival_shield_ticks` from the hand-over's opening (`LiveSaga::opened`): `max(abort + 4 · redrive, drain +
+    cooldown + 1)` (`rlm::derive_arrival_shield_ticks`), 56 ticks (2.8 s) at 20 Hz and 76 ticks (1.52 s) at 50 Hz with
+    the shipped saga budgets (8 and 24 ticks);
+  - names `ctx.to_realm`, which is the realm of the flushed place only where the thing goes down;
+  - names nothing in `ReHoming` and in `Promoting { rehome_target: Some(_) }` (`arrival_dest`), so a re-home whose
+    target dies too has no want. At the latch of the destination's death, arm B is off (the head names a dead node:
+    `rlm::running_live`). The latch of a dead node comes about 31 ticks after its death at 20 Hz (§3.101 item 2 (c), RUN
+    for a gateway; the same beats go to each shard), so about 1.5 s; at 50 Hz the same 1.5 s is about 78 ticks
+    (INFERRED, NOT RUN). So at 20 Hz arm C covers a death in the first 25 ticks of a hand-over only, and at 50 Hz it
+    covers none. Where arm A is off too (nothing near the destination demands it), the reconciler force-reaps the dead
+    head (`ForceReap`), retires the cell at the next sweep (no head, not desired, no launch: `reconcile`'s step 4) and
+    starts nothing. Then each deadline of the hand-over gives `Timeout` for ever, and its player has no picture and no
+    stick until its session ends (F6-2). Class 3.
+- (f) THE RIGS CANNOT SHOW (e). The rigs run the orchestrator's reconciler inert (`tests/src/lib.rs`, `orch_config`:
+  `RlmTuning::default()`), and the sweep's spare stands in for the launcher: it takes a dead shard's realm 60 ticks
+  after the death, wanted or not (`Sweep::spare_takes`). So no seed of the sweep can show fact (e). The orchestrator's
+  own chain with the armed reconciler runs in `tests/tests/arrival_race_e2e.rs` (the peers' frames modelled).
+- (g) THE MISSING RECORD, (uuuuu). The scan reads the holder as `head.map_or(ctx.dest, |r| r.authority.node())`
+  (`deadlines.rs`), and its comment says that the fallback is for a loose thing (no record ever). But a loose thing's
+  hand-over never reaches cell 2 (its states are `BatchCommitting` and `BatchHandoff`), and `ctx.dest` is already one of
+  the parties that F8-2's part (c) latches. For a durable thing, a missing record means that its holder revoked it:
+  while a hand-over names the key, no reaper revokes it (F8-2), a hull never revokes its own key, and only a departing
+  copy (a log-out) sends `LeaseRevoke { Entity }` (`realm_head::pending_grant_op`). RUN by F6-2's control (1) (§3.86
+  item 5): a re-homed hand-over whose player logged out fires its re-home again toward its first destination (latched
+  dead), the commit loses (no record), and the hand-over ends `Aborted { CasLost }` with no other act. F6-2's rule ends
+  it first where the session's head is gone by that deadline. So the misreading loses and doubles nothing, but it reads
+  a dead first destination as the holder of a thing that no shard holds.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE RESUME AT THE NEXT OWNER: no build (facts (a) to (d)). The player's form is RUN by gate 5 on the sweep's real
+  path.
+- (b) A HAND-OVER THAT WAITS FOR THE OWNER OF ITS THING'S REALM WANTS THAT REALM ALIVE (the cure of (dd)). At each sweep
+  of the reconciler, in the same walk over the live hand-overs that builds the arrival set (no second pass): a hand-over
+  in `Promoting` that holds a flushed place, and whose thing's record names a holder that is dead by the reconciler's
+  own reading (latched, or retired by the launcher's word: the `dead` of `RlmReconcilerRes::reconcile_and_drive`), wants
+  the realm of its flushed place. No age bound: the want ends when the re-home commits (the record then names the new
+  owner, which lives), when the holder answers again (its latch clears), when the record goes (part (c)), or when the
+  hand-over ends. The want joins arm C, because its reason is the same: a thing waits to arrive there. So the reconciler
+  force-reaps the dead head, the cell stays desired, and the next sweep starts the realm again by the launcher's fenced
+  mint. A gauge counts the hand-overs that want a realm by their wait at each sweep.
+  **Example.** A player walks from System 7 into its planet, and the planet's shard dies two ticks after the commit.
+  About 78 ticks later (at 50 Hz) the latch comes. The hand-over wants the planet, so the reconciler starts the planet
+  on a new shard. Past D-3's horizon the hand-over re-homes the player there, from the bytes and the place that System 7
+  flushed.
+- (c) A MISSING RECORD READS AS NO OWNER (the cure of (uuuuu)): `subject_owner = head.map(|r| r.authority.node())`. With
+  no owner, cell 2 acts on no death (the event is `Timeout`), and F8-2's part (c) latches only the source and the
+  destination. The hand-over ends by F6-2's rule when its session's head goes (a log-out revokes both, fact (g)).
+
+**4. The gates** (each one written before its run, with its prediction on `5db556c5`).
+- vd-node (a new test file, `saga_runtime/tests/wait.rs`):
+  - 1. G-NO-OWNER: the scan with a durable hand-over re-homed to T (`Promoting { new_fence: 3, rehome_target: Some(T)
+    }`), its flushed place in realm R whose head names the live node U, its first destination D latched dead (the
+    horizon 0), and its session's head present; one scan anchors the budget, and a second scan 32 ticks later is past
+    it. (a) The thing's record gone: the hand-over stays open in `Promoting { new_fence: 3, rehome_target: Some(T) }`,
+    and the record stays gone (no commit). (b) The record names T at fence 3, and T is latched dead: the hand-over
+    re-homes to U (`Promoting { new_fence: 4, rehome_target: Some(U) }`, the record names U at fence 4). (c) The record
+    gone and the session's head gone: F6-2's rule ends the hand-over. Predicted on `5db556c5`: (a) FAILS (the deadline
+    gives `ReHomeTo { U }`, the commit loses, and the hand-over ends `Aborted { CasLost }`); (b) and (c) PASS.
+  - 2. G-WANT-WAITS: the saga runtime's wanted realms (a new call that takes the directory and a death oracle; on
+    `5db556c5` its scaffold returns the arrival set alone), with a hand-over in `Promoting` older than the shield's age.
+    (a) Its flushed place in realm R, its record names D, and D is dead: R is wanted. (b) The same with D alive: R is
+    not wanted (the leak bound of a wedged hand-over stays). (c) Re-homed to T (`rehome_target: Some(T)`), the record
+    names T, and T is dead: R is wanted. (d) No flushed place (a standing re-home's form): nothing is wanted. (e) The
+    record gone: nothing is wanted. (f) The thing goes up (its flushed place in the source realm S, `ctx.to_realm`
+    another realm), the record names the dead destination: S is wanted, and `ctx.to_realm` is not. (g) Within the
+    shield's age, D alive: `ctx.to_realm` is wanted by the shield, as before. The gauge counts the cases (a), (c) and
+    (f) once each. Predicted on `5db556c5`: (a), (c) and (f) FAIL (nothing is wanted past the age); (b), (d), (e) and
+    (g) PASS.
+- vd-tests (`arrival_race_e2e.rs`: the orchestrator's whole chain with the armed reconciler; the peers' frames
+  modelled):
+  - 3. G-DEST-DIES-LATE: a crossing from the system into the planet, parked after the commit, with its flushed place in
+    the planet's own frame (as the source ships a downward crossing's place). The planet's cell comes from one demand at
+    the settle's first tick (arm A lapses before the crossing starts); no other demand and no empty report follows. The
+    planet's shard D dies when the shield of the hand-over has expired (`arrivals_shield_expired` reads 1): from that
+    tick no frame comes from D, and one `NodeUnreachable` notice latches it (the rig's liveness, `n = 1`). Required: (i)
+    within 3 ticks of the latch the reconciler asks the spawner for the planet again (`spins_requested` grows by 1);
+    (ii) once the minted node registers the planet's head (modelled as a booted shard's grant), within 48 ticks of the
+    latch the hand-over re-homes the player to it (the player's record names the minted node, and the hand-over waits in
+    `Promoting` with that node as its re-home's target). Predicted on `5db556c5`: FAILS at (i) (no spin-up: the planet
+    is not wanted at the latch, so its dead head is force-reaped and its cell retired), and so at (ii) (no owner of the
+    planet: the hand-over gives `Timeout` at each deadline).
+  - 4. G-DEST-DIES-EARLY: gate 3 with the death 2 ticks after the hand-over parks (inside the shield). Predicted on
+    `5db556c5`: PASSES (arm C wants the planet at the latch).
+- vd-tests (`crossing_sweep_e2e.rs`, the sweep's real path; the planet rig, the shipped cloud D-3 set at 20 Hz):
+  - 5. G-DD-PLAYER (a) and (b): in a run with no fault, the aim finds (a) the first tick at which the walker's record
+    names the planet's shard after it named System 7's shard (the commit of a crossing into the planet), and (b) the
+    first tick after that commit at which the planet's shard holds the walker's owned copy (as H28 aims N7's crash). The
+    planet's shard dies for good at the tick after the aimed tick, and the spare takes the planet 60 ticks after the
+    death. Required: (i) at the tape's end the spare holds the walker's owned copy, and the walker's record names the
+    spare; (ii) no red of L1, L2, L3 or L5 names the walker; (iii) each other red is N2 (registered, P7). Predicted on
+    `5db556c5`: PASSES (facts (a) to (d)).
+- The older gates stay as they are. PREDICTED: vd-sim 958, vd-harness 122 and vd-connection-plane 318 PASS whole;
+  vd-node PASSES whole with the new tests (the leak-bound test of the shield keeps its reap: its destination never
+  dies); the matrix 60 PASS and M4 (f) as registered; the pins 19 PASS and 4 red by design (the N6 pin among the 19).
+  The sweep (run 27's 600 seeds): its reconciler is inert, so part (b) never acts; part (c) changes only a hand-over
+  whose durable thing lost its record. So run 28 has the same 113 red seeds and items as run 27, seed for seed.
+
+**5. The cost, and what a crash loses.**
+- (b): no new pass. The reconciler's sweep walks the live hand-overs already, to build the arrival set (at each sweep:
+  each tick in the cloud set; an older walk of the kind that D-3's SCALE note registers for `scan_deadlines`). F7-7 adds
+  two lookups for each hand-over in `Promoting` that holds a flushed place: the head of its thing (one directory lookup)
+  and the holder's death (one lookup in the latch and one in the launcher's book). No message, no store row, no byte on
+  a thing. MEASURED at the build: the sweep's walk at 10 000 live hand-overs, before and after.
+- (c): nothing. The scan reads the same head; only the reading of its absence changes.
+- WHAT A CRASH LOSES: no store row changes. The want comes from the live hand-overs (in the orchestrator's snapshot),
+  the directory (durable) and the death (RAM-only: an orchestrator that starts again latches nobody until new notices
+  come, D-6's freeze), so after the orchestrator's restart the want comes back at the first new latch (but see item 7,
+  the cell). A shard's death is the case cured: its realm comes back, and the waiting thing lands there. A gateway's
+  death: as before (F6-2 and F7-6 end the hand-over). A launcher that cannot start the realm (a full cluster): the want
+  stays while the hand-over waits, and the launcher's backoff (`exec_spinup`'s failure streak) paces the attempts.
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (b)'s want off: gate 2 (a), (c) and (f) FAIL; gate 3 FAILS at (i) and (ii); gate 4 PASSES.
+- (2) Part (c)'s reading off (the old `map_or(ctx.dest, ..)`): gate 1 (a) FAILS; gate 2 PASSES whole.
+
+**7. What stays registered.**
+- ★ NEW, D-PHYS-1 (qqqqqqq), THE CELL AFTER AN ORCHESTRATOR'S RESTART (read in the code, NOT RUN): the reconciler's
+  ledger lives in RAM and starts empty after a restart (D-6), and a want can act only on a cell that the ledger holds. A
+  dead realm that nothing demands has no cell after a restart, and the want holds only the realm's id, not its lineage
+  (`RealmCoord`), so it cannot make the cell. So where the orchestrator starts again while a hand-over waits for such a
+  realm, the realm does not come back until a demand makes its cell (a parent's area of interest, a login). Class 3.
+  Example: the orchestrator restarts while a player waits for its dead planet, and no other player is near that planet;
+  the player waits until it logs out.
+- A STATIC DEPLOYMENT (the reconciler inert, no launcher): a dead node's realm comes back only when an operator starts
+  the node again; until then the hand-over waits (D-PHYS-1 (kk), the keys of a dead static node).
+- The walks over the live hand-overs at each tick (the deadline scan, the arrival set) stay D-3's SCALE note (a
+  deadline-ordered index, the D-32 era).
+
+**8. The order of the work.**
+- The red runs first, on `5db556c5` with the scaffold (the new call of gate 2 that returns the arrival set alone, and
+  the gauge's field; no new behaviour): gates 1 and 2 as new tests of vd-node, gates 3 and 4 as new tests of
+  `arrival_race_e2e.rs`, gate 5 as a new cell of `crossing_sweep_e2e.rs`. Then the build (parts (b) and (c)), then the
+  gates, the controls, the older targeted tests, the sweep, clippy and the format; then the records.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (items 3 (b) and 3 (c), as designed; part (a) needs no build):
+  - vd-node, `saga_runtime/state.rs`: `WantedRealms` (the wanted realms, the expired arrivals and the count of the
+    waits) and `SagaRuntimeRes::wanted_realms(now, max_age, dir, dead)`, one walk over the live hand-overs. For each
+    hand-over it reads the arrival shield as before (`shield_of`; `arriving_dest_realms` reads the same function and
+    gives the same results) and the wait (`waits_for`): a hand-over in `Promoting` with a flushed place, whose thing's
+    record names a holder that `dead` reads as dead, wants the realm of its flushed place. A `max_age` of 0 (the
+    reconciler inert) wants nothing, as the shield.
+  - vd-node, `rlm_runtime.rs`: `reconcile_realm_lifecycle` reads `wanted_realms` with the reconciler's own death (the
+    orchestrator's latch, or retired by the launcher's word: `is_node_latched_dead` or `RlmReconcilerRes::retired`),
+    reports the expired arrivals as before, sets the gauge `arrival_waits_gauge`, and gives the wanted realms to
+    `reconcile_and_drive` as its arrivals (arm C). The gauge stays in the orchestrator's memory; the admin's view
+    (`RlmView` in vd-wire) does not name it, so vd-wire is untouched.
+  - vd-node, part (c): `deadlines.rs` reads the holder as `head.map(|r| r.authority.node())` (an `Option`), and F8-2's
+    part (c) latches the holder only where the record names one; `rehome.rs`'s `Promoting` arm gives `Timeout` where the
+    record names no holder.
+  - The tests: gates 1 and 2 and the cost's reading (`g_want_cost_one_sweep_over_many_hand_overs`, `#[ignore]`) in the
+    new file `saga_runtime/tests/wait.rs`; the 17 older calls of `rehome_event_for` name the holder (`Some(DEST)`);
+    gates 3 and 4 in `arrival_race_e2e.rs` (the fixture `crossing_parked` takes the demand's cover and the flushed
+    place, and the six older tests of the file run on the same fixture); gate 5 in `crossing_sweep_e2e.rs` (the aim
+    `walker_into_the_planet`, as H28 aims N7's crash).
+  - No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+    No new pass at each tick: the want reads in the walk that builds the arrival set.
+  - ADDED before the first run: gate 2's case (h), a hand-over in `Demoting` (its source has not demoted the thing yet),
+    otherwise as (a): nothing is wanted (the wait starts when the hand-over enters `Promoting`). Predicted on
+    `5db556c5`: PASSES.
+- THE RED RUNS on the scaffold (`5db556c5` with `WantedRealms`, a `wanted_realms` that returns the arrival set alone,
+  and the gauge's field; no new behaviour), each one as predicted except gate 5:
+  - Gate 1: (a) FAILED: `(None, None, 0)` (the deadline re-homed to U, the commit lost, and the hand-over ended
+    `Aborted { CasLost }`), against `(Some(Promoting { new_fence: 3, rehome_target: Some(T) }), None, 0)`; (b) and (c)
+    PASSED.
+  - Gate 2: (a), (c) and (f) FAILED (each `({}, 0)`); (b), (d), (e), (g) (`({System(8)}, 0)`, the shield) and (h)
+    PASSED.
+  - Gate 3: FAILED at (i) and (ii): `AfterTheDeath { spin: None, rehome: None }`. The reconciler force-reaped the dead
+    head (1) and started nothing, the wait gauge read 0, and the hand-over waited in
+    `Promoting { new_fence: 2, rehome_target: None }` to the end.
+  - Gate 4: PASSED. The six older tests of `arrival_race_e2e.rs` PASSED on the fixture's new form.
+  - ★ Gate 5 FAILED AS WRITTEN at (i). The aim found the planet rig's seed `0x4eed00000` (the commit into the planet at
+    tick 87, the promote at 92), so the deaths came at 88 (a) and at 93 (b), and the spare took the planet at 148
+    and 153. (ii) and (iii) PASSED: no red at all. (i) FAILED: at the run's end the walker's record named System 7's
+    shard, and the spare did not hold the walker. The walker walks on after its re-home, and it crossed back into System
+    7 (4 and 6 crossings in the two runs). So the requirement named the wrong instant: the run's end, not the re-home.
+    CORRECTED before the build: (i) at a tick after the death, the walker's record names the spare and the spare
+    simulates the walker (the re-home's landing; `walker_lands_at_the_spare` runs the same run, tick for tick). On the
+    scaffold the corrected gate 5 PASSED in (a) and (b), as facts (a) to (d) say.
+- THE GATES AFTER THE BUILD:
+  - Gate 1 (a), (b) and (c) PASS. Gate 2 (a) to (h) PASS.
+  - Gate 3 PASSES: the reconciler asks the spawner for the planet 1 tick after the latch, and the hand-over re-homes the
+    player to the minted node 28 ticks after it (the bounds 3 and 48 ticks); the force-reaps 1; at the end the wait
+    gauge reads 0, because the re-home committed and the record names the minted node, which lives.
+  - Gate 4 PASSES: the spin-up at 1 tick, the re-home at 29 ticks.
+  - Gate 5 (a) and (b) PASS: the re-home lands the walker at the spare at tick 257 in both runs, 169 ticks after the
+    death at 88 and 164 ticks after the death at 93 (the same tick in both: NOT TRACED). No red at all.
+  - The arrival race file: 8 of 8 PASS.
+- THE CONTROLS (item 6; the predictions written before the runs). After each run the file was restored, compared byte
+  for byte with the build and built again; gates 1 and 2 PASS again:
+  - (1) Part (b)'s want off (`waits_for` gives `None`): gate 2 FAILED at (a), (c) and (f) (each `({}, 0)`); gate 3
+    FAILED at (i) and (ii) (`spin: None, rehome: None`); gate 4 PASSED (the spin-up at 1, the re-home at 29). Gate 1
+    PASSED (item 6 did not name it: part (c) stays on). As predicted.
+  - (2) Part (c)'s reading off (`map_or(ctx.dest, ..)` again): gate 1 (a) FAILED (`(None, None, 0)`), and (b) and (c)
+    PASSED; gate 2 PASSED whole. As predicted.
+- THE OLDER TESTS (a debug build; the predictions of item 4): vd-sim 958 PASS and 20 ignored; vd-node 296 PASS (292 and
+  the four gates of `wait.rs`) and 5 ignored (4 and the new reading); vd-harness 122 PASS; vd-connection-plane 318 PASS;
+  as predicted.
+- THE PINS (a release build): 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's
+  crash), as predicted; the N6 pin is among the 19. G-DD-PLAYER (a) and (b), `g_sweep_aaaa`, the rigs' re-dial gate,
+  G-N7-STICK and the two G-N12 cells PASS.
+- THE SWEEP'S RUN 28 (run 27's 600 seeds, a release build): 113 red seeds, the same seeds and the same items as run 27,
+  seed for seed (no seed turned green, no seed turned red, and no seed changed its items), as predicted: N2 in 103, N4
+  in 5 and N3 in 2; 110 attributed whole, and the same 3 in part as in runs 22 to 27 ((mmmmm) in `0x4eed000d0` and
+  `0x4eed000ef`, (hhhhhhh) in `0x5eed000ee`). The rigs run the reconciler inert, so part (b) never acts there (fact
+  (f)); part (c) changes no seed's outcome.
+- vd-tests whole (a debug build, with the one skip): 223 PASS and 10 FAILED, each one red by design: the matrix's M4 (f)
+  (the matrix 60 PASS, as predicted), the 2 registered reds of `frame_conversion_e2e`, the 4 red pins and the same 3 red
+  debug parts of the sweep (the hull rig's part 1 and the planet rig's parts 1 and 3). `arrival_race_e2e` 8 PASS (its 6
+  older tests and gates 3 and 4), and the two G-DD-PLAYER cells of `crossing_sweep_e2e` PASS.
+- ★ Clippy FAILED at the first run, NOT PREDICTED: one finding in the new cost reading (`disallowed_methods`:
+  `std::time::Instant::now` in `wait.rs`'s `wall_ms`; vd-node's lint bans the wall clock in its code, its tests
+  included), and the run stopped at vd-node. CORRECTED as the older readings of vd-node do it (`probe.rs`,
+  `reap_owned.rs` and `burst.rs`: an `#[allow(clippy::disallowed_methods)]` on the one helper that measures the wall
+  time, with its reason). Then clippy
+  (`-p vd-sim -p vd-node -p vd-connection-plane -p vd-harness -p vd-tests --all-targets --no-deps -D warnings`) is
+  clean, and the 15 tests of vd-node whose names hold "wait" PASS again; `-p vd-bins --no-deps -D warnings` is clean.
+  After the runs, one doc comment of `scan_deadlines_with` was wrapped again (a line of 184 characters; layout only);
+  then vd-node 296 PASS and 5 ignored again, and its clippy is clean. The format check is clean on each changed file
+  (rustfmt applied to the new code, layout only).
+- THE COST (MEASURED, a release build on this Mac, while another session loaded the machine; the reading
+  `g_want_cost_one_sweep_over_many_hand_overs`, kept with `#[ignore]`; the predictions written before the run): one walk
+  of the reconciler's sweep over 10 000 live hand-overs in `Promoting`, each with its own thing, its record and a
+  flushed place, three walks:
+  - BEFORE (the arrival set alone, the walk before F7-7): 0.388, 0.135 and 0.346 ms (38.8, 13.5 and 34.6 ns a
+    hand-over). The prediction of 5 to 30 ns FAILED AS WRITTEN at the first and the third walk (higher).
+  - AFTER, THE STEADY STATE (every holder alive): 0.719, 0.476 and 0.638 ms (71.9, 47.6 and 63.8 ns a hand-over);
+    predicted 40 to 200 ns: PASS.
+  - AFTER, THE WAIT (every holder dead, so each hand-over wants its realm): 0.541, 0.489 and 0.562 ms (54.1, 48.9 and
+    56.2 ns a hand-over); predicted 40 to 200 ns: PASS.
+  - So the want adds about 30 to 35 ns for each hand-over in `Promoting` with a flushed place, at each sweep of the
+    reconciler (each tick in the cloud set): about 0.3 to 0.35 ms a tick at 10 000 such hand-overs. A hand-over in
+    another state costs what it cost before. No message, no store row and no byte on a thing; the gauge is one integer.
+    Where the want acts, the reconciler's existing spin-up asks the launcher once, and the re-home sends its command as
+    before.
+- WHAT A CRASH LOSES: as item 5 says.
+- ★ READ IN THE CODE AT THE BUILD, NOT RUN: THE LEAK BOUND'S END NOW COMPLETES. Where the reconciler kills a destination
+  whose hand-over is wedged past the shield's age (the leak bound,
+  `the_shield_is_a_leak_bound_not_a_licence_to_pin_a_realm_forever`: the destination reported itself empty), the
+  launcher retires the killed node (`exec_kill`), and the key of the thing stays (F8-2). Before F7-7 the hand-over then
+  waited for ever: no realm owner, and nothing wanted the realm. Now the thing's holder reads as dead by the launcher's
+  word, so the want starts the realm again, and the hand-over re-homes the thing there: the orphan recovery that the
+  leak bound's test names now ends. In the rig the destination is not a node of the launcher's band, so the leak bound's
+  test keeps its reap and does not show this.
+- ★ REGISTERED, D-PHYS-1 (qqqqqqq), THE CELL AFTER AN ORCHESTRATOR'S RESTART (item 7; read in the code, NOT RUN).
+- ★ REGISTERED, D-PHYS-1 (rrrrrrr), THE WANT AND A THING THAT NO RECEIVER LANDS (read in the code, NOT RUN): where the
+  realm that the want starts cannot land the thing after the commit (a kind with no row in a mixed build, D-31), its new
+  shard holds nothing, reports itself empty and is killed after its dwell; its node is retired, so the want starts the
+  realm again. So the realm boots again once in each cycle of at least the reconciler's dwell (80 ticks, 4 s at 20 Hz),
+  for as long as the hand-over waits. Before F7-7 the hand-over waited with no boot. Today no such hand-over starts: the
+  source asks the table of kinds before it requests (PH34), so only a mixed build (D-31's floor, owed) reaches it.
+  Class 4. Example: a cluster runs two builds; a thing of a new kind crosses from System 7 into its planet, and the
+  planet's shard dies after the commit; the planet's new shard has the older build, which has no row for that kind; the
+  planet boots again at most once each 4 s until the hand-over ends.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

@@ -545,6 +545,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   hold. (rrrrr) cured: a player's body leaves about 7 s after its gateway dies or starts again. No new field, arm or
   message kind. NEXT: class 3, F7-7 ((dd), (uuuuu)). ★ PH72 ("Commit, push, and proceed"): F7-6 COMMITTED and PUSHED;
   NEXT: class 3, F7-7 ((dd), (uuuuu)), its design first (the step 1 plan's §3.102), then its red run.
+- ★ PH72's BUILD, F7-7 (the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's word): a hand-over that
+  waits for the owner of its thing's realm wants that realm alive, so the orchestrator starts a dead realm again where
+  nothing else wants it, and the waiting thing re-homes there; a missing record reads as no owner. (dd) and (uuuuu)
+  cured: a player whose planet's shard dies after the commit lands on the planet's new shard about 1.4 s after the
+  death's latch. No new field, arm or message kind. NEXT: class 3, F7-8 ((kk), with (eeeeeee) and (fffffff)). ★ PH73
+  ("Commit, push and proceed."): F7-7 COMMITTED and PUSHED; NEXT: class 3, F7-8 ((kk), (eeeeeee), (fffffff)), its design
+  first (the step 1 plan's §3.103), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -756,6 +763,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH71's BUILD, F7-6 (the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's word): (rrrrr) cured (a
    silent copy asks for its session's head; the directory asks a live holder about a lapsed row; a gateway releases a
    row that it does not hold). NEXT: class 3, F7-7. ★ PH72 ("Commit, push, and proceed"): F7-6 COMMITTED and PUSHED.
+   ★ PH72's BUILD, F7-7 (the step 1 plan's §3.102; NOT A RULING; COMMITTED AND PUSHED on PH73's word): (dd) and (uuuuu)
+   cured (a hand-over that waits for the owner of its thing's realm wants that realm alive; a missing record reads as no
+   owner). NEXT: class 3, F7-8. ★ PH73 ("Commit, push and proceed."): F7-7 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

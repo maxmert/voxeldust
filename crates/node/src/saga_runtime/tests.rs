@@ -67,6 +67,10 @@ mod reap_owned;
 /// that it stopped renewing.
 mod probe;
 
+/// ★ F7-7, (dd) and (uuuuu) (ruling PH72; the step 1 plan's §3.102): a hand-over that waits for the owner of its thing's
+/// realm wants that realm alive, and a missing record reads as no owner.
+mod wait;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -3292,7 +3296,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(30),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -3313,7 +3317,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(0),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -3333,7 +3337,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(10),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -3354,7 +3358,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -3377,7 +3381,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         None,
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4358,7 +4362,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(30),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4379,7 +4383,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(0),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4399,7 +4403,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(10),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4421,7 +4425,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4446,7 +4450,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4473,7 +4477,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         true,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4516,7 +4520,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(24),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4537,7 +4541,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(30),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4551,7 +4555,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(54),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4611,7 +4615,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(0),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4637,7 +4641,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(30),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off
@@ -4663,7 +4667,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(54),
         &roster,
         &req,
-        DEST,
+        Some(DEST),
         Some(NodeId(9)),
         false,
         0, // the reassign horizon: this tuning's renewals are off

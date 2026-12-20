@@ -3929,3 +3929,82 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((dd), as registered): a player walks from System 7 into its planet, and the planet's shard dies after the
   commit. The hand-over waits for the planet's next shard, and nothing resumes it there.
+
+### PH72's build: F7-7, (dd) and (uuuuu): a hand-over that waits for the owner of its thing's realm wants that realm alive for as long as it waits, and a missing record reads as no owner (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH73's word)
+
+- The track's build under PH72's PROCEED (the step 1 plan's §3.102). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part
+  asks SL6.
+- ★ THE DESIGN'S FINDING (§3.102 item 2): the resume that PH72's text names (the re-home to the realm's next owner, with
+  the bytes and the place in that realm's own frame) was built already (D-37's cell 2 with F7-1's frame, F8-1's latch
+  and F8-2's kept key; RUN by the N6 pin and by gate 5 on the sweep's real path), so part (a) needs no build. The gap
+  was another one: a dead realm comes back only where something wants it, and the hand-over's own want (the arrival
+  shield, 56 ticks at 20 Hz) ends before the latch of a later death. So where nothing near the realm demands it, the
+  reconciler force-reaps its dead head, retires its cell and starts nothing, and the hand-over waits for ever.
+- ★ (b) A HAND-OVER THAT WAITS FOR THE OWNER OF ITS THING'S REALM WANTS THAT REALM ALIVE (the cure of (dd)): at each
+  sweep of the reconciler, in the walk that builds the arrival set, a hand-over in `Promoting` with a flushed place,
+  whose thing's record names a holder that the reconciler reads as dead (latched, or retired by the launcher's word),
+  wants the realm of its flushed place (`SagaRuntimeRes::wanted_realms`). No age bound: the want ends when the re-home
+  commits, when the holder answers again, when the record goes or when the hand-over ends. A gauge counts the waits.
+- ★ (c) A MISSING RECORD READS AS NO OWNER (the cure of (uuuuu)): the deadline scan reads the thing's holder only where
+  its record names one; with no record, D-37's cell 2 acts on no death, and F6-2's rule ends the hand-over when its
+  session's head goes.
+- No kind of thing or realm is named: (b) acts on any durable hand-over, for the realm of its flushed place (a planet, a
+  star system, a galaxy, a hull's realm), and (c) on any thing that has a directory record.
+- THE RUNS: gates 1 to 3 FAILED on the scaffold as predicted (gate 1 (a); gate 2 (a), (c) and (f); gate 3 (i) and (ii)),
+  and the others PASSED as predicted; gate 2's case (h) was ADDED before the first run. ★ Gate 5 FAILED AS WRITTEN at
+  (i) (the walker walks on after its re-home and crosses back into System 7, so "at the run's end" named the wrong
+  instant), CORRECTED before the build to the re-home's landing, and then PASSED on the scaffold. After the build every
+  gate PASSES: the planet starts again 1 tick after the latch of its shard's death, and the hand-over re-homes the
+  player to the new shard 28 ticks after it (before: nothing, for ever); on the sweep's real path the re-home lands the
+  walker at the spare at tick 257. The two controls FAILED as predicted. vd-sim 958, vd-node 296, vd-harness 122 and
+  vd-connection-plane 318 PASS, as predicted. The pins: 19 PASS and 4 red by design. The sweep's run 28 is run 27, seed
+  for seed (113 red seeds, each one with a registered item), as predicted. vd-tests whole: 223 PASS and 10 red by
+  design. Clippy's first run found one `Instant::now` in the new cost reading (NOT PREDICTED), CORRECTED; then clippy is
+  clean.
+- THE COST (MEASURED): the want adds about 30 to 35 ns for each hand-over in `Promoting` with a flushed place, at each
+  sweep of the reconciler (each tick in the cloud set), so about 0.3 to 0.35 ms a tick at 10 000 such hand-overs; no
+  message, no row and no byte on a thing. A crash of each machine loses what it lost before; after an orchestrator's
+  restart the want comes back at the first new latch, but see (qqqqqqq).
+- Registered: (dd) and (uuuuu) CURED; read in the code at the build (NOT RUN), the leak bound's end now completes (a
+  destination that the reconciler kills past the shield is started again, and the waiting thing re-homes there); NEW
+  (qqqqqqq), THE CELL AFTER AN ORCHESTRATOR'S RESTART (class 3), and NEW (rrrrrrr), THE WANT AND A THING THAT NO
+  RECEIVER LANDS (a mixed build only; class 4). Owed: HR5's coverage of F7-7, and the cluster gates (B74). NEXT (§3.88
+  section 9): class 3's F7-8 ((kk), with (eeeeeee) and (fffffff): a dead node's keys are revoked), its design first.
+- Example: a player walks from System 7 into its planet, and the planet's shard dies 3 s after the hand-over began, when
+  no other player is near the planet. The orchestrator starts the planet again on a new shard, and the player lands
+  there from the bytes and the place that System 7 flushed, 28 ticks (1.4 s at 20 Hz) after the death's latch.
+
+## PH73. COMMIT, PUSH AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH72's build (F7-7, (dd) and (uuuuu): a hand-over that waits for the owner of
+  its thing's realm wants that realm alive for as long as it waits, and a missing record reads as no owner) and its
+  question ("May I commit F7-7 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push and
+  proceed."* The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH72's build, F7-7 (the step 1 plan's §3.102), with D-PHYS-1 (dd) and (uuuuu) cured and
+     (qqqqqqq) and (rrrrrrr) registered, is COMMITTED in one commit and PUSHED to the track's own branch, forward from
+     `5db556c5` with no rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-7, each "not committed" now reads "committed and pushed on PH73's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F7-8, D-PHYS-1 (kk) with (eeeeeee) and (fffffff): the `Ship` keys of a node that dies for good stay for ever, so no
+     shard can hold those hulls again, and each such hull's row costs a read at each tick; after a reaper's revoke, the
+     first realm that asks takes the key, also where its row is older than another realm's; and a crash window can
+     release the only row of a hull whose key stays with a dead node. Its cure (§3.87): the reaper's force-reap of a
+     node revokes each key that it held, with F7-3's kept fence, so that a parent's berth row can take its hull again;
+     and the grant after a reaper's revoke goes to the realm that held the key (D-37's Slice 4). Its design and gates
+     come first (the step 1 plan's §3.103), and the design reads first whether a static node exists in a real cluster
+     and what F8-2's launcher's reaper already revokes; then its red run, then the build (PH-Q14). A form that needs new
+     data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F7-7
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, the SL6 question of (ppppppp) (the session's id on the re-home's command; asked at its turn), and the cures of
+     (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn), (ooooooo), (qqqqqqq),
+     (rrrrrrr) and the rest of (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((kk), as registered): a static node that holds System 8 dies for good while a hull is parked in System 8. The
+  hull's key stays with the dead node, so System 8's new shard keeps the hull's row but can never hold the hull, and it
+  reads that row at each tick.
