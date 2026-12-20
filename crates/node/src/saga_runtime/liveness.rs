@@ -220,11 +220,18 @@ pub(crate) fn should_reap_with(
 /// "one re-home arm per key" an ENFORCED invariant (the in_transfer lock alone does not, post-commit). ★ F8-2 (ruling
 /// PH61; the step 1 plan's §3.91 item 3 (b)): the question is one lookup in the index of the live hand-overs by their
 /// thing ([`LiveSagas::owns`](super::LiveSagas::owns)), never a walk over every live hand-over for each key.
+///
+/// ★ F7-6, THE DIRECTORY ASKS ABOUT A ROW THAT ITS HOLDER STOPPED RENEWING (ruling PH71; the step 1 plan's §3.101 item 3
+/// (b)): in the same pass, a `Session` row past the quiesce and past its reassign deadline whose holder is NOT latched
+/// dead and NOT retired gets its head sent to its holder once in each reassign horizon ([`probe_due`]), counted by
+/// `session_rows_probed`. A live holder answers by its own state (a gateway releases a row that it does not hold); a dead
+/// holder that no beat reaches is latched by the probe's own held message, and a later sweep reaps the row.
 pub(crate) fn reap_lapsed_leases(
     runtime: &mut SagaRuntimeRes,
     dir: &mut DirectoryCore,
     now: UniverseTick,
     retired: &dyn Fn(NodeId) -> bool,
+    outbox: &mut vd_sim::runtime::OutboundBox,
 ) {
     let interval = dir.tuning().reaper_interval_ticks;
     if (interval == 0) | (now.0.saturating_sub(runtime.last_reap_tick.0) < interval) {
@@ -235,9 +242,16 @@ pub(crate) fn reap_lapsed_leases(
     // The split-brain reassign deadline term (D-3 Strong-AND): `should_reap` reaps only PAST
     // `lease_expires + max_self_fence_grace_ticks`, so a partitioned holder has provably self-fenced first.
     let max_grace = dir.tuning().max_self_fence_grace_ticks;
+    // ★ F7-6 (§3.101 item 3 (b)): the reassign horizon, the period of the probe of a lapsed row of a live holder.
+    let horizon = dir
+        .tuning()
+        .lease_ttl_ticks
+        .saturating_add(max_grace)
+        .max(1);
     // ONE pass over the past-deadline-AND-latched-dead leases; collect per family, then act.
     let mut to_revoke: Vec<(DirectoryKey, Fence)> = Vec::new();
     let mut to_rehome: Vec<PendingReHome> = Vec::new();
+    let mut to_probe: Vec<(NodeId, DirectoryKey)> = Vec::new();
     for (key, record) in dir.entries() {
         if !should_reap_with(
             record,
@@ -247,6 +261,14 @@ pub(crate) fn reap_lapsed_leases(
             max_grace,
             retired,
         ) {
+            // ★ F7-6: a lapsed `Session` row of a holder that nothing says is dead, once a horizon. Past the quiesce and
+            // past the reassign deadline, `should_reap_with` keeps a row only where its holder is neither latched dead
+            // nor retired, so this branch does not ask the holder's liveness again.
+            if probe_due(key, record, now, max_grace, horizon, interval)
+                & (now.0 >= quiesced_until.0)
+            {
+                to_probe.push((record.authority.node(), *key));
+            }
             continue;
         }
         match key {
@@ -271,4 +293,33 @@ pub(crate) fn reap_lapsed_leases(
         let _ = dir.revoke(key, fence);
     }
     runtime.pending_rehome.extend(to_rehome);
+    runtime.session_rows_probed += to_probe.len() as u64;
+    for (holder, key) in to_probe {
+        super::push_head(holder, key, dir, outbox);
+    }
+}
+
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (b)): whether the sweep at `now` sends the head of `key` to its
+/// holder, by the row alone: a `Session` row past its reassign deadline (`lease_expires + max_grace`), at the one sweep
+/// in each reassign horizon (`horizon` ticks) that falls first after the deadline: `(now − deadline − 1) mod horizon <
+/// interval`, the sweeps being `interval` ticks apart. No state is kept: the row's own deadline decides the sweep. The
+/// caller adds the quiesce; the holder's liveness is `should_reap_with`'s. One branch, so the remainder is computed only
+/// for a lapsed `Session` row and never for the directory's other rows (HR5: G-PROBE covers both arms).
+///
+/// **Example.** With a lease of 40 ticks, a max grace of 100 and a sweep each 4 ticks, a row whose lease ran out at the
+/// tick 40 is probed at the sweeps 144, 284, 424 and so on.
+#[must_use]
+pub(crate) fn probe_due(
+    key: &DirectoryKey,
+    record: &OwnerRecord,
+    now: UniverseTick,
+    max_grace: u64,
+    horizon: u64,
+    interval: u64,
+) -> bool {
+    let deadline = record.lease_expires.0.saturating_add(max_grace);
+    if !matches!(key, DirectoryKey::Session(_)) | (now.0 <= deadline) {
+        return false;
+    }
+    (now.0 - deadline - 1) % horizon < interval
 }

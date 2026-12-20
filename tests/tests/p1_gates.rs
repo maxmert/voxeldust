@@ -13,14 +13,19 @@
 use std::time::{Duration, Instant};
 
 use vd_core::glam::DVec3;
-use vd_core::{AccountId, NodeId};
+use vd_core::{AccountId, EntityId, Fence, NodeId};
 use vd_harness::client::{ClientPhase, ScriptedClient};
-use vd_harness::fabric::FaultFabric;
+use vd_harness::fabric::{FaultFabric, LinkPolicy};
 use vd_harness::oracle::{
     verify_authority_settled, verify_authority_unique, verify_input_conservation,
 };
 use vd_harness::topology::{InspectReport, Topology};
-use vd_tests::{GATEWAY, SHARD, p1_client, p1_cluster, start_gateway, walk_forward};
+use vd_tests::{
+    GATEWAY, ORCH, RIG_TICK_HZ, RigD3, SHARD, gateway_sessions_released_unheld, mesh_redial,
+    orchestrator_session_rows_probed, p1_client, p1_cluster, p1_cluster_d3, shard_stats,
+    start_gateway, start_gateway_d3, walk_forward,
+};
+use vd_wire::seams::directory::DirectoryKey;
 
 /// Drive the topology while checking AUTHORITY-UNIQUE at every committed tick.
 fn run_checked(topo: &mut Topology, ticks: u64) {
@@ -488,7 +493,6 @@ fn g_gateway_restart_a_new_life_gives_no_session_of_an_earlier_life() {
 /// Predicted on `48995629`: FAILS at the fence clause only: the second session and the second player are at fence 1.
 #[test]
 fn g_login_after_logout_a_new_session_and_player_start_past_the_directory_s_water() {
-    use vd_wire::seams::directory::DirectoryKey;
     let fabric = FaultFabric::new(404, 2);
     let mut topo = p1_cluster(&fabric, 8);
     topo.add_node(Box::new(p1_client(
@@ -567,5 +571,293 @@ fn g_login_after_logout_a_new_session_and_player_start_past_the_directory_s_wate
         fences,
         vec![Some(vd_core::Fence(2)); 3],
         "[G-LOGIN-AFTER-LOGOUT] the second session and the second player start past the water (fence 1)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ★ F7-6, (rrrrr)'s cure on the real path (ruling PH71; the step 1 plan's §3.101 item 4, gates 5 to 8)
+// ---------------------------------------------------------------------------
+
+/// F7-6's cloud rig: the p1 cluster with the shipped cloud D-3 set at 20 Hz WITH its reaper, on a fabric with the shipped
+/// mesh's re-dials, and one player of the account `account` whose client states the full forward stick at each tick.
+fn cloud_p1(seed: u64, account: u128) -> (FaultFabric, Topology) {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let mut topo = p1_cluster_d3(&fabric, 8, RigD3::cloud(RIG_TICK_HZ));
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(100),
+        AccountId(account),
+        walk_forward(),
+    )));
+    (fabric, topo)
+}
+
+/// The fence of `key`'s row in the orchestrator's directory, or `None` where the directory holds no row.
+fn row(reports: &[(NodeId, InspectReport)], key: DirectoryKey) -> Option<Fence> {
+    reports
+        .iter()
+        .find(|(id, _)| *id == ORCH)
+        .expect("the orchestrator present")
+        .1
+        .directory
+        .iter()
+        .find_map(|(k, record)| (*k == key).then_some(record.fence))
+}
+
+/// Whether the shard holds a copy of `player` of any kind: held, departing or a ghost.
+fn holds_a_copy(reports: &[(NodeId, InspectReport)], player: EntityId) -> bool {
+    let shard = shard_report(reports);
+    shard.held_entities.iter().any(|(id, _)| *id == player)
+        | shard.departing_entities.contains(&player)
+        | shard.ghost_dots.contains(&player)
+}
+
+/// The shard's place of `player`, where it holds the player.
+fn held_place(reports: &[(NodeId, InspectReport)], player: EntityId) -> Option<DVec3> {
+    shard_report(reports)
+        .held_poses
+        .iter()
+        .find_map(|(id, pose)| (*id == player).then_some(pose))
+        .map(|pose| {
+            pose.pos
+                .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
+        })
+}
+
+/// THE QUIET RUN's reading (gate 8) of [`f76_counters`] `(probes, asks, releases)`: no probe, no release, and at most
+/// one ask, the login copy's first beat before its first input. ★ FAILED AS WRITTEN on the build: gate 8 read "no
+/// ask", and each run asked once (the beat runs before the tick's inbound, and a login copy has had no input yet).
+/// CORRECTED to this reading; the steady state after the first input asks nothing.
+fn quiet((probes, asks, releases): (u64, u64, u64)) -> bool {
+    (probes == 0) & (asks <= 1) & (releases == 0)
+}
+
+/// F7-6's three counters: the orchestrator's probes of lapsed `Session` rows, the shard's asks for a session's head,
+/// and the gateway's releases of rows that it does not hold.
+fn f76_counters(topo: &mut Topology) -> (u64, u64, u64) {
+    (
+        orchestrator_session_rows_probed(topo),
+        shard_stats(topo, SHARD).session_heads_asked,
+        gateway_sessions_released_unheld(topo),
+    )
+}
+
+/// A real-path check of F7-6's gates: whether something holds in the reports of one tick.
+type Check<'a> = &'a dyn Fn(&[(NodeId, InspectReport)]) -> bool;
+
+/// Step `topo` `ticks` times with AUTHORITY-UNIQUE at each tick; for each check, the first tick at which it held.
+fn first_ticks(topo: &mut Topology, ticks: u64, checks: &[Check<'_>]) -> Vec<Option<u64>> {
+    let mut first = vec![None; checks.len()];
+    for _ in 0..ticks {
+        topo.step();
+        let reports = topo.inspect_all();
+        verify_authority_unique(&reports).expect("AUTHORITY-UNIQUE holds every tick");
+        let now = topo.tick().0;
+        for (slot, check) in first.iter_mut().zip(checks) {
+            if slot.is_none() & check(&reports) {
+                *slot = Some(now);
+            }
+        }
+    }
+    first
+}
+
+/// ★ G-GATEWAY-DIES (F7-6; §3.101 item 4, gates 5 and 8): a player walks for 200 ticks (past the orchestrator's
+/// quiesce); then the gateway's process dies. THE QUIET RUN first: before the death no probe, no ask and no release.
+/// Required: (i) the player's session row is gone by 200 ticks after the death; (ii) the shard holds no copy of the
+/// player (held, departing or a ghost) by 220 ticks after the death, and the player's `Entity` row is gone; (iii)
+/// AUTHORITY-UNIQUE at each tick. PREDICTED before the run: on `956bd85d` (i) and (iii) PASS (the beats latch the dead
+/// gateway, and the reaper revokes the row), (ii) FAILS (the body stays); the quiet run PASSES.
+///
+/// **Example.** The gateway's machine dies while a player walks on the planet. The player's body leaves the planet about
+/// 8 s later, as at a log-out; before F7-6 it stayed there for ever.
+#[test]
+fn g_gateway_dies_the_body_of_its_player_leaves_as_at_a_log_out() {
+    let (fabric, mut topo) = cloud_p1(0xF76_0005, 1);
+    run_checked(&mut topo, 200);
+    let session =
+        with_client(&mut topo, NodeId(100), |c| c.session()).expect("the player has a session");
+    let player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the player is announced");
+    let reports = topo.inspect_all();
+    assert_eq!(
+        (
+            row(&reports, DirectoryKey::Session(session)).is_some(),
+            row(&reports, DirectoryKey::Entity(player)).is_some(),
+            holds_a_copy(&reports, player),
+            quiet(f76_counters(&mut topo))
+        ),
+        (true, true, true, true),
+        "[G-GATEWAY-DIES] the fixture and the quiet run: (session row, player row, a copy, the counters)"
+    );
+    let death = topo.tick().0;
+    fabric.kill(GATEWAY);
+    let gone = first_ticks(
+        &mut topo,
+        260,
+        &[
+            &|reports| row(reports, DirectoryKey::Session(session)).is_none(),
+            &|reports| {
+                !holds_a_copy(reports, player)
+                    & row(reports, DirectoryKey::Entity(player)).is_none()
+            },
+        ],
+    );
+    let counters = f76_counters(&mut topo);
+    eprintln!(
+        "[G-GATEWAY-DIES] death at {death}; the session row gone at {:?}; the body gone at {:?}; the counters \
+         (probes, asks, releases) {counters:?}",
+        gone[0], gone[1]
+    );
+    assert_eq!(
+        (
+            gone[0].map(|tick| tick - death <= 200),
+            gone[1].map(|tick| tick - death <= 220)
+        ),
+        (Some(true), Some(true)),
+        "[G-GATEWAY-DIES] (i) the session row is gone by 200 ticks after the death; (ii) the body by 220"
+    );
+}
+
+/// Whether the shard holds `player` as its owner (held, and not departing).
+fn holds_the_player(reports: &[(NodeId, InspectReport)], player: EntityId) -> bool {
+    let shard = shard_report(reports);
+    shard.held_entities.iter().any(|(id, _)| *id == player)
+        & !shard.departing_entities.contains(&player)
+}
+
+/// ★ G-GATEWAY-RESTART-ENDS (F7-6; §3.101 item 4, gates 6 and 8): a player of the account 1000 walks for 200 ticks;
+/// the gateway's process stops, and a new one starts at once under its number with the same D-3 set; a player of the
+/// account 1001 logs in through it and walks. THE QUIET RUN first: before the restart no probe, no ask and no release.
+/// Required: (i) the old session row is gone by 220 ticks after the restart; (ii) the old body is gone by 240 ticks
+/// (no copy, no `Entity` row); (iii) the new player stays held, and its session row stays; (iv) the new player walks
+/// (its delivered place is more than 0.5 m from its start); AUTHORITY-UNIQUE at each tick. PREDICTED before the run: on
+/// `956bd85d` (i) and (ii) FAIL (the new life acks the orchestrator, so no latch, no reap, and the body stays); (iii),
+/// (iv) and the quiet run PASS.
+///
+/// **Example.** The gateway's computer starts again while a player of the account 1000 walks on the planet, and a
+/// player of the account 1001 logs in. About 7 s later the body of the account 1000 leaves the planet, as at a log-out;
+/// the player of the account 1001 walks on.
+#[test]
+fn g_gateway_restart_ends_the_bodies_of_its_earlier_life() {
+    let (fabric, mut topo) = cloud_p1(0xF76_0006, 1000);
+    run_checked(&mut topo, 200);
+    let old_session = with_client(&mut topo, NodeId(100), |c| c.session())
+        .expect("the account 1000 has a session");
+    let old_player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the account 1000's player is announced");
+    let quiet_run = quiet(f76_counters(&mut topo));
+    // The gateway's process stops, and its client loses the connection; a new process starts under the same number.
+    fabric.kill(NodeId(100));
+    start_gateway_d3(
+        &mut topo,
+        &fabric,
+        std::iter::once(SHARD).collect(),
+        8,
+        Some(RigD3::cloud(RIG_TICK_HZ)),
+    );
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(101),
+        AccountId(1001),
+        walk_forward(),
+    )));
+    let restart = topo.tick().0;
+    let gone = first_ticks(
+        &mut topo,
+        240,
+        &[
+            &|reports| row(reports, DirectoryKey::Session(old_session)).is_none(),
+            &|reports| {
+                !holds_a_copy(reports, old_player)
+                    & row(reports, DirectoryKey::Entity(old_player)).is_none()
+            },
+        ],
+    );
+    let new_session = with_client(&mut topo, NodeId(101), |c| c.session());
+    let view = client_view(&mut topo, NodeId(101));
+    let new_player = view.own_entity;
+    let reports = topo.inspect_all();
+    let new_stays = new_player.is_some_and(|player| holds_the_player(&reports, player))
+        & new_session
+            .is_some_and(|session| row(&reports, DirectoryKey::Session(session)).is_some());
+    let walked = new_player
+        .and_then(|player| view.poses.get(&player))
+        .map(|pose| {
+            pose.pos
+                .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
+                .length()
+                > 0.5
+        });
+    let counters = f76_counters(&mut topo);
+    eprintln!(
+        "[G-GATEWAY-RESTART-ENDS] restart at {restart}; the old session row gone at {:?}; the old body gone at {:?}; \
+         the new session {new_session:?}, the new player {new_player:?}; the counters (probes, asks, releases) \
+         {counters:?}",
+        gone[0], gone[1]
+    );
+    assert_eq!(
+        (
+            quiet_run,
+            gone[0].map(|tick| tick - restart <= 220),
+            gone[1].map(|tick| tick - restart <= 240),
+            new_stays,
+            walked
+        ),
+        (true, Some(true), Some(true), true, Some(true)),
+        "[G-GATEWAY-RESTART-ENDS] (the quiet run, (i) the old session row gone by 220, (ii) the old body \
+         gone by 240, (iii) the new player and its row stay, (iv) the new player walks)"
+    );
+}
+
+/// ★ G-GATEWAY-CUT-SHARD (F7-6; §3.101 item 4, gates 7 and 8): a player walks for 200 ticks; then only the link
+/// between the gateway and the shard is cut, both ways, for 400 ticks (20 s), and healed. THE QUIET RUN first: before
+/// the cut no probe, no ask and no release. Required: the shard holds the player at each tick of the cut (the session
+/// row names the living gateway); the shard's asks over the cut are at least 1 and at most 5; after the heal the player
+/// walks again (its place at the shard moves more than 0.5 m in 60 ticks); AUTHORITY-UNIQUE at each tick. PREDICTED
+/// before the run: on `956bd85d` FAILS at the ask count alone (0 asks); the copy stays, the walk comes back, and the
+/// quiet run PASSES.
+///
+/// **Example.** The link between the gateway and the planet's shard is down for 20 s. The player's copy stops, asks
+/// the directory about its session a few times, keeps its body, and walks again when the link comes back.
+#[test]
+fn g_gateway_cut_shard_a_cut_link_keeps_the_copy_and_asks_a_few_times() {
+    let (fabric, mut topo) = cloud_p1(0xF76_0007, 1);
+    run_checked(&mut topo, 200);
+    let player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the player is announced");
+    let before = f76_counters(&mut topo);
+    let cut = LinkPolicy {
+        partitioned: true,
+        ..LinkPolicy::default()
+    };
+    fabric.set_policy(GATEWAY, SHARD, cut);
+    fabric.set_policy(SHARD, GATEWAY, cut);
+    let lost = first_ticks(
+        &mut topo,
+        400,
+        &[&|reports| !holds_the_player(reports, player)],
+    );
+    // ★ CORRECTED on the build: the count over the cut is the difference (the counter also holds the login's ask).
+    let asks = shard_stats(&mut topo, SHARD).session_heads_asked - before.1;
+    fabric.set_policy(GATEWAY, SHARD, LinkPolicy::default());
+    fabric.set_policy(SHARD, GATEWAY, LinkPolicy::default());
+    let at_heal = held_place(&topo.inspect_all(), player);
+    run_checked(&mut topo, 60);
+    let after = held_place(&topo.inspect_all(), player);
+    let walked = at_heal.zip(after).map(|(from, to)| from.distance(to) > 0.5);
+    eprintln!(
+        "[G-GATEWAY-CUT-SHARD] the player lost at {:?}; asks over the cut {asks}; place at the heal {at_heal:?}, 60 \
+         ticks later {after:?}",
+        lost[0]
+    );
+    assert_eq!(
+        (quiet(before), lost[0], (1..=5).contains(&asks), walked),
+        (true, None, true, Some(true)),
+        "[G-GATEWAY-CUT-SHARD] (the quiet run, the first tick without the player, 1 to 5 asks, the walk \
+         after the heal)"
     );
 }

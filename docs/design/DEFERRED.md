@@ -15527,6 +15527,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ★ RUN by G-GATEWAY-RESTART (F8-4; the step 1 plan's §3.93): the gateway restarts, and the shard keeps the player of
   the account 1000 with no client to the end of the test (the rig arms no reaper). Before F8-4 a new login of another
   account took that player (the session id came again).
+  ★ CURED BY F7-6 (2026-12-20, PH71's build; the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's
+  word): a copy whose input stops asks the directory for its session's head at each renewal beat while it is due, and a
+  head with no record ends it as a log-out ends it; the reaper's sweep sends a lapsed `Session` row's head to a live
+  holder once each reassign horizon, and a gateway releases a row that it does not hold. RUN: G-GATEWAY-DIES (the body
+  leaves 145 ticks after the gateway's death) and G-GATEWAY-RESTART-ENDS (the bodies of the earlier life leave 145 ticks
+  after the restart, and the new players stay) PASS; the older G-GATEWAY-RESTART PASSES.
   (sssss) THE HEADS OF THE END IN ONE CRASH WINDOW (read in the code, NOT RUN): an orchestrator that dies after the
   revoke's commit and before the heads go loses the heads, and its hand-over is gone. A granted copy then stays with no
   client; an adopting slot asks for its head again, and the answer removes it. The net is the head in answer to a
@@ -16098,6 +16104,30 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   seeds), and the sweep with the life off is run 25, seed for seed; vd-tests whole 216 PASS and 10 red by design; clippy
   clean. The cost (MEASURED): about 0.5 ns a walker a tick, and 8 bytes a slot.
   ⬜ NOT RUN: HR5's coverage of F8-6, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH71's build; the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's word): F7-6,
+  A COPY WHOSE INPUT STOPS ASKS FOR ITS SESSION'S HEAD, THE DIRECTORY ASKS A HOLDER ABOUT A ROW THAT IT STOPPED
+  RENEWING, AND A GATEWAY RELEASES A ROW THAT IT DOES NOT HOLD (`stub/silent_copy.rs`, `Dot::session_ask_at`,
+  `StubConfig::max_self_fence_grace_ticks`, `liveness::probe_due`, `gateway::directory::release_unheld`; the counters
+  `session_heads_asked`, `sessions_ended_at_head`, `session_rows_probed` and `sessions_released_unheld`). (rrrrr) CURED.
+  No field, arm, value or minor on the wire, no row and no new message kind. Gates 1 to 7 FAILED on the scaffold as
+  predicted and PASS; gates 3 and 8 FAILED AS WRITTEN at the first run (an ask at the first beat, before the first
+  input), CORRECTED; the four controls FAILED as predicted. vd-sim 958, vd-node 292, vd-harness 122 and
+  vd-connection-plane 318 PASS (one older gateway test FAILED, NOT PREDICTED, CORRECTED); the pins 19 PASS and 4 red by
+  design; the sweep's run 27 has 113 red seeds, each one with a registered item, and with part (a) off it is run 26 seed
+  for seed; vd-tests whole 219 PASS and 10 red by design; clippy's first run FAILED on 12 `kind.clone()` calls in the
+  new test file (NOT PREDICTED), CORRECTED; clippy clean. The cost (MEASURED): 3.5 to 4.5 ns a copy at each renewal
+  beat, at most 2.0 to 7.7 ns a row in the reaper's sweep, and 8 bytes a copy.
+  (ppppppp) A BODY WITH NO CLIENT WHOSE GATEWAY DIES BEFORE ITS JOIN (older; §3.101 item 9; read in the code, NOT RUN):
+  a re-home lands a player's body with no client, keyed by its own number (`session::clientless_key`), and the input
+  slot of its client joins it later (F4). The re-home's command (`ReHomeCmd`) carries no session, so the body does not
+  know its session's id, and no session row names its key. Where the gateway dies before the join, the body asks
+  nothing (F7-6's correction), and it stays with no client for ever; its shard renews its lease. Before F7-6 it stayed
+  too. Class 3. Its cure needs the session's id on the re-home's command, or another way for the landed body to name its
+  session: new data on a wire arm, so an SL6 question. Example: System 7's shard dies after a player's crossing into it
+  commits; the orchestrator re-homes the player to the home planet's shard, which holds no copy of the player any more,
+  and the gateway dies before the player's input reaches the planet. The planet keeps the player's body with nobody at
+  its stick.
+  ⬜ NOT RUN: HR5's coverage of F7-6, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

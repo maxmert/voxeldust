@@ -14497,6 +14497,323 @@ names one rate of the input lane in vd-wire (a constant, not a part of a frame's
 - NEXT (§3.88 section 9): class 3's F7-6 ((rrrrr): a session whose gateway died ends as a log-out ends it, and the
   gateway's own self-fence). Its design first.
 
+### 3.101 PH71: F7-6, (rrrrr)'s cure: a copy whose input stops asks for its session's head, the directory asks a holder about a row that it stopped renewing, and a gateway releases a row that it does not hold (2026-12-20; ruling PH71; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH72's word. PH71's word is "Commit, push and proceed", and the plan's next item
+is class 3's F7-6: D-PHYS-1 (rrrrr) (§3.88 section 9). Its order (§3.87 item 8): its design and gates first, then its
+red runs, then the build. Items 1 to 8 are the design and its gates, written before any run. Item 9 holds the runs. Each
+fact is read in the code and NOT RUN, unless it says RUN. F7-6 adds no field, no arm and no minor on the wire, no row in
+a store, and no new data crosses a realm, so no part asks SL6. It adds one field to a shard's own config (a local copy
+of a D-3 number that the orchestrator already has) and one field to a copy's own record in a shard's memory.
+
+**1. The owner's conditions, and how F7-6 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-6 changes no law of motion. Its three parts name no kind of
+  thing and no kind of realm. Part (a) acts on any copy that a session moves (a walker, the pilot of a hull, any later
+  thing with controls); part (b) acts on any lapsed row of the `Session` family whose holder is not dead; part (c) acts
+  on any session head at any gateway.
+- PH57 and PH61, robust once and for all, robust and scalable: today a player whose gateway dies or starts again keeps
+  its body in its realm for ever, with no client (rrrrr). After F7-6 the body leaves as at a log-out, about 7 to 8 s
+  after the gateway's last renewal. Scalable: no new pass at each tick; part (a) rides a walk at the renewal beat, part
+  (b) rides the reaper's own sweep, and each message is bounded per copy or per row (item 5).
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) A LOG-OUT'S END. The gateway's `end_session_of` sends `GatewayToShard::DetachSession` to the session's shard and
+  `LeaseRevoke { Session, fence }` to the orchestrator. At the shard, the detach marks a granted copy `departing`; at
+  each tick `pending_grant_op` sends `LeaseRevoke { Entity }` at the copy's recorded fence; the answer, the player's
+  head with no record, removes the copy, tells its gateway `SessionDetached` (where it has a client) and tells each
+  bystander that the player left (F6-2's arm of `realm_head::on_directory_reply`).
+- (b) THE REAPER (`saga_runtime::liveness::reap_lapsed_leases`, once each `reaper_interval_ticks`, one pass over the
+  directory). A row is reaped only past its reassign deadline (`lease_expires + max_self_fence_grace_ticks`), only when
+  its holder is latched dead or retired, and only after the boot's quiesce. A `Session` row is revoked; an unlocked
+  `Entity` row gets a standing re-home; a `Realm` or `Ship` row is left. The reaper tells no shard and no gateway.
+- (c) THE LATCH OF A DEAD GATEWAY. The orchestrator sends `ClockSync` (the `Membership` class, reliable) to each clock
+  peer at each tick, and the gateway is a clock peer in every deployment (`deploy/k3d/10-configmap.yaml`:
+  `VD_CLOCK_PEERS: "2"`, the gateway; the bins' cluster: the gateway first) and in each rig. So a dead gateway's beats
+  are held, the mesh's re-dials give the notices, and the latch comes about 31 ticks after the death (at 20 Hz). A
+  gateway that starts again under its number answers the held beats, and its latch clears (`record_ack`).
+- (d) NOBODY ENDS THE COPY. The orchestrator does not know which shard holds a session's player outside a hand-over
+  (the `Session` row names the gateway; the `Entity` row names the shard; no row names the other). The shard's head
+  dispatch has no arm for a `Session` head (it falls into `_ => {}`). So when the reaper revokes a dead gateway's
+  session, the shard keeps the copy, and the copy renews its player's lease for ever (rrrrr).
+- (e) THE ROWS OF AN EARLIER LIFE. A gateway that starts again holds none of its earlier life's sessions (they lived in
+  its memory), and F8-4 gives the new life other session ids. The new life acks the orchestrator, so it is never
+  latched, and the reaper never revokes the earlier life's rows: they stay lapsed for ever, and their copies stay with
+  them. RUN by G-GATEWAY-RESTART (F8-4, the p1 rig with no reaper): the shard keeps the old player to the end.
+- (f) THE GATEWAY'S ANSWER TODAY. `gateway::directory::on_directory_reply` returns at a `Session` head for a session
+  that it does not hold ("session left while the reply was in flight"). A held `Active` or `SelfFenced` session is
+  confirmed or resumed by a head that names this gateway at the session's fence, and closed by any other head (F8-3).
+- (g) THE INPUT OF A LIVE CLIENT. The game's client states its stick at each of its 20 Hz steps, whether or not a key is
+  held (F8-6, §3.100 item 3 (c)). So a copy whose stick is past its life (`Dot::stick_is_held` false) is a copy whose
+  input stopped: its gateway died, its gateway paused it, or a link between them is cut. A copy that never had an input
+  reads as past its life too (its instant is 0).
+- (h) WHAT A COPY KNOWS. A copy (`Dot`) is keyed by its `SessionId` and holds its `gateway` (the route of its replies;
+  the orchestrator's number for a body that a re-home landed with no client) and its `session_fence`. A copy in a
+  hand-over is named in `RequestInFlight`, or it is not `Owned`.
+- (i) THE BEATS AND THEIR NUMBERS. A shard's renewal beat (`lease_renew_interval_ticks`, 10 ticks at 20 Hz in the cloud)
+  walks its copies to renew their leases; 0 makes D-3 inert. The shard holds a local copy of the renewal interval and
+  of the self-fence grace, not of the lease's life or the max grace.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) A SILENT COPY ASKS FOR ITS SESSION'S HEAD (the shard). At each renewal beat, one walk over the copies (beside the
+  walk of the renewals at the same beat): each copy that is `Owned`, granted, not departing, not named in
+  `RequestInFlight`, past its stick's life, and due, sends `HeadRead { Session(its id) }` to the orchestrator (an
+  existing op). The realm asks nothing while it is paused (F8-3).
+  - THE ANSWER (a new arm for a `Session` head in `realm_head::on_directory_reply`): a head with NO RECORD ends the copy
+    as a log-out ends it (it becomes `departing`, and fact (a) does the rest); counted `sessions_ended_at_head`. ANY
+    RECORD keeps the copy. A copy that is no longer a candidate at the answer (its input came back, it left, it hands
+    over) is kept. The rule is "no record" alone: a session never moves to another gateway, a session id is minted once
+    (F8-4), and its fence is fixed at its grant (F7-3), so another holder or another fence of the same id cannot come.
+  - ★ CORRECTED after the red runs and before the build (found by reading `session::clientless_key`): A COPY THAT ASKS
+    HAS A CLIENT (`Dot::has_client`). A body that a re-home landed with no client is keyed by its own number, which no
+    session row names, so its ask would read "no record" and end it before its client's slot joins it (a loss). It asks
+    nothing, and a head for its key ends nothing; its join or its own hand-over decides it. The text before read: "a
+    body that a re-home landed with no client names the orchestrator as its gateway, so a test of the gateway would end
+    it wrongly", and it missed the key. The cases were added to gates 3 and 4 and run on the scaffold first (PASS).
+  - THE SCHEDULE, one field of the copy (`Dot::session_ask_at`, a local tick; 8 bytes). An ask sets the next ask one
+    beat later (so a lost answer is asked again at the next beat). An answer with a record sets it to the first beat
+    after the row's own reassign deadline: `lease_expires + max_self_fence_grace_ticks + 1`, in the shard's universe
+    ticks, mapped to a local tick, at least one beat later. While the gateway renews, that is about one reassign horizon
+    (7 s at 20 Hz); after its death, the first beat past the deadline. An input that the shard applies sets the field
+    to 0, so the next silence asks at its first beat.
+  - THE SHARD'S NEW CONFIG FIELD `max_self_fence_grace_ticks` (the holder's local copy of
+    `DirectoryTuning::max_self_fence_grace_ticks`, as `lease_renew_interval_ticks` and `self_fence_grace_ticks` are;
+    the shard binary sets it from the same resolved D-3 set; 0 in the unit rigs and the inert profile). With 0 the
+    schedule asks at the first beat after the lease's expiry and then at each beat.
+- (b) THE DIRECTORY ASKS ABOUT A ROW THAT ITS HOLDER STOPPED RENEWING (the orchestrator). In the reaper's sweep, a
+  `Session` row past the quiesce and past its reassign deadline whose holder is NOT latched dead and NOT retired gets
+  its head sent to its holder (`DirectoryReply::Head` on the saga lane, as `crossing::push_head` sends it), once in each
+  reassign horizon (`lease_ttl_ticks + max_self_fence_grace_ticks`): at the sweep where `(now − deadline − 1) mod
+  horizon < reaper_interval_ticks`. No state: the row's own deadline decides the sweep. Counted `session_rows_probed`.
+  - Its meaning: "you have not renewed this row for a whole reassign horizon, and nothing says that you are dead: here
+    is what I hold for you". A live holder answers by its own state (part (c)); a dead holder that no beat reaches
+    becomes latched by the probe's own held message, and the next sweep reaps the row.
+  - Only the `Session` family: an `Entity` row of a shard's earlier life belongs to N2 (the player's state was lost with
+    the shard's memory, P7), and a `Realm` or `Ship` row to the realm's lifecycle.
+- (c) A GATEWAY RELEASES A ROW THAT IT DOES NOT HOLD (the gateway). A `Session` head whose record names this gateway,
+  for a session that is not in its book (`by_session`), is released at once: `LeaseRevoke { Session, record.fence }`,
+  counted `sessions_released_unheld`. A head with no record, or one that names another holder, does nothing. A held
+  session keeps its rules (fact (f)). The revoke's own answer (no record) does nothing, so no loop.
+  - Who sends such a head: part (b)'s probe for a row of an earlier life (fact (e)); the answer to a read or a grant
+    that was in flight when the session left (an orphan grant that today stays for ever).
+
+**4. The gates** (each one written before its run, with its prediction on `956bd85d`).
+- vd-node:
+  - 1. G-PROBE: a directory with a `Session` row of the gateway G past its deadline, after the quiesce, and a sweep at
+    each reaper interval. G not latched and not retired: the first sweep past the deadline sends the row's head to G
+    once, the sweeps of the next horizon send nothing, and the first sweep one horizon later sends it again; the row
+    stays. G latched: the row is revoked, and no head goes. A row not past its deadline, a row in the quiesce, and an
+    `Entity` row of a live holder: nothing. Predicted on `956bd85d`: FAILS (no head goes).
+- vd-connection-plane:
+  - 2. G-RELEASE-UNHELD: a `Session` head that names this gateway for a session that it does not hold makes one
+    `LeaseRevoke` at the record's fence and counts one; a head with no record, a head of another gateway, and a head
+    of a held `Active` session (it is confirmed, as before) make none. Predicted on `956bd85d`: FAILS (no revoke).
+- vd-sim (HR4: each on the system's and the planet's shard kinds, bit for bit):
+  - 3. G-SILENT-ASKS: with the renewal beat 10 and the max grace 100. A copy with an input at each tick asks nothing. A
+    copy whose input stops asks at the first beat past its stick's life, once a beat while no answer comes. An answer
+    with a live lease (`lease_expires` 40 ticks on) holds the next ask to the first beat after `lease_expires + 101`;
+    an answer whose lease lapsed, to the next beat. A copy in a hand-over, a ghost, a departing copy and a paused realm
+    ask nothing. An input resets the schedule. Predicted on `956bd85d`: FAILS (no ask).
+  - 4. G-SESSION-HEAD-ENDS: a `Session` head with no record ends a silent owned copy (it is departing, and its next tick
+    sends `LeaseRevoke { Entity }`); a head with a record keeps it; a head for a copy whose input came back, for a ghost
+    and for a copy in a hand-over keeps it. Predicted on `956bd85d`: FAILS (nothing ends).
+- vd-tests (the real path, new cells of `p1_gates.rs` beside G-GATEWAY-RESTART; the p1 rig with the shipped cloud D-3
+  set at 20 Hz WITH the reaper, and the shipped re-dials; each walker's client states its stick at each tick):
+  - 5. G-GATEWAY-DIES: a player walks; the gateway's process dies (`fabric.kill`). Required: (i) the player's session
+    row is gone by 200 ticks after the death; (ii) the shard holds no copy of the player by 220 ticks after the death,
+    and the player's `Entity` row is gone; (iii) the one-holder checks of `run_checked` at each tick. Predicted on
+    `956bd85d`: (i) PASSES (the beats latch the gateway, and the reaper revokes the row), (ii) FAILS (the body stays).
+  - 6. G-GATEWAY-RESTART-ENDS: a player of the account 1000 walks; the gateway's process stops and a new one starts at
+    once under its number, with the same D-3 set; a player of the account 1001 logs in through it and walks. Required:
+    (i) the old session row is gone by 220 ticks after the restart; (ii) the old body is gone by 240 ticks; (iii) the
+    new player stays, and its session row stays; (iv) the new player walks. Predicted on `956bd85d`: (i) and (ii) FAIL
+    (the new life acks, so no latch, no reap, and the body stays); (iii) and (iv) PASS.
+  - 7. G-GATEWAY-CUT-SHARD: the gateway lives, and only its link to the shard is cut for 400 ticks (20 s). Required:
+    the copy stays at each tick (the session row names the gateway); after the heal the player walks again; the shard's
+    asks over the cut are at least 1 and at most 5 (one at the silence's first beat and one each reassign horizon after
+    it: 1 + 400 / 140, rounded up). Predicted on `956bd85d`: FAILS at the ask count alone (0 asks: nothing asks), and
+    the copy stays and the walk comes back. ★ CORRECTED before any run: this clause read "at most 5" and predicted a
+    pass with 0 asks, which control (1) below contradicted (a gate that 0 asks passes cannot fail with part (a) off).
+  - 8. THE QUIET RUN: gate 7's rig before its cut, and gates 5 and 6 before their faults: no probe and no ask (the
+    counters read 0). Predicted on `956bd85d`: PASSES (nothing asks).
+- The older gates stay as they are: no older behaviour changes where a client sends its input (the asks start only at
+  silence), and no row of a live and renewing holder is probed. PREDICTED: vd-sim, vd-node, vd-connection-plane and
+  vd-harness PASS whole; the matrix 60 PASS and M4 (f) as registered; the pins 19 PASS and 4 red by design. The sweep
+  (run 26's 600 seeds; its rigs arm no reaper, and F-g is off): the probe never fires (no reaper), and the asks of a
+  silent copy (a cut link) add traffic, so seeds may move by the fabric's draws, as in F7-4: 111 ± 8 red seeds, each
+  with a registered item, and each new red seed green with part (a) off.
+
+**5. The cost, and what a crash loses.**
+- (a) No pass at each tick. At the renewal beat, one more walk over the copies with a few compares each (the renewals
+  already walk them at that beat). No message in the steady state (each client states its input). After a gateway's
+  death: about 3 asks a copy (one at the silence, one at the deadline, one a beat later). During a cut of a live
+  gateway's link to the shard: one ask a copy each reassign horizon. 8 bytes a copy. MEASURED at the build: the beat's
+  walk at 10 000 copies.
+- (b) No new pass: inside the reaper's sweep (one pass over the directory each `reaper_interval_ticks`, as before), one
+  more compare for each lapsed `Session` row. In the steady state no row of a live holder lapses, so no probe. After a
+  gateway's restart: one head for each row of its earlier life, once (a few more where an answer is lost).
+- (c) One revoke for each unheld head. No pass.
+- WHAT A CRASH LOSES: no store row changes. An orchestrator that starts again quiesces first (the probe waits like the
+  reap), then probes by each row's own deadline. A shard that starts again lost its copies anyway (N2, P7). A gateway
+  that dies or starts again is the case cured: its players' bodies leave as at a log-out (B145's interim: a log-out
+  saves nothing until P7). A gateway that is cut from the orchestrator past its leases loses its sessions as D-3 already
+  rules (latched by the beats, reaped past the deadline; when its link heals it closes each client, F8-3), and now its
+  players' bodies leave too: before F7-6 they stayed.
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (a)'s ask off: gates 3 and 7's ask count FAIL (no ask), gate 5 FAILS at (ii), gate 6 at (ii).
+- (2) Part (b)'s probe off: gate 1 FAILS; gate 6 FAILS at (i) and (ii); gate 5 PASSES (the beats latch the gateway).
+- (3) Part (c)'s release off: gate 2 FAILS; gate 6 FAILS at (i) and (ii); gates 1 and 5 PASS.
+- (4) The answer arm off (a `Session` head ends nothing): gate 4 FAILS; gates 5 and 6 FAIL at (ii). ★ ADDED after the
+  build and before this control's run: gate 3's main case FAILS too (no answer sets the schedule, so the copy asks at
+  each beat from 50), and gate 7 FAILS at the ask count (one ask a beat over the cut, about 40); gate 6 (i) PASSES.
+- ★ ADDED after the build and before the controls' runs: under (1) gate 6 (i) PASSES (parts (b) and (c) still revoke
+  the old row) and gate 7's copy stays; under (2) gate 7 PASSES (no row of the cut's gateway lapses).
+
+**7. What stays registered.**
+- F-g in the sweep stays off: its rigs arm no reaper (§3.88; (aaaaa) and (kkkkkk)). To arm the reaper there is its own
+  change with a new baseline.
+- The gateway does not renew a session in `AwaitingAttach` with no bootstrap deadline (older). Part (b) probes such a
+  row once a horizon, and the gateway keeps it (no obligation); nothing ends it wrongly, because the reaper needs a
+  latch.
+- An `Entity` row of a shard's earlier life stays lapsed (N2: the player's state was in the dead process's memory; P7).
+- PeerReset (`Reincarnated`) would tell the orchestrator at once that a gateway started again, but only the production
+  transport gives it, and no rig can run it. F7-6 does not read it.
+
+**8. The order of the work.**
+- The red runs first, on `956bd85d` (gates 1 to 8; gates 1 to 4 as new tests of their crates, gates 5 to 8 as new
+  cells of `p1_gates.rs`), then the build (parts (a), (b) and (c), the config field), then the gates, the controls, the
+  older targeted tests, the sweep, clippy and the format; then the records.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (items 3 and 4, as designed, with item 3 (a)'s correction):
+  - vd-sim: the new module `stub/silent_copy.rs` (`is_silent`, `silent_session_reads`, `on_session_head`). In
+    `realm_head.rs`, the asks at the renewal beat (in `request_pending_grants`, after the renewals; the system now reads
+    `RequestInFlight` and writes `Dots`) and the arm for a `Session` head in `on_directory_reply`. In `dot.rs`,
+    `Dot::session_ask_at`, which each applied input sets to 0. In `config.rs`, `StubConfig::max_self_fence_grace_ticks`
+    (0 in the unit rigs and the inert profile; the shard binary sets it from the resolved D-3 set). In `stats.rs`,
+    `session_heads_asked` and `sessions_ended_at_head`.
+  - vd-node: in `liveness.rs`, part (b) in the reaper's sweep (`probe_due`; the head goes by `push_head` on the saga
+    lane), counted by `session_rows_probed`; the reaper takes the tick's outbox.
+  - vd-connection-plane: in `gateway/directory.rs`, part (c) (`release_unheld`), counted by `sessions_released_unheld`
+    (the admin's stats name it).
+  - The tests: gates 1 to 4 as new tests of their crates (`saga_runtime/tests/probe.rs`, the gateway's `tests.rs`,
+    `stub/tests/silent.rs`); gates 5 to 8 as new cells of `p1_gates.rs` on the p1 rig with the shipped cloud D-3 set
+    WITH the reaper (`RigD3::cloud`; the sweep's rigs now take `RigD3::cloud_without_reaper`, so they run as before);
+    two timing readings (`#[ignore]`).
+  - ★ A SIMPLER FORM OF PART (b), after the controls and before the older runs: the sweep's own test
+    (`should_reap_with`) keeps a row that is past the quiesce and past its deadline only where its holder is neither
+    latched dead nor retired, so part (b) does not ask the holder's liveness again. The first form asked it for each row
+    that the sweep keeps, which is nearly every row of the directory at each sweep. `probe_due` now computes its
+    remainder only for a lapsed `Session` row. Gate 1 and the four cells of `p1_gates.rs` ran again on this form: PASS.
+  - No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+    No new pass at each tick.
+- THE RED RUNS on the scaffold (`956bd85d` with the new config field, the new `Dot` field, the counters and the reaper's
+  outbox, and no new behaviour), each one as predicted:
+  - Gate 1: the live holder FAILED (no head, against the sweeps 144, 284, 424 and 564), and the quiesce FAILED (no head,
+    against 424 and 564); the dead holder (latched, and retired) and the `Entity` row PASSED.
+  - Gate 2: the unheld row FAILED (`(0, 0, 0)` against `(1, 1, 1)`); the head with no record, the head of another
+    gateway and the held session PASSED.
+  - Gate 3: the main case FAILED (no ask); the five copies that ask nothing PASSED. Gate 4: the end FAILED (nothing
+    ends); the four cases that end nothing PASSED.
+  - Gate 5: (i) PASSED (the death at tick 200, the session row gone at 332), and (ii) FAILED (the body stayed to the
+    end). Gate 6: (i) and (ii) FAILED, (iii) and (iv) PASSED. Gate 7 (as CORRECTED before any run): FAILED at the ask
+    count alone (0 asks); the copy stayed at each tick, and the walk came back after the heal (z −19.30 m → −25.25 m in
+    60 ticks). Gate 8 PASSED in gates 5 to 7. The older G-GATEWAY-RESTART (F8-4) PASSED.
+  - ADDED after the red runs and before the build (item 3 (a)'s correction): the body with no client in gates 3 and 4,
+    run on the scaffold first: PASSED (no ask; the body stays), as predicted.
+- THE GATES AFTER THE BUILD:
+  - Gates 1 (4 tests) and 2 (2 tests) PASS at the first run.
+  - ★ Gates 3 and 8 FAILED AS WRITTEN at the first run: each copy also asked once at its first beat (tick 10), before
+    its first input. The beat runs before the tick's inbound, and a copy that never had an input has a stick with the
+    instant 0 (fact (g)). This is the design's own behaviour; only the predictions were wrong. Gate 3's main case read
+    the asks `[10, 50, 60, 70, 110, 260, 360, 370, 380]` and 9 in all, against the predicted list without 10 and 8 in
+    all; its paused copy asked once at tick 10, before the pause, against none. CORRECTED: the expected values hold the
+    ask at tick 10, and gate 8's quiet run reads "no probe, at most 1 ask, no release". Then gates 3 and 4 PASS on both
+    shard kinds, bit for bit (HR4), and gate 8 PASSES.
+  - ★ Gate 7's instrument, CORRECTED at the first run: it read the shard's counter, which also held the login's ask (4
+    in all). It now reads the difference over the cut: 3 asks (at least 1 and at most 5).
+  - Gates 5 to 7 PASS, with one holder at each tick of each cell (AUTHORITY-UNIQUE):
+    - G-GATEWAY-DIES: the session row is gone at tick 332 (132 ticks after the death) and the body at 345 (145 ticks,
+      7.25 s at 20 Hz); the counters (probes, asks, releases) read `(0, 3, 0)`.
+    - G-GATEWAY-RESTART-ENDS: the old session row is gone at tick 334 (134 ticks after the restart) and the old body at
+      345 (145 ticks); the new player and its row stay, and the new player walks; the counters read `(1, 4, 1)` (one
+      probe and one release of the old row; three asks of the old copy, and the new player's ask at its first beat).
+    - G-GATEWAY-CUT-SHARD: the copy stays at each tick, it asks 3 times over the cut of 400 ticks, and it walks again
+      after the heal.
+- THE CONTROLS (item 6; the predictions written before the runs). After each run the file was restored with a new file
+  time and compared byte for byte with the build:
+  - (1) Part (a)'s ask off: gate 3 FAILED in both of its tests (the main case `([], TickId(362), 0)`; the second one at
+    its paused copy, whose ask at tick 10 comes before the pause); gate 5 FAILED at (ii); gate 6 FAILED at (ii) and
+    PASSED at (i) (the counters `(1, 0, 1)`); gate 7 FAILED at the ask count (0 asks) and its copy stayed; gate 4
+    PASSED. As predicted.
+  - (2) Part (b)'s probe off: gate 1 FAILED (the live holder and the quiesce: no head); gate 6 FAILED at (i) and (ii)
+    (the counters `(0, 14, 0)`: the old copy asked at each horizon, and each answer held a record); gates 5 and 7
+    PASSED. As predicted.
+  - (3) Part (c)'s release off: gate 2 FAILED (`(0, 0, 0)`); gate 6 FAILED at (i) and (ii) (the counters `(1, 14, 0)`);
+    gates 1 and 5 PASSED, and gate 7 PASSED too (item 6 did not name it). As predicted.
+  - (4) The answer arm off: gate 4 FAILED (`(false, 0, 0)`); gate 3's main case FAILED (an ask at each beat from tick
+    50: 35 asks); gates 5 and 6 FAILED at (ii), and gate 6 PASSED at (i); gate 7 FAILED at the ask count (40 asks over
+    the cut, about 40 as predicted). As predicted.
+- THE OLDER TESTS (a debug build; the predictions of item 4): vd-sim 958 PASS (954 and the four gates of `silent.rs`)
+  and 20 ignored (19 before and the new reading); vd-node 292 PASS (288 and the four gates of `probe.rs`) and 4 ignored
+  (3 and the new reading); vd-harness 122 PASS; as predicted. ★ vd-connection-plane FAILED, NOT PREDICTED: 317 PASS and
+  1 FAILED, `duplicate_and_late_replies_are_idempotent`. That test asserted that a late head of a session that left
+  makes nothing ("Replies for a session that's gone: ignored"), the rule that part (c) replaces: the late head names
+  this gateway, so the gateway released the row (one `LeaseRevoke` at fence 1). CORRECTED: the test asserts the one
+  release (the log-out already revoked the row, so this second revoke changes nothing at the directory, and its answer
+  sends nothing). Then vd-connection-plane 318 PASS.
+- THE PINS (a release build): 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's
+  crash), as predicted. `g_sweep_aaaa`, the rigs' re-dial gate, G-N7-STICK and the two G-N12 cells PASS.
+- THE SWEEP'S RUN 27 (run 26's 600 seeds, a release build): 113 red seeds, inside the prediction's 111 ± 8, and each one
+  has a registered item: N2 in 103, N4 in 5 and N3 in 2; 110 attributed whole, and the same 3 in part as in runs 22 to
+  26 ((mmmmm) in `0x4eed000d0` and `0x4eed000ef`, (hhhhhhh) in `0x5eed000ee`). No new item. Against run 26: 2 seeds
+  turned green (`0x5eed0000c` and `0x5eed00059`, each with N2), and 4 turned red (`0x5eed0001b`, `0x5eed00076`,
+  `0x5eed00091` and `0x5eed000bb`, each with N2 alone). CONTROL (1)'s SWEEP (part (a) off, the same 600 seeds): 111 red
+  seeds, the same seeds and the same items as run 26, seed for seed. So each change of run 27 comes from part (a), and
+  each new red seed is green with part (a) off, as predicted. Parts (b) and (c) change nothing in the sweep (its rigs
+  arm no reaper, so part (b) never acts). The track's reading (NOT TRACED seed by seed): the asks are more messages to
+  the orchestrator, and the fabric draws each delivery from one seeded stream, so the faults of a tape come at other
+  ticks (as in F7-4 and F6-5).
+- vd-tests whole (a debug build, with the one skip): 219 PASS and 10 FAILED, each one red by design: the matrix's M4 (f)
+  (the matrix 60 PASS, as predicted), the 2 registered reds of `frame_conversion_e2e`, the 4 red pins and the same 3 red
+  debug parts of the sweep (the hull rig's part 1 and the planet rig's parts 1 and 3). `p1_gates` 11 PASS (its 8 older
+  tests and the 3 new cells).
+- ★ Clippy FAILED at the first run, NOT PREDICTED: 12 findings of one kind in the new test file `stub/tests/silent.rs`
+  (`clone_on_copy`: `kind.clone()` on `NodeKind`, a `Copy` type), and the run stopped at vd-sim. CORRECTED (each one
+  reads `kind`); then the gates of `silent.rs` 4 PASS again, and clippy (`-p vd-sim -p vd-node -p vd-connection-plane -p
+  vd-harness -p vd-tests --all-targets --no-deps -D warnings`, and `-p vd-bins --no-deps -D warnings`) is clean, again
+  after a last change of one doc comment (`Dot::session_ask_at`). The format check is clean on each of the 32 changed
+  files (rustfmt applied to seven of them, layout only).
+- THE COST (MEASURED, a release build on this Mac, while another session loaded the machine; the readings
+  `reading_the_cost_of_the_silent_walk` and `g_probe_cost_one_sweep_over_many_rows`, kept in the tests with `#[ignore]`;
+  the predictions written before the runs):
+  - Part (a), the walk at a beat over 10 000 copies (the median of five runs): every input live, 3.50 ns a copy and
+    0.035 ms a beat (predicted 2 to 20 ns: PASS); every copy silent and due, 4.47 ns a copy and 0.045 ms for that beat
+    (predicted 5 to 50 ns: FAILED AS WRITTEN, lower). The walk runs once each renewal beat (10 ticks at 20 Hz), so it
+    costs about 0.0035 ms a tick at 10 000 copies. The copy grows by 8 bytes.
+  - Part (b), one sweep (three sweeps each): in the steady state 2.1 to 5.5 ns a row at 10 000 rows (0.021 to 0.055 ms)
+    and 7.1 to 18.4 ns a row at 100 000 rows (0.71 to 1.84 ms); the prediction of 10 to 50 ns a row FAILED AS WRITTEN
+    (lower) at 10 000 rows and in two of the three sweeps at 100 000. The probe's own test, with the walk over the rows
+    that the sweep makes anyway, takes 2.0 to 7.7 ns a row (predicted at most 10 ns: PASS), so the probe adds at most
+    that much. The burst (every `Session` row due at the same sweep): 0.56 to 1.34 ms for 5 000 heads and 7.4 to 8.6 ms
+    for 50 000 heads, about 0.1 to 0.3 µs a head (predicted 0.1 to 1 µs: PASS). The sweep runs once each reaper interval
+    (4 ticks at 20 Hz).
+  - The messages (RUN in gates 5 to 7): after a gateway's death, 3 asks for each copy of its players; after a gateway's
+    restart, one probe and one release for each row of its earlier life, and 3 asks for each old copy; over a cut of 20
+    s, 3 asks a copy. In the steady state, none.
+- WHAT A CRASH LOSES: as item 5 says.
+- ★ REGISTERED, D-PHYS-1 (ppppppp), A BODY WITH NO CLIENT WHOSE GATEWAY DIES BEFORE ITS JOIN (older; read in the code,
+  NOT RUN): a re-home lands a player's body with no client, keyed by its own number (`session::clientless_key`), and the
+  input slot of its client joins it later (F4). The re-home's command (`ReHomeCmd`) carries no session, so the body does
+  not know its session's id, and no session row names its key. Where the gateway dies before the join, the body asks
+  nothing (item 3 (a)'s correction), and it stays with no client for ever; its shard renews its lease. Before F7-6 it
+  stayed too. Class 3. Its cure needs the session's id on the re-home's command, or another way for the landed body to
+  name its session: new data on a wire arm, so an SL6 question. Example: System 7's shard dies after a player's crossing
+  into it commits; the orchestrator re-homes the player to the home planet's shard, which holds no copy of the player
+  any more, and the gateway dies before the player's input reaches the planet. The planet keeps the player's body with
+  nobody at its stick.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

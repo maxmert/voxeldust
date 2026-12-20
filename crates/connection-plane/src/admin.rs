@@ -55,6 +55,7 @@ pub fn gateway_view(
         // ★ The pause's two counters (F8-3) are read on the stats resource, not on the view.
         sessions_resumed: _,
         sessions_closed_after_fence: _,
+        sessions_released_unheld: _,
         presence_announces,
         sub_close_refused_authority,
         window_rows_ingested,
@@ -356,6 +357,7 @@ mod tests {
             sessions_self_fenced_revoked: 21,
             sessions_resumed: 0,
             sessions_closed_after_fence: 0,
+            sessions_released_unheld: 0,
             presence_announces: 22,
             sub_close_refused_authority: 23,
             // 30, not 24: appended after the fixture reached 29 (the same positional-sequence

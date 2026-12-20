@@ -423,6 +423,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Defaults INERT (0). The grace-vs-ttl ordering is validated orchestrator-side; the
             // grace-vs-recheck cadence (the no-mass-fence guard) is validated above at this node's boot.
             self_fence_grace_ticks,
+            // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): the holder's local copy of the reassign
+            // deadline's term past a lease's expiry, from the same resolved D-3 set (0 where D-3 is inert).
+            max_self_fence_grace_ticks: d3.directory.max_self_fence_grace_ticks,
             // Per-datagram snapshot budget — partitioned so none exceeds the MTU (GW-1).
             snapshot_datagram_budget: snapshot_budget,
             // Slice 3e — the geometric transfer-trigger tuning. INERT in production through P3 (the

@@ -287,6 +287,7 @@ fn reading_the_cost_of_a_sticks_age() {
     let dots: Vec<Dot> = (0..SLOTS)
         .map(|i| Dot {
             stick_at: TickId(NOW - i % 8),
+            session_ask_at: TickId(0),
             ..template
         })
         .collect();

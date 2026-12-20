@@ -957,6 +957,7 @@ fn re_home_occupant(
                 last_stick: None,
                 walk_stick: None,
                 stick_at: TickId(0),
+                session_ask_at: TickId(0),
                 // ★ NO THING BUILT (PH32 item 1, PH33): the slot holds no state; the bytes land on it below.
                 walker: None,
                 entity,

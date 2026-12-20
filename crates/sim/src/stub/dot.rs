@@ -49,6 +49,12 @@ pub struct Dot {
     /// input acts at once. `TickId(0)` at a birth (no stick yet). Example: a player holds `W` and the gateway's link to
     /// the planet's shard stops; the player's stick reads as released 7 ticks (at 50 Hz) after its last input.
     pub stick_at: TickId,
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a); D-PHYS-1 (rrrrr)): this shard's own local tick from
+    /// which this copy, while its input is stopped, may ask for its session's head again. An ask sets it one tick on, so
+    /// a lost answer is asked again at the next renewal beat; an answer with a record sets it to one tick past the
+    /// session row's own reassign deadline; an applied input sets it to 0. Example: a player's gateway dies; the copy asks at once, the answer names the gateway
+    /// with a lease that runs to tick 1 040, so the copy asks again just past tick 1 140, where the row may be gone.
+    pub session_ask_at: TickId,
     /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145, PH26–PH30): its body,
     /// its suit with its switch, whether the suit pushed, the stick's boost and switch bit. The realm reads it; S1.9
     /// carries its records across. ★ `None` UNTIL THE THING'S OWN BYTES LAND (PH33; the step 1 plan's §3.33 item 2): a
@@ -363,6 +369,9 @@ pub(crate) fn apply_input(
     dot.walk_stick = Some(input.movement);
     // ★ THE STICK'S INSTANT (F8-6; §3.100 item 4 (a)): this input states both sticks at this shard's own tick.
     dot.stick_at = now;
+    // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): the input came, so the next silence asks at its first
+    // renewal beat.
+    dot.session_ask_at = TickId(0);
     // ★ AN INPUT BEFORE THE THING'S BYTES (PH33; the step 1 plan's §3.33 item 2, as S1.9 part 3's rider (x) amends it,
     // §3.52): the state it would set is the thing's own, and it has not landed yet. So the slot keeps the input's action
     // bits (the latest) and its look (summed), and the landing applies them once.
@@ -663,6 +672,7 @@ mod stick_tests {
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker {
                 body: vd_core::occupant::HUMAN_BODY,
                 suit: Some(vd_core::occupant::Suit::worn(vd_core::occupant::EVA_SUIT)),

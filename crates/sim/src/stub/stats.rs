@@ -758,6 +758,14 @@ pub struct StubStats {
     /// "past its derived bound a consumer degrades and says so"). Example: a player holds `W` and the gateway's link to
     /// the planet's shard stops for 3 s; the count grows by about one a tick from 0.15 s after the last input.
     pub stale_stick_ticks: u64,
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a); D-PHYS-1 (rrrrr)): the reads of a session's head that a
+    /// copy whose input stopped sent at a renewal beat. `0` while each client states its input. Example: a player's
+    /// gateway dies; its copy asks about three times before its body leaves.
+    pub session_heads_asked: u64,
+    /// ★ F7-6 (§3.101 item 3 (a)): the copies that a session's head with no record ended as a log-out ends a copy (each
+    /// became departing). Example: the reaper revoked the session of a gateway that died, and the shard's copy of its
+    /// player leaves.
+    pub sessions_ended_at_head: u64,
     /// THE INTEREST (D-9, slice 2) — snapshot bodies shipped this run: one per cube with rows, per
     /// MTU chunk (a body for every observer rides the whole-realm arm and counts here too).
     pub interest_bodies: u64,

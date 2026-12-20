@@ -684,7 +684,7 @@ pub fn drive_sagas_core(
     // reconcile + the single commit (the revoke is durable this tick as a DELETE; a reaped record never
     // resurrects on a kill-9 — the COMP-2 guarantee). It mutates the directory in RAM; the reconcile then
     // drains the delta set the mutation recorded.
-    reap_lapsed_leases(&mut runtime, &mut dir.0, now, &retired);
+    reap_lapsed_leases(&mut runtime, &mut dir.0, now, &retired, &mut outbox);
     // D-37 Slice 3: ARM the standing re-homes the reaper just enqueued — SAME tick, still inside the
     // barrier, so the `lock_transfer` + the armed parked saga are captured by the reconcile + commit below
     // (durable this tick; on a kill-9 mid-window the RAM queue is lost but the still-dead UNLOCKED record

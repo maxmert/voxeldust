@@ -13,14 +13,16 @@ use super::{
     coord_lineage, demand_for_home, home_placement, on_home_realm_head, on_player_head,
     push_control, push_directory, push_to_shard, session_target,
 };
-use vd_core::TickId;
 use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
+use vd_core::{SessionId, TickId};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::{ClockSample, NodeIdentity, OutboundBox};
 use vd_wire::channels::ServerControlMsg;
 use vd_wire::intershard::InterShardFlow;
-use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, DirectoryReply};
+use vd_wire::seams::directory::{
+    AuthorityRef, DirectoryKey, DirectoryOp, DirectoryReply, OwnerRecord,
+};
 use vd_wire::session_flow::GatewayToShard;
 use vd_wire::version::ProtoVersion;
 
@@ -75,7 +77,10 @@ pub(crate) fn on_directory_reply(
         _ => return,
     };
     let Some(session) = sessions.by_session.get_mut(&session_id) else {
-        return; // session left while the reply was in flight
+        // The session left while the reply was in flight, or it was never this life's.
+        // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (c)): a row that names this gateway is released.
+        release_unheld(session_id, record, identity, config, stats, outbox);
+        return;
     };
     // ★ THE GRANTED FENCE (F7-3; ruling PH65; the step 1 plan's §3.95 item 3 (c)): the directory grants a first lease
     // past its water, so a session that waits for its mint takes the fence of a head that names this gateway, and it is
@@ -311,4 +316,39 @@ pub(crate) fn on_directory_reply(
             },
         );
     }
+}
+
+/// ★ F7-6, A GATEWAY RELEASES A ROW THAT IT DOES NOT HOLD (ruling PH71; the step 1 plan's §3.101 item 3 (c); D-PHYS-1
+/// (rrrrr); the track's decisions under PH30, NOT A RULING): a `Session` head whose record names this gateway, for a
+/// session that is not in its book, is released at once (`LeaseRevoke` at the record's fence), counted by
+/// `sessions_released_unheld`. A head with no record, or one that names another holder, does nothing, so the revoke's
+/// own answer ends the exchange. The heads that come so: the directory's probe of a row of this gateway's earlier life
+/// (the orchestrator's reaper, §3.101 item 3 (b)), and the answer to a read or a grant that was in flight when the
+/// session left. Straight-line (HR5).
+///
+/// **Example.** The gateway's process starts again under its number. The directory still holds the row of a player of
+/// its earlier life and sends its head; the new life holds no such session, so it releases the row, and the player's
+/// copy on the planet leaves at its next ask.
+fn release_unheld(
+    session_id: SessionId,
+    record: Option<OwnerRecord>,
+    identity: &NodeIdentity,
+    config: &GatewayConfig,
+    stats: &mut GatewayStats,
+    outbox: &mut OutboundBox,
+) {
+    let Some(head) =
+        record.filter(|head| head.authority == AuthorityRef::Gateway(identity.node_id))
+    else {
+        return;
+    };
+    push_directory(
+        outbox,
+        config.orchestrator,
+        DirectoryOp::LeaseRevoke {
+            key: DirectoryKey::Session(session_id),
+            fence: head.fence,
+        },
+    );
+    stats.sessions_released_unheld += 1;
 }

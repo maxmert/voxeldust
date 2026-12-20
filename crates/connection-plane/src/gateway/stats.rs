@@ -128,6 +128,11 @@ pub struct GatewayStats {
     /// is gone for good (`close_session_at_head`). `0` on the happy path. Read on the stats resource, not on
     /// the admin view.
     pub sessions_closed_after_fence: u64,
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (c); D-PHYS-1 (rrrrr)): the `Session` heads that named this
+    /// gateway for a session that it does not hold, each released at once (`LeaseRevoke` at the record's fence). `0`
+    /// on the happy path. Example: the gateway's process starts again, and the directory sends the head of a row of
+    /// its earlier life; the new life releases it.
+    pub sessions_released_unheld: u64,
     /// RLM 5f RG-3 — reactive-greeting `ShardPresence` frames received from demand-spawned shards. Pure
     /// OBSERVABILITY: the connection-learning that makes the shard reachable already happened below the app
     /// seam (the mesh records the return connection on this same reliable frame), so the gateway does NOTHING

@@ -235,7 +235,13 @@ fn g_reap_cost_one_sweep_of_d3s_reaper_with_many_live_hand_overs() {
         }
         runtime.liveness.record_unreachable(dead, UniverseTick(50));
         let took = wall_ms(|| {
-            reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(1_000), &|_n| false);
+            reap_lapsed_leases(
+                &mut runtime,
+                &mut dir,
+                UniverseTick(1_000),
+                &|_n| false,
+                &mut OutboundBox::default(),
+            );
         });
         assert_eq!(
             runtime.pending_rehome.len(),

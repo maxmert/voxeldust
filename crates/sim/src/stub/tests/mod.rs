@@ -78,6 +78,9 @@ mod promote_answer;
 mod regions_roster;
 /// ★ REST BY LAW (S1.5): G-REST items 1, 2 and 5 and G-SCALE through the stand and the placement writer, on the home planet's realm.
 mod rest;
+/// ★ F7-6, (rrrrr)'s cure at one shard (ruling PH71; the step 1 plan's §3.101 item 4): G-SILENT-ASKS and
+/// G-SESSION-HEAD-ENDS.
+mod silent;
 /// ★ F7-4 (ruling PH66; the step 1 plan's §3.96): the two windows of F6-1's order to demote (G-ORDER-PAST-W,
 /// G-STALE-COPY, G-STALE-HULL, G-RENEW-SET).
 mod stale;
@@ -213,6 +216,7 @@ fn config() -> StubConfig {
         realm_recheck_interval: 0,
         lease_renew_interval_ticks: 0,
         self_fence_grace_ticks: 0,
+        max_self_fence_grace_ticks: 0,
         snapshot_datagram_budget: 1100,
         boundary: vd_core::geometry::BoundaryTuning::DEFAULT,
         surface: None,
@@ -712,6 +716,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         last_stick: None,
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        session_ask_at: vd_core::TickId(0),
         walker: Some(crate::stub::walker::Walker::login(&config())),
         entity,
         account: AccountId(1),
@@ -1152,6 +1157,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),
@@ -1632,6 +1638,7 @@ fn insert_owned_dot_framed(
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),

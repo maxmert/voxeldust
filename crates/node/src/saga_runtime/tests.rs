@@ -63,6 +63,10 @@ mod no_copy;
 /// launcher's word is a death that the hand-over reads.
 mod reap_owned;
 
+/// ★ F7-6, (rrrrr)'s cure (ruling PH71; the step 1 plan's §3.101): the directory asks a holder about a `Session` row
+/// that it stopped renewing.
+mod probe;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -2219,7 +2223,13 @@ fn reaper_revokes_a_lapsed_confirmed_dead_session_only() {
     assert!(dir.lock_transfer(DirectoryKey::Session(SessionId(3)), TransferId(7)));
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // n = 1
     runtime.liveness.record_unreachable(dead, UniverseTick(50)); // only `dead` is confirmed
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(100), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert!(
         dir.head(DirectoryKey::Session(SessionId(1))).is_none(),
         "the lapsed, confirmed-dead session is reaped"
@@ -2254,7 +2264,13 @@ fn reaper_is_inert_at_zero_interval_and_respects_its_cadence() {
     );
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     runtime.liveness.record_unreachable(dead, UniverseTick(50));
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(10_000), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(10_000),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert!(
         dir.head(DirectoryKey::Session(SessionId(1))).is_some(),
         "an inert reaper (interval 0) never reaps"
@@ -2275,7 +2291,13 @@ fn reaper_is_inert_at_zero_interval_and_respects_its_cadence() {
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     runtime.liveness.record_unreachable(dead, UniverseTick(50));
     runtime.last_reap_tick = UniverseTick(100); // just swept at 100
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(103), &|_n| false); // 103 - 100 = 3 < 8 → not due
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(103),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    ); // 103 - 100 = 3 < 8 → not due
     assert!(
         dir.head(DirectoryKey::Session(SessionId(1))).is_some(),
         "a sweep below the reaper interval since the last is skipped"
@@ -2312,7 +2334,13 @@ fn reap_in_freezing_orphan_enqueues_a_pending_rehome_and_arms_a_parked_saga() {
     runtime.liveness.record_unreachable(dead, UniverseTick(50)); // dead CONFIRMED (n = 1)
 
     // REAP: the orphan is ENQUEUED (not revoked); the directory record is untouched.
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(100), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert_eq!(
         runtime.pending_rehome,
         vec![PendingReHome {
@@ -2393,7 +2421,13 @@ fn reaper_leaves_a_locked_dead_entity_for_its_owning_saga() {
     );
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     runtime.liveness.record_unreachable(dead, UniverseTick(50));
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(100), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert!(
         runtime.pending_rehome.is_empty(),
         "a LOCKED dead Entity is left to its owning saga, never standing-re-homed"
@@ -2431,7 +2465,13 @@ fn reaper_leaves_a_dead_entity_a_live_post_commit_saga_still_owns() {
         UniverseTick(0),
     );
     runtime.liveness.record_unreachable(dead, UniverseTick(50));
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(100), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert!(
         runtime.pending_rehome.is_empty(),
         "an unlocked dead-owner Entity a LIVE saga still owns is NOT double-armed (cross-checks sagas)"
@@ -2454,7 +2494,13 @@ fn process_rehome_parks_when_no_live_target() {
     let _ = dir.grant(entity, AuthorityRef::Shard(dead), Fence(3), UniverseTick(0));
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // EMPTY roster (default)
     runtime.liveness.record_unreachable(dead, UniverseTick(50));
-    reap_lapsed_leases(&mut runtime, &mut dir, UniverseTick(100), &|_n| false);
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut OutboundBox::default(),
+    );
     assert_eq!(
         runtime.pending_rehome.len(),
         1,

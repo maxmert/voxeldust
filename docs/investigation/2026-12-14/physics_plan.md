@@ -539,6 +539,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   walker a tick (MEASURED). No new field, arm or message kind. NEXT: class 3, F7-6 ((rrrrr)). ★ PH71 ("Commit, push and
   proceed"): F8-6 COMMITTED and PUSHED; NEXT: class 3, F7-6 ((rrrrr)), its design first (the step 1 plan's §3.101), then
   its red run.
+- ★ PH71's BUILD, F7-6 (the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's word): a copy whose input
+  stops asks for its session's head, and a head with no record ends it as a log-out ends it; the directory sends a
+  lapsed session row's head to a live holder once each reassign horizon, and a gateway releases a row that it does not
+  hold. (rrrrr) cured: a player's body leaves about 7 s after its gateway dies or starts again. No new field, arm or
+  message kind. NEXT: class 3, F7-7 ((dd), (uuuuu)). ★ PH72 ("Commit, push, and proceed"): F7-6 COMMITTED and PUSHED;
+  NEXT: class 3, F7-7 ((dd), (uuuuu)), its design first (the step 1 plan's §3.102), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -747,6 +753,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH70's BUILD, F8-6 (the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's word): (jjjjjj) cured (a
    stick has an age bound, and a stale stick reads as released). NEXT: class 3, F7-6. ★ PH71 ("Commit, push and
    proceed"): F8-6 COMMITTED and PUSHED.
+   ★ PH71's BUILD, F7-6 (the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's word): (rrrrr) cured (a
+   silent copy asks for its session's head; the directory asks a live holder about a lapsed row; a gateway releases a
+   row that it does not hold). NEXT: class 3, F7-7. ★ PH72 ("Commit, push, and proceed"): F7-6 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

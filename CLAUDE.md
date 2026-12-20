@@ -901,6 +901,35 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     revokes ends as a log-out ends it, F6-2's end, and the gateway's own self-fence ends the same sessions at the
     gateway), its design and gates first (the step 1 plan's §3.101), then its red run; FOUND AT THE FETCH: the remote
     `perf` is still at `bb601bdd`.
+    ★ PH71's BUILD, F7-6 (2026-12-20; the step 1 plan's §3.101; NOT A RULING; COMMITTED AND PUSHED on PH72's word; no
+    new field or arm): A COPY WHOSE INPUT STOPS ASKS FOR ITS SESSION'S HEAD (`stub/silent_copy.rs`: at each renewal beat
+    a copy that is owned, granted, not departing, has a client, is in no crossing here and whose stick is past its life
+    asks `HeadRead { Session }` when it is due; a head with no record ends it as a log-out ends it; a record holds the
+    next ask to the row's own reassign deadline; ★ CORRECTED before the build: a body that a re-home landed with no
+    client asks nothing), THE DIRECTORY ASKS A HOLDER ABOUT A ROW THAT IT STOPPED RENEWING (the reaper's sweep sends a
+    lapsed `Session` row's head to a live holder once each reassign horizon, `probe_due`) AND A GATEWAY RELEASES A ROW
+    THAT IT DOES NOT HOLD (`release_unheld`); (rrrrr) CURED: gates 1 to 7 FAILED on the scaffold as predicted and PASS
+    (a player's body leaves 145 ticks after its gateway dies, the bodies of a gateway's earlier life 145 ticks after its
+    restart, and a copy cut from its gateway for 20 s stays and asks 3 times); gates 3 and 8 FAILED AS WRITTEN (an ask
+    at the first beat, before the first input), CORRECTED; the four controls FAILED as predicted; part (b)'s simpler
+    form after the controls (the sweep's own test reads the holder's liveness); vd-sim 958, vd-node 292, vd-harness 122
+    and vd-connection-plane 318 PASS (one older gateway test FAILED, NOT PREDICTED, CORRECTED); the pins 19 PASS and 4
+    red by design; the sweep's run 27 has 113 red seeds, each one with a registered item, and with part (a) off it is
+    run 26 seed for seed; vd-tests whole 219 PASS and 10 red by design; clippy's first run FAILED on 12 `kind.clone()`
+    calls in the new test file (NOT PREDICTED), CORRECTED; clippy clean; THE COST MEASURED: 3.5 to 4.5 ns a copy at each
+    renewal beat, at most 2.0 to 7.7 ns a row in the reaper's sweep, a burst of 50 000 heads 7.4 to 8.6 ms once, 8 bytes
+    a copy, no message in the steady state; registered (ppppppp) (a body with no client whose gateway dies before its
+    join; its cure an SL6 question); owed: HR5's coverage, the cluster gates; NEXT: class 3's F7-7 ((dd), (uuuuu)), its
+    design first.
+    ★ PH72 (2026-12-20, "Commit, push, and proceed"): F7-6 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `956bd85d` with no rebase; each "NOT COMMITTED" of F7-6 now reads "committed and pushed on PH72's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F7-7, (dd) and (uuuuu) (a
+    hand-over whose destination's shard dies after the commit waits for the realm's next owner, and nothing resumes it
+    there; the scan reads a missing record as the hand-over's first destination; the cure: when the directory's head of
+    the destination realm names a new live shard, the waiting hand-over sends its re-home there with the bytes, and a
+    missing record reads as no owner), its design and gates first (the step 1 plan's §3.102), which reads first what
+    F7-1's part (c) and F8-1 already do for such a hand-over; then its red run; FOUND AT THE FETCH: the remote `perf` is
+    still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

@@ -141,9 +141,12 @@ pub(crate) fn request_pending_grants(
     cohosted: Res<CoHostedAuthority>,
     exterior: Res<ExteriorAuthority>,
     regions: Res<RealmRegions>,
-    dots: Res<Dots>,
+    // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): mutable for each silent copy's schedule of asks.
+    mut dots: ResMut<Dots>,
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): while the realm is paused it asks for its own lease alone.
     pause: Res<crate::stub::pause::RealmPause>,
+    // ★ F7-6: a copy whose crossing is in flight here does not ask (its hand-over decides where its thing is).
+    in_flight: Res<RequestInFlight>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
@@ -260,6 +263,24 @@ pub(crate) fn request_pending_grants(
                         DirectoryKey::exterior_of(*child).map(|key| (key, *fence))
                     }));
                 outbox.push_renewals(renewals, config.orchestrator);
+                // ★ F7-6, A SILENT COPY ASKS FOR ITS SESSION'S HEAD (ruling PH71; the step 1 plan's §3.101 item 3 (a)):
+                // at the same beat, each copy whose input stopped and that is due asks the directory whether its session
+                // still lives; the answer's arm is `silent_copy::on_session_head`. A paused realm holds no lease here, and
+                // its copies are paused, so it asks nothing. Example: the gateway of a player on the planet dies; the
+                // player's copy asks here, and the head with no record ends it as a log-out ends it.
+                for op in crate::stub::silent_copy::silent_session_reads(
+                    &mut dots.0,
+                    &in_flight,
+                    &config,
+                    clock.local_tick,
+                    &mut stats,
+                ) {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
             }
         }
     }
@@ -1416,6 +1437,21 @@ pub(crate) fn on_directory_reply(
                 (false, _) => {}
             }
         }
+        // ★ F7-6, THE ANSWER TO A SILENT COPY'S ASK (ruling PH71; the step 1 plan's §3.101 item 3 (a)): a head with no
+        // record ends a silent copy as a log-out ends it; a head with a record holds its next ask to the row's
+        // deadline. Example: the reaper revoked the session of a player whose gateway died; the copy leaves.
+        DirectoryReply::Head {
+            key: DirectoryKey::Session(session),
+            record,
+        } => crate::stub::silent_copy::on_session_head(
+            session,
+            record.as_ref(),
+            config,
+            clock,
+            in_flight,
+            &mut dots.0,
+            stats,
+        ),
         // Headless realm reads, CAS results, clock answers: no obligation in P1.
         _ => {}
     }

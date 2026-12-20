@@ -94,6 +94,7 @@ pub fn stub_config() -> StubConfig {
         // D-3 Slice 5 INERT here (grace 0 vetoes the proactive self-fence even with recheck active);
         // the self-fence cells set it explicitly. Pre-D-3 behavior: no proactive fence.
         self_fence_grace_ticks: 0,
+        max_self_fence_grace_ticks: 0,
         snapshot_datagram_budget: 1100,
         // Slice 3e / C-3: the containment re-home trigger tuning. INERT here (the cluster scenarios plant
         // no `RealmRegions`, so `evaluate_realm_boundaries` early-returns — behaviour-identical).
@@ -600,7 +601,7 @@ pub fn mesh_redial(tick_hz: u32) -> vd_harness::fabric::Redial {
 /// after a node's last confirmation, and a death confirmed by 3 notices within 30 ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RigD3 {
-    /// The orchestrator's directory: `DirectoryTuning::cloud`, the reaper off.
+    /// The orchestrator's directory: `DirectoryTuning::cloud` (the sweep's rigs turn the reaper off).
     pub directory: DirectoryTuning,
     /// The orchestrator's liveness: `LivenessTuning::cloud` on the mesh's constants.
     pub liveness: LivenessTuning,
@@ -616,10 +617,23 @@ impl RigD3 {
     /// The shipped cloud set at `tick_hz`, the reaper off.
     #[must_use]
     pub fn cloud_without_reaper(tick_hz: u32) -> RigD3 {
-        let directory = DirectoryTuning {
-            reaper_interval_ticks: 0,
-            ..DirectoryTuning::cloud(tick_hz)
-        };
+        RigD3 {
+            directory: DirectoryTuning {
+                reaper_interval_ticks: 0,
+                ..DirectoryTuning::cloud(tick_hz)
+            },
+            ..RigD3::cloud(tick_hz)
+        }
+    }
+
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 4, gates 5 to 8): THE SHIPPED CLOUD SET AT `tick_hz`, WITH ITS
+    /// REAPER, as `resolve_d3` gives it in the cloud profile.
+    ///
+    /// **Example.** At 20 ticks a second the reaper sweeps the directory each 4 ticks, and a lapsed row whose holder is
+    /// latched dead goes 100 ticks past its lease's expiry.
+    #[must_use]
+    pub fn cloud(tick_hz: u32) -> RigD3 {
+        let directory = DirectoryTuning::cloud(tick_hz);
         RigD3 {
             directory,
             liveness: LivenessTuning::cloud(
@@ -641,6 +655,8 @@ impl RigD3 {
             realm_recheck_interval: self.recheck_ticks,
             lease_renew_interval_ticks: self.renew_ticks,
             self_fence_grace_ticks: self.self_fence_grace_ticks,
+            // ★ F7-6 (§3.101 item 3 (a)): the holder's local copy of the reassign deadline's term.
+            max_self_fence_grace_ticks: self.directory.max_self_fence_grace_ticks,
             ..cfg
         }
     }
@@ -979,12 +995,27 @@ pub fn start_gateway(
     known_shards: BTreeSet<NodeId>,
     max_sessions: usize,
 ) {
+    start_gateway_d3(topo, fabric, known_shards, max_sessions, None);
+}
+
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 4, gate 6): [`start_gateway`] with a rig's D-3 set (`None`: D-3
+/// inert, as [`start_gateway`]). The new process renews and re-checks its sessions as the one before it did.
+///
+/// **Example.** The gateway of a cloud rig stops, and a new process starts at once under its number; it renews the
+/// sessions of its own life each 10 ticks, and none of the life before it.
+pub fn start_gateway_d3(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    known_shards: BTreeSet<NodeId>,
+    max_sessions: usize,
+    d3: Option<RigD3>,
+) {
     let life = RIG_LIFE ^ GATEWAY.0 ^ (topo.tick().0 << 16);
     topo.replace_node(rig_gateway(
         fabric.reregister(GATEWAY),
         known_shards,
         max_sessions,
-        None,
+        d3,
         life,
     ));
 }
@@ -1039,6 +1070,25 @@ pub fn p1_cluster(fabric: &FaultFabric, max_sessions: usize) -> Topology {
         StaggerPlan::lockstep(),
         MemStore::new(), // a fresh (genesis) store — this cluster is not rebuilt
         default_directory_tuning(),
+    )
+}
+
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 4, gates 5 to 8): [`p1_cluster`] with a rig's D-3 set armed on
+/// the orchestrator, the gateway and the shard. With [`RigD3::cloud`] the reaper runs as in the cloud.
+///
+/// **Example.** A player walks on System 7 through the one gateway; the gateway renews its session each 10 ticks, the
+/// shard renews the player's lease each 10 ticks, and the orchestrator's reaper sweeps each 4 ticks.
+#[must_use]
+pub fn p1_cluster_d3(fabric: &FaultFabric, max_sessions: usize, d3: RigD3) -> Topology {
+    build_cluster_kinds_d3(
+        fabric,
+        max_sessions,
+        vec![GATEWAY, SHARD],
+        vec![(SHARD, NodeKind::StubShard, stub_config())],
+        StaggerPlan::lockstep(),
+        MemStore::new(),
+        default_directory_tuning(),
+        Some(d3),
     )
 }
 
@@ -2250,6 +2300,33 @@ pub fn gateway_buffered_count(topo: &mut Topology) -> u64 {
         gw.world_mut()
             .resource::<GatewayStats>()
             .inputs_buffered_for_dest
+    })
+}
+
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 4, gate 6): the gateway's count of `Session` heads that named it for
+/// a session that it does not hold, each released at once (part (c)). Read via a gateway downcast.
+///
+/// **Example.** The gateway's process starts again; the directory sends the head of a row of its earlier life, and the
+/// count grows by one.
+#[must_use]
+pub fn gateway_sessions_released_unheld(topo: &mut Topology) -> u64 {
+    with_node(topo, GATEWAY, |gw| {
+        gw.world_mut()
+            .resource::<GatewayStats>()
+            .sessions_released_unheld
+    })
+}
+
+/// ★ F7-6 (§3.101 item 4, gates 6 and 8): the orchestrator's count of lapsed `Session` rows whose head its reaper sent to
+/// a holder that is not latched dead (part (b)).
+///
+/// **Example.** A row of a gateway's earlier life gets its head once, 7 s after its last renewal: the count grows by one.
+#[must_use]
+pub fn orchestrator_session_rows_probed(topo: &mut Topology) -> u64 {
+    with_orchestrator(topo, |orch| {
+        orch.world_mut()
+            .resource::<SagaRuntimeRes>()
+            .session_rows_probed()
     })
 }
 

@@ -2685,7 +2685,11 @@ fn duplicate_and_late_replies_are_idempotent() {
         },
     )]);
     assert_eq!(decode_controls(&sent, CLIENT).len(), 0);
-    // Replies for a session that's gone: ignored.
+    // Replies for a session that's gone. The late attach reply is ignored. ★ CORRECTED by F7-6 (ruling PH71; the step 1
+    // plan's §3.101 item 9; NOT PREDICTED): the late head names this gateway for a session that it does not hold, so the
+    // gateway releases the row at the head's fence (§3.101 item 3 (c)), once. The log-out already revoked the row, so
+    // this second revoke changes nothing at the directory, and its answer (the head with no record) sends nothing.
+    // Before F7-6 this test read "Replies for a session that's gone: ignored", the rule that part (c) replaces.
     let _ = rig.tick(vec![wire(
         CLIENT,
         MsgClass::Control,
@@ -2704,7 +2708,11 @@ fn duplicate_and_late_replies_are_idempotent() {
             },
         ),
     ]);
-    assert_eq!(sent.len(), 0);
+    assert_eq!(
+        (sent.len(), session_revokes(&sent, session_id, Fence(1))),
+        (1, 1),
+        "(the messages, the releases of the late head's row)"
+    );
 }
 
 #[test]
@@ -16295,5 +16303,112 @@ fn g_head_earlier_a_head_moves_only_the_hand_over_whose_destination_the_route_le
         (route_state(&rig, session).authority, acks_to_orch(&seen)),
         (SHARD, vec![delivered(XFER), delivered(XFER2)]),
         "(the route, each hand-over's delivery)"
+    );
+}
+
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 4, gate 2): a `Session` head that names `holder` at `fence`, as
+/// the orchestrator sends it (the reaper's probe of part (b), or the answer to a read or a grant).
+fn head_of_holder(session: SessionId, holder: NodeId, fence: Fence) -> InterShardFlow {
+    InterShardFlow::DirectoryReply(DirectoryReply::Head {
+        key: DirectoryKey::Session(session),
+        record: Some(OwnerRecord {
+            authority: AuthorityRef::Gateway(holder),
+            fence,
+            lease_expires: UniverseTick(40),
+            in_transfer: None,
+        }),
+    })
+}
+
+/// The number of `LeaseRevoke { Session(session), fence }` in `sent` toward the orchestrator.
+fn session_revokes(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+    session: SessionId,
+    fence: Fence,
+) -> usize {
+    let revoke = InterShardFlow::Directory(DirectoryOp::LeaseRevoke {
+        key: DirectoryKey::Session(session),
+        fence,
+    });
+    sent.iter()
+        .filter(|(to, class, bytes)| {
+            (*to == ORCH)
+                & (*class == MsgClass::Saga)
+                & (postcard::from_bytes::<InterShardFlow>(bytes).ok().as_ref() == Some(&revoke))
+        })
+        .count()
+}
+
+/// The number of messages in `sent` toward the orchestrator.
+fn sends_to_orch(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> usize {
+    sent.iter().filter(|(to, _, _)| *to == ORCH).count()
+}
+
+/// ★ G-RELEASE-UNHELD (F7-6; §3.101 item 4, gate 2), A ROW THAT THE GATEWAY DOES NOT HOLD. The gateway holds no
+/// session; the orchestrator sends the head of the session 0x51 that names this gateway at fence 4. PREDICTED before
+/// the run: on `956bd85d` FAILS (no revoke); after the build one `LeaseRevoke { Session(0x51), Fence(4) }` goes to the
+/// orchestrator on the saga lane, and `sessions_released_unheld` reads 1. The revoke's own answer (no record) then
+/// sends nothing, so no loop.
+///
+/// **Example.** The gateway's process starts again under its number. The directory still holds the row of a player of
+/// its earlier life and sends its head; the new life holds no such session, so it releases the row at once.
+#[test]
+fn g_release_unheld_a_head_of_a_row_that_the_gateway_does_not_hold_releases_it() {
+    let mut rig = Rig::new();
+    let _ = rig.tick(Vec::new()); // the rig's first tick, so each count reads the head's tick alone
+    let unheld = SessionId(0x51);
+    let sent = rig.tick(vec![wire(
+        ORCH,
+        MsgClass::Saga,
+        &head_of_holder(unheld, GW, Fence(4)),
+    )]);
+    assert_eq!(
+        (
+            session_revokes(&sent, unheld, Fence(4)),
+            sends_to_orch(&sent),
+            rig.stats().sessions_released_unheld
+        ),
+        (1, 1, 1),
+        "(revokes of the row, messages to the orchestrator, the count)"
+    );
+    let answer = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(unheld))]);
+    assert_eq!(
+        (sends_to_orch(&answer), rig.stats().sessions_released_unheld),
+        (0, 1),
+        "(messages to the orchestrator after the revoke's answer, the count)"
+    );
+}
+
+/// ★ G-RELEASE-UNHELD (gate 2), THE HEADS THAT RELEASE NOTHING. A head with no record and a head that names another
+/// gateway, for a session that this gateway does not hold; then the head that confirms a held `Active` session.
+/// PREDICTED before the run: on `956bd85d` PASSES; after the build the same: no message goes to the orchestrator for
+/// any of them, the held session stays active, and `sessions_released_unheld` reads 0.
+///
+/// **Example.** Two gateways serve the cluster. A head of a session of the other gateway comes to this one by a
+/// mistake of the route; this gateway does not release a row that it does not hold.
+#[test]
+fn g_release_unheld_releases_nothing_for_an_absent_head_another_holder_or_a_held_session() {
+    let mut rig = Rig::new();
+    let _ = rig.tick(Vec::new()); // the rig's first tick, so each count reads the head's tick alone
+    let unheld = SessionId(0x51);
+    let other = NodeId(0x6A7E);
+    let absent = rig.tick(vec![wire(ORCH, MsgClass::Saga, &absent_head(unheld))]);
+    let foreign = rig.tick(vec![wire(
+        ORCH,
+        MsgClass::Saga,
+        &head_of_holder(unheld, other, Fence(4)),
+    )]);
+    let (held, _) = rig.login();
+    let confirmed = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(held))]);
+    assert_eq!(
+        (
+            sends_to_orch(&absent),
+            sends_to_orch(&foreign),
+            session_revokes(&confirmed, held, Fence(1)),
+            session_active(&rig, held),
+            rig.stats().sessions_released_unheld
+        ),
+        (0, 0, 0, true, 0),
+        "(absent head, another holder's head, revokes of the held session, held session active, the count)"
     );
 }

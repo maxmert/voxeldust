@@ -2857,6 +2857,7 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity: player(7),
             account: AccountId(1),

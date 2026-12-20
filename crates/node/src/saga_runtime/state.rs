@@ -494,6 +494,11 @@ pub struct SagaRuntimeRes {
     /// ★ F6-3: refusals of a flush that moved nothing — from a node that is not the saga's source, for a saga that is
     /// not in `Freezing`, or for no live saga (a late copy).
     pub(crate) flush_refusals_foreign: u64,
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (b); D-PHYS-1 (rrrrr)): the heads of lapsed `Session` rows
+    /// that the reaper's sweep sent to their holders, which are not latched dead and not retired (one a row in each
+    /// reassign horizon). `0` while each holder renews. Example: a gateway's process starts again; each row of its
+    /// earlier life gets its head once, 7 s after its last renewal.
+    pub(crate) session_rows_probed: u64,
     /// ★ THE LATE REQUEST (slice 2's part 2d; ruling PH49; the step 1 plan's §3.68 item 5): durable and exterior crossing
     /// requests at a fence older than their subject's head. The thing moved on after the request, so no saga starts.
     /// Example: a copy of a player's first request out of System 7, at fence 1, comes after the player went into the
@@ -898,6 +903,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn flush_refusals_foreign(&self) -> u64 {
         self.flush_refusals_foreign
+    }
+
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (b)): the heads of lapsed `Session` rows sent to holders that
+    /// are not latched dead.
+    #[must_use]
+    pub fn session_rows_probed(&self) -> u64 {
+        self.session_rows_probed
     }
 
     /// ★ Slice 2's part 2d (the step 1 plan's §3.68 item 5): crossing requests refused because their subject's head is

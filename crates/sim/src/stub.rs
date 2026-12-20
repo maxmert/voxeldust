@@ -63,6 +63,8 @@ pub mod relay;
 pub mod rest_rows;
 mod saga_arms;
 mod session;
+/// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): a silent copy asks for its session's head.
+mod silent_copy;
 mod stale;
 pub mod stand;
 mod stats;

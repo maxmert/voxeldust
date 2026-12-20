@@ -163,6 +163,7 @@ pub(crate) fn on_gateway_msg(
                     last_stick: None,
                     walk_stick: None,
                     stick_at: vd_core::TickId(0),
+                    session_ask_at: vd_core::TickId(0),
                     // ★ THE LOGIN RECORDS (S1.6, B145's interim until the characters' records, B146): a new player starts
                     // with the human body and the login suit; from here they are the player's and cross with it (PH32
                     // item 1). It waits for its final ground (PH22). The table of kinds makes them (PH33): the one place
@@ -489,6 +490,7 @@ fn adopt_input_slot(
         last_stick: None,
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        session_ask_at: vd_core::TickId(0),
         // ★ NO THING BEFORE ITS BYTES (PH32 item 1, PH33; the step 1 plan's §3.33 item 2): the slot holds no state until
         // the crossing lands the thing from its own bytes; the promote waits for the crossing, and the law steps no thing
         // with no state.

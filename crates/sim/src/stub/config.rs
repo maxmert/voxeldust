@@ -164,6 +164,13 @@ pub struct StubConfig {
     /// orchestrator-side by `DirectoryTuning::validate`. REQUIRES `realm_recheck_interval > 0` as the confirmation channel —
     /// the timer is inert without it (no round-trip ⇒ no `last_confirmed` ⇒ nothing to measure).
     pub self_fence_grace_ticks: u64,
+    /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): the holder's local copy of
+    /// `DirectoryTuning::max_self_fence_grace_ticks`, the reassign deadline's term past a lease's expiry. A copy whose
+    /// input stopped asks for its session's head again at the first beat past its session row's own deadline
+    /// (`lease_expires + max_self_fence_grace_ticks`), the first tick at which the reaper may revoke that row. `0` in
+    /// the unit rigs and the inert profile: the copy asks again at the first beat past the lease's expiry. Example: at
+    /// 20 Hz in the cloud it is 100 ticks, so a copy whose gateway still renews asks once in about 7 s.
+    pub max_self_fence_grace_ticks: u64,
     /// Slice 3d/3e — the per-shard boundary hysteresis tuning consumed by `evaluate_realm_boundaries`
     /// (`should_commit`'s dwell/cooldown counts + the velocity pad + cell size). Validated once at
     /// `register_stub_shard` (fail-loud like the tick-pair guard). Default [`BoundaryTuning::DEFAULT`].

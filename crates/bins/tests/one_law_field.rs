@@ -572,6 +572,7 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
         lease_renew_interval_ticks: 0,
         snapshot_datagram_budget: 1100,
         self_fence_grace_ticks: 0,
+        max_self_fence_grace_ticks: 0,
         boundary: vd_core::geometry::BoundaryTuning::DEFAULT,
         request_ttl_ticks: 0,
         crossing_redrive_budget: 0,

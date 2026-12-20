@@ -238,6 +238,7 @@ fn pilot() -> vd_sim::stub::Dot {
         last_stick: Some((DVec3::new(0.0, 0.0, -1.0), [0.0, 0.0, 0.0])),
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        session_ask_at: vd_core::TickId(0),
         walker: Some(vd_sim::stub::walker::Walker::login(&vd_tests::stub_config())),
         entity: vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 0),
         account: AccountId(1),

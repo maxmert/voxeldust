@@ -3853,3 +3853,79 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((rrrrr), as registered; RUN by G-GATEWAY-RESTART, F8-4): 100 players stand on the home planet when their
   gateway's machine dies. The planet's shard keeps 100 bodies with nobody at their sticks.
+
+### PH71's build: F7-6, (rrrrr): a copy whose input stops asks for its session's head, the directory asks a holder about a row that it stopped renewing, and a gateway releases a row that it does not hold (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH72's word)
+
+- The track's build under PH71's PROCEED (the step 1 plan's §3.101). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part
+  asks SL6. It adds one field to a shard's own config (its local copy of D-3's max grace) and one field to a copy in a
+  shard's memory (8 bytes).
+- ★ (a) A SILENT COPY ASKS FOR ITS SESSION'S HEAD (the shard): at each renewal beat, a copy that is owned, granted, not
+  departing, has a client, is in no crossing here and whose stick is past its life asks the directory for its session's
+  head (`HeadRead { Session }`, an existing op) when it is due. A head with no record ends the copy as a log-out ends
+  it; a head with a record holds the next ask to the first beat past the row's own reassign deadline; an input sets the
+  schedule back. ★ CORRECTED after the red runs and before the build: a body that a re-home landed with no client asks
+  nothing (its key names no session row, so its ask would end it before its client's slot joins it).
+- ★ (b) THE DIRECTORY ASKS A HOLDER ABOUT A ROW THAT IT STOPPED RENEWING (the orchestrator): in the reaper's own sweep,
+  a `Session` row past the quiesce and past its reassign deadline whose holder nothing says is dead gets its head sent
+  to its holder, once each reassign horizon. No state is kept: the row's own deadline decides the sweep.
+- ★ (c) A GATEWAY RELEASES A ROW THAT IT DOES NOT HOLD (the gateway): a `Session` head that names this gateway, for a
+  session that it does not hold, is released at the record's fence.
+- No kind of thing or realm is named: (a) acts on any copy that a session moves (a walker, the pilot of a hull), (b) on
+  any lapsed `Session` row of a live holder, and (c) on any session head at any gateway.
+- THE RUNS: gates 1 to 4 (the unit gates; gates 3 and 4 on two shard kinds, bit for bit) and gates 5 to 7 (the real path
+  through a gateway, a shard and an orchestrator with the cloud set and its reaper) FAILED on the scaffold as predicted
+  and PASS. The body of a player whose gateway dies leaves 145 ticks (7.25 s) after the death; the bodies of a gateway's
+  earlier life leave 145 ticks after its restart, and its new players stay; a copy whose link to its gateway is cut for
+  20 s stays and asks 3 times. Two predictions FAILED AS WRITTEN (gates 3 and 8: each copy also asks once at its first
+  beat, before its first input; the design's own behaviour), and gate 7's instrument was CORRECTED. The four controls
+  FAILED as predicted. ★ A SIMPLER FORM OF PART (b) after the controls (the sweep's own test already reads the holder's
+  liveness), and its gates PASS again. vd-sim 958, vd-node 292 and vd-harness 122 PASS; one older gateway test FAILED,
+  NOT PREDICTED (it asserted the rule that part (c) replaces), CORRECTED, and then vd-connection-plane 318 PASS. The
+  pins: 19 PASS and 4 red by design. The sweep's run 27 has 113 red seeds (111 ± 8), each one with a registered item,
+  and the sweep with part (a) off is run 26, seed for seed. vd-tests whole: 219 PASS and 10 red by design. Clippy's
+  first run found 12 `kind.clone()` calls on a `Copy` type in the new test file (NOT PREDICTED), CORRECTED. Clippy is
+  clean.
+- THE COST (MEASURED): part (a) 3.5 to 4.5 ns a copy at each renewal beat (about 0.0035 ms a tick at 10 000 copies) and
+  8 bytes a copy; part (b) at most 2.0 to 7.7 ns a row in the reaper's sweep, once each 4 ticks; a burst of 50 000 heads
+  after a gateway's restart 7.4 to 8.6 ms, once. No message in the steady state; after a gateway's death, 3 asks a copy.
+  A crash of each machine loses what it lost before; a gateway that dies or starts again no longer leaves its players'
+  bodies behind.
+- Registered: (rrrrr) CURED; NEW (ppppppp), a body with no client whose gateway dies before its join (older; read in the
+  code, NOT RUN; class 3; its cure needs the session's id on the re-home's command, an SL6 question). Owed: HR5's
+  coverage of F7-6, and the cluster gates (B74). NEXT (§3.88 section 9): class 3's F7-7 ((dd), (uuuuu): a hand-over that
+  waits for a realm's owner resumes at its next owner), its design first.
+- Example: 100 players stand on the home planet when their gateway's machine dies. The orchestrator latches the gateway,
+  and its reaper revokes the 100 session rows. At their next asks the planet's shard gets no record for each session,
+  and the 100 bodies leave as at a log-out, about 7 s after the death.
+
+## PH72. COMMIT, PUSH, AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH71's build (F7-6, (rrrrr): a copy whose input stops asks for its session's
+  head, the directory asks a holder about a row that it stopped renewing, and a gateway releases a row that it does not
+  hold) and its question ("May I commit F7-6 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push,
+  and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH71's build, F7-6 (the step 1 plan's §3.101), with D-PHYS-1 (rrrrr) cured and (ppppppp)
+     registered, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `956bd85d` with no
+     rebase. Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-6, each "not committed" now reads "committed and pushed on PH72's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F7-7, D-PHYS-1 (dd) and (uuuuu): a hand-over whose destination's shard dies after the commit waits for that realm's
+     next owner, and nothing resumes it there; and the scan reads the owner of a thing with no record as the hand-over's
+     first destination. Its cure (§3.87): when the directory's head of the destination realm names a new live shard, the
+     waiting hand-over sends its re-home there with the bytes (the pose in that realm's own frame), and a missing record
+     reads as "no owner". Its design and gates come first (the step 1 plan's §3.102), and the design reads first what
+     F7-1's part (c) and F8-1 already do for such a hand-over; then its red run, then the build (PH-Q14). A form that
+     needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F7-6
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, the SL6 question of (ppppppp) (the session's id on the re-home's command; asked at its turn), and the cures of
+     (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn), (ooooooo) and the rest of
+     (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((dd), as registered): a player walks from System 7 into its planet, and the planet's shard dies after the
+  commit. The hand-over waits for the planet's next shard, and nothing resumes it there.
