@@ -878,6 +878,29 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     cure: a stick has an age bound, past which the shard takes it as released, SL1 clause 6's principle), its red run
     first, then its design and gates (the step 1 plan's §3.100); FOUND AT THE FETCH: the remote `perf` is still at
     `bb601bdd`.
+    ★ PH70's BUILD, F8-6 (2026-12-20; the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's word; no
+    new field or arm): A STICK LIVES FOR TWO OF THE INPUT LANE'S PERIODS AND ONE TICK, AND A STALE STICK READS AS
+    RELEASED (`Dot::stick_at`, `stick_life_ticks`: 3 ticks at 20 Hz, 7 at 50 Hz; the lane's rate `INPUT_LANE_HZ` in
+    vd-wire; the walker's step and the realm's push read a stick past its life as released, so the realm's own law steps
+    the thing: a walker stands or its suit holds it, a hull coasts; the realm counts each stale read, SL1 clause 6); N12
+    (jjjjjj) CURED: the five unit gates and the two real-path cells FAILED on `66426685` as predicted and PASS (a walker
+    whose link is cut walks 0.300 m and stands, 6.000 m before; a hull's velocity changes by 0.500 m/s over the cut,
+    6.000 before); the three controls FAILED as predicted, but control (3)'s `ship_flight_e2e` PASSED (NOT PREDICTED);
+    NOT PREDICTED and CORRECTED: G-PAUSE-RESUME's first correction and the band-exit gate of `p2_transfer_gates` (its
+    quiesce had walked the walker on its last stick; its bound 100 ticks); THE N4 PIN TURNED GREEN (NOT PREDICTED: its
+    path went through N12), and H29 re-pins it on a tape where N4 comes with fresh input; vd-sim 954, vd-wire 119,
+    vd-node 288, vd-harness 122 and vd-connection-plane 316 PASS; the pins 19 PASS and 4 red by design; the sweep's run
+    26 has 111 red seeds (112 ± 8), each one with a registered item (N4 11 → 5 seeds), and the sweep with the life off
+    is run 25 seed for seed; vd-tests whole 216 PASS and 10 red by design; clippy clean; THE COST MEASURED: about 0.5 ns
+    a walker a tick and 8 bytes a slot, no message; (xxxxxx) AMENDED (the resume's jump 0.550 m in the N4 pin's first
+    tape, 16.700 m before); owed: HR5's coverage, the cluster gates; NEXT: class 3's F7-6 ((rrrrr)), its design first.
+    ★ PH71 (2026-12-20, "Commit, push and proceed"): F8-6 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `66426685` with no rebase; each "NOT COMMITTED" of F8-6 now reads "committed and pushed on PH71's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F7-6, (rrrrr) (a player outside
+    a hand-over whose gateway dies keeps its body in its realm with no client; the cure: a session whose head the reaper
+    revokes ends as a log-out ends it, F6-2's end, and the gateway's own self-fence ends the same sessions at the
+    gateway), its design and gates first (the step 1 plan's §3.101), then its red run; FOUND AT THE FETCH: the remote
+    `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

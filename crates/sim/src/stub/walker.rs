@@ -565,12 +565,20 @@ pub(crate) fn step_walkers(
     let ground = source.0.as_deref();
     let dt_s = config.tick_dt_s * config.time_multiplier;
     let bound = u64::from(crate::stub::placement_window_ticks(&config));
+    // ★ THE STICK'S LIFE (F8-6, ruling PH70; the step 1 plan's §3.100 item 4): a stick that this shard has not heard again
+    // for longer than its life reads as released, on this shard's own clock.
+    let life = crate::stub::stick_life_ticks(&config);
+    let local = clock.local_tick;
     let mut kept = BTreeMap::new();
     for dot in dots
         .0
         .values_mut()
         .filter(|d| d.authority.simulates() & !d.departing)
     {
+        // ★ A STALE STICK READS AS RELEASED (F8-6; §3.100 item 4 (c) and (d)): the walker steps as at a still stick, and
+        // each such step is counted. A walker that holds (its crossing's flight, its arrival) does not read its stick.
+        let stick = dot.walk_stick_at(local, life);
+        let stale = !dot.stick_is_held(local, life);
         // ★ NO THING BEFORE ITS BYTES (PH33; the step 1 plan's §3.33 item 2): an occupant whose own state has not landed is
         // not stepped, and each tick of it is counted.
         let Some(walker) = dot.walker.as_mut() else {
@@ -579,9 +587,10 @@ pub(crate) fn step_walkers(
         };
         // ★ THE SOURCE'S HOLD ENDS WITH ITS CROSSING'S FLIGHT (a commit or an abort clears the latch).
         walker.hands_over &= in_flight.0.contains_key(&dot.entity);
-        let Some(last) = intent_of(walker, dot.walk_stick) else {
+        let Some(last) = intent_of(walker, stick) else {
             continue;
         };
+        stats.stale_stick_ticks += u64::from((last != Intent::Hold) & stale);
         let body = walker.body;
         let home = dot.pose.frame == config.frame;
         // ★ THE GAP (§3.29 item 3): an arrival's first step here steps from its record's tick; any other walker takes the

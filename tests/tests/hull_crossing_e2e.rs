@@ -129,6 +129,22 @@ fn held_drive(topo: &mut Topology, node: NodeId) -> Option<([i64; 3], [i64; 3])>
         .map(|c| c.drive)
 }
 
+/// ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 6): one step of the rig, with the pilot's stick stated again first,
+/// as its client states a held stick at each of its steps. A stick that is not stated again reads as released after its
+/// life, and the hull stops pushing.
+fn step_restated(topo: &mut Topology) {
+    let world = world_of(topo, HULL_NODE);
+    let now = world.resource::<vd_sim::runtime::ClockSample>().local_tick;
+    if let Some(pilot) = world
+        .resource_mut::<vd_sim::stub::Dots>()
+        .0
+        .get_mut(&SessionId(1))
+    {
+        pilot.stick_at = now;
+    }
+    topo.step();
+}
+
 /// Step until `done`, asserting on EVERY tick that somebody holds the hull; fails loud at `max`.
 fn step_until(
     topo: &mut Topology,
@@ -137,7 +153,7 @@ fn step_until(
     mut done: impl FnMut(&mut Topology) -> bool,
 ) -> usize {
     for i in 0..max {
-        topo.step();
+        step_restated(topo);
         let held_by = holders(topo);
         assert!(
             !held_by.is_empty(),
@@ -221,6 +237,7 @@ fn pilot() -> vd_sim::stub::Dot {
     vd_sim::stub::Dot {
         last_stick: Some((DVec3::new(0.0, 0.0, -1.0), [0.0, 0.0, 0.0])),
         walk_stick: None,
+        stick_at: vd_core::TickId(0),
         walker: Some(vd_sim::stub::walker::Walker::login(&vd_tests::stub_config())),
         entity: vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 0),
         account: AccountId(1),
@@ -598,7 +615,7 @@ fn the_hull_returns_to_its_old_parent_when_its_new_parent_dies_after_the_commit(
     let mut no_holder = 0;
     let mut returned = None;
     for step in 1..=1_500 {
-        topo.step();
+        step_restated(&mut topo);
         let held_by = live_holders(&mut topo);
         no_holder += usize::from(held_by.is_empty());
         if held_by == vec![SHARD] && orchestrator_counts(&mut topo).2 == 0 {
@@ -625,7 +642,7 @@ fn the_hull_returns_to_its_old_parent_when_its_new_parent_dies_after_the_commit(
     // run): it applied System 7's statement and stated its facts again, so System 7 owes it nothing. ─────────────────
     let mut pushed = false;
     for _ in 0..600 {
-        topo.step();
+        step_restated(&mut topo);
         assert_eq!(
             live_holders(&mut topo),
             vec![SHARD],
@@ -665,7 +682,7 @@ fn the_hull_returns_to_its_old_parent_when_its_new_parent_dies_after_the_commit(
 
     // ── (d) THE GALAXY STAYS DEAD: System 7 keeps the hull, and nothing commits toward the dead shard. ───────────────
     for _ in 0..1_000 {
-        topo.step();
+        step_restated(&mut topo);
         assert_eq!(
             live_holders(&mut topo),
             vec![SHARD],

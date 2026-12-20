@@ -285,7 +285,9 @@ fn book_len(rig: &Rig) -> (usize, usize) {
 }
 
 /// The walk from the tick after [`pause_rig`]'s stick to the lapse: the length of one step of the walker, the crate that
-/// floats and the hull before the pause.
+/// floats and the hull before the pause. ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 6): the client holds the
+/// stick, so it states it again at each tick (seq = the tick), as a client states a held key at each of its steps; one
+/// stick held with no word for 4 ticks would be past its life, and the walker would stand at the lapse.
 fn walk_to_the_lapse(rig: &mut Rig, name: &str) -> [f64; 3] {
     let before = places(rig);
     let _ = tick_at(rig, GRANT_AT + 2, vec![]);
@@ -294,7 +296,9 @@ fn walk_to_the_lapse(rig: &mut Rig, name: &str) -> [f64; 3] {
         step.iter().all(|m| *m > 0.0),
         "{name}: the walker, the crate and the hull move while the realm holds its lease: {step:?}"
     );
-    ticks(rig, GRANT_AT + 3, LAPSE_AT - 1);
+    for t in GRANT_AT + 3..LAPSE_AT {
+        let _ = tick_at(rig, t, vec![input_msg(t, Fence(1), STICK, [0.0, 0.0])]);
+    }
     assert_eq!(
         rig.world.resource::<RealmAuthority>().0,
         Some(Fence(1)),
@@ -318,7 +322,7 @@ fn keeps_run(kind: NodeKind, name: &str) {
         let inbound = if t == LAPSE_AT + PAUSED_TICKS / 2 {
             vec![
                 flush_msg(walker()),
-                input_msg(2, Fence(1), [-1.0, 0.0, 0.0], [0.0, 0.0]),
+                input_msg(t, Fence(1), [-1.0, 0.0, 0.0], [0.0, 0.0]),
             ]
         } else {
             vec![]
@@ -424,12 +428,17 @@ fn resume_run(kind: NodeKind, name: &str) {
     );
 
     // The tick after: the crate takes one step, the hull asks for its own lease, and the walker's head names the shard:
-    // the walker is owned again and takes one step.
+    // the walker is owned again and takes one step. ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 6): the client
+    // that holds the stick through the outage states it again at each of its steps, so its next input comes with the
+    // head (after it: the inbound loop reads in order); a stick from before the pause is past its life.
     let at_resume = places(&rig);
     let sent = tick_at(
         &mut rig,
         back + 1,
-        vec![head(DirectoryKey::Entity(walker()), SHARD, Fence(1))],
+        vec![
+            head(DirectoryKey::Entity(walker()), SHARD, Fence(1)),
+            input_msg(back + 1, Fence(1), STICK, [0.0, 0.0]),
+        ],
     );
     let first = went(at_resume, places(&rig));
     assert_eq!(

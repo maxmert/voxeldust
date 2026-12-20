@@ -663,7 +663,11 @@ fn p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hol
     // is vacuously true). MEASURED (S1.9 part 3; the physics track's step 1 plan §3.50): at the settle
     // the walker stands 1.9 m from the crossing anchor at 2.0 m/s, and its destroy edge is its own
     // reach (8.906 m stated when it stood 0.6 m away: 9.506 m), so the ghost survives the settle and
-    // the walk below passes the edge at its 77th tick.
+    // the walk below passes the edge at its 77th tick. ★ F8-6 (ruling PH70; the step 1 plan §3.100
+    // item 9): the client is paused in the quiesce, so the walker's stick is released after its life
+    // and the walker stands there (before F8-6 it walked on at its last stick, N12). It starts the
+    // walk below 0.6 m nearer the anchor, and the walk passes the edge at its 84th tick (MEASURED;
+    // 78 with the stick's life off).
     assert!(
         report(&topo.inspect_all(), SHARD)
             .ghost_dots
@@ -694,11 +698,16 @@ fn p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hol
 
     // (b) RESUME walking + keep sampling the render until the SOURCE tears the dot down (bounded).
     // The dest-owned avatar walks past the destroy edge, the dest Despawns + deregisters, the source
-    // removes the retained dot — driven over the real fabric, not hand-fed.
+    // removes the retained dot — driven over the real fabric, not hand-fed. The bound is a
+    // REALIZATION bound, not the property: the walk passes the edge at its 84th tick (★ F8-6,
+    // §3.100 item 9: 100 ticks; 80 before F8-6, when the walk took 78).
     with_client(&mut topo, ScriptedClient::resume_input);
-    step_until(&mut topo, 80, &mut |t| caps.push(capture_subject(t)), |t| {
-        !report(&t.inspect_all(), SHARD).ghost_dots.contains(&entity)
-    });
+    step_until(
+        &mut topo,
+        100,
+        &mut |t| caps.push(capture_subject(t)),
+        |t| !report(&t.inspect_all(), SHARD).ghost_dots.contains(&entity),
+    );
 
     let reports = topo.inspect_all();
     assert!(

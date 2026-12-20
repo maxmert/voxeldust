@@ -389,6 +389,23 @@ pub(crate) fn retain_ttl_ticks(config: &StubConfig) -> u64 {
     .max(RETAIN_TTL_FLOOR)
 }
 
+/// ★ THE STICK'S LIFE, a tick COUNT (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (b); D-PHYS-1 (jjjjjj), N12):
+/// a client states its stick once in each period of the input lane ([`vd_wire::channels::INPUT_LANE_HZ`]), so a stick
+/// that this shard has not heard again for [`RETAIN_TTL_CADENCE_BEATS`] of those periods and one tick is stale, and its
+/// readers take it as released (owner law 3(a), `docs/design/owner_decisions_2026-08-15.md` item 3: retention is FOREVER
+/// DERIVED — at least two cadences plus one, never a free literal; SL1 clause 6: a stale reading is refused). A period is
+/// the shard's ticks in one period of the lane, rounded up (at least one): 3 ticks at 20 Hz, 7 at 50 Hz and 60 Hz, 3 at
+/// 10 Hz. One lost input in two changes nothing; a held key whose link stops lets go after about 0.15 s. `pub` for the
+/// e2e gates that read it. Example: a player holds `W` and the gateway's link to the planet's shard (50 Hz) stops; the
+/// player walks 7 ticks more and stands.
+pub fn stick_life_ticks(config: &StubConfig) -> u64 {
+    let tick_hz = ((1.0 / config.tick_dt_s).round() as u64).max(1);
+    let period = tick_hz
+        .div_ceil(u64::from(vd_wire::channels::INPUT_LANE_HZ))
+        .max(1);
+    RETAIN_TTL_CADENCE_BEATS * period + 1
+}
+
 /// A retained entry is ALIVE iff its last arrival was no more than `ttl` ticks ago, on the holder's OWN
 /// local clock (`saturating_sub` so a clock not yet past `last_seen` reads age 0). Monomorphic (HR5).
 pub(crate) fn ttl_alive(last_seen: TickId, now: TickId, ttl: u64) -> bool {

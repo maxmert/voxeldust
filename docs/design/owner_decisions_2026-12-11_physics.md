@@ -3790,3 +3790,66 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((jjjjjj), as registered; RUN in S0, one seed): the gateway fences a pilot's session while the pilot holds the
   full push. The ship's shard keeps the last stick, and the ship speeds up from 1.3 to 126.7 m/s over 63 s.
+
+### PH70's build: F8-6, N12: a stick lives for two of the input lane's periods and one tick, and a stale stick reads as released (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH71's word)
+
+- The track's build under PH70's PROCEED (the step 1 plan's §3.100). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no message, and no data crosses a realm, so no
+  part asks SL6.
+- ★ THE STICK'S INSTANT: each slot holds the local tick of the newest input that set its sticks (`Dot::stick_at`).
+- ★ THE STICK'S LIFE: two of the input lane's periods in the shard's ticks, and one tick (`stick_life_ticks`; the ruling
+  of 2026-08-15 item 3 (a)): 3 ticks at 20 Hz, 7 at 50 Hz and 60 Hz. The lane's rate is one named value in vd-wire
+  (`INPUT_LANE_HZ = 20`), and the client's step rate reads it. One lost input in two changes nothing.
+- ★ A STALE STICK READS AS RELEASED (SL1 clause 6): the walker's step and the realm's push read a stick past its life as
+  released, so the realm's own law steps the thing at a released stick (a walker's legs stand, its suit holds it, or it
+  falls with the switch off; a hull's push is nought, and the hull coasts by its parent's law). No kind of thing or
+  realm is named. The realm counts each stale read (`stale_stick_ticks`).
+- THE RUNS: the five unit gates and the two real-path cells (G-N12-WALKER on both rigs, G-N12-PILOT) FAILED on
+  `66426685` as predicted and PASS: a walker whose link is cut walks 0.300 m and stands (6.000 m before), and a hull's
+  velocity changes by 0.500 m/s over a cut of 3 s (6.000 m/s before). The three controls FAILED as predicted, except one
+  file of control (3): `ship_flight_e2e` PASSED without its correction (NOT PREDICTED: its stick is held at the shard's
+  first ticks, and its claims need only those). Three more results NOT PREDICTED: G-PAUSE-RESUME's first correction
+  (CORRECTED); the band-exit gate of `p2_transfer_gates` (its fixture's quiesce had walked the walker on its last stick;
+  the walk now takes 84 ticks, 78 with the life off; its bound CORRECTED from 80 to 100 ticks); and the N4 pin turned
+  green (its path went through N12; H29 re-pins it on a tape where N4 comes with fresh input). vd-sim 954, vd-wire 119,
+  vd-node 288, vd-harness 122 and vd-connection-plane 316 PASS. The pins: 19 PASS and 4 red by design after H29. The
+  sweep's run 26 has 111 red seeds (112 ± 8), each one with a registered item, and N4 falls from 11 seeds to 5; the
+  sweep with the life off is run 25, seed for seed. vd-tests whole: 216 PASS and 10 red by design (M4 (f), the 2
+  registered reds of `frame_conversion_e2e`, the 4 red pins and 3 red debug parts of the sweep). Clippy is clean.
+- THE COST (MEASURED): about 0.5 ns a walker a tick (0.005 ms a tick at 10 000 walkers) and 8 bytes a slot; no message
+  and no row. A crash of each machine loses what it lost before. A lost link now stops each thing that its stick moved
+  within the stick's life (0.15 s at 20 Hz, 0.14 s at 50 Hz), where before the thing moved on at its last push.
+- Registered: (jjjjjj) CURED; (xxxxxx) AMENDED (the picture's jump at a session's resume: 0.550 m in the N4 pin's first
+  tape, 16.700 m before). No new item. Owed: HR5's coverage of F8-6, and the cluster gates (B74). NEXT (§3.88 section
+  9): class 3's F7-6 ((rrrrr): a session whose gateway died ends as a log-out ends it, and the gateway's own
+  self-fence), its design first.
+- Example: a player holds `W` on the home planet, and the gateway's link to the planet's shard stops. The player walks
+  0.14 s more and stands until the link comes back. A pilot who holds full thrust in a ship stops pushing after the same
+  time, and the ship coasts.
+
+## PH71. COMMIT, PUSH AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH70's build (F8-6, N12: a stick lives for two of the input lane's periods and
+  one tick, and a stale stick reads as released) and its question ("May I commit F8-6 (the code, the tests and the
+  records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that commit to the same branch
+  on the remote?"): *"Commit, push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH70's build, F8-6 (the step 1 plan's §3.100), with D-PHYS-1 (jjjjjj) cured, is COMMITTED in one
+     commit and PUSHED to the track's own branch, forward from `66426685` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-6, each "not committed" now reads "committed and pushed on PH71's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F7-6, D-PHYS-1 (rrrrr): a player outside a hand-over whose gateway dies keeps its body in its realm with no client,
+     because no rule of vd-sim or vd-node ends a copy where no hand-over is open. Its cure (§3.87): a session whose head
+     the reaper revokes ends as a log-out ends it (F6-2's end), and the gateway's own self-fence (D-3) ends the same
+     sessions at the gateway. Its design and gates come first (the step 1 plan's §3.101), then its red run, then the
+     build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F8-6
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, and the cures of (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn),
+     (ooooooo) and the rest of (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((rrrrr), as registered; RUN by G-GATEWAY-RESTART, F8-4): 100 players stand on the home planet when their
+  gateway's machine dies. The planet's shard keeps 100 bodies with nobody at their sticks.

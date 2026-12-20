@@ -15707,6 +15707,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   which the shard takes it as released (SL1 clause 6's principle: stale data is refused).
   ★ ON F8-3's BUILD (RUN): N12 is now the path of N4's 6 new seeds and of the planet's N11 pin. While a session is
   paused, its shard keeps the last stick, so the walker walks on, and its picture jumps at the resume ((xxxxxx)).
+  ★ CURED BY F8-6 (2026-12-20, PH70's build; the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's
+  word): a stick lives for two of the input lane's periods and one tick (`stick_life_ticks`: 3 ticks at 20 Hz, 7 at 50
+  Hz), and the walker's step and the realm's push read a stick past its life as released (SL1 clause 6). RUN:
+  G-N12-WALKER (both rigs) and G-N12-PILOT PASS (a walker whose link is cut for 3 s walks 0.300 m and stands, 6.000 m on
+  `66426685`; a hull's velocity changes by 0.500 m/s over the cut, 6.000 m/s on `66426685`). N4's path through N12 is
+  gone: N4 falls from 11 seeds to 5 in the sweep's run 26, and the N4 pin's first tape is green (H29 re-pins it).
   (kkkkkk) THE SWEEP'S REACH (S0; class 5). The rigs arm no lease reaper and no realm lifecycle ((aaaaa)). They restate
   the shipped mesh's re-dial numbers, and the mesh's dial timeout is not modeled. A dead sender's message that landed
   and is not acknowledged yet goes back on its lane at a crash of its receiver (one tick, H22). The gateway's death
@@ -15862,6 +15868,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   in the pin. The walk comes from N12's held stick ((jjjjjj)), so F8-6 (a stick's age bound) removes most of it.
   Example: the gateway's link to the orchestrator is cut for 14 s while a player holds the stick forward; when the
   session resumes, the player's picture jumps 23 m. Class 4.
+  ★ RUN AGAIN on F8-6's build (the step 1 plan's §3.100 item 9; COMMITTED AND PUSHED on PH71's word): in the N4 pin's
+  first tape (the gateway cut from the orchestrator for 221 ticks) the walker's largest drawn step at the resume is
+  0.550 m, against 16.700 m on `66426685`. The rest is the walk in the stick's life after the pause (0.3 m) and the
+  picture's own lag. Not cured.
   (yyyyyy) THE PAUSE'S SMALLER LIMITS (F8-3; read in the code, NOT RUN unless it says RUN): (a) a session whose record
   was revoked closes, and the player logs in again (P3's resume ticket is later); (b) the fence starts again after a
   revoke ((jj)); (c) with a recheck of 0 ticks the paused copies ask only at the resume; (d) the stand can move a paused
@@ -16075,6 +16085,19 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   again under its own number, and a statement of its old life comes after the new life's; the hull applies the same
   coord again.
   ⬜ NOT RUN: HR5's coverage of F8-5, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH70's build; the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's word): F8-6,
+  A STICK LIVES FOR TWO OF THE INPUT LANE'S PERIODS AND ONE TICK, AND A STALE STICK READS AS RELEASED (`Dot::stick_at`,
+  `stick_life_ticks`, `Dot::walk_stick_at`, `Dot::pilot_stick_at`, `StubStats::stale_stick_ticks`; the lane's rate
+  `INPUT_LANE_HZ` in vd-wire). (jjjjjj) CURED. No field, arm, value or minor on the wire, no row and no message. The
+  five unit gates and the two G-N12 cells FAILED on `66426685` and PASS; the three controls FAILED as predicted, except
+  control (3)'s `ship_flight_e2e` (it PASSED, NOT PREDICTED). NOT PREDICTED and CORRECTED: G-PAUSE-RESUME's first
+  correction, and the band-exit gate of `p2_transfer_gates` (its bound 100 ticks; the walk 84 ticks, 78 with the life
+  off). The N4 pin turned green (NOT PREDICTED; its path went through N12), and H29 re-pins it (planet seed
+  `0x4eed0002c`'s smallest tape). vd-sim 954, vd-wire 119, vd-node 288, vd-harness 122 and vd-connection-plane 316 PASS;
+  the pins 19 PASS and 4 red by design; the sweep's run 26 has 111 red seeds, each one with a registered item (N4 11 → 5
+  seeds), and the sweep with the life off is run 25, seed for seed; vd-tests whole 216 PASS and 10 red by design; clippy
+  clean. The cost (MEASURED): about 0.5 ns a walker a tick, and 8 bytes a slot.
+  ⬜ NOT RUN: HR5's coverage of F8-6, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

@@ -4150,22 +4150,52 @@ fn g_sweep_pin_n3_a_hull_lost_at_its_promote() {
     );
 }
 
-/// ★ PINNED N4, A FAR PICTURE AFTER A LATE CROSSING (class 4): the gateway is cut off from the orchestrator, so a
-/// walker's crossing request times out, and the walker crosses later, far past the seam. The destination keeps the
-/// source's picture near the crossing place, out of the seam's reach. **Example.** A player walks out of System 7
-/// during a network fault and still sees a picture of the player behind it. Red until its cure (the band's anchor at
-/// the seam).
+/// ★ PINNED N4, A FAR PICTURE AFTER A LATE CROSSING (class 4): the walker's hand-over out of the planet's realm into
+/// System 7 waits while System 7's shard is cut from every link (from tick 696, for 355 ticks) and crashes (from tick
+/// 704, for 44 ticks). The gateway's link to the planet's shard stays whole, so the walker's client still moves the
+/// walker there, past the seam. When System 7 comes back, the walker crosses late, far past the seam, and the planet's
+/// shard keeps its picture out of the seam's reach (19.4 m from the seam). **Example.** A player walks out of the home
+/// planet's realm while System 7's computer cannot answer, and a picture of that player stays on the planet, 19 m past
+/// the realm's edge. Red until its cure (the band's anchor at the seam).
+///
+/// ★ H29, RE-PINNED AT F8-6's BUILD (the step 1 plan's §3.100 item 9): the first tape (hull seed 0x5eed00005, the
+/// gateway cut off from the orchestrator at tick 843 for 221 ticks) is green on F8-6's build. The gateway pauses its
+/// sessions at tick 899 (F8-3), so the walker's input stops. Before F8-6 the walker walked on at its last stick (N12)
+/// and left its picture 25.3 m from the seam; on F8-6's build it stands from tick 904, 7.8 m past the seam, and its
+/// picture stays inside the seam's reach. The new tape is the smallest tape for N4 of planet seed 0x4eed0002c (red by
+/// N4 in the sweep's runs 25 and 26). Its first fault cuts the planet's shard from the orchestrator during the walker's
+/// earlier hand-over into the planet (from tick 329, for 304 ticks).
 #[test]
 fn g_sweep_pin_n4_a_far_picture_after_a_late_crossing() {
     pinned(
-        Rig::Hull,
-        0x5_eed0_0005,
-        vec![Fault::Cut {
-            a: GATEWAY,
-            b: ORCH,
-            at: 843,
-            ticks: 221,
-        }],
+        Rig::Planet,
+        0x4_eed0_002c,
+        vec![
+            Fault::AtStep {
+                step: "Demoting",
+                after: 214,
+                what: AtStep::CutFromOrch {
+                    party: Party::Dest,
+                    ticks: 304,
+                },
+            },
+            Fault::AtStep {
+                step: "Cutting",
+                after: 525,
+                what: AtStep::Isolate {
+                    party: Party::Dest,
+                    ticks: 355,
+                },
+            },
+            Fault::AtStep {
+                step: "Promoting",
+                after: 683,
+                what: AtStep::Crash {
+                    party: Party::Dest,
+                    ticks: 44,
+                },
+            },
+        ],
     );
 }
 
@@ -4742,5 +4772,213 @@ fn g_net_quiet_a_run_with_no_fault_answers_at_most_one_renewal_for_each_hand_ove
         readings.map(|(answered, crossings)| answered <= crossings),
         [true, true],
         "(the answered renewals, the crossings) of each seed read {readings:?}"
+    );
+}
+
+// ── ★ F8-6 (ruling PH70; the step 1 plan's §3.100): N12, a held stick, on the sweep's real path ────────────────────────
+
+/// ★ F8-6: the stick's life at the rig's 20 Hz (§3.100 item 4 (b)): two of the input lane's periods (one tick each, the
+/// scripted client's own cadence) and one tick. The design's value, written: the cells test the readers against it, and
+/// G-STICK-LIFE-SIZE (vd-sim) pins the shipped rule to it.
+const N12_LIFE_TICKS: u64 = 3;
+
+/// ★ F8-6: the ticks of the cut in G-N12's cells: long enough that a held stick shows (3 s).
+const N12_CUT_TICKS: u64 = 60;
+
+/// ★ F8-6: the most ticks from the cut's start to the tick in which a released stick has stopped its thing: the stick's
+/// life, one tick for the age past it, one tick for the suit's stop (the rig's suit reaches its target in a tick), and
+/// two ticks for the input that was already on its way when the cut began (7 ticks).
+const N12_STOP_MOST_TICKS: u64 = N12_LIFE_TICKS + 4;
+
+/// ★ F8-6: G-N12-WALKER's readings: the walker's node, its speed before the cut, its speed at each tick of the cut, and
+/// the tick after the heal at which the stick moves it again.
+#[derive(Debug)]
+struct N12Walk {
+    node: NodeId,
+    before: f64,
+    during: Vec<f64>,
+    moves_again: Option<u64>,
+}
+
+/// ★ F8-6: one run of G-N12-WALKER on `rig`. The walker walks deeper into its home realm by its stick (−1: it starts 6 m
+/// inside its shell); then the link between the gateway and the walker's shard is cut for [`N12_CUT_TICKS`] ticks, and
+/// the client holds its stick all along.
+fn n12_walk(rig: Rig) -> N12Walk {
+    let (mut sweep, c) = match rig {
+        Rig::Hull => (Sweep::boot_hull(DEFAULT_BASE), 1),
+        Rig::Planet => (Sweep::boot_planet(DEFAULT_BASE ^ (1 << 32)), 0),
+    };
+    let i = sweep
+        .driven_by(c)
+        .expect("the fixture: the client's walker is live");
+    sweep.clients[c].stick.set(-1);
+    let walking = sweep.step_until(100, |s| {
+        s.where_is(i, DVec3::ZERO)
+            .is_some_and(|w| w.vel.length() > 0.5)
+    });
+    assert!(walking, "the fixture: the walker walks by its stick");
+    for _ in 0..10 {
+        sweep.step();
+    }
+    let w = sweep
+        .where_is(i, DVec3::ZERO)
+        .expect("the fixture: a shard simulates the walker");
+    let cut = Fault::Cut {
+        a: GATEWAY,
+        b: w.node,
+        at: sweep.t,
+        ticks: N12_CUT_TICKS,
+    };
+    sweep.start_of(cut);
+    let during = (0..N12_CUT_TICKS)
+        .map(|_| {
+            sweep.step();
+            sweep
+                .where_is(i, DVec3::ZERO)
+                .map_or(f64::NAN, |w| w.vel.length())
+        })
+        .collect();
+    sweep.end_of(cut);
+    let moves_again = (1..=20).find(|_| {
+        sweep.step();
+        sweep
+            .where_is(i, DVec3::ZERO)
+            .is_some_and(|w| w.vel.length() > 0.5)
+    });
+    N12Walk {
+        node: w.node,
+        before: w.vel.length(),
+        during,
+        moves_again,
+    }
+}
+
+/// ★ G-N12-WALKER (F8-6; the step 1 plan's §3.100 item 4, gate 4; HR4 on the two rigs: a star system's shard and a
+/// planet's shard): a walker walks by its stick, and the link between the gateway and its shard is cut for 3 s while the
+/// client holds the stick. Its claims: (i) THE WALK, the walker walks before the cut; (ii) THE LIFE, in the first two
+/// ticks of the cut it still walks at its speed (the stick is held over its life); (iii) THE CURE, from the tick
+/// [`N12_STOP_MOST_TICKS`] of the cut to its end the walker stands (under 0.05 m/s); (iv) after the heal the stick moves
+/// the walker again within 20 ticks. **Example.** A player holds `W`, and the link from the gateway to the planet's
+/// shard stops for 3 s: the player stops 0.2 s after the last input, and walks again when the link comes back.
+/// Predicted on `66426685`: FAILS at (iii) on both rigs (the walker walks on at its speed for the whole cut).
+#[test]
+fn g_n12_walker_a_walker_whose_link_is_cut_stands_after_its_sticks_life() {
+    let stands_from = usize::try_from(N12_STOP_MOST_TICKS).expect("a small count");
+    let claims = [Rig::Hull, Rig::Planet].map(|rig| {
+        let run = n12_walk(rig);
+        let travel: f64 = run.during.iter().sum::<f64>() * TICK_S;
+        println!(
+            "[G-N12-WALKER] {rig:?}: the walker on {:?} at {:.3} m/s before the cut; {travel:.3} m in the cut; its \
+             speeds {:?}; it moves again {:?} ticks after the heal",
+            run.node, run.before, run.during, run.moves_again
+        );
+        (
+            run.before > 0.5,
+            run.during[..2]
+                .iter()
+                .all(|v| (v - run.before).abs() <= 0.01 * run.before),
+            run.during[stands_from..].iter().all(|v| *v < 0.05),
+            run.moves_again.is_some(),
+        )
+    });
+    assert_eq!(
+        claims,
+        [(true, true, true, true); 2],
+        "[G-N12-WALKER] the hull rig's and the planet rig's (it walks before the cut, it walks over the stick's life, it \
+         stands from the tick {stands_from} of the cut, the stick moves it again after the heal)"
+    );
+}
+
+/// ★ F8-6: G-N12-PILOT's readings: the hull's velocity in System 7's frame when the cut begins, and its node and velocity
+/// at each tick of the cut (`None` where no shard simulates it).
+#[derive(Debug)]
+struct N12Flight {
+    at_cut: DVec3,
+    during: Vec<Option<(NodeId, DVec3)>>,
+}
+
+/// ★ F8-6: one run of G-N12-PILOT. The rig's hull drifts out of System 7 on its nose's axis after the pilot's boarding
+/// (the boarding's own stick pushed it), so the pilot pushes it back toward System 7's centre by the stick (−1: its
+/// berth's facing turns the stick's −Z into the realm's +Z). Once the hull moves inward at 0.3 m/s the link between the
+/// gateway and the hull's shard is cut for [`N12_CUT_TICKS`] ticks, and the client holds its stick all along.
+fn n12_pilot() -> N12Flight {
+    let mut sweep = Sweep::boot_hull(DEFAULT_BASE);
+    let i = sweep
+        .driven_by(0)
+        .expect("the fixture: the pilot flies the hull");
+    sweep.clients[0].stick.set(-1);
+    let inward = sweep.step_until(200, |s| {
+        let at = s.hull_at();
+        s.where_is(i, at)
+            .is_some_and(|w| (w.node == SHARD) & (w.vel.z > 0.3))
+    });
+    assert!(
+        inward,
+        "the fixture: the pilot's stick pushes the hull toward System 7's centre"
+    );
+    let at = sweep.hull_at();
+    let at_cut = sweep
+        .where_is(i, at)
+        .expect("the fixture: a shard simulates the hull")
+        .vel;
+    let cut = Fault::Cut {
+        a: GATEWAY,
+        b: HULL_NODE,
+        at: sweep.t,
+        ticks: N12_CUT_TICKS,
+    };
+    sweep.start_of(cut);
+    let during = (0..N12_CUT_TICKS)
+        .map(|_| {
+            sweep.step();
+            let at = sweep.hull_at();
+            sweep.where_is(i, at).map(|w| (w.node, w.vel))
+        })
+        .collect();
+    sweep.end_of(cut);
+    N12Flight { at_cut, during }
+}
+
+/// ★ G-N12-PILOT (F8-6; the step 1 plan's §3.100 item 4, gate 5): a pilot pushes its hull by the stick toward System 7's
+/// centre, and the link between the gateway and the hull's shard is cut for 3 s while the client holds the stick. Its
+/// claims: (0) THE FIXTURE, System 7's shard simulates the hull at each tick of the cut; (i) THE CURE, over the whole cut
+/// the hull's velocity changes by at most the push of [`N12_STOP_MOST_TICKS`] ticks and a tick for the parent's hop (the
+/// hull's 2 m/s² for 8 ticks: 0.8 m/s); (ii) from that tick to the end of the cut the hull coasts (its velocity changes
+/// by under 1 mm/s a tick). **Example.** A pilot holds full thrust and the gateway's link to the ship's shard stops for
+/// 3 s: the ship pushes 0.2 s more and then coasts at its speed. Predicted on `66426685`: (0) PASSES, and it FAILS at
+/// (i) and (ii) (the hull's velocity grows by about 6 m/s over the cut, 0.1 m/s at each tick).
+#[test]
+fn g_n12_pilot_a_hulls_push_ends_after_its_pilots_sticks_life() {
+    let run = n12_pilot();
+    #[allow(clippy::cast_precision_loss)]
+    let most = (N12_STOP_MOST_TICKS + 1) as f64 * HULL_PUSH_MPS2 * TICK_S;
+    let vels: Vec<DVec3> = run
+        .during
+        .iter()
+        .map(|read| read.map_or(DVec3::NAN, |(_, vel)| vel))
+        .collect();
+    let grew = vels
+        .last()
+        .map_or(f64::NAN, |last| (*last - run.at_cut).length());
+    let coasts_from = usize::try_from(N12_STOP_MOST_TICKS + 1).expect("a small count");
+    println!(
+        "[G-N12-PILOT] the hull at {:?} m/s when the cut began; its velocity changed by {grew:.3} m/s over the cut (at \
+         most {most:.3}); its speeds along System 7's +Z {:?}",
+        run.at_cut,
+        vels.iter().map(|v| v.z).collect::<Vec<f64>>()
+    );
+    assert_eq!(
+        (
+            run.during
+                .iter()
+                .all(|read| read.is_some_and(|(node, _)| node == SHARD)),
+            grew <= most,
+            vels[coasts_from..]
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).length() < 1.0e-3),
+        ),
+        (true, true, true),
+        "[G-N12-PILOT] (System 7's shard simulates the hull at each tick of the cut, its velocity changes by at most \
+         {most:.3} m/s over the cut: {grew:.3}, it coasts from the tick {coasts_from} of the cut)"
     );
 }

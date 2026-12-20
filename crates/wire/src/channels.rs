@@ -368,7 +368,14 @@ pub enum ServerControlMsg {
     },
 }
 
-/// The 20 Hz client input frame (latest-wins; loss = skip a tick, never a wedge).
+/// ★ THE INPUT LANE'S RATE (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (b)): a client states its stick in one
+/// [`InputDatagram`] at each of its steps, this many a second, while the player holds it. A shard reads a stick that is
+/// not stated again within two of the lane's periods and one tick as released (the ruling of 2026-08-15 item 3 (a); SL1
+/// clause 6). A rate of the lane, not a part of the frame's format. Example: a player holds `W` and the link to the
+/// planet's shard stops; the planet's shard reads no new stick after 0.15 s and stops the player.
+pub const INPUT_LANE_HZ: u32 = 20;
+
+/// The client input frame, [`INPUT_LANE_HZ`] a second (latest-wins; loss = skip a tick, never a wedge).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InputDatagram {
     /// Strictly increasing per session; the gateway dedups and routes by seq

@@ -1351,6 +1351,7 @@ fn slice4a_nonzero_cell_is_carried_unchanged_and_the_offset_crossing_still_fires
         Dot {
             last_stick: None,
             walk_stick: None,
+            stick_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),

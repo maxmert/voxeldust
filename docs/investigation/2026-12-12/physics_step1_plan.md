@@ -14185,6 +14185,318 @@ is real.
 - NEXT (§3.88 section 9): class 3's F8-6, N12 ((jjjjjj): a held stick never expires; its cure: a stick has an age bound,
   past which the shard takes it as released, SL1 clause 6's principle). Its red run first, then its design (§3.100).
 
+### 3.100 PH70: F8-6, N12's cure: a stick lives for two of the input lane's periods and one tick, and a stale stick reads as released (2026-12-20; ruling PH70; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH71's word. PH70's word is "Commit, push and proceed", and the plan's next item
+is class 3's F8-6: D-PHYS-1 (jjjjjj), N12 (§3.88 section 9). Its order (§3.87 item 8): its red run first, then its
+design, then the build. Item 2 holds the red run (RUN). Items 3 to 8 are the design and its gates, written before the
+build's runs. Item 9 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says RUN. F8-6 adds no
+field, no arm and no minor on the wire, and no row in a store, and no new data crosses a realm, so no part asks SL6. It
+names one rate of the input lane in vd-wire (a constant, not a part of a frame's format).
+
+**1. The owner's conditions, and how F8-6 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-6 changes no law of motion. A stale stick reads as a released
+  stick, and the realm's own law steps the thing at a released stick: a walker's legs stand, its suit holds it, or it
+  falls with the switch off; a hull's push is nought, and the hull coasts by its parent's law. The rule names no kind of
+  thing or realm: every thing that a stick moves (a walker, a hull that a pilot flies, any later thing with controls)
+  reads its stick through the same two reads.
+- PH57 and PH61, robust once and for all, robust and scalable: today a shard keeps a session's last stick with no age,
+  so a thing whose input stops moves on at the last push (N12). After F8-6 a stick has a life that the input lane's own
+  rate and the shard's tick derive (the ruling of 2026-08-15 item 3 (a)), and a stick past its life reads as released
+  (SL1 clause 6). Scalable: no new pass. The two readers already read each stick at each tick; each read now compares
+  one age.
+- PH35, durable and performant: item 8.
+
+**2. The red run** (RUN on `66426685`; no line of the game changed).
+- The vd-sim gates (item 6, gates 1 to 3; the life written as 3): all three FAILED, as predicted.
+  - G-STICK-LIFE-WALK: the player's gait read `WWWWWWWWWWWWWWWWWWWWW` (it walked at 2 m/s at each of the 21 ticks after
+    its one input) against `WWWWSSSSSSSSSSSSSSSSS`.
+  - G-STICK-LIFE-BRIDGE: an input each 1 to 4 ticks passed; an input each 5 ticks FAILED (the player never stopped:
+    `WWWW…` against `WWWWSWWWWSWWWWSWWWWSW`).
+  - G-STICK-LIFE-PILOT: the hull's shard stated the full push (`[0, 0, -98100000]`) at each of the 21 ticks.
+- The real-path cells (vd-tests, the sweep's rigs; item 6, gates 4 and 5), FIRST FORM:
+  - G-N12-WALKER FAILED at (iii), as predicted, on the hull rig: the walker on NodeId(3) walked at 2.000 m/s at each of
+    the 60 ticks of the cut (6.000 m), and moved again 1 tick after the heal. The planet rig was NOT RUN: the first form
+    asserted the hull rig before it read the planet rig. CORRECTED: the cell reads both rigs, then asserts.
+  - G-N12-PILOT FAILED, NOT AS PREDICTED: the hull read 1.000 m/s before the cut, and its speed did not grow over the
+    cut. The cause is a defect of the cell: the pilot's boarding (the rig's own fixture) leaves the hull drifting
+    outward at 1 m/s on its nose's axis; the cell read that drift as the push, the cut began before the pilot's new
+    input reached the hull's shard, and the hull left System 7 for the galaxy at tick 27 of the cut (2 readings with no
+    holder). CORRECTED: the pilot pushes toward System 7's centre (the stick −1), the cut begins only when the hull
+    moves inward at 0.3 m/s, the claims read the velocity, and a new claim (0) asks that System 7's shard simulates the
+    hull at each tick of the cut.
+- The corrected cells (RUN on `66426685`): both FAILED, as predicted.
+  - G-N12-WALKER: `(true, true, false, true)` on both rigs: the walker walked at 2.000 m/s at each tick of the cut
+    (6.000 m on each rig).
+  - G-N12-PILOT: `(true, false, false)`: System 7's shard simulated the hull at each tick; its velocity along +Z grew
+    from 0.4 to 6.4 m/s, 0.1 m/s at each tick (6.000 m/s over the cut against at most 0.8).
+- The two N11 pins (a reading): the hull rig's PASSED; the planet rig's (`0x4_eed0_003f`) FAILED, red by N4 as recorded
+  (L4: the walker keeps a copy on NodeId(4) at tick 2181, `Ghost { source_fence: Fence(9), since_tick: TickId(1338) }`,
+  19.9 m from the seam).
+
+**3. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) TWO STICKS, NO AGE. `Dot` holds `last_stick` (a pilot's push in the frame and its turn) and `walk_stick` (a
+  walker's movement axes). `dot::apply_input` sets both at each input that the shard applies; its one caller is the
+  session arm of `GatewayToShard::SessionInput`. Only an arrival clears `walk_stick` (`Dot::adopt_pose`), and a birth
+  holds `None`. Neither stick carries an instant.
+- (b) TWO READERS AT EACH TICK. `walker::step_walkers` steps each simulated walker by `intent_of(walker,
+  dot.walk_stick)` (B27 item 1: the held stick moves the walker at each tick; `None` is not stepped, a walker that hands
+  over or arrived holds). `drive::emit_own_drive` takes the first slot that holds a `last_stick` as the pilot at the
+  controls (S1.7's interim seat) and states its push to the parent at each tick. A realm that flies on a stick steps no
+  walker (`dot::flies_on_a_stick`). Both systems read `ClockSample` and `StubStats`.
+- (c) THE LANE'S RATE. The game's client states its stick once at each of its 20 Hz steps (`crates/client/src/net.rs`,
+  `assemble_input`; the client binary's `DEFAULT_STEP_HZ = 20`); the lane is "latest-wins; loss = skip a tick, never a
+  wedge" (`vd_wire::channels`, the input frame's doc). The rigs' scripted clients state one input at each tick at 20 Hz.
+  The shipped DEV shard ticks at 50 Hz (`VD_TICK_HZ`), so a held key reaches it every 2 to 3 ticks.
+- (d) THE LAW OF A STALE STATEMENT. A child's push at its parent already ages: `DRIVE_STALE_AFTER_TICKS = 5` and
+  `fresh_drive` (past its age the push reads as nought). The ruling of 2026-08-15 item 3: "(a) retention is FOREVER
+  DERIVED — at least two cadences plus one — never a free literal; (b) drop-lanes carry FULL-STATE signals only."
+  `config.rs` states it once: `RETAIN_TTL_CADENCE_BEATS = 2`, `window_ttl_ticks = 2 · cadence + 1`, and `ttl_alive` (an
+  age on the holder's own local clock).
+- (e) THE CLOCK. `ClockSample::local_tick` counts the shard's own steps; the universe tick moves only at a clock sync
+  (§3.56's correction). The unit rig's `tick` does not move `local_tick` (a test sets it).
+- (f) THE SEAM. The gateway's cut is server-timed: at `FreezeSource` it takes its own high-water as the marker, so each
+  input up to then goes to the source (`gateway::transfer::apply_freeze`), and the saga sends `FreezeSource` and
+  `FlushSource` in the same tick. So at the source the gap from the last input to the flush is about one hop. From its
+  flush the source's walker holds (`hands_over`) and does not read its stick. A destination's slot holds no stick until
+  its first input (`adopt_pose`), and a paused copy (F8-3) drops each input (`PendingAuthority`).
+- (g) THE SWITCH'S PARITY AND THE BOOST. `read_bits` sets the boost and reads the switch key's parity at each input. At
+  a still stick the boost does nothing, and the parity is a count, not a held state, so a released stick changes
+  neither.
+- (h) THE HARNESS'S CLIENT pauses its input after the marker that it stamps at a `RequestCut`, until a test resumes it.
+  The sweep and the rigs' `tick` resume it at each tick (§3.49); `p2_transfer_gates` resumes it at chosen ticks.
+
+**4. The cure** (the track's decisions under PH30).
+- (a) THE STICK'S INSTANT. `Dot::stick_at` is the shard's `local_tick` at which the newest applied input set the two
+  sticks. `apply_input` takes the tick from the session arm's clock. `TickId(0)` at a birth (no stick yet).
+- (b) THE STICK'S LIFE. `stick_life_ticks(config) = RETAIN_TTL_CADENCE_BEATS · period + 1`, where `period` is the
+  shard's ticks in one period of the input lane, `ceil(tick_hz / INPUT_LANE_HZ)` and at least one, and `INPUT_LANE_HZ =
+  20` is a new named rate in vd-wire (`vd_wire::channels`; the client binary's step rate reads it; no change of a
+  frame's format). So 3 ticks at 20 Hz, 7 at 50 Hz and 60 Hz, 3 at 10 Hz: one lost input in two changes nothing.
+- (c) A STALE STICK READS AS RELEASED. Each reader reads a stick past its life as released: the walker's `[0, 0, 0]`
+  (`Dot::walk_stick_at`; it is stepped by the law with no push) and the pilot's push and turn of nought
+  (`Dot::pilot_stick_at`; the realm states a push of nought to its parent at once, and the hull coasts). `None` stays
+  `None`. The seat stays the first slot that holds a stick (S1.7 is parked). The sticks themselves do not change, so the
+  next input acts at once, and no pass writes them.
+- (d) THE REALM SAYS SO. `StubStats::stale_stick_ticks` counts each read of a stale stick as released: each walker
+  stepped past its stick's life, and each tick at which a realm that flies on a stick states a released push (SL1 clause
+  6: "past its derived bound a consumer degrades and says so").
+- (e) REFUSED:
+  - a pass that clears a stale stick: a pass over the slots at each tick (SL9), for no gain over a read;
+  - an age from the universe tick: it stands still without a sync (fact (e));
+  - a life from the shard's tick alone (`2 · 1 + 1` ticks: 60 ms at 50 Hz, about one period of the lane): a held key
+    would let go at each late input;
+  - a life from the AoI cadence (half a second): a cut link walks a player 1 m more and pushes a hull 1 m/s more;
+  - a word from the gateway at a cut: a new arm (SL6), and the gateway does not see a cut that comes after it;
+  - a released stick as `None`: a walker with no stick is not stepped, so it would hang in the air where its stick
+    lapsed (the suit's switch off, no fall).
+
+**5. Where the code changes** (the plan of the build).
+- vd-wire `channels.rs`: `INPUT_LANE_HZ`.
+- vd-bins `client.rs`: `DEFAULT_STEP_HZ` reads `INPUT_LANE_HZ`.
+- vd-sim `dot.rs`: `Dot::stick_at`; `apply_input` takes the tick; `Dot::stick_is_held`, `Dot::walk_stick_at` and
+  `Dot::pilot_stick_at`.
+- vd-sim `session.rs`: the input arm gives `ctx.clock.local_tick`; the two births state `TickId(0)`.
+- vd-sim `config.rs`: `stick_life_ticks` (`pub`, for the e2e gates).
+- vd-sim `walker.rs` and `drive.rs`: the two readers and the counter.
+- vd-sim `stats.rs`: `stale_stick_ticks`.
+- Each literal of a `Dot` (in the code and the tests) states `stick_at`.
+- The older tests named in item 6.
+
+**6. The gates** (written before their runs; the predictions on `66426685` in item 2, and after the build here).
+- Gate 1, G-STICK-LIFE-WALK (vd-sim; HR4 on a star system's and a planet's shard kind): one input of the full forward
+  stick at the local tick 10, and none after it; the player walks at 2 m/s at the ages 0 to the life and stands from the
+  age life + 1; the two kinds read the same bits. After the build: PASS, the life read from `stick_life_ticks`.
+- Gate 2, G-STICK-LIFE-BRIDGE (vd-sim): the stick stated again each k ticks, k from 1 to life + 2; the player walks at
+  each tick up to k = life + 1 and stops once in each k ticks at k = life + 2. After the build: PASS.
+- Gate 3, G-STICK-LIFE-PILOT (vd-sim, the ship's profile with a built hull): inputs at the local ticks 10 and 22; the
+  realm states the full push at the ages 0 to the life of each input and a push of nought after it, at each tick. After
+  the build: PASS.
+- Gate 4, G-N12-WALKER (vd-tests; the hull rig and the planet rig): the walker walks by its stick (−1, inward), the link
+  between the gateway and its shard is cut for 60 ticks while the client holds the stick. Claims: (i) it walks before
+  the cut; (ii) it walks at its speed in the first 2 ticks of the cut; (iii) it stands (under 0.05 m/s) from the tick
+  life + 4 of the cut (7) to its end; (iv) the stick moves it again within 20 ticks of the heal. After the build: PASS
+  on both rigs.
+- Gate 5, G-N12-PILOT (vd-tests; the hull rig, corrected as item 2 states): (0) System 7's shard simulates the hull at
+  each tick of the cut; (i) the hull's velocity changes by at most 0.8 m/s over the cut (the push of life + 5 ticks);
+  (ii) from the tick life + 5 of the cut (8) the hull coasts (under 1 mm/s of change a tick). After the build: PASS.
+- Gate 6, G-STICK-LIFE-SIZE (vd-sim): `stick_life_ticks` at 20, 50, 60 and 10 Hz reads 3, 7, 7 and 3. After the build:
+  PASS.
+- Gate 7, G-STICK-LIFE-SAYS (vd-sim): `stale_stick_ticks` reads 17 after gate 1's run on each kind (the ages 4 to 20)
+  and 13 after gate 3's run (8 after the first input and 5 after the second). After the build: PASS.
+- THE OLDER TESTS THAT F8-6 CHANGES (named before the run):
+  - Each literal of a `Dot` states `stick_at: TickId(0)` (a build change only; each claim stays).
+  - vd-sim `pause.rs`, G-PAUSE-RESUME (both kinds): the walker's one input comes at the local tick 2, and the test
+    expects the walker to take one step at the tick after the resume (tick 29). Predicted after the build: FAILED AS
+    WRITTEN on the star system's kind (the first that runs), the walker takes no step there (its stick is 27 ticks old).
+    The correction: the client states its held stick again at that tick, with the walker's head (the head first: the
+    inbound loop reads in order), as a client that holds `W` through an outage does. The claim stays.
+  - vd-tests `ship_flight_e2e` and `hull_crossing_e2e` place a pilot's slot with a stick once and step the cluster for
+    40 and for some thousands of ticks; after the build its stick is stale from the start (its instant is 0), so the
+    hull pushes nothing. The correction, before the run: the pilot states its stick again at each step (its instant set
+    to the hull's shard's local tick before each step), as its client does. Each claim stays. Control (3) runs them
+    without the correction (item 7).
+  - Predicted unchanged: the walker law gates (they call `walker_step` directly, or send an input at each tick); the
+    G-IDENTICAL gates of `copy.rs` and `walker.rs` (an input at each tick, or a still stick); the other vd-sim tests (no
+    other test moves the local tick past a stick's life with a walker that a stick moves; searched by the files that
+    both send inputs and move the clock: `crossing.rs` (a still stick), `kinds.rs` (no clock move after an input),
+    `mod.rs` (dots moved by hand), `walker.rs` (an input at each tick)); vd-node, vd-harness, vd-connection-plane,
+    vd-wire and the isolation fence PASS; the matrix's 55 PASS with M4 (f) as registered; the other vd-tests files as
+    before. A failure elsewhere is NOT PREDICTED, and item 9 states its cause.
+  - THE PINS: the planet N11 pin turns GREEN (its own doc: "until F8-6 (a held stick expires), which removes its path");
+    the others as before. So 19 PASS and 4 red by design.
+  - THE SWEEP'S RUN 26 (run 25's 600 seeds): 112 ± 8 red seeds, each with a registered item; N4's 11 seeds of run 25
+    fall to between 0 and 10 (at least `0x4_eed0_003f` turns green); no new item. A new red seed is explained by the
+    traffic: it is green with the stick's life off (control (1)).
+
+**7. The controls** (each one part of the build off; predicted).
+- (1) The life without end (`stick_life_ticks` returns `u64::MAX`): gates 1 to 5 and 7 FAIL as in item 2 (gate 7 reads
+  0); gate 6 FAILS (it reads the life).
+- (2) The life from the shard's tick alone (`2 · 1 + 1 = 3` ticks at every rate): gate 6 FAILS at 50 and 60 Hz (3
+  against 7); gates 1 to 5 and 7 PASS (the rigs tick at 20 Hz, where both forms read 3).
+- (3) The older fixtures without their correction: `pause.rs`'s G-PAUSE-RESUME FAILS (the walker takes no step at the
+  tick after the resume); `ship_flight_e2e` FAILS (the parent hears no push), and `hull_crossing_e2e` FAILS (the hull
+  does not leave its berth).
+
+**8. What a crash loses, and the cost** (PH35; PH47, PH48).
+- A shard's crash: no change. The sticks and their instants are in the slots' memory, as before (P7).
+- A gateway's crash, or a lost link from the gateway to a shard: each thing whose stick that link carried stops after
+  the stick's life (a walker stands or its suit holds it, a hull coasts), where today it moves on at the last push for
+  as long as the link is down. A walker past its life stands on, under the realm's law, until the link comes back.
+- The orchestrator's crash: no change.
+- THE COST: 8 bytes a slot; at each tick, one subtraction and one comparison for each walker stepped and one for the
+  realm that flies on a stick. No message, no new pass, no row. A lost input in two at 20 Hz changes nothing; at a cut
+  link the thing stops within the life (0.15 s at 20 Hz, 0.14 s at 50 Hz).
+- THE LIMITS, known before the build (read in the code, NOT RUN):
+  - a player who holds `W` over a link that loses 3 inputs in a row (at 20 Hz) or more stops for a tick or more, and
+    walks on at the next input; its picture shows a short stop;
+  - the seat stays S1.7's interim: the first slot that holds a stick, stale or not, is at the controls.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (item 4, as designed; the files of item 5, and no other file of the game):
+  - vd-wire `channels.rs`: `INPUT_LANE_HZ = 20`, the input lane's rate; the input frame's doc names it. vd-bins
+    `client.rs`: `DEFAULT_STEP_HZ` reads it.
+  - vd-sim `dot.rs`: `Dot::stick_at`; `apply_input` sets it to the session arm's local tick; `Dot::stick_is_held`,
+    `Dot::walk_stick_at` and `Dot::pilot_stick_at` (item 4 (c)). `config.rs`: `stick_life_ticks` (item 4 (b)).
+    `walker.rs` (`step_walkers`) and `drive.rs` (`emit_own_drive`): the two readers read the stick by its age, and count
+    each stale read (`StubStats::stale_stick_ticks`). The drive counts only where its realm flies on a stick
+    (`flies_on_a_stick`), so a walker's realm does not count a stick twice. `session.rs` and `saga_arms.rs`: each birth
+    and each placeholder states `stick_at: TickId(0)`.
+  - The tests: the new `stick_life.rs` (gates 1, 2, 3, 6 and 7, and a timing reading, `#[ignore]`); the cells
+    G-N12-WALKER and G-N12-PILOT in the sweep's file; each literal of a `Dot` states `stick_at`.
+  - No field, arm, value or minor on the wire, no row in a store, no message, and no new pass at each tick. No name of
+    the law or of a kind came into a fenced module (the fence test PASSES).
+- THE RED RUN on `66426685`: item 2 (each one FAILED as predicted, after the corrections that item 2 states).
+- THE GATES AFTER THE BUILD (the predictions of item 6, written before the runs):
+  - Gates 1, 2, 3, 6 and 7 PASS (vd-sim). G-STICK-LIFE-WALK reads `WWWWSSSSSSSSSSSSSSSSS` on both shard kinds, bit for
+    bit. G-STICK-LIFE-BRIDGE: the player walks at each tick up to an input each 4 ticks, and stops once in each 5 ticks
+    at an input each 5 ticks. G-STICK-LIFE-PILOT: the full push at the ages 0 to 3 of each input, and a push of nought
+    after it. G-STICK-LIFE-SIZE reads 3, 7, 7 and 3. G-STICK-LIFE-SAYS reads 17 and 17, and 13.
+  - G-N12-WALKER PASSES on both rigs: the walker walks 0.300 m in the cut (three ticks at 2 m/s; 6.000 m on `66426685`),
+    stands for the rest of the cut, and moves again 1 tick after the heal.
+  - G-N12-PILOT PASSES: System 7's shard simulates the hull at each tick of the cut; its velocity changes by 0.500 m/s
+    over the cut (at most 0.800; 6.000 m/s on `66426685`), from 0.5 to 0.9 m/s along +Z, and then it coasts at 0.9 m/s.
+- THE OLDER TESTS THAT ITEM 6 NAMED:
+  - G-PAUSE-RESUME FAILED AS WRITTEN at the first run on the star system's kind, as predicted: the walker's step at the
+    tick after the resume was 0.0 m against 0.100000375 m (the crate's step 0.05 m, as before).
+  - ★ ITS FIRST CORRECTION FAILED, NOT PREDICTED: with the held stick stated again with the head at the resume, the
+    walker took 0.05 m against 0.1 m. The cause: the fixture's one input came at the tick 2, so its stick was past its
+    life from the tick 6, before the realm's lapse at the tick 7. The walker stood before the pause, and at the resume
+    its suit took it from rest to 2 m/s in one tick (the step's mean 0.05 m). CORRECTED: the client states its held
+    stick at each tick before the lapse (its seq the tick), and `keeps_run`'s input in the pause takes the tick as its
+    seq (the seq gate refuses an older seq). Then `stick_life` and `pause::` give 19 PASS and 1 ignored.
+  - `ship_flight_e2e` and `hull_crossing_e2e` with their correction PASS (1 and 3). ★ The correction's first form did
+    not build: in `hull_crossing_e2e` its helper `step` was hidden by a loop's variable `step` in the re-home test
+    (E0618). CORRECTED: the helper is `step_restated`.
+  - ★ `p2_transfer_gates`, NOT PREDICTED:
+    `p2_dod_band_exit_tears_down_the_retained_dot_after_the_leaver_vanished_at_hold_closure` FAILED (its walk did not
+    reach the destroy edge in 80 ticks). Item 3 (h) read that this file resumes the client at chosen ticks, but item 6
+    did not name it. The cause: the fixture pauses the client in its quiesce after the hand-over. Before F8-6 the walker
+    walked on at its last stick in that pause (N12 in a fixture; the test's own MEASURED note: "at the settle the walker
+    stands 1.9 m from the crossing anchor at 2.0 m/s"). On the build the walker stands after its stick's life, so the
+    walk after the resume starts 0.6 m nearer the anchor. MEASURED (a temporary run with a larger bound): the walk
+    passes the edge at its 84th tick, and every other claim of the test passes; with the stick's life off (control (1),
+    the same temporary run) the walk passes it at its 78th tick (the note's 77 is S1.9 part 3's). CORRECTED: the bound
+    is 100 ticks (a realization bound, not the property; 80 before, when the walk took 78), and the test's MEASURED note
+    states the new numbers. Then the file gives 8 PASS.
+  - The other older gates (RUN; the predictions written before the runs): vd-sim 954 PASS (949 and the five gates) and
+    18 ignored timing readings, vd-wire 119, vd-node 288 and 3 ignored, vd-harness 122 and vd-connection-plane 316 PASS.
+    The fence test 11 PASS. The format check is clean on each changed file.
+- ★ THE PINS (a release build), NOT PREDICTED: 20 PASS and 3 red by design (the two N2 pins and N5's pin at the galaxy's
+  crash). Item 6 predicted 19 PASS and 4 red. The planet's N11 pin turned green, as predicted, and the N4 pin turned
+  green too:
+  - THE CAUSE (RUN, a trace of the pin, `VD_SWEEP_TRACE=1`): the N4 pin's tape cuts the gateway from the orchestrator at
+    tick 843 for 221 ticks. The gateway pauses its sessions at tick 899 (F8-3), so the walker's input stops. On the
+    build the walker walks to tick 903 and stands from tick 904, 7.8 m past the seam, until the session resumes; it
+    crosses at tick 1081, about 9 m past the seam, inside the seam copy's reach (12 m). On `66426685` it walked on at
+    its last stick (N12) and left its picture 25.3 m from the seam (run 25's pins). So N4's path in this tape went
+    through N12. N4 itself stays: the sweep's run 26 shows it in 5 seeds, where the walker's input comes all along.
+  - ★ H29, A CORRECTION OF THE SWEEP'S TOOL (stated before its run): the N4 pin is RE-PINNED on a tape where its form
+    does not come from a held stick: planet seed `0x4_eed0_002c`'s smallest tape for N4 in run 26
+    (`VD_SWEEP_MINIMIZE=1`; red by N4 in runs 25 and 26): the destination cut from the orchestrator at its Demoting
+    step, cut from every link at its Cutting step, and crashed at its Promoting step. Predicted: red by "L4-far-ghost"
+    alone. RUN: red by "L4-far-ghost" alone (the walker keeps a copy on the planet's shard, 19.4 m from the seam). Its
+    trace (`VD_SWEEP_TRACE=2`): the walker's hand-over out of the planet into System 7 waits while System 7's shard is
+    cut from every link (from tick 696) and crashed (from tick 704). After a gap with no holder, the planet's shard
+    holds the walker again (its head names the planet at fence 5), and the walker walks on there past the seam with its
+    client's input (it follows each turn of the stick within 3 ticks). It crosses into System 7 late, between ticks 1060
+    and 1095. The pin's doc states the new tape and H29.
+  - After H29: 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin). `g_sweep_aaaa`, the rigs' re-dial
+    gate, G-N7-STICK and the two G-N12 cells PASS.
+- THE SWEEP'S RUN 26 (run 25's 600 seeds, a release build): 111 red seeds, inside the prediction's 112 ± 8, and each one
+  has a registered item: N2 in 101, N4 in 5 and N3 in 2; 108 attributed whole, and the same 3 in part as in runs 22 to
+  25 ((mmmmm) in `0x4eed000d0` and `0x4eed000ef`, (hhhhhhh) in `0x5eed000ee`). No new item, as predicted. N4 falls from
+  11 seeds to 5, inside the prediction's 0 to 10, and `0x4eed0003f` is green, as predicted. Against run 25:
+  - 10 seeds turned green: 6 with N4 (`0x5eed00005`, `0x5eed00013`, `0x5eed00063`, `0x5eed000df`, `0x4eed0003f`,
+    `0x4eed00048`) and 4 with N2 (`0x5eed0002f`, `0x5eed0009c`, `0x4eed000ca`, `0x4eed0010e`);
+  - 9 seeds turned red: 8 with N2 alone (`0x5eed00042`, `0x5eed00080`, `0x5eed0008d`, `0x5eed000bf`, `0x4eed00090`,
+    `0x4eed00103`, `0x4eed00105`, `0x4eed00128`) and 1 with N4 (`0x4eed00023`);
+  - `0x5eed00059` lost its N4 and keeps its N2.
+  - CONTROL (1)'s SWEEP (the stick's life without end, run 25's 600 seeds): 112 red seeds, the same seeds and the same
+    items as run 25, seed for seed. So each change of run 26 comes from the stick's release: each new red seed is green
+    with the stick's life off, as predicted. The track's reading (NOT TRACED seed by seed): the cause is the motion, not
+    the traffic; a walker or a hull that stands or coasts in a fault reaches a seam at another tick, so its hand-overs,
+    and the faults that a tape ties to their steps, come at other ticks.
+- vd-tests whole (a debug build, with the one skip), the first run: 216 PASS and 10 FAILED: 9 by design (the matrix's M4
+  (f), the 2 registered reds of `frame_conversion_e2e`, the 3 red pins before H29, and 3 red debug parts of the sweep:
+  the hull rig's part 1 and the planet rig's parts 1 and 3) and the band-exit gate above (NOT PREDICTED, CORRECTED).
+  Against F8-5's run: the two G-N12 cells, the planet's N11 pin, the N4 pin and the hull rig's part 2 turned green.
+- vd-tests whole, the final run (after H29 and the band-exit correction; predicted: 216 PASS and 10 red by design): 216
+  PASS and 10 FAILED, each one red by design: the matrix's M4 (f) (the matrix 60 PASS), the 2 registered reds of
+  `frame_conversion_e2e`, the 4 red pins (the two N2 pins, the re-pinned N4 pin and N5's pin) and the same 3 red debug
+  parts of the sweep. `p2_transfer_gates` PASSES whole.
+- Clippy (`-p vd-sim -p vd-tests --all-targets --no-deps -D warnings`, and `-p vd-wire -p vd-bins --no-deps -D
+  warnings`): clean at the first runs, and clean again at the final run, after H29 and the corrections.
+- THE CONTROLS (item 7; the predictions written before the runs). After each run the files were restored with a new file
+  time and compared byte for byte with the build:
+  - (1) The life without end (`stick_life_ticks` returns `u64::MAX`): gates 1, 2, 3, 6 and 7 FAILED (G-STICK-LIFE-WALK
+    `WWWWWWWWWWWWWWWWWWWWW`; G-STICK-LIFE-BRIDGE at an input each 5 ticks, the same; G-STICK-LIFE-PILOT the full push at
+    each tick; G-STICK-LIFE-SIZE the largest `u64` at each rate; G-STICK-LIFE-SAYS `([0, 0], 0)`), and G-N12-WALKER
+    (6.000 m in the cut on both rigs) and G-N12-PILOT (6.000 m/s) FAILED, as predicted. The planet's N11 pin turned red
+    again. The sweep and the band-exit walk: above.
+  - (2) The life from the shard's tick alone (`2 · 1 + 1 = 3` ticks at every rate): G-STICK-LIFE-SIZE FAILED (`[3, 3, 3,
+    3]` against `[3, 7, 7, 3]`), and gates 1, 2, 3, 4, 5 and 7 PASSED, as predicted.
+  - (3) The older fixtures without their correction: G-PAUSE-RESUME FAILED (the walker's step 0.0 m against 0.100000375
+    m), and `hull_crossing_e2e` FAILED in each of its 3 tests at "a real push was held" (System 7 holds a push of
+    nought: the pilot's stick is stale before the hull's push reaches System 7), as predicted. ★ `ship_flight_e2e`
+    PASSED, NOT AS PREDICTED: item 6 read its stick as stale from the start (its instant is 0), but the ship's shard
+    also counts its local ticks from 0, so the stick is held at the ticks 0 to 3, and the ship states its push there.
+    The test's two claims (a push sent, and a push admitted by its parent) hold with those ticks. The correction stays:
+    it makes the fixture's pilot hold the stick for the whole flight, as its comment says.
+- THE COST (MEASURED, a release build on this Mac, while the machine carried a load of about 100 from other work; the
+  reading `reading_the_cost_of_a_sticks_age`, committed with `#[ignore]`): the walker's reads as built take 1.346 ns a
+  walker a tick, and the plain read of the field 0.836 ns (the median of five runs over 10 000 slots for 1 000 ticks,
+  half the sticks held). So the stick's age adds about 0.5 ns a walker a tick: 0.005 ms a tick at 10 000 walkers. The
+  pilot's read is one a realm a tick. The slot grows by 8 bytes. No message and no row.
+- WHAT A CRASH LOSES: as item 8 says.
+- (xxxxxx) RUN AGAIN (the picture's jump at a session's resume): in the N4 pin's first tape, the walker's largest drawn
+  step is 0.550 m at the resume (tick 1067), against 16.700 m on `66426685` (run 25's pins). The rest is the walk in the
+  stick's life after the pause (0.3 m) and the picture's own lag.
+- REGISTERED (D-PHYS-1): (jjjjjj) CURED. (xxxxxx) AMENDED (its size on the build). No new item.
+- ⬜ NOT RUN: HR5's coverage of F8-6, and the cluster gates (B74).
+- NEXT (§3.88 section 9): class 3's F7-6 ((rrrrr): a session whose gateway died ends as a log-out ends it, and the
+  gateway's own self-fence). Its design first.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

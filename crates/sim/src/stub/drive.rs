@@ -1350,7 +1350,16 @@ pub(crate) fn emit_own_drive(
     };
     // THE PILOT AT THE CONTROLS. Today: any pilot this realm holds, which is the interim seam the
     // ruling describes. Later a SEAT names one, and only this line changes.
-    let stick = dots.0.values().find_map(|d| d.last_stick);
+    // ★ A STALE STICK READS AS RELEASED (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (c) and (d)): the seat stays
+    // the first slot that holds a stick (S1.7's interim), and past its life its push and turn read as nought; each tick
+    // of it is counted where the realm flies on that stick (a realm whose walkers walk counts them in their own pass).
+    let life = super::stick_life_ticks(&config);
+    let seat = dots.0.values().find(|d| d.last_stick.is_some());
+    let stick = seat.and_then(|d| d.pilot_stick_at(clock.local_tick, life));
+    stats.stale_stick_ticks += u64::from(
+        crate::stub::dot::flies_on_a_stick(&identity, &own_body)
+            & seat.is_some_and(|d| !d.stick_is_held(clock.local_tick, life)),
+    );
     // ★ THIS HULL'S OWN RATING, from its own row. A realm that has no body states no drive: a hull
     // whose facts nobody wrote is a hull nobody knows the mass of, and guessing one flies it wrong for
     // ever with nothing to say so. Silence is the honest answer, and it is the same silence a realm

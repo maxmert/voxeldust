@@ -126,6 +126,17 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
 
     // ── FLY IT. ────────────────────────────────────────────────────────────────────────────────
     for _ in 0..40 {
+        // ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 6): the pilot states its held stick again at each step, as
+        // its client does; a stick that is not stated again reads as released after its life.
+        let world = world_of(&mut topo, SHIP_NODE);
+        let now = world.resource::<vd_sim::runtime::ClockSample>().local_tick;
+        if let Some(pilot) = world
+            .resource_mut::<vd_sim::stub::Dots>()
+            .0
+            .get_mut(&vd_core::ids::SessionId(1))
+        {
+            pilot.stick_at = now;
+        }
         topo.step();
     }
 
@@ -169,6 +180,7 @@ fn pilot() -> vd_sim::stub::Dot {
     vd_sim::stub::Dot {
         last_stick: None,
         walk_stick: None,
+        stick_at: vd_core::TickId(0),
         walker: Some(vd_sim::stub::walker::Walker::login(&vd_tests::stub_config())),
         entity: vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 0),
         account: vd_core::ids::AccountId(1),

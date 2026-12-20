@@ -19,7 +19,7 @@ use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
 use vd_core::pose::{LatticePos, StampedPose};
 use vd_core::rng::SplitMix64;
-use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TransferId};
+use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
 use vd_wire::channels::InputDatagram;
 
 /// One connected avatar.
@@ -42,6 +42,13 @@ pub struct Dot {
     /// follows (the drive reads [`Dot::last_stick`] every tick). `None` until a first input arrives, and
     /// again at an arrival ([`Dot::adopt_pose`]: a new realm hears the next input before it steps anybody).
     pub walk_stick: Option<[f32; 3]>,
+    /// ★ THE STICK'S INSTANT (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (a); D-PHYS-1 (jjjjjj), N12): this
+    /// shard's own local tick at which the newest applied input set [`Dot::last_stick`] and [`Dot::walk_stick`]. A stick
+    /// that is not stated again for longer than its life ([`crate::stub::stick_life_ticks`]) reads as released at both of
+    /// its readers ([`Dot::walk_stick_at`], [`Dot::pilot_stick_at`]); the sticks themselves stay as stated, so the next
+    /// input acts at once. `TickId(0)` at a birth (no stick yet). Example: a player holds `W` and the gateway's link to
+    /// the planet's shard stops; the player's stick reads as released 7 ticks (at 50 Hz) after its last input.
+    pub stick_at: TickId,
     /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145, PH26–PH30): its body,
     /// its suit with its switch, whether the suit pushed, the stick's boost and switch bit. The realm reads it; S1.9
     /// carries its records across. ★ `None` UNTIL THE THING'S OWN BYTES LAND (PH33; the step 1 plan's §3.33 item 2): a
@@ -297,6 +304,7 @@ pub(crate) fn apply_input(
     session: SessionId,
     fence: Fence,
     input_bytes: &[u8],
+    now: TickId,
 ) {
     let Some(dot) = dots.0.get_mut(&session) else {
         log.record_discarded(session, None, DiscardReason::UnknownSession);
@@ -353,6 +361,8 @@ pub(crate) fn apply_input(
     // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
     // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
     dot.walk_stick = Some(input.movement);
+    // ★ THE STICK'S INSTANT (F8-6; §3.100 item 4 (a)): this input states both sticks at this shard's own tick.
+    dot.stick_at = now;
     // ★ AN INPUT BEFORE THE THING'S BYTES (PH33; the step 1 plan's §3.33 item 2, as S1.9 part 3's rider (x) amends it,
     // §3.52): the state it would set is the thing's own, and it has not landed yet. So the slot keeps the input's action
     // bits (the latest) and its look (summed), and the landing applies them once.
@@ -431,6 +441,32 @@ fn face(dot: &mut Dot, look: [f64; 2]) {
 }
 
 impl Dot {
+    /// ★ WHETHER THIS DOT'S STICKS ARE HELD (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (c)): the newest input set
+    /// them at most `life` ticks before the local tick `now`, on this shard's own clock ([`crate::stub::ttl_alive`]).
+    pub(crate) fn stick_is_held(&self, now: TickId, life: u64) -> bool {
+        crate::stub::ttl_alive(self.stick_at, now, life)
+    }
+
+    /// ★ THE WALKER'S STICK AT THE LOCAL TICK `now` (F8-6; §3.100 item 4 (c)): as the newest input stated it while it is
+    /// held, RELEASED (no push on any axis) past its life, and `None` before any input. The realm's law steps a released
+    /// walker as it steps a still stick: its legs stand, its suit holds it, or it falls with the switch off. Example: a
+    /// player holds `W` and the link to the planet's shard stops; past the stick's life the player stands.
+    pub(crate) fn walk_stick_at(&self, now: TickId, life: u64) -> Option<[f32; 3]> {
+        let held = self.stick_is_held(now, life);
+        self.walk_stick
+            .map(|movement| if held { movement } else { [0.0; 3] })
+    }
+
+    /// ★ THE PILOT'S PUSH AND TURN AT THE LOCAL TICK `now` (F8-6; §3.100 item 4 (c)): as stated while held, RELEASED (a
+    /// push and a turn of nought) past its life, and `None` before any input. The realm states the push of nought to its
+    /// parent at once, and the hull coasts. Example: a pilot holds full thrust and the gateway's link to the ship's shard
+    /// stops; past the stick's life the ship pushes no more.
+    pub(crate) fn pilot_stick_at(&self, now: TickId, life: u64) -> Option<(DVec3, [f32; 3])> {
+        let held = self.stick_is_held(now, life);
+        self.last_stick
+            .map(|stick| if held { stick } else { (DVec3::ZERO, [0.0; 3]) })
+    }
+
     /// ★ WHETHER THIS BODY HAS A CLIENT (F4, ruling PH50; the step 1 plan's §3.77 item 6). A re-home can land a player at a
     /// shard that held nothing of it, before any gateway names the player's session there. Such a body stands with the
     /// orchestrator in the gateway's place until the player's input slot joins it (`session::adopt_input_slot`). Until
@@ -626,6 +662,7 @@ mod stick_tests {
         let mut dot = Dot {
             last_stick: None,
             walk_stick: None,
+            stick_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker {
                 body: vd_core::occupant::HUMAN_BODY,
                 suit: Some(vd_core::occupant::Suit::worn(vd_core::occupant::EVA_SUIT)),

@@ -82,6 +82,9 @@ mod rest;
 /// G-STALE-COPY, G-STALE-HULL, G-RENEW-SET).
 mod stale;
 mod stand;
+/// ★ F8-6, THE STICK'S LIFE AT ONE SHARD (ruling PH70; the step 1 plan's §3.100 item 4): G-STICK-LIFE-WALK,
+/// G-STICK-LIFE-BRIDGE and G-STICK-LIFE-PILOT.
+mod stick_life;
 /// The whole D-7 transient/debris batched-crossing machinery: status tiers, re-advance of held items, emit/adopt/release/promote/complete, discard/abandon poisoning, re-drive and re-solicit, and the inbound dispatch arms.
 mod transients;
 /// ★ THE WALKER'S BODY UNDER THE LAW (S1.6): G-LEGS, G-SUIT, the cases of the suit's rule and G-IDENTICAL.
@@ -708,6 +711,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
     Dot {
         last_stick: None,
         walk_stick: None,
+        stick_at: vd_core::TickId(0),
         walker: Some(crate::stub::walker::Walker::login(&config())),
         entity,
         account: AccountId(1),
@@ -1147,6 +1151,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
         Dot {
             last_stick: None,
             walk_stick: None,
+            stick_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),
@@ -1626,6 +1631,7 @@ fn insert_owned_dot_framed(
         Dot {
             last_stick: None,
             walk_stick: None,
+            stick_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),

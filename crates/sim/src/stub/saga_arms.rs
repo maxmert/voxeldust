@@ -956,6 +956,7 @@ fn re_home_occupant(
             let mut dot = Dot {
                 last_stick: None,
                 walk_stick: None,
+                stick_at: TickId(0),
                 // ★ NO THING BUILT (PH32 item 1, PH33): the slot holds no state; the bytes land on it below.
                 walker: None,
                 entity,

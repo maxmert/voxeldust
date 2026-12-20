@@ -57,8 +57,9 @@ const COMMAND_MAILBOX_CAP: usize = 256;
 /// The headless client's drain+input cadence (Hz). One step = one inbound drain +
 /// one 20 Hz `InputDatagram`. Slice 3's real render loop will drive `step()` at the
 /// display refresh instead; until then this is the single knob, overridable via
-/// `--step-hz`.
-const DEFAULT_STEP_HZ: u32 = 20;
+/// `--step-hz`. ★ The input lane's own rate (F8-6): a shard reads a stick that is not stated again within two of its
+/// periods and one tick as released, so the default is the rate the shards derive that life from.
+const DEFAULT_STEP_HZ: u32 = vd_wire::channels::INPUT_LANE_HZ;
 
 /// ★ A core step longer than this is logged as slow (ruling B89): one step's own period at the default 20 Hz.
 const SLOW_CORE_STEP_MS: f64 = 50.0;

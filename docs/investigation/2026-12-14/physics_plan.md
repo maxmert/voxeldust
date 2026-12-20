@@ -533,6 +533,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   apply states the reach again. (dddddd) cured; about 2.2 messages more for each adoption of a hull (MEASURED). No new
   field, arm or message kind. NEXT: class 3, F8-6 (N12). ★ PH70 ("Commit, push and proceed"): F8-5 COMMITTED and PUSHED;
   NEXT: class 3, F8-6 (N12, (jjjjjj)), its red run first, then its design (the step 1 plan's §3.100).
+- ★ PH70's BUILD, F8-6 (the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's word): a stick lives for
+  two of the input lane's periods and one tick (3 ticks at 20 Hz, 7 at 50 Hz), and a stale stick reads as released (a
+  walker stands or its suit holds it; a hull's push is nought, and the hull coasts). (jjjjjj) cured; about 0.5 ns a
+  walker a tick (MEASURED). No new field, arm or message kind. NEXT: class 3, F7-6 ((rrrrr)). ★ PH71 ("Commit, push and
+  proceed"): F8-6 COMMITTED and PUSHED; NEXT: class 3, F7-6 ((rrrrr)), its design first (the step 1 plan's §3.101), then
+  its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -738,6 +744,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH69's BUILD, F8-5 (the step 1 plan's §3.99; NOT A RULING; COMMITTED AND PUSHED on PH70's word): (dddddd) cured (a
    lease newly given owes the child its lineage; only a statement that names this realm pays the debt). NEXT: class 3,
    F8-6 (N12). ★ PH70 ("Commit, push and proceed"): F8-5 COMMITTED and PUSHED.
+   ★ PH70's BUILD, F8-6 (the step 1 plan's §3.100; NOT A RULING; COMMITTED AND PUSHED on PH71's word): (jjjjjj) cured (a
+   stick has an age bound, and a stale stick reads as released). NEXT: class 3, F7-6. ★ PH71 ("Commit, push and
+   proceed"): F8-6 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

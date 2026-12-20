@@ -753,6 +753,11 @@ pub struct StubStats {
     pub lineage_stated_at_affirm: u64,
     /// ★ F8-5, part (c): reads of an owed child's realm head at a misrouted live bit of that child.
     pub lineage_misroute_reads: u64,
+    /// ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 4 (d); D-PHYS-1 (jjjjjj), N12): the reads of a stale stick as
+    /// released — one for each walker stepped and each hull's drive stated at a tick past its stick's life (SL1 clause 6:
+    /// "past its derived bound a consumer degrades and says so"). Example: a player holds `W` and the gateway's link to
+    /// the planet's shard stops for 3 s; the count grows by about one a tick from 0.15 s after the last input.
+    pub stale_stick_ticks: u64,
     /// THE INTEREST (D-9, slice 2) — snapshot bodies shipped this run: one per cube with rows, per
     /// MTU chunk (a body for every observer rides the whole-realm arm and counts here too).
     pub interest_bodies: u64,

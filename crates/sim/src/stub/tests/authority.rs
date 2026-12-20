@@ -132,6 +132,7 @@ fn a_granted_shard_renews_its_realm_and_granted_entities_on_cadence() {
     let mk = |entity: EntityId, granted: bool, departing: bool| Dot {
         last_stick: None,
         walk_stick: None,
+        stick_at: vd_core::TickId(0),
         walker: Some(crate::stub::walker::Walker::login(&config())),
         entity,
         account: AccountId(1),
@@ -230,6 +231,7 @@ fn a_cohosting_shard_renews_its_child_realm_lease_on_cadence() {
         Dot {
             last_stick: None,
             walk_stick: None,
+            stick_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity: EntityId::pack(EntityKind::Player, 7, 1, 1),
             account: AccountId(1),

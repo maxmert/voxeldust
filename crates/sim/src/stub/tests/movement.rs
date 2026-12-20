@@ -838,6 +838,7 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                 Dot {
                     last_stick: None,
                     walk_stick: None,
+                    stick_at: vd_core::TickId(0),
                     walker: Some(crate::stub::walker::Walker::login(&config())),
                     entity: EntityId::pack(EntityKind::Player, 10, n, n as u32),
                     account: AccountId(n as u128),
