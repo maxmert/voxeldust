@@ -856,6 +856,28 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     as misrouted and the stick never moves the hull again; the cure: a new life owes the lineage of each child that it
     plants again from its file), its pin its red run (red by design, H27), its design and gates first (the step 1 plan's
     §3.99); FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH69's BUILD, F8-5 (2026-12-20; the step 1 plan's §3.99; NOT A RULING; COMMITTED AND PUSHED on PH70's word; no new
+    field or arm): A LEASE NEWLY GIVEN OWES THE CHILD ITS LINEAGE (a `Ship` head that gives a realm a child's lease that
+    it did not hold reads the child's realm head, and the reply states the lineage; the realm's own lease states each
+    owed child; `lineage::owed_at_lease`, `state_owed_at_affirm`), ONLY A STATEMENT THAT NAMES THIS REALM PAYS THE DEBT
+    (`lineage::heard_by`), A MISROUTED LIVE BIT OF AN OWED CHILD READS ITS HEAD AGAIN, AND THE APPLY STATES THE REACH
+    AGAIN; N7 (dddddd) CURED: G-N7-STICK (the real path; its crash aimed by H28 at the tick after the hull's return) and
+    the four unit gates FAILED on `1b5e51e4` as predicted and PASS (the new life refused 13 drives, then the stick moves
+    the hull from tick 91; before: 2 036 refusals and no move); the N7 pin PASSES (the pins 18 PASS and 5 red by
+    design); the aim's prediction FAILED AS WRITTEN (tick 67, not 684); the five controls FAILED as predicted; vd-sim
+    949, vd-node 288, vd-harness 122 and vd-connection-plane 316 PASS; the sweep's run 25 has 112 red seeds (111 ± 8),
+    each one with a registered item, its four new seeds green with the parts off; vd-tests whole 212 PASS and 12 red by
+    design; clippy clean, the format CORRECTED (NOT PREDICTED); THE COST MEASURED: about 2.2 messages more for each
+    adoption of a hull, none at each tick; registered (nnnnnnn) (a child that sends nothing waits for its lineage and
+    its facts) and (ooooooo) (the child does not check the statement's fence; older); owed: HR5's coverage, the cluster
+    gates; NEXT: class 3's F8-6 (N12), its red run first.
+    ★ PH70 (2026-12-20, "Commit, push and proceed"): F8-5 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `1b5e51e4` with no rebase; each "NOT COMMITTED" of F8-5 now reads "committed and pushed on PH70's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 3's F8-6, N12 ((jjjjjj): a shard
+    keeps a session's last stick with no age bound, so a thing whose input stops coming moves on at the last push; the
+    cure: a stick has an age bound, past which the shard takes it as released, SL1 clause 6's principle), its red run
+    first, then its design and gates (the step 1 plan's §3.100); FOUND AT THE FETCH: the remote `perf` is still at
+    `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

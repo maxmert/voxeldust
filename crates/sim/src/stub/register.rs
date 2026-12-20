@@ -383,6 +383,9 @@ type VuAoiInbound<'w> = (
         Res<'w, crate::stub::window::ChildCharters>,
         // B137 Q3 — the live row this child was told.
         ResMut<'w, crate::stub::told::ToldPlacement>,
+        // ★ F8-5, part (d) (ruling PH69; the step 1 plan's §3.99 item 4): the reach this realm stated, forgotten at the
+        // apply of a lineage so that the new parent gets it.
+        ResMut<'w, crate::stub::reach::StatedReach>,
     ),
 );
 
@@ -407,9 +410,10 @@ fn took_child_facts(
 ) -> bool {
     match postcard::from_bytes::<InterShardFlow>(bytes) {
         Ok(InterShardFlow::ChildFacts(cf)) => {
-            // The ruler switch, slice 3: a child that states its facts has heard its lineage.
+            // The ruler switch, slice 3: a child that states its facts has heard its lineage. ★ F8-5, part (b): only
+            // where its coord names this realm as its parent (a misrouted statement proves it did not hear).
             let child = cf.child.lowered();
-            crate::stub::lineage::lineage_heard(child, owed);
+            crate::stub::lineage::heard_by(&cf.child, own_realm, owed);
             crate::stub::drive::on_child_facts(
                 cf,
                 from,
@@ -424,8 +428,7 @@ fn took_child_facts(
         }
         // ★ THE REACH (2026-09-04): a child states how far it is seen; the table re-bands it.
         Ok(InterShardFlow::ReachStated(rs)) => {
-            let child = rs.child.lowered();
-            crate::stub::lineage::lineage_heard(child, owed);
+            crate::stub::lineage::heard_by(&rs.child, own_realm, owed);
             crate::stub::reach::on_reach_stated(rs, from, own_realm, child_nodes, regions, stats);
             true
         }
@@ -546,6 +549,7 @@ fn process_inbound(
             mut told,
             charters,
             mut told_row,
+            mut stated_reach,
         ),
     ) = vu_aoi;
     let (mut in_flight, mut progress, mut holds, mut pending_flushes) = crossing;
@@ -656,6 +660,7 @@ fn process_inbound(
                     was_occupied: &mut was_occupied,
                     owed: &mut owed,
                     pending: &mut pending_lineage,
+                    reach: &mut stated_reach,
                 },
                 crate::stub::exterior::ChildTables {
                     aoi: &mut aoi_rows,
@@ -738,7 +743,7 @@ fn process_inbound(
                         cl,
                         clock.local_tick,
                         *from,
-                        &child_nodes,
+                        (&child_nodes, &owed),
                         &mut stats,
                         &mut outbox,
                     );

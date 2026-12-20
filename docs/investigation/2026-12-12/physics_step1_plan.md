@@ -13866,6 +13866,325 @@ written before its run).
 - NEXT (§3.88 section 9): class 3's F8-5, N7 ((dddddd): a new life owes the lineage of each child that it plants again
   from its file). Its red run is its pin (red by design); its design comes first (§3.99).
 
+### 3.99 PH69: F8-5, N7's cure: a lease newly given owes the child its lineage, and only a statement that names this realm pays the debt (2026-12-20; ruling PH69; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH70's word. PH69's word is "Commit, push and proceed", and the plan's next item
+is class 3's F8-5: D-PHYS-1 (dddddd), N7 (§3.88 section 9). Its order (§3.87 item 8): its red run first (its pin, red by
+design, H27), then its design, then the build. Item 2 holds the red run (RUN). Items 3 to 8 are the design and its
+gates, written before the code. Item 9 holds the build's runs. Each fact is read in the code and NOT RUN, unless it says
+RUN. F8-5 adds no field, no arm and no minor on the wire, and no row in a store, and no new data crosses a realm, so no
+part asks SL6.
+
+**1. The owner's conditions, and how F8-5 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-5 changes no law of motion. Its rules name no kind of thing or
+  realm: a realm that newly holds a child's lease owes that child its lineage; only a statement whose coord names this
+  realm as the child's parent pays the debt; a realm that moved house states what it IS and how far it is seen to its
+  new parent. A hull is the one child that a realm holds by a lease today. Any later child realm (a station, the realm
+  of a ship that falls onto a planet) takes the same rules.
+- PH57 and PH61, robust once and for all, robust and scalable: today a realm's new life plants each hull again from its
+  file and takes its lease, but it owes the hull no lineage. A hull that did not hear its parent's statement before the
+  parent's crash keeps the name of its old parent, and the pilot's stick never moves it again (N7). After F8-5 a lease
+  newly given states the lineage, and a lost statement is stated again at the child's next live bit. Scalable: the work
+  comes once at a lease newly given, and at a misrouted live bit of a child that this realm owes; no pass at each tick.
+- PH35, durable and performant: item 8 states what a crash of each machine loses, and the cost.
+
+**2. The red run** (RUN on `1b5e51e4`; no line of the game changed).
+- The pin `g_sweep_pin_n7_a_stick_stranded_by_a_new_life` (the hull rig, seed `0x5_eed0_00c5`; System 7's shard crashes
+  at tick 685 for 19 ticks): FAILED, as recorded (red by design, H27). Its red items: "L5-stick" (at T + B_end, tick
+  1856, the stick of client NodeId(100) did not move the hull within 6 ticks) and "N2" (the walker ended at tick 685:
+  its bytes were only in the memory of System 7's shard, (cc), and a copy of it stays on the galaxy's shard). T = 1203,
+  B_end = 639, W = 256.
+- Its trace (`VD_SWEEP_TRACE=2`): the hull left System 7 for the galaxy at ticks 610 to 612. The galaxy's shard
+  simulated it to tick 681, no shard at ticks 682 and 683, and System 7's shard from tick 684 (the return; the head (3,
+  7)). System 7's shard crashed at tick 685, and no shard simulated the hull until tick 704. From tick 704 System 7's
+  new life held the hull again, at the head (3, 7). The hull's speed stayed 0 while the stick moved between −1 and 1.
+  The new life refused each drive of the hull as misrouted: 17 at tick 704, then one more at each tick, 1 426 at tick
+  2113.
+
+**3. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE DEBT IS IN MEMORY ONLY. A parent owes a child its lineage only from an adoption: `exterior::adopt_child` (the
+  crossing's envelope and F1's re-home landing) calls `lineage::lineage_owed` and reads the child's realm head once. The
+  set `LineageOwed` is in no store.
+- (b) A NEW LIFE OWES NOTHING. At its boot a realm's shard plants each berth row of its file again (the hull's region on
+  its roster, its place and facing). It asks for each built child's lease at each tick until it holds it
+  (`request_pending_grants`), and the first `Ship` head that names this shard gives the lease (`resolve_exterior_head`).
+  No step there owes the lineage or reads the child's realm head. So the new life never states the lineage, and it never
+  learns the child's node.
+- (c) THE CHILD LEARNS ITS PARENT'S NODE, BUT NOT ITS COORD. The hull's realm reads its exterior head and points its
+  up-lanes at the node that the head names (`resolve_exterior_head`'s first arm). Its own coord changes only at the
+  apply of a statement. So after N7 its drives, live bits, facts and reach go to System 7's shard and name the galaxy,
+  and each guard there refuses them as misrouted (`on_child_drive`, `retain_child_live`, `on_child_facts`,
+  `on_reach_stated`).
+- (d) THE SECOND FORM: A NEW LIFE HOLDS NO FACTS. A child states its facts only at a change (`emit_child_facts`,
+  `StatedFacts`) and again at an apply. So where a child heard its lineage before its parent's crash, the parent's new
+  life never gets the child's facts, and it steps the child with no drag. Example: a ship falls through a planet's air
+  as the planet's computer starts again; it falls on with no drag. Read in the code, NOT RUN in a rig.
+- (e) A MISROUTED STATEMENT PAYS THE DEBT. The receive of the facts and of the reach (`register::took_child_facts`)
+  calls `lineage_heard` before the misroute guard. But a statement that names another parent proves that the child did
+  NOT hear. Example: the hull's reach changes (a lamp on its hull) while it still names the galaxy; System 7's new life
+  refuses the statement and forgets the debt, so a lost statement is never stated again.
+- (f) THE APPLY DOES NOT STATE THE REACH AGAIN. `apply_lineage` forgets the stated facts (they go out again) but not
+  `StatedReach`. The reach's doc says that "a parent that restarts is restated to by the lineage path", but no path does
+  it: a new parent never gets the reach of a child whose reach did not change. It matters for a child whose reach is
+  more than its shape's (a lamp, a hull with children of its own).
+- (g) THE LAW'S FENCE: the modules `realm_head.rs`, `lineage.rs`, `aoi.rs` and `exterior.rs` may not name the moving
+  children's book or a child's facts (`tests/crate_isolation.rs`, LAW_FENCED_MODULES and LAW_FENCED_NAMES). So no rule
+  there can ask "does the new life hold the child's facts?".
+- (h) ONE READ AT AN ADOPTION. An adoption reads the child's realm head once. A lost reply leaves the debt unstated
+  until the next read of that head, and the realm sends none (older than F8-5).
+- (i) THE ORDER AT A BOOT. A new life asks for its own realm's lease and for its children's leases from the same tick. A
+  statement needs the realm's own fence (`state_lineage_if_owed` sends nothing with no `authority.0`). So where the
+  child's `Ship` head and its realm head come before the realm's own lease, a statement at the read goes nowhere.
+
+**4. The cure** (the track's decisions under PH30).
+- (a) A LEASE NEWLY GIVEN OWES THE LINEAGE. At a `Ship` head where this realm did not hold the child's lease before the
+  head and holds it after the head (after `resolve_exterior_head` and F1b's `settle_berth_at_head`), the realm owes the
+  child its lineage and reads the child's realm head (`lineage::owed_at_lease`, counted `lineage_owed_at_lease`). The
+  reply states the lineage as after an adoption. There is no test of the facts (fact (g)). A resume after a pause gives
+  a lease newly too, so the lineage is stated once more: the child applies the same coord, and its facts and its reach
+  go out again (harmless).
+- (a2) THE REALM'S OWN LEASE STATES EACH OWED CHILD. At the realm head that gives this realm its own lease (the change
+  from no lease to a lease, where F8-3's drain runs), the realm states the lineage to each owed child whose node it
+  knows (`lineage::state_owed_at_affirm`, counted `lineage_stated_at_affirm`). The walk is over the owed set only, once
+  at the change (fact (i)).
+- (b) ONLY A STATEMENT THAT NAMES THIS REALM PAYS. The receive of the facts and of the reach ends the debt only where
+  the statement's coord names this realm as the child's parent (`lineage::heard_by`; fact (e)).
+- (c) A MISROUTED LIVE BIT OF AN OWED CHILD READS ITS HEAD. Where the receive of a live bit refuses it as misrouted and
+  this realm owes that child its lineage, the realm reads the child's realm head (counted `lineage_misroute_reads`); the
+  reply states the lineage again. An occupied child beats about twice a second, so a lost statement or a lost reply is
+  stated again within about half a second. Not on the drive lane: a drive comes at each tick.
+- (d) THE APPLY STATES THE REACH AGAIN. `apply_lineage` forgets the stated reach as it forgets the stated facts, so the
+  realm states its reach to its new parent (fact (f)). So each apply pays the new parent's debt with the reach at least,
+  also for a child that states no facts.
+- (e) REFUSED:
+  - a row of the debt in the realm's store: the debt comes again at the lease, from the lease itself;
+  - a read of each owed child at each beat: an owed child that never answers (its realm dormant) would cost a read at
+    each beat (SL9);
+  - a test "does the new life hold the child's facts?": the law's fence (fact (g)), and part (a) brings the facts back
+    anyway;
+  - a narrow door on the moving children's book: more code for no gain over part (a);
+  - a new message by which a child asks for its lineage: a new arm (SL6), and the parent knows when it owes.
+
+**5. Where the code changes** (the plan of the build).
+- vd-sim `lineage.rs`: `owed_at_lease` (the debt and the read), `state_owed_at_affirm` (the walk of the owed set at the
+  change), `heard_by` (part (b)), and the reach in `apply_lineage`; `LineageSide` carries the stated reach.
+- vd-sim `realm_head.rs`: the `Ship` arm calls part (a) after F1b's settle; the realm head arm calls part (a2) at the
+  change from no lease to a lease.
+- vd-sim `register.rs`: `took_child_facts` pays by part (b); the inbound system takes `StatedReach` (in its nested
+  tuple) and gives the owed set to `retain_child_live`.
+- vd-sim `aoi.rs`: `retain_child_live`'s misrouted arm reads the head of an owed child (part (c)).
+- vd-sim `stats.rs`: the counters `lineage_owed_at_lease`, `lineage_stated_at_affirm` and `lineage_misroute_reads`.
+- vd-tests: the sweep's new cell (item 6), and the N7 pin aims by the same rule (H28, item 6).
+- No change in vd-wire, vd-core, vd-node or the stores. `lineage.rs`, `realm_head.rs` and `aoi.rs` stay in the law's
+  fence, and no new name of the law or of a kind comes into a fenced module.
+
+**6. The gates** (written before their runs; the predictions on `1b5e51e4` and after the build). Each unit gate runs on
+a star system's and a planet's shard kind (HR4) and reads only messages and counters that `1b5e51e4` has, so its red run
+is real.
+- G-LINEAGE-AT-LEASE (F1b's `restarted` fixture: the hull's region on the roster, no lease):
+  - (i) the realm holds its own lease; a `Ship` head that names this shard at fence 7 gives the lease, and the shard
+    reads the hull's realm head once;
+  - (ii) the hull's realm head (node 77, fence 2) then sends one statement to node 77: this realm's coord plus the
+    hull's level, at this realm's fence 1;
+  - (iii) a second `Ship` head that names this shard sends no read of the hull's realm head;
+  - (iv) on a second rig, a `Ship` head that names another node gives no lease and sends no read;
+  - (v) on a third rig the realm holds no lease of its own: the `Ship` head gives the lease and the read goes; the
+    hull's realm head (node 77) sends no statement (no fence); the realm head that gives this realm its lease then sends
+    one statement to node 77.
+  - Predicted on `1b5e51e4`: (i), (ii) and (v) FAIL (no read, no statement); (iii) and (iv) PASS (nothing either way).
+    After the build: PASS.
+- G-LINEAGE-PAID-BY-ME (the realm holds its lease, the hull's lineage owed, its node 77 known): a `ChildFacts` from node
+  77 whose coord names another parent leaves the debt (the next read of the hull's realm head states the lineage again);
+  a `ReachStated` alike; a `ChildFacts` whose coord names this realm pays the debt (the next read states nothing).
+  Predicted on `1b5e51e4`: FAILS at its first claim (the misrouted statement pays). After the build: PASS.
+- G-LINEAGE-MISROUTE-READ (the same rig): an owed hull's live bit from node 77 whose coord names another parent sends
+  one read of the hull's realm head at its tick; after the debt is paid, the same bit sends no read; a live bit of a
+  child that is not owed sends no read. Predicted on `1b5e51e4`: FAILS at its first claim. After the build: PASS.
+- G-REACH-AT-APPLY (the child's side: a realm whose parent is System 77, its lease held, its parent's node known): the
+  realm states its reach once; a statement of a new lineage from its parent's node is applied; within the two ticks
+  after it the realm sends its parent's node one `ReachStated` whose coord is the new one. Predicted on `1b5e51e4`:
+  FAILS (no reach: it did not change). After the build: PASS.
+- G-N7-STICK (vd-tests, the sweep's real path, the hull rig, seed `0x5_eed0_00c5`; it aims by itself, so a later change
+  of the traffic cannot move it away from its form): a run with no fault finds the first tick at which System 7's shard
+  simulates the hull after the galaxy's shard did (its return); a second run crashes System 7's shard at the next tick
+  for 19 ticks (the pin's form). Its claims:
+  - (0) the hull comes back to System 7 in the run with no fault;
+  - (i) THE FORM: System 7's new life refuses at least one drive of the hull as misrouted (the hull did not hear the old
+    life's statement);
+  - (ii) THE CURE: System 7's new life states the hull's lineage at least once;
+  - (iii) THE STICK: no "L5-stick" red;
+  - (iv) NO LOSS AND NO DOUBLE: no "L1", "L2-hull", "L2-crate", "L2-player" or "L5-none" red;
+  - (v) any other red is "N2" (the walker's (cc) loss, registered, P7).
+  - Predicted on `1b5e51e4`: its aim gives tick 684, so its run is the pin's run; (0) and (i) PASS, and it FAILS at (ii)
+    (no statement) and (iii) (the "L5-stick" red). After the build: PASS.
+- H28, THE N7 PIN AIMS BY THE SAME RULE (the track's decision under PH30): the pin's crash comes at the tick after the
+  return that the cell's run with no fault finds, so the traffic of F8-5 (and of any later part) does not move it away
+  from its form (H27 moved it by hand). On `1b5e51e4` its tape is the same (tick 685). Predicted after the build: no
+  "L5-stick" red; red by N2 alone if the walker stands in System 7 at the crash, else PASS.
+- THE OLDER TESTS THAT F8-5 CHANGES (named before the run): containment.rs's direct calls of `on_lineage_stated` and
+  `apply_pending_lineage` take the stated reach; aoi_demand.rs's direct calls of `retain_child_live` take the owed set
+  (empty). Each claim stays.
+- THE OLDER GATES (predicted): vd-sim, vd-node, vd-harness and vd-connection-plane PASS; the matrix PASSES, with M4 (f)
+  FAILED as registered; the pins: 17 PASS and 6 red by design, as before (the N7 pin as above); the sweep's run 25 (run
+  24's 600 seeds) has 111 ± 8 red seeds, each with a registered item, and no "L5-stick" red (run 24 had none). A new red
+  seed is explained by the traffic: it is green with the build's parts off.
+
+**7. The controls** (each one part of the build off; predicted).
+- (1) Part (a) off (a lease newly given owes nothing): G-LINEAGE-AT-LEASE fails at (i), (ii) and (v); G-N7-STICK fails
+  at (ii) and (iii) (part (c) alone cannot help: the new life does not owe).
+- (2) Part (a2) off: G-LINEAGE-AT-LEASE fails at (v) only.
+- (3) Part (b) off (a misrouted statement pays): G-LINEAGE-PAID-BY-ME fails.
+- (4) Part (c) off: G-LINEAGE-MISROUTE-READ fails; G-N7-STICK passes (part (a)'s statement is not lost in its run).
+- (5) Part (d) off: G-REACH-AT-APPLY fails.
+
+**8. What a crash loses, and the cost** (PH35; PH47, PH48).
+- A shard's crash: the debt dies with the life, and the new life owes it again at each lease that it takes (part (a)).
+  The child's shard loses nothing: its coord and its parent's node are in its memory, as before.
+- The orchestrator's crash: no change (the reads and their replies are as before).
+- A gateway's crash: no change.
+- A lost reply or a lost statement: an occupied child's next misrouted live bit reads its head again (part (c)). An
+  empty child waits until a pilot or a crew boards it (its live bit then beats): its drives and its facts are refused as
+  misrouted until then, and it is stepped with no drag (the second form, fact (d)). Registered with the build.
+- THE COST. At each lease newly given: one read and its reply, one statement, and the child's facts and reach again,
+  about 5 messages once (a realm's new life with 300 hulls: about 1 500 messages once, beside the 300 lease grants that
+  it asks for already). At the realm's own lease: one walk of the owed set, once. Part (c): one read for each misrouted
+  live bit of an owed child, about 2 a second, only until the child hears. Part (d): one reach message at each apply.
+  Nothing at each tick; no new pass over things, sessions, sagas or children; no new row.
+- THE BOUND. The owed set holds only children whose lease this realm holds or that it adopted, and each entry ends when
+  the child's facts or reach name this realm, or at the release. A dormant child keeps its entry until its realm runs
+  again and states its reach.
+- THE LIMITS, known before the build (read in the code, NOT RUN):
+  - an owed child whose realm does not run (dormant) is not stated to until its realm runs and is attested;
+  - a statement's `parent_fence` is not checked at the child (older; the directory's head of its exterior decides).
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (item 4, as designed; the files of item 5, and no other file of the game):
+  - vd-sim `lineage.rs`: `owed_at_lease` (part (a): where the lease was not held before the `Ship` head and is held
+    after it, the realm owes the child its lineage and reads the child's realm head once, counted
+    `lineage_owed_at_lease`); `state_owed_at_affirm` (part (a2): at the change from no lease to a lease, one walk of the
+    owed set, a statement to each owed child whose node the realm knows, counted `lineage_stated_at_affirm`); `heard_by`
+    (part (b): a statement pays the debt only where its coord names this realm as the child's parent); `read_if_owed`
+    (part (c): a misrouted live bit of an owed child reads its realm head, counted `lineage_misroute_reads`); and
+    `apply_lineage` forgets the stated reach as it forgets the stated facts (part (d)). `LineageSide` carries the stated
+    reach.
+  - vd-sim `realm_head.rs`: the `Ship` arm calls part (a) after F1b's settle, with the lease before and after the head;
+    the realm head arm calls part (a2) after F8-3's drain, at the change from no lease to a lease.
+  - vd-sim `register.rs`: the receive of the facts and of the reach pays by part (b); the inbound system takes
+    `StatedReach` (in its nested tuple) and gives the owed set to `retain_child_live`. `aoi.rs`: the misrouted arm of
+    `retain_child_live` calls part (c). `stats.rs`: the three counters. `reach.rs`: its doc names parts (a) and (d).
+  - vd-tests: the cell G-N7-STICK; the N7 pin aims by H28 (`hull_return_tick`, `n7_tape`); `run_sweep` gives the run's
+    shards with its outcome, so the cell reads the new life's counters.
+  - No field, arm, value or minor on the wire, no row in a store, and no new pass at each tick. No name of the law or of
+    a kind came into a fenced module (the fence test PASSES).
+- THE RED RUNS on `1b5e51e4` (the tests added, no line of the game changed; the predictions written before the runs),
+  each one as predicted. Each unit gate failed in its run on the star system's shard kind, which comes first, so its run
+  on the planet's shard kind did not come:
+  - G-LINEAGE-AT-LEASE FAILED at (i): the `Ship` head gave the lease at fence 7, and no read of the hull's realm head
+    went (0 against 1). Its later claims did not run.
+  - G-LINEAGE-PAID-BY-ME FAILED at its first claim: (0, 0, 0) against (1, 1, 0). The misrouted facts paid the debt, so
+    the next read of the hull's realm head stated nothing.
+  - G-LINEAGE-MISROUTE-READ FAILED at its first claim: (0, 0, 0) against (1, 0, 0) (no read).
+  - G-REACH-AT-APPLY FAILED: the realm applied the new lineage and sent no reach (against one reach with the new coord).
+  - G-N7-STICK FAILED at (ii) and (iii), and (0) and (i) PASSED: System 7's new life refused 2 036 drives of the hull as
+    misrouted, stated no lineage, and the stick did not move the hull ("L5-stick"). ★ ITS AIM'S PREDICTION FAILED AS
+    WRITTEN: item 6 predicted that the aim gives tick 684, so that the cell's run is the pin's run. In the run with no
+    fault the hull comes back to System 7 at ticks 67, 392 and 684, and the aim takes the first return, so the crash
+    came at tick 68. The cell's claims came out as predicted. H28's line "on `1b5e51e4` its tape is the same (tick 685)"
+    FAILED AS WRITTEN for the same reason. The rule (the first return) is kept: it is the form that the cell names, and
+    the aim follows a later change of the traffic. The pin's doc is CORRECTED to the aim's real tick.
+  - The N7 pin on `1b5e51e4` with H28's tape (the crash at tick 68): red by "L5-stick" alone. N2 does not come, because
+    the walker is not in System 7 at tick 68.
+- THE GATES AFTER THE BUILD (the predictions of item 6, written before the runs):
+  - The four unit gates PASS on both shard kinds: G-LINEAGE-AT-LEASE (i) to (v), G-LINEAGE-PAID-BY-ME,
+    G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY.
+  - G-N7-STICK PASSES. Its trace (`VD_SWEEP_TRACE=2`): the hull comes back to System 7 at tick 67, and System 7's shard
+    crashes at tick 68 for 19 ticks. No shard simulates the hull at ticks 68 to 86. From tick 87 System 7's new life
+    simulates the hull at the head (3, 3). It refused 13 drives of the hull as misrouted (11 by tick 88, 13 by tick 90).
+    From tick 91 the stick moves the hull: 0.10 m/s at tick 92, 0.30 m/s at tick 94.
+  - The N7 pin PASSES, as predicted (no "L5-stick" red, and the walker is not in System 7 at the crash).
+- THE OLDER TESTS CHANGED (named before the run; each claim stays): containment.rs's direct calls of `on_lineage_stated`
+  and `apply_pending_lineage` take the stated reach; aoi_demand.rs's direct calls of `retain_child_live` take the owed
+  set (empty). The fixtures `re_homed_hull`, `restarted`, `ship_head` and `lineage_statements` are shared with the new
+  test file.
+- THE CONTROLS (item 7; the predictions written before the runs). Each one FAILED as predicted. After each run the file
+  was restored with a new file time and compared byte for byte with the build:
+  - (1) Part (a) off: G-LINEAGE-AT-LEASE FAILED at (i), and its later claims did not run. G-N7-STICK FAILED at (ii) and
+    (iii): 2 036 misrouted drives, no statement, and the red "L5-stick". The other three unit gates PASSED.
+  - (2) Part (a2) off: G-LINEAGE-AT-LEASE FAILED at (v) only: the realm head that gave the realm its own lease sent no
+    statement. The other unit gates PASSED.
+  - (3) Part (b) off: G-LINEAGE-PAID-BY-ME FAILED at its first claim, (0, 0, 0). The other unit gates PASSED.
+  - (4) Part (c) off: G-LINEAGE-MISROUTE-READ FAILED, (0, 0, 0). G-N7-STICK PASSED, as predicted: part (a)'s statement
+    is not lost in its run. The other unit gates PASSED.
+  - (5) Part (d) off: G-REACH-AT-APPLY FAILED: no reach after the apply. The other unit gates PASSED.
+- THE OLDER GATES (RUN; the predictions written before the runs):
+  - vd-sim 949 PASS and 18 ignored timing readings (F6-5's 945 and the four new gates), vd-node 288 PASS and 3 ignored
+    (its library 283 and `spike0a_virtual` 5), vd-harness 122 PASS, vd-connection-plane 316 PASS, and the fence test 11
+    PASS, as predicted.
+  - ★ THE FORMAT, NOT PREDICTED (item 6 wrote no prediction for it): the first check (`rustfmt --check --edition 2024`
+    on the twelve changed Rust files) FAILED. Four files had new lines over 100 columns: `realm_head.rs`, `kinds.rs`,
+    `lineage_lease.rs` and the sweep's file. rustfmt is applied: it changed only the layout, and it added one trailing
+    comma. Then the check is clean. The older gates above ran on the code before the format. The pins and the sweep ran
+    on both forms, and their results are the same, seed for seed. vd-tests whole, clippy and the checks below ran on the
+    formatted code only, and vd-sim's unit tests ran again on it: 949 PASS and 18 ignored, as before.
+  - THE PINS (a release build): 18 PASS and 5 FAILED by design. The N7 pin PASSES now, as predicted. The five red pins
+    are the same as before: N11 on the planet, the two N2 pins, N4 and N5 at the galaxy's crash. `g_sweep_aaaa`, the
+    rigs' re-dial gate and G-N7-STICK PASS.
+  - THE SWEEP'S RUN 25 (run 24's 600 seeds, a release build): 112 red seeds, inside the prediction's 111 ± 8, and each
+    one has a registered item: N2 in 97, N4 in 11 and N3 in 2; 109 attributed whole, and the same 3 in part as in run
+    24. No "L5-stick" red, as predicted. Against run 24: four seeds are new red, all on the hull rig with N2 alone
+    (0x5eed0000c, 0x5eed00087, 0x5eed000c9 and 0x5eed000d5); three seeds became green (0x5eed0001b with N2 and N3,
+    0x5eed00076 with N2, 0x5eed000a9 with N4); and 0x5eed00059 has N2 beside its N4.
+  - THE NEW SEEDS CHECKED (a release build, each seed alone; item 6's prediction): each of the four new seeds is red on
+    the build with N2 alone (a pilot's or a walker's bytes only in the memory of a shard that went down, (cc), P7), and
+    green with the five parts off (the five controls' changes together), as predicted. 0x5eed00059 has N2 and N4 on the
+    build, and N4 alone with the parts off, as in run 24. After the runs the three files (the two of the game, and the
+    sweep's file, which held the temporary cost test of the item below) were restored and compared byte for byte. ★ The
+    cause (the track's reading; no run sent the same traffic with no content): the traffic. The cost reading below finds
+    that F8-5 adds about 135 messages to ten runs of the hull rig with no fault, and none to ten runs of the planet rig.
+    Each seed that changed is a seed of the hull rig, and no seed of the planet rig changed.
+  - vd-tests whole (a debug build, with the one skip): 212 PASS and 12 FAILED by design: the matrix's M4 (f), the 2
+    registered reds of `frame_conversion_e2e`, the 5 red pins and the same 4 red debug parts of the sweep (the hull
+    rig's parts 1 and 2, the planet rig's parts 1 and 3). Against F6-5's run, only the N7 pin changed (from red to
+    green). The whole matrix file: 60 PASS, and M4 (f) FAILED as registered.
+  - Clippy (`-p vd-sim -p vd-tests --all-targets --no-deps -D warnings`): clean. The format check is clean.
+- THE COST: MEASURED in the work tree by a temporary test (not committed): ten seeds of each rig with no fault, with the
+  counters of the rig's shards summed, on the build and with the five parts off.
+  - The hull rig (28 352 ticks; 153 crossings of its three things; 61 adoptions of the hull on the build, 62 with the
+    parts off, because the traffic moved one run): F8-5 adds 10 leases newly given (one at each rig's boot, where System
+    7 plants the hull from its berth: part (a)'s read and its reply), 18 lineage statements (99 against 81: part (a)'s
+    10, and 8 NOT TRACED, the track's reading: part (b) keeps a debt that a misrouted statement paid before, so a later
+    read of the child's head states the lineage again, and the child applies the same coord), 89 reach messages (119
+    against 30: part (d), about one at each apply) and 8 facts messages (109 against 101). Part (a2) and part (c) sent
+    nothing: no live bit was misrouted. In all, about 135 messages more in 28 352 ticks: about 2.2 messages for each
+    adoption of the hull, and no message at each tick.
+  - The planet rig (22 601 ticks; 109 crossings): no counter moved. F8-5 adds no message there.
+  - ★ Item 8 named part (a)'s messages and part (d)'s reach. It did not name the extra statements of part (b). They end
+    when the child's facts or reach name this realm (item 8's bound), so they stay bounded. A shard's new life with 300
+    hulls: about 1 500 messages once, as item 8 says (NOT RUN at that count).
+- WHAT A CRASH LOSES: as item 8 says.
+- REGISTERED (D-PHYS-1): (dddddd) CURED. NEW: (nnnnnnn) and (ooooooo).
+  - (dddddd): its first form RUN and CURED (G-N7-STICK and the N7 pin); its second form (item 3 (d), a new life that
+    holds no facts of a child that heard its lineage before the crash) cured by part (a) by reading, NOT RUN in a rig.
+  - (nnnnnnn) A CHILD THAT SENDS NOTHING WAITS FOR ITS LINEAGE AND ITS FACTS (item 8's limits; read in the code, NOT
+    RUN): part (c) states the lineage again only at a misrouted live bit, and a child's facts come only from its own
+    realm. So where the reply or the statement is lost and no one is in the child (it sends no live bit), or where the
+    child's realm is dormant, the new life gets no paid debt and no facts of the child until the child's realm runs and
+    sends its live bit. Until then the parent steps the child with no facts (no drag), and it refuses the child's drives
+    and facts as misrouted. Older in its dormant form: a child's facts are in the parent's memory only. Class 4 (a wrong
+    motion for a time; nothing is lost or doubled). Example: a ship with no one inside falls through a planet's air as
+    the planet's shard starts again, and the statement is lost; the new life steps the ship with no drag until a pilot
+    boards it.
+  - (ooooooo) THE CHILD DOES NOT CHECK THE STATEMENT'S FENCE (older; item 8's limits; read in the code, NOT RUN): a
+    child applies a statement from the node that its exterior head names (`on_lineage_stated`), and it does not compare
+    the statement's `parent_fence` with that head's fence. A late statement of an older life of the same node is
+    applied. Today it names the same coord (a realm keeps its coord across the lives of its parent's shard), so nothing
+    changes. Registered so that a later change that moves a realm to another parent checks it. Example: System 7's shard
+    starts again under its own number, and a statement of its old life comes after the new life's; the hull applies the
+    same coord again.
+- ⬜ NOT RUN: HR5's coverage of F8-5, and the cluster gates (B74).
+- NEXT (§3.88 section 9): class 3's F8-6, N12 ((jjjjjj): a held stick never expires; its cure: a stick has an age bound,
+  past which the shard takes it as released, SL1 clause 6's principle). Its red run first, then its design (§3.100).
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

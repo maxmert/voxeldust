@@ -3726,3 +3726,67 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example ((dddddd), as registered; RUN in S0, one seed): a pilot flies a hull into System 7 as System 7's shard
   crashes. The new life plants the hull again from its file, but it owes the hull no lineage, so it refuses each drive
   as misrouted (1 384 refusals in the seed), and the stick never moves the hull again.
+
+### PH69's build: F8-5, N7: a lease newly given owes the child its lineage, and only a statement that names this realm pays the debt (2026-12-20; NOT A RULING; COMMITTED AND PUSHED on PH70's word)
+
+- The track's build under PH69's PROCEED (the step 1 plan's §3.99). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, and no data crosses a realm, so no part asks
+  SL6.
+- ★ A LEASE NEWLY GIVEN OWES THE CHILD ITS LINEAGE (part (a)). Where a `Ship` head gives a realm the lease of a child
+  that it did not hold before the head, the realm owes the child its lineage and reads the child's realm head once; the
+  reply states the lineage (`lineage::owed_at_lease`). So a new life that plants a child again from its file tells the
+  child where it is. A plain crossing does not take this path: its adoption holds the lease before the head comes.
+- ★ THE REALM'S OWN LEASE STATES EACH OWED CHILD (part (a2)): at the change from no lease to a lease, one walk of the
+  owed set (`lineage::state_owed_at_affirm`).
+- ★ ONLY A STATEMENT THAT NAMES THIS REALM PAYS THE DEBT (part (b), `lineage::heard_by`): a child's facts or reach that
+  name another parent prove that the child did not hear, so they leave the debt.
+- ★ A MISROUTED LIVE BIT OF AN OWED CHILD READS ITS HEAD AGAIN (part (c)): a lost statement or a lost reply is stated
+  again within about half a second while someone is in the child.
+- ★ THE APPLY STATES THE REACH AGAIN (part (d)): a realm that applies a lineage states its reach to its parent, also
+  where the parent is a new life with the same coord.
+- THE RUNS: the four unit gates FAILED on `1b5e51e4` as predicted and PASS on two shard kinds. G-N7-STICK (the real path
+  on the hull rig; its crash aimed by H28 at the tick after the hull's return) FAILED on `1b5e51e4` at (ii) and (iii) as
+  predicted (2 036 drives refused as misrouted, no statement) and PASSES (13 drives refused, then the stick moves the
+  hull from tick 91). The N7 pin PASSES. The aim's prediction FAILED AS WRITTEN (the first return is at tick 67, not
+  684). The five controls FAILED as predicted. vd-sim 949, vd-node 288, vd-harness 122, vd-connection-plane 316 and the
+  fence test 11 PASS. The pins: 18 PASS and 5 red by design. The sweep's run 25 has 112 red seeds (the prediction
+  111 ± 8), each one with a registered item, and no "L5-stick" red; its four new seeds are green with the five parts
+  off. vd-tests whole: 212 PASS and 12 red by design. Clippy is clean. The format FAILED at its first check (NOT
+  PREDICTED), and rustfmt CORRECTED it.
+- THE COST (MEASURED in ten runs of each rig with no fault, by a test that is not committed): about 2.2 messages more
+  for each adoption of a hull (one reach at each apply, a few statements, and one read at each rig's boot), no message
+  more in the planet rig, and no message at each tick. A crash of each machine loses what it lost before, and a shard's
+  new life now states the lineage of each child that it plants again.
+- Registered: (nnnnnnn) (a child that sends nothing waits for its lineage and its facts; class 4; read in the code) and
+  (ooooooo) (the child does not check the statement's fence; older). Owed: HR5's coverage of F8-5, and the cluster gates
+  (B74). NEXT (§3.88 section 9): class 3's F8-6, N12 ((jjjjjj): a held stick never expires), its red run first, then its
+  design (§3.100).
+- Example: a pilot flies a ship back into System 7 as System 7's computer starts again. The new life plants the ship
+  again from its file and tells the ship that it is in System 7. About 0.2 s later the ship answers the pilot's stick
+  again.
+
+## PH70. COMMIT, PUSH AND PROCEED (2026-12-20)
+
+- The owner, after the track's report on PH69's build (F8-5, N7: a lease newly given owes the child its lineage, and
+  only a statement that names this realm pays the debt) and its question ("May I commit F8-5 (the code, the tests and
+  the records) as one commit on the branch mc/native-6073641305012099-1797002629876, and push that commit to the same
+  branch on the remote?"): *"Commit, push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH69's build, F8-5 (the step 1 plan's §3.99), with D-PHYS-1 (dddddd) cured, is COMMITTED in one
+     commit and PUSHED to the track's own branch, forward from `1b5e51e4` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-5, each "not committed" now reads "committed and pushed on PH70's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 3's
+     F8-6, N12 (D-PHYS-1 (jjjjjj)): a shard keeps a session's last stick with no age bound, so a thing whose pilot's or
+     walker's input stops coming moves on at the last push. Its cure: a stick has an age bound, past which the shard
+     takes it as released (SL1 clause 6's principle: stale data is refused). Its red run comes first, then its design
+     and gates (the step 1 plan's §3.100), then the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F8-5
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, and the cures of (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn) and
+     (ooooooo). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((jjjjjj), as registered; RUN in S0, one seed): the gateway fences a pilot's session while the pilot holds the
+  full push. The ship's shard keeps the last stick, and the ship speeds up from 1.3 to 126.7 m/s over 63 s.

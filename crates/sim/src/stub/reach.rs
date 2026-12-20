@@ -32,7 +32,9 @@ pub struct StatedReach(pub Option<(u64, u64)>);
 /// The emitter: this realm's own reach, upward, when it changed. Withheld until the parent's node is
 /// known and this realm holds its lease (a statement needs a route and a fence). Producer-less
 /// reliable: stated once, carried `Retained`, so a parent that restarts is restated to by the
-/// lineage path, never by a timer.
+/// lineage path, never by a timer. ★ F8-5 (ruling PH69; the step 1 plan's §3.99 item 4): that path is the parent's
+/// lease newly given (part (a)), and the apply of the lineage forgets the stated reach (part (d)), so the reach goes
+/// out again to the parent's new life.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_own_reach(
     config: Res<StubConfig>,

@@ -51,6 +51,9 @@ mod interest;
 mod kinds;
 /// ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-1 to G-LATE-4): the thing's own state answers a step whose row is gone.
 mod late;
+/// ★ F8-5, N7's CURE AT ONE SHARD (ruling PH69; the step 1 plan's §3.99 item 6): G-LINEAGE-AT-LEASE,
+/// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY.
+mod lineage_lease;
 /// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
 mod loose;
 /// ★ F8-4, THE MINT OF A LIFE (ruling PH63; the step 1 plan's §3.93 item 4): G-MINT-LIFE, G-MINT-WRAP, G-MINT-RANGES

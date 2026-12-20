@@ -1184,16 +1184,19 @@ pub(crate) fn retain_child_live(
     cl: vd_wire::intershard::ChildLive,
     now: TickId,
     home: NodeId,
-    child_nodes: &ChildRealmNodes,
+    (child_nodes, owed): (&ChildRealmNodes, &crate::stub::lineage::LineageOwed),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
+    let child = cl.child.lowered();
     let parent_ok = cl.child.parent().map(|p| p.lowered()) == Some(config.realm);
     if !parent_ok {
         stats.child_live_misrouted += 1;
+        // ★ F8-5, PART (c) (ruling PH69; the step 1 plan's §3.99 item 4): a misrouted bit of a child that this realm
+        // owes its lineage reads the child's realm head, and the reply states the lineage again.
+        crate::stub::lineage::read_if_owed(child, config, owed, stats, outbox);
         return;
     }
-    let child = cl.child.lowered();
     if child_nodes.0.get(&child) != Some(&home) {
         stats.child_live_unattested += 1;
         outbox.push_flow(

@@ -15647,6 +15647,14 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   ★ H27 (F7-4's build, the step 1 plan's §3.96 item 8): its pin's crash moved from tick 614 to tick 685, because F7-4's
   traffic moved the hull's adoption by System 7 (the fabric draws each delivery from one seeded stream). The re-aimed
   pin is red by L5, and by N2 too. Not cured.
+  ★ CURED BY F8-5 (2026-12-20, PH69's build; the step 1 plan's §3.99; NOT A RULING; COMMITTED AND PUSHED on PH70's
+  word): a lease newly given owes the child its lineage and reads the child's realm head (part (a)); the realm's own
+  lease states each owed child (part (a2)); only a statement that names this realm pays the debt (part (b)); a misrouted
+  live bit of an owed child reads its head again (part (c)); the apply states the reach again (part (d)). RUN:
+  G-N7-STICK and the N7 pin PASS (the new life refused 13 drives, then the stick moves the hull from tick 91; on
+  `1b5e51e4` 2 036 refusals and no move). The pin aims by itself since F8-5 (H28): its crash comes at the tick after the
+  hull's first return in a run with no fault (tick 68). Its second form (a new life holds no facts of a child that heard
+  its lineage before the crash) is cured by part (a) by reading, NOT RUN in a rig.
   (eeeeee) THE RIGS' FIXED LOGIN SHARD (S0; class 5, the reach of a test). The rigs' gateway logs a player in at a fixed
   shard, so a login there after its death for good never lands, and the sweep accounts it. The shipped gateway resolves
   the login realm's head (RLM 5f-3c).
@@ -16041,6 +16049,32 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   crosses out into the galaxy (read in the code; the picture NOT RUN). Class 4. Its cure needs its own design (for
   example, the holder's word or the head names the realm's parent).
   ⬜ NOT RUN: HR5's coverage of F6-5, and the cluster gates (B74).
+  ★ ADDED (2026-12-20, PH69's build; the step 1 plan's §3.99; NOT A RULING; COMMITTED AND PUSHED on PH70's word): F8-5,
+  A LEASE NEWLY GIVEN OWES THE CHILD ITS LINEAGE, AND ONLY A STATEMENT THAT NAMES THIS REALM PAYS THE DEBT
+  (`lineage::owed_at_lease`, `state_owed_at_affirm`, `heard_by`, `read_if_owed`; the apply forgets the stated reach).
+  (dddddd) CURED. No field, arm, value or minor on the wire. The four unit gates and G-N7-STICK FAILED on `1b5e51e4` and
+  PASS; the five controls FAILED as predicted. vd-sim 949, vd-node 288, vd-connection-plane 316 and vd-harness 122 PASS;
+  the pins 18 PASS and 5 red by design; the sweep's run 25 has 112 red seeds, each one with a registered item, and its
+  four new seeds are green with the five parts off; vd-tests whole 212 PASS and 12 red by design; clippy clean; the
+  format CORRECTED (NOT PREDICTED). The cost (MEASURED): about 2.2 messages more for each adoption of a hull, and none
+  at each tick.
+  (nnnnnnn) A CHILD THAT SENDS NOTHING WAITS FOR ITS LINEAGE AND ITS FACTS (§3.99 item 8's limits; read in the code, NOT
+  RUN): part (c) states the lineage again only at a misrouted live bit, and a child's facts come only from its own
+  realm. So where the reply or the statement is lost and no one is in the child (it sends no live bit), or where the
+  child's realm is dormant, the new life gets no paid debt and no facts of the child until the child's realm runs and
+  sends its live bit. Until then the parent steps the child with no facts (no drag), and it refuses the child's drives
+  and facts as misrouted. Older in its dormant form: a child's facts are in the parent's memory only. Class 4 (a wrong
+  motion for a time; nothing is lost or doubled). Example: a ship with no one inside falls through a planet's air as the
+  planet's shard starts again, and the statement is lost; the new life steps the ship with no drag until a pilot boards
+  it.
+  (ooooooo) THE CHILD DOES NOT CHECK THE STATEMENT'S FENCE (older; §3.99 item 8's limits; read in the code, NOT RUN): a
+  child applies a statement from the node that its exterior head names (`on_lineage_stated`), and it does not compare
+  the statement's `parent_fence` with that head's fence. A late statement of an older life of the same node is applied.
+  Today it names the same coord (a realm keeps its coord across the lives of its parent's shard), so nothing changes.
+  Registered so that a later change that moves a realm to another parent checks it. Example: System 7's shard starts
+  again under its own number, and a statement of its old life comes after the new life's; the hull applies the same
+  coord again.
+  ⬜ NOT RUN: HR5's coverage of F8-5, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

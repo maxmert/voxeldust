@@ -726,7 +726,7 @@ fn g_kind_both_sides_the_source_keeps_exactly_what_the_receiver_refuses() {
 // ===================== F1: a hull's re-home lands from its exterior bytes =====================
 
 /// The hull that F1's gates re-home, and its realm.
-fn re_homed_hull() -> (RealmId, EntityId) {
+pub(super) fn re_homed_hull() -> (RealmId, EntityId) {
     let entity = EntityId::pack(EntityKind::Ship, 1, 1, 0);
     (RealmId::Ship(entity), entity)
 }
@@ -1162,7 +1162,7 @@ fn put_stale_row(file: &crate::io::mem::MemStore, hull: RealmId, fence: Fence) {
 /// is on its roster from the start, as the boot re-plants a berth row (a built child, 40 m out, a shell of 20 m). Its
 /// store is `file` (none: a shard with no file). It holds its own realm head when `realm_held`, and the hull's lease at
 /// `lease` (none: the boot's re-plant holds no lease).
-fn restarted(
+pub(super) fn restarted(
     kind: NodeKind,
     hull: RealmId,
     file: Option<&crate::io::mem::MemStore>,
@@ -1251,7 +1251,12 @@ fn stale_outcome(
 
 /// The directory's head of the hull's `Ship` key: held by `node` at `fence`, locked by a transfer when `locked`; `None`
 /// node: no record (the key was revoked).
-fn ship_head(entity: EntityId, node: Option<NodeId>, fence: u64, locked: bool) -> Inbound {
+pub(super) fn ship_head(
+    entity: EntityId,
+    node: Option<NodeId>,
+    fence: u64,
+    locked: bool,
+) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,

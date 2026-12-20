@@ -3594,6 +3594,12 @@ fn tape_shards(rig: Rig) -> Vec<NodeId> {
 
 /// Run one seed of `rig` with `tape` (the seed's own tape where `None`).
 fn run_seed(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
+    run_sweep(rig, seed, tape).0
+}
+
+/// ★ H28 (F8-5; the step 1 plan's §3.99 item 6): [`run_seed`], with the sweep after its run, so that a cell reads a
+/// shard's own counters. The run is the same, step for step.
+fn run_sweep(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> (Outcome, Sweep) {
     let slots = match rig {
         Rig::Hull => 2,
         Rig::Planet => 1,
@@ -3657,14 +3663,52 @@ fn run_seed(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
         "T = {big_t}, B_end = {b_end}, W = {w}; quick turns by client {turns:?}; ticks {}",
         sweep.steps
     ));
-    Outcome {
+    let outcome = Outcome {
         rig,
         seed,
         tape,
-        reds: sweep.reds,
-        accounted: sweep.accounted,
-        readings: sweep.readings,
+        reds: std::mem::take(&mut sweep.reds),
+        accounted: std::mem::take(&mut sweep.accounted),
+        readings: std::mem::take(&mut sweep.readings),
+    };
+    (outcome, sweep)
+}
+
+/// ★ H28 (F8-5; the step 1 plan's §3.99 item 6; the track's decision under PH30): THE TICK OF THE HULL'S RETURN. In a run
+/// of `seed` with no fault, the first tick at which System 7's shard simulates the hull after the galaxy's shard did. A
+/// run with a fault is the same run up to the fault's tick (the fabric draws each delivery from one seeded stream), so a
+/// crash at the next tick meets the hull just after System 7 adopted it, whatever traffic a later change adds. `None`
+/// where the hull does not come back within the motion.
+fn hull_return_tick(seed: u64) -> Option<u64> {
+    let mut sweep = Sweep::boot_hull(seed);
+    sweep.seed_crate();
+    let hull = sweep
+        .things
+        .iter()
+        .position(|thing| thing.kind == Kind::Hull)?;
+    let mut left = false;
+    while sweep.t < MOTION_TICKS {
+        let t = sweep.t;
+        sweep.tick(&[], false);
+        let at = sweep.hull_at();
+        match sweep.where_is(hull, at).map(|w| w.node) {
+            Some(GALAXY) => left = true,
+            Some(SHARD) if left => return Some(t),
+            _ => {}
+        }
     }
+    None
+}
+
+/// ★ N7's TAPE (H28): System 7's shard crashes at the tick after the hull's return, for 19 ticks.
+fn n7_tape(seed: u64) -> Vec<Fault> {
+    let back =
+        hull_return_tick(seed).expect("the hull comes back to System 7 in the run with no fault");
+    vec![Fault::Crash {
+        node: SHARD,
+        at: back + 1,
+        ticks: 19,
+    }]
 }
 
 /// Run one seed and catch a panic of the harness or of a node as a red.
@@ -4255,16 +4299,46 @@ fn g_sweep_pin_n6_a_hull_lost_to_the_reaper_of_a_dead_shard() {
 /// ★ H27, RE-AIMED AT F7-4's BUILD (the step 1 plan's §3.96 item 8): F7-4 changes the traffic of a run, and the fabric
 /// draws each delivery from one seeded stream, so the hull now leaves System 7 at tick 612 and comes back at tick 684.
 /// The crash moved from tick 614 to tick 685, the tick after that adoption.
+///
+/// ★ H28, THE PIN AIMS BY ITSELF (F8-5; the step 1 plan's §3.99 items 6 and 9): the crash comes at the tick after the
+/// hull's first return that a run with no fault finds ([`n7_tape`]), so a later change of the traffic cannot move the
+/// crash away from its form. On `1b5e51e4` the hull comes back to System 7 at ticks 67, 392 and 684, so the crash moved
+/// from tick 685 to tick 68; the pin's red stayed its own item, L5-stick (N2 does not come: the walker is not in System 7
+/// at tick 68).
 #[test]
 fn g_sweep_pin_n7_a_stick_stranded_by_a_new_life() {
-    pinned(
-        Rig::Hull,
-        0x5_eed0_00c5,
-        vec![Fault::Crash {
-            node: SHARD,
-            at: 685,
-            ticks: 19,
-        }],
+    pinned(Rig::Hull, 0x5_eed0_00c5, n7_tape(0x5_eed0_00c5));
+}
+
+/// ★ G-N7-STICK (F8-5; the step 1 plan's §3.99 item 6): N7's form on the sweep's real path, aimed by H28 — System 7's
+/// shard crashes at the tick after the hull's return, for 19 ticks, and its new life plants the hull again from its file.
+/// Its claims: (i) THE FORM, the new life refuses at least one drive of the hull as misrouted (the hull did not hear the
+/// old life's statement); (ii) THE CURE, the new life states the hull's lineage at least once; (iii) THE STICK, no
+/// "L5-stick" red; (iv) NO LOSS AND NO DOUBLE, no "L1", "L2-…" or "L5-none" red; (v) any other red is "N2" (the
+/// walker's (cc) loss, registered, P7). **Example.** A pilot flies a ship back into System 7 as System 7's computer
+/// starts again; the new life tells the ship that it is in System 7, and the ship answers the stick again. Predicted on
+/// `1b5e51e4`: FAILS at (ii) and (iii).
+#[test]
+fn g_n7_stick_a_new_life_tells_the_hull_where_it_is_and_the_stick_moves_it() {
+    let seed = 0x5_eed0_00c5;
+    let (outcome, mut sweep) = run_sweep(Rig::Hull, seed, Some(n7_tape(seed)));
+    println!("{}", report(&outcome));
+    let stats = world_of(&mut sweep.topo, SHARD)
+        .resource::<vd_sim::stub::StubStats>()
+        .clone();
+    let items: Vec<String> = outcome.reds.iter().map(item_of).collect();
+    let other: Vec<&String> = items.iter().filter(|item| item.as_str() != "N2").collect();
+    assert_eq!(
+        (
+            stats.child_drive_misrouted >= 1,
+            stats.lineage_stated >= 1,
+            other
+        ),
+        (true, true, Vec::<&String>::new()),
+        "[G-N7-STICK] the form (a misrouted drive at the new life: {}), the cure (its statements: {}) and no red but N2: \
+         items {items:?}",
+        stats.child_drive_misrouted,
+        stats.lineage_stated,
     );
 }
 

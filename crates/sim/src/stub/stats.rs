@@ -745,6 +745,14 @@ pub struct StubStats {
     pub lineage_held_unattested: u64,
     /// The ruler switch, slice 3 — a held statement discarded: the directory named another node.
     pub lineage_discarded: u64,
+    /// ★ F8-5, part (a) (ruling PH69; the step 1 plan's §3.99 item 4): leases that a child's `Ship` head gave newly, each
+    /// of which owes the child its lineage and reads the child's realm head. Example: a new life's first head of a ship
+    /// that it planted again from its file.
+    pub lineage_owed_at_lease: u64,
+    /// ★ F8-5, part (a2): lineage statements sent at the realm's own lease, to owed children whose node it knew.
+    pub lineage_stated_at_affirm: u64,
+    /// ★ F8-5, part (c): reads of an owed child's realm head at a misrouted live bit of that child.
+    pub lineage_misroute_reads: u64,
     /// THE INTEREST (D-9, slice 2) — snapshot bodies shipped this run: one per cube with rows, per
     /// MTU chunk (a body for every observer rides the whole-realm arm and counts here too).
     pub interest_bodies: u64,

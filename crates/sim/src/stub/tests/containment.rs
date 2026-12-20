@@ -3865,7 +3865,7 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
 
 // ===================== the ruler switch, slice 3: the hull is told =====================
 
-fn lineage_statements(
+pub(super) fn lineage_statements(
     sent: &[(NodeId, MsgClass, Vec<u8>)],
 ) -> Vec<(NodeId, vd_wire::intershard::LineageStated)> {
     sent.iter()
@@ -3961,6 +3961,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         max_turn_micro_radps2: 1,
     }));
     let mut was_occupied = crate::stub::aoi::WasOccupied(true);
+    let mut reach = crate::stub::reach::StatedReach(Some((20, 20)));
     let mut pending = PendingLineage::default();
     let mut exterior = ExteriorAuthority::default();
     let mut stats = StubStats::default();
@@ -3984,7 +3985,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4017,7 +4018,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4040,7 +4041,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4058,7 +4059,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4071,7 +4072,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4091,7 +4092,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4103,7 +4104,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4655,6 +4656,7 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
     let mut parent_node = ParentRealmNode::default();
     let mut stated = crate::stub::drive::StatedFacts(None);
     let mut was_occupied = crate::stub::aoi::WasOccupied(true);
+    let mut reach = crate::stub::reach::StatedReach(Some((20, 20)));
     let mut pending = PendingLineage::default();
     let mut stats = StubStats::default();
     let mut outbox = OutboundBox::default();
@@ -4669,7 +4671,7 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,
@@ -4688,7 +4690,7 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        &mut stated,
+        (&mut stated, &mut reach),
         &mut was_occupied,
         &mut pending,
         &mut stats,

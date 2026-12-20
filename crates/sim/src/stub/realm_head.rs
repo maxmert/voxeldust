@@ -720,7 +720,7 @@ pub(crate) fn on_directory_reply(
                 config,
                 regions,
                 parent_node,
-                lineage.stated,
+                (lineage.stated, lineage.reach),
                 lineage.was_occupied,
                 lineage.pending,
                 stats,
@@ -1092,6 +1092,17 @@ pub(crate) fn on_directory_reply(
                         &InterShardFlow::Directory(op),
                     );
                 }
+                // ★ F8-5, PART (a2) (ruling PH69; the step 1 plan's §3.99 item 4): the realm's own lease states the
+                // lineage to each owed child whose node it knows (a reply that came before this lease could not).
+                crate::stub::lineage::state_owed_at_affirm(
+                    &child_nodes.0,
+                    config,
+                    realm_fence,
+                    clock.universe_tick,
+                    lineage.owed,
+                    stats,
+                    outbox,
+                );
             }
             // VU AoI S2a-2b — ALSO cache the node IFF this head is THIS shard's PARENT realm (the up-flow
             // target). Purely additive: `update_parent_node` no-ops for a non-parent realm, so the primary /
@@ -1235,6 +1246,17 @@ pub(crate) fn on_directory_reply(
                 berths_staged,
                 stats,
             );
+            // ★ F8-5, PART (a) (ruling PH69; the step 1 plan's §3.99 item 4): a lease that this head gave newly owes the
+            // child its lineage, and the child's realm head is read; the reply states it. Example: a new life's first
+            // head of a ship that it planted again from its file.
+            crate::stub::lineage::owed_at_lease(
+                RealmId::Ship(entity),
+                (held_before, exterior.0.contains_key(&RealmId::Ship(entity))),
+                config,
+                lineage.owed,
+                stats,
+                outbox,
+            );
             forget_old_parent(parent_before, parent_node.0, outbox);
             // The ruler switch, slice 3 — my exterior's holder is known: a held lineage statement from
             // that node is applied, one from any other node discarded.
@@ -1242,7 +1264,7 @@ pub(crate) fn on_directory_reply(
                 config,
                 regions,
                 parent_node,
-                lineage.stated,
+                (lineage.stated, lineage.reach),
                 lineage.was_occupied,
                 lineage.pending,
                 stats,
