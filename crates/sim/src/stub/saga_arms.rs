@@ -566,6 +566,9 @@ fn promote_apply(
     };
     // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (a)): this hand-over placed the copy here.
     dot.placed_by = Some(cmd.transfer);
+    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the landing's lateness goes to the copy's registration
+    // once.
+    let late_m = dot.late_m.take();
     let pose = dot.pose;
     stats.promotes_confirmed += 1;
     // RELOCATED here from the adopt flip (1d.5b.3b): a crossing announces the dest read-sub ONLY now, at
@@ -582,6 +585,7 @@ fn promote_apply(
         self_node,
         pose,
         cmd.new_fence,
+        late_m,
         registration,
         outbox,
     );
@@ -616,6 +620,7 @@ fn register_and_spawn_source_ghost(
     self_node: NodeId,
     pose: StampedPose,
     source_fence: Fence,
+    late_m: Option<f64>,
     registration: &mut GhostColliderRegistration,
     outbox: &mut OutboundBox,
 ) {
@@ -632,6 +637,7 @@ fn register_and_spawn_source_ghost(
             session,
             fence: source_fence,
             edge_m: None,
+            late_m,
         },
     );
     // The pose-free proof (slice F), RETAINED: a promote redelivery re-acks without re-spawning,
@@ -911,6 +917,9 @@ fn re_home_occupant(
     // the command, so the realm it re-homes into is that shard's own. (The durable crossing ingress reads
     // its destination off the envelope, because a crossing can name a co-hosted child.)
     let sanitized = raw.sanitized();
+    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): a re-home measures its own pose, as a crossing's
+    // landing does, while its frame still names the seam.
+    let late_m = super::past_the_line_m(&sanitized, config.realm, config, regions);
     let pose =
         match place_arriving_pose(sanitized, config.realm, config, regions, placements, stats) {
             Ok(placed) => placed,
@@ -1025,6 +1034,7 @@ fn re_home_occupant(
                 before_bytes: None,
                 // ★ F7-4 (§3.96 item 3 (a)): this hand-over's re-home placed the copy here.
                 placed_by: Some(cmd.transfer),
+                late_m: None,
             };
             // ★ THE THING LANDS FROM ITS BYTES, THEN AS AN ARRIVAL (PH33; the track's decision under PH30): the one landing of
             // the crossing and the flip — its own state from the bytes, then the whole arriving pose through the one write,
@@ -1058,6 +1068,7 @@ fn re_home_occupant(
         self_node,
         pose,
         cmd.new_fence,
+        late_m,
         registration,
         outbox,
     );

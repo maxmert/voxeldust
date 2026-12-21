@@ -1098,6 +1098,36 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     player left keeps its picture copy far from its seam; the registered cure: the band's anchor at the seam), its
     design and gates first (the step 1 plan's §3.108), which reads first where the band's anchor is set and what F8-6
     and F8-7 already do for such a copy; then its red run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH78's BUILD, F8-8 (2026-12-21; the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's word; no
+    new field or arm): THE LANDING STATES HOW FAR PAST ITS CROSSING LINE IT STANDS (`conversion::past_the_line_m`, read
+    before the conversion while the pose's frame names the seam: up out of a child, the band's own distance from its
+    bound less the outset; down into the realm, its distance inside its own bound less the inset; ★ CORRECTED BEFORE ANY
+    RUN: the band's own distance, `vd_core::geometry::Boundary::band_distance`, a box's largest excess on one axis,
+    since the metric distance read an on-time crossing at a box's corner 74 m late), THE DOT AND THE REGISTRATION KEEP
+    IT (`Dot::late_m`, `GhostNeighbor::late_m`; a re-home measures its own pose), AND AT THE FIRST WATCH A COPY WHOSE
+    LANDING STOOD FARTHER PAST THE LINE THAN ITS THING'S REACH GOES (`ghost::late_past_reach`, `ghost_band_late`); every
+    on-time copy keeps today's band; N4 ((aaaaaa)) CURED: the red run on the scaffold as predicted; after the build
+    G-LATE-UP and G-LATE-DOWN FAILED AS WRITTEN in one clause (the first watch came a tick after the promote: the vd-sim
+    rig's clock stands at the crossing's stamp, so the arrival's gap is zero steps), CORRECTED, then G-BAND-DISTANCE,
+    G-LATE-LINE, G-LATE-UP, G-LATE-DOWN and G-LATE-REHOME PASS on two shard kinds with the same bits, and the N4 pin
+    PASSES (the pins 25 PASS); the four controls FAILED as predicted (control (3)'s stop at (a) NOT PREDICTED by name);
+    ★ THE SWEEP's RUN 35: 3 red seeds (N3 in 3; 8 before), no N4 line, each one with a registered item; vd-sim 978,
+    vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 236 PASS and 3 red by design; the
+    matrix 62 PASS and M4 (f) as registered; clippy's first run FAILED on one complex type in the new test file (NOT
+    PREDICTED), CORRECTED; clippy and rustfmt clean; THE COST (read in the code, NOT MEASURED): one region lookup and
+    one distance at each landing and re-home, 16 bytes a copy and a registration, no path at each tick, no message;
+    nothing new registered; owed: HR5's coverage, the cluster gates; NEXT: class 1's F8-10 ((hhhhhhh)), its design
+    first.
+    ★ PH79 (2026-12-21, "Commit, push and proceed"): F8-8 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `71ac36de` with no rebase; each "NOT COMMITTED" of F8-8 now reads "committed and pushed on PH79's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): class 1's
+    F8-10, (hhhhhhh) (a loose thing that leaves a hull's realm before that realm hears its new parent is lost: the
+    hull's realm names its parent from its own lineage until the new parent's statement lands, so the thing goes to the
+    old parent, which cannot place it, and the hull's realm drops it; the registered cures: the destination's refusal of
+    an item keeps the thing at its source, as for a player, or a loose thing's hand-over starts only toward the holder
+    of its realm's exterior), its design and gates first (the step 1 plan's §3.109), which reads first how a hull's
+    realm learns its new parent and what E-1, E-3 and R1 already do for a refused item; then its red run; FOUND AT THE
+    FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

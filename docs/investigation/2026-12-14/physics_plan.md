@@ -583,6 +583,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   cured: the sweep's run 34 has no N2 line. No new field, arm or message kind. Registered (uuuuuuu). NEXT: F8-8 (N4,
   (aaaaaa)), its design first. ★ PH78 ("Commit, push and proceed"): F8-7 COMMITTED and PUSHED; NEXT: class 4, F8-8 (N4,
   (aaaaaa): a far picture after a late crossing), its design first (the step 1 plan's §3.108), then its red run.
+- ★ PH78's BUILD, F8-8 (the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's word): the landing states
+  how far past its crossing line it stands (the band's own distance, a box's largest excess on one axis), and a copy
+  whose landing stood farther past the line than its thing's reach goes at its first watch. N4 ((aaaaaa)) cured: the
+  sweep's run 35 has no N4 line (3 red seeds, N3). No new field, arm or message kind. NEXT: class 1, F8-10 ((hhhhhhh)),
+  its design first. ★ PH79 ("Commit, push and proceed"): F8-8 COMMITTED and PUSHED; NEXT: class 1, F8-10 ((hhhhhhh): a
+  loose thing that leaves a hull's realm before that realm hears its new parent is lost), its design first (the step 1
+  plan's §3.109), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -812,6 +819,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH77's BUILD, F8-7 (the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's word): N2 ((yyyyy))
    cured (a picture copy asks for its thing's head, and leaves after a newer holder or a lapsed registrar). NEXT: F8-8.
    ★ PH78 ("Commit, push and proceed"): F8-7 COMMITTED and PUSHED.
+   ★ PH78's BUILD, F8-8 (the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's word): N4 ((aaaaaa))
+   cured (a copy whose crossing landed farther past its line than its thing's reach goes at its first watch). NEXT:
+   F8-10. ★ PH79 ("Commit, push and proceed"): F8-8 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

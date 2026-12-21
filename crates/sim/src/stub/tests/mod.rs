@@ -54,6 +54,9 @@ mod interest;
 mod kinds;
 /// ★ A LATE COPY OF A STEP (slice 2; the step 1 plan's §3.59, G-LATE-1 to G-LATE-4): the thing's own state answers a step whose row is gone.
 mod late;
+/// ★ F8-8, A COPY WHOSE CROSSING LANDED FAR PAST ITS LINE (N4; ruling PH78; the step 1 plan's §3.108 item 4):
+/// G-LATE-LINE, G-LATE-UP, G-LATE-DOWN and G-LATE-REHOME.
+mod late_landing;
 /// ★ F8-5, N7's CURE AT ONE SHARD (ruling PH69; the step 1 plan's §3.99 item 6): G-LINEAGE-AT-LEASE,
 /// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY.
 mod lineage_lease;
@@ -760,6 +763,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         prev_offset: LatticePos::ORIGIN,
         before_bytes: None,
         placed_by: None,
+        late_m: None,
     }
 }
 
@@ -1204,6 +1208,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         },
     );
 }
@@ -1682,6 +1687,7 @@ fn insert_owned_dot_framed(
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         },
     );
 }

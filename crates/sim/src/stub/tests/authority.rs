@@ -154,6 +154,7 @@ fn a_granted_shard_renews_its_realm_and_granted_entities_on_cadence() {
         prev_offset: LatticePos::ORIGIN,
         before_bytes: None,
         placed_by: None,
+        late_m: None,
     };
     let granted_e = EntityId::pack(EntityKind::Player, 10, 1, 1);
     let provisional_e = EntityId::pack(EntityKind::Player, 10, 2, 2);
@@ -258,6 +259,7 @@ fn a_cohosting_shard_renews_its_child_realm_lease_on_cadence() {
             prev_offset: LatticePos::ORIGIN,
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         },
     );
     // ★ F7-9 (the step 1 plan's §3.105 item 8a (vii)): the provisional copy is in the index of the copies that wait, as

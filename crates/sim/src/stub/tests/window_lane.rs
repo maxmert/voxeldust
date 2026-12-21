@@ -2882,6 +2882,7 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             prev_offset: LatticePos::default(),
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         },
     );
     let open = GatewayToShard::WindowOpen {

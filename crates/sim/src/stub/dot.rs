@@ -154,6 +154,13 @@ pub struct Dot {
     /// fence 3, and the order comes to the galaxy 300 ticks later. The galaxy's copy knows that this hand-over placed
     /// it, so the galaxy opens no hold and draws no frozen copy of the player at the seam.
     pub placed_by: Option<TransferId>,
+    /// ★ HOW FAR PAST ITS CROSSING LINE THIS COPY'S LAST CROSSING LANDED, metres (F8-8, N4; ruling PH78; the step 1
+    /// plan's §3.108 item 3 (b)): the crossing's first apply sets it from the landing's own measure
+    /// ([`crate::stub::past_the_line_m`]), and the promote takes it once into the copy's registration. `None` on every
+    /// other dot, and where this shard holds no region of the seam. Example: a player's hand-over out of the planet
+    /// waited while System 7's shard was cut off, and the player walked on by the planet's law; the crossing landed
+    /// 17.15 m past the line, so the dot keeps 17.15 m until its promote.
+    pub late_m: Option<f64>,
 }
 
 /// ★ WHAT THE INPUTS BEFORE THE BYTES STATED (S1.9 part 3, rider (x)): the latest action bits and the summed look, rad.
@@ -724,6 +731,7 @@ mod stick_tests {
             prev_offset: LatticePos::ORIGIN,
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         };
         // A zero look leaves the stand where it was born: no roll appears, the nose stays 8° down.
         face(&mut dot, [0.0, 0.0]);

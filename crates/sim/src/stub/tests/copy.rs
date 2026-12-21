@@ -777,6 +777,7 @@ fn sweep_rig(n: usize, sources: &[NodeId]) -> Rig {
                         session,
                         fence: Fence(2),
                         edge_m: None,
+                        late_m: None,
                     },
                 );
         }

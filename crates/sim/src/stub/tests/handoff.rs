@@ -730,6 +730,7 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
                 session: SessionId(0xABCD),
                 fence: Fence(2),
                 edge_m: None,
+                late_m: None,
             },
         );
     let skipped_before = rig.world.resource::<StubStats>().ghost_feed_skipped;
@@ -776,6 +777,7 @@ fn the_dest_feed_pass_skips_a_ghost_dot_registration() {
                 session: SESSION,
                 fence: Fence(2),
                 edge_m: None,
+                late_m: None,
             },
         );
     let sent = rig.tick(vec![]);

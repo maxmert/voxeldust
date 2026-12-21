@@ -148,6 +148,8 @@ struct PendingCrossing {
     step_id: u32,
     fence: Fence,
     pose: StampedPose,
+    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (b)).
+    late_m: Option<f64>,
     /// ★ The occupant's own state, read whole from the crossing's bytes before it was buffered (§3.31 item 4; PH33).
     restored: Restored,
 }
@@ -318,6 +320,9 @@ pub(crate) fn on_transfer_envelope(
     // ★ The spin that rides with the pose comes from the thing's row (a hull's exterior states its spin, the star system's
     // physics, design §3.7), placed with the pose through the same book: a crossing never changes how a thing turns.
     let spin = super::kinds::spin_of(entity, &state);
+    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (a)): how far past its crossing line the pose lands, read
+    // while its frame still names the seam.
+    let late_m = super::past_the_line_m(&pose, to_realm, config, regions);
     let (pose, spin) =
         match place_arriving_motion(pose, spin, to_realm, config, regions, placements, stats) {
             Ok(placed) => placed,
@@ -357,6 +362,7 @@ pub(crate) fn on_transfer_envelope(
             pose,
             spin,
             state: &state,
+            late_m,
         },
         Landing {
             config,
@@ -403,6 +409,7 @@ pub(crate) fn land_occupant(
                 arrival.step_id,
                 arrival.fence,
                 arrival.pose,
+                arrival.late_m,
                 restored,
                 applied,
                 config,
@@ -422,6 +429,7 @@ pub(crate) fn land_occupant(
                 step_id: arrival.step_id,
                 fence: arrival.fence,
                 pose: arrival.pose,
+                late_m: arrival.late_m,
                 restored,
             },
             now,
@@ -474,6 +482,7 @@ fn apply_crossing(
     step_id: u32,
     fence: Fence,
     pose: StampedPose,
+    late_m: Option<f64>,
     restored: Restored,
     applied: &mut AppliedSteps,
     config: &StubConfig,
@@ -519,6 +528,9 @@ fn apply_crossing(
         // slot held no state until now; the pose's write below makes the thing an arrival.
         restored.land_on(dot);
         dot.adopt_pose(pose.sanitized());
+        // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the landing's lateness waits on the dot for its
+        // promote.
+        dot.late_m = late_m;
         // ★ THE LANDING RECORDS ITS FENCE ON THE DOT (S1.9 part 3; the step 1 plan's §3.48 item 5, as the build CORRECTS
         // it): the crossing's fence is the directory's fence after its commit (the check above holds it at or over the
         // dot's own). A fresh adopt recorded it at its grant already; a return that lands on the copy it left raises the
@@ -565,6 +577,7 @@ pub(crate) fn drain_pending_crossing(
         crossing.step_id,
         crossing.fence,
         crossing.pose,
+        crossing.late_m,
         crossing.restored,
         applied,
         config,

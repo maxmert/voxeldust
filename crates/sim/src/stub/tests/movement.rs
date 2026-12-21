@@ -860,6 +860,7 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                     prev_offset: LatticePos::ORIGIN,
                     before_bytes: None,
                     placed_by: None,
+                    late_m: None,
                 },
             );
         }

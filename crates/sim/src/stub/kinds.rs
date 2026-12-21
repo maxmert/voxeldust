@@ -172,6 +172,8 @@ pub(crate) struct Arrival<'a> {
     pub pose: StampedPose,
     pub spin: DVec3,
     pub state: &'a [u8],
+    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (a)).
+    pub late_m: Option<f64>,
 }
 
 /// The destination's stores that an arrival may land in.

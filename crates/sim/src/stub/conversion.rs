@@ -145,6 +145,51 @@ pub(crate) fn place_arriving_motion(
     Ok(transfer_motion(&pose, spin, own, book)?)
 }
 
+/// ★ HOW FAR PAST ITS CROSSING LINE AN ARRIVING POSE LANDS, metres (F8-8, N4; ruling PH78; the step 1 plan's §3.108
+/// item 3 (a)). Read BEFORE the conversion, while the pose's frame still names the seam (the receiver's two cases, see
+/// [`place_arriving_motion`]):
+/// - a pose in the destination's own frame came DOWN into it: the seam is the destination's own bound, and the line is
+///   the band's `inset` inside it: `−d − inset`;
+/// - a pose in a direct child's frame came UP out of it: the seam is that child's bound, and the line is the band's
+///   `outset` outside it: `d − outset`.
+///
+/// `d` is the band's own distance from the bound ([`vd_core::geometry::Boundary::band_distance`]), in the bound's own
+/// frame, centred on its origin. A negative value is a landing before the line (a re-home back into the realm that the
+/// thing left). `None` where this shard holds no region of the seam's frame (a forest not planted), or no frame to
+/// place the pose in. One lookup of a region by its realm and one distance: no walk over the roster (SL9).
+///
+/// **Example.** A player's hand-over out of the planet waits while System 7's shard is cut off, and the player walks on
+/// by the planet's law. The crossing lands 19.15 m past the planet's 20 m surface, where the band's line stands 2 m
+/// out: 17.15 m past the line.
+#[must_use]
+pub(crate) fn past_the_line_m(
+    pose: &StampedPose,
+    to_realm: RealmId,
+    config: &StubConfig,
+    regions: &RealmRegions,
+) -> Option<f64> {
+    let own = arrival_frame(to_realm, config, regions)?;
+    if pose.frame == own {
+        // DOWN: the destination's own bound. `arrival_frame` read `own` from this region's frame, so the frames agree.
+        let region = regions.region_of(to_realm)?;
+        return Some(-band_distance_of(region, pose) - region.band.inset());
+    }
+    // UP: the bound of the direct child that the pose's frame names, matched whole by its frame (an `Area`'s frame
+    // carries its planet's seed, which its realm label does not).
+    let region = regions
+        .direct_child(to_realm, pose.frame.realm())
+        .filter(|region| region.frame == pose.frame)?;
+    Some(band_distance_of(region, pose) - region.band.outset())
+}
+
+/// The band's own distance of `pose` from `region`'s bound, in the region's own frame (the pose is in it).
+fn band_distance_of(region: &vd_core::geometry::RealmRegion, pose: &StampedPose) -> f64 {
+    region.shape.band_distance(
+        pose.pos
+            .delta_m(vd_core::pose::LatticePos::ORIGIN, pose.frame.tier()),
+    )
+}
+
 /// The frame the arriving occupant is to be measured in: the DESTINATION realm's own frame.
 ///
 /// Taken from the roster, because that is the only lossless source (an `Area` frame carries its enclosing

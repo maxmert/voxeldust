@@ -58,6 +58,8 @@ pub(crate) struct HeldArrival {
     pub pose: StampedPose,
     pub spin: DVec3,
     pub state: Vec<u8>,
+    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (a)).
+    pub late_m: Option<f64>,
 }
 
 impl HeldArrival {
@@ -72,6 +74,7 @@ impl HeldArrival {
             pose: self.pose,
             spin: self.spin,
             state: &self.state,
+            late_m: self.late_m,
         }
     }
 }

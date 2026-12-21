@@ -1332,7 +1332,7 @@ impl RealmRegions {
     /// regions that alone is of the order of 5e10 passes — the sim's test binary sat at 100% of a core
     /// and 10.5 GB without finishing. SL9 states the rule this restores: finding which realm a name
     /// belongs to is a LOOKUP, never a scan.
-    fn region_of(&self, realm: RealmId) -> Option<&RealmRegion> {
+    pub(crate) fn region_of(&self, realm: RealmId) -> Option<&RealmRegion> {
         self.ix_of.get(&realm).map(|&ix| &self.regions[ix])
     }
 

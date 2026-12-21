@@ -16476,6 +16476,280 @@ the module with its three functions and no rule in them, the counters, the tombs
   of the session. Now the copy asks for the player's head once in each 5 s. When the head names the spare at the newer
   fence, the copy leaves about 13 s later.
 
+### 3.108 PH78: F8-8, N4 ((aaaaaa)): a far picture after a late crossing (2026-12-21; ruling PH78; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH79's word. PH78's word is "Commit, push and proceed", and its PROCEED is class
+4's F8-8: D-PHYS-1 (aaaaaa), N4, a far picture after a late crossing. Its order (§3.87 item 8): its design and gates
+first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run of the
+build. Item 9 holds the runs. Each fact is read in the code on `71ac36de` and NOT RUN, unless it says RUN. F8-8 adds no
+field, no arm and no minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F8-8 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-8 changes no law of motion. Its rule reads the geometry that the
+  containment already reads (a realm's bound and its crossing band) and the reach that the thing's own law states at its
+  step (S1.9 part 3). It names no kind of thing and no kind of realm (HR2): it acts the same way at a planet's, a star
+  system's, a galaxy's or a hull's shard, and on any thing that its realm's law steps and that states a reach. Today
+  only a player makes a copy at the seam (a hull and a loose thing make none, PH42).
+- PH57 and PH61, robust and scalable: a copy that its crossing left far from the seam goes at its registrar's first
+  watch. No step passes over things, copies or registrations at each tick that it did not pass over before: the rule is
+  one more test at a watch that the sweep makes already, once for each registration.
+- PH35, durable and performant: item 5.
+- PH44, seamless: no rule acts on a copy that is still drawn (its hold closed at the registrar's take-over proof, which
+  goes before the first watch), and a copy of an on-time crossing keeps today's band.
+
+**2. The facts that the design reads** (read in the code on `71ac36de`, NOT RUN, unless it says RUN).
+- (a) THE COPY'S BAND (S1.9 part 3; `stub/ghost.rs`): at its promote the registrar keeps one entry of the source's copy
+  (`GhostColliderRegistration`, `register_and_spawn_source_ghost`) with the promote's pose as the copy's anchor. Its
+  sweep (`feed_source_ghosts`, `watch_copy`) fixes the copy's edge once, at the first watch where the dot simulates,
+  does not depart and states its reach (`kinds::stated_reach_m`): the dot's distance from the anchor then plus that
+  reach. Past the edge, or when the dot leaves, the sweep sends the delete (`GhostFlow::Despawn`) with the
+  registration's fence, and the registration ends. A dot that stands within the edge keeps the copy for as long as it
+  stands there.
+- (b) THE CROSSING LINE (`vd_core::geometry::ContainmentBand`): a thing leaves a child realm where its signed distance
+  from the child's bound passes the band's `outset`, and enters it where the distance passes `−inset`. The sweep rigs'
+  bands are 2 m and 2 m (`walk_band`); the vd-sim rig's are 50 m and 100 m (`band()`); THE world's bands grow with the
+  body (`BandConfig::build_for_shape`). An on-time crossing therefore commits a few ticks' travel past its line, not at
+  the bound's surface.
+- (c) THE LATE CROSSING (RUN: the five N4 seeds of run 34, traced at the trace level 2 on the build of `71ac36de`): in
+  each one the source's request stayed true while its hand-over could not finish, and the source's law kept stepping
+  the thing past the line by its live stick (the source keeps the authority until the commit). The copy's own place is
+  then the late landing's place, far past the line:
+  - planet 0x4eed0002c (the N4 pin): the walker's hand-over out of the planet committed at fence 4 at tick 699, 2.85 m
+    past the planet's surface; System 7's shard was cut off and crashed, the orchestrator latched it dead, and the
+    re-home landed the walker back on the planet's shard (the realm of its flushed place) at fence 5 at tick 848; its
+    request stayed true while it walked on, and the hand-over at fence 6 committed at tick 1089, 19.15 m past the
+    surface. The copy stands 19.4 m from the seam.
+  - hull 0x5eed00022: the player's request into System 7 (a 60 m shell) came at tick 980, 2.05 m inside the surface,
+    and its hand-over committed at fence 5 at tick 1278, 298 ticks later, 24.2 m inside the surface.
+  - hull 0x5eed00047: the walker's request out of System 7 came at tick 1033, 2.05 m outside the surface, and its
+    hand-over committed at fence 8 at tick 1388, 355 ticks later, 18.9 m outside the surface.
+  - planet 0x4eed00023: the player's hand-overs out of the planet at fences 11 and 13 came back to the planet's shard
+    while System 7's shard crashed during their promotes, each one farther out; the hand-over at fence 15 committed at
+    tick 1006, 21.1 m past the planet's surface.
+  - planet 0x4eed00093: the walker's request out of the planet came at tick 748, 2.05 m past the surface, ended at tick
+    976 and came again at tick 981; the hand-over committed at fence 4 at tick 1103, 37.6 m past the surface.
+  In each one the thing then stood still (the motion of the tape ended), within its edge, so the band never ended the
+  copy. The copy's own place stands 16.9 to 35.8 m past its crossing line, and the rigs' reach is 8.906 m.
+- (d) WHAT F8-6 AND F8-7 DO FOR SUCH A COPY: F8-6 (a stick's age bound) does nothing: the stick stayed live during the
+  hold (the gateway's link to the source stayed whole), so the late walk is lawful. F8-7 does nothing: the copy is a
+  picture copy, so it asks for its thing's head once in each period of the max grace, but the head names the live
+  registrar at the copy's own fence with a live lease, so neither rule (b1) nor rule (b2) acts. By design: a live
+  registrar ends its copies by its own band.
+- (e) THE ARRIVING POSE'S FRAME NAMES THE SEAM (the receiver's conversion, `conversion::place_arriving_motion`): a pose
+  that arrives in the destination's own frame is the downward case (the source, the parent, subtracted where it put
+  this child); a pose that arrives in a direct child's frame is the upward case (the child shipped its own number). So
+  in both cases the arriving pose is measured in the frame of the CHILD realm of the crossing, whose bound is the seam,
+  and the receiver holds that realm's region (its own, or its direct child's: `RealmRegions`). A re-home's pose goes
+  through the same conversion (`saga_arms::re_home_occupant`).
+- (f) THE REACH (`kinds::stated_reach_m`, S1.9 part 3): the walker's `window_travel_m`, from its step's end state. The
+  rigs' walker with the rig's suit states 8.906 m, moving at its cruise or holding still; the home planet's walker 11.3
+  m at a walk; a suit at its boost 202.7 m.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE LANDING STATES HOW LATE IT IS (`conversion::past_the_line_m`): before the conversion, the receiver measures
+  the arriving pose against the bound of the realm in whose frame it is measured: the signed distance `s` from that
+  realm's shape (`Boundary::signed_distance`, in its own frame, centred on its origin). Upward (the pose in a direct
+  child's frame): `late = s − outset`. Downward (the pose in the destination's own frame): `late = −s − inset`. `None`
+  where the receiver holds no region of that frame (a shard whose forest is not planted). A negative value is a landing
+  before the line (a re-home back into the realm that the thing left) and never ends a copy.
+- (b) THE REGISTRATION KEEPS IT: the dot keeps its last crossing's lateness from the landing to the promote
+  (`Dot::late_m`; set at the crossing's first apply, `apply_crossing`; read once by `promote_apply`), and the
+  registration keeps it (`GhostNeighbor::late_m`). A re-home measures its own pose and registers it with the same field.
+- (c) THE FIRST WATCH (`watch_copy`, where it fixes the edge): a copy whose landing stands farther past its crossing
+  line than the reach that the dot states there goes now. The sweep sends the delete with the registration's fence, the
+  registration ends, and the sweep counts it (`ghost_band_late`). Otherwise the edge is fixed as today.
+- ★ (a) CORRECTED BEFORE ANY RUN (read in the code on `71ac36de` while the scaffold was written; NOT RUN): the band does
+  not read the metric distance on every shape. On a box (`Boundary::Aabb`) it holds a member over the box widened by
+  its outset ON EACH AXIS (`vd_core::geometry::aabb_member_swept`), so at an edge or a corner its line stands where the
+  largest excess on one axis passes the outset, and the metric distance (`Boundary::signed_distance`) reads farther
+  there, up to √3 times at a corner. On the vd-sim rig's band (100 m out), an on-time crossing at a box's corner, 0.5 m
+  past the line on each axis, would read 74.07 m late, and its copy would go at the first watch. So the measure reads
+  the band's own distance `d`, a new call of the shape (`Boundary::band_distance`, vd-core): a shell's `|p| − r` (its
+  metric distance), a box's largest excess on one axis `max_i(|p_i| − half_i)`, a rotated box's metric distance (the
+  band's decimal arm reads that one, `region_verdict`). Upward `late = d − outset`; downward `late = −d − inset`. Inside
+  a box the two distances agree, so only an upward crossing at an edge or a corner of a box changes. Example: a player
+  steps out of a station's box-shaped volume at its corner, on time; the band's distance reads 0.5 m past the line,
+  the metric distance 74.07 m, so without the correction the station's copy of the player would vanish at once.
+- ★ THE FIRST WATCH'S TICK (read in the code on `71ac36de`, NOT RUN): an arrival holds until its first stick and
+  states its reach at its first step, which comes in its promote's own tick (`step_walkers` runs before
+  `feed_source_ghosts` in each tick, `stub/register.rs`), so the first watch of a promoted walker is in its promote's
+  tick, after the take-over proof (`GhostFlow::SpawnV2`) that the promote sends. The gates read it there. ★ FAILED AS
+  WRITTEN at the first run of the build (item 9): an arrival steps its gap from its record's tick to the realm's tick,
+  and in the vd-sim rig the universe clock stands at tick 100, the crossing's stamp, so the gap at the promote is zero
+  steps; the walker's first step, its first stated reach and the copy's first watch come in the tick after the promote.
+  Where the clock moves (every shard of a running world), the gap is at least one step and the first watch is in the
+  promote's tick. The gates are corrected to the tick after the promote, with the watch of the promote's tick counted
+  as one with no reach stated (`ghost_band_unstated`).
+- ★ THE REGISTERED CURE'S FORM (written with the records, after the runs; it changes no part and no prediction):
+  D-PHYS-1 (aaaaaa) named its cure "the band's anchor at the seam". The build keeps the copy's anchor at its landing
+  (the copy's own place, FG-2) and measures, at the landing, how far that anchor stands past the seam's line; at the
+  first watch a copy whose anchor stands farther from the line than the reach goes. That is the band measured from the
+  seam at its first watch. Moving the anchor itself to the seam would also move the edge of every on-time copy by the
+  gap's catch-up, which item 1's seamless condition keeps as today.
+- WHY THE LINE AND NOT THE SURFACE: an on-time crossing commits just past its line, and THE world's bands grow with the
+  body (fact (b)), so a large body's line stands far from its surface. Measured from the line, every on-time crossing
+  keeps today's band at every scale, and only a late crossing changes.
+- WHY THE FIRST WATCH: the copy's place does not move (no pose feeds it, FG-2), and the first watch is the first time
+  that the registrar holds the thing's own reach. A thing that lands farther past the line than it can travel in the
+  window cannot come back over the seam within the window, so its copy is no return target and no picture at the seam.
+
+**4. The gates** (each one written before its run, with its prediction on `71ac36de` with the scaffold). The scaffold:
+the fields, the counter and the measure's signature returning `None`, the calls wired, and no test at the first watch.
+- vd-sim (new, `stub/tests/late_landing.rs`; the rig's forests of `stub/tests/mod.rs`: the DOCK forest, System 7 (a 100
+  km shell) ⊃ Planet 42 (a 1 000 m shell at System 7's origin), and the ESCAPE forest, System 77 ⊃ System 7 (a 1 000 m
+  shell); the bands 50 m in and 100 m out; the walker states 8.906 m; the source `FIRST`):
+  - 1. G-LATE-LINE (the measure), on a star system's and a planet's shard kind with equal readings (HR4): (i) upward, a
+    pose in Planet 42's frame 1 130 m from its centre: 30.0 m (±1 mm); 1 100.5 m: 0.5 m; (ii) downward, a pose in System
+    7's frame 920 m from its centre in the escape forest: 30.0 m; 949.5 m: 0.5 m; (iii) downward in the escape forest, a
+    pose 1 030 m from System 7's centre (a landing back outside the bound): −80.0 m; (iv) the default rig (no forest):
+    `None`. PREDICTED on the scaffold: (i) to (iii) FAIL (`None`), (iv) PASSES. After the build: all PASS.
+  - 2. G-LATE-UP, on both kinds: the dock forest; a walker crosses out of Planet 42 into System 7 and is promoted at
+    fence 2. (a) LATE: it lands 30 m past the line; the registration holds 30.0 m; at the first tick where the walker
+    states its reach, one delete with fence 2 goes to `FIRST`, the registration ends, and `ghost_band_late` is 1 and
+    `ghost_band_exits` 0; the next tick sends nothing. (b) ON TIME: it lands 0.5 m past the line; no delete for 100
+    ticks of a still walker; the edge is the distance from the anchor at the first watch plus 8.906 m. PREDICTED on the
+    scaffold: (a) FAILS (no delete), (b) PASSES. After the build: both PASS.
+  - 3. G-LATE-DOWN, on both kinds: the escape forest; a walker crosses into System 7 from System 77. (a) LATE: 30 m past
+    the line inside; one delete at the first watch, as gate 2 (a). (b) ON TIME: 0.5 m; no delete for 100 ticks.
+    PREDICTED on the scaffold: (a) FAILS, (b) PASSES. After the build: both PASS.
+  - 4. G-LATE-REHOME, on both kinds: the dock forest; a re-home of the walker from `FIRST` at fence 2 lands it 30 m past
+    the line in Planet 42's frame, and its input slot joins it; at the first watch one delete with fence 2 goes to
+    `FIRST` (`ghost_band_late` 1). PREDICTED on the scaffold: FAILS (no delete). After the build: PASSES.
+  - ★ ADDED WITH THE CORRECTION OF ITEM 3 (a), before any run:
+    - 0. G-BAND-DISTANCE (vd-core, the tests of `geometry.rs`): a shell of 1 000 m at (1 130, 0, 0): 130.0 m; a box of
+      half 200 m at (300.5, 0, 0): 100.5 m, at its corner (300.5, 300.5, 300.5): 100.5 m, inside at (150, 20, −30):
+      −50.0 m; a rotated box (90° about z) of half 200 m at (300.5, 300.5, 300.5): its metric distance, √3 × 100.5 =
+      174.0711 m (each ±1 µm). PREDICTED on the scaffold (the call reads today's metric distance): the box's corner
+      FAILS (174.0711 m), the rest PASS. After the build: all PASS.
+    - 1 (v): the BOX forest (System 7 ⊃ Planet 42 as a box of half 200 m at System 7's origin, `child_region_aabb`):
+      upward, a pose in Planet 42's frame at (300.5, 300.5, 300.5): 0.5 m (the metric distance would read 74.0711 m);
+      (vi): the dock forest with Planet 42's region under another frame (`PlanetCentered { planet_seed: 43 }`), a pose
+      in Planet 42's own frame: `None`; (vii): the default rig, a crossing addressed to Planet 99, a realm that this
+      shard does not hold: `None`. PREDICTED on the scaffold: (v) FAILS (`None`), (vi) and (vii) PASS. After the build:
+      all PASS.
+    - 2 (c) ON TIME AT A BOX'S CORNER: the box forest; the walker lands at (300.5, 300.5, 300.5) in Planet 42's frame,
+      0.5 m past the line on each axis; no delete for 100 ticks. PREDICTED on the scaffold and after the build: PASSES.
+  - ★ HOW THE GATES READ (written with their code, before any run): the first watch of a late copy ends its registration
+    in the promote's tick, so gates 2 (a) and 3 (a) read the lateness on the DOT after its landing (30 m), not on the
+    registration; an on-time run reads it on both (0.5 m). The scaffold's measure gives `None` there, so on the scaffold
+    each gate's first assert stops it, and the parts that the predictions name (the deletes, the counts, the edge) are
+    read from the gate's printed reading. Each gate compares its readings on the two shard kinds bit for bit (HR4).
+- vd-tests (the sweep, `crossing_sweep_e2e.rs`):
+  - 5. The N4 pin (planet 0x4eed0002c, H29's tape). PREDICTED: red by N4 on the scaffold (RUN on `71ac36de`: red by N4),
+    PASSES after the build.
+  - 6. THE SWEEP's RUN 35 (run 34's 600 seeds): no N4 line; 3 red seeds (the N3 seeds 0x5eed0001b, 0x5eed000b7 and
+    0x5eed0010e), each with a registered item. An earlier delete moves the fabric's stream, so the band is 3 ± 8 red
+    seeds, and each new red seed is explained.
+- The older suites, after the build: vd-sim whole, vd-node, vd-harness, vd-connection-plane, the matrix, the pins,
+  vd-tests whole, clippy and the format. PREDICTED: vd-sim 974 and the new gates PASS (no older test lands a walker
+  past a planted line and then reads its copy: two older tests plant a forest and promote in one body, and both
+  promote a hull, which makes no copy); vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS; the matrix 62 PASS
+  and M4 (f) as registered; the pins 25 PASS; vd-tests whole 236 PASS and 3 red by design (M4 (f) and the two of
+  `frame_conversion_e2e`).
+
+**5. The cost, and what a crash loses.**
+- A LANDING: one lookup of a region by its realm and one signed distance, once for each crossing and each re-home of an
+  occupant; nothing at a tick.
+- A DOT: 16 bytes more (`Option<f64>`); a registration: 16 bytes more. Example: 10 000 players on one shard, 160 KB.
+- A WATCH: one comparison, once for each registration, at its first watch.
+- NO MESSAGE IS NEW: the delete exists; a late copy's delete goes earlier.
+- WHAT A CRASH LOSES: the lateness is in RAM, as the registration is. A crash of the registrar loses the registration,
+  as before, and the source's copy then leaves by F8-7's rules and F7-9's end. A crash of the source loses only its
+  copy. The orchestrator and a gateway hold none of it.
+
+**6. The controls** (each one predicted before its run, after the build).
+- (1) The test at the first watch off: gates 2 (a), 3 (a) and 4 FAIL; the N4 pin is red by N4.
+- (2) The crossing's landing keeps no lateness (`apply_crossing` writes `None`): gates 2 (a) and 3 (a) FAIL, gate 4
+  PASSES (a re-home measures its own pose); the N4 pin is red by N4.
+- (3) The surface in place of the line (`late = |s|`): gates 2 (b) and 3 (b) FAIL (an on-time landing in the vd-sim rig
+  stands 100.5 m and 50.5 m from the surface, past the reach), and gate 1 FAILS.
+- (4) ★ ADDED WITH THE CORRECTION OF ITEM 3 (a): the metric distance in place of the band's (`band_distance` reads
+  `signed_distance`): G-BAND-DISTANCE's corner, gate 1 (v) (74.0711 m) and gate 2 (c) (a delete at the first watch)
+  FAIL; the rest PASS.
+- ★ HOW THE CONTROLS ARE READ (written before their runs): gates 2 (a) to (c) run in one test, which stops at its first
+  failed check, so each part that a control predicts after a stop is read from the gate's printed reading. Control (3)
+  also makes (c) delete at its first watch (the surface's distance at the corner is 100.5 m, past the reach); the test
+  stops at (b), so (c) is read from the reading. Controls (1) and (2) run the N4 pin too.
+
+**7. What stays registered.**
+- A copy whose crossing landed within its reach of the line keeps today's band: it stays while its thing stands within
+  its edge, at most the reach plus the gap's travel from the line.
+- A thing that states no reach (the seat's interim, (aaa)) keeps its copy, as before.
+- A late landing whose thing departs before its first watch keeps its copy until its dot leaves (`watch_copy`'s skip),
+  as before.
+
+**8. The order of the work.**
+- The scaffold and the gates; the red runs on the scaffold (gates 1 to 5; gate 6 is run 34); the build (the three
+  parts); the gates, the controls, the older targeted tests, the sweep's run 35, clippy and the format; then the
+  records.
+
+**9. The build and its runs.** (Written after the runs; COMMITTED AND PUSHED on PH79's word.)
+- THE RED RUNS ON THE SCAFFOLD (RUN; the scaffold of item 4 with the box's correction: the fields, the counter, the
+  measure returning `None`, the band's distance reading today's metric distance, the calls wired, no test at the first
+  watch):
+  - G-BAND-DISTANCE FAILED at the box's corner alone (174.0711 m), and its four other cases PASSED, as predicted.
+  - G-LATE-LINE read `None` in every case: (i) to (iii) and (v) FAILED, (iv), (vi) and (vii) PASSED, as predicted.
+  - G-LATE-UP: (a) sent no delete in 100 ticks (FAILED, as predicted); (b) and (c) sent no delete, the registration's
+    edge was 8.906 m (the still walker's reach) and nothing was counted (their predicted parts PASSED; their lateness
+    `None`, the scaffold's measure). G-LATE-DOWN: (a) FAILED and (b) PASSED in its parts, as predicted. G-LATE-REHOME
+    sent no delete (FAILED, as predicted). In each run the take-over proof went to `FIRST` in the promote's tick.
+  - THE N4 PIN (gate 5) on the scaffold: red by N4, as predicted (the walker keeps a copy on node 3 at tick 2114, a
+    ghost at fence 6, 19.4 m from the seam).
+- THE BUILD (the three parts of item 3, with the box's correction): the band's own distance
+  (`vd_core::geometry::Boundary::band_distance`); the measure (`stub::conversion::past_the_line_m`, before the
+  conversion, in a crossing's landing and a re-home); the lateness on the dot from its landing to its promote
+  (`Dot::late_m`), on a buffered crossing (`PendingCrossing`), on a held envelope (`HeldArrival`) and on the
+  registration (`GhostNeighbor::late_m`); the test at the first watch (`ghost::late_past_reach`) and its counter
+  (`ghost_band_late`).
+- THE GATES AFTER THE BUILD (RUN):
+  - G-BAND-DISTANCE PASSES: 130.0, 100.5, 100.5, −50.0 and 174.0711 m.
+  - G-LATE-LINE PASSES: 30.0, 0.5, 30.0, 0.5, −80.0 m, `None`, 0.5 m, `None`, `None`, the same bits on both shard kinds.
+  - G-LATE-UP and G-LATE-DOWN FAILED AT THEIR FIRST RUN IN ONE CLAUSE (FAILED AS WRITTEN): each late copy went as
+    predicted (one delete with fence 2, the registration ended, counted as late, nothing after it), but in the tick
+    after the promote, not in the promote's tick (item 3's note on the first watch's tick). The cause, read in the
+    rig's code: the vd-sim rig's universe clock stands at tick 100, the crossing's stamp, and an arrival steps its gap
+    from its record's tick to the realm's tick, so at its promote it takes no step and states no reach (the sweep counts
+    that watch in `ghost_band_unstated`), and its first step comes in the next tick. CORRECTED: the gates read the
+    delete in the tick after the promote and the promote's watch counted unstated (1). Then they PASS: late, the dot
+    30.000 m, the delete in the tick after the promote, the counts (late 1, past the edge 0, unstated 1); on time, the
+    dot and the registration 0.500 m, the edge 8.906 m (the still walker's reach), the counts (0, 0, 1); at a box's
+    corner, 0.500 m and no delete in 100 ticks; the same bits on both shard kinds.
+  - G-LATE-REHOME PASSES: one delete with fence 2 (in the tick after the re-home), counted as late, the same bits on
+    both shard kinds.
+  - THE N4 PIN (gate 5) PASSES, as predicted.
+- THE CONTROLS (RUN; each one restored after its run, the four files equal to the build byte for byte):
+  - (1) The test at the first watch off: gates 2 (a), 3 (a) and 4 FAILED (no delete), gate 1 PASSED, and the N4 pin was
+    red by N4 (the copy on node 3, 19.4 m from the seam), as predicted.
+  - (2) The crossing's landing keeps no lateness: gates 2 (a) and 3 (a) FAILED (the dot's lateness `None`, no delete),
+    gates 1 and 4 PASSED (a re-home measures its own pose), and the N4 pin was red by N4, as predicted.
+  - (3) The surface in place of the line: gate 1 FAILED (130.0, 100.5, 80.0, 50.5, 30.0 m, `None`, 100.5 m, `None`,
+    `None`), as predicted. Gates 2 and 3 stopped at (a)'s check of the lateness (130 m and 80 m, the surface's distance;
+    NOT PREDICTED by name: the control changes the value that (a) reads). Their readings show (a) deleted, and (b) and
+    (c) deleted at their first watch (FAILED, as predicted). Gate 4 PASSED.
+  - (4) The metric distance in place of the band's: G-BAND-DISTANCE FAILED at the box's corner (174.0711 m), gate 1
+    FAILED at (v) alone (74.0711 m), gate 2 FAILED at (c) (a delete at the first watch), and gates 3 and 4 PASSED, as
+    predicted.
+- THE OLDER SUITES (RUN, after the build): vd-core 427 PASS with its integration tests; vd-sim 978 PASS (974 and the
+  four new gates, as predicted); vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS, as predicted; the matrix
+  62 PASS and M4 (f) red as registered (a pilot states no reach, so F8-8 does not act on that copy, item 7); the pins 25
+  PASS, as predicted; vd-tests whole 236 PASS and 3 red by design (M4 (f) and the two of
+  `frame_conversion_e2e`), as predicted. The first run of vd-tests whole stopped at the matrix's registered red, because
+  its command left out `--no-fail-fast` (a fault of the command, not of the build); it ran again with it. Clippy's first
+  run (`-D warnings` on vd-core, vd-sim and vd-tests) FAILED on one complex type in the new test file (NOT PREDICTED),
+  CORRECTED by a type alias; then clippy and rustfmt on each changed file are clean, and the four new gates PASS again.
+- THE SWEEP's RUN 35 (RUN; run 34's 600 seeds): 3 red seeds, each with a registered item (N3 in 3: 0x5eed0001b,
+  0x5eed000b7 and 0x5eed0010e), and no N4 line; the five N4 seeds of run 34 are green, and no seed is newly red, as
+  predicted.
+- THE COST (read in the code, NOT MEASURED; F8-8 adds no path at each tick): one lookup of a region by its realm and one
+  distance at each landing of an occupant and at each re-home; 16 bytes more on a copy and on a registration (an
+  `Option<f64>` each); one comparison at a registration's first watch; no new message (a late copy's delete goes at its
+  first watch). WHAT A CRASH LOSES: as item 5; the lateness is in RAM with the dot and the registration.
+- REGISTERED: (aaaaaa) CURED. Item 7's limits stay: an on-time copy keeps today's band; a thing that states no reach
+  keeps its copy ((aaa); M4 (f)); a late landing whose thing departs before its first watch keeps its copy until its
+  dot leaves. Nothing new. Owed: HR5's coverage of F8-8, and the cluster gates (B74). NEXT (§3.88 section 9 item 6, as
+  amended by PH77): class 1, F8-10 ((hhhhhhh): a loose thing that leaves a hull's realm before that realm hears its new
+  parent is lost), its design first.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

@@ -208,6 +208,7 @@ pub(crate) fn on_gateway_msg(
                     before_bytes: None,
                     // ★ F7-4: a login is placed by no hand-over.
                     placed_by: None,
+                    late_m: None,
                 }
             };
             if fresh {
@@ -554,6 +555,7 @@ fn adopt_input_slot(
             before_bytes: None,
             // ★ F7-4: an input slot waits for its promote, which sets it.
             placed_by: None,
+            late_m: None,
         };
         dots.0.insert(session, slot);
     }

@@ -1377,6 +1377,7 @@ fn slice4a_nonzero_cell_is_carried_unchanged_and_the_offset_crossing_still_fires
             prev_offset: LatticePos::from_metres(offset_inside, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
+            late_m: None,
         },
     );
     let mut all: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();

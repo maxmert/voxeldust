@@ -209,6 +209,10 @@ pub struct StubStats {
     /// since its arrival: today a player aboard a hull that flies on its stick, the seat's interim). The copy stays;
     /// counted once a sweep.
     pub ghost_band_unstated: u64,
+    /// ★ DEST (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): a copy whose crossing landed farther past
+    /// its line than the reach that its thing states at the first watch. The sweep deleted the copy on the source with
+    /// the registration's own fence and ended the registration.
+    pub ghost_band_late: u64,
     /// ★ SOURCE (S1.9 part 3; §3.48 item 5): a delete REFUSED because a return crossing landed on the copy and waits for
     /// its promote (the delete's fence is older than the fence the landing recorded on the dot). The copy stays.
     pub ghost_despawn_refused_landed: u64,

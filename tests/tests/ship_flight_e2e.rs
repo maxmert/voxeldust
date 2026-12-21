@@ -208,6 +208,7 @@ fn pilot() -> vd_sim::stub::Dot {
         prev_offset: pos,
         before_bytes: None,
         placed_by: None,
+        late_m: None,
     }
 }
 

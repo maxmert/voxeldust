@@ -285,6 +285,7 @@ pub(crate) fn adopt_exterior(
         pose,
         spin,
         state,
+        late_m,
     } = *arrival;
     if applied.is_applied(transfer, step_id) {
         // A redelivery: the journal holds the step, so it is acknowledged again below and adopted no second time.
@@ -310,6 +311,7 @@ pub(crate) fn adopt_exterior(
                 pose,
                 spin,
                 state: state.to_vec(),
+                late_m,
             }),
             waits.now,
             stats,

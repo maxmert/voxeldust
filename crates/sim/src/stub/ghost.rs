@@ -58,6 +58,10 @@ pub struct GhostNeighbor {
     /// ★ THE COPY'S EDGE, metres from the anchor (§3.48 item 3): fixed once, at the first sweep where the dot states its
     /// reach — its distance from the anchor then (the gap's catch-up) plus that reach. `None` until then.
     pub edge_m: Option<f64>,
+    /// ★ HOW FAR PAST ITS CROSSING LINE THE THING LANDED, metres (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item
+    /// 3 (b)): the promote's crossing or the re-home's own measure; `None` where it was not measured. The first watch
+    /// ends the copy where it passes the reach that the thing states there ([`watch_copy`]).
+    pub late_m: Option<f64>,
 }
 
 /// DEST-side ghost FEED registry (1d.5b.3b): for each entity this shard OWNS, the ghost-host
@@ -325,6 +329,12 @@ pub(crate) fn feed_source_ghosts(
 /// - **The edge**, fixed once at the first watch where the dot states its reach (by its row of the table of kinds): its
 ///   distance from the anchor then plus that reach. A dot that states no reach keeps its copy (`ghost_band_unstated`).
 ///   Past the edge: delete (`ghost_band_exits`).
+/// - ★ **A late landing** (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): at the first watch, a copy
+///   whose crossing landed farther past its line than the reach that the dot states there goes now (`ghost_band_late`):
+///   its thing cannot come back over the seam within the window, so the copy is no return target and no picture at the
+///   seam. Example: a player's hand-over out of the planet waited while System 7's shard was cut off, and the player
+///   walked on; the crossing landed 17.15 m past the line, farther than the player's 8.906 m, so System 7 deletes the
+///   planet's copy at its first watch.
 ///
 /// **Example.** A chain: a player walks from Planet 7 into System 7 and on into the galaxy. The galaxy's sweep deletes
 /// System 7's copy past its edge; then System 7's watch finds the player's dot gone and deletes Planet 7's copy.
@@ -343,7 +353,12 @@ fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubS
         .delta_m(neighbor.anchor, dot.pose.frame.tier())
         .length();
     if neighbor.edge_m.is_none() {
-        neighbor.edge_m = super::kinds::stated_reach_m(dot).map(|reach| from_anchor + reach);
+        let reach = super::kinds::stated_reach_m(dot);
+        if late_past_reach(neighbor.late_m, reach) {
+            stats.ghost_band_late += 1;
+            return true;
+        }
+        neighbor.edge_m = reach.map(|reach| from_anchor + reach);
     }
     match neighbor.edge_m {
         None => {
@@ -356,6 +371,15 @@ fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubS
         }
         Some(_) => false,
     }
+}
+
+/// ★ Whether a landing stood farther past its crossing line than the reach that its thing states (F8-8; the step 1
+/// plan's §3.108 item 3 (c)). A lateness or a reach that is not stated never ends a copy, and a landing before the line
+/// (a negative lateness) never passes a reach. Monomorphic, one expression.
+fn late_past_reach(late_m: Option<f64>, reach_m: Option<f64>) -> bool {
+    late_m
+        .zip(reach_m)
+        .is_some_and(|(late, reach)| late > reach)
 }
 
 /// Whether a dot is a RETAINED source ghost (1d.5b.3b): a granted, non-departing `Ghost` whose

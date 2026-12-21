@@ -15675,6 +15675,14 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   on by N12's held stick while its crossing waits, and the crossing commits late, far past the seam. The planet's N11
   pin (seed 0x4eed0003f) is red by N4 now: its crossing commits 19.8 m past the seam, and System 7 keeps the walker's
   ghost there.
+  ★ CURED BY F8-8 (2026-12-21, PH78's build; the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's
+  word): the landing states how far past its crossing line it stands (`conversion::past_the_line_m`: up out of a child,
+  the band's own distance from the child's bound less the outset; down into the realm, its distance inside its own bound
+  less the inset; `Boundary::band_distance` reads a box's largest excess on one axis), the dot keeps it to its promote,
+  the registration keeps it, and at the first watch a copy whose landing stood farther past the line than the reach that
+  the thing states there goes (`ghost_band_late`). The registered form, "the band's anchor at the seam", is taken at the
+  first watch only (§3.108 item 3), so every on-time copy keeps today's band. RUN: the N4 pin PASSES (red before), and
+  the sweep's run 35 has no N4 line (5 seeds before). Its limits stay registered (§3.108 item 7).
   (bbbbbb) N5, A PLAYER LOST AT ITS PROMOTE (S0; RUN, 3 seeds of run 13; three pins red). Example: a player walks from
   System 7 into the galaxy, and the galaxy's shard crashes during the crossing. Its new life holds no copy of the
   player, but it acknowledges the promote (`on_saga_promote` acknowledges each promote), and the hand-over releases the
@@ -16315,6 +16323,23 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Example: 10 000 players stand on the home planet, and at each beat the planet's shard passes over their copies three
   times.
   ⬜ NOT RUN: HR5's coverage of F8-7, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH78's build; the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's word): F8-8,
+  A COPY WHOSE CROSSING LANDED FAR PAST ITS LINE (the measure `conversion::past_the_line_m`; the band's own distance
+  `Boundary::band_distance` in vd-core; the lateness on the dot, on a buffered crossing, on a held envelope and on the
+  registration; the first watch's test `ghost::late_past_reach`; the counter `ghost_band_late`). (aaaaaa) CURED. No
+  field, arm, value or minor on the wire, no row and no new kind of message. ★ CORRECTED BEFORE ANY RUN: the measure
+  reads the band's own distance, not the metric distance, which would read an on-time crossing at a box's corner 74 m
+  late on the vd-sim rig's band. The red run on the scaffold: each gate FAILED or PASSED as predicted, and the N4 pin
+  was red by N4. After the build G-LATE-UP and G-LATE-DOWN FAILED AS WRITTEN in one clause (the first watch came in the
+  tick after the promote: the vd-sim rig's universe clock stands at the crossing's stamp, so an arrival's gap at its
+  promote is zero steps), CORRECTED; then all gates PASS on both shard kinds and the N4 pin PASSES; the four controls
+  FAILED as predicted (control (3)'s stop at (a) NOT PREDICTED by name); the sweep's run 35: 3 red seeds (N3), no N4
+  line, as predicted; vd-sim 978, vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 236 PASS
+  and 3 red by design; the matrix 62 PASS and M4 (f) as registered; clippy's first run FAILED on one complex type in the
+  new test file (NOT PREDICTED), CORRECTED; then clippy and rustfmt clean. The cost (read in the code, NOT MEASURED; no
+  path at each tick): one region lookup and one distance at each landing and re-home, 16 bytes more a copy and a
+  registration, one comparison at a first watch.
+  ⬜ NOT RUN: HR5's coverage of F8-8, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

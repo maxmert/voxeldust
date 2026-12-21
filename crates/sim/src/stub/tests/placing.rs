@@ -493,6 +493,7 @@ fn held_step(transfer: u128, fence: u64) -> PlacingStep {
         pose: hull_pose(300.0),
         spin: DVec3::ZERO,
         state: hull_bytes(RealmId::Ship(entity)),
+        late_m: None,
     })
 }
 

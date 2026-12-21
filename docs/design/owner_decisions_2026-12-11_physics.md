@@ -4417,3 +4417,82 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example (N4, as registered): a player walks out of the home planet's realm while System 7's computer cannot answer,
   and a picture of that player stays on the planet, 19 m past the realm's edge.
+
+### PH78's build: F8-8, N4 ((aaaaaa)): a copy whose crossing landed far past its line (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH79's word)
+
+- The track's build under PH78's PROCEED (the step 1 plan's §3.108). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data
+  crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is named: the rule reads the bound and
+  the band that the containment reads, and the reach that the thing's own law states.
+- ★ THE DESIGN'S FACTS (§3.108 item 2, RUN on run 34's five N4 seeds): in each one a cut held the hand-over while its
+  source kept stepping the thing by its live stick, so the crossing committed 16.9 to 35.8 m past its crossing line, and
+  the copy at the seam stood there; the thing then stood within its edge, so the band never ended the copy. F8-6 and
+  F8-7 do nothing there (the stick was live; the head named the live registrar).
+- ★ (a) THE LANDING STATES HOW LATE IT IS (`stub::conversion::past_the_line_m`): before the conversion, while the pose's
+  frame still names the seam, the receiver measures the pose against that realm's bound: up out of a direct child, the
+  band's distance from the child's bound less the band's outset; down into the destination, its distance inside its
+  own bound less the band's inset. ★ CORRECTED BEFORE ANY RUN: the distance is the band's own
+  (`vd_core::geometry::Boundary::band_distance`): a shell's metric distance, a box's largest excess on one axis (the
+  band holds a box widened on each axis), a rotated box's metric distance. The metric distance would read an on-time
+  crossing at a box's corner 74 m late on the vd-sim rig's band.
+- ★ (b) THE REGISTRATION KEEPS IT: the dot keeps its crossing's lateness from its landing to its promote
+  (`Dot::late_m`; a buffered crossing and a held envelope keep it too), and the promote gives it to the copy's
+  registration (`GhostNeighbor::late_m`). A re-home measures its own pose.
+- ★ (c) THE FIRST WATCH: a copy whose landing stood farther past its line than the reach that the thing states there
+  goes at its first watch (`ghost::late_past_reach`; the counter `ghost_band_late`). Otherwise the edge is fixed as
+  today, so every on-time crossing keeps today's band at every scale.
+- THE RUNS: on the scaffold each gate FAILED or PASSED as predicted, and the N4 pin was red by N4. After the build
+  G-LATE-UP and G-LATE-DOWN FAILED AS WRITTEN in one clause: each late copy went as predicted, but at the tick after the
+  promote. The cause: the vd-sim rig's universe clock stands at the crossing's stamp, so an arrival's gap at its promote
+  is zero steps and its first stated reach comes a tick later; where the clock moves, the first watch is in the
+  promote's tick. CORRECTED (the exact tick and one unstated watch); then G-BAND-DISTANCE, G-LATE-LINE, G-LATE-UP,
+  G-LATE-DOWN and G-LATE-REHOME PASS on both shard kinds with the same bits, and the N4 pin PASSES. The four controls
+  FAILED as predicted; control (3) stopped gates 2 and 3 at (a)'s check of the lateness (NOT PREDICTED by name). ★ THE
+  SWEEP's RUN 35 (run 34's 600 seeds): 3 red seeds (N3 in 3; 8 before), each with a registered item, and no N4 line, as
+  predicted. vd-sim 978, vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 236 PASS and 3 red
+  by design (235 and 4 before); the matrix 62 PASS and M4 (f) as registered; clippy's first run FAILED on one complex
+  type in the new test file (NOT PREDICTED), CORRECTED; then clippy and rustfmt clean.
+- THE COST AND THE CRASH (read in the code, NOT MEASURED; no path at each tick): one region lookup and one distance at
+  each landing and re-home of an occupant; 16 bytes more a copy and a registration; one comparison at a registration's
+  first watch; no new message. A crash of each machine loses what it lost before: the lateness is in RAM with the dot
+  and the registration.
+- Registered: (aaaaaa) CURED. Item 7's limits stay (an on-time copy keeps today's band; a thing that states no reach
+  keeps its copy, M4 (f); a late thing that departs before its first watch keeps its copy until its dot leaves).
+  Nothing new. Owed: HR5's coverage of F8-8, and the cluster gates (B74). NEXT (§3.88 section 9 item 6, as amended by
+  PH77): class 1, F8-10 ((hhhhhhh): a loose thing that leaves a hull's realm before that realm hears its new parent is
+  lost), its design first.
+- Example: a player walks out of the home planet's realm while System 7's computer cannot answer, and the player walks
+  on while the crossing waits. The crossing lands 17 m past the line, farther than the player can go in the window
+  (8.906 m on the rig), so System 7 deletes the planet's copy of the player at its first watch. Before F8-8, a picture
+  of the player stayed on the planet, 19 m past the realm's edge.
+
+## PH79. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH78's build (F8-8, N4 ((aaaaaa)): a copy whose crossing landed far past its
+  line) and its question ("May I commit F8-8 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push and
+  proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH78's build, F8-8 (the step 1 plan's §3.108), with D-PHYS-1 (aaaaaa) cured, is COMMITTED in one
+     commit and PUSHED to the track's own branch, forward from `71ac36de` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-8, each "not committed" now reads "committed and pushed on PH79's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): the next item by
+     §3.88 section 9 item 6 (amended by PH77) is class 1's F8-10, D-PHYS-1 (hhhhhhh), A LOOSE THING THAT LEAVES A HULL'S
+     REALM BEFORE THAT REALM HEARS ITS NEW PARENT IS LOST: a hull's realm names its parent from its own lineage, and the
+     lineage changes only when the new parent's statement lands; in the time between, a loose thing that leaves the hull
+     goes to the old parent, which holds the hull no more and cannot place the thing, and the hull's realm drops the
+     thing (the sweep's run 22, hull seed 0x5eed000ee). Its registered cures: the destination's refusal of an item keeps
+     the thing at its source, as for a player; or a loose thing's hand-over starts only toward the holder of its realm's
+     exterior. Its design and gates come first (the step 1 plan's §3.109), which reads first how a hull's realm learns
+     its new parent and what E-1, E-3 and R1 already do for a refused item; then its red run, then the build (PH-Q14). A
+     form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), the rule of the close for the seeds of a later phase, and the cure of (uuuuuuu). Each one waits for
+     its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((hhhhhhh), as registered): a crate floats out of a ship's door a moment after the ship flew from the galaxy
+  into System 7. The crate goes to the galaxy, which no longer holds the ship, and the crate is gone.

@@ -444,6 +444,29 @@ impl Boundary {
             Boundary::Obb { half, orient } => box_signed_distance(orient.inverse() * p, *half),
         }
     }
+
+    /// ★ THE DISTANCE THAT THE CROSSING BAND READS (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (a)):
+    /// NEGATIVE inside, positive outside, so a thing leaves a region where this passes the band's `outset` and enters
+    /// it where this passes `−inset`.
+    /// - A shell's is its metric distance, `|p| − r`.
+    /// - A box's is its largest excess on one axis, `max_i(|p_i| − half_i)`: the band holds a member over the box
+    ///   widened by the outset ON EACH AXIS (`aabb_member_swept`), so at an edge or a corner the metric distance
+    ///   ([`Self::signed_distance`]) reads farther, up to √3 times at a corner. Inside a box the two agree.
+    /// - A rotated box's is its metric distance: the band's decimal arm reads that one (`region_verdict`).
+    ///
+    /// The integer rule of the band rounds its edges to cells, so this agrees with it within one cell. Monomorphic: the
+    /// shape's branch lives here, never in a feature.
+    ///
+    /// **Example.** A player steps out of a station's box-shaped volume of half 200 m at its corner, 0.5 m past the
+    /// band's 100 m line on each axis: this reads 100.5 m, as at a face; the metric distance reads 174.07 m.
+    #[must_use]
+    pub fn band_distance(&self, p: DVec3) -> f64 {
+        match self {
+            Boundary::Shell { r } => p.length() - r,
+            Boundary::Aabb { half } => (p.abs() - *half).max_element(),
+            Boundary::Obb { .. } => self.signed_distance(p),
+        }
+    }
 }
 
 /// The distance from the origin to the farthest of a box's eight corners, where the box has half-extents
@@ -4487,6 +4510,42 @@ mod tests {
         };
         let world_p = orient * DVec3::new(1.0, 0.0, 0.0);
         assert!((obb.signed_distance(world_p) - (-1.0)).abs() < 1e-12);
+    }
+
+    /// ★ G-BAND-DISTANCE (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 4, gate 0; the red run first): the
+    /// distance that the crossing band reads on each shape — a shell's metric distance; a box's largest excess on one
+    /// axis, at a face, at its corner and inside it; a rotated box's metric distance (the band's decimal arm reads that
+    /// one). Each within 1 µm.
+    ///
+    /// **Example.** A player steps out of a station's box-shaped volume at its corner, 0.5 m past the band's line on
+    /// each axis: the band's distance reads 100.5 m from the box, as at a face; the metric distance reads 174.07 m.
+    #[test]
+    fn g_band_distance_reads_the_bands_own_distance_on_each_shape() {
+        let half = DVec3::splat(200.0);
+        let corner = DVec3::splat(300.5);
+        let readings = [
+            Boundary::Shell { r: 1000.0 }.band_distance(DVec3::new(1130.0, 0.0, 0.0)),
+            Boundary::Aabb { half }.band_distance(DVec3::new(300.5, 0.0, 0.0)),
+            Boundary::Aabb { half }.band_distance(corner),
+            Boundary::Aabb { half }.band_distance(DVec3::new(150.0, 20.0, -30.0)),
+            Boundary::Obb {
+                half,
+                orient: DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
+            }
+            .band_distance(corner),
+        ];
+        eprintln!("G-BAND-DISTANCE READING: {readings:?}");
+        let want = [130.0, 100.5, 100.5, -50.0, 3.0_f64.sqrt() * 100.5];
+        let near: Vec<bool> = readings
+            .iter()
+            .zip(want)
+            .map(|(got, want)| (got - want).abs() <= 1.0e-6)
+            .collect();
+        assert_eq!(
+            near,
+            vec![true; want.len()],
+            "the band's own distance on each shape: {readings:?} against {want:?}"
+        );
     }
 
     #[test]
