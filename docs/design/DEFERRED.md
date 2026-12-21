@@ -15279,6 +15279,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the thing read it. It is its own slice, because the index must be exact at every change of the book (about 47
   fixtures build a book by hand) and needs its own check in the harness. F7-9's rule of (c2) adds one more search of the
   same form, at a head that names another holder. NEXT.
+  ★ PART 1 CURED BY F7-9b (2026-12-21, PH76's build; the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on
+  PH77's word): the book of copies keeps an index from each thing to its copies (`stub/copy_book.rs`, `CopyBook`), exact
+  at every change of its keys, and the thirteen searches by the thing read it (`copies_of`). RUN: G-THING-INDEX a and b,
+  the rig's check after each tick and the harness's check after each step of each shard; G-DEMOTE-COST 12.075 µs before
+  and 1.441 µs after beside 10 000 players. ⬜ PART 2 STAYS: the release of a hull passes the table of the areas of
+  interest once, and the fold of each tick that has an observer passes the same table, so its cure is the fold's own
+  cost, (qq).
   ✅ F4 BUILT AND RUN, THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (2026-12-17, PH50; the step 1 plan's §3.77 to
   §3.80; NOT A RULING; COMMITTED AND PUSHED on PH51's word): WHOEVER A COMMIT TOLD WHERE A THING WENT IS TOLD WHERE ITS
   RE-HOME TOOK IT. No new field and no new arm. The red runs FAILED as predicted, and each of the seventeen controls
@@ -16268,6 +16275,20 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the sweep turned green); clippy's first run FAILED on two findings in the new code (NOT PREDICTED), CORRECTED; clippy
   clean. The cost (MEASURED): 0.042 to 0.083 µs a pass beside 10 000 granted copies (30.2 to 34.1 µs before).
   ⬜ NOT RUN: HR5's coverage of F7-9, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH76's build; the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on PH77's word):
+  F7-9b, THE BOOK'S INDEX BY THE THING (`stub/copy_book.rs`: `CopyBook`, the first field of `Dots`, with the map and the
+  index private; only its own methods change its keys, and each one keeps the index; `Deref` to the map, read-only; the
+  search `copies_of`; the check `copies_are_indexed_by_thing`, asked by the rig after each tick and by the harness after
+  each step of each shard; the text fence G-THING-FENCE). (qqqq)'s first part CURED; its second part stays with (qq). No
+  field, arm, value or minor on the wire, no row and no message. Gates 1, 2 and 4 FAILED on the scaffold as predicted
+  and PASS; gate 9 PASSES; G-THING-COST FAILED AS WRITTEN on its rule's second part (0.134 µs beside 10 000 copies
+  against 0.024 µs beside 100; 5.894 µs on the scaffold; the tolerance NOT widened); G-DEMOTE-COST, G-BOOK-CHANGE-COST
+  and G-QUIET-TICK PASS; the four controls FAILED as predicted (control (3)'s form NOT PREDICTED); vd-sim 968, vd-node
+  299, vd-harness 124 and vd-connection-plane 323 PASS; the pins 19 PASS and 4 red by design; the sweep's run 33 is run
+  32 seed for seed and line for line (105 red seeds, each one with a registered item); vd-tests whole 228 PASS and 9 red
+  by design, test for test; clippy and rustfmt clean at their first run. The cost (MEASURED): one demote 1.441 µs beside
+  10 000 players (12.075 µs before).
+  ⬜ NOT RUN: HR5's coverage of F7-9b, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

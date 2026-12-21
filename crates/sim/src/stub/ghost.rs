@@ -157,10 +157,11 @@ pub(crate) fn on_ghost_flow(
             ..
         } => {
             let closed = close_hold_at_fence(holds, (entity, HoldRole::Source), source_fence);
+            // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone.
             let emitting_ghost = dots
                 .0
-                .values()
-                .any(|d| (d.entity == entity) & is_retained_ghost(d));
+                .copies_of(entity)
+                .any(|(_, d)| (d.entity == entity) & is_retained_ghost(d));
             match (closed & emitting_ghost, realm_fence) {
                 (true, Some(fence)) => {
                     push_entity_removed(dots, fence, entity, clock.universe_tick, outbox);
@@ -253,11 +254,12 @@ enum Removal {
 /// return's, so the copy stays and the return's promote finds it.
 #[must_use]
 fn remove_retained_ghost(dots: &mut Dots, entity: EntityId, fence: Fence) -> Removal {
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
     let Some((session, landed)) = dots
         .0
-        .iter()
+        .copies_of(entity)
         .find(|(_, d)| (d.entity == entity) & copy_of_crossing(d, fence))
-        .map(|(s, d)| (*s, fence.is_stale_against(d.entity_fence)))
+        .map(|(s, d)| (s, fence.is_stale_against(d.entity_fence)))
     else {
         return Removal::NoCopy;
     };

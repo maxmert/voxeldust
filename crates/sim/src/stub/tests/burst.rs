@@ -1197,3 +1197,83 @@ fn g_burst_c4_one_demote_of_a_player_beside_a_thousand_players() {
         );
     }
 }
+
+/// A shard of the star system's kind that holds `players` owned players, after one tick.
+fn shard_with_players(players: u32) -> Rig {
+    let mut rig = Rig::with_config_and_kind(config(), system_kind());
+    rig.grant_realm();
+    for n in 0..players {
+        insert_owned_dot(&mut rig, SessionId(u128::from(n)), c4_player(n), DVec3::ONE);
+    }
+    let _ = rig.tick(vec![]);
+    rig
+}
+
+/// The player of number `n` in the readings of F7-9b (c4's own form).
+fn c4_player(n: u32) -> EntityId {
+    EntityId::pack(EntityKind::Player, 1, 7, n)
+}
+
+/// ★ F7-9b's run of c4 at the drain alone (the step 1 plan's §3.106 item 4, gate 6): the wall time (µs) of one demote
+/// beside `players` players, as the mean of 100 that come in one drain (`process_inbound` alone), less the same drain
+/// with no message. The drain runs once with no message first, so neither reading holds the schedule's first run.
+fn demote_drain_us(players: u32) -> f64 {
+    let mut rig = shard_with_players(players);
+    let mut drain = Schedule::default();
+    drain.add_systems(crate::stub::register::process_inbound);
+    drain.initialize(&mut rig.world).expect("the shard's drain");
+    rig.world.resource_mut::<InboundBox>().0 = vec![];
+    drain.run(&mut rig.world);
+    let quiet = wall_us(|| drain.run(&mut rig.world));
+    // The leavers stand evenly in the shard's list of players, so a pass over the book reads half of it in the mean.
+    rig.world.resource_mut::<InboundBox>().0 = (0..BURST)
+        .map(|n| demote_msg(c4_player(n * (players / BURST)), Fence(2)))
+        .collect();
+    let busy = wall_us(|| drain.run(&mut rig.world));
+    assert_eq!(
+        rig.world
+            .resource::<Dots>()
+            .0
+            .values()
+            .filter(|dot| !dot.authority.holds())
+            .count(),
+        BURST as usize,
+        "each demote fenced its own owned copy"
+    );
+    (busy - quiet) / f64::from(BURST)
+}
+
+/// ★ GATE 6, G-DEMOTE-COST (F7-9b; ruling PH76; the step 1 plan's §3.106 item 4; a reading, written before its run; a
+/// release build): one demote of a player beside 100, 1 000 and 10 000 players, at the drain alone; five runs, the
+/// middle one the reading. PREDICTED: on the scaffold it grows with the players (0.5 to 3 µs beside 1 000, 5 to 30 µs
+/// beside 10 000); after the build at most 2 µs at each size, and beside 10 000 at most twice the reading beside 100.
+/// `cargo test --release -p vd-sim --lib g_demote_cost -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn g_demote_cost_one_demote_beside_ten_thousand_players() {
+    for players in [100, 1_000, 10_000] {
+        let runs: [f64; 5] = std::array::from_fn(|_| demote_drain_us(players));
+        let (middle, spread) = middle_and_spread(runs);
+        println!(
+            "G-DEMOTE-COST, one demote beside {players} players: {middle:.3} µs (the spread {spread:.3} µs)"
+        );
+    }
+}
+
+/// ★ GATE 8, G-QUIET-TICK (F7-9b; ruling PH76; the step 1 plan's §3.106 item 4; a reading, written before its run; a
+/// release build): the shard's whole tick beside 10 000 players with no message (the shard's own schedule; the rig's
+/// check of its books is not in it); five runs, the middle one the reading. PREDICTED: on the scaffold and after the
+/// build, the same within the larger of their spreads.
+/// `cargo test --release -p vd-sim --lib g_quiet_tick -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn g_quiet_tick_a_tick_with_no_change_of_the_book() {
+    let runs: [f64; 5] = std::array::from_fn(|_| {
+        let mut rig = shard_with_players(10_000);
+        wall_us(|| drop(rig.tick_with_no_check(vec![])))
+    });
+    let (middle, spread) = middle_and_spread(runs);
+    println!(
+        "G-QUIET-TICK, a tick beside 10 000 players with no message: {middle:.1} µs (the spread {spread:.1} µs)"
+    );
+}

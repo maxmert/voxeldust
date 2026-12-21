@@ -475,7 +475,8 @@ fn stood_parked(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn process_inbound(
+// ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 4, gate 6): `pub(crate)` so that a reading runs the drain alone.
+pub(crate) fn process_inbound(
     mut config: ResMut<StubConfig>,
     identity: Res<NodeIdentity>,
     clock: Res<ClockSample>,
@@ -781,10 +782,11 @@ fn process_inbound(
     // leaver-vanish the take-over proof never delivered (a logout mid-crossing) — lease-gated,
     // loud on suppression, exactly like the proof-driven emit.
     for (entity, role) in expired_holds {
+        // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone.
         let ghost_hosted = dots
             .0
-            .values()
-            .any(|d| (d.entity == entity) & is_retained_ghost(d));
+            .copies_of(entity)
+            .any(|(_, d)| (d.entity == entity) & is_retained_ghost(d));
         match (matches!(role, HoldRole::Source) & ghost_hosted, authority.0) {
             (true, Some(fence)) => {
                 push_entity_removed(&dots, fence, entity, clock.universe_tick, &mut outbox);

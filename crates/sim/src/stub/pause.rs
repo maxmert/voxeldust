@@ -148,7 +148,7 @@ pub(crate) enum RealmState {
 
 /// The stores that a pause changes, bundled so each caller stays legible.
 pub(crate) struct PauseSide<'a> {
-    pub(crate) dots: &'a mut BTreeMap<SessionId, Dot>,
+    pub(crate) dots: &'a mut crate::stub::CopyBook,
     pub(crate) driven: &'a mut MovingChildren,
     pub(crate) exterior: &'a mut ExteriorAuthority,
     pub(crate) cohosted: &'a mut CoHostedAuthority,
@@ -315,7 +315,7 @@ pub(crate) fn paused_copy_at_head(
     // ★ F7-9 (item 9, correction B): the crossings in flight here; a copy whose own crossing is in flight is its seam copy.
     in_flight: &crate::stub::RequestInFlight,
     pause: &mut RealmPause,
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (b)): a copy fenced here is a tombstone.
     tombs: &mut crate::stub::waiting::Tombstones,
     stats: &mut StubStats,

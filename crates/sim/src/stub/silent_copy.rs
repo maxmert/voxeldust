@@ -19,7 +19,6 @@
 
 use crate::runtime::ClockSample;
 use crate::stub::{Dot, RequestInFlight, StubConfig, StubStats, stick_life_ticks};
-use std::collections::BTreeMap;
 use vd_core::{NodeId, SessionId, TickId};
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp, OwnerRecord};
 
@@ -53,7 +52,7 @@ pub(crate) fn is_silent(
 /// **Example.** A player's link to the planet's shard is cut. At the next beat the player's copy asks once; the answer
 /// names the gateway, so the copy waits until the session row's deadline before it asks again.
 pub(crate) fn silent_session_reads(
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     in_flight: &RequestInFlight,
     config: &StubConfig,
     now: TickId,
@@ -93,7 +92,7 @@ pub(crate) fn on_session_head(
     config: &StubConfig,
     clock: &ClockSample,
     in_flight: &RequestInFlight,
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (a)): the index of the copies that wait.
     waiting: &mut crate::stub::waiting::WaitingCopies,
     stats: &mut StubStats,

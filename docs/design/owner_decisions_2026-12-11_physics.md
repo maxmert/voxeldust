@@ -4242,3 +4242,99 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((qqqq), as registered): one demote of a player's copy takes 1.0 to 1.3 µs beside 1 000 players, because the
   step searches the shard's book of copies for the thing.
+
+### PH76's build: F7-9b, (qqqq): the book's index by the thing (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH77's word)
+
+- The track's build under PH76's PROCEED (the step 1 plan's §3.106). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data
+  crosses a realm, so no part asks SL6. It changes no answer of any step: it changes only how a step finds the copies of
+  one thing.
+- ★ THE DESIGN'S FACTS (§3.106 item 2): a step of a player's hand-over found its thing's copy by a pass over the shard's
+  whole book of copies, which is kept by the session. Thirteen searches had that form: the grant, the landing, the
+  demote, the promote, the flush, the late re-home, the re-home's guard, the take-over proof, the retained ghost's
+  delete, a head with no record, the expired holds, the stale rule and F7-9's rule (c2). The game changes the book's
+  keys in nine places, and no code writes a copy's thing after its birth.
+- ★ (a) THE BOOK KEEPS ITS INDEX BY THE THING: `stub/copy_book.rs`, `CopyBook`, the first field of `Dots`: the map and
+  an index of one pair (the thing, the session) for each copy, both private. Only the book's own methods change its keys
+  (`insert`, `remove`, `clear` and a book built from a list), and each one keeps the index. A read goes through `Deref`
+  to the map, read-only, so the compiler refuses a change of the keys outside the book.
+- ★ (b) THE SEARCHES READ THE INDEX: each of the thirteen reads `copies_of(thing)`, the copies of one thing in the order
+  of their sessions, which is the order of the old pass. So each search finds the same copy as before, bit for bit.
+- ★ (c) THE CHECKS AND THE FENCE: the rig checks the index after each tick, and the harness after each step of each
+  shard; a text fence refuses a production line of the shard's crates that writes a copy's thing.
+- No kind of thing or realm is named: the index keys the book by the thing's id.
+- THE RUNS: gates 1, 2 and 4 FAILED on the scaffold as predicted, and gate 9 PASSED as predicted; after the build all
+  four PASS. The readings in a release build (another session also loaded the machine): ★ G-THING-COST FAILED AS WRITTEN
+  after the build: 0.024, 0.046 and 0.134 µs beside 100, 1 000 and 10 000 copies (5.894 µs beside 10 000 on the
+  scaffold); the rule's first part (at most 0.5 µs) and the prediction (0.02 to 0.3 µs) hold, but its second part (at
+  most twice the reading beside 100) does not: a search descends two ordered trees, whose depth grows with the logarithm
+  of the book (the track's reading of the cause, NOT MEASURED); the tolerance is NOT widened. G-DEMOTE-COST 12.075 µs on
+  the scaffold and 1.441 µs after the build beside 10 000 players, G-BOOK-CHANGE-COST 0.151 and 0.213 µs a pair,
+  G-QUIET-TICK the same within its spread: each one as predicted. The four controls FAILED as predicted; in control (3)
+  gates 1 and 2 stopped inside the search before their check (NOT PREDICTED in its form). vd-sim 968, vd-node 299,
+  vd-harness 124 and vd-connection-plane 323 PASS, as predicted. The pins: 19 PASS and 4 red by design, test for test as
+  in F7-9's run. The sweep's run 33 is run 32 seed for seed (105 red seeds, each one with the same item), and its red
+  seeds print the same lines, line for line, except their wall time. vd-tests whole: 228 PASS and the same 9 red by
+  design, test for test as in F7-9's run, with the harness's new check after each step of each shard. Clippy and rustfmt
+  are clean at their first run.
+- THE COST AND THE CRASH: one demote at most 1.441 µs beside 10 000 players; an insert and its remove 0.213 µs; no
+  message. A crash of each machine loses what it lost before: the index is in a shard's RAM, as its book is.
+- Registered: (qqqq)'s first part CURED; its second part (the release of a hull passes the table of the areas of
+  interest once) stays registered with (qq), because the fold of each tick that has an observer passes the same table.
+  Nothing new. Owed: HR5's coverage of F7-9b, and the cluster gates (B74). NEXT (§3.88 section 9, class 4): F8-7, N2
+  ((yyyyy): a picture copy retires when its source goes silent), its design first.
+- Example: 10 000 players stand on the home planet, and one of them walks out into System 7. Before F7-9b the planet's
+  shard took about 12 µs to demote that player's copy; after F7-9b it takes about 1.4 µs, because it reads the index and
+  finds the player's one copy.
+
+## PH77. WHAT IS LEFT; COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH76's build (F7-9b, (qqqq): the book's index by the thing) and its question
+  ("May I commit F7-9b (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"), asked: *"What is
+  left in fixing and making the cluster robust?"*
+- THE TRACK'S ANSWER (NOT A RULING; read from the records, and most items have no design yet):
+  1. 18 parts are built since S0 (17 committed and pushed, F7-9b in the work tree); the sweep's red seeds went from 349
+     of 600 (run 13) to 105 of 600 (run 33): N2 in 98, N4 in 5, and (eeeee) in 3, which the attribution names "N3".
+  2. FOUR NAMED PARTS: F8-7 (N2, (yyyyy)), F8-8 (N4, (aaaaaa)), F8-9 ((tttttt), proposed) and F8-10 ((hhhhhhh),
+     proposed; its seed was red in runs 22 to 30, and the timing moved it, not a cure).
+  3. ABOUT 14 REGISTERED ITEMS THAT THE CLOSE'S RULE (b) ALSO NEEDS (classes 1 to 4, in reach, no part cures them yet):
+     with a cure written, (zzzzzz), (ccccccc), (kkkkkkk), (vvvvvv), (iiiiiii) and (ttttttt), one part for all of them;
+     with a design first, (nnnnnn), (qqqqqqq), (bbbbbbb), (mmmmmmm), (nnnnnnn), (oooooo) with (qqqqqq), and (uuuuuu) (it
+     can need an SL6 question); (xxxxxx) measured again at the close (F8-6 cut its jump from 16.7 m to 0.55 m).
+  4. THE CLOSE (§3.87 section 6): four runs of new seeds with all six classes of faults on, each control again, every
+     pin. Its rule (a) as written stays red by the seeds of (eeeee) until P7; the track will propose at the close that a
+     seed whose only item waits for a listed later phase counts as known and is named, on the owner's word (PH-Q14).
+  5. THEN THE OWNER'S QUESTIONS Q1 TO Q4 together, each with the track's recommendation (§3.87 section 6).
+  6. OUTSIDE THE SWEEP, each on the owner's word: the cluster session (no real cluster has run these fixes; no real
+     process restart of a shard has run PH52's guarantee), (sssssss) (k3d's realm store), HR5's coverage (owed since
+     S1.4), and the SL6 question of (ppppppp).
+  7. LATER PHASES, not part of this work: P7 ((eeeee), (cc), (eeeeeee), (aaaaaaa)), P3 ((qqqqq)), D-37's Slice 4, D-31.
+  8. HOW LONG: on 2026-12-19 the track estimated 7 to 11 days for 17 parts and built 15 of them, and F7-9b, in 3 days;
+     the records since then added the items of point 3. The estimate now: about 3 to 6 days to the close and the owner's
+     questions, with quick answers to each commit question and few new faults in the new seeds; the cluster session and
+     the coverage are outside it.
+- The owner: *"Commit, push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH76's build, F7-9b (the step 1 plan's §3.106), with D-PHYS-1 (qqqq)'s first part cured, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `408f4ce5` with no rebase. Nothing
+     merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-9b, each "not committed" now reads "committed and pushed on PH77's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ THE ORDER (the track's decisions under PH30, NOT RULED; the step 1 plan's §3.88 section 9 item 6, amended): F8-7
+     first, as named and approved (N2 is in 98 of the 105 red seeds, so its cure lets the sweep show the faults under
+     it), then F8-8; then the rest by class, a loss first: F8-10, then (zzzzzz) and (nnnnnn), then (qqqqqqq), then class
+     4 (F8-9, the small cures, the designs); then the close.
+  4. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): class 4's F8-7,
+     D-PHYS-1 (yyyyy), N2: a picture copy stays after its owner went down; its cure, a picture copy retires when its
+     source goes silent. Its design and gates come first (the step 1 plan's §3.107), then its red run, then the build
+     (PH-Q14). A form that needs new data asks SL6 first.
+  5. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), and the rule of the close for the seeds of a later phase. Each one waits for its own word or its
+     place in the list.
+  6. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example (N2, as registered): System 7 holds a picture copy of a player at its seam, and the shard that owned the
+  player goes down. The copy stays still, and the players in System 7 see it. F8-7's aim: the copy leaves when its
+  source goes silent.

@@ -1046,6 +1046,34 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     read by each search and checked by the harness after each step of each shard), its design and gates first (the step
     1 plan's §3.106, from §3.105 item 3 (c)), then its red run; FOUND AT THE FETCH: the remote `perf` is still at
     `bb601bdd`.
+    ★ PH76's BUILD, F7-9b (2026-12-21; the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on PH77's word; no
+    new field or arm): THE BOOK'S INDEX BY THE THING (`stub/copy_book.rs`: `CopyBook`, the first field of `Dots`, keeps
+    the map of the copies and an index of one pair, the thing and the session, for each copy, both private; only the
+    book's own methods change its keys, and each one keeps the index; a read goes through `Deref` to the map, read-only;
+    the thirteen searches by the thing read `copies_of`, in the order of the old pass, so each one finds the same copy;
+    the rig checks the index after each tick, the harness after each step of each shard, and a text fence refuses a
+    production line that writes a copy's thing); (qqqq)'s first part CURED: gates 1, 2 and 4 FAILED on the scaffold as
+    predicted and PASS, gate 9 PASSES; ★ G-THING-COST FAILED AS WRITTEN on its rule's second part (0.024, 0.046 and
+    0.134 µs beside 100, 1 000 and 10 000 copies, 5.894 µs on the scaffold; the tolerance NOT widened); G-DEMOTE-COST
+    1.441 µs beside 10 000 players (12.075 µs on the scaffold), G-BOOK-CHANGE-COST 0.213 µs a pair (0.151 before) and
+    G-QUIET-TICK PASS; the four controls FAILED as predicted (control (3)'s form NOT PREDICTED); vd-sim 968, vd-node
+    299, vd-harness 124 and vd-connection-plane 323 PASS; the pins 19 PASS and 4 red by design; the sweep's run 33 is
+    run 32 seed for seed and line for line (105 red seeds, each one with a registered item); vd-tests whole 228 PASS and
+    9 red by design, test for test; clippy and rustfmt clean at their first run; no message; (qqqq)'s second part stays
+    with (qq); owed: HR5's coverage, the cluster gates; NEXT: class 4's F8-7 (N2, (yyyyy)), its design first.
+    ★ PH77 (2026-12-21, "What is left in fixing and making the cluster robust?" → "Commit, push and proceed"): THE
+    ANSWER (the track's, NOT A RULING): four named parts (F8-7 for N2, in 98 of run 33's 105 red seeds; F8-8 for N4, 5
+    seeds; F8-9 for (tttttt) and F8-10 for (hhhhhhh), both proposed), about 14 registered items that the close's rule
+    (b) also needs (a cure written: (zzzzzz), (ccccccc), (kkkkkkk), (vvvvvv), (iiiiiii), (ttttttt); a design first:
+    (nnnnnn), (qqqqqqq), (bbbbbbb), (mmmmmmm), (nnnnnnn), (oooooo) with (qqqqqq), (uuuuuu); (xxxxxx) measured at the
+    close), then the close (its rule (a) stays red by (eeeee) until P7: the owner's word at the close), then Q1 to Q4:
+    about 3 to 6 days; the cluster session, (sssssss), HR5's coverage and (ppppppp) on the owner's word; THE ORDER after
+    F8-7 and F8-8 by class, a loss first (the step 1 plan's §3.88 section 9 item 6, amended); F7-9b COMMITTED in one
+    commit and PUSHED to the track's own branch, forward from `408f4ce5` with no rebase; each "NOT COMMITTED" of F7-9b
+    now reads "committed and pushed on PH77's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands,
+    with the close's rule (b)): class 4's F8-7, N2 ((yyyyy): a picture copy stays after its owner went down; the cure: a
+    picture copy retires when its source goes silent), its design and gates first (the step 1 plan's §3.107), then its
+    red run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

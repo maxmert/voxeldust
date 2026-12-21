@@ -20,7 +20,6 @@ use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
 use crate::stub::StepOutcome;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
-use std::collections::BTreeMap;
 use vd_core::kinematics::{self};
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::{RealmId, StampedPose};
@@ -81,7 +80,7 @@ enum DemoteMet {
 /// galaxy's arrival of a player takes fence 3 before its late grant; without a hold the galaxy draws no ghost of the
 /// player at the galaxy's centre, where the arrival was made.
 fn self_fence_foreign_entity(
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     entity: EntityId,
     new_owner_fence: Fence,
     transfer: TransferId,
@@ -90,11 +89,15 @@ fn self_fence_foreign_entity(
 ) -> (DemoteMet, Option<TransferId>, Option<SessionId>) {
     // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's first run): where no granted copy
     // is here, an arrival that waits for its grant is the copy that the guard below fences.
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
     let Some(session) = dots
-        .iter()
+        .copies_of(entity)
         .find(|(_, d)| foreign_takeover_target(d, entity))
-        .or_else(|| dots.iter().find(|(_, d)| arrival_before_grant(d, entity)))
-        .map(|(session, _)| *session)
+        .or_else(|| {
+            dots.copies_of(entity)
+                .find(|(_, d)| arrival_before_grant(d, entity))
+        })
+        .map(|(session, _)| session)
     else {
         return (DemoteMet::NoCopy, None, None); // no matching dot: never held here — a clean no-op
     };
@@ -490,7 +493,15 @@ fn promote_apply(
         stats.promote_no_dot += 1;
         return PromoteOutcome::NoDot;
     };
-    let Some((session, dot)) = dots.0.iter_mut().find(|(_, d)| crossing_target(d, entity)) else {
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
+    let found = dots
+        .0
+        .copies_of(entity)
+        .find(|(_, d)| crossing_target(d, entity))
+        .map(|(session, _)| session);
+    let Some((session, dot)) =
+        found.and_then(|session| dots.0.get_mut(&session).map(|dot| (session, dot)))
+    else {
         stats.promote_no_dot += 1;
         tracing::warn!(
             %entity,
@@ -524,7 +535,6 @@ fn promote_apply(
         );
         return PromoteOutcome::Deferred;
     }
-    let session = *session;
     // Ghost→Owned at the post-CAS fence. THREE cases:
     // - CROSS-NODE (`cmd.source != self_node`): the DEST's Ghost holds GENESIS `source_fence`, strictly < the
     //   CAS fence, so the standard strict-newer `AuthorityCmd::Promote` is infallible.
@@ -753,10 +763,11 @@ fn re_home_is_late(
     driven: &crate::stub::authored::MovingChildren,
 ) -> bool {
     match subject {
+        // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone.
         DirectoryKey::Entity(entity) => dots
             .0
-            .values()
-            .any(|d| (d.entity == entity) & d.authority.step_is_late(fence)),
+            .copies_of(entity)
+            .any(|(_, d)| (d.entity == entity) & d.authority.step_is_late(fence)),
         DirectoryKey::Ship(entity) => {
             exterior.holds_or_paused_at_or_past(driven, RealmId::Ship(entity), fence)
         }
@@ -925,11 +936,8 @@ fn re_home_occupant(
     // keeping the client linkage it retained — and AUTHORITY-UNIQUE stays ≤ 1 dot per entity.
     // ★ A HELD THING FLIPS WHERE IT CAN STAND WHOLE (PH33): with the bytes' state, or with its own where it holds one; a held
     // slot with no state and no bytes cannot, and falls to the refusal below.
-    let held = dots
-        .0
-        .iter()
-        .find(|(_, d)| d.entity == entity)
-        .map(|(s, _)| *s);
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the first copy of the thing, from the book's index.
+    let held = dots.0.copies_of(entity).next().map(|(s, _)| s);
     let session = match (held, restored) {
         (Some(session), restored) if restored.is_some() | dots.0[&session].landed() => {
             let dot = dots
@@ -1160,7 +1168,13 @@ fn ship_occupant_flush(
     let Some(entity) = flush.subject.transfer_subject_entity() else {
         return; // a non-Entity subject is not a per-entity pose flush
     };
-    let Some(dot) = dots.0.values_mut().find(|d| flush_target(d, entity)) else {
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
+    let found = dots
+        .0
+        .copies_of(entity)
+        .find(|(_, d)| flush_target(d, entity))
+        .map(|(session, _)| session);
+    let Some(dot) = found.and_then(|session| dots.0.get_mut(&session)) else {
         tracing::warn!(%entity, "FlushSource for an entity this shard does not hold — no pose to ship");
         return;
     };

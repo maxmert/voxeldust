@@ -10828,6 +10828,17 @@ tick 106.
 5. Class 4: F7-9; N2 (F8-7: a picture copy retires when its source goes silent); N4 (F8-8: the band's anchor at the
    seam).
 6. The close (§3.87 section 6), with each control run again; then the owner's questions together; then the physics.
+   ★ AMENDED by PH77's answer (2026-12-21; the track's decisions under PH30, NOT RULED): before the close, rule (b) of
+   §3.87 section 6 also needs each item of classes 1 to 4 that S0 and the parts after it registered and that no part
+   cures yet. With a cure written: (zzzzzz) (class 2), (ccccccc), (kkkkkkk) and (vvvvvv) (class 4), and (iiiiiii) and
+   (ttttttt) (no shipped setup reaches them). With a design first: (nnnnnn) (class 2), (qqqqqqq) (class 3), (bbbbbbb),
+   (mmmmmmm), (nnnnnnn), (oooooo) with (qqqqqq), and (uuuuuu) (class 4; it can need an SL6 question). (xxxxxx) is
+   measured again at the close. F8-9 ((tttttt), class 4) and F8-10 ((hhhhhhh), class 1) join the list. THE ORDER: F8-7
+   first, as named and approved (N2 is in 98 of run 33's 105 red seeds, so its cure lets the sweep show the faults under
+   it), then F8-8; then the rest by class, a loss first: F8-10, then (zzzzzz) and (nnnnnn), then (qqqqqqq), then
+   class 4. THE CLOSE'S RULE (a): the seeds of (eeeee) (a shard that dies for good during a hull's crossing, and a spare
+   with no rows; P7) keep it red as written; the track will propose at the close that a seed whose only item waits for a
+   listed later phase counts as known and is named, and it changes no rule of a gate without the owner's word (PH-Q14).
 - Each part keeps §3.87 section 4's rule: its red run first (a pin), its build, its controls and its records; what a
   crash of each machine loses, and its cost for each thing at each tick (PH35); no part names a kind of thing, a kind of
   realm or a body (PH55); a new field, arm or row asks SL6 first.
@@ -15937,6 +15948,279 @@ on the wire, no row in a store, and no new data crosses a realm, so no part asks
   the galaxy's 100 fenced copies leave 256 ticks later, and no player loses anything. A player's crossing into the
   galaxy waits through a 20 s outage of the orchestrator: its slot in the galaxy stays, because each head names System 7
   with the key locked.
+
+### 3.106 PH76: F7-9b, (qqqq): the book's index by the thing (2026-12-21; ruling PH76; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH77's word. PH76's word is "Commit, push and proceed", and the plan's next item
+is class 4's F7-9b: D-PHYS-1 (qqqq), the book's index by the thing (§3.105 item 3 (c)). Its order (§3.87 item 8): its
+design and gates first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any
+run. Item 9 holds the runs. Each fact is read in the code on `408f4ce5` and NOT RUN, unless it says RUN. F7-9b adds no
+field, no arm and no minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6. It
+changes no answer of any step: it changes only how a step finds the copies of one thing.
+
+**1. The owner's conditions, and how F7-9b meets them.**
+- PH55, "all only based on laws, extremely generic": F7-9b changes no law of motion and no rule of a hand-over. The
+  index keys the book by the thing's id, which names no kind of thing and no kind of realm (HR2). So it acts the same
+  way for a player's copy on a planet, in a star system, in a galaxy or in a hull's realm.
+- PH57 and PH61, robust once and for all, robust and scalable: a step of a player's hand-over reads the copies of its
+  own thing alone, never every copy of the shard. The index is exact at every change of the book by construction: only
+  the book's own methods change its keys, and each of them keeps the index. The rig checks it after each tick, and the
+  harness after each step of each shard.
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code on `408f4ce5`, NOT RUN, unless it says RUN).
+- (a) THE BOOK: `Dots(pub BTreeMap<SessionId, Dot>, pub(crate) CopyIndexes)` (`stub/dot.rs`). It is kept by the
+  session, in the order of the sessions. The book does not bound the copies of one thing: the rule of a head with no
+  record removes EACH copy of the thing that is granted or adopting, and AUTHORITY-UNIQUE bounds to one only the granted
+  copies that do not depart. So the index maps a thing to a set of sessions.
+- (b) THE CHANGES OF THE BOOK'S KEYS in the game (nine places): the login (`session.rs`, the attach's `entry`), the
+  detach of a login before its grant (`session.rs`, a remove), the join (`session.rs`: a remove of the body's key, then
+  an insert under the session), the input slot (`session.rs`, an `entry`), the re-home's landing (`saga_arms.rs`, an
+  insert), a head with no record (`realm_head.rs`, a remove), the band exit's delete (`ghost.rs`, a remove) and a
+  tombstone's end (`waiting.rs`, a remove). The tests build and change the book by hand: inserts, removes, clears, and
+  one map built whole (`tests/silent.rs`). Eight functions take the book's map by a mutable reference
+  (`&mut BTreeMap<SessionId, Dot>`): `flip_grant`, `drain_pending_crossing`, `self_fence_foreign_entity`,
+  `stale_copy_at_head`, `paused_copy_at_head`, `PauseSide`, `silent_session_reads` and `on_session_head`.
+- (c) A COPY'S THING NEVER CHANGES: no code writes a copy's `entity` after the copy is made, and no code writes a whole
+  copy over another one (read in the game's crates; the only `.entity =` writes of the workspace are the gateway's own
+  `session.eye`). A copy gets its thing at its birth: a login mints it, and an input slot and a re-home take the subject
+  of the hand-over.
+- (d) THE SEARCHES BY THE THING ((qqqq)). Each one is a pass over the whole book at a step:
+  1. `flip_grant` (`session.rs`), the grant of a login or of an input slot: the first copy of the thing that is not
+     granted.
+  2. `land_occupant` (`crossing_receive.rs`), the landing of a crossing: the first granted copy that does not depart.
+  3. `self_fence_foreign_entity` (`saga_arms.rs`), the demote: the first granted copy that does not depart, else the
+     first arrival that waits for its grant.
+  4. The promote (`saga_arms.rs`): the first granted copy that does not depart.
+  5. The flush (`saga_arms.rs`): the same.
+  6. `re_home_is_late` (`saga_arms.rs`): whether a copy holds the thing at the re-home's fence or a newer one.
+  7. The re-home's same-thing guard (`saga_arms.rs`): the first copy of the thing.
+  8. The take-over proof (`ghost.rs`, `SpawnV2`): whether a retained ghost of the thing is here.
+  9. `remove_retained_ghost` (`ghost.rs`): the copy that the crossing at the delete's fence left.
+  10. A head with no record (`realm_head.rs`): each copy of the thing that is granted or adopting.
+  11. The expired holds (`register.rs`): for each expired hold, whether a retained ghost of its thing is here.
+  12. `stale_copy_at_head` (`stale.rs`): the first copy owned at a fence older than the head's.
+  13. `slot_at_foreign_head` (`waiting.rs`, F7-9's rule (c2)): the first input slot of the thing.
+  The band exit's sweep (`ghost.rs`, `feed_source_ghosts`) finds its copy by its session (one lookup). It is not a
+  search.
+- (e) THE ORDER: each search takes the first copy in the order of the sessions, and the head with no record collects
+  the copies in that order. An index that is ordered by the thing and then by the session lists the copies of one thing
+  in that same order. So each search meets the same copies in the same order and gives the same answer, bit for bit.
+- (f) THE CHECKS: the vd-sim rig checks the indexes of its books after each tick (`assert_the_book_is_exact`, in
+  `stub/tests/mod.rs`), and the harness checks them after each step of each shard (`crates/harness/src/topology.rs`).
+- (g) THE COST TODAY (RUN by slice 2's G-BURST c4, §3.75): one demote of a player takes 1.0 to 1.3 µs beside 1 000
+  players. A search reads half the book in the mean, so the cost grows with the book: about 10 µs beside 10 000 players
+  at the same rate (arithmetic, NOT RUN).
+- (h) (qqqq)'s SECOND PART, the release of a hull: `exterior::release_exterior` passes the table of the areas of
+  interest (`AoiMembership`) once. The fold of each tick that has an observer already reads each key of that table
+  (`aoi.rs`, the candidates: `membership.keys()`). So a release adds one pass of a table that each such tick passes
+  already. Its cure belongs to the fold's own cost (D-PHYS-1 (qq)). F7-9b does not change it.
+- (i) The other passes over the book are not searches: the walker's step, the frames, the containment, the fold of the
+  areas of interest and the renewals visit each copy because each copy acts at each tick (F7-9's index already took the
+  asks). F7-9b does not change them.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE BOOK KEEPS ITS INDEX BY THE THING. A new module, `stub/copy_book.rs`, holds the book's own type, `CopyBook`,
+  the first field of `Dots`. Its map is private. Beside the map, an index holds one pair (the thing, the session) for
+  each copy. Only the book's own methods change its keys, and each method keeps the index: `insert` (a new session, or a
+  session that holds a copy of another thing), `remove`, `clear`, and a book built from a list (`FromIterator`). A
+  change of a copy goes through `get_mut`, `iter_mut` and `values_mut`, which cannot change a key. The reads go through
+  `Deref` to the map, read-only (no `DerefMut`), so each read of the game and of the tests stays as it is.
+  `copies_of(thing)` lists the copies of one thing in the order of their sessions. `copies_are_indexed_by_thing()` is
+  the check: the pair of each copy is in the index, and the index holds nothing else.
+  - Why `Deref` (the track's decision under PH30): the game uses the book's map in about 50 places and the tests in
+    about 240 (each `.0` of `Dots`, counted in the code), most of them reads (a pass to step each copy, a lookup by the
+    session). A read cannot change the index, so the read API stays the map's own. A change must go through the book, so
+    the compiler refuses any change of the keys that does not keep the index.
+  - A guard type for `get_mut` (a check of the thing at each drop) is refused: no code writes a copy's thing (fact (c)),
+    the fence of part (c) refuses a new writer, and the checks find any other one.
+- (b) THE SEARCHES READ THE INDEX: each search of fact (d) reads `copies_of(thing)` with its own test, in place of a
+  pass over the book. A search that changes the copy that it found takes the copy's session from the index, then the
+  copy by its session. The eight functions of fact (b) take `&mut CopyBook`. The login and the input slot insert a copy
+  only where the session holds none, as their `entry` did, so the login's mint advances only then.
+- (c) THE CHECKS AND THE FENCE: the rig's check after each tick and the harness's check after each step of each shard
+  also ask `copies_are_indexed_by_thing()` (a new method of `SteppableNode`, true by default, with its own message). A
+  text fence in `tests/tests/crate_isolation.rs` refuses a production line of the shard's crates that writes a copy's
+  thing (`.entity =`, or a mutable borrow of `.entity`), with its planted controls.
+- (d) WHAT F7-9b LEAVES: (qqqq)'s second part (fact (h)), and the passes of fact (i).
+- **Example.** 10 000 players stand on the home planet, and one of them walks out into System 7. The planet's shard
+  demotes that player's copy: the demote reads the index and finds the one copy of that player. Before F7-9b it read
+  about 5 000 copies of other players to find it.
+
+**4. The gates** (each one written before its run, with its prediction on `408f4ce5` with the scaffold). The scaffold:
+the book's type with its API; the searches moved onto `copies_of`, which on the scaffold reads the whole book (the old
+pass); no method keeps the index; the rig's and the harness's checks not yet wired.
+- vd-sim (new, `stub/tests/by_thing.rs`):
+  - 1. G-THING-INDEX a (the named changes): a book is changed by each kind of change of fact (b): an insert of a new
+    copy, an insert under a session that holds a copy of another thing (the join's form), an insert under a session that
+    holds a copy of the same thing, a remove, a remove of a session with no copy, a clear, and a book built from a list.
+    After each change, for each thing of the book and for one thing with no copy, `copies_of` lists exactly the copies
+    of that thing in the order of their sessions, and the check holds. PREDICTED on the scaffold: the lists PASS, and
+    the check FAILS at the first copy.
+  - 2. G-THING-INDEX b (random changes): 2 000 changes drawn from a fixed seed: inserts under new and used sessions,
+    with things drawn from 16, so that a thing has 0 to about 10 copies; removes; and a clear at change 1 000. After
+    each change, for each of the 16 things, `copies_of` gives the old pass's list (`iter().filter(..)`), and the check
+    holds. PREDICTED on the scaffold: the lists PASS, and the check FAILS.
+  - 3. THE RIG'S CHECK makes each rig test of vd-sim a gate of the index on its own shard kind (a planet's and a star
+    system's, HR4): after the build, each of them checks the index after each tick.
+- vd-harness (new):
+  - 4. G-THING-HARNESS: a node whose copies are not indexed by their thing after a step stops the topology
+    (`should_panic`, with its message). PREDICTED on the scaffold: FAILS (no check, so no panic).
+- The readings (vd-sim, `#[ignore]`, release builds, five runs each, the middle one the reading):
+  - 5. G-THING-COST (with a rule): one search by the thing as a step makes it (`copies_of(thing)` and its first copy)
+    beside 100, 1 000 and 10 000 copies, each copy of its own thing; the mean of 10 000 searches for things spread
+    through the book. RULE: beside 10 000 copies at most 0.5 µs, and at most twice the reading beside 100. PREDICTED: on
+    the scaffold 2 to 30 µs beside 10 000 (it grows with the book), so it FAILS; after the build 0.02 to 0.3 µs at each
+    size, so it PASSES.
+  - 6. G-DEMOTE-COST (c4's form, the drain alone): one demote of a player beside 100, 1 000 and 10 000 players; the mean
+    of 100 demotes that come in one drain (the system `process_inbound` alone, made `pub(crate)` for the reading), less
+    the same drain with no message. PREDICTED: on the scaffold it grows with the players (0.5 to 3 µs beside 1 000, 5 to
+    30 µs beside 10 000); after the build at most 2 µs at each size, and beside 10 000 at most twice the reading beside
+    100.
+  - 7. G-BOOK-CHANGE-COST (the index's own cost): an insert of a new copy and its remove beside 10 000 copies; the mean
+    of 10 000 pairs. PREDICTED: on the scaffold (no index) 0.05 to 0.5 µs a pair; after the build at most three times
+    the scaffold's reading.
+  - 8. G-QUIET-TICK (no cost at a tick): the shard's whole tick beside 10 000 players with no message (c4's quiet tick),
+    on the scaffold and after the build. PREDICTED: the two readings are the same within the larger of their spreads.
+- vd-tests (new, `crate_isolation.rs`):
+  - 9. G-THING-FENCE: no production line of `crates/sim/src`, `crates/node/src` and `crates/bins/src` writes a copy's
+    thing; each planted line is caught, and no lawful line is. PREDICTED on `408f4ce5` and after the build: PASSES.
+- The older suites, after the build: vd-sim whole (each rig tick checks the index), vd-node, vd-harness,
+  vd-connection-plane, the pins, the sweep's run 33, vd-tests whole, clippy and the format. PREDICTED: vd-sim 968 PASS
+  (966 and gates 1 and 2) and 25 ignored (21 and readings 5 to 8); vd-node 299, vd-harness 124 and vd-connection-plane
+  323 PASS; the pins 19 PASS and 4 red by design; the sweep's run 33 is run 32 seed for seed (105 red seeds, each with
+  the same item), because the index changes no answer; vd-tests whole 228 PASS (227 and the fence) and the same 9 red by
+  design.
+
+**5. The cost, and what a crash loses.**
+- The index holds one pair for each copy (a thing's id and a session's id, 32 bytes) and the tree's nodes: about 40 to
+  70 bytes a copy (arithmetic, NOT RUN). A change of the book's keys costs one more change of a tree (gate 7). A step's
+  search reads the copies of its own thing (gate 5), so a step's cost does not grow with the players of the shard
+  (gate 6). A tick with no change of the book reads and writes no index (gate 8). No message is new.
+- WHAT A CRASH LOSES: a shard: the index is in RAM, as the book is, and a restart drops both (the book is not durable,
+  P7). The orchestrator and a gateway: no change.
+
+**6. The controls** (each one predicted before its run, after the build).
+- (1) The insert keeps no pair: gates 1 and 2 FAIL; the rig's check stops each rig test that makes a copy (for example
+  G-IDENTICAL's cases), and the harness's check stops each scenario at its first step that holds a copy.
+- (2) The insert under a used session keeps the pair of the copy that it replaces: gate 1's join case FAILS, and gate 2
+  FAILS.
+- (3) The remove keeps its pair: gates 1 and 2 FAIL, and the rig's check stops each rig test that removes a copy (for
+  example a log-out).
+- (4) `copies_of` reads the whole book (the old pass) while the index is kept: gates 5 and 6 FAIL their rules, and
+  gates 1, 2 and 4 PASS.
+
+**7. What stays registered.**
+- (qqqq)'s second part (fact (h)), with its reason: it is the fold's own cost, (qq).
+
+**8. The order of the work.**
+- The red runs first, on `408f4ce5` with the scaffold: gates 1 and 2 (vd-sim), gate 4 (vd-harness) and gate 9
+  (vd-tests), and the readings 5 to 8 in a release build. Then the build (each method keeps the index, `copies_of`
+  reads it, the checks wired), the gates, the readings, the controls, the older targeted tests, the sweep (run 33),
+  clippy and the format; then the records.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (items 3 (a) to (c), as designed):
+  - vd-sim, NEW `stub/copy_book.rs`: `CopyBook`, with the map (`copies`) and the index (`by_thing`, one pair of the
+    thing and the session for each copy) private. `insert` (it removes the pair of the copy that it replaces, then adds
+    the new pair), `remove`, `clear`, `get_mut`, `iter_mut`, `values_mut`, `copies_of` (a range of the index, then each
+    copy by its session), `copies_are_indexed_by_thing` (the check: one pair for each copy, and nothing else) and
+    `FromIterator` (a book built from a list). `Deref` to the map, read-only; no `DerefMut`. `stub.rs`: the module and
+    `pub use copy_book::CopyBook`.
+  - `dot.rs`: `Dots(pub CopyBook, pub(crate) CopyIndexes)`. The thirteen searches of fact (d) read `copies_of`, each
+    with its own test, in `session.rs`, `crossing_receive.rs`, `saga_arms.rs`, `ghost.rs`, `realm_head.rs`,
+    `register.rs`, `stale.rs` and `waiting.rs`. The eight functions of fact (b) take `&mut CopyBook` (with `PauseSide`'s
+    field).
+  - Two places changed their form and kept their answer (part (b)): the login and the input slot insert a copy only
+    where the session holds none, then take it with `get_mut`, in place of the map's `entry`. A search that changes its
+    copy takes the session from the index, then the copy by its session.
+  - The checks: the rig's `assert_the_book_is_exact` (`stub/tests/mod.rs`) asks the index after each tick; vd-harness
+    `topology.rs` asks it after each step of each shard (`SteppableNode::copies_are_indexed_by_thing`, true by default,
+    with its message "the index of the copies by their thing at {node} is not exact at {tick}").
+  - The tests: gates 1, 2, 5 and 7 in NEW `stub/tests/by_thing.rs`; readings 6 and 8 in `stub/tests/burst.rs`
+    (`register::process_inbound` made `pub(crate)`, so that reading 6 runs the drain alone); gate 4 in vd-harness's
+    `topology.rs`; gate 9 in `tests/tests/crate_isolation.rs`. One fixture (`stub/tests/silent.rs`) takes the book's
+    type; no required value changed.
+  - No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data crosses a
+    realm, so no part asks SL6.
+- THE RED RUNS on the scaffold (`408f4ce5` with the book's type and its API; the searches on `copies_of`, which read the
+  whole book; no method keeps the index; no check wired), each one as predicted:
+  - Gate 1 FAILED: the lists PASSED, and the check failed at the first copy ("the index by the thing is not exact after
+    an insert of a new copy").
+  - Gate 2 FAILED at its first change ("after change 0, an insert").
+  - Gate 4 FAILED (no check, so no panic).
+  - Gate 9 PASSED.
+  - The readings (a release build on this Mac, which another session also loaded; the one-minute load 4.3): G-THING-COST
+    0.049, 0.547 and 5.894 µs beside 100, 1 000 and 10 000 copies: it FAILED its rule (5.894 µs over 0.5 µs), inside the
+    prediction (2 to 30 µs beside 10 000). G-DEMOTE-COST 0.867 µs (the spread 0.369 µs), 2.012 µs (0.594 µs) and 12.075
+    µs (1.406 µs) beside 100, 1 000 and 10 000 players, inside the prediction (0.5 to 3 µs beside 1 000, 5 to 30 µs
+    beside 10 000). G-BOOK-CHANGE-COST 0.151 µs a pair, inside the prediction (0.05 to 0.5 µs). G-QUIET-TICK 5 182.0 µs
+    (the spread 827.2 µs).
+- THE GATES AFTER THE BUILD: gates 1, 2, 4 and 9 PASS.
+- THE READINGS AFTER THE BUILD (the same machine; the one-minute load 4.3 to 4.6):
+  - G-THING-COST: 0.024, 0.046 and 0.134 µs beside 100, 1 000 and 10 000 copies. ★ FAILED AS WRITTEN: the rule's first
+    part PASSES (0.134 µs is under 0.5 µs) and the prediction "0.02 to 0.3 µs at each size" is MET, but the rule's
+    second part FAILS: 0.134 µs is 5.6 times the 0.024 µs beside 100, and the rule allows twice. The search reads no
+    copy of another thing: it descends two ordered trees (the index, then the map), whose depth grows with the logarithm
+    of the book's size, and beside 10 000 copies the searches for things spread through the book meet nodes that are not
+    in the processor's cache (the track's reading of the cause, NOT MEASURED). The tolerance is NOT widened, and the
+    gate stays as written. Beside 10 000 copies one search is 44 times faster than on the scaffold.
+  - G-DEMOTE-COST: 0.900 µs (the spread 0.667 µs), 1.045 µs (0.216 µs) and 1.441 µs (0.325 µs). PASSES: at most 2 µs at
+    each size, and 1.441 µs is under twice 0.900 µs. Beside 10 000 players one demote is 8.4 times faster than on the
+    scaffold.
+  - G-BOOK-CHANGE-COST: 0.213 µs a pair, 1.41 times the scaffold's 0.151 µs. PASSES (at most three times).
+  - G-QUIET-TICK: 5 400.0 µs (the spread 766.7 µs). PASSES: it differs from the scaffold's 5 182.0 µs by 218 µs, under
+    the larger spread (827.2 µs).
+- THE CONTROLS (item 6; each prediction written before its run). Each control changed `copy_book.rs` alone; after each
+  run the file was restored from its saved copy, and the work tree was checked to be the same as before the controls.
+  - (1) The insert keeps no pair: gates 1 and 2 FAILED; the rig's check stopped G-IDENTICAL's copy gates
+    (`g_identical_the_copy_gates_give_the_same_bits_on_a_star_systems_shard_and_a_planets_shard`) and
+    `logout_revokes_at_the_recorded_entity_fence_not_a_literal` ("a change of a player's copy left the book's index by
+    the thing behind"); the harness's check stopped the matrix's cell M1
+    (`m1_a_player_walks_out_of_its_planet_and_back_after_its_copy_goes`) at its first step that holds a copy ("the index
+    of the copies by their thing at node-3 is not exact at tick-5"). As predicted.
+  - (2) The insert under a used session keeps the pair of the copy that it replaces: gates 1 and 2 FAILED. As predicted.
+  - (3) The remove keeps its pair: gates 1 and 2 FAILED, and the rig's check stopped
+    `g_none_head_a_a_head_with_no_record_removes_a_login_copy_once` (a head with no record removes a login's copy). As
+    predicted, but ★ NOT PREDICTED in its form: gates 1 and 2 stopped inside `copies_of` (the map has no copy for a pair
+    that the remove left) before their check.
+  - (4) `copies_of` reads the whole book while the index is kept: gates 1, 2 and 4 PASS; G-THING-COST FAILED its rule
+    (0.049, 0.560 and 5.701 µs) and G-DEMOTE-COST FAILED its rule (0.820, 1.704 and 10.582 µs). As predicted.
+- THE OLDER TARGETED TESTS, after the build: vd-sim 968 PASS and 25 ignored (966 and gates 1 and 2; 21 and the readings
+  5 to 8), with each rig test checking the index after each tick; vd-node 299 PASS and 6 ignored; vd-harness 124 PASS
+  (123 and gate 4); vd-connection-plane 323 PASS and 1 ignored. As predicted.
+- THE PINS: 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's crash), as predicted:
+  each of the 30 tests of the pins' run gives the same result as in F7-9's run, test for test.
+- THE SWEEP'S RUN 33 (run 30's 600 seeds), after the build: run 32, seed for seed, as predicted: 105 red seeds, each one
+  with the same registered item (N2 in 98, N4 in 5 and N3 in 3); no seed turned green or red, and no seed changed its
+  items. More than the prediction: the 8 136 lines that the red seeds print (each fault, each check and each reading of
+  the state) are the same as in run 32, line for line, except the wall time of each seed. So the index changed no answer
+  of any step on these tapes.
+- VD-TESTS WHOLE: 228 PASS and the same 9 red by design (the matrix's M4 (f), the 2 registered reds of
+  `frame_conversion_e2e`, the 4 red pins, and the sweep's debug planet parts 1 and 3), as predicted: each test gives the
+  same result as in F7-9's run, test for test, and the one new test, gate 9 (G-THING-FENCE), PASSES. The matrix and
+  every other scenario of vd-tests ran with the harness's new check after each step of each shard, and none of them
+  stopped at it.
+- CLIPPY AND THE FORMAT: clippy
+  (`-p vd-sim -p vd-node -p vd-connection-plane -p vd-harness -p vd-tests --all-targets --no-deps -D warnings`) is clean
+  at its first run after the build, and `-p vd-bins --no-deps -D warnings` is clean; rustfmt (`--edition 2024 --check`)
+  finds nothing in the 19 changed files of code.
+- WHAT A CRASH LOSES (as item 5): a shard: the index is in RAM, as the book is, and a restart drops both (the book is
+  not durable, P7). The orchestrator and a gateway: no change. THE COST (MEASURED above): one search by the thing 0.024
+  to 0.134 µs; one demote at most 1.441 µs beside 10 000 players; an insert and its remove 0.213 µs (0.151 µs with no
+  index); a tick with no change of the book the same within its spread; no message. The index's memory (about 40 to 70
+  bytes a copy) is arithmetic, NOT RUN.
+- THE LIMIT: a search still grows a little with the book (the logarithm of its size, gate 5), but it reads the copies of
+  its own thing alone.
+- REGISTERED: (qqqq)'s first part CURED (the searches by the thing read the index); its second part (fact (h), the
+  release of a hull's one pass of the table of the areas of interest) stays registered with (qq), because the fold of
+  each tick that has an observer passes the same table. Nothing new. Owed: HR5's coverage of F7-9b, and the cluster
+  gates (B74). NEXT (§3.88 section 9, class 4): F8-7, N2 ((yyyyy): a picture copy retires when its source goes silent),
+  its design first.
+- **Example.** 10 000 players stand on the home planet, and one of them walks out into System 7. Before F7-9b the
+  planet's shard took about 12 µs to demote that player's copy, because it read the copies of the other players until it
+  found it. After F7-9b it takes about 1.4 µs: it reads the index and finds the player's one copy. A burst of 100 such
+  crossings in one tick takes about 0.14 ms in place of 1.2 ms.
 
 ## 4. What a player and the owner see change
 

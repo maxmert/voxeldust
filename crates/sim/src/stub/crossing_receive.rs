@@ -388,12 +388,13 @@ pub(crate) fn land_occupant(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    match dots
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
+    let found = dots
         .0
-        .iter()
+        .copies_of(arrival.entity)
         .find(|(_, d)| crossing_target(d, arrival.entity))
-        .map(|(s, _)| *s)
-    {
+        .map(|(s, _)| s);
+    match found {
         Some(session) => {
             let dot = dots.0.get_mut(&session).expect("just found");
             apply_crossing(
@@ -534,7 +535,7 @@ fn apply_crossing(
 /// nothing pending — e.g. a crossing that arrived after adopt, or none at all).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_pending_crossing(
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     session: SessionId,
     entity: EntityId,
     applied: &mut AppliedSteps,

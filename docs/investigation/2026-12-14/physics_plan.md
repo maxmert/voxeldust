@@ -569,6 +569,14 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   nothing of its thing leaves after the rows' life. (vvvvv) and (mmmmm) cured. No new field, arm or message kind. NEXT:
   F7-9b ((qqqq), the book's index by the thing). ★ PH76 ("Commit, push and proceed"): F7-9 COMMITTED and PUSHED; NEXT:
   class 4, F7-9b ((qqqq), the book's index by the thing), its design first (the step 1 plan's §3.106), then its red run.
+- ★ PH76's BUILD, F7-9b (the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on PH77's word): the book's index
+  by the thing: the book of copies keeps an index from each thing to its copies, and each search of a step by the thing
+  reads it. (qqqq)'s first part cured; its second part stays with (qq). No new field, arm or message kind. NEXT: class
+  4, F8-7 (N2, (yyyyy)), its design first. ★ PH77 ("What is left in fixing and making the cluster robust?" → "Commit,
+  push and proceed"): F7-9b COMMITTED and PUSHED; THE ANSWER (the track's, NOT A RULING; the rulings file's PH77 and the
+  step 1 plan's §3.88 section 9 item 6): F8-7, F8-8, F8-9 and F8-10, about 14 registered items that the close's rule (b)
+  also needs, the close, the owner's questions Q1 to Q4; NEXT: class 4, F8-7 (N2, (yyyyy)), its design first (the step 1
+  plan's §3.107), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -792,6 +800,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH75's BUILD, F7-9 (the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's word): (vvvvv) and
    (mmmmm) cured (no pass over all at each tick). NEXT: F7-9b. ★ PH76 ("Commit, push and proceed"): F7-9 COMMITTED and
    PUSHED.
+   ★ PH76's BUILD, F7-9b (the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on PH77's word): (qqqq)'s first
+   part cured (the book's index by the thing). NEXT: class 4, F8-7. ★ PH77 ("Commit, push and proceed"): F7-9b COMMITTED
+   and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -402,7 +402,7 @@ fn reading_the_cost_of_the_silent_walk() {
     let cfg = silent_config();
     let rig = silent_rig(cfg.clone(), system_kind());
     let template = rig.world.resource::<Dots>().0[&SESSION];
-    let copies = |stick_at: u64| -> BTreeMap<SessionId, Dot> {
+    let copies = |stick_at: u64| -> crate::stub::CopyBook {
         (0..COPIES)
             .map(|i| {
                 let dot = Dot {

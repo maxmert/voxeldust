@@ -173,15 +173,16 @@ pub(crate) fn slot_at_foreign_head(
     now: u64,
 ) {
     let Dots(book, indexes) = dots;
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
     let slot = book
-        .iter()
+        .copies_of(entity)
         .filter(|_| !in_flight.0.contains_key(&entity))
         .find(|(_, d)| (d.entity == entity) & d.adopting & !d.granted);
     if let Some((session, dot)) = slot {
         if locked {
-            indexes.tombs.end(*session);
+            indexes.tombs.end(session);
         } else {
-            indexes.tombs.start(*session, TombState::of(dot), now);
+            indexes.tombs.start(session, TombState::of(dot), now);
         }
     }
 }

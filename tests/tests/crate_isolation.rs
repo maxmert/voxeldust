@@ -963,6 +963,73 @@ fn ph52_only_the_rows_module_and_the_store_name_the_row_codec() {
     );
 }
 
+/// ★ GATE 9, G-THING-FENCE: THE THING OF A COPY NEVER CHANGES (F7-9b; ruling PH76; the step 1 plan's §3.106 item 3 (c);
+/// written before its first run). The book of a shard's players keeps an index from each thing to its copies
+/// (`stub::copy_book`). A change of a copy that wrote its thing would leave that index behind. So no production line of
+/// the shard's crates writes a copy's thing: no assignment to `.entity`, and no mutable borrow of it. The harness and the
+/// tests build their copies whole; they are instruments, so this fence does not read them. The gateway's own
+/// `session.eye.entity` is another record, in a crate that this fence does not read.
+///
+/// **Example.** A step that moved a player's copy to another thing with `dot.entity = other` would make the demote of the
+/// first thing find nothing in the index. This fence refuses that line.
+fn writes_a_copys_thing(line: &str, _names: &[&str]) -> bool {
+    let code = line.split("//").next().unwrap_or_default();
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let assigned = code.match_indices(".entity").any(|(at, word)| {
+        let rest = &code[at + word.len()..];
+        let then = rest.trim_start();
+        !rest.chars().next().is_some_and(ident) & then.starts_with('=') & !then.starts_with("==")
+    });
+    let borrowed = code.match_indices("&mut ").any(|(at, word)| {
+        let path: String = code[at + word.len()..]
+            .chars()
+            .take_while(|c| ident(*c) || *c == '.')
+            .collect();
+        path.ends_with(".entity")
+    });
+    assigned | borrowed
+}
+
+#[test]
+fn f7_9b_no_production_line_writes_a_copys_thing() {
+    // The control first: the scanner must catch each planted write, or nothing below means anything.
+    for planted in [
+        "    dot.entity = other;\n",
+        "        d.entity=EntityId(4);\n",
+        "    std::mem::swap(&mut a.entity, &mut b.entity);\n",
+        "    let thing = &mut dot.entity;\n",
+        "    let _ = std::mem::replace(&mut copy.entity, thing);\n",
+    ] {
+        assert!(
+            writes_a_copys_thing(planted, &[]),
+            "the fence of a copy's thing is blind to a planted write: {planted}"
+        );
+    }
+    for lawful in [
+        "    if dot.entity == entity {\n",
+        "        entity: subject_entity,\n",
+        "    let entity = dot.entity;\n",
+        "    dot.entity_fence = fence; // the recorded authority fence\n",
+        "        .find(|(_, d)| d.entity == entity)\n",
+        "    // dot.entity = other; a comment\n",
+        "    let mint = &mut self.entity_mint;\n",
+        "    assert!(d.entity != other);\n",
+    ] {
+        assert!(
+            !writes_a_copys_thing(lawful, &[]),
+            "the fence of a copy's thing refuses a lawful line: {lawful}"
+        );
+    }
+    assert_only_allowed(
+        &[],
+        writes_a_copys_thing,
+        &[],
+        &[],
+        "F7-9b (PH76): a production line writes a copy's thing. The book of copies keeps an index by the thing at each \
+         change of its keys (`stub::copy_book`); a copy gets its thing at its birth and keeps it. Make a new copy instead.",
+    );
+}
+
 #[test]
 fn the_window_composer_cannot_name_a_motion_or_generate_a_world() {
     // THE WINDOW LANE's structural guard 1 (docs/design/window_lane.md §2.6.1, the T1

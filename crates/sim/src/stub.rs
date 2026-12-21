@@ -36,6 +36,8 @@ pub mod built_store;
 mod config;
 mod containment;
 mod conversion;
+// ★ F7-9b (ruling PH76; the step 1 plan's §3.106): the book of copies and its index by the thing.
+mod copy_book;
 mod crossing_receive;
 mod dot;
 pub mod drive;
@@ -83,6 +85,7 @@ pub use aoi::*;
 pub use config::*;
 pub use containment::*;
 pub use conversion::*;
+pub use copy_book::CopyBook;
 pub use crossing_receive::*;
 pub use dot::*;
 pub(crate) use frames::*;

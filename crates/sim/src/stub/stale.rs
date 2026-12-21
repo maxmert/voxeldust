@@ -19,10 +19,9 @@
 //! galaxy's copy becomes a ghost of System 7's copy, so one shard simulates the player again.
 
 use crate::authority::{Authority, AuthorityCmd};
-use crate::stub::{Dot, ExteriorAuthority, RequestInFlight, StubStats};
-use std::collections::BTreeMap;
+use crate::stub::{ExteriorAuthority, RequestInFlight, StubStats};
 use vd_core::pose::RealmId;
-use vd_core::{EntityId, NodeId, SessionId, TickId};
+use vd_core::{EntityId, NodeId, TickId};
 use vd_wire::seams::directory::{AuthorityRef, OwnerRecord};
 
 /// ★ THE STALE HOLDER'S RULE FOR A PLAYER'S COPY (§3.96 item 3 (c)). `record` is the head of the player's key, and it
@@ -38,14 +37,18 @@ pub(crate) fn stale_copy_at_head(
     record: &OwnerRecord,
     at_tick: TickId,
     in_flight: &RequestInFlight,
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (b)): the fenced copy is a tombstone.
     tombs: &mut crate::stub::waiting::Tombstones,
     stats: &mut StubStats,
 ) {
-    let Some((session, dot)) = dots
-        .iter_mut()
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
+    let found = dots
+        .copies_of(entity)
         .find(|(_, d)| (d.entity == entity) & owned_older_than(&d.authority, record))
+        .map(|(session, _)| session);
+    let Some((session, dot)) =
+        found.and_then(|session| dots.get_mut(&session).map(|dot| (session, dot)))
     else {
         return;
     };
@@ -64,11 +67,7 @@ pub(crate) fn stale_copy_at_head(
         })
         .expect("an owned copy pauses, and a paused copy demotes at a newer fence");
     // ★ F7-9: it holds nothing of the player now, and its life as a tombstone starts (it leaves after the rows' life).
-    tombs.start(
-        *session,
-        crate::stub::waiting::TombState::of(dot),
-        at_tick.0,
-    );
+    tombs.start(session, crate::stub::waiting::TombState::of(dot), at_tick.0);
     stats.stale_copies_fenced += 1;
 }
 

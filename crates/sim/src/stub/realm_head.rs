@@ -1442,11 +1442,13 @@ pub(crate) fn on_directory_reply(
             pause.picture.answered(entity);
             // ★ F7-2 (the step 1 plan's §3.94 item 3 (a)): and a released realm asks no more for its head.
             pause.asking.remove(&DirectoryKey::Entity(entity));
+            // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, in the order of
+            // their sessions.
             let gone: Vec<SessionId> = dots
                 .0
-                .iter()
+                .copies_of(entity)
                 .filter(|(_, d)| (d.entity == entity) & (d.granted | d.adopting))
-                .map(|(s, _)| *s)
+                .map(|(s, _)| s)
                 .collect();
             let mut any_granted = false;
             for session in gone {

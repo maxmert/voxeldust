@@ -233,6 +233,11 @@ pub trait SteppableNode {
     fn waiting_copies_are_indexed(&mut self) -> bool {
         true
     }
+    /// ★ Whether the node's book of players holds exactly one pair of its index by the thing for each copy (F7-9b; ruling
+    /// PH76; the step 1 plan's §3.106 item 3 (c)) (default: the node keeps no such book).
+    fn copies_are_indexed_by_thing(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -262,6 +267,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn waiting_copies_are_indexed(&mut self) -> bool {
         waiting_copies_of_are_indexed(self.world_mut())
+    }
+    fn copies_are_indexed_by_thing(&mut self) -> bool {
+        copies_of_are_indexed_by_thing(self.world_mut())
     }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
@@ -306,6 +314,15 @@ fn waiting_copies_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_sim::stub::Dots>()
         .is_none_or(vd_sim::stub::Dots::waiting_copies_are_indexed)
+}
+
+/// ★ Whether one world's book of players holds exactly one pair of its index by the thing for each copy
+/// ([`vd_sim::stub::CopyBook::copies_are_indexed_by_thing`], F7-9b); so is a world with no such book (the orchestrator, a
+/// gateway).
+fn copies_of_are_indexed_by_thing(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_sim::stub::Dots>()
+        .is_none_or(|dots| dots.0.copies_are_indexed_by_thing())
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -712,6 +729,7 @@ impl Topology {
             let book_is_exact = node.loose_book_is_exact();
             let hand_overs_are_indexed = node.hand_overs_are_indexed();
             let waiting_copies_are_indexed = node.waiting_copies_are_indexed();
+            let copies_are_indexed_by_thing = node.copies_are_indexed_by_thing();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
@@ -733,6 +751,12 @@ impl Topology {
             assert!(
                 waiting_copies_are_indexed,
                 "a copy that waits for the directory at {id} is not in the index of the copies that wait at {tick}"
+            );
+            // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (c)): no change of a player's copy, in any scenario,
+            // leaves the book's index by the thing behind.
+            assert!(
+                copies_are_indexed_by_thing,
+                "the index of the copies by their thing at {id} is not exact at {tick}"
             );
             self.trace.push(TraceEvent::Stepped {
                 tick,
@@ -1054,6 +1078,31 @@ mod tests {
         let _ = fabric.register(A);
         let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
         topo.add_node(Box::new(Unlisted));
+        topo.step();
+    }
+
+    /// ★ GATE 4, G-THING-HARNESS (F7-9b; ruling PH76; the step 1 plan's §3.106 item 4): a shard whose copy is not in its
+    /// book's index by the thing after a step stops the topology at that tick. The book's own gates are in vd-sim
+    /// (G-THING-INDEX a and b). PREDICTED on the scaffold: FAILS (no check, so no panic).
+    #[test]
+    #[should_panic(expected = "the index of the copies by their thing at")]
+    fn a_shard_whose_copy_is_not_indexed_by_its_thing_after_a_step_stops_the_topology() {
+        struct Unindexed;
+        impl SteppableNode for Unindexed {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn copies_are_indexed_by_thing(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Unindexed));
         topo.step();
     }
 

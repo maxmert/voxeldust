@@ -32,6 +32,9 @@ mod authority;
 /// ★ SLICE 2's PART 2g, THE ACCEPTANCE AT ONE SHARD (the step 1 plan's §3.75): G-INDEX, G-SAME-MESSAGES, G-BURST a and the
 /// timing readings c1, c2 and c4.
 mod burst;
+/// ★ F7-9b, THE BOOK'S INDEX BY THE THING (ruling PH76; the step 1 plan's §3.106): G-THING-INDEX a and b, and the
+/// readings G-THING-COST and G-BOOK-CHANGE-COST.
+mod by_thing;
 /// The CONTAINMENT re-home trigger section (banner 6655, running to 11217): the shell/box region forest fixtures, the ancestor chain a shard folds over its own roster, the child index proving it decides what a full scan decides without touching every child (SL9); then the deepest-container scan (rootless forest, dense crowd, first-class Station/Area and co-hosted realms, banner 9143), the shape- and motion-agnostic G-IDENTICAL fixtures, and the crossing lifecycle (banner 9817: D-38 discharge, ledger eviction, cell-carry shape, grant/abort demuxes, ttl re-drive, exhaustion backoff, demote terminal, dock/undock, boot validation).
 mod containment;
 /// ★ S1.9 PART 3: the copy at the seam follows the thing's own motion (the step 1 plan's §3.48 gates 4–7 and 9).
@@ -357,6 +360,15 @@ impl Rig {
         assert!(
             self.world.resource::<Dots>().waiting_copies_are_indexed(),
             "a copy that waits for the directory is not in the index of the copies that wait"
+        );
+        // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (c)): and the book's index by the thing holds exactly one
+        // pair for each copy.
+        assert!(
+            self.world
+                .resource::<Dots>()
+                .0
+                .copies_are_indexed_by_thing(),
+            "a change of a player's copy left the book's index by the thing behind"
         );
     }
 

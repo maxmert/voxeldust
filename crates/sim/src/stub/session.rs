@@ -155,7 +155,9 @@ pub(crate) fn on_gateway_msg(
             // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 8a (i)): whether this attach makes the copy.
             let Dots(book, indexes) = &mut *dots;
             let fresh = !book.contains_key(&session);
-            let dot = book.entry(session).or_insert_with(|| {
+            // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the book's own insert keeps its index by the
+            // thing. It makes the copy only where the session holds none, as the entry did, so the mint advances only then.
+            let mut born = || {
                 let entity = mint_entity(mint, ctx.identity.node_id);
                 // Birth at the pose the gateway measured against THIS realm (or this realm's own stored
                 // one), or at the origin when there is none. ONE admit path — only the pose value changes;
@@ -207,7 +209,13 @@ pub(crate) fn on_gateway_msg(
                     // ★ F7-4: a login is placed by no hand-over.
                     placed_by: None,
                 }
-            });
+            };
+            if fresh {
+                book.insert(session, born());
+            }
+            let dot = book
+                .get_mut(&session)
+                .expect("this attach made the copy, or an earlier attach did");
             // Idempotent re-attach: refresh the fence if the gateway's advanced.
             if fence > dot.session_fence {
                 dot.session_fence = fence;
@@ -505,45 +513,54 @@ fn adopt_input_slot(
         }
         stats.input_slots_joined += 1;
     }
-    let dot = dots.0.entry(session).or_insert_with(|| Dot {
-        last_stick: None,
-        walk_stick: None,
-        stick_at: vd_core::TickId(0),
-        session_ask_at: vd_core::TickId(0),
-        // ★ NO THING BEFORE ITS BYTES (PH32 item 1, PH33; the step 1 plan's §3.33 item 2): the slot holds no state until
-        // the crossing lands the thing from its own bytes; the promote waits for the crossing, and the law steps no thing
-        // with no state.
-        walker: None,
-        entity: subject_entity, // 1c.8 ADOPT: the transferred subject id, not a fresh mint
-        account,
-        session_fence: fence,
-        gateway: from,
-        granted: false,
-        input_active: false,
-        adopting: true,
-        // THE frozen ghost mirror, born Ghost (NOT Frozen) so the later promote is a legal
-        // Promote (Ghost→Owned); `source_fence: GENESIS` is strictly stale vs the CAS
-        // fence, so the `on_saga_promote` Promote succeeds (1d.5b.3b — relocated out of
-        // `apply_crossing`, which now only STORES the crossed pose).
-        authority: Authority::Ghost {
-            source_fence: Fence::GENESIS,
-            since_tick: clock.local_tick,
-        },
-        departing: false,
-        entity_fence: Fence::GENESIS, // the adopt HeadRead fills the real CAS fence
-        pose: StampedPose::at_rest(config.frame, DVec3::ZERO, clock.universe_tick),
-        yaw: 0.0,
-        pitch: 0.0,
-        up: DVec3::Y,
-        last_applied_seq: None,
-        // Seed to the spawn offset (origin): tick-1's swept segment is degenerate.
-        look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
-        prev_offset: LatticePos::ORIGIN,
-        // ★ The slot keeps an input before the bytes here (rider (x)).
-        before_bytes: None,
-        // ★ F7-4: an input slot waits for its promote, which sets it.
-        placed_by: None,
-    });
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the book's own insert keeps its index by the thing. It
+    // makes the slot only where the session holds no copy, as the entry did.
+    if !dots.0.contains_key(&session) {
+        let slot = Dot {
+            last_stick: None,
+            walk_stick: None,
+            stick_at: vd_core::TickId(0),
+            session_ask_at: vd_core::TickId(0),
+            // ★ NO THING BEFORE ITS BYTES (PH32 item 1, PH33; the step 1 plan's §3.33 item 2): the slot holds no state until
+            // the crossing lands the thing from its own bytes; the promote waits for the crossing, and the law steps no thing
+            // with no state.
+            walker: None,
+            entity: subject_entity, // 1c.8 ADOPT: the transferred subject id, not a fresh mint
+            account,
+            session_fence: fence,
+            gateway: from,
+            granted: false,
+            input_active: false,
+            adopting: true,
+            // THE frozen ghost mirror, born Ghost (NOT Frozen) so the later promote is a legal
+            // Promote (Ghost→Owned); `source_fence: GENESIS` is strictly stale vs the CAS
+            // fence, so the `on_saga_promote` Promote succeeds (1d.5b.3b — relocated out of
+            // `apply_crossing`, which now only STORES the crossed pose).
+            authority: Authority::Ghost {
+                source_fence: Fence::GENESIS,
+                since_tick: clock.local_tick,
+            },
+            departing: false,
+            entity_fence: Fence::GENESIS, // the adopt HeadRead fills the real CAS fence
+            pose: StampedPose::at_rest(config.frame, DVec3::ZERO, clock.universe_tick),
+            yaw: 0.0,
+            pitch: 0.0,
+            up: DVec3::Y,
+            last_applied_seq: None,
+            // Seed to the spawn offset (origin): tick-1's swept segment is degenerate.
+            look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+            prev_offset: LatticePos::ORIGIN,
+            // ★ The slot keeps an input before the bytes here (rider (x)).
+            before_bytes: None,
+            // ★ F7-4: an input slot waits for its promote, which sets it.
+            placed_by: None,
+        };
+        dots.0.insert(session, slot);
+    }
+    let dot = dots
+        .0
+        .get_mut(&session)
+        .expect("this slot made the copy, or the session held one");
     // STALE-GATEWAY-DROP (the binding day-one rule, `wire::session_flow`): a slot whose
     // fence is BELOW the dot's session fence is a replay or a partitioned old gateway —
     // drop it, never re-arm input (1d adds departing/revoking states this guards). A
@@ -710,47 +727,51 @@ pub(crate) enum GrantFlip {
 ///
 /// Guarded by `!dot.granted` so a duplicate grant head is idempotent (`NoOp`, no second flip).
 pub(crate) fn flip_grant(
-    dots: &mut BTreeMap<SessionId, Dot>,
+    dots: &mut crate::stub::CopyBook,
     entity: EntityId,
     fence: Fence,
     config: &StubConfig,
     realm_fence: Fence,
 ) -> GrantFlip {
-    for (session, dot) in dots.iter_mut() {
-        if !dot_grant_target(dot, entity) {
-            continue;
-        }
-        dot.granted = true;
-        dot.entity_fence = fence; // the recorded authority fence (== the CAS new_fence)
-        if dot.adopting {
-            // Transfer-dest adopt: held but not rendered, no re-home (1c.8). Clear the adopt marker
-            // so the dot becomes a normal granted holder (the dest dot). The dot STAYS Ghost
-            // (`simulates()==false`) — it emits no client frames yet. 1d.5b.3b: the dest read-sub is
-            // NOT announced here — `SubscriptionReady` moved to `on_saga_promote` (announced only at
-            // the genuine Ghost→Owned promote), so the client stays on the SOURCE sub until then and
-            // the demote-before-promote ordering is strict. The caller only drains the crossing.
-            dot.adopting = false;
-            return GrantFlip::Adopted { session: *session };
-        }
-        // Login Promote: Ghost{GENESIS} → Owned at the recorded grant fence (strictly > GENESIS,
-        // so infallible) — the IDENTICAL Ghost→Owned machinery the transfer-dest uses (kind-generic).
-        dot.authority = dot
-            .authority
-            .apply(AuthorityCmd::Promote { new_fence: fence })
-            .expect(
-                "login Ghost{GENESIS} promotes at the recorded grant fence (strictly > GENESIS)",
-            );
-        return GrantFlip::LoggedIn(AttachEgress {
-            gateway: dot.gateway,
-            reply: ShardToGateway::SessionAttached {
-                session: *session,
-                entity,
-                frame: config.frame,
-                realm_fence,
-            },
-        });
+    // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index,
+    // in the order of their sessions; the first one that is not granted, as the pass over the book found it.
+    let Some(session) = dots
+        .copies_of(entity)
+        .find(|(_, dot)| dot_grant_target(dot, entity))
+        .map(|(session, _)| session)
+    else {
+        return GrantFlip::NoOp;
+    };
+    let dot = dots
+        .get_mut(&session)
+        .expect("the index just named this copy");
+    dot.granted = true;
+    dot.entity_fence = fence; // the recorded authority fence (== the CAS new_fence)
+    if dot.adopting {
+        // Transfer-dest adopt: held but not rendered, no re-home (1c.8). Clear the adopt marker
+        // so the dot becomes a normal granted holder (the dest dot). The dot STAYS Ghost
+        // (`simulates()==false`) — it emits no client frames yet. 1d.5b.3b: the dest read-sub is
+        // NOT announced here — `SubscriptionReady` moved to `on_saga_promote` (announced only at
+        // the genuine Ghost→Owned promote), so the client stays on the SOURCE sub until then and
+        // the demote-before-promote ordering is strict. The caller only drains the crossing.
+        dot.adopting = false;
+        return GrantFlip::Adopted { session };
     }
-    GrantFlip::NoOp
+    // Login Promote: Ghost{GENESIS} → Owned at the recorded grant fence (strictly > GENESIS,
+    // so infallible) — the IDENTICAL Ghost→Owned machinery the transfer-dest uses (kind-generic).
+    dot.authority = dot
+        .authority
+        .apply(AuthorityCmd::Promote { new_fence: fence })
+        .expect("login Ghost{GENESIS} promotes at the recorded grant fence (strictly > GENESIS)");
+    GrantFlip::LoggedIn(AttachEgress {
+        gateway: dot.gateway,
+        reply: ShardToGateway::SessionAttached {
+            session,
+            entity,
+            frame: config.frame,
+            realm_fence,
+        },
+    })
 }
 
 /// Whether a dot is the (single) ungranted holder of `entity` awaiting its grant flip.

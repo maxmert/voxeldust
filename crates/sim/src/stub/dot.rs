@@ -13,7 +13,7 @@
 
 use crate::authority::Authority;
 use bevy_ecs::prelude::Resource;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use vd_core::entity_kind::EntityKind;
 use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
@@ -169,9 +169,11 @@ pub struct BeforeBytes {
 /// shard's held-set for the AUTHORITY-UNIQUE oracle.
 /// ★ F7-9 (ruling PH75; the step 1 plan's §3.105): the second field holds the indexes of the book that F7-9 keeps
 /// (`stub::waiting`): the copies that wait for the directory and the tombstones.
+/// ★ F7-9b (ruling PH76; the step 1 plan's §3.106): the first field is the book's own type, which keeps its index by the
+/// thing at each change of its keys (`stub::copy_book`).
 #[derive(Resource, Debug, Default)]
 pub struct Dots(
-    pub BTreeMap<SessionId, Dot>,
+    pub crate::stub::CopyBook,
     pub(crate) crate::stub::waiting::CopyIndexes,
 );
 
