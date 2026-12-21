@@ -51,6 +51,10 @@ use vd_wire::seams::transfer_control::{
 /// ★ SLICE 2's PART 2g (the step 1 plan's §3.75): G-STORE-COUNT, and the timing reading of the deadline scan.
 mod burst;
 
+/// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 item 4 (4)): G-KEEP-RUNTIME, the destination's refusal of a loose
+/// thing's batch and the keep at its source, through the orchestrator's inbox.
+mod keep;
+
 /// ★ F8-1, N9's cure (ruling PH59; the step 1 plan's §3.89): the dead-shard rules of a hand-over read the latch, past
 /// D-3's reassign horizon.
 mod n9;
@@ -8321,6 +8325,9 @@ fn every_saga_event() -> Vec<SagaEvent> {
         SagaEvent::Cancel,
         SagaEvent::ReHomeTo { target: DEST },
         SagaEvent::DestHoldsNoCopy,
+        // ★ F8-10 (ruling PH79; the step 1 plan's §3.109): the destination's refusal and the source's keep.
+        SagaEvent::DestRefused,
+        SagaEvent::SourceKept,
     ]
 }
 
@@ -8354,10 +8361,12 @@ fn token_reading(runtime: &SagaRuntimeRes) -> TokenReading {
     )
 }
 
-/// ★ G-TOKEN-END (D4): a go-token leaves with its hand-over, at each end of it. The table gives each of the five phases
+/// ★ G-TOKEN-END (D4): a go-token leaves with its hand-over, at each end of it. The table gives each of the six phases
 /// of a loose hand-over every event of the saga. Required at each pair, exact: an end removes the saga and its token and
-/// stages one delete of each record; no other pair removes or deletes either. The ends are the ten below and no other.
-/// And the end of a player's hand-over, which has no token, stages the saga's delete and no token's.
+/// stages one delete of each record; no other pair removes or deletes either. The ends are the twelve below and no
+/// other (★ EXTENDED by F8-10, ruling PH79, the step 1 plan's §3.109, written before its run: the phase `KeepAtSource`
+/// and the events `DestRefused` and `SourceKept` join the table, with the keep's two ends; PREDICTED: PASSES). And the
+/// end of a player's hand-over, which has no token, stages the saga's delete and no token's.
 ///
 /// Example: the galaxy proves that it promoted a crate out of System 7, and System 7 retired its copy. The orchestrator
 /// then holds no saga and no token of that crossing.
@@ -8380,6 +8389,9 @@ fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
         (P::PromoteAlone, E::DestDropApplied),
         (P::PromoteAlone, E::DestUnreachable),
         (P::PromoteAlone, E::DestHoldsNoCopy),
+        // ★ F8-10: the keep ends at the source's acknowledgement, or with the counted loss of a dead source.
+        (P::KeepAtSource, E::SourceKept),
+        (P::KeepAtSource, E::SourceUnreachablePreAdopt),
     ];
     let mut seen = 0;
     for phase in [
@@ -8388,6 +8400,7 @@ fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
         P::AwaitPromote,
         P::AwaitComplete,
         P::PromoteAlone,
+        P::KeepAtSource,
     ] {
         for event in every_saga_event() {
             // The go-decision by the shipped start, then the phase under test.
@@ -8435,7 +8448,11 @@ fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
             );
         }
     }
-    assert_eq!(seen, ends.len(), "the table met each of the ten ends once");
+    assert_eq!(
+        seen,
+        ends.len(),
+        "the table met each of the twelve ends once"
+    );
 
     // A player's hand-over has no token, live or ended.
     let (mut runtime, mut dir) = saga_book();

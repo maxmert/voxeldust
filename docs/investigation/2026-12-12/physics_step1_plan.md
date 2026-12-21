@@ -16750,6 +16750,314 @@ the fields, the counter and the measure's signature returning `None`, the calls 
   amended by PH77): class 1, F8-10 ((hhhhhhh): a loose thing that leaves a hull's realm before that realm hears its new
   parent is lost), its design first.
 
+### 3.109 PH79: F8-10, (hhhhhhh): a loose thing that leaves a hull's realm before that realm hears its new parent (2026-12-21; ruling PH79; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH80's word. PH79's word is "Commit, push and proceed", and its PROCEED is class
+1's F8-10: D-PHYS-1 (hhhhhhh), a loose thing that leaves a hull's realm before that realm hears its new parent is lost.
+Its order (§3.87 item 8): its design and gates first, then its red runs, then the build. Items 1 to 8 are the design and
+its gates, written before any run of the build. Item 9 holds the runs. Each fact is read in the code on `f6413526` and
+NOT RUN, unless it says RUN. F8-10 adds no field, no arm and no minor on the wire, and no row in a store. It uses two
+arms that exist, with their own fields, at a new step: the destination's `TransferAck::Rejected` at the batch's step,
+and the orchestrator's `CrossingAborted` to the source. The data is a hand-over's own id and its thing's key, between a
+shard and the orchestrator, which is not a realm. So the track reads no part as an SL6 ask, as for F6-3 (`Rejected` at
+the flush's step) and F7-1 (the answer "no copy" to a hull's promote).
+
+**1. The owner's conditions, and how F8-10 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-10 changes no law of motion. Its rule reads only what the
+  destination already measures at an arrival (the receiver's conversion). It names no kind of thing and no kind of realm
+  (HR2): it acts on each loose thing (a crate, a shell, a rock), at a planet's, a star system's, a galaxy's or a hull's
+  shard, for each reason that a destination cannot place a thing (a parent that changed, a frame that the destination
+  was never told, an instant that its book does not keep).
+- PH57 and PH61, robust and scalable: no loose thing is lost or doubled because its destination cannot place it. No step
+  passes over things, sagas or batches at each tick. Each new step is one lookup by a key. The wait for the source's
+  answer is bounded: the orchestrator sends the keep again at the saga's deadline until the source acknowledges it.
+- PH35, durable and performant: item 5.
+- PH44, seamless: the source holds and steps the thing through the refusal (its copy, `Held` with the batch as its
+  outbound, is counted and drawn), so the picture has no jump and no gap. The thing then crosses by the ordinary path.
+
+**2. The facts that the design reads** (read in the code on `f6413526`, NOT RUN, unless it says RUN).
+- (a) HOW A HULL'S REALM LEARNS ITS NEW PARENT: `outward_dest` (`stub/containment.rs`) names the realm that a thing goes
+  to when it leaves. For the shard's own realm it reads the realm's lineage (`own_coord.parent()`). The lineage changes
+  only at `apply_lineage` (`stub/lineage.rs`), when the new parent's `LineageStated` lands. F8-5's new parent first
+  reads the child's realm head, then states the lineage. `ParentRealmNode` holds the node of the exterior's holder; the
+  realm reads its exterior's head again at the realm-recheck cadence, and when a statement comes from a node that it
+  does not know. So from the commit of the hull's exterior crossing until the statement lands, the hull's realm names
+  its old parent as the realm that a leaving thing goes to.
+- (b) WHAT THE OLD PARENT DOES WITH THE THING (`adopt_transient_batch`, `stub/transient.rs`): the receiver's conversion
+  (`place_arriving_pose`) refuses a pose in the frame of a realm whose placement this shard does not author any more.
+  It counts the item (`transient_arrivals_unplaceable`), "a counted loss within the Transient class budget". Rule E-3
+  then keeps the batch with no item under a new id (`is_kept` at the first application, with an item and no thing of the
+  stay here) and acknowledges it (`CopyAdopted`). The saga goes from `AwaitAdopt` to `AwaitRelease`. The source's copy
+  becomes `Departing`, the promote ends the kept batch, and `ReleaseComplete` removes the source's copy. No shard holds
+  the thing.
+- (c) WHAT E-1, E-3, R1 AND R2 DO FOR A REFUSED ITEM: E-1 keeps at its source a thing whose conversion the SOURCE
+  refuses, and the batch ships with no item. E-3 keeps at the destination a batch from which nothing landed, so its saga
+  ends. R1: a refused re-ship of a copy that the hand-over shipped before ships nothing, and the copy stays (a copy can
+  wait at the destination). R2: a batch that leaves with no item spends its id. So each rule keeps a thing that the
+  source refuses. None keeps a thing that the DESTINATION refuses: the source cannot know that the destination holds no
+  copy, and only the destination knows it.
+- (d) ONE THING A BATCH: the orchestrator mints a batch's id from its thing (`transient_batch_id` of the thing, the
+  source realm, its fence and the stay), and the emit puts each item into the batch of its own id. So a batch carries
+  one thing or none (RUN by G-BURST in part 2g: 200 hand-overs for 200 crates).
+- (e) THE ARMS THAT EXIST: `TransferAck::Rejected { transfer_id, step_id, reason }` ("refused; the entity stays
+  authoritative on the source"): today only a source sends it, at the flush's step (F6-3), and the orchestrator drops
+  it at each other step. `CrossingAborted { subject, transfer }`, from the orchestrator to a source: today only for a
+  durable crossing that aborted before its commit. The source acknowledges each one (`CrossingAbortedAck`), and the
+  orchestrator sends it again from `pending_abort_replies` until the acknowledgement. That re-send reads the subject's
+  directory head, and a loose thing has no record there, so it would end a loose reply at once. So the keep must go
+  again by the saga's own deadline.
+- (f) THE SAGA (`vd_sim::saga`): `BatchHandoff { AwaitAdopt }` leaves only by `BatchAdopted`, by
+  `SourceUnreachablePreAdopt` (the discard to the destination and the counted loss), or by `DestUnreachable` (the
+  abandon, D-7d's LOCKED choice 1). Its timeout sends D5's re-solicit. `rehome_event_for` reads the source's death
+  first (unless the destination adopted), then the destination's. A stored saga reads its phase by its position, so a
+  new phase goes last (as `PromoteAlone` did).
+- (g) THE RUN (RUN by the sweep's run 22, hull seed 0x5eed000ee): the hull flew from System 7 into the galaxy at ticks 7
+  to 12, the crate floated from the galaxy into the hull at ticks 102 to 111, the hull flew back into System 7 at ticks
+  193 to 198 (fence 3), the crate's hand-over out of the hull named the galaxy at tick 202, the galaxy refused the crate
+  at tick 204, and no shard held the crate from tick 210. The seed is green in run 35 (the traffic's timing moved), so
+  the red test holds the lineage's statement by a cut (item 4).
+- (h) THE NEXT TRY: `should_rehome` asks again `k_dwell` (5 ticks, `BoundaryTuning::DEFAULT`) after the thing's last
+  request. A request of a thing in a live hand-over gets that hand-over's own grant again (the echo: one id, one
+  destination), so no second hand-over starts.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE DESTINATION REFUSES A BATCH THAT IT CANNOT PLACE: at a delivery of a batch B with no row here, where B carries
+  at least one item, the receiver's conversion refuses each item, and this shard holds nothing of B (no `Arriving` copy
+  of B, no kept B, no thing whose stay is B), the destination writes no row, keeps nothing, and sends
+  `TransferAck::Rejected { transfer_id: B, step_id: TRANSIENT_BATCH_STEP, reason: SpatialPrecondition }` to the
+  orchestrator, counted (`transient_batches_refused`). A redelivery of B is checked again in the same way (no row), so
+  it gets the same refusal, and a delivery that this shard can place lands as today (a late copy; part (b)). A batch
+  with no item, and a batch whose item D1 refuses (its thing is here already), keep today's rules (E-3, limit 11.1).
+- (b) THE ORCHESTRATOR ENDS THE HAND-OVER, AND THE THING STAYS AT ITS SOURCE: a `Rejected` at `TRANSIENT_BATCH_STEP`
+  from the saga's destination, while the saga is in `BatchHandoff { AwaitAdopt }`, is the event `DestRefused`. The saga
+  goes to the new phase `BatchHandoffPhase::KeepAtSource` (the last one) and sends `CrossingAborted { subject: the
+  thing's key, transfer: B }` to its source (the action `EmitTransientKeep`). At each timeout in `KeepAtSource` it sends
+  the keep again. The source's `CrossingAbortedAck` of B, from the saga's source, is the event `SourceKept`: the saga
+  ends (`Done`, `Tombstone`; the go-token leaves with it, 2e). Each other `Rejected` at the batch's step (another node,
+  another phase, no saga) is counted (`transient_refusals_foreign`) and changes nothing. A `CopyAdopted` in
+  `KeepAtSource` is not before the proof, so it gets the discard of its copy (D10's rule, unchanged).
+- (c) THE SOURCE KEEPS THE THING: at `CrossingAborted { subject: Entity(thing), transfer: B }`, where the thing's moving
+  copy holds it in B before its release (`Crossing` of B, or `Held` with B as its outbound), the copy becomes `Held`
+  with no outbound and takes B as its stay (rule E-1's form: B is spent). Counted (`transient_kept_at_refusal`). A
+  `Departing` copy of B stays as it is (no release comes in this saga; a defence), counted. Each other copy, or no copy:
+  counted (`crossing_abort_stale`), and nothing changes. The acknowledgement goes in each case, as today.
+- (d) THE DEAD PARTIES IN `KeepAtSource`: the destination holds nothing of B, so its death changes nothing:
+  `rehome_event_for` does not read the destination in `KeepAtSource` (the timeout sends the keep again), and the state
+  machine's arm for `DestUnreachable` there keeps the phase and sends the keep again. So no abandon destroys the thing
+  that the source keeps. This does not change D-7d's LOCKED choice 1: that choice acts where the destination holds or
+  can hold the batch, and in `KeepAtSource` it holds none. The source's death past its budget in `KeepAtSource` is the
+  case before the adopt: `SourceUnreachablePreAdopt` (the discard to the destination, the counted loss, `Done`), as in
+  `AwaitAdopt`. The thing is lost with its shard, as each thing that a crashed shard holds (PH35, P7).
+- (e) WHAT DOES NOT CHANGE: the grant (no check of the exterior at the orchestrator), the source's request (no hold
+  while a lineage is owed) and the lineage's statement. A check at the grant or at the request cannot close the race: a
+  batch can be in flight when the exterior's commit lands. The refusal covers each case with one rule. The next try is
+  the ordinary path: the thing asks again after `k_dwell` with its new stay, and the new hand-over names the parent that
+  the realm's lineage names then.
+
+**Example.** A crate floats out of a ship's door just after the ship flew from the galaxy into System 7. The ship's
+realm still names the galaxy, so the crate's hand-over goes to the galaxy. The galaxy cannot place the crate, so it
+refuses the batch. The orchestrator tells the ship's shard to keep the crate, and the crate floats on in the ship's
+realm. When the ship's realm hears its new parent, the crate's next hand-over goes to System 7, and System 7 takes it.
+
+**4. The gates**, each with its prediction on the scaffold (`f6413526` with the new tests only).
+- (1) G-REFUSE-DEST (vd-sim; the destination on `system_kind()` and on `planet_kind()`, HR4): a destination gets a
+  batch B whose one item stands in the frame of a hull's realm that it does not author. (i) It sends `Rejected { B,
+  TRANSIENT_BATCH_STEP, SpatialPrecondition }` and no `CopyAdopted`. (ii) It keeps nothing (no kept batch, no
+  `Arriving` copy) and writes no row of B. (iii) A second delivery of B sends `Rejected` again. (iv) The same bits on
+  both shard kinds. ON THE SCAFFOLD: FAILS at (i) (a `CopyAdopted` of a kept batch).
+- (2) G-REFUSE-RULES (vd-sim; both shard kinds): a batch with no item is kept as today (E-3), and a batch whose item's
+  thing is here already is answered as today (D1). PASSES on the scaffold and after the build.
+- (3) G-KEEP-FSM (vd-sim, the state machine alone): `AwaitAdopt` with `DestRefused` goes to `KeepAtSource` and sends
+  the keep; `KeepAtSource` with `Timeout` sends the keep again; with `SourceKept` it ends (`Done`, `Tombstone`); with
+  `DestUnreachable` it stays and sends the keep again; with `SourceUnreachablePreAdopt` it ends with the discard and the
+  counted loss; `DestRefused` in each other phase, and `SourceKept` in `AwaitAdopt`, change nothing. ON THE SCAFFOLD: it
+  does not build (the event, the phase and the action are new).
+- (4) G-KEEP-RUNTIME (vd-node): a loose saga B in `AwaitAdopt`. (i) A `Rejected` at `TRANSIENT_BATCH_STEP` from its
+  destination: the outbox holds `CrossingAborted { the thing's key, B }` to its source, and the saga is in
+  `KeepAtSource`. (ii) The same from another node: counted, no change. (iii) A deadline in `KeepAtSource` sends the keep
+  again. (iv) `CrossingAbortedAck` of B from the source: no saga and no go-token of B. (v) A dead destination past its
+  budget in `KeepAtSource`: no abandon, the keep again. (vi) A dead source past its budget: the discard to the
+  destination and the counted loss. ON THE SCAFFOLD: it does not build (the phase is new).
+- (5) G-KEEP-SOURCE (vd-sim; both shard kinds): a source holds a crate as `Held` with B as its outbound.
+  `CrossingAborted { Entity(crate), B }`: the copy is `Held` with no outbound and stay B, and the acknowledgement goes.
+  A second one: no change, the acknowledgement. A `Crossing` copy of B: as the first. A `Departing` copy of B: no
+  change. A copy in another batch: no change, `crossing_abort_stale`. ON THE SCAFFOLD: FAILS at the first case (the
+  copy stays `Held` with B as its outbound, and `crossing_abort_stale` reads 1).
+- (6) THE PIN, THE RED RUN (vd-tests; the sweep's hull rig, a new pin): the hull seed of fact (g), or the nearest seed
+  that the scaffold makes red, with a cut of the link between System 7's shard and the hull realm's shard from just
+  before the hull's crossing into System 7, for about 60 ticks, so that the lineage's statement waits. The pin's own
+  laws hold (HR2's per-tick laws and the end checks). ON THE SCAFFOLD: RED by (hhhhhhh) (no shard holds the crate after
+  the galaxy's refusal). AFTER THE BUILD: GREEN (the crate stays in the hull's realm through the cut, and System 7 holds
+  it after the lineage lands). The tape is chosen by its run on the scaffold, before the build.
+- (7) THE OLDER TEST `adopt_transient_batch_refuses_an_unplaceable_item_counted_still_acks` asserts the rule that part
+  (a) replaces (an acknowledged kept batch). PREDICTED: it FAILS after the build. It is CORRECTED to the new rule, under
+  a new name.
+- (8) THE SWEEP's RUN 36 (run 35's 600 seeds): PREDICTED 3 ± 3 red seeds, each with a registered item, and no
+  (hhhhhhh) line. A refusal sends new messages, so a seed with a refusal can move its traffic's timing.
+
+**5. The cost, and what a crash loses.**
+- THE COST: no pass at each tick, and no memory for each thing (the saga's phase is one value of its record). The
+  messages of one refusal: one `Rejected` (one more at each redelivery), one keep at each saga deadline until its
+  acknowledgement, and one acknowledgement for each keep. While the realm's lineage stays old, the thing tries again
+  each `k_dwell`, and each try costs one request, one grant, one batch, one refusal, one keep and one acknowledgement.
+  Example: a ship's realm hears its new parent 20 ticks late, and 10 crates float out in that time: about 4 tries of 6
+  messages for each crate, 240 messages in all, once.
+- WHAT A CRASH LOSES: the destination's crash loses nothing (it held nothing of B, and in `KeepAtSource` its death does
+  not abandon). The source's crash loses the thing, as before F8-10 (the source held it alone; P7); the saga discards
+  at the destination and counts the loss. The orchestrator's crash loses nothing: the saga's snapshot holds
+  `KeepAtSource`, and its next deadline sends the keep again; a second keep changes nothing at the source and is
+  acknowledged. A gateway's crash changes nothing (a loose thing has no session). Before F8-10, a refusal lost the thing
+  with no crash at all.
+
+**6. The controls** (each one switches one part off in the build; each must make a gate fail).
+- (1) Part (a) off (the destination keeps B as E-3 did): G-REFUSE-DEST and the pin FAIL.
+- (2) Part (b) off (the orchestrator drops the `Rejected`): G-KEEP-RUNTIME (i) FAILS. The pin FAILS: the saga stays in
+  `AwaitAdopt`, its re-solicit ships B again, and the galaxy refuses it again, so the crate stays `Held` with B as its
+  outbound and never crosses into System 7.
+- (3) Part (c) off (the source does not keep a loose thing at the keep): G-KEEP-SOURCE FAILS, and the pin FAILS (the
+  saga waits in `KeepAtSource`, and the crate stays `Held` with B as its outbound).
+- (4) Part (d)'s arm off (a dead destination abandons in `KeepAtSource`): G-KEEP-FSM and G-KEEP-RUNTIME (v) FAIL.
+
+**7. What stays registered.**
+- A batch of more than one thing: where only some of its items land, each refused item is still a counted loss. Today
+  no batch carries two things (fact (d)). A batch of many things needs a result for each item, which is a new field (an
+  SL6 ask then).
+- A realm whose lineage's statement never lands sends its leaving things to the old parent at each try: they are never
+  lost, but they never cross ((nnnnnnn)).
+- A check of the exterior at the grant (part (e)) can save messages later, if a measurement shows the need.
+
+**8. The order.** The scaffold's tests first: G-REFUSE-DEST, G-KEEP-SOURCE and the pin, red on the scaffold. Then the
+build of parts (a) to (d). Then the gates, the controls, the older suites (vd-sim, vd-node, vd-harness,
+vd-connection-plane, and vd-tests whole with the matrix and the pins), the sweep's run 36, clippy and rustfmt, and the
+records.
+
+**9. The runs** (written after the runs; COMMITTED AND PUSHED on PH80's word).
+
+- GATE 6's FORM CHANGED BEFORE ITS RED RUN (written before the run of the new form). The pin's first tape (the hull
+  rig's seed `0x5eed000ee`, a cut of the link between System 7's shard and the ship's shard at tick 185 for 80 ticks)
+  PASSED on the scaffold. Its trace shows the cause: the crate is in the hull's realm from tick 194 to tick 269, and the
+  hull keeps its parent in that time, so the tape has no window. The pin is removed (it was never committed). The red
+  run is a new matrix cell, M16 (`tests/tests/crossing_matrix_e2e.rs`), with the motions under the test's control:
+  - The hull coasts out of System 7 into the galaxy, as in M14. The link between the galaxy's shard and the ship's shard
+    is cut from the hull's first motion, so the galaxy's statement of the hull's lineage waits.
+  - When the galaxy moves the hull, a crate is placed 3 m inside the hull's 20 m shell, moving out at 1 m/s in the
+    hull's frame. The cut holds for 400 more ticks, then heals.
+  - THE CLAIMS: a shard holds the crate at each tick (a loss is read at each tick, since T6 reads two holders only); T6
+    one holder at each tick; the crate's line in the hull's frame within its grid bound (T1/T2); the galaxy alone holds
+    the crate at the end; the seam into the galaxy within its bound (T3).
+  - PREDICTED ON THE SCAFFOLD: the galaxy moves the hull (as in M14); the hull's realm names System 7 its parent at the
+    galaxy's take and at the heal; System 7 counts 1 unplaceable arrival in the cut; RED at the first claim (no shard
+    holds the crate from the tick of the hull realm's release to the end), and the galaxy never holds the crate.
+  - PREDICTED AFTER THE BUILD: GREEN at each claim. System 7 counts no unplaceable arrival (it refuses each try), the
+    hull's realm keeps the crate through the cut, and the crate crosses into the galaxy after the lineage lands.
+  - ON THE SCAFFOLD (RUN, release): RED at the first claim, as predicted. The hull moved at tick 14, and the galaxy took
+    it at tick 177; the hull's realm named System 7 its parent at the take and at the heal, and the galaxy at the end;
+    System 7 counted 1 unplaceable arrival in the cut; the hull's realm held the crate from tick 177, and no shard held
+    it from tick 288 to the end (930 ticks, the last 1 217); the galaxy never held it, and no saga was left. NOT
+    PREDICTED: the galaxy stated the hull's lineage 101 times in the cut (at each read of the child's head, F8-5's
+    restating), each statement waited on the cut link, and the hull's realm applied all 101 at the heal (registered as
+    (vvvvvvv)).
+  - The direction differs from the registered example of (hhhhhhh) (there the hull flies from the galaxy into System 7,
+    and the galaxy is the old parent). The defect is the same: the old parent holds no row of the hull. The other
+    direction stays a reading of the sweep (gate 8).
+- THE SCAFFOLD's OTHER GATES (RUN, vd-sim): G-REFUSE-DEST FAILED at (i) (two `CopyAdopted` of a kept batch) and
+  G-KEEP-SOURCE FAILED at its first case (the copy stayed `Held` with B as its outbound, `crossing_abort_stale` 1), as
+  predicted; G-REFUSE-RULES PASSED, as predicted. G-KEEP-FSM and G-KEEP-RUNTIME name the new phase, so they were written
+  with the build (item 4).
+- AFTER THE BUILD (RUN; vd-sim and vd-node in debug, M16 in release):
+  - G-REFUSE-DEST, G-REFUSE-RULES and G-KEEP-SOURCE PASS on both shard kinds with the same bits, and G-KEEP-FSM PASSES
+    (vd-sim). Gate 7's older test FAILED, as predicted, and is CORRECTED to the new rule under a new name
+    (`adopt_transient_batch_refuses_a_batch_whose_only_item_it_cannot_place`). A new test of a mixed batch (one item
+    lands, one cannot be placed: the first lands as `Arriving`, the second is counted as an unplaceable arrival, nothing
+    is refused) PASSES, as predicted
+    (`adopt_transient_batch_lands_the_placeable_items_of_a_mixed_batch_and_counts_the_rest`).
+  - G-KEEP-RUNTIME (i) to (iv)
+    (`g_keep_runtime_a_refused_batch_keeps_its_thing_at_its_source_and_ends_at_the_acknowledgement`),
+    (v) and (vi) PASS (vd-node). G-TOKEN-END, EXTENDED to the new phase and its two ends (twelve ends), PASSES; the
+    older N9 gates PASS.
+  - M16: GREEN at each claim, as predicted. The hull moved at tick 14, and the galaxy took it at tick 177; the hull's
+    realm named System 7 its parent at the take and at the heal, and the galaxy at the end; System 7 counted no
+    unplaceable arrival; the hull's realm held the crate from tick 177 (406 statements in its frame, the place at most
+    127.4 µm off its true line, 0.763 of the bound, the velocity the line's bit for bit); the galaxy's copy arrived at
+    tick 582 (uncounted until its promote), and the galaxy alone holds the crate from tick 588; the seam's own step
+    0 µm; one holder at each of 446 ticks read; no saga at the end. The galaxy again stated the lineage 101 times in the
+    cut, and the hull's realm applied all 101 at the heal ((vvvvvvv)).
+- TWO MORE OLDER TESTS ASSERT THE RULE THAT PART (a) REPLACES (gate 7 named only one):
+  - G-END-ACK (`g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_shard_kinds`, vd-sim)
+    FAILED at its first run after the build, NOT PREDICTED by name: at its seventh tick the destination sends `Rejected`
+    for the batch whose one item it cannot place, and no `CopyAdopted`; it keeps nothing, so the eighth tick sends no
+    re-drive. CORRECTED to the new rule (a batch with no item keeps E-3's rule, its first five ticks).
+  - `p3_transient_misframed_batch_is_refused_at_the_dest_counted_never_adopted` (vd-tests), found by reading after the
+    build and before its run. PREDICTED (written before its run): it FAILS at its first claim, because the source holds
+    the debris (it keeps the thing at the refusal); its count of unplaceable arrivals reads 0 (the destination counts a
+    refused batch); no saga is left. It is CORRECTED to the new rule after its red run. RUN: it FAILED at its first
+    claim, as predicted (the holders `[SHARD]`, not none). CORRECTED to the new rule (the source alone holds the debris,
+    the destination counts one refused batch and no unplaceable arrival, no saga is left); then it PASSES.
+- THE CONTROLS RESTATED FOR M16 (written before their runs; item 6 named the pin, which M16 replaces; in M16 System 7 is
+  the destination that refuses, and the galaxy is the new parent):
+  - (1) Part (a) off (`refuses_whole` gives false: the destination keeps the batch as E-3 did). PREDICTED: G-REFUSE-DEST
+    FAILS at (i); the corrected gate-7 test and G-END-ACK FAIL; M16 FAILS at its first claim (no shard holds the crate
+    from the hull realm's release, as on the scaffold).
+  - (2) Part (b) off (`batch_refusal_keeps` gives false: the orchestrator drops the `Rejected`). PREDICTED:
+    G-KEEP-RUNTIME FAILS at (i); M16 FAILS at its second claim: one shard holds the crate at each tick, but the saga
+    stays in `AwaitAdopt`, each timeout's re-solicit ships B to System 7 again, System 7 refuses it again, and after the
+    lineage lands the crate still names B's destination, so the hull's realm holds it at the end and the galaxy never
+    does.
+  - (3) Part (c) off (the source answers each keep as stale, the code before F8-10). PREDICTED: G-KEEP-SOURCE FAILS at
+    its first case; M16 FAILS at its second claim: the source acknowledges, the saga ends, and the crate keeps B as its
+    outbound with no saga, so the hull's realm holds it at the end.
+  - (4) Part (d) off (the arm `KeepAtSource` with `DestUnreachable` removed from the state machine, and the runtime
+    reads the destination's death in `KeepAtSource`). PREDICTED: G-KEEP-FSM FAILS (the arm abandons); G-KEEP-RUNTIME (v)
+    FAILS (at the horizon the hand-over ends with the abandon: one dead-destination resolution, no live saga). M16 is
+    not run (its destination does not die).
+- THE CONTROLS (RUN; each one restored, the four files' checksums the build's after each restore):
+  - ★ A FAULT OF THE CONTROL SCRIPT, found in control (2)'s readings and CURED (the same fault as F7-1's and F6-5's
+    scripts): its restore kept each file's old time (`shutil.copy2`), so cargo did not build vd-sim again after control
+    (1)'s restore, and control (2)'s first M16 run also held control (1)'s patch (its readings: System 7 counted 1
+    unplaceable arrival and refused nothing). That run is VOID. CURED: the restore gives the file the time of now, each
+    of the four files was touched, and the M16 runs of controls (2) and (3) ran again on clean builds. A crate is built
+    again where one of its dependencies changes, so control (3)'s first M16 run was clean (vd-sim held its own patch,
+    vd-node was built again with it), and control (4) built both crates again from their files.
+  - (1) FAILED as predicted: G-REFUSE-DEST at (i) and (ii) (two `CopyAdopted` of a kept batch), the corrected gate-7
+    test and G-END-ACK; M16 at its first claim (no shard held the crate from tick 288 to the end, 930 ticks).
+  - (2) FAILED as predicted: G-KEEP-RUNTIME at (i) (the refused saga stays in `AwaitAdopt`, and no keep goes). M16, on
+    a clean build, at its second claim: System 7 refused 37 batches in the cut, the hull's realm held the crate to the
+    end and the galaxy never did, and one saga stays in `AwaitAdopt`.
+  - (3) G-KEEP-SOURCE FAILED at its first case, as predicted (the copy stays `Held` with B as its outbound, and
+    `crossing_abort_stale` reads 1). M16 FAILED, but at T3 and not at its predicted second claim (FAILED AS WRITTEN): in
+    the cut System 7 refused 20 batches, and the source answered each keep as stale; after the heal the crate crossed
+    into the galaxy (the galaxy's copy at tick 595, the galaxy alone from tick 601), with a seam step of 50.0 mm along
+    the crate's line of motion: one tick (50 ms) of its motion, against the bound 0.501 µm. The same bits on a
+    clean build. The path, READ IN THE CODE (NOT TRACED): with no keep the copy keeps B as its outbound and its old
+    stay, so each later request mints the same id B (`transient_batch_id` reads the stay), and each new saga of B ships
+    the crate by D5's re-solicit to the saga's own destination (`re_ship_items`); after the heal that destination is the
+    galaxy. So part (c) also keeps part 2f's rule (one id, one destination, one batch): without it one id served about
+    21 hand-overs and two destinations. The step is registered (wwwwwww): the re-solicit's path exists in the build
+    too.
+  - (4) FAILED as predicted: G-KEEP-FSM (the arm abandons: `Done` with the abandon), and G-KEEP-RUNTIME (v) (the keeps
+    stop at tick 144, one dead-destination resolution, no live saga).
+- THE OLDER SUITES, PREDICTED (written before their runs; F8-8's counts plus the new tests): vd-core 427 and its gate
+  files as before; vd-sim 983 PASS (978, and G-REFUSE-DEST, G-REFUSE-RULES, G-KEEP-SOURCE, G-KEEP-FSM and the mixed
+  batch's test), 26 ignored; vd-node 302 PASS (299, and G-KEEP-RUNTIME (i) to (iv), (v) and (vi)); vd-harness 124 and
+  vd-connection-plane 323 PASS; vd-tests whole 237 PASS (236 and M16) and the same 3 red by design, test for test (M4
+  (f) and the two registered reds of `frame_conversion_e2e`); the matrix 63 PASS and M4 (f); the pins 25 PASS.
+- THE OLDER SUITES (RUN, debug, on clean builds after the controls): each count as predicted. vd-core 427 and its gate
+  files (3 and 1); vd-sim 983 PASS, 26 ignored; vd-node 302 PASS (297 and 5); vd-harness 124 and vd-connection-plane
+  323 PASS; vd-tests whole 237 PASS and the same 3 red by design, test for test (M4 (f) and the two registered reds of
+  `frame_conversion_e2e`); in it the matrix 63 PASS and M4 (f), and the sweep's file 40 PASS with its 25 pins.
+- M16's COST READINGS (ADDED after its green run, readings only; RUN, release, on the clean build): in the cut of 400
+  ticks the crate tried 60 times. System 7 refused 60 batches, the orchestrator moved 59 hand-overs to the keep (the
+  last refusal was still on its way at the reading) and none named no live hand-over, and the hull's realm kept the
+  crate 59 times. So one try each 6.7 ticks (the request's dwell and the round trips), about 6 messages a try: about
+  360 messages for one crate in a cut of 20 s. The tries stop when the lineage lands. The other readings are the
+  green run's, bit for bit.
+- THE SWEEP's RUN 36 (RUN, release; run 35's 600 seeds): 3 red seeds, the same 3 as run 35 (N3, the loss of (eeeee)
+  until P7), each with its registered item, no new red seed and no (hhhhhhh) line, as predicted (gate 8).
+- THE WIRE's COMMENTS: the three reused arms (`CrossingAborted`, `CrossingAbortedAck` and `TransferAck::Rejected`) name
+  their F8-10 use in their doc comments; no field, no value and no byte changes.
+- CLIPPY AND RUSTFMT (RUN): clippy with warnings as errors on vd-wire, vd-core, vd-sim, vd-node and vd-tests clean at
+  its first run; rustfmt clean on each changed file; vd-wire 119 PASS after its comments.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

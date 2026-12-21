@@ -22,7 +22,7 @@
 use super::{
     AppliedSteps, Dots, EmptyBatch, HandOverTier, OwnedTransients, Placements, RealmAuthority,
     RealmRegions, RequestInFlight, StepOutcome, StubConfig, StubStats, Transient, TransientStatus,
-    flush_pose_for_dest, place_arriving_pose,
+    UnplaceableArrival, flush_pose_for_dest, place_arriving_pose,
 };
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
@@ -37,8 +37,9 @@ use vd_core::{EntityId, Fence, TransferId};
 use vd_wire::intershard::{
     CopyOutcome, InterShardFlow, TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP,
     TRANSIENT_BATCH_STEP, TRANSIENT_COMPLETE_STEP, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP,
-    TRANSIENT_RELEASE_STEP, TransferAck, TransferEnvelope, TransientCopy, TransientCrossingGrant,
-    TransientHandoff, TransientItem, TransientReSolicit, TransitionPayload, transient_batch_id,
+    TRANSIENT_RELEASE_STEP, TransferAck, TransferEnvelope, TransferStepRejectReason, TransientCopy,
+    TransientCrossingGrant, TransientHandoff, TransientItem, TransientReSolicit, TransitionPayload,
+    transient_batch_id,
 };
 
 /// ★ THE DESTINATION'S ANSWER TO A PROMOTE (D10; ruling PH48; the step 1 plan's §3.62 item 2): the proof's outcome, or
@@ -429,6 +430,17 @@ fn ship_batch(
 /// of a crate's old batch waits in the galaxy as (B1, a1), and the crate comes back from System 7 in B2. The galaxy
 /// does not apply B2; the orchestrator discards (B1, a1); at B2's next timeout System 7 ships B2 again, and the galaxy
 /// adopts it.
+///
+/// ★ F8-10, A BATCH THAT THIS SHARD CANNOT PLACE IS REFUSED WHOLE (ruling PH79; the step 1 plan's §3.109 part (a);
+/// D-PHYS-1 (hhhhhhh)): each item is converted BEFORE the row. Where the batch has no row here, carries at least one
+/// item, this shard holds nothing of it (no waiting copy, no kept batch, no thing of its stay) and cannot place any of
+/// its items, this shard writes no row, keeps nothing, and refuses the batch to the orchestrator
+/// ([`TransferAck::Rejected`] at [`TRANSIENT_BATCH_STEP`]), which tells the source to keep its things. A redelivery is
+/// checked again in the same way. Before F8-10 such a batch was kept with no item (rule E-3), its acknowledgement let
+/// the source release the thing, and no shard held the thing. A batch with no item and a batch whose item D1 refuses
+/// keep rules 1 to 4. Example: a crate floats out of a hull just after the hull flew from System 7 into the galaxy, and
+/// the hull's realm still names System 7 as its parent. System 7 holds no row of the hull, so it refuses the batch, and
+/// the crate floats on in the hull's realm until the realm hears the galaxy.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adopt_transient_batch(
     transfer: TransferId,
@@ -459,39 +471,50 @@ pub(crate) fn adopt_transient_batch(
         return;
     }
     stats.transients_adopt_redelivered += u64::from(here_already);
-    let first = applied.journal_step(transfer, TRANSIENT_BATCH_STEP) == StepOutcome::FirstApply;
     let no_item = items.is_empty();
     let holds = owned.with_stay(transfer).next().is_some();
+    // The items land at the first application only, and only where nothing of the batch waits here. ★ F8-10: each one
+    // is converted before the row, so a batch that this shard cannot place at all writes no row.
+    let landing = if here_already { Vec::new() } else { items };
+    let placed: Vec<Placed> = landing
+        .into_iter()
+        .map(|item| {
+            // SANITIZE network input at the decode-ingress chokepoint (D-7b): a corrupt /
+            // diverged sender could carry NaN/Inf, which would poison the ballistic
+            // re-advance + the render — never trust the wire pose.
+            // THE RECEIVER'S CONVERSION — an UPWARD hand-off arrives in the child's frame and
+            // only THIS realm can add where it put that child (SL1); a pose already in this
+            // realm's frame passes verbatim; anything else is the refusal arm below.
+            let pose = item.pose.sanitized();
+            let placed = place_arriving_pose(pose, to_realm, config, regions, placements, stats);
+            (item, placed)
+        })
+        .collect();
+    if refuses_whole(here_already | holds, &placed) {
+        refuse_batch(transfer, placed.len(), config, stats, outbox);
+        return;
+    }
+    let first = applied.journal_step(transfer, TRANSIENT_BATCH_STEP) == StepOutcome::FirstApply;
     // ★ D10: the batch's one id at this shard.
     let mut adopt: Option<u64> = waiting;
-    // The items land at the first application only, and only where nothing of the batch waits here.
-    let landing = if here_already { Vec::new() } else { items };
-    for item in landing {
-        // SANITIZE network input at the decode-ingress chokepoint (D-7b): a corrupt /
-        // diverged sender could carry NaN/Inf, which would poison the ballistic
-        // re-advance + the render — never trust the wire pose.
-        let sanitized = item.pose.sanitized();
-        // THE RECEIVER'S CONVERSION — an UPWARD hand-off arrives in the child's frame and
-        // only THIS realm can add where it put that child (SL1); a pose already in this
-        // realm's frame passes verbatim; anything else is the refusal arm below.
-        let pose =
-            match place_arriving_pose(sanitized, to_realm, config, regions, placements, stats) {
-                Ok(placed) => placed,
-                Err(err) => {
-                    stats.transient_arrivals_unplaceable += 1;
-                    tracing::error!(
-                        %err,
-                        transfer = ?transfer,
-                        entity = %item.entity,
-                        arriving = ?sanitized.frame,
-                        into = ?to_realm,
-                        own = ?config.realm,
-                        "refusing a transient item this shard cannot place — NOT adopted (a \
-                         counted loss within the Transient class budget)"
-                    );
-                    continue;
-                }
-            };
+    for (item, placed) in placed {
+        let pose = match placed {
+            Ok(placed) => placed,
+            Err(err) => {
+                stats.transient_arrivals_unplaceable += 1;
+                tracing::error!(
+                    %err,
+                    transfer = ?transfer,
+                    entity = %item.entity,
+                    arriving = ?item.pose.frame,
+                    into = ?to_realm,
+                    own = ?config.realm,
+                    "refusing a transient item this shard cannot place — NOT adopted (a \
+                     counted loss within the Transient class budget)"
+                );
+                continue;
+            }
+        };
         // ★ D1, THE STATE GUARD (slice 2; ruling PH48; the step 1 plan's §3.59 item 3 and §3.61): an item
         // whose thing this shard holds already never takes its place ([`item_may_land`]).
         if !item_may_land(owned, item.entity, transfer) {
@@ -554,6 +577,45 @@ pub(crate) fn adopt_transient_batch(
 /// again with a new id, and the saga promotes that id and ends.
 fn is_kept(first: bool, no_item: bool, holds: bool) -> bool {
     (first & (no_item | !holds)) | (no_item & !holds)
+}
+
+/// ★ F8-10: an item of a batch, with the receiver's conversion of its pose.
+type Placed = (TransientItem, Result<StampedPose, UnplaceableArrival>);
+
+/// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (a)): whether a batch is refused whole: it carries at least one
+/// item, this shard holds nothing of it (`held`: a waiting copy, the kept batch, its row or a thing of its stay), and
+/// it cannot place any of its items. Monomorphic (HR5). Example: the one crate of a batch stands in the frame of a hull
+/// whose row this shard does not hold, and nothing of the batch is here: refused.
+fn refuses_whole(held: bool, placed: &[Placed]) -> bool {
+    let any_placed = placed.iter().any(|(_, placed)| placed.is_ok());
+    !held & !placed.is_empty() & !any_placed
+}
+
+/// ★ F8-10 (§3.109 part (a)): the refusal of a batch that this shard cannot place: counted, logged and sent to the
+/// orchestrator, which tells the source to keep its things. No row, no keep.
+fn refuse_batch(
+    transfer: TransferId,
+    items: usize,
+    config: &StubConfig,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) {
+    stats.transient_batches_refused += 1;
+    tracing::warn!(
+        transfer = ?transfer,
+        items,
+        own = ?config.realm,
+        "REFUSED A BATCH THAT THIS SHARD CANNOT PLACE: no row, nothing kept; its source keeps its things (F8-10)",
+    );
+    outbox.push_flow(
+        config.orchestrator,
+        MsgClass::Saga,
+        &InterShardFlow::TransferAck(TransferAck::Rejected {
+            transfer_id: transfer,
+            step_id: TRANSIENT_BATCH_STEP,
+            reason: TransferStepRejectReason::SpatialPrecondition,
+        }),
+    );
 }
 
 /// ★ D10: the adopt id of the copy of `entity` that waits here as `Arriving` in the batch `batch`, if one waits (a
@@ -992,6 +1054,47 @@ pub(crate) fn holds_in(status: TransientStatus, batch: TransferId) -> bool {
         | TransientStatus::Departing { batch: b } => b == batch,
         TransientStatus::Held { outbound: None } | TransientStatus::Arriving { .. } => false,
     }
+}
+
+/// ★ F8-10's answer at a source to the orchestrator's keep (ruling PH79; the step 1 plan's §3.109 part (c)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeepAnswer {
+    /// The copy held its thing in the refused hand-over before its release: it is `Held` again, with the hand-over's id
+    /// as its stay.
+    Kept,
+    /// The copy is released by the refused hand-over: it stays as it is (a defence; no release comes in a refused
+    /// hand-over).
+    Departing,
+    /// No copy holds the thing in the hand-over: nothing changes.
+    Stale,
+}
+
+/// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (c); D-PHYS-1 (hhhhhhh)): THE SOURCE KEEPS THE THING whose
+/// hand-over its destination refused. A moving copy that holds the thing in `batch` before its release (`Crossing` of
+/// the batch, or `Held` with the batch as its outbound) is `Held` again with no outbound, and takes the batch's id as
+/// its stay (rule E-1's form: the id is spent, so the thing's next hand-over has its own id). A `Departing` copy of the
+/// batch stays as it is. The law stepped the copy in each of these tiers, so the thing's motion has no gap. Lookups by
+/// the thing's key; no walk. Monomorphic (HR5).
+///
+/// **Example.** System 7 refused the crate that floated out of the hull, and the orchestrator tells the ship's shard to
+/// keep it. The crate's copy, `Held` with the batch as its outbound, is `Held` again, and the crate floats on in the
+/// hull's realm. After its dwell it asks again, with a new id.
+pub(crate) fn keep_at_refusal(
+    owned: &mut OwnedTransients,
+    entity: EntityId,
+    batch: TransferId,
+) -> KeepAnswer {
+    let moving = &mut owned.0;
+    let answer = match moving.get(&entity).map(|t| t.status) {
+        Some(TransientStatus::Departing { batch: b }) if b == batch => KeepAnswer::Departing,
+        Some(status) if holds_in(status, batch) => KeepAnswer::Kept,
+        _ => KeepAnswer::Stale,
+    };
+    if answer == KeepAnswer::Kept {
+        moving.set_status(entity, TransientStatus::Held { outbound: None });
+        moving.restay(entity, batch);
+    }
+    answer
 }
 
 /// ★ R1 (the step 1 plan's §3.64): whether a copy that holds its thing in a hand-over ([`holds_in`]) was shipped in it

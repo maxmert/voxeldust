@@ -449,6 +449,14 @@ pub enum BatchHandoffPhase {
     /// unchanged. Example: System 7 dies after the galaxy adopted its crate; the saga promotes the galaxy's copy and
     /// waits for the galaxy's proof.
     PromoteAlone,
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b); D-PHYS-1 (hhhhhhh)): the destination refused the batch
+    /// (it cannot place its thing), so the orchestrator tells the source to keep the thing and waits here for the
+    /// source's acknowledgement (`SourceKept`). A timeout sends the keep again. The destination holds nothing of the
+    /// batch, so its death changes nothing here; the source's death past its budget is the loss before the adopt, as
+    /// in `AwaitAdopt`. Appended last, so a stored saga reads the older phases unchanged. Example: System 7 refused a
+    /// crate that floated out of a hull whose realm still named System 7 as its parent; the ship's shard keeps the
+    /// crate, and the saga ends at its acknowledgement.
+    KeepAtSource,
 }
 
 /// The saga's phase. Serializable: the two durable checkpoints persist it.
@@ -676,6 +684,16 @@ pub enum SagaEvent {
     /// terminal-absorb no-op. The event never leaves the orchestrator. Example: a player re-homed to System 7 at fence 3
     /// crosses into the galaxy again at fence 4, and at the older hand-over's next deadline it releases.
     Overtaken,
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b)): the saga's destination refused its batch
+    /// (`TransferAck::Rejected` at the batch's step): it cannot place the batch's thing, and it holds nothing of it.
+    /// `AwaitAdopt` moves to `KeepAtSource` and sends the keep; in each other state it is the no-op. The runtime
+    /// delivers it only from the saga's destination node. Example: System 7 refuses a crate whose pose stands in the
+    /// frame of a hull that left System 7.
+    DestRefused,
+    /// ★ F8-10 (§3.109 part (b)): the saga's source acknowledged the keep (`CrossingAbortedAck` of the batch): it holds
+    /// the thing again. `KeepAtSource` ends (`Done`, `Tombstone`); in each other state it is the no-op. The runtime
+    /// delivers it only from the saga's source node.
+    SourceKept,
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -839,6 +857,12 @@ pub enum SagaAction {
         fence: Fence,
         target: Option<NodeId>,
     },
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b)): tell the SOURCE to keep the thing whose batch the
+    /// destination refused: `CrossingAborted { subject: the thing's key, transfer: the batch }` to `SagaCtx.source`, on
+    /// the saga lane. Emitted on `AwaitAdopt+DestRefused`, and again at each timeout (and each dead destination's
+    /// notice) in `KeepAtSource`; a second keep changes nothing at the source and is acknowledged. UNIT: the wrapper
+    /// resolves the target and the subject.
+    EmitTransientKeep,
 }
 
 /// The class-appropriate commit action (HR2 fan-out on ONE FSM): Durable subjects
@@ -1299,7 +1323,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // direct-inject test drives it without the trigger).
         (
             S::BatchHandoff {
-                phase: P::AwaitAdopt,
+                phase: P::AwaitAdopt | P::KeepAtSource,
                 new_fence,
             },
             E::SourceUnreachablePreAdopt,
@@ -1311,6 +1335,39 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 A::Tombstone,
             ],
         ),
+        // ★ F8-10 (ruling PH79; the step 1 plan's §3.109 parts (b) and (d)): THE DESTINATION REFUSED THE BATCH. It
+        // cannot place the thing and holds nothing of it, so the source keeps the thing: the saga sends the keep and
+        // waits for its acknowledgement. A timeout sends the keep again, and so does a dead destination's notice (it
+        // holds nothing, so no abandon may destroy the source's thing; D-7d's choice 1 acts where the destination holds
+        // or can hold the batch). The acknowledgement ends the saga; the go-token leaves with it (2e). A dead source
+        // past its budget is the loss before the adopt (the arm above).
+        (
+            S::BatchHandoff {
+                phase: P::AwaitAdopt,
+                new_fence,
+            },
+            E::DestRefused,
+        ) => (
+            S::BatchHandoff {
+                phase: P::KeepAtSource,
+                new_fence,
+            },
+            vec![A::EmitTransientKeep],
+        ),
+        (
+            S::BatchHandoff {
+                phase: P::KeepAtSource,
+                ..
+            },
+            E::Timeout | E::DestUnreachable,
+        ) => (state, vec![A::EmitTransientKeep]),
+        (
+            S::BatchHandoff {
+                phase: P::KeepAtSource,
+                new_fence,
+            },
+            E::SourceKept,
+        ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // DEST dead: the only promote target is gone → ABANDON the source's retained copy as an accounted
         // loss-within-budget. ★ The go-token leaves with the saga at `Tombstone`, as at each other end of a
         // loose hand-over (D4, slice 2's part 2e; the step 1 plan's §3.71).
@@ -2219,6 +2276,103 @@ mod tests {
             unchanged,
             vec![(st, vec![]); 5],
             "every other event in PromoteAlone changes nothing"
+        );
+    }
+
+    /// ★ G-KEEP-FSM (F8-10; ruling PH79; the step 1 plan's §3.109 item 4 (3), written before its run): the destination
+    /// refused the batch, so the saga keeps the thing at its source. `AwaitAdopt` with `DestRefused` goes to
+    /// `KeepAtSource` and sends the keep; `KeepAtSource` with `Timeout` sends the keep again; with `SourceKept` it ends
+    /// (`Done`, `Tombstone`); with `DestUnreachable` it stays and sends the keep again (the destination holds nothing,
+    /// so no abandon); with `SourceUnreachablePreAdopt` it ends with the discard and the counted loss. `DestRefused` in
+    /// each other phase, and `SourceKept` in each phase but `KeepAtSource`, change nothing. Example: System 7 refused a
+    /// crate that floated out of a hull; the saga tells the ship's shard to keep it and ends at its acknowledgement.
+    /// PREDICTED: does not build on the scaffold (the phase, the events and the action are new); PASSES after the
+    /// build.
+    #[test]
+    fn g_keep_fsm_a_refused_batch_keeps_its_thing_at_its_source() {
+        let c = ctx_class(false, DurabilityClass::Transient);
+        let nf = Fence(5).next();
+        let at = |phase| SagaState::BatchHandoff {
+            phase,
+            new_fence: nf,
+        };
+        let keep = at(BatchHandoffPhase::KeepAtSource);
+        assert_eq!(
+            step(
+                &c,
+                at(BatchHandoffPhase::AwaitAdopt),
+                SagaEvent::DestRefused
+            ),
+            (keep, vec![SagaAction::EmitTransientKeep]),
+            "the refusal moves the saga to KeepAtSource and sends the keep"
+        );
+        assert_eq!(
+            step(&c, keep, SagaEvent::Timeout),
+            (keep, vec![SagaAction::EmitTransientKeep]),
+            "a timeout sends the keep again"
+        );
+        assert_eq!(
+            step(&c, keep, SagaEvent::SourceKept),
+            (
+                SagaState::Done { new_fence: nf },
+                vec![SagaAction::Tombstone]
+            ),
+            "the source's acknowledgement ends the saga"
+        );
+        assert_eq!(
+            step(&c, keep, SagaEvent::DestUnreachable),
+            (keep, vec![SagaAction::EmitTransientKeep]),
+            "a dead destination holds nothing: no abandon, the keep again"
+        );
+        assert_eq!(
+            step(&c, keep, SagaEvent::SourceUnreachablePreAdopt),
+            (
+                SagaState::Done { new_fence: nf },
+                vec![
+                    SagaAction::EmitTransientDiscard { fence: nf },
+                    SagaAction::CountBatchLostSourceCrash,
+                    SagaAction::Tombstone
+                ]
+            ),
+            "a dead source past its budget: the discard and the counted loss, as before the adopt"
+        );
+        let others = [
+            BatchHandoffPhase::AwaitRelease,
+            BatchHandoffPhase::AwaitPromote,
+            BatchHandoffPhase::AwaitComplete,
+            BatchHandoffPhase::PromoteAlone,
+            BatchHandoffPhase::KeepAtSource,
+        ];
+        let refused: Vec<(SagaState, Vec<SagaAction>)> = others
+            .into_iter()
+            .map(|phase| step(&c, at(phase), SagaEvent::DestRefused))
+            .collect();
+        assert_eq!(
+            refused,
+            others
+                .into_iter()
+                .map(|phase| (at(phase), vec![]))
+                .collect::<Vec<_>>(),
+            "a refusal in each other phase changes nothing"
+        );
+        let kept_elsewhere = [
+            BatchHandoffPhase::AwaitAdopt,
+            BatchHandoffPhase::AwaitRelease,
+            BatchHandoffPhase::AwaitPromote,
+            BatchHandoffPhase::AwaitComplete,
+            BatchHandoffPhase::PromoteAlone,
+        ];
+        let acknowledged: Vec<(SagaState, Vec<SagaAction>)> = kept_elsewhere
+            .into_iter()
+            .map(|phase| step(&c, at(phase), SagaEvent::SourceKept))
+            .collect();
+        assert_eq!(
+            acknowledged,
+            kept_elsewhere
+                .into_iter()
+                .map(|phase| (at(phase), vec![]))
+                .collect::<Vec<_>>(),
+            "an acknowledgement of a keep in each other phase changes nothing"
         );
     }
 
@@ -4109,6 +4263,10 @@ mod tests {
             Just(SagaEvent::SessionEnded),
             // ★ F7-1 part (d): the overtaken end at any state (only an acknowledged `Promoting` takes it).
             Just(SagaEvent::Overtaken),
+            // ★ F8-10: the destination's refusal and the source's keep at any state (only `AwaitAdopt` and
+            // `KeepAtSource` take them).
+            Just(SagaEvent::DestRefused),
+            Just(SagaEvent::SourceKept),
         ]
     }
 
@@ -4195,6 +4353,11 @@ mod tests {
                         phase: BatchHandoffPhase::PromoteAlone,
                         ..
                     } => SagaEvent::DestDropApplied,
+                    // ★ F8-10: the keep ends at the source's acknowledgement.
+                    SagaState::BatchHandoff {
+                        phase: BatchHandoffPhase::KeepAtSource,
+                        ..
+                    } => SagaEvent::SourceKept,
                     // The pose-before-promote gate needs BOTH conditions: feed the flush first
                     // (stays Freezing), then the freeze advances to the commit.
                     SagaState::Freezing { flushed: false, .. } => {

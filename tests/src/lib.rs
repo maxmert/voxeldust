@@ -2234,6 +2234,17 @@ pub fn transient_grants_on_orchestrator(topo: &mut Topology) -> (u64, u64) {
     })
 }
 
+/// ★ F8-10 (the step 1 plan's §3.109): the refusals of a loose thing's batch that the orchestrator heard, as two
+/// counts: the refusals that moved a live hand-over in `AwaitAdopt` to the keep at its source, and the refusals that
+/// named no such hand-over of the refusing node (counted, no change). A reading of a cell's cost.
+#[must_use]
+pub fn transient_refusals_on_orchestrator(topo: &mut Topology) -> (u64, u64) {
+    with_orchestrator(topo, |orch| {
+        let rt = orch.world_mut().resource::<SagaRuntimeRes>();
+        (rt.transient_refusals(), rt.transient_refusals_foreign())
+    })
+}
+
 /// ★ G-RETIRED (the step 1 plan's §3.68 item 10): the requests of a durable crossing that the orchestrator refused: the
 /// late ones (older than their subject's head), and a hull's requests from a sender that does not hold the hull.
 #[must_use]

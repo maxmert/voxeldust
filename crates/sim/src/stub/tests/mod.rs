@@ -84,6 +84,9 @@ mod presence;
 /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90): a shard acknowledges a promote only where its step is done there, and
 /// answers every other promote "no copy" (G-PROMOTE-HELD, G-PROMOTE-NO-COPY, G-PROMOTE-THEN-HELD, G-ENVELOPE-REFUSED).
 mod promote_answer;
+/// ★ F8-10, A BATCH THAT ITS DESTINATION CANNOT PLACE ((hhhhhhh); ruling PH79; the step 1 plan's §3.109 item 4):
+/// G-REFUSE-DEST, G-REFUSE-RULES and G-KEEP-SOURCE.
+mod refused_batch;
 mod regions_roster;
 /// ★ REST BY LAW (S1.5): G-REST items 1, 2 and 5 and G-SCALE through the stand and the placement writer, on the home planet's realm.
 mod rest;

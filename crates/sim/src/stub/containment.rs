@@ -232,6 +232,12 @@ fn abort_crossing_latch(
 /// ★ AN ABORT FREES ONLY THE CHILD OF ITS OWN CROSSING (slice 2's part 2d; the step 1 plan's §3.68 item 12; before it each
 /// abort of a hull freed it): the free is in the shared abort body, under the exact id. Example: a copy of an older abort
 /// comes after the flush of the hull's new crossing: the hull coasts on, so the place that went out stays true.
+///
+/// ★ F8-10, THE KEEP OF A LOOSE THING (ruling PH79; the step 1 plan's §3.109 part (c); D-PHYS-1 (hhhhhhh)): the same
+/// arm carries the orchestrator's keep after a destination refused a loose thing's batch. Where no durable latch names
+/// the abort's id, a loose thing's moving copy that holds the thing in that batch before its release is kept
+/// ([`keep_at_refusal`]); each other case is counted as before (`crossing_abort_stale`). The acknowledgement goes in
+/// each case. Example: System 7 refused a crate that floated out of a hull; the ship's shard keeps the crate.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_crossing_aborted(
     abort: CrossingAborted,
@@ -239,6 +245,7 @@ pub(crate) fn on_crossing_aborted(
     progress: &mut CrossingProgress,
     holds: &mut HandoffHolds,
     driven: &mut crate::stub::authored::MovingChildren,
+    owned: &mut OwnedTransients,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
     orchestrator: NodeId,
@@ -267,8 +274,13 @@ pub(crate) fn on_crossing_aborted(
     // (the entity did not move), so `should_rehome` re-fires NEXT tick with a fresh id.
     if in_flight.names(entity, abort.transfer) {
         abort_crossing_latch(entity, None, in_flight, progress, holds, driven, stats);
-    } else {
-        stats.crossing_abort_stale += 1;
+        return;
+    }
+    // ★ F8-10 (§3.109 part (c)): the keep of a loose thing whose batch its destination refused.
+    match super::keep_at_refusal(owned, entity, abort.transfer) {
+        super::KeepAnswer::Kept => stats.transient_kept_at_refusal += 1,
+        super::KeepAnswer::Departing => stats.transient_keep_departing += 1,
+        super::KeepAnswer::Stale => stats.crossing_abort_stale += 1,
     }
 }
 

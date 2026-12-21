@@ -941,4 +941,18 @@ pub struct StubStats {
     /// walks back into the planet while the planet's old copy of the player is a tombstone; the copy stays, and the
     /// return's promote finds it.
     pub tombstones_ended_by_crossing: u64,
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (a); D-PHYS-1 (hhhhhhh)) — DEST: batches refused whole: a
+    /// batch with no row here, with at least one item, each of which this shard cannot place, of which this shard holds
+    /// nothing. No row is written and nothing is kept; the refusal goes to the orchestrator (one at each delivery).
+    /// Example: a crate floats out of a hull just after the hull flew into the galaxy, and its hand-over comes to
+    /// System 7, which holds no row of the hull any more: System 7 refuses the batch, and the crate stays in the hull.
+    pub transient_batches_refused: u64,
+    /// ★ F8-10 (§3.109 part (c)) — SOURCE: copies kept at the orchestrator's keep: a copy that held its thing in the
+    /// refused hand-over before its release (`Crossing` of the batch, or `Held` with the batch as its outbound) is
+    /// `Held` again with no outbound and the batch as its stay. Example: the ship's shard keeps the crate after System
+    /// 7 refused it, and the crate floats on in the hull's realm.
+    pub transient_kept_at_refusal: u64,
+    /// ★ F8-10 (§3.109 part (c)) — SOURCE: keeps that found the copy released by the refused hand-over (`Departing`).
+    /// The copy stays as it is: a defence, since no release comes in a refused hand-over. `0` in a healthy run.
+    pub transient_keep_departing: u64,
 }

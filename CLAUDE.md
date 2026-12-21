@@ -1128,6 +1128,35 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     of its realm's exterior), its design and gates first (the step 1 plan's §3.109), which reads first how a hull's
     realm learns its new parent and what E-1, E-3 and R1 already do for a refused item; then its red run; FOUND AT THE
     FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH79's BUILD, F8-10 (2026-12-21; the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's word; no
+    new field or arm): A BATCH THAT ITS DESTINATION CANNOT PLACE KEEPS ITS THING AT ITS SOURCE (part (a): a destination
+    that can place no item of a batch, and holds nothing of it, writes no row, keeps nothing and answers `Rejected` at
+    the batch's step; part (b): the orchestrator moves the hand-over to the new phase `KeepAtSource`, tells the source
+    to keep the thing with the existing `CrossingAborted`, and ends at its acknowledgement; part (c): the source's copy
+    goes back to `Held` with the refused hand-over's id as its stay, so its next try has a new id; part (d): a dead
+    destination does not end the keep, a dead source ends it with the counted loss); (hhhhhhh) CURED: the pin's first
+    tape PASSED on the scaffold (no window), so the red run is the matrix's new cell M16 (a crate leaves a hull flying
+    from System 7 into the galaxy while the galaxy's link to the hull's shard is cut for 400 ticks): RED on the scaffold
+    (no shard held the crate for 930 ticks), GREEN after the build (the hull's realm keeps it, the galaxy takes it after
+    the lineage lands, the seam's own step 0 µm); every gate PASSES (the shard's gates on both shard kinds with the same
+    bits); G-END-ACK FAILED, NOT PREDICTED by name, and the p3 misframed batch as predicted, each CORRECTED; the four
+    controls FAILED, control (3)'s M16 at T3, not at its predicted claim (FAILED AS WRITTEN); a fault of the control
+    script (its restore kept old file times) voided one control run, CURED and run again; the sweep's run 36 has 3 red
+    seeds (N3), the same as run 35, and no (hhhhhhh) line; vd-sim 983, vd-node 302, vd-harness 124, vd-connection-plane
+    323 and vd-wire 119 PASS; vd-tests whole 237 PASS and 3 red by design; the matrix 63 PASS and M4 (f); clippy and
+    rustfmt clean; THE COST MEASURED: in M16's 400-tick cut the crate tried 60 times, about 6 messages a try, no pass at
+    each tick; registered (vvvvvvv) (a new parent's statements of a lineage stack on a cut link: 101 in a 400-tick cut)
+    and (wwwwwww) (a batch that a re-solicit ships again landed one tick off its line, under control (3)); owed: HR5's
+    coverage, the cluster gates; NEXT: class 2's (zzzzzz) and (nnnnnn).
+    ★ PH80 (2026-12-21, "Commit, psuh and proceed"; the track reads "psuh" as "push"): F8-10 COMMITTED in one commit and
+    PUSHED to the track's own branch, forward from `f6413526` with no rebase; each "NOT COMMITTED" of F8-10 now reads
+    "committed and pushed on PH80's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the
+    close's rule (b)): class 2's F8-11, (zzzzzz) and (nnnnnn) (a shard answers the attach of a session that has a body
+    with that body's player and compares no account, so a session id that comes again takes another account's player; a
+    delayed promote that the orchestrator sent before a re-home can flip the first destination's copy until the order to
+    demote at the re-home's fence lands), its design and gates first (the step 1 plan's §3.110), which reads first what
+    F8-4, F6-1 and F7-4 already do there; then its red runs; FOUND AT THE FETCH: the remote `perf` is at `5350ac7e`
+    (B417 to B425, the clouds; no file of the crossing or of the law).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

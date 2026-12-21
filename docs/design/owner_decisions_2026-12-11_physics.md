@@ -4496,3 +4496,92 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((hhhhhhh), as registered): a crate floats out of a ship's door a moment after the ship flew from the galaxy
   into System 7. The crate goes to the galaxy, which no longer holds the ship, and the crate is gone.
+
+### PH79's build: F8-10, (hhhhhhh): a batch that its destination cannot place keeps its thing at its source (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH80's word)
+
+- The track's build under PH79's PROCEED (the step 1 plan's §3.109). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire (the existing `TransferAck::Rejected`, `CrossingAborted` and
+  `CrossingAbortedAck` carry the new steps), no row in a store, no new kind of message, and no new data crosses a realm,
+  so no part asks SL6. No kind of thing and no kind of realm is named: the rule reads only whether the destination can
+  place the items of a batch.
+- ★ THE DESIGN'S FACTS (§3.109 item 2, read in the code): a hull's realm names its parent from its own lineage, which
+  changes only when the new parent's statement lands. A loose thing that leaves the hull before that goes to the old
+  parent, which holds the hull no more and cannot place the thing (`place_arriving_pose`). Rule E-3 then kept and
+  acknowledged the batch with no item, the saga promoted the empty batch, and the source released the thing: the thing
+  was lost. A player was safe in the same time (its destination refuses the whole crossing, and its source keeps it).
+- ★ (a) THE DESTINATION REFUSES A BATCH THAT IT CANNOT PLACE: where no item of a batch can be placed and nothing of the
+  batch is held there, the destination writes no row, keeps nothing and answers `Rejected` at the batch's step
+  (`transient_batches_refused`). A batch with no item, a batch whose thing is there already, and a batch of which some
+  items land keep today's rules.
+- ★ (b) THE ORCHESTRATOR KEEPS THE THING AT ITS SOURCE: the refusal of a live hand-over in `AwaitAdopt` from its own
+  destination moves it to the new phase `KeepAtSource`, which tells the source to keep the thing (`CrossingAborted`) at
+  once and at each deadline; the source's acknowledgement ends the hand-over, and its go-token leaves with it.
+- ★ (c) THE SOURCE KEEPS THE THING: a copy in that hand-over goes back to `Held` with no outbound and with the refused
+  hand-over's id as its stay, so its next try has a new id. The law steps the copy there in the meantime, so its motion
+  has no gap.
+- ★ (d) THE DEAD PARTIES: a dead destination does not end a hand-over in `KeepAtSource` (the destination holds nothing);
+  a dead source ends it with the counted loss, as before (P7).
+- THE RUNS: the pin's first tape PASSED on the scaffold (its seed had no window), so the red run became the matrix's new
+  cell M16: a hull flies from System 7 into the galaxy while the galaxy's link to the hull's shard is cut for 400 ticks,
+  and a crate leaves the hull in the cut. On the scaffold M16 FAILED at its first claim, as predicted (no shard held the
+  crate for 930 ticks). After the build it PASSES at each claim: the hull's realm held the crate through the cut, and
+  the galaxy holds it after the lineage landed; the seam's own step 0 µm; one holder at each of 446 ticks.
+  G-REFUSE-DEST, G-REFUSE-RULES and G-KEEP-SOURCE (both shard kinds, the same bits), G-KEEP-FSM, G-KEEP-RUNTIME (i) to
+  (vi) and G-TOKEN-END (extended to the new phase) PASS. Two older tests asserted the rule that part (a) replaces:
+  G-END-ACK (NOT PREDICTED by name) and the p3 test of a misframed batch (predicted before its run). Both FAILED and
+  were CORRECTED. The four controls FAILED. Control (3)'s M16 failed at the seam check, not at its predicted claim
+  (FAILED AS WRITTEN), and its reading is registered as (wwwwwww). A fault of the control script voided control (2)'s
+  first M16 run (its restore kept the old file times); the fault is CURED, and the run was made again. ★ THE SWEEP's RUN
+  36 (run 35's 600 seeds): 3 red seeds, the same 3 as run 35 (N3), each with its registered item, and no (hhhhhhh) line,
+  as predicted. vd-core 427, vd-sim 983, vd-node 302, vd-harness 124, vd-connection-plane 323 and vd-wire 119 PASS;
+  vd-tests whole 237 PASS and the same 3 red by design, test for test; the matrix 63 PASS and M4 (f) as registered; the
+  pins 25 PASS; clippy and rustfmt clean at their first run.
+- THE COST AND THE CRASH: no pass at each tick and no memory for each thing (the saga's phase is one value of its
+  record). One refusal costs one `Rejected`, one keep and one acknowledgement, and then the thing's next try. MEASURED
+  in M16: in a cut of 400 ticks the crate tried 60 times (one try each 6.7 ticks, about 6 messages a try: about 360
+  messages for one crate in 20 s); its tries stop when the lineage lands. A crash: the destination's crash loses nothing
+  (it held nothing of the batch); the source's crash loses the thing, as before (P7); the orchestrator's crash loses
+  nothing (the saga's snapshot holds `KeepAtSource`, and the keep goes again).
+- Registered: (hhhhhhh) CURED. NEW: (vvvvvvv), a new parent's statements of a child's lineage stack on a cut link
+  (older: F8-5's restating); (wwwwwww), a batch that a re-solicit ships again landed one tick off its line (RUN with
+  part (c) off only; an older path; the cause NOT TRACED). Owed: HR5's coverage of F8-10, and the cluster gates (B74).
+  NEXT (§3.88 section 9 item 6, as amended by PH77): (zzzzzz) and (nnnnnn), class 2.
+- Example: a crate floats out of a ship's door a moment after the ship flew from System 7 into the galaxy, while the
+  ship's computer has not yet heard that the galaxy is its new parent. System 7 refuses the crate, the ship's computer
+  keeps it, and the crate floats on. When the galaxy's word arrives, the crate crosses into the galaxy. Before F8-10 the
+  crate was gone.
+
+## PH80. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH79's build (F8-10, (hhhhhhh): a batch that its destination cannot place keeps
+  its thing at its source) and its question ("May I commit F8-10 (the code, the tests and the records) as one commit on
+  the branch mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"):
+  *"Commit, psuh and proceed"*. The track reads "psuh" as "push", as PH68's "pish". The word answers the question's two
+  actions.
+  1. ★ COMMIT AND PUSH: PH79's build, F8-10 (the step 1 plan's §3.109), with D-PHYS-1 (hhhhhhh) cured, is COMMITTED in
+     one commit and PUSHED to the track's own branch, forward from `f6413526` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-10, each "not committed" now reads "committed and pushed on PH80's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): the next items by
+     §3.88 section 9 item 6 (amended by PH77) are class 2's (zzzzzz) and (nnnnnn), one part named F8-11. (zzzzzz), THE
+     SESSION'S TWO CHECKS THAT REMAIN: the directory grants a session key again to the gateway that holds it at the
+     first fence, and a shard answers the attach of a session that has a body with that body's player, with no account
+     compared; after F8-4 only a session id that comes again reaches them, by chance; its written cure: the attach
+     compares the body's account with the attach's account and refuses another account. (nnnnnn), THE WINDOW OF A LATE
+     PROMOTE AFTER A RE-HOME: a delayed promote that the orchestrator sent before a re-home can flip the first
+     destination's copy after its grant and before the order to demote at the re-home's fence, so two shards hold the
+     thing until that order lands (read in the code, NOT RUN; a design first). The design and gates come first (the step
+     1 plan's §3.110), which reads first what F8-4, F6-1 and F7-4 already do there; then the red runs, then the build
+     (PH-Q14). A form that needs new data asks SL6 first. (vvvvvvv) and (wwwwwww), registered by F8-10, join class 4's
+     part of the list.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), the rule of the close for the seeds of a later phase, and the cures of (uuuuuuu), (vvvvvvv) and
+     (wwwwwww) before their place in the list. Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is at `5350ac7e` (B417 to B425: the clouds' far and near switch and the layer
+     clouds' first stage; no file of the crossing or of the law).
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((zzzzzz), as registered): two gateways start with draws whose streams meet; a login on the second gets a
+  session of the first, and a shard gives it the first one's player.

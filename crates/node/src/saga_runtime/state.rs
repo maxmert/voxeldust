@@ -556,6 +556,14 @@ pub struct SagaRuntimeRes {
     /// ★ F6-3: refusals of a flush that moved nothing — from a node that is not the saga's source, for a saga that is
     /// not in `Freezing`, or for no live saga (a late copy).
     pub(crate) flush_refusals_foreign: u64,
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b); D-PHYS-1 (hhhhhhh)): a destination's refusal of a loose
+    /// thing's batch (`TransferAck::Rejected` at `TRANSIENT_BATCH_STEP`) that moved its saga from `AwaitAdopt` to
+    /// `KeepAtSource`. Example: System 7 refuses a crate that floated out of a hull whose realm still names System 7;
+    /// the saga tells the ship's shard to keep the crate.
+    pub(crate) transient_refusals: u64,
+    /// ★ F8-10: refusals of a batch that moved nothing — from a node that is not the saga's destination, for a saga
+    /// that is not in `AwaitAdopt` (a redelivered refusal), or for no live saga.
+    pub(crate) transient_refusals_foreign: u64,
     /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (b); D-PHYS-1 (rrrrr)): the heads of lapsed `Session` rows
     /// that the reaper's sweep sent to their holders, which are not latched dead and not retired (one a row in each
     /// reassign horizon). `0` while each holder renews. Example: a gateway's process starts again; each row of its
@@ -999,6 +1007,19 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn flush_refusals_foreign(&self) -> u64 {
         self.flush_refusals_foreign
+    }
+
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b)): the destinations' refusals of a loose thing's batch
+    /// that moved their saga to `KeepAtSource`.
+    #[must_use]
+    pub fn transient_refusals(&self) -> u64 {
+        self.transient_refusals
+    }
+
+    /// ★ F8-10: refusals of a batch that moved nothing (a foreign sender, another phase, or no live saga).
+    #[must_use]
+    pub fn transient_refusals_foreign(&self) -> u64 {
+        self.transient_refusals_foreign
     }
 
     /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (b)): the heads of lapsed `Session` rows sent to holders that

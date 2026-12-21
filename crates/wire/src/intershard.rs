@@ -259,6 +259,10 @@ pub enum InterShardFlow {
     /// wildcards catch it). Carries the aborted `transfer` `TransferId`, so `effect_class` keys idempotency on
     /// `(transfer, TRANSIENT_BATCH_STEP)`. Side-effecting. APPENDED (preserves every existing postcard
     /// discriminant).
+    ///
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109; no new field): ALSO THE KEEP of a loose thing whose batch its
+    /// destination refused (`TransferAck::Rejected` at `TRANSIENT_BATCH_STEP`): the source keeps the thing (`Held`, the
+    /// refused hand-over's id its stay), sent at once and at each deadline of the hand-over's `KeepAtSource`.
     CrossingAborted(CrossingAborted),
     /// SOURCE shard → ORCHESTRATOR (Slice 3f): the latch-clear CONFIRM for a `CrossingAborted` — the source
     /// consumed the abort and cleared (or found already-cleared) the subject's `RequestInFlight` latch, so the
@@ -268,6 +272,9 @@ pub enum InterShardFlow {
     /// can never strand the entity. Reuses the `CrossingAborted` `{subject, transfer}` payload; `effect_class`
     /// keys idempotency on the SAME `(transfer, TRANSIENT_BATCH_STEP)` as the abort it answers (request + ack
     /// share one journal). Side-effecting. APPENDED (preserves every existing postcard discriminant).
+    ///
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109; no new field): ALSO the acknowledgement of a keep; from the
+    /// source of a hand-over in `KeepAtSource`, it ends that hand-over.
     CrossingAbortedAck(CrossingAborted),
     /// Realm lifecycle (RLM Step 1): a level-triggered spin-up / keep-alive / empty / teardown
     /// demand between a realm and the orchestrator. Re-asserted every tick, so a dropped verb
@@ -2243,6 +2250,10 @@ pub enum TransferAck {
     /// DEST → orch: refused; the entity stays authoritative on the source. (A `StubCrossing` is
     /// emitted POST-commit/forward-only, so spatial admissibility is gated PRE-commit at
     /// `PrepareSubscribe`; this arm carries the typed refusal for the non-spatial step rejections.)
+    ///
+    /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109; no new field): ALSO at [`TRANSIENT_BATCH_STEP`] with
+    /// `SpatialPrecondition`: the destination can place no item of a loose thing's batch and holds nothing of it, so it
+    /// keeps nothing and the orchestrator keeps the thing at its source (`CrossingAborted`).
     Rejected {
         transfer_id: TransferId,
         step_id: u32,

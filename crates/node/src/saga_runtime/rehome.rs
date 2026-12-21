@@ -109,14 +109,31 @@ pub(crate) fn emit_rehome(
 ///   resolved the dead source once and promotes the dest alone; a dead source there gives a timeout (the
 ///   promote again), never a second resolution. Example: System 7 died after the galaxy adopted its crate; each
 ///   later deadline sends the galaxy the promote again until the galaxy proves it, or until the galaxy dies.
-/// - The other phases: never (the source's death resolves them).
+/// - The other phases: never (the source's death resolves them). ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part
+///   (d)): `KeepAtSource` too: the destination refused the batch and holds nothing of it.
 pub(crate) fn dest_holds_the_batch(phase: BatchHandoffPhase, dest_adopted: bool) -> bool {
     match phase {
         BatchHandoffPhase::AwaitAdopt => dest_adopted,
         BatchHandoffPhase::PromoteAlone => true,
         BatchHandoffPhase::AwaitRelease
         | BatchHandoffPhase::AwaitPromote
-        | BatchHandoffPhase::AwaitComplete => false,
+        | BatchHandoffPhase::AwaitComplete
+        | BatchHandoffPhase::KeepAtSource => false,
+    }
+}
+
+/// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (d)): whether a deadline of a loose hand-over in `phase` reads
+/// its destination's death. Not in `KeepAtSource`: the destination refused the batch and holds nothing of it, so its
+/// death changes nothing, and no abandon may destroy the thing that the source keeps (the deadline sends the keep
+/// again). Monomorphic (HR5).
+pub(crate) fn reads_dest_death(phase: BatchHandoffPhase) -> bool {
+    match phase {
+        BatchHandoffPhase::KeepAtSource => false,
+        BatchHandoffPhase::AwaitAdopt
+        | BatchHandoffPhase::AwaitRelease
+        | BatchHandoffPhase::AwaitPromote
+        | BatchHandoffPhase::AwaitComplete
+        | BatchHandoffPhase::PromoteAlone => true,
     }
 }
 
@@ -224,14 +241,24 @@ pub(crate) fn rehome_event_for(
                     *dead_observed_since = None;
                     match phase {
                         // PRE-adopt (`!defer_to_dest` ⇒ dest never adopted here): the dest never received
-                        // the batch → discard-to-dest + count the source-crash loss.
-                        BatchHandoffPhase::AwaitAdopt => SagaEvent::SourceUnreachablePreAdopt,
+                        // the batch → discard-to-dest + count the source-crash loss. ★ F8-10 (§3.109 part (d)):
+                        // `KeepAtSource` too: the destination refused the batch, so the dead source held the thing
+                        // alone.
+                        BatchHandoffPhase::AwaitAdopt | BatchHandoffPhase::KeepAtSource => {
+                            SagaEvent::SourceUnreachablePreAdopt
+                        }
                         // POST-adopt phase: the dest provably holds the batch → zero-loss self-promote.
                         _ => SagaEvent::SourceUnreachable,
                     }
                 }
                 // A cheap re-drive while the restart-race budget and the horizon accrue.
                 PartyDeath::Waiting => SagaEvent::Timeout,
+                // ★ F8-10 (§3.109 part (d)): in `KeepAtSource` the destination's death is not read; the deadline sends
+                // the keep again.
+                PartyDeath::Alive if !reads_dest_death(*phase) => {
+                    *dead_observed_since = None;
+                    SagaEvent::Timeout
+                }
                 // The dest's death — the DESTRUCTIVE gate (a recoverable blip that clears in time never abandons a
                 // healthy dest). Reached for a post-adopt dest-death AND (via `defer_to_dest`) for the
                 // AwaitAdopt-adopted-then-dead double-crash: both abandon the source's retained copy + tombstone.

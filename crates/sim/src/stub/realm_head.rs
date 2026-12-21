@@ -957,6 +957,8 @@ pub(crate) fn on_directory_reply(
         // `RequestInFlight` latch IF it still holds THIS transfer id (the positive re-cross signal; the
         // full abort EGRESS is Slice 3f, but the consumer arm lands now so the wire arm is used). A
         // mismatch (a stale abort for a superseded/re-latched transfer) is a counted no-op.
+        // ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (c)): the same arm keeps a loose thing whose batch its
+        // destination refused.
         Ok(InterShardFlow::CrossingAborted(a)) => {
             on_crossing_aborted(
                 a,
@@ -964,6 +966,7 @@ pub(crate) fn on_directory_reply(
                 progress,
                 holds,
                 driven,
+                owned_transients,
                 stats,
                 outbox,
                 config.orchestrator,

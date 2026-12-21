@@ -534,12 +534,15 @@ fn adopt_transient_batch_adopts_arriving_acks_and_dedups() {
 }
 
 #[test]
-fn adopt_transient_batch_refuses_an_unplaceable_item_counted_still_acks() {
+fn adopt_transient_batch_refuses_a_batch_whose_only_item_it_cannot_place() {
     // THE RECEIVER-SIDE FRAME GUARD on the transient tier (audit :105/:374/:384 — the adopt used
     // to store the wire pose VERBATIM): an item whose pose this shard cannot measure — here a
-    // frame it holds no placement book for — is REFUSED + counted, never inserted, while the
-    // batch itself still journals + acks (adopt-before-drop proceeds; the loss is per-item and
-    // accounted, the Transient class budget discipline).
+    // frame it holds no placement book for — is never inserted.
+    // ★ CORRECTED by F8-10 (ruling PH79; the step 1 plan's §3.109 part (a) and gate 7; the older name was
+    // `adopt_transient_batch_refuses_an_unplaceable_item_counted_still_acks`): before F8-10 the batch still journaled
+    // and acknowledged (a kept batch, rule E-3), so its source released the thing and no shard held it. Now a batch
+    // whose every item this shard cannot place, of which it holds nothing, is refused whole: no row, nothing kept, the
+    // refusal to the orchestrator (which tells the source to keep the thing), and no unplaceable loss counted.
     let batch = TransferId(0xB4);
     let entity = EntityId::pack(EntityKind::Debris, 1, 7, 9);
     let cfg = config();
@@ -576,22 +579,108 @@ fn adopt_transient_batch_refuses_an_unplaceable_item_counted_still_acks() {
         "the mis-framed item is NOT adopted — nothing stored verbatim"
     );
     assert_eq!(
-        stats.transient_arrivals_unplaceable, 1,
-        "the refusal is counted"
+        (
+            stats.transient_batches_refused,
+            stats.transient_arrivals_unplaceable,
+            stats.transients_adopted,
+            stats.transient_batches_kept,
+            owned.2.kept_id(batch),
+            applied.is_applied(batch, TRANSIENT_BATCH_STEP),
+        ),
+        (1, 0, 0, 0, None, false),
+        "(refused, unplaceable, adopted, kept, the kept id, the row): the batch is refused whole, nothing kept"
     );
-    assert_eq!(stats.transients_adopted, 0);
     assert_eq!(
         decode_flows(&mut outbox),
         vec![(
             ORCH,
-            // ★ D10 (rule E-3): the batch that adopted no item is kept under a new id, the book's first.
+            InterShardFlow::TransferAck(TransferAck::Rejected {
+                transfer_id: batch,
+                step_id: TRANSIENT_BATCH_STEP,
+                reason: vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition,
+            })
+        )],
+        "the refusal goes to the orchestrator, and no acknowledgement"
+    );
+}
+
+/// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (a), written before its run): a batch whose items this shard can
+/// place only in part keeps today's rule. The placeable item lands as `Arriving`, the other is counted as an
+/// unplaceable loss, and the batch is acknowledged: the refusal acts only where no item can be placed. Today no batch
+/// carries two things (§3.109 fact (d)); the rule stays for a batch of many things (§3.109 item 7). Example: a batch
+/// with two crates, one in System 7's own frame and one in the frame of a sibling that System 7 was never told about.
+/// PREDICTED: PASSES after the build.
+#[test]
+fn adopt_transient_batch_lands_the_placeable_items_of_a_mixed_batch_and_counts_the_rest() {
+    let batch = TransferId(0xB5);
+    let placeable = EntityId::pack(EntityKind::Debris, 1, 7, 10);
+    let misframed = EntityId::pack(EntityKind::Debris, 1, 7, 11);
+    let cfg = config();
+    let regions = RealmRegions::default();
+    let placements = PlacementLedger::default();
+    let mut owned = OwnedTransients::default();
+    let mut applied = AppliedSteps::default();
+    let mut stats = StubStats::default();
+    let mut outbox = OutboundBox::default();
+    let items = vec![
+        TransientItem {
+            entity: placeable,
+            pose: StampedPose::at_rest(cfg.frame, DVec3::new(1.0, 0.0, 0.0), UniverseTick(5)),
+            state: vec![],
+        },
+        TransientItem {
+            entity: misframed,
+            pose: StampedPose::at_rest(
+                FrameRef::SystemSpace { system_seed: 99 },
+                DVec3::new(3.0, 0.0, 0.0),
+                UniverseTick(5),
+            ),
+            state: vec![],
+        },
+    ];
+    adopt_transient_batch(
+        batch,
+        cfg.realm,
+        Fence(5),
+        items,
+        &cfg,
+        &regions,
+        &placements,
+        &mut owned,
+        &mut applied,
+        &mut stats,
+        &mut outbox,
+    );
+    assert_eq!(
+        (
+            owned.0.get(&placeable).map(|t| t.status),
+            owned.0.get(&misframed).is_some(),
+            stats.transients_adopted,
+            stats.transient_arrivals_unplaceable,
+            stats.transient_batches_refused,
+            applied.is_applied(batch, TRANSIENT_BATCH_STEP),
+        ),
+        (
+            Some(TransientStatus::Arriving { batch, adopt: 1 }),
+            false,
+            1,
+            1,
+            0,
+            true
+        ),
+        "(the placeable copy, a copy of the other, adopted, unplaceable, refused, the row)"
+    );
+    assert_eq!(
+        decode_flows(&mut outbox),
+        vec![(
+            ORCH,
             InterShardFlow::TransferAck(TransferAck::CopyAdopted {
                 transfer_id: batch,
                 step_id: TRANSIENT_BATCH_STEP,
                 adopt: 1,
             })
         )],
-        "the batch still acks — the refusal is per-item, the choreography completes"
+        "the batch is acknowledged with the landed copy's id"
     );
 }
 
@@ -2008,7 +2097,8 @@ fn acks_to_orch(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<InterShardFlow> {
 }
 
 /// G-END-ACK's run, ten ticks on one destination: an empty batch, its promote and a late copy of it; then a batch
-/// whose one item the destination refuses, and its discard. Returns the flows toward the orchestrator at each tick.
+/// whose one item the destination cannot place (★ refused whole since F8-10), and its discard. Returns the flows
+/// toward the orchestrator at each tick.
 fn end_ack_run(kind: NodeKind) -> Vec<Vec<InterShardFlow>> {
     let mut rig = Rig::with_config_and_kind(config(), kind);
     rig.grant_realm();
@@ -2100,6 +2190,11 @@ fn end_ack_run(kind: NodeKind) -> Vec<Vec<InterShardFlow>> {
 /// ★ CORRECTED AGAIN by E-3 again (the track's decision under PH30; the step 1 plan's §3.63): a late copy of a batch
 /// with no item, whose kept id ended, is kept again with a new id (the rig's second) and acknowledged, and the
 /// orchestrator's discard of that copy ends it at the next tick. The refused batch takes the rig's third id.
+///
+/// ★ CORRECTED BY F8-10 (part (a); the step 1 plan's §3.109 item 9; FAILED after the build, NOT PREDICTED by name): a
+/// batch whose every item the destination cannot place, and of which it holds nothing, is refused whole. The
+/// destination answers `Rejected` at the apply, keeps nothing, takes no adopt id and acknowledges nothing after it; the
+/// discard of that batch changes nothing. E-3 still keeps a batch with no item (the first five ticks).
 #[test]
 fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_shard_kinds() {
     let system = end_ack_run(system_kind());
@@ -2112,7 +2207,7 @@ fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_
             adopt: rig_adopt(n),
         })
     };
-    let adopted = |transfer| adopted_as(transfer, 1 + 2 * u64::from(transfer == refused));
+    let adopted = |transfer| adopted_as(transfer, 1);
     assert_eq!(
         system,
         vec![
@@ -2132,9 +2227,14 @@ fn g_end_ack_a_batch_that_adopts_no_thing_is_acknowledged_until_its_end_on_both_
             // discard of that copy ends it, and nothing goes out.
             vec![adopted_as(empty, 2), adopted_as(empty, 2)],
             vec![],
-            vec![adopted(refused), adopted(refused)],
-            vec![adopted(refused)],
-            // The discard ends the keep and acknowledges nothing (its saga is terminal).
+            // ★ CORRECTED BY F8-10 (part (a); the step 1 plan's §3.109): the destination refuses the batch whose one
+            // item it cannot place, keeps nothing of it and re-drives nothing; the discard finds nothing to end.
+            vec![InterShardFlow::TransferAck(TransferAck::Rejected {
+                transfer_id: refused,
+                step_id: TRANSIENT_BATCH_STEP,
+                reason: vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition,
+            })],
+            vec![],
             vec![],
             vec![],
         ],

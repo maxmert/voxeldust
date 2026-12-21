@@ -255,3 +255,75 @@ fn g_n9_inert_with_the_renewals_off_the_budget_alone_decides() {
         "(the ticks of an abandon, the dead destinations)"
     );
 }
+
+/// ★ F8-10: a loose hand-over that keeps its thing at its source (the destination refused its batch).
+fn keeps_at_source() -> SagaState {
+    SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::KeepAtSource,
+        new_fence: Fence(2),
+    }
+}
+
+/// ★ F8-10: the keep of the test's loose hand-over, as the orchestrator sends it to the source.
+fn keep() -> InterShardFlow {
+    InterShardFlow::CrossingAborted(vd_wire::intershard::CrossingAborted {
+        subject: subject(),
+        transfer: XFER,
+    })
+}
+
+/// ★ F8-10: the discard of the test's loose hand-over, as the orchestrator sends it to the destination.
+fn discard() -> InterShardFlow {
+    InterShardFlow::TransientDiscard(TransientHandoff {
+        transfer: XFER,
+        step_id: TRANSIENT_DISCARD_STEP,
+        fence: Fence(2),
+    })
+}
+
+/// ★ G-KEEP-RUNTIME (v) (F8-10; ruling PH79; the step 1 plan's §3.109 item 4 (4), written before its run). A crate's
+/// hand-over keeps the crate at its source, and the destination's shard dies. PREDICTED: no abandon at any tick (no
+/// dead destination counted), the keep again at each deadline (ticks 8, 16, ..., 400), and the hand-over stays live:
+/// the destination refused the batch and holds nothing, so its death changes nothing. On the scaffold it does not build
+/// (the phase is new).
+///
+/// **Example.** System 7 refused a crate that floated out of a hull, and then System 7's computer dies. The ship's
+/// shard still holds the crate, and the orchestrator keeps telling it to keep the crate until it answers.
+#[test]
+fn g_keep_runtime_v_a_dead_destination_never_abandons_a_thing_kept_at_its_source() {
+    let mut runtime = runtime_with(keeps_at_source(), rig_liveness());
+    let mut dir = rig_directory();
+    let keeps = drive(&mut runtime, &mut dir, DEST, None, |_, outbox| {
+        flows_to_node(outbox, SOURCE).contains(&keep())
+    });
+    assert_eq!(
+        (
+            keeps,
+            runtime.dest_unreachable_resolutions(),
+            runtime.live()
+        ),
+        ((8..=LAST).step_by(8).collect::<Vec<u64>>(), 0, 1),
+        "(the ticks of a keep, the dead destinations, the live hand-overs)"
+    );
+}
+
+/// ★ G-KEEP-RUNTIME (vi) (F8-10; §3.109 item 4 (4), written before its run). A crate's hand-over keeps the crate at its
+/// source, and the source's shard dies. PREDICTED: the discard to the destination at tick 152, the first deadline past
+/// the reassign horizon (as the loss before the adopt), one counted loss, and no live hand-over; the keep goes at each
+/// deadline before it. On the scaffold it does not build (the phase is new).
+///
+/// **Example.** The ship's shard dies while System 7 refuses its crate. The crate was in the ship's shard alone, so it
+/// is lost with the shard (P7), and the orchestrator counts the loss.
+#[test]
+fn g_keep_runtime_vi_a_dead_source_ends_the_keep_with_the_counted_loss() {
+    let mut runtime = runtime_with(keeps_at_source(), rig_liveness());
+    let mut dir = rig_directory();
+    let discards = drive(&mut runtime, &mut dir, SOURCE, None, |_, outbox| {
+        flows_to_node(outbox, DEST).contains(&discard())
+    });
+    assert_eq!(
+        (discards, runtime.batch_lost_source_crash(), runtime.live()),
+        (vec![PAST_THE_HORIZON], 1, 0),
+        "(the ticks of a discard, the counted losses, the live hand-overs)"
+    );
+}

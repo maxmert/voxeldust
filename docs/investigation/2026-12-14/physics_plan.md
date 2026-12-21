@@ -590,6 +590,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   its design first. ★ PH79 ("Commit, push and proceed"): F8-8 COMMITTED and PUSHED; NEXT: class 1, F8-10 ((hhhhhhh): a
   loose thing that leaves a hull's realm before that realm hears its new parent is lost), its design first (the step 1
   plan's §3.109), then its red run.
+- ★ PH79's BUILD, F8-10 (the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's word): a destination
+  that can place no item of a batch refuses it whole, the orchestrator tells the source to keep the thing, and the
+  source keeps it with a new stay. (hhhhhhh) cured: the matrix's new cell M16 RED on the scaffold and GREEN after the
+  build. No new field, arm or message kind. NEXT: class 2, (zzzzzz) and (nnnnnn). ★ PH80 ("Commit, psuh and proceed"):
+  F8-10 COMMITTED and PUSHED; NEXT: class 2, F8-11 ((zzzzzz): the attach of a session compares no account; (nnnnnn): a
+  late promote after a re-home), its design first (the step 1 plan's §3.110), then its red runs.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -822,6 +828,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH78's BUILD, F8-8 (the step 1 plan's §3.108; NOT A RULING; COMMITTED AND PUSHED on PH79's word): N4 ((aaaaaa))
    cured (a copy whose crossing landed farther past its line than its thing's reach goes at its first watch). NEXT:
    F8-10. ★ PH79 ("Commit, push and proceed"): F8-8 COMMITTED and PUSHED.
+   ★ PH79's BUILD, F8-10 (the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's word): (hhhhhhh) cured
+   (a batch that its destination cannot place keeps its thing at its source). NEXT: (zzzzzz) and (nnnnnn). ★ PH80
+   ("Commit, psuh and proceed"): F8-10 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

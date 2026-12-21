@@ -281,6 +281,12 @@ fn p3_transient_debris_batch_crosses_adopt_before_drop() {
 /// completes (the batch acks; the refusal is a per-item accounted loss within the Transient class
 /// budget). Under the pre-fix code the dest adopted this pose verbatim and this test's holder
 /// assertion fails — which is exactly the sensitivity the old sibling/co-origin fixture lacked.
+///
+/// ★ CORRECTED BY F8-10 (ruling PH79; the step 1 plan's §3.109 item 9; FAILED at its first claim after the build, as
+/// predicted before its run): the destination refuses the batch WHOLE (its one item cannot be placed and it holds
+/// nothing of the batch), so it counts one refused batch and no unplaceable arrival, and the orchestrator tells the
+/// source to keep the debris. The debris is adopted nowhere and is never lost: the source alone holds it, and no saga
+/// is left. Before F8-10 the source released it, and the refusal lost it.
 #[test]
 fn p3_transient_misframed_batch_is_refused_at_the_dest_counted_never_adopted() {
     let fabric = FaultFabric::new(0xD7AF, 4);
@@ -314,18 +320,21 @@ fn p3_transient_misframed_batch_is_refused_at_the_dest_counted_never_adopted() {
         .collect();
     assert_eq!(
         holders,
-        Vec::<NodeId>::new(),
-        "the mis-framed item was adopted NOWHERE — refused at the dest, released by the source"
+        vec![SHARD],
+        "the mis-framed item was adopted NOWHERE — refused whole at the dest, kept by the source (F8-10)"
     );
     assert_eq!(
-        shard_stat(&mut topo, DEST, |s| s.transient_arrivals_unplaceable),
-        1,
-        "the dest counted exactly one refused arrival (convert-or-refuse, loud)"
+        (
+            shard_stat(&mut topo, DEST, |s| s.transient_batches_refused),
+            shard_stat(&mut topo, DEST, |s| s.transient_arrivals_unplaceable),
+        ),
+        (1, 0),
+        "the dest counted exactly one refused batch and no unplaceable arrival (convert-or-refuse, loud)"
     );
     assert_eq!(
         live_sagas(&mut topo),
         0,
-        "the batch choreography still completed — the refusal is per-item, never a wedge"
+        "the batch choreography still completed — the keep at the source ends it, never a wedge"
     );
 }
 

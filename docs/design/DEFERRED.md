@@ -16081,6 +16081,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Its cure needs its own design (proposed as F8-10, NOT BUILT): for example, the destination's refusal of an item keeps
   the thing at its source, as for a player, or a loose thing's hand-over starts only toward the holder of its realm's
   exterior.
+  ★ CURED BY F8-10 (2026-12-21, PH79's build; the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's
+  word): a destination that cannot place any item of a batch, and holds nothing of it, refuses the batch whole; the
+  orchestrator tells the source to keep the thing, and the source keeps it with the refused hand-over's id as its stay.
+  RUN in the matrix's new cell M16, in the other direction (the hull flies from System 7 into the galaxy, and System 7
+  is the old parent): RED on the scaffold (no shard held the crate for 930 ticks), GREEN after the build. The registered
+  direction is not a cell: its seed of run 22 (0x5eed000ee) is green in runs 35 and 36, since later changes moved its
+  timing; the sweep reads it (run 36 has no (hhhhhhh) line).
   (iiiiiii) F1b'S RE-STAMP AT AN OLDER HEAD OF THIS SHARD (F7-4's build, §3.96 item 8; read in the code, NOT RUN): a
   head that names this shard and gives this realm a lease that it did not hold before the head writes its fence into the
   hull's berth row (`restamp_berth`), also where that fence is older than the row's. F7-4's guard keeps a HELD lease
@@ -16340,6 +16347,47 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   path at each tick): one region lookup and one distance at each landing and re-home, 16 bytes more a copy and a
   registration, one comparison at a first watch.
   ⬜ NOT RUN: HR5's coverage of F8-8, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH79's build; the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's word):
+  F8-10, A BATCH THAT ITS DESTINATION CANNOT PLACE KEEPS ITS THING AT ITS SOURCE. Part (a), the destination:
+  `refuses_whole` and `refuse_batch` in `adopt_transient_batch`, the answer `TransferAck::Rejected` at
+  `TRANSIENT_BATCH_STEP`, the counter `transient_batches_refused`. Part (b), the orchestrator: the event `DestRefused`,
+  the phase `KeepAtSource`, the action `EmitTransientKeep` (`CrossingAborted` to the source), the event `SourceKept` at
+  the source's `CrossingAbortedAck` (`batch_refusal_keeps`, `keep_acknowledged`), the counters `transient_refusals` and
+  `transient_refusals_foreign`. Part (c), the source: `keep_at_refusal` (a copy in the hand-over goes back to `Held`
+  with no outbound and the refused hand-over's id as its stay), the counters `transient_kept_at_refusal` and
+  `transient_keep_departing`. Part (d): a dead destination does not end a hand-over in `KeepAtSource`
+  (`reads_dest_death`); a dead source ends it with the counted loss. (hhhhhhh) CURED. No field, arm, value or minor on
+  the wire, no row and no new kind of message. The red run is the matrix's new cell M16 (the pin's first tape PASSED on
+  the scaffold: its seed had no window). On the scaffold M16, G-REFUSE-DEST and G-KEEP-SOURCE FAILED and G-REFUSE-RULES
+  PASSED, as predicted; after the build they PASS on both shard kinds with the same bits, and G-KEEP-FSM, G-KEEP-RUNTIME
+  (i) to (vi) and G-TOKEN-END (extended) PASS; gate 7's older test FAILED as predicted, G-END-ACK FAILED (NOT PREDICTED
+  by name) and the p3 misframed batch FAILED as predicted before its run, each CORRECTED. The four controls FAILED;
+  control (3)'s M16 at T3, not at its predicted claim (FAILED AS WRITTEN). A fault of the control script (its restore
+  kept the old file times) voided control (2)'s first M16 run; CURED, run again. ★ THE SWEEP's RUN 36 (run 35's 600
+  seeds): 3 red seeds, the same 3 as run 35 (N3), each with its registered item, and no (hhhhhhh) line, as predicted.
+  vd-core 427, vd-sim 983, vd-node 302, vd-harness 124, vd-connection-plane 323 and vd-wire 119 PASS; vd-tests whole 237
+  PASS and the same 3 red by design, test for test; the matrix 63 PASS and M4 (f) as registered; the pins 25 PASS;
+  clippy and rustfmt clean at their first run. The cost: no pass at each tick and no memory for each thing; in M16's cut
+  of 400 ticks the crate tried 60 times (about 6 messages a try: about 360 messages in 20 s), and its tries stop when
+  the lineage lands.
+  (vvvvvvv) A NEW PARENT'S STATEMENTS OF A CHILD'S LINEAGE STACK ON A CUT LINK (F8-10's M16, §3.109 item 9; RUN; older
+  than F8-10: F8-5's restating, `state_lineage_if_owed`; class 4). A realm that holds a child's lease and owes it its
+  lineage states the lineage again at each reply about the child's head, until the child's facts pay the debt
+  (`heard_by`). While the link to the child is cut, each statement waits on the link, and the child applies all of them
+  at the heal. In M16 the galaxy stated the hull's lineage 101 times in a cut of 400 ticks (once each 4 ticks), and the
+  hull's realm applied all 101 at the heal. Nothing is lost or doubled (each statement is the same), but the messages
+  and the applies grow with the cut's length. Its cure (NOT BUILT): one statement in flight at a time, or a statement
+  again only after the retry interval. Example: a ship flies from System 7 into the galaxy while the galaxy's link to
+  the ship's computer is cut for 20 s; the galaxy sends the same lineage about 100 times, and the ship applies all of
+  them when the link heals.
+  (wwwwwww) A BATCH THAT A RE-SOLICIT SHIPS AGAIN LANDED ONE TICK OFF ITS LINE (F8-10's control (3), §3.109 item 9; RUN
+  with part (c) off only; the cause NOT TRACED; class 4). In control (3) the crate crossed into the galaxy by D5's
+  re-solicit (`re_ship_items`), and the seam's own step was 50.0 mm along its line of motion, one tick (50 ms) of its
+  motion (the bound 0.501 µm). In the build a re-solicit ships a batch again where its destination holds nothing of it
+  at the hand-over's timeout (limit 11.1, part 2d), so the step can come there too (NOT RUN in the build). Example: a
+  crate's first batch meets a late copy of another batch in the galaxy; the orchestrator asks System 7 to ship it again,
+  and the crate lands in the galaxy 5 cm off its line.
+  ⬜ NOT RUN: HR5's coverage of F8-10, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

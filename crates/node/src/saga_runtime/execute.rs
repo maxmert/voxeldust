@@ -20,8 +20,8 @@ use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_sim::saga::{self, AbortReason, SagaAction, SagaCtx, SagaEvent, SagaState};
 use vd_wire::intershard::{
-    DEMOTE_STEP, DemoteCmd, FLUSH_SOURCE_STEP, FlushSource, InterShardFlow, PROMOTE_STEP,
-    PromoteCmd, RE_SOLICIT_STEP, TRANSIENT_ABANDON_STEP, TRANSIENT_DISCARD_STEP,
+    CrossingAborted, DEMOTE_STEP, DemoteCmd, FLUSH_SOURCE_STEP, FlushSource, InterShardFlow,
+    PROMOTE_STEP, PromoteCmd, RE_SOLICIT_STEP, TRANSIENT_ABANDON_STEP, TRANSIENT_DISCARD_STEP,
     TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP, TransientCopy, TransientHandoff,
     TransientReSolicit,
 };
@@ -423,6 +423,21 @@ pub(crate) fn run_to_quiescence(
                 // the directory); the saga is already terminal, so nothing feeds back (FF-1).
                 SagaAction::EndSession { fence, target } => {
                     end_session(ctx, fence, target, dir, outbox);
+                }
+                // ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b)): the destination refused the batch, so the
+                // source keeps the thing. Pure egress to ctx.source on the saga lane: the existing abort arm with the
+                // thing's key (the saga's subject) and the batch's id; the source acknowledges each one, and a second
+                // keep changes nothing there. Example: System 7 refused a crate that floated out of a hull; the ship's
+                // shard keeps the crate.
+                SagaAction::EmitTransientKeep => {
+                    outbox.push_flow(
+                        ctx.source,
+                        MsgClass::Saga,
+                        &InterShardFlow::CrossingAborted(CrossingAborted {
+                            subject: ctx.subject,
+                            transfer: ctx.transfer,
+                        }),
+                    );
                 }
                 SagaAction::Tombstone => tombstone = true,
             }

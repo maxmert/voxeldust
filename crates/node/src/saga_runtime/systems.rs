@@ -21,8 +21,9 @@ use vd_sim::io::{Inbound, MsgClass, Store};
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
 use vd_sim::saga::{self, BatchHandoffPhase, SagaEvent, SagaState};
 use vd_wire::intershard::{
-    CopyOutcome, FLUSH_SOURCE_STEP, InterShardFlow, PROMOTE_STEP, TRANSIENT_DISCARD_STEP,
-    TRANSIENT_DROP_STEP, TransferAck, TransientCopy, TransientCrossingRequest,
+    CopyOutcome, CrossingAborted, FLUSH_SOURCE_STEP, InterShardFlow, PROMOTE_STEP,
+    TRANSIENT_BATCH_STEP, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP, TransferAck, TransientCopy,
+    TransientCrossingRequest,
 };
 use vd_wire::seams::transfer_control::TransferControlAck;
 
@@ -385,6 +386,56 @@ pub(crate) fn flush_refusal_cancels(
     cancels
 }
 
+/// ★ F8-10, THE DESTINATION'S REFUSAL OF A LOOSE THING'S BATCH (ruling PH79; the step 1 plan's §3.109 part (b);
+/// D-PHYS-1 (hhhhhhh)): whether a `TransferAck::Rejected` at `TRANSIENT_BATCH_STEP` from node `from` moves its saga to
+/// `KeepAtSource`. It does only when all three hold: the saga is live, `from` is its destination, and the saga waits
+/// for the adopt (`AwaitAdopt`). Each refusal that moves it is counted (`transient_refusals`), and each other one too
+/// (`transient_refusals_foreign`). One lookup; no walk.
+///
+/// Example: a crate floats out of a hull just after the hull flew from System 7 into the galaxy, and its hand-over
+/// comes to System 7, which holds no row of the hull. System 7 refuses the batch, and the saga tells the ship's shard
+/// to keep the crate. The same refusal from another node, or a second copy of it, changes nothing and is counted.
+pub(crate) fn batch_refusal_keeps(
+    runtime: &mut SagaRuntimeRes,
+    from: NodeId,
+    transfer: TransferId,
+) -> bool {
+    let keeps = runtime.sagas.get(&transfer).is_some_and(|live| {
+        (live.ctx.dest == from)
+            & matches!(
+                live.state,
+                SagaState::BatchHandoff {
+                    phase: BatchHandoffPhase::AwaitAdopt,
+                    ..
+                }
+            )
+    });
+    runtime.transient_refusals += u64::from(keeps);
+    runtime.transient_refusals_foreign += u64::from(!keeps);
+    keeps
+}
+
+/// ★ F8-10 (§3.109 part (b)): whether a `CrossingAbortedAck` from node `from` acknowledges the keep of a live loose
+/// saga: the saga is in `KeepAtSource`, `from` is its source, and the acknowledgement names its subject. One lookup; no
+/// walk. Each other acknowledgement falls to the durable abort replies' arm, as before.
+pub(crate) fn keep_acknowledged(
+    runtime: &SagaRuntimeRes,
+    from: NodeId,
+    ack: &CrossingAborted,
+) -> bool {
+    runtime.sagas.get(&ack.transfer).is_some_and(|live| {
+        (live.ctx.source == from)
+            & (live.ctx.subject == ack.subject)
+            & matches!(
+                live.state,
+                SagaState::BatchHandoff {
+                    phase: BatchHandoffPhase::KeepAtSource,
+                    ..
+                }
+            )
+    })
+}
+
 /// ★ D10: the event of a proof whose sender and phase pass ([`proof_for`]); `own_id` says whether it names the saga's
 /// own id (0 for the query).
 fn proof_event(outcome: CopyOutcome, own_id: bool) -> Option<SagaEvent> {
@@ -622,6 +673,26 @@ pub fn drive_sagas_core(
                     );
                 }
             }
+            // ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b)): THE DESTINATION'S REFUSAL OF A LOOSE THING'S
+            // BATCH. The destination cannot place the batch's thing and holds nothing of it; where
+            // [`batch_refusal_keeps`] says so, the saga moves to `KeepAtSource` and tells its source to keep the thing.
+            Ok(InterShardFlow::TransferAck(TransferAck::Rejected {
+                transfer_id,
+                step_id: TRANSIENT_BATCH_STEP,
+                ..
+            })) => {
+                if batch_refusal_keeps(&mut runtime, from, transfer_id) {
+                    deliver(
+                        &mut runtime,
+                        &mut dir.0,
+                        &mut outbox,
+                        epoch,
+                        now,
+                        transfer_id,
+                        SagaEvent::DestRefused,
+                    );
+                }
+            }
             // The DEST's crossing ack: the dest journal is the exactly-once dedup. Release is NOT
             // gated on this ack — it rides the ordered `PromoteAck` (1d.5b.1) instead. The crossing
             // ack is decoded + dropped here — never a phase transition.
@@ -655,6 +726,21 @@ pub fn drive_sagas_core(
             // The ruler switch, slice 1: a parent asks to move its hull's EXTERIOR.
             Ok(InterShardFlow::ExteriorCrossingRequest(req)) => {
                 handle_exterior_crossing_request(&mut runtime, &dir.0, &mut outbox, req, from);
+            }
+            // ★ F8-10 (§3.109 part (b)): the source acknowledged the keep of a loose thing ([`keep_acknowledged`]): the
+            // saga ends. Each other acknowledgement falls to the durable arm below.
+            Ok(InterShardFlow::CrossingAbortedAck(ack))
+                if keep_acknowledged(&runtime, from, &ack) =>
+            {
+                deliver(
+                    &mut runtime,
+                    &mut dir.0,
+                    &mut outbox,
+                    epoch,
+                    now,
+                    ack.transfer,
+                    SagaEvent::SourceKept,
+                );
             }
             // Slice 3f-D (Mechanism Y): the SOURCE acked a crossing-abort reply — drop the pending entry +
             // stage its persist-DELETE (both ride this tick's group-commit barrier, so a kill after the ack

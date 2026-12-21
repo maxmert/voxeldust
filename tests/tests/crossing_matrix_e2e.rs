@@ -84,7 +84,7 @@ use vd_core::ids::{EntityId, NodeId, SessionId, TickId, UniverseTick};
 use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::ScriptedClient;
-use vd_harness::fabric::{FaultFabric, SentCopy};
+use vd_harness::fabric::{FaultFabric, LinkPolicy, SentCopy};
 use vd_harness::topology::Topology;
 use vd_sim::io::MsgClass;
 use vd_sim::io::mem::MemStore;
@@ -103,6 +103,7 @@ use vd_tests::{
     hull_crossing_cluster_and, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
     p2_cluster_cohost, p2_cluster_planet_in_system_and, plant_seed_neighbourhood_held,
     read_subject, realm_fence, rebuild_orchestrator_as, saga_states, start_shard,
+    transient_refusals_on_orchestrator,
 };
 use vd_wire::channels::SubId;
 use vd_wire::intershard::InterShardFlow;
@@ -2014,6 +2015,185 @@ fn m15_a_player_that_dips_into_the_next_star_system_and_logs_out_in_the_galaxy_l
         cleaned.is_some(),
         "within 600 ticks of the release, System 7 and System 8 keep no copy of the player, and the galaxy registers \
          none",
+    );
+}
+
+// ── ★ M16 (F8-10; the step 1 plan's §3.109 gate 6): a loose thing leaves a hull before the hull hears its parent ──
+
+/// ★ M16's crate: 3 m inside the hull's 20 m shell, on the hull's own axis of motion, moving out at 1 m/s in the hull's
+/// own frame. The rig's band is 2 m out, so the crate leaves the hull's realm about 100 ticks after it is placed.
+const M16_CRATE_AT_M: DVec3 = DVec3::new(0.000_123_4, -0.000_045_6, -17.000_000_37);
+const M16_CRATE_VEL: DVec3 = DVec3::new(0.000_234_5, 0.000_112_3, -1.000_000_3);
+/// ★ M16's cut after the crate is placed: long enough for the crate's hand-over toward the old parent to end.
+const M16_CUT_TICKS: u32 = 400;
+
+/// ★ M16 (F8-10; the step 1 plan's §3.109 gate 6; D-PHYS-1 (hhhhhhh); the red run first): the hull coasts out of System
+/// 7 into the galaxy while the link between the galaxy's shard and the ship's shard is cut, so the galaxy's statement
+/// of the hull's lineage waits. Then a crate leaves the hull's realm. The hull's realm still names System 7 as its
+/// parent, and System 7 holds no row of the hull any more. The claim: at each tick a shard holds the crate, no tick has
+/// two holders, the crate coasts on its line in the hull's frame, and the galaxy holds it after the link heals, with no
+/// step at the seam past the grid's bound.
+///
+/// **Example.** A pilot flies a cargo hull out of System 7 into the galaxy. A crate of ore floats out of the cargo door
+/// just after the crossing. Before F8-10, System 7 could not place the crate, and no shard held it after its hand-over.
+#[test]
+fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_stays_held() {
+    let fabric = FaultFabric::new(0x0051_9316, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, _subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    let crate_ = EntityId::pack(EntityKind::Debris, HULL_NODE.0 as u32, 1, 0);
+    let set_cut = |partitioned: bool| {
+        for (from, to) in [(GALAXY, HULL_NODE), (HULL_NODE, GALAXY)] {
+            fabric.set_policy(
+                from,
+                to,
+                LinkPolicy {
+                    partitioned,
+                    ..LinkPolicy::default()
+                },
+            );
+        }
+    };
+    let parent_of_the_hull = |t: &mut Topology| {
+        world_of(t, HULL_NODE)
+            .resource::<vd_sim::stub::StubConfig>()
+            .own_coord
+            .parent()
+            .map(|p| p.lowered())
+    };
+
+    // (a) THE HULL INTO THE GALAXY while the cut holds the galaxy's statement of its lineage (2 000 ticks).
+    let (moved_at, _) = move_the_hull(&mut topo, OFF_GRID_VEL, DQuat::IDENTITY);
+    set_cut(true);
+    let adopted = step_until(&mut topo, 2_000, |t| {
+        world_of(t, GALAXY)
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .moves(hull_realm())
+    });
+    assert!(
+        adopted.is_some(),
+        "(a) the galaxy moves the hull within 2 000 ticks"
+    );
+    let adopted_at = now_on(&mut topo, SHARD);
+    let parent_at_adopt = parent_of_the_hull(&mut topo);
+    let unplaceable_before = stats(&mut topo, SHARD).transient_arrivals_unplaceable;
+    let lineage_before = stats(&mut topo, HULL_NODE).lineage_applied;
+    let stated_before = stats(&mut topo, GALAXY).lineage_stated;
+    // ★ The cost's readings (ADDED after the green run, readings only): the refusals and the keeps in the cut.
+    let refused_before = stats(&mut topo, SHARD).transient_batches_refused;
+    let kept_before = stats(&mut topo, HULL_NODE).transient_kept_at_refusal;
+    let keeps_before = transient_refusals_on_orchestrator(&mut topo);
+
+    // (b) THE CRATE, placed in the hull's realm after the galaxy took the hull.
+    let seed = seed_loose(
+        &mut topo,
+        HULL_NODE,
+        hull_realm(),
+        crate_,
+        hull_frame(),
+        M16_CRATE_AT_M,
+        M16_CRATE_VEL,
+    );
+    let none_at = std::cell::RefCell::new(Vec::<u64>::new());
+    let changes = std::cell::RefCell::new(Vec::<(u64, Vec<NodeId>)>::new());
+    let (none_ref, changes_ref) = (&none_at, &changes);
+    let observe = move |t: &mut Topology, trace: &mut Trace| {
+        note_holders(t, trace);
+        note_loose(
+            t,
+            trace,
+            crate_,
+            &[
+                ("hull", "hull arriving", HULL_NODE),
+                ("S7", "S7 arriving", SHARD),
+                ("galaxy", "galaxy arriving", GALAXY),
+            ],
+        );
+        trace.note_book("galaxy book", head_book(t, GALAXY, galaxy()));
+        let by: Vec<NodeId> = [SHARD, DEST, GALAXY, HULL_NODE]
+            .into_iter()
+            .filter(|&node| loose_pose(t, node, crate_).is_some())
+            .collect();
+        let at = now_on(t, SHARD).0;
+        if by.is_empty() {
+            none_ref.borrow_mut().push(at);
+        }
+        let mut changes = changes_ref.borrow_mut();
+        if changes.last().map(|(_, last)| last) != Some(&by) {
+            changes.push((at, by));
+        }
+    };
+    let mut trace = Trace::default();
+    observe(&mut topo, &mut trace);
+
+    // (c) THE CRATE'S HAND-OVER while the cut holds, then the heal, then the galaxy holds the crate (600 ticks).
+    note_ticks(&mut topo, &mut trace, &observe, M16_CUT_TICKS);
+    let parent_at_heal = parent_of_the_hull(&mut topo);
+    let unplaceable = stats(&mut topo, SHARD).transient_arrivals_unplaceable - unplaceable_before;
+    let stated_in_cut = stats(&mut topo, GALAXY).lineage_stated - stated_before;
+    let refused = stats(&mut topo, SHARD).transient_batches_refused - refused_before;
+    let kept = stats(&mut topo, HULL_NODE).transient_kept_at_refusal - kept_before;
+    let keeps = transient_refusals_on_orchestrator(&mut topo);
+    let (keeps, foreign) = (keeps.0 - keeps_before.0, keeps.1 - keeps_before.1);
+    set_cut(false);
+    let into_galaxy = step_until(&mut topo, 600, |t| {
+        observe(t, &mut trace);
+        loose_pose(t, GALAXY, crate_).is_some()
+    });
+    note_ticks(&mut topo, &mut trace, &observe, 40);
+    let lineage = stats(&mut topo, HULL_NODE).lineage_applied - lineage_before;
+    let parent_at_end = parent_of_the_hull(&mut topo);
+    println!(
+        "[M16] reading: the hull moved at {moved_at:?}; the galaxy took it at {adopted_at:?}, the hull's realm then \
+         naming {parent_at_adopt:?} its parent; at the heal it named {parent_at_heal:?}, at the end \
+         {parent_at_end:?}; the galaxy stated the lineage {stated_in_cut} times in the cut; lineages applied after the \
+         take {lineage}; System 7 counted {unplaceable} unplaceable arrivals in the cut; the galaxy holds the crate \
+         after the heal: {}",
+        into_galaxy.is_some(),
+    );
+    for (at, by) in changes.borrow().iter() {
+        println!("[M16] reading: the crate's holders from tick {at}: {by:?}");
+    }
+    println!(
+        "[M16] reading: in the cut System 7 refused {refused} batches, the orchestrator moved {keeps} hand-overs to \
+         the keep ({foreign} refusals named no live hand-over), and the hull's realm kept the crate {kept} times"
+    );
+    println!(
+        "[M16] reading: the sagas at the end {:?}",
+        saga_states(&mut topo)
+    );
+
+    // THE CLAIMS. ★ (hhhhhhh) is a LOSS, which T6 (two holders) does not see: each tick is read for no holder too.
+    let none_at = none_at.borrow();
+    assert!(
+        none_at.is_empty(),
+        "[M16] a shard holds the crate at each tick: none held it at {} ticks, the first {:?}, the last {:?}",
+        none_at.len(),
+        none_at.first(),
+        none_at.last(),
+    );
+    let held_by: Vec<NodeId> = [SHARD, DEST, GALAXY, HULL_NODE]
+        .into_iter()
+        .filter(|&node| loose_pose(&mut topo, node, crate_).is_some())
+        .collect();
+    assert_eq!(
+        held_by,
+        vec![GALAXY],
+        "[M16] the galaxy alone holds the crate at the end"
+    );
+    let t1 = hop_at(&trace, "galaxy arriving", seed.universe_tick);
+    let line0 = CoastLine::seeded(seed, TICK_S);
+    assert_coast(
+        &trace,
+        "[M16]",
+        &[line0.check_all(
+            "[M16] T1/T2 the hull's realm (the ship's shard)",
+            trace.statements("hull", ..),
+        )],
+        &[(
+            "[M16] T3 into the galaxy",
+            seam_at(&trace, ("hull", "galaxy book", "galaxy"), t1),
+        )],
     );
 }
 
