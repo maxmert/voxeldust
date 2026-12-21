@@ -59,21 +59,25 @@ use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use vd_client::season::{
-    season_air, season_base, season_column, season_cover, season_step, season_sun, season_wind,
+    season_adiabatic, season_air, season_base, season_capped, season_column, season_cover, season_step, season_sun,
+    season_wind,
 };
 use vd_seed::bend::Face;
 use vd_terrain::artifact::CoastCounts;
 
 /// ★ THE BENCH'S DEBUG VIEW (`VD_CLOUDS_DEBUG=n`): one term of the march drawn as grey (1 the shadow map's optical depth
 /// at the first cloud, 2 the march's toward the sun, 3 the far field's weight, 4 its cover, 5 the weather's level, 6 the
-/// march's opacity, 7 its luminance, 8 the extinction); 9 the picture with the near march alone, 10 the picture with no
+/// march's opacity, 7 its luminance, 8 the extinction); 9 the picture with the near march alone (15 with the far field alone,
+/// the far/near switch's bench, 2026-12-19), 10 the picture with no
 /// cloud and their shadows kept, 11 the picture with every shadow cascade marched every frame (the map's whole cost), 12 the
 /// picture with the field standing still (no drift), 13 the ground coloured by the clouds' optical depth along the beam over it
 /// (blue under 2, cyan to 5, green to 10, yellow to 20, orange to 50, red past); 14 the march's steps (Step 2's measure:
 /// red those in a layer that found no cloud, green those lit in a cloud, blue those across gaps, each over 64); 20 the ground
 /// coloured by the rain on it (WP4, W4.1: the share under rain times its rate — blue from 0.1 mm/h, cyan 0.5, green 1, yellow
 /// 2, orange 5, red 10 — magenta where most of it falls as snow); 21 the near rain's inputs over the whole picture (red the
-/// rain round the eye over 2 mm/h, green under the clouds' base and allowed, blue the snow's share); read once at start.
+/// rain round the eye over 2 mm/h, green under the clouds' base and allowed, blue the snow's share); 23 the ground coloured by
+/// the clouds' adiabatic fraction (ruling B420: blue under 0.01, cyan 0.03, green 0.1, yellow 0.3, orange 0.7, red past,
+/// magenta capped); read once at start.
 static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     std::env::var("VD_CLOUDS_DEBUG")
         .ok()
@@ -113,6 +117,11 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     }
     if std::env::var("VD_CLOUDS_NO_FOLD").is_ok_and(|v| v.trim() == "1") {
         defs.push("NO_FOLD".into());
+    }
+    // ★ THE THICKNESS LAW'S BENCH (ruling B417; `clouds_media.wesl`'s `CLOUD_FORM`): `VD_CLOUDS_FORM=1` draws the low and middle
+    // layers as one column whose cloud is the Gaussian thickness law's (Considine et al. 1997), no eraser.
+    if std::env::var("VD_CLOUDS_FORM").is_ok_and(|v| v.trim() == "1") {
+        defs.push("CLOUD_FORM".into());
     }
     // ★ THE WET GROUND'S CONTROL (WP5 W5.2): `VD_WET=0` bakes no wetness (the ground dry as before); `VD_WET=hold` every place
     // wet through (the bench's view of the wet look itself).
@@ -518,14 +527,9 @@ const WATER_DENSITY: f64 = 1000.0;
 /// ★ THE AIR'S HEAT CAPACITY: an ideal diatomic gas's, `c_p = (7/2)·R/μ` (the charter states the air's molar mass and no
 /// more of its composition; a body's own molecules' degrees of freedom owed with its composition).
 const DIATOMIC_CP_R: f64 = 3.5;
-/// ★ THE DROPLETS (a NAMED Earth calibration, B41 item 2: a body's own aerosol sources owed): the mean number per m³ in the
-/// cleanest and the most polluted stratocumulus of ACE-2 (Pawlowska & Brenguier 2000, Tellus B 52: 55 and 244 cm⁻³), over
-/// the sea and over land; and the spectrum's `k = r_v³/r_e³` (Martin, Johnson & Spice 1994: 0.80 maritime, 0.67
-/// continental).
-const DROPLETS_SEA_M3: f64 = 55.0e6;
-const DROPLETS_LAND_M3: f64 = 244.0e6;
-const DROPLETS_K_SEA: f64 = 0.80;
-const DROPLETS_K_LAND: f64 = 0.67;
+/// ★ THE DROPLETS (a NAMED Earth calibration, B41 item 2; ACE-2's numbers and Martin et al.'s spectra): the climate's cloud law
+/// holds them — one source for the drawn clouds and the decks' sunlight (ruling B425).
+use vd_terrain::seasons::cloud_heights::{DROPLETS_K_LAND, DROPLETS_K_SEA, DROPLETS_LAND_M3, DROPLETS_SEA_M3};
 /// The water layers' bases and tops over the sea's sphere, metres (`clouds_media.wesl`'s takram heights, the low and the
 /// middle; the base by the body's lifting condensation level owed).
 const WATER_LAYER_BASES_M: [f64; 2] = [750.0, 1000.0];
@@ -801,14 +805,26 @@ const TAKRAM_COLUMN: [f32; 4] = [0.0, 1450.0, 0.0, 750.0];
 /// super dark and thin"): the law's depths ran on a climate with no day's heating (the afternoon's buoyancy ~π times the
 /// season's mean), no ice's heat and its two humidities apart (B135), and stood a few hundred metres where fair-weather cumulus
 /// stand 1–3 km; the record still carries them, the client reads them when those inputs are in (DEFERRED).
+/// ★ UNDER THE THICKNESS LAW'S BENCH (`VD_CLOUDS_FORM=1`, ruling B418) the column is the record's own: its depth and its tops'
+/// spread (the law's, the day's heating and the ice in since B163) in place of takram's — the law's water stands on the law's
+/// column.
 fn cloud_column(rows: u32, columns: &[[f64; 3]], bases: &[f64]) -> Vec<[f32; 4]> {
+    let form = std::env::var("VD_CLOUDS_FORM").is_ok_and(|v| v.trim() == "1");
     (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
         .map(|i| {
             let (lat, lon) = floor_texel_place(i);
             [
                 cell_bilinear(rows, &|c| columns[c][0], lat, lon) as f32,
-                TAKRAM_COLUMN[1],
-                TAKRAM_COLUMN[2],
+                if form {
+                    cell_bilinear(rows, &|c| columns[c][1], lat, lon) as f32
+                } else {
+                    TAKRAM_COLUMN[1]
+                },
+                if form {
+                    cell_bilinear(rows, &|c| columns[c][2], lat, lon) as f32
+                } else {
+                    TAKRAM_COLUMN[2]
+                },
                 cell_bilinear(rows, &|c| bases[c], lat, lon) as f32,
             ]
         })
@@ -1554,6 +1570,10 @@ struct CloudTextures {
     cover_histogram: Buffer,
     coverage_lut: TextureView,
     _coverage_lut: Texture,
+    /// ★ THE DEVIATES' TABLE (the thickness law's bench, ruling B418; `clouds_cover.wesl`'s `cover_deviates`): the weather's
+    /// and the shape noise's own distribution functions at every level, their bins' edges across.
+    deviate_table: TextureView,
+    _deviate_table: Texture,
     /// ★ THE STORM'S CLOUD (WP3, `storm_composite`): the composite's clear-sky ratio over its background, halved into a
     /// byte (the ratio lies under two), on the composite's own 41 × 41 grid.
     storm_table: TextureView,
@@ -1563,6 +1583,12 @@ struct CloudTextures {
     _shape_mean: Texture,
     /// ★ THE VISIBLE COVER's counts and THE SHARE that draws a cover (C5, `clouds_cover.wesl`'s `cover_visible`, `cover_share`).
     visible_counts: Buffer,
+    /// ★ THE VISIBLE COVER READ BACK (the bench's `VD_CLOUDS_VISIBLE_LOG=1`, 2026-12-19, the clouds' far/near switch): a copy of
+    /// the counts, mapped once a table is built and logged (each coverage's visible share and footprint share, sea and land).
+    visible_read: Buffer,
+    visible_reading: Arc<std::sync::atomic::AtomicU8>,
+    /// When the copy was made (the map waits for its frame's submission: the node runs more than once a frame).
+    visible_copied: std::sync::Mutex<Option<std::time::Instant>>,
     cover_share: TextureView,
     _cover_share: Texture,
     /// ★ THE FAR PROFILE (C5): the near field's mean extinction by height for each visible cover, and its sums.
@@ -1616,6 +1642,8 @@ struct CloudsPipeline {
     cover_histogram: CachedComputePipelineId,
     cover_lut: CachedComputePipelineId,
     shape_mean: CachedComputePipelineId,
+    shape_histogram: CachedComputePipelineId,
+    cover_deviates: CachedComputePipelineId,
     visible_layout: BindGroupLayoutDescriptor,
     cover_visible: CachedComputePipelineId,
     cover_share: CachedComputePipelineId,
@@ -1756,6 +1784,10 @@ fn init_clouds(
             (
                 35,
                 texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                66,
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
             (36, storage_buffer_read_only_sized(false, None)),
             (
@@ -1916,6 +1948,10 @@ fn init_clouds(
                 (
                     35,
                     texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    66,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
                 ),
                 (36, storage_buffer_read_only_sized(false, None)),
                 (
@@ -2106,6 +2142,10 @@ fn init_clouds(
                     25,
                     texture_3d(TextureSampleType::Float { filterable: true }),
                 ),
+                (
+                    67,
+                    texture_storage_2d(TextureFormat::Rgba32Float, StorageTextureAccess::WriteOnly),
+                ),
             ),
         ),
     );
@@ -2122,6 +2162,8 @@ fn init_clouds(
     let cover_histogram = cover_pass("cover_histogram");
     let cover_lut = cover_pass("cover_lut");
     let shape_mean = cover_pass("shape_mean");
+    let shape_histogram = cover_pass("shape_histogram");
+    let cover_deviates = cover_pass("cover_deviates");
     // ★ THE VISIBLE COVER (C5): the full near medium's bindings at the media module's numbers, the counts and the share table.
     let visible_layout = BindGroupLayoutDescriptor::new(
         "vd_clouds_visible_layout",
@@ -2147,6 +2189,15 @@ fn init_clouds(
                 ),
                 (
                     38,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                // (The coverage table: the thickness law's bench reads the weather's quantile from it.)
+                (
+                    35,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    66,
                     texture_2d(TextureSampleType::Float { filterable: false }),
                 ),
                 (43, storage_buffer_sized(false, None)),
@@ -2267,6 +2318,11 @@ fn init_clouds(
             label: Some(format!("vd_clouds_{entry}").into()),
             layout: vec![visible_layout.clone()],
             shader: cover_shader.clone(),
+            // (The thickness law's bench measures its own tables: the visible cover and the far profile of ITS medium.)
+            shader_defs: cover_defs()
+                .into_iter()
+                .filter(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(name, true) if name == "CLOUD_FORM"))
+                .collect(),
             entry_point: Some(entry.into()),
             ..default()
         })
@@ -2276,8 +2332,15 @@ fn init_clouds(
     // ★ Each table twice (ruling B157): over the sea's droplets, then over land's.
     let visible_counts = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("vd_clouds_visible_counts"),
-        contents: &vec![0u8; (SURFACES * VISIBLE_STEPS * 2 * 4) as usize],
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        contents: &vec![0u8; (SURFACES * VISIBLE_STEPS * VISIBLE_STRIDE * 4) as usize],
+        // (COPY_SRC for the bench's read back, `VD_CLOUDS_VISIBLE_LOG`.)
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+    });
+    let visible_read = device.create_buffer(&BufferDescriptor {
+        label: Some("vd_clouds_visible_read"),
+        size: u64::from(SURFACES * VISIBLE_STEPS * VISIBLE_STRIDE * 4),
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     });
     let profile_sums = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("vd_clouds_profile_sums"),
@@ -2334,10 +2397,27 @@ fn init_clouds(
         view_formats: &[],
     });
     let weather_levels = WEATHER_SIZE.ilog2() + 1;
+    let shape_levels = SHAPE_SIZE.ilog2() + 1;
+    // The weather's three channels at every level, then (ruling B418's deviates' table) the shape noise's filtered reads at
+    // every level.
     let cover_counts = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("vd_clouds_cover_histogram"),
-        contents: &vec![0u8; (weather_levels * 3 * COVER_BINS * 4) as usize],
+        contents: &vec![0u8; ((weather_levels * 3 + shape_levels) * COVER_BINS * 4) as usize],
         usage: BufferUsages::STORAGE,
+    });
+    let deviate_table = device.create_texture(&TextureDescriptor {
+        label: Some("vd_clouds_deviate_table"),
+        size: Extent3d {
+            width: COVER_BINS + 1,
+            height: shape_levels,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba32Float,
+        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
     });
     let coverage_table = device.create_texture(&TextureDescriptor {
         label: Some("vd_clouds_coverage_lut"),
@@ -2448,6 +2528,8 @@ fn init_clouds(
         cover_histogram,
         cover_lut,
         shape_mean,
+        shape_histogram,
+        cover_deviates,
         visible_layout,
         cover_visible,
         cover_share,
@@ -2487,11 +2569,16 @@ fn init_clouds(
             cover_histogram: cover_counts,
             coverage_lut: coverage_table.create_view(&TextureViewDescriptor::default()),
             _coverage_lut: coverage_table,
+            deviate_table: deviate_table.create_view(&TextureViewDescriptor::default()),
+            _deviate_table: deviate_table,
             storm_table: storm_table.create_view(&TextureViewDescriptor::default()),
             _storm_table: storm_table,
             shape_mean: shape_mean_table.create_view(&TextureViewDescriptor::default()),
             _shape_mean: shape_mean_table,
             visible_counts,
+            visible_read,
+            visible_reading: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            visible_copied: std::sync::Mutex::new(None),
             cover_share: cover_share_table.create_view(&TextureViewDescriptor::default()),
             _cover_share: cover_share_table,
             profile_sums,
@@ -2948,6 +3035,8 @@ const SHAPE_MEAN_STEPS: u32 = 64;
 /// table's steps across the cover.
 const VISIBLE_STEPS: u32 = 64;
 const VISIBLE_COLUMNS: u32 = 4096;
+/// Each coverage's words in the visible counts (`clouds_cover.wesl`'s `VISIBLE_STRIDE`).
+const VISIBLE_STRIDE: u32 = 4;
 const COVER_SHARE_STEPS: u32 = 64;
 /// ★ THE PARENT FIELD's samples and its threshold table's steps across the mean cover (`clouds_cover.wesl`'s
 /// `PARENT_SAMPLES`, the table's width).
@@ -3218,15 +3307,72 @@ impl CloudCover {
                 "THE CLOUDS: the clouds' floor built (ruling B161): the low layer's base over the sea's level"
             );
         }
+        // ★ THE CLOUDS' ADIABATIC FRACTION (ruling B420) beside the floor, over its texels: the record's cells between their
+        // centres; one (the adiabatic water whole) with no record's fractions.
+        let adiabatic: Vec<f32> = match (record, step.zip(record).and_then(|(k, r)| season_adiabatic(r, k))) {
+            (Some(r), Some(cells)) if !floor.is_empty() => (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
+                .map(|i| {
+                    let (lat, lon) = floor_texel_place(i);
+                    cell_bilinear(r.rows, &|c| cells[c], lat, lon) as f32
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !adiabatic.is_empty() {
+            let mut sorted = adiabatic.clone();
+            sorted.sort_by(f32::total_cmp);
+            let thin = sorted.iter().filter(|f| **f < 0.01).count() as f64 / sorted.len() as f64;
+            tracing::info!(
+                lowest = sorted[0],
+                median = sorted[sorted.len() / 2],
+                highest = sorted[sorted.len() - 1],
+                texels_under_a_hundredth = thin,
+                "THE CLOUDS: the clouds' adiabatic fraction built (ruling B420): the water their entraining parcels keep"
+            );
+        }
+        // ★ THE CLOUDS' CAPPED SHARE (the thickness law's bench, ruling B418) beside them: one under a capped layer's inversion
+        // (the deck hangs from its flat top), nought where the parcels lift (the cumulus stand on their bases), the record's
+        // cells between their centres; nought with no record's columns.
+        let capped: Vec<f32> = match (record, step.zip(record).and_then(|(k, r)| season_capped(r, k))) {
+            (Some(r), Some(cells)) if !floor.is_empty() => (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
+                .map(|i| {
+                    let (lat, lon) = floor_texel_place(i);
+                    cell_bilinear(r.rows, &|c| cells[c], lat, lon) as f32
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !capped.is_empty() {
+            let whole = capped.iter().filter(|k| **k >= 0.999).count() as f64 / capped.len() as f64;
+            let none = capped.iter().filter(|k| **k <= 0.001).count() as f64 / capped.len() as f64;
+            tracing::info!(
+                capped_texels = whole,
+                lifted_texels = none,
+                "THE CLOUDS: the clouds' regimes built (ruling B418): the floor's texels under a capped layer and under lifted parcels"
+            );
+        }
         let (floor_width, floor_height, floor_data) = if floor.is_empty() {
-            (1, 1, half_bits(SHADOW_BOTTOM_HEIGHT).to_le_bytes().to_vec())
+            (
+                1,
+                1,
+                [half_bits(SHADOW_BOTTOM_HEIGHT), half_bits(1.0), half_bits(0.0), half_bits(0.0)]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            )
         } else {
             (
                 CLOUD_FLOOR_COLUMNS as u32,
                 CLOUD_FLOOR_ROWS as u32,
                 floor
                     .iter()
-                    .flat_map(|v| half_bits(*v).to_le_bytes())
+                    .enumerate()
+                    .flat_map(|(i, v)| {
+                        let a = adiabatic.get(i).copied().unwrap_or(1.0);
+                        let k = capped.get(i).copied().unwrap_or(0.0);
+                        [half_bits(*v), half_bits(a), half_bits(k), half_bits(0.0)]
+                    })
+                    .flat_map(|v| v.to_le_bytes())
                     .collect(),
             )
         };
@@ -3361,7 +3507,8 @@ impl CloudCover {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::R16Float,
+                // (The floor, and beside it the clouds' adiabatic fraction, ruling B420, and their capped share, B418.)
+                format: TextureFormat::Rgba16Float,
                 usage: TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -4338,6 +4485,8 @@ fn build_textures(
         Some(histogram),
         Some(lut),
         Some(shape_mean),
+        Some(shape_histogram),
+        Some(deviates),
     ) = (
         cache.get_compute_pipeline(pipeline.local_weather),
         cache.get_compute_pipeline(pipeline.turbulence),
@@ -4348,6 +4497,8 @@ fn build_textures(
         cache.get_compute_pipeline(pipeline.cover_histogram),
         cache.get_compute_pipeline(pipeline.cover_lut),
         cache.get_compute_pipeline(pipeline.shape_mean),
+        cache.get_compute_pipeline(pipeline.shape_histogram),
+        cache.get_compute_pipeline(pipeline.cover_deviates),
     )
     else {
         return false;
@@ -4430,6 +4581,7 @@ fn build_textures(
             (21, &textures.shape.sampled),
             (42, &textures.shape_mean),
             (25, &textures.shape_detail.sampled),
+            (67, &textures.deviate_table),
         )),
     );
     let mut pass = render_context
@@ -4451,6 +4603,13 @@ fn build_textures(
     // ★ THE SHAPE'S EXPECTED VALUE (C5), once.
     pass.set_pipeline(shape_mean);
     pass.dispatch_workgroups(SHAPE_MEAN_STEPS.div_ceil(64), 1, 1);
+    // ★ THE DEVIATES' TABLE (ruling B418), once: the shape noise's filtered reads counted at every level after the weather's
+    // texels, then each level's distribution function.
+    pass.set_pipeline(shape_histogram);
+    let groups = SHAPE_SIZE.div_ceil(4);
+    pass.dispatch_workgroups(groups, groups, groups);
+    pass.set_pipeline(deviates);
+    pass.dispatch_workgroups((COVER_BINS + 1).div_ceil(64), textures.shape.levels.len() as u32, 1);
     drop(pass);
     true
 }
@@ -4469,6 +4628,9 @@ fn build_visible(
         return false;
     }
     if textures.water_built.load(Ordering::Relaxed) == want {
+        if *VISIBLE_LOG {
+            read_visible(render_context, textures);
+        }
         return true;
     }
     let (Some(cover_visible), Some(cover_share)) = (
@@ -4488,6 +4650,8 @@ fn build_visible(
             (26, &textures.local_weather.sampled),
             (27, &textures.turbulence.sampled),
             (38, &textures.shape_mean),
+            (35, &textures.coverage_lut),
+            (66, &textures.deviate_table),
             (43, textures.visible_counts.as_entire_binding()),
             (44, &textures.cover_share),
             (45, textures.profile_sums.as_entire_binding()),
@@ -4508,11 +4672,86 @@ fn build_visible(
     pass.set_pipeline(cover_share);
     pass.dispatch_workgroups(COVER_SHARE_STEPS.div_ceil(64), SURFACES, 1);
     drop(pass);
+    if *VISIBLE_LOG && textures.visible_reading.load(Ordering::Acquire) == 0 {
+        encoder.copy_buffer_to_buffer(
+            &textures.visible_counts,
+            0,
+            &textures.visible_read,
+            0,
+            u64::from(SURFACES * VISIBLE_STEPS * VISIBLE_STRIDE * 4),
+        );
+        textures.visible_reading.store(1, Ordering::Release);
+        *textures.visible_copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+    }
     textures.water_built.store(want, Ordering::Relaxed);
     tracing::info!(
         "THE CLOUDS: the visible cover's and the far profile's tables measured for the body's water"
     );
     true
+}
+
+/// ★ THE BENCH'S VISIBLE COVER LOG (`VD_CLOUDS_VISIBLE_LOG=1`, 2026-12-19): the near field's visible share (columns whose
+/// optical depth from above reaches one) and footprint share at each coverage, sea and land, logged once a table is built.
+static VISIBLE_LOG: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_VISIBLE_LOG").is_ok_and(|v| v == "1"));
+
+/// The visible cover's copy mapped (a frame after it was made), then read and logged once.
+fn read_visible(render_context: &mut RenderContext, textures: &CloudTextures) {
+    use std::sync::atomic::Ordering as O;
+    let device = render_context.render_device().clone();
+    match textures.visible_reading.load(O::Acquire) {
+        1 => {
+            let copied = *textures.visible_copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if copied.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+                return;
+            }
+            textures.visible_reading.store(2, O::Release);
+            let flag = Arc::clone(&textures.visible_reading);
+            textures
+                .visible_read
+                .slice(..)
+                .map_async(bevy::render::render_resource::MapMode::Read, move |r| {
+                    flag.store(if r.is_ok() { 3 } else { 0 }, O::Release);
+                });
+        }
+        2 => {
+            let _ = device.poll(bevy::render::render_resource::PollType::Poll);
+        }
+        3 => {
+            let counts: Option<Vec<u32>> = textures.visible_read.slice(..).get_mapped_range().ok().map(|view| {
+                view.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+            });
+            textures.visible_read.unmap();
+            textures.visible_reading.store(4, O::Release);
+            if let Some(c) = counts {
+                for surface in 0..SURFACES as usize {
+                    let rows: Vec<String> = (0..VISIBLE_STEPS as usize)
+                        .step_by(4)
+                        .chain(std::iter::once(VISIBLE_STEPS as usize - 1))
+                        .map(|level| {
+                            let row = (surface * VISIBLE_STEPS as usize + level) * VISIBLE_STRIDE as usize;
+                            let n = f64::from(c[row].max(1));
+                            let (tau, ln_tau) = (f64::from(c[row + 2]) / 100.0 / n, f64::from(c[row + 3]) / 1000.0 / n);
+                            format!(
+                                "{:.2}:{:.3}/{:.3} tau {:.1} chi {:.2}",
+                                level as f64 / f64::from(VISIBLE_STEPS - 1),
+                                f64::from(c[row]) / f64::from(VISIBLE_COLUMNS),
+                                f64::from(c[row + 1]) / f64::from(VISIBLE_COLUMNS),
+                                tau,
+                                if tau > 0.0 { ln_tau.exp() / tau } else { 0.0 }
+                            )
+                        })
+                        .collect();
+                    tracing::info!(
+                        surface = if surface == 0 { "sea" } else { "land" },
+                        "THE CLOUDS' VISIBLE COVER (coverage:visible/footprint) {}",
+                        rows.join(" ")
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The air's centre in the render world (since Bevy 0.20 the air states its frame, not its centre: the atmosphere entity
@@ -4606,6 +4845,7 @@ fn march_group<'w>(
         (33, &cover.view),
         (34, &textures.cover_sampler),
         (35, &textures.coverage_lut),
+        (66, &textures.deviate_table),
         (36, storms.buffer.as_entire_binding()),
         (37, &textures.storm_table),
         (38, &textures.shape_mean),
@@ -4861,6 +5101,7 @@ fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: Rende
             (33, &cover.view),
             (34, &textures.cover_sampler),
             (35, &textures.coverage_lut),
+            (66, &textures.deviate_table),
             (36, storms.buffer.as_entire_binding()),
             (37, &textures.storm_table),
             (38, &textures.shape_mean),
@@ -5538,6 +5779,7 @@ mod tests {
             rh: Vec::new(),
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: Vec::new(),
         };
         let at = |l: f64| parent_break_m(&record(l.round() as u32)).expect("a break");
         assert!((at(earth) / EARTH_PARENT_BREAK_M - 1.0).abs() < 1.0e-6);

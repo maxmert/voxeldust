@@ -2275,8 +2275,8 @@ its snow on the northwest range, fell short of what the owner asks for:
 - the falling snow only a white veil;
 - the rain's scene greyer and flatter.
 
-The owner chose the best proven technique for each effect, ported into our passes. The survey (the session's
-`weather_fx_survey_notes.md`) verified every licence.
+The owner chose the best proven technique for each effect, ported into our passes. The survey
+(`docs/investigation/2026-10-08/weather_fx_survey_notes.md`) verified every licence.
 
 ### 19.1 The ports
 

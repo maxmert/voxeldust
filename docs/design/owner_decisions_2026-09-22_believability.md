@@ -7304,3 +7304,119 @@ and push"**): THE CURE NOT YET APPROVED — the front at 106 → 81 km (rungs 8/
 carrier, the canopy law's channel lines drawn open over whole 128 m cells, which no far fold holds; its lawful cure (a channel opens
 its own width's share of a cell, folded alike at every rung) is owed with the cure's approval; THE CLOUDS' FAR/NEAR SWITCH NEXT
 (measured, then cured by law, films before and after); the day's work COMMITTED AND PUSHED.
+
+## B417 — THE NEAR CLOUDS DRAW SHEETS BY THE COVER; THE EFFECTIVE THICKNESS KEPT (2026-12-20)
+
+**Context** (`docs/investigation/2026-12-19/clouds_far_near_switch.md`). The descent's cloud switch measured at still hovers on
+its line: the cover is the parent field's two states; where the clouds are sparse and resolved (400 km) the far field matches
+the near march within a level; over overcast regions the far field draws closed bright decks 1.6–2 × brighter than the near
+field's separate cumulus cells at the same place and height (1 100 and 1 600 km alike). Cahalan et al. 1994's effective
+thickness from the near field's own columns (`χ` 0.64–0.76 at partial covers) closes 0.58 → 0.61; the weather's finest level
+→ 0.65–0.70; the rest is the near field's form — it has no stratiform sheet (the low sheets parked with B149/B173).
+
+**Ruling** (the owner: **"Near draws sheets (Recommended)"**, **"Keep it (Recommended)"**): THE NEAR CLOUDS' FORM BY A LAW OF
+THE COVER — closed decks where the cover closes, open cumulus below — researched at source, then benched with pairs from orbit,
+60 km and the ground, so a deck stays a deck at every height; CAHALAN'S `χ` STAYS in the far field (the share table's second
+channel, `cover_chi`); the bench views 15/16 and the visible cover's log kept as bench switches.
+
+## B418 — THE THICKNESS LAW COMPLETED ON THE BENCH; THE CUMULUS' STRAIGHT CRACKS CURED FIRST (2026-12-20)
+
+**Context** (`docs/investigation/2026-12-19/clouds_far_near_switch.md`, its bench section). Candidate A of the cloud-form
+sources (the Gaussian thickness law) built behind `VD_CLOUDS_FORM=1`: over the decks the near and far fields now agree (near /
+far 0.95–1.00 at 1 100 and 1 600 km, today 0.50–0.58), but near it draws a featureless white sheet at 60 km and from the ground
+a flat grey overcast with a straight edge at the horizon (full adiabatic water through the column: τ ≈ 90 against today's ≈ 8).
+Beside it, today's default cumulus at 60 km over the sea hold thin straight dark cracks (B233).
+
+**Ruling** (the owner: **"Complete the law (Recommended)"**, **"Now, before more (Recommended)"**): THE STRAIGHT CRACKS FIRST —
+their carrier measured (a shadow cascade's edge, the cover map's) and cured; THEN THE THICKNESS LAW COMPLETED ON THE BENCH — the
+water's entrainment dilution from the climate's own entraining parcel, the cells' scale (candidate B), the tops' and bases'
+measured undulation, a proper weather histogram table — and the pairs from orbit, 60 km and the ground again.
+
+## B419 — THE FAR CANOPY'S CURE APPROVED; THE RUNG 8/9 WAVE ITS OWN OPEN DEFECT (2026-12-20; amends B416 item 1)
+
+**Context.** B416 recorded the cure "not yet approved" from the owner's answer on the descent film ("1:51-1:54 still a wave
+change instead of blending through"). Asked again, with the difference stated: the cure fixed the far canopy's MEAN (a far
+plain read 0.83 crowns against the near ground's 0.50 — now 0.78 against 0.73; no colour step above the landing, the lowland's
+mosaic the same at every distance); the wave is a DETAIL front (§17: the tone moves 1.5 levels across it while the fine detail
+doubles — the canopy law's open valley lines, hundreds of metres wide, which rung 8 resolves and rung 9's 512 m cells average
+away).
+
+**Ruling** (the owner: **"Approve, wave separate (Recommended)"**): THE FAR CANOPY'S CURE APPROVED (the flats routed by the
+coarser surface, the 16 m halo 256, the side rows, `PLANTS_VERSION` 4, `FAR_WORDS_VERSION` 2); THE RUNG 8/9 WAVE (1:51–1:54)
+STAYS OPEN as its own defect — its cure the valley lines at their true width's share at every level (§17 (i)–(ii)).
+
+## B420 — SL6 YES: THE CLOUDS' ADIABATIC FRACTION ON THE CLIMATE RECORD (2026-12-20)
+
+**Ruling** (the owner: **"Yes, send it (Recommended)"**): per climate cell and season, the share of the adiabatic water the
+clouds keep — the climate's own entraining parcel (Neggers, Siebesma & Jonker 2002) against its undiluted twin over the clouds'
+depth; a capped layer's well-mixed cloud adiabatic — computed by the planet's shard and carried by the climate record (one byte
+a cell-season, ~0.26 MB, once per world on the wind's existing arm); the record's version up by one (the shard recomputes it
+once at load). The near clouds' water by it (the thickness law's bench, B418).
+
+## B421 — THE CLOUDS WHERE NO THERMALS RISE ARE LAYER CLOUDS BY LAW (2026-12-21)
+
+**Context** (the thickness law's pictures from 1 600 km, 60 km and the ground, default | rb107 | rb110; B418): the clouds' own
+parcels (the cover's tail) keep 0.2–0.6 of the adiabatic water where thermals rise, but about a fifth of the climate's
+cell-seasons, mostly the far seas, have nearly no buoyancy flux — there the entraining parcel keeps under 1 % of its water and
+the law draws almost no cloud where the climate's cover says there is one (the default's far-sea clouds missing from 1 600 km).
+
+**Ruling** (the owner: **"Layer clouds by law (Recommended)"**): where the surface lifts no thermals, the clouds are the
+large-scale ascent's LAYER clouds — their own law researched at source and benched (their water near the adiabatic, their depth
+from the climate's own saturated column), pairs from the same stands before anything moves; the climate record's next version
+(server side, no new data class). Not the capped layer's law as an interim, and not left clear.
+
+## B422 — THE LAYER CLOUDS, STAGED: LILLY'S CAPPED LAYER WITH ITS TOP'S COOLING, THEN THE RAIN-MADE LAYERS (2026-12-21)
+
+**Context** (B421's research, `docs/investigation/2026-12-19/layer_clouds_sources.md`, and its census,
+`examples/layer_census.rs`): of the home planet's cloudy cell-seasons 15 % are lifted cells whose parcels keep no water (88 %
+sea, mostly 24–70°). 40 % of those are a STABLE SURFACE UNDER SINKING AIR — warm air over a colder sea, Wood's advection
+stratus, which Lilly 1968's capped layer explains once its cloud top's longwave cooling drives it (today's capped regime keeps
+the surface's heating alone); the other ~60 % are RAIN-MADE frontal layers — the climate's mean ascent condenses a seventeenth of
+their rain (median `P/(M·q)` 17; a finite top in 4.6 %), so their depth needs the passing systems' ascent; their water
+measured adiabatic near the base and rained out above (Korolev et al. 2007). The 60 km deck reads τ ≥ 50 against Earth's
+stratocumulus 5–20.
+
+**Ruling** (the owner: **"Both, staged (Recommended)"**): (1) FIRST LILLY'S CAPPED LAYER COMPLETED with its cloud top's longwave
+cooling, read at source, on inputs the cell has — the stable-surface stratus, and the capped decks' depth checked again; (2) THEN
+a synoptic ascent law for the rain-made layers researched (the climate's own wind, the deformation radius already on the
+record), their water by Korolev's measured rain-out profile; bench and pairs after each; one climate-record version for both.
+
+## B423 — THE CAPPED LAYER'S INVERSION FROM THE FREE TROPOSPHERE'S OWN TEMPERATURE, BY LAW (2026-12-21)
+
+**Context** (B422 stage 1's research, `docs/investigation/2026-12-19/capped_layer_top_cooling_sources.md`): Lilly's capped layer
+driven by its cloud top's longwave cooling (the layer's heat balance `w_e·Δθ_vl = ΔF_R/(ρc_p) − F⁺`, the subsidence `w_e =
+D·z_i`; Bretherton & Wyant 1997, read) stands the stable warm-advection decks, but its Earth check fails on the inversion's
+strength: a cell's air above its layer is its own surface air continued at the body's lapse (~3 K at 1 km against Earth's
+measured 10–20 K), so Earth's decks come out 2–3 km deep (measured tops ~1.2 km, thickness 200–500 m); today's capped law gives
+Earth no subtropical deck at all.
+
+**Ruling** (the owner: **"Free troposphere by law (Recommended)"**): the free troposphere's own temperature over the sinking
+regions researched and benched — in the tropics and subtropics the convecting tropics' moist adiabat carried flat by the weak
+temperature gradient (Sobel & Bretherton 2000; the footing of Wood & Bretherton's inversion strength) — computed by the planet's
+shard from its own climate (no new crossing); Earth-checked against measured decks, then the home planet's pairs.
+
+## B424 — BEYOND THE HADLEY EDGE, THE LATITUDE CIRCLE'S MEAN AIR (A MARKED INTERIM) (2026-12-21)
+
+**Context** (B423's research, `docs/investigation/2026-12-19/free_troposphere_sources.md`): the free troposphere's temperature by
+quasi-equilibrium — the rain-weighted convecting air's moist adiabat carried flat by the weak temperature gradient to the
+Hadley cell's edge (a MARKED approximation past the equatorial deformation radius) — checks on Earth (a 14–15 K inversion at 1 km
+over a 290 K sea against the measured 10–20 K; today's rule 3 K); beyond the edge no published law gives the temperature at a
+point, yet 88 % of the census's dry-parcel cells lie poleward of 24°.
+
+**Ruling** (the owner: **"Zonal mean, marked (Recommended)"**): beyond the edge the latitude circle's mean surface air continued
+at the body's lapse, MARKED as an interim until a law is found, joined to the band over one deformation radius (no line along a
+latitude); then both built on the bench, the Earth check, the home planet's pairs.
+
+## B425 — THE TOP-COOLED CAPPED LAYER BUILT WITH MARKED FITS (2026-12-21)
+
+**Context** (B422 stage 1's three research notes — `capped_layer_top_cooling_sources.md`, `free_troposphere_sources.md`,
+`deck_radiation_sources.md`): the steady state is the layer's heat and mass balance under its top's longwave loss; the free
+troposphere built (B423, B424). Three pieces have only Earth-measured constants — liquid water's longwave absorption (κ 130 m²/kg,
+Stephens 1978 / Platt 1976), Nicholls & Turton 1986's entrainment efficiency (a₂ 60, later fits 15–120), the near-infrared the
+vapour above a deck takes first — and a decoupled deck's raised base has no published law.
+
+**Ruling** (the owner: **"Build, marked fits (Recommended)"**): the steady top-cooled layer — the deck's sunlight by Slingo 1989's
+droplet bands on the body's own star spectrum, the vapour above by the climate's Lacis–Hansen absorption (the per-band filtering an
+interim), κ 130 and a₂ 60 MARKED; a deck that decouples is no capped deck (its clouds by the parcel law; the raised base owed);
+then the census, the record's version, pairs at three heights.
+

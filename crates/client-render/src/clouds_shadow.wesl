@@ -11,7 +11,7 @@
 // that stands on the planet, so a cascade is marched again only when its square or the sun moved (theirs: every frame).
 
 import bevy_pbr::atmosphere::types::CloudShadow;
-import vd_client_render::clouds_media::{here_with, here_land, place_at, inside_layer_intervals, cloud_floor_at, cloud_column_at, layers_reach, sample_weather, sample_media, layer_coverage_at, footprint_cover, footprint_optical_depth, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, HALF_PI, media_noise_lods, noise_lods_for_spacing};
+import vd_client_render::clouds_media::{here_with, here_land, place_at, inside_layer_intervals, cloud_floor_at, cloud_column_at, form_readings, form_reach, cloud_capped_at, cloud_adiabatic_at, layers_reach, sample_weather, sample_media, layer_coverage_at, footprint_cover, footprint_optical_depth, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, HALF_PI, media_noise_lods, noise_lods_for_spacing};
 
 @group(0) @binding(0) var<uniform> shadow: CloudShadow;
 @group(0) @binding(1) var shadow_out: texture_storage_2d_array<rgba16float, write>;
@@ -122,11 +122,22 @@ fn march_shadow(
         let n = normalize(position);
         let floor = cloud_floor_at(n);
         let column = cloud_column_at(n);
-        if inside_layer_intervals(height, layers_reach(floor, column)) {
+        var reach = layers_reach(floor, column);
+        // (The thickness law's bench: its columns' own reach, ruling B418.)
+        @if(CLOUD_FORM)
+        {
+            reach = form_reach(floor, column, cloud_capped_at(n), cloud_adiabatic_at(n));
+        }
+        if inside_layer_intervals(height, reach) {
             ray_distance += step_size;
             continue;
         }
         let here = here_with(position, floor, column);
+        // (The thickness law's bench: the clouds' adiabatic fraction here, ruling B420.)
+        @if(CLOUD_FORM)
+        {
+            form_readings(n);
+        }
         let place = place_at(position, here);
         let weather = sample_weather(
             place,

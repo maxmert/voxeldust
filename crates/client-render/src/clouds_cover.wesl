@@ -115,6 +115,102 @@ fn cover_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(lut_out, id.xy, vec4<f32>(coverage, 1.0));
 }
 
+// ★ THE DEVIATES' TABLE (the thickness law's bench `VD_CLOUDS_FORM=1`, ruling B418): the shape noise's own distribution function
+// at every level, so a read turns into a standard deviate exactly (the probability transform) whatever the noise's distribution;
+// each row the function at the 257 edges of its 256 bins — every bin one of the texture's 8-bit values — of the values the
+// march READS: the march reads the noise FILTERED (trilinear), so each texel's reads are counted at sub-positions inside it,
+// filtered as the sampler filters (repeating), in a workgroup's own counts first. MEASURED on the way (2026-12-21): the weather
+// texture's own function (by bisecting the coverage table, then by its texels' counts) left the drawn visible cover over the
+// climate's past ~0.6 (0.82 at 0.76, 0.90 at 0.83, 0.97 at 0.89) — its filtered reads beside its empty ground (exact nought on ~
+// a fifth of its texels) are values its texels hold almost none of — and its 8-bit bins stepped the column's thickness into
+// wood-grain lines under the deck; the form's deviate is the cells' and the thermals' now (`clouds_media.wesl`'s
+// `form_deviate`), the weather's no more.
+@group(0) @binding(67) var deviate_out: texture_storage_2d<rgba32float, write>;
+
+var<workgroup> local_counts: array<atomic<u32>, 256>;
+
+fn shape_trilinear(level: u32, p: vec3<f32>) -> f32 {
+    let size = vec3<i32>(textureDimensions(shape_tex, level));
+    let x = p - 0.5;
+    let base = floor(x);
+    let f = x - base;
+    let i = vec3<i32>(base);
+    let i0 = ((i % size) + size) % size;
+    let i1 = (((i + 1) % size) + size) % size;
+    let l = i32(level);
+    let c000 = textureLoad(shape_tex, vec3<i32>(i0.x, i0.y, i0.z), l).r;
+    let c100 = textureLoad(shape_tex, vec3<i32>(i1.x, i0.y, i0.z), l).r;
+    let c010 = textureLoad(shape_tex, vec3<i32>(i0.x, i1.y, i0.z), l).r;
+    let c110 = textureLoad(shape_tex, vec3<i32>(i1.x, i1.y, i0.z), l).r;
+    let c001 = textureLoad(shape_tex, vec3<i32>(i0.x, i0.y, i1.z), l).r;
+    let c101 = textureLoad(shape_tex, vec3<i32>(i1.x, i0.y, i1.z), l).r;
+    let c011 = textureLoad(shape_tex, vec3<i32>(i0.x, i1.y, i1.z), l).r;
+    let c111 = textureLoad(shape_tex, vec3<i32>(i1.x, i1.y, i1.z), l).r;
+    return mix(
+        mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y),
+        mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y),
+        f.z,
+    );
+}
+
+fn value_bin(v: f32) -> u32 {
+    return min(u32(round(clamp(v, 0.0, 1.0) * 255.0)), BINS - 1u);
+}
+
+// A workgroup's counts into the row `row` of the buffer, and cleared for the next.
+fn flush_counts(row: u32, li: u32) {
+    workgroupBarrier();
+    for (var k = li; k < BINS; k += 64u) {
+        let n = atomicExchange(&local_counts[k], 0u);
+        if n > 0u {
+            atomicAdd(&histogram[row * BINS + k], n);
+        }
+    }
+    workgroupBarrier();
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn shape_histogram(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let weather_rows = textureNumLevels(local_weather_tex) * 3u;
+    let levels = textureNumLevels(shape_tex);
+    for (var k = li; k < BINS; k += 64u) {
+        atomicStore(&local_counts[k], 0u);
+    }
+    for (var l = 0u; l < levels; l++) {
+        let size = textureDimensions(shape_tex, l);
+        workgroupBarrier();
+        if all(id < size) {
+            for (var j = 0u; j < 8u; j++) {
+                let sub = (vec3<f32>(f32(j & 1u), f32((j >> 1u) & 1u), f32(j >> 2u)) + 0.5) * 0.5;
+                atomicAdd(&local_counts[value_bin(shape_trilinear(l, vec3<f32>(id) + sub))], 1u);
+            }
+        }
+        flush_counts(weather_rows + l, li);
+    }
+}
+
+// The share of a row's counts (starting at `base`) in the bins under `edge`.
+fn counts_under(base: u32, edge: u32) -> f32 {
+    var total = 0u;
+    var below = 0u;
+    for (var b = 0u; b < BINS; b++) {
+        let count = atomicLoad(&histogram[base + b]);
+        total += count;
+        below += select(0u, count, b < edge);
+    }
+    return f32(below) / f32(max(total, 1u));
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cover_deviates(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(deviate_out);
+    if id.x >= size.x || id.y >= size.y {
+        return;
+    }
+    let weather_rows = textureNumLevels(local_weather_tex) * 3u;
+    textureStore(deviate_out, id.xy, vec4<f32>(counts_under((weather_rows + id.y) * BINS, id.x), 0.0, 0.0, 1.0));
+}
+
 // ★ THE VISIBLE COVER OF A COVERAGE (C5): for each coverage across `VISIBLE_STEPS`, columns at random places through the low
 // and the middle layer, each marched at the finest level with the full near medium (the weather, the shape, the detail),
 // counted VISIBLE where its optical depth reaches one (a cloud's edge from above: the light's e-fold) and in the FOOTPRINT
@@ -129,6 +225,8 @@ fn cover_lut(@builtin(global_invocation_id) id: vec3<u32>) {
 const PROFILE_UNIT: f32 = 1.0e6;
 
 const VISIBLE_STEPS: u32 = 64u;
+// Each coverage's words in the counts: the visible columns, the footprint's, the visible columns' depths and their logarithms.
+const VISIBLE_STRIDE: u32 = 4u;
 const VISIBLE_COLUMNS: u32 = 4096u;
 const COLUMN_SAMPLES: u32 = 48u;
 // ★ Each table over the sea's droplets (0), then over land's (1) (ruling B157): their extinction differs by `(N·k)^⅓`.
@@ -184,11 +282,27 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
     let a = sample_weather(still_place(n), low_mid, TAKRAM_LAYERS, 0.0, mask, layers).density;
     let b = sample_weather(still_place(n), mid_mid, TAKRAM_LAYERS, 0.0, mask, layers).density;
     if depth >= VISIBLE_DEPTH {
-        atomicAdd(&visible_counts[row * 2u], 1u);
+        atomicAdd(&visible_counts[row * VISIBLE_STRIDE], 1u);
+        // ★ THE VISIBLE COLUMNS' DEPTHS (2026-12-19, the clouds' far/near switch): their optical depths' sum and their logarithms'
+        // (hundredths, thousandths) — Cahalan et al. 1994's effective thickness `χ = e^⟨ln τ⟩ / ⟨τ⟩` of the near field's clouds.
+        atomicAdd(&visible_counts[row * VISIBLE_STRIDE + 2u], u32(depth * 100.0 + 0.5));
+        atomicAdd(&visible_counts[row * VISIBLE_STRIDE + 3u], u32(log(depth) * 1000.0 + 0.5));
     }
     if a.x > 0.0 || b.y > 0.0 {
-        atomicAdd(&visible_counts[row * 2u + 1u], 1u);
+        atomicAdd(&visible_counts[row * VISIBLE_STRIDE + 1u], 1u);
     }
+}
+
+// ★ THE EFFECTIVE THICKNESS of a coverage's visible columns (`χ = e^⟨ln τ⟩ / ⟨τ⟩`, Cahalan et al. 1994): one where none is
+// visible.
+fn effective_thickness(row: u32) -> f32 {
+    let n = f32(atomicLoad(&visible_counts[row * VISIBLE_STRIDE]));
+    if n < 1.0 {
+        return 1.0;
+    }
+    let tau = f32(atomicLoad(&visible_counts[row * VISIBLE_STRIDE + 2u])) / 100.0 / n;
+    let ln_tau = f32(atomicLoad(&visible_counts[row * VISIBLE_STRIDE + 3u])) / 1000.0 / n;
+    return clamp(exp(ln_tau) / max(tau, 1.0e-6), 0.0, 1.0);
 }
 
 // ★ THE SHARE TABLE (C5): for each visible cover across the table, the coverage whose visible fraction reaches it (between the
@@ -205,23 +319,29 @@ fn cover_share(@builtin(global_invocation_id) id: vec3<u32>) {
     let first = surface * VISIBLE_STEPS;
     let target_cover = f32(id.x) / f32(size.x - 1u);
     let total = f32(VISIBLE_COLUMNS);
-    var share = f32(atomicLoad(&visible_counts[(first + VISIBLE_STEPS - 1u) * 2u + 1u])) / total;
+    var share = f32(atomicLoad(&visible_counts[(first + VISIBLE_STEPS - 1u) * VISIBLE_STRIDE + 1u])) / total;
     var lo = VISIBLE_STEPS - 1u;
     var t = 0.0;
     for (var i = 0u; i + 1u < VISIBLE_STEPS; i++) {
-        let f0 = f32(atomicLoad(&visible_counts[(first + i) * 2u])) / total;
-        let f1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * 2u])) / total;
+        let f0 = f32(atomicLoad(&visible_counts[(first + i) * VISIBLE_STRIDE])) / total;
+        let f1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * VISIBLE_STRIDE])) / total;
         if f1 >= target_cover && f1 > f0 {
             t = clamp((target_cover - f0) / (f1 - f0), 0.0, 1.0);
-            let s0 = f32(atomicLoad(&visible_counts[(first + i) * 2u + 1u])) / total;
-            let s1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * 2u + 1u])) / total;
+            let s0 = f32(atomicLoad(&visible_counts[(first + i) * VISIBLE_STRIDE + 1u])) / total;
+            let s1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * VISIBLE_STRIDE + 1u])) / total;
             share = mix(s0, s1, t);
             lo = i;
             break;
         }
     }
     let none = target_cover <= 0.0;
-    textureStore(share_out, vec2<u32>(id.x, surface), vec4<f32>(select(share, 0.0, none)));
+    // ★ THE NEAR CLOUDS' EFFECTIVE THICKNESS (Cahalan et al. 1994, J. Atmos. Sci. 51, 2434, the effective thickness
+    // approximation; 2026-12-19, the far/near switch): a field of clouds of optical depths τ reflects as one slab of
+    // `χ·⟨τ⟩`, `χ = e^⟨ln τ⟩ / ⟨τ⟩` over its columns — the near field's own visible columns at this coverage (g). The far
+    // field draws its in-cloud medium `χ` thinner, so its clouds reflect as the near field's do, not as their mean's slab.
+    let hi_row = min(lo + 1u, VISIBLE_STEPS - 1u);
+    let chi = mix(effective_thickness(first + lo), effective_thickness(first + hi_row), t);
+    textureStore(share_out, vec2<u32>(id.x, surface), vec4<f32>(select(share, 0.0, none), select(chi, 1.0, none), 0.0, 0.0));
     // The far profile at that coverage: the mean extinction by height over all columns (r), and (g) the mean optical depth
     // from each height up to the layers' top (the two-stream law's depth toward an overhead sun, ruling B151).
     let hi = min(lo + 1u, VISIBLE_STEPS - 1u);

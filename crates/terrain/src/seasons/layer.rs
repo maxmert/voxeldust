@@ -635,6 +635,8 @@ impl BodyAir {
             lapse_k_m: crate::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8),
             p_sea_pa: p_sea,
             cooling_k_s: available * g / (c_p * p_sea.greater(Gf::ONE)),
+            tau_ir: Gf::from_i64(i64::from(words.tau_ir_q12.unwrap_or(0))) / Gf::from_i64(4_096),
+            bands: super::cloud_heights::star_band_shares(super::cloud_heights::star_class_teff(words.flags)),
         }
     }
 }
@@ -944,6 +946,7 @@ mod tests {
             lapse_k_m: Gf::from_f64(0.0063),
             p_sea_pa: Gf::from_f64(101_325.0),
             cooling_k_s: Gf::from_f64(1.0 / 86_400.0),
+            ..BodyAir::default()
         }
     }
 

@@ -1575,6 +1575,39 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (the flats by the coarser surface, the 16 m halo 256, the side rows, far words v2) NOT YET APPROVED — the rung 8/9 front over the
     dissected uplands still seen (§17: the channel lines drawn open over whole 128 m cells; a channel opens only its width's share,
     folded alike at every rung, owed); THE CLOUDS' FAR/NEAR SWITCH NEXT (measured, cured by law, films); committed and pushed.
+    ★ B417 (2026-12-20, "Near draws sheets" / "Keep it"): the switch MEASURED — over overcast regions the far field's closed decks
+    1.6–2 × brighter than the near field's cumulus cells (sparse resolved clouds agree within a level); THE NEAR CLOUDS' FORM BY A
+    LAW OF THE COVER (decks where it closes, cumulus below; research, bench, pairs from orbit/60 km/ground); Cahalan's `χ` KEPT
+    in the far field (`cover_chi`); views 15/16 and `VD_CLOUDS_VISIBLE_LOG` bench switches.
+    ★ B418 (2026-12-20, "Complete the law" / "Now, before more"): the thickness law (`VD_CLOUDS_FORM=1`) matches near and far over
+    the decks but draws featureless sheets near — COMPLETED ON THE BENCH (entrainment-diluted water from the climate's parcel, the
+    cells' scale, the tops'/bases' undulation, a weather histogram table), pairs again; FIRST the default cumulus' straight cracks
+    at 60 km (B233) measured and cured.
+    ★ B419 (2026-12-20, "Approve, wave separate"): THE FAR CANOPY'S CURE APPROVED (amends B416 item 1: it fixed the far canopy's
+    mean, 0.83 → 0.78 against the near 0.73); THE RUNG 8/9 WAVE at 1:51–1:54 (a detail front: the canopy law's valley lines
+    resolved by rung 8, averaged by rung 9) its own open defect — the lines at their true width's share at every level.
+    ★ B420 (2026-12-20, "Yes, send it"): SL6 YES — the clouds' ADIABATIC FRACTION per climate cell and season (the climate's
+    entraining parcel against its undiluted twin; capped layers adiabatic) on the climate record (~0.26 MB, the wind's arm,
+    the record's version +1); the near clouds' water by it.
+    ★ B421 (2026-12-21, "Layer clouds by law"): where the surface lifts NO THERMALS (a fifth of the climate's cell-seasons, the
+    far seas mostly: the entraining parcel keeps under 1 % of its water) the clouds are the large-scale ascent's LAYER CLOUDS by
+    their own law — researched at source, benched with pairs (water near the adiabatic, depth from the saturated column); the
+    record's next version; not the capped law as an interim, not left clear.
+    ★ B422 (2026-12-21, "Both, staged"): B421's census (15 % of the cloudy cell-seasons; 40 % of them a stable surface under
+    sinking air, ~60 % rain-made frontal layers whose rain the mean ascent makes a seventeenth of) — FIRST LILLY'S CAPPED LAYER
+    WITH ITS TOP'S LONGWAVE COOLING (read at source, the cell's inputs; the capped decks' depth checked: the 60 km deck τ ≥ 50),
+    THEN a synoptic ascent law for the rain-made layers (the climate's wind, the deformation radius), Korolev's rain-out water;
+    bench and pairs after each; one record version.
+    ★ B423 (2026-12-21, "Free troposphere by law"): Lilly's top-cooled capped layer read (Bretherton & Wyant 1997) but its Earth
+    check fails on the inversion (the cell's air over its layer only its surface air at the lapse: ~3 K at 1 km against 10–20 K;
+    Earth's decks 2–3 km deep) — THE FREE TROPOSPHERE'S OWN TEMPERATURE BY LAW (the convecting tropics' moist adiabat carried
+    flat by the weak temperature gradient), computed by the planet's shard, Earth-checked, then the home planet's pairs.
+    ★ B424 (2026-12-21, "Zonal mean, marked"): the free troposphere's law checks on Earth (14–15 K at 1 km over a 290 K sea,
+    measured 10–20 K); BEYOND THE HADLEY EDGE no law — the latitude circle's mean surface air at the lapse, a MARKED interim,
+    joined over one deformation radius; then built on the bench, the Earth check, the home planet's pairs.
+    ★ B425 (2026-12-21, "Build, marked fits"): THE STEADY TOP-COOLED CAPPED LAYER BUILT — the deck's sunlight by Slingo's droplet
+    bands on the body's star spectrum, the vapour above by Lacis–Hansen (per-band filtering an interim), κ 130 and a₂ 60 MARKED;
+    a decoupled deck no capped deck (the parcel law; its raised base owed); census, record version, pairs at three heights.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

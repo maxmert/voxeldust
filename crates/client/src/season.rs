@@ -71,6 +71,55 @@ pub fn season_base(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<
     )
 }
 
+/// ★ THE CLOUDS' ADIABATIC FRACTION AT A SEASON'S STEP (ruling B420): each cell's share of the adiabatic water its clouds keep
+/// (nought to one) between the two seasons round the step; `None` for a record without it.
+#[must_use]
+pub fn season_adiabatic(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f64>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.season_adiabatic.len() != seasons * n {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    Some(
+        (0..n)
+            .map(|c| {
+                (f64::from(record.season_adiabatic[a * n + c]) * (1.0 - w)
+                    + f64::from(record.season_adiabatic[b * n + c]) * w)
+                    / 255.0
+            })
+            .collect(),
+    )
+}
+
+/// ★ THE CLOUDS' CAPPED SHARE AT A SEASON'S STEP (the thickness law's bench `VD_CLOUDS_FORM=1`, ruling B418): one where a
+/// cell's clouds are Lilly's capped layer under its inversion, nought where its parcels lift freely — read off the record's own
+/// columns (a tops' spread of nought with the water adiabatic whole, which only the capped branch of `cloud_heights` writes),
+/// season by season, then between the two seasons round the step, so a cell changing regime fades across the step's
+/// seasons; `None` for a record without the seasons' columns and fractions.
+#[must_use]
+pub fn season_capped(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f64>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0
+        || record.season_top_spread_m.len() != seasons * n
+        || record.season_adiabatic.len() != seasons * n
+    {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let capped = |s: usize, c: usize| {
+        if record.season_top_spread_m[s * n + c] == 0 && record.season_adiabatic[s * n + c] == u8::MAX {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    Some((0..n).map(|c| capped(a, c) * (1.0 - w) + capped(b, c) * w).collect())
+}
+
 /// ★ THE CLOUDS' COLUMN AT A SEASON'S STEP (ruling B162): each cell's bases' spread, clouds' depth over their condensation
 /// level and tops' spread between the two seasons round the step, metres; `None` for a record without the seasons' columns.
 #[must_use]

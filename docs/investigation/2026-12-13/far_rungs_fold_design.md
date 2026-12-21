@@ -651,3 +651,12 @@ plain NegZ 124 56 with all 64 16 m tiles, the mountain NegY 134 14), the 128 m l
     in the descent. (`film155/clouds_switch_sheet.jpg`: the previous film, this one, the near field forced.) The two fields'
     mean cover and brightness must agree at the hand-over; the cause (the parent field's cover against the cover map's, or the
     near march's sub-pixel cumulus from afar) is the next clouds bench.
+11. **THE 1:51–1:54 FRONT (ruling B416: "still a wave change instead of blending through")** — `film156` 106 → 81 km, rungs
+    8–12 over the dissected uplands south of the stand: the pale dendritic network §17 traced to the canopy law appears as rung 8's
+    edge sweeps outward. RULED OUT (2026-12-20, `examples/wet_marks.rs` on the stand's 25 128 m tiles): the 128 m wet marks are
+    the channels' WIDTHS (82–86 % of cells dry, 10–21 % 1–5/255, ≤ 0.8 % 26–127; whole marks only on lakes and the sea), so
+    the river's ground is 0.5–0.8 % of a land tile — no whole-cell river; the canopy law holds no saturation term. OPEN, NEXT
+    when the clouds' step allows: the client's 128 m plane against its 16 m fold on a dissected-uplands tile with all 64 16 m
+    tiles, the channel cells apart (the side rows give every row of a channel cell its outlet's inflow, where at 16 m one row
+    carries it — the bench reported the channel cells +0.35 crowns before the rows), with pictures of both and of the probe's
+    rung code at the front.

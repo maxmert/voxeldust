@@ -44,8 +44,7 @@ use crate::gf::Gf;
 use super::balance::{BalanceWords, LATENT_J_KG, moist_energy};
 use super::grid::{ClimateGrid, cos_series};
 use super::wind::{
-    CELL_SHARE_WIDTH, DRAG_COEFFICIENT, EARTH_EDGE_DEG, EARTH_HALF_WIDTH, EARTH_RADIUS_M,
-    EARTH_SPIN_RAD_S, LOWER_BRANCH_SHARE, TOP_ENERGY_RATIO,
+    CELL_SHARE_WIDTH, DRAG_COEFFICIENT, EARTH_HALF_WIDTH, LOWER_BRANCH_SHARE, TOP_ENERGY_RATIO,
 };
 
 /// ★ THE NEAR-SURFACE SHARE OF THE LOWER BRANCH (Earth: NCEP's 10 m north wind at 10° N in January against Earth's winter
@@ -201,8 +200,7 @@ pub fn heated_winds(
         }
     }
     // The cells' edges (Held's eddy limit) and the cells' share per row, as the readings' wind law states them.
-    let edge_rad = Gf::from_f64(EARTH_EDGE_DEG) * pi / Gf::from_i64(180)
-        * (Gf::from_f64(EARTH_SPIN_RAD_S * EARTH_RADIUS_M) / (omega * a)).sqrt();
+    let edge_rad = super::wind::cells_edge_rad(omega, a);
     let s_d = if edge_rad >= pi * Gf::HALF {
         Gf::ONE
     } else {

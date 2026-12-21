@@ -48,6 +48,15 @@ use super::grid::ClimateGrid;
 pub const EARTH_EDGE_DEG: f64 = 30.0;
 pub const EARTH_SPIN_RAD_S: f64 = 7.292e-5;
 pub const EARTH_RADIUS_M: f64 = 6.371e6;
+
+/// ★ THE CELLS' EDGE of a body turning at `omega` (rad/s) of radius `radius_m`, radians: Held's eddy limit scaled from Earth's
+/// annual 30° ([`EARTH_EDGE_DEG`], named) by `√(Ω_E·a_E/(Ω·a))` — the one edge the winds' cells, Gill's departures and the
+/// clouds' free troposphere read (ruling B423).
+#[must_use]
+pub fn cells_edge_rad(omega: Gf, radius_m: Gf) -> Gf {
+    Gf::from_f64(EARTH_EDGE_DEG) * Gf::from_f64(std::f64::consts::PI) / Gf::from_i64(180)
+        * (Gf::from_f64(EARTH_SPIN_RAD_S * EARTH_RADIUS_M) / (omega * radius_m)).sqrt()
+}
 /// ★ SILER, ROE & ARMOUR 2018's mean cells' share width in `sin φ` (their Earth fit), over Earth's cell half-width in
 /// `sin φ` (`sin 30°`) it was fitted on: the share's width is that fraction of each cell's own half-width (named).
 pub const CELL_SHARE_WIDTH: f64 = 0.3;
@@ -240,9 +249,7 @@ pub fn winds(
     }
     let h_top = Gf::from_f64(TOP_ENERGY_RATIO) * h_band;
     // The cells' edges in sin φ: Held's eddy limit scaled from Earth's; the region holds the rising branch.
-    let edge_rad = Gf::from_f64(EARTH_EDGE_DEG) * Gf::from_f64(std::f64::consts::PI)
-        / Gf::from_i64(180)
-        * (Gf::from_f64(EARTH_SPIN_RAD_S * EARTH_RADIUS_M) / (omega * grid.radius_m)).sqrt();
+    let edge_rad = cells_edge_rad(omega, grid.radius_m);
     let s_d = if edge_rad >= Gf::from_f64(std::f64::consts::FRAC_PI_2) {
         Gf::ONE
     } else {

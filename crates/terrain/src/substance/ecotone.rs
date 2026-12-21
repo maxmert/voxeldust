@@ -1766,6 +1766,7 @@ mod tests {
             rh: vec![128; cells],
             season_rain_share: vec![64; 4 * cells],
             season_pet_share: vec![64; 4 * cells],
+            season_adiabatic: Vec::new(),
         };
         let air = CellAir::new(&record, g(0.0065), Gf::ZERO).expect("a record with its air");
         let dir = [Gf::ONE, Gf::ZERO, Gf::ZERO];
@@ -1870,6 +1871,7 @@ mod tests {
                 .iter()
                 .flat_map(|&v| vec![v; cells])
                 .collect(),
+            season_adiabatic: Vec::new(),
         };
         let words = SubstanceWords {
             has_air: true,

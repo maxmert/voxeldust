@@ -174,6 +174,18 @@ fn cover_share(cover: f32, land: f32) -> f32 {
     return mix(sea, ground, land);
 }
 
+// ★ THE NEAR CLOUDS' EFFECTIVE THICKNESS at the visible cover `cover` (the share table's second channel, Cahalan et al. 1994's
+// `χ`), between the sea's droplets' row and land's by the land's share: the far field's in-cloud medium is `χ` of its mean.
+fn cover_chi(cover: f32, land: f32) -> f32 {
+    let last = f32(textureDimensions(cover_share_tex).x - 1u);
+    let x = clamp(cover, 0.0, 1.0) * last;
+    let i = u32(floor(x));
+    let j = min(i + 1u, u32(last));
+    let sea = mix(textureLoad(cover_share_tex, vec2<u32>(i, 0u), 0).g, textureLoad(cover_share_tex, vec2<u32>(j, 0u), 0).g, x - f32(i));
+    let ground = mix(textureLoad(cover_share_tex, vec2<u32>(i, 1u), 0).g, textureLoad(cover_share_tex, vec2<u32>(j, 1u), 0).g, x - f32(i));
+    return mix(sea, ground, land);
+}
+
 // ★ TAKRAM'S DEFAULTS. The effect's: the coverage, the textures' repeats, the turbulence's displacement, the medium.
 const COVERAGE: f32 = 0.3;
 const LOCAL_WEATHER_REPEAT: vec2<f32> = vec2<f32>(100.0);
@@ -264,30 +276,34 @@ fn climate_uv(n: vec3<f32>) -> vec2<f32> {
 // hold eight bits — steps of a 256th of a cell, 860 m on the home planet (B153 found them in the wind) — so a law thresholding a
 // field read so (the rain's share by its cover, the snow's by the air's warmth, the wet film) drew its edge along a step: a
 // straight line kilometres long, kinked at a step's corner (MEASURED at a stand 1.5 km up: the rain and the wet ground ending at
-// straight lines, B233). The texel quad is gathered (the sampler's own quad and addressing) and weighted in full precision.
-fn gathered_mix(c: vec4<f32>, f: vec2<f32>) -> f32 {
-    // A gather's order: x (−u, +v), y (+u, +v), z (+u, −v), w (−u, −v).
-    return mix(mix(c.w, c.z, f.x), mix(c.x, c.y, f.x), f.y);
-}
-
-fn texel_fraction(t: texture_2d<f32>, uv: vec2<f32>) -> vec2<f32> {
-    return fract(uv * vec2<f32>(textureDimensions(t)) - 0.5);
-}
-
+// straight lines, B233). The texel quad is weighted in full precision ([`full_bilinear`]).
+// ★ THE QUAD THE SHADER CHOOSES ITSELF (2026-12-20, ruling B418: the default cumulus at 60 km held thin straight cracks along the
+// climate grid's rows and columns — B233). A gather's quad is the hardware's own choice, at its own sub-texel precision, while
+// its weights were the shader's `fract(uv·size − 0.5)`: in a thin band at every texel boundary the two disagreed and the four
+// texels were weighted as their neighbours' — a wrong floor, cover or wind along a line. Here the quad's origin is the shader's
+// own and its four texels are loaded, so the weights and the quad always agree; the sampler's addressing kept (`cover_sampler`:
+// across repeats, down clamps to the edge).
 fn full_bilinear(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    let f = texel_fraction(t, uv);
-    return vec4<f32>(
-        gathered_mix(textureGather(0, t, cover_sampler, uv), f),
-        gathered_mix(textureGather(1, t, cover_sampler, uv), f),
-        gathered_mix(textureGather(2, t, cover_sampler, uv), f),
-        gathered_mix(textureGather(3, t, cover_sampler, uv), f),
-    );
+    let size = vec2<i32>(textureDimensions(t));
+    let x = uv * vec2<f32>(size) - 0.5;
+    let base = floor(x);
+    let f = x - base;
+    let i = vec2<i32>(base);
+    let u0 = ((i.x % size.x) + size.x) % size.x;
+    let u1 = (((i.x + 1) % size.x) + size.x) % size.x;
+    let v0 = clamp(i.y, 0, size.y - 1);
+    let v1 = clamp(i.y + 1, 0, size.y - 1);
+    let a = textureLoad(t, vec2<i32>(u0, v0), 0);
+    let b = textureLoad(t, vec2<i32>(u1, v0), 0);
+    let c = textureLoad(t, vec2<i32>(u0, v1), 0);
+    let d = textureLoad(t, vec2<i32>(u1, v1), 0);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 // ★ THE CLIMATE'S COVER at a place (`position` in the planet's frame): the climate cells' cover, between their centres.
 fn climate_cover(position: vec3<f32>) -> f32 {
     let uv = climate_uv(normalize(position));
-    return gathered_mix(textureGather(0, cover_tex, cover_sampler, uv), texel_fraction(cover_tex, uv));
+    return full_bilinear(cover_tex, uv).x;
 }
 
 // ★ THE CLIMATE'S WIND at a place (ruling B153; the record's year-mean lower-branch wind, the cover texture's second and third
@@ -302,14 +318,7 @@ fn climate_cover(position: vec3<f32>) -> f32 {
 // cells' four texels (two gathers, the sampler's own quad and addressing) are weighted here in full precision.
 fn climate_wind(n: vec3<f32>) -> vec3<f32> {
     let uv = climate_uv(n);
-    let f = fract(uv * vec2<f32>(textureDimensions(cover_tex)) - 0.5);
-    // A gather's order: x (−u, +v), y (+u, +v), z (+u, −v), w (−u, −v).
-    let east = textureGather(1, cover_tex, cover_sampler, uv);
-    let north = textureGather(2, cover_tex, cover_sampler, uv);
-    let w = vec2<f32>(
-        mix(mix(east.w, east.z, f.x), mix(east.x, east.y, f.x), f.y),
-        mix(mix(north.w, north.z, f.x), mix(north.x, north.y, f.x), f.y),
-    );
+    let w = full_bilinear(cover_tex, uv).yz;
     return wind_east_north(n, w);
 }
 
@@ -328,7 +337,7 @@ fn wind_east_north(n: vec3<f32>, w: vec2<f32>) -> vec3<f32> {
 // counts): the droplets' air, the sea's or land's, between the cells' centres.
 fn land_share(position: vec3<f32>) -> f32 {
     let uv = climate_uv(normalize(position));
-    return clamp(gathered_mix(textureGather(3, cover_tex, cover_sampler, uv), texel_fraction(cover_tex, uv)), 0.0, 1.0);
+    return clamp(full_bilinear(cover_tex, uv).w, 0.0, 1.0);
 }
 
 // ★ ONE PLACE'S READINGS (ruling B159's speed), read once for a sample and passed to each reader of them: the place's
@@ -353,7 +362,49 @@ fn floor_uv(n: vec3<f32>) -> vec2<f32> {
 // sea's level; takram's 750 m with no record.
 fn cloud_floor_at(n: vec3<f32>) -> f32 {
     let uv = floor_uv(n);
-    return gathered_mix(textureGather(0, cloud_floor_tex, cover_sampler, uv), texel_fraction(cloud_floor_tex, uv));
+    return full_bilinear(cloud_floor_tex, uv).x;
+}
+
+// ★ THE CLOUDS' ADIABATIC FRACTION at the unit direction `n` (ruling B420; the floor texture's second channel): the share of
+// the adiabatic water the clouds there keep — the climate's entraining parcel's; one with no record's fractions.
+fn cloud_adiabatic_at(n: vec3<f32>) -> f32 {
+    return clamp(full_bilinear(cloud_floor_tex, floor_uv(n)).y, 0.0, 1.0);
+}
+
+// ★ THE SAMPLE'S ADIABATIC FRACTION (the thickness law's bench, ruling B420): set by a reader where it takes a place's readings
+// (`cloud_adiabatic_at`), read by `sample_media` — one (the adiabatic water whole) unless a reader states it.
+var<private> media_adiabatic: f32 = 1.0;
+
+// ★ THE LEAST DEPTH OF A VISIBLE CLOUD (the thickness law's bench, rulings B418, B420): the depth `h₁` at which an adiabatic
+// cloud's optical depth from above reaches one (`τ(h) = (3/5)·β₁·h^(5/3)`, `β₁` the extinction a metre over its base at the water
+// it keeps — the adiabatic's `f^(2/3)`), over a surface whose land share is `land` (the droplets' air).
+fn form_least_depth(adiabatic: f32, land: f32) -> f32 {
+    let beta1 = adiabatic_water(vec2<f32>(1.0), land).x * pow(clamp(adiabatic, 1.0e-3, 1.0), 2.0 / 3.0);
+    return pow(5.0 / (3.0 * max(beta1, 1.0e-9)), 0.6);
+}
+
+// ★ THE CLOUDS' CAPPED SHARE at the unit direction `n` (the thickness law's bench, ruling B418; `cloud_floor_tex`'s third
+// channel): one under a capped layer's inversion, nought where the parcels lift, between where the cells' regimes differ.
+fn cloud_capped_at(n: vec3<f32>) -> f32 {
+    return clamp(full_bilinear(cloud_floor_tex, floor_uv(n)).z, 0.0, 1.0);
+}
+
+// The sample's capped share (ruling B418), as `media_adiabatic`: nought (the parcels lift) unless a reader states it.
+var<private> media_capped: f32 = 0.0;
+
+// The sample's column (ruling B162's: bases' spread, depth, tops' spread, mixed layer's depth), as `media_adiabatic`: takram's
+// unless a reader states it.
+var<private> media_column: vec4<f32> = vec4<f32>(0.0, 1450.0, 0.0, 750.0);
+
+// The sample's parcel deviate `ξ` (ruling B162), set where a reader takes its layers ([`layers_at`]): nought unless one does.
+var<private> media_xi: f32 = 0.0;
+
+// A reader's place readings for the thickness law (rulings B418, B420): the water the clouds keep, their regime and their
+// column at `n`.
+fn form_readings(n: vec3<f32>) {
+    media_adiabatic = cloud_adiabatic_at(n);
+    media_capped = cloud_capped_at(n);
+    media_column = cloud_column_at(n);
 }
 
 // ★ THE CLOUDS' COLUMN at the unit direction `n` (ruling B162; `cloud_column_tex`).
@@ -420,10 +471,36 @@ fn layers_reach(floor: f32, column: vec4<f32>) -> vec2<f32> {
     );
 }
 
+// ★ THE THICKNESS LAW'S REACH (the bench's `VD_CLOUDS_FORM=1`, ruling B418): a column `h` thick stands on its parcel's base where
+// the parcels lift and hangs from its parcel's top under a capped layer (`capped` the share between, `sample_media`), `h` at
+// most twice its parcel's depth (the bench's bound, MARKED: 2–3 % of the columns at covers 0.3–0.72) — the lowest base and the
+// highest top any column there may take. MEASURED before it: the march's reach was the parcels' alone (`layers_reach`, ~650 m
+// over the floor at the record's medians) while a column stood to twice its depth, so every column past it was cut flat there.
+// A visible column stands at least `h₁` deep ([`form_least_depth`] at the water `adiabatic` keeps, over the sea's droplets —
+// the deepest of any place's).
+fn form_reach(floor: f32, column: vec4<f32>, capped: f32, adiabatic: f32) -> vec2<f32> {
+    let lowest_base = floor - PARCEL_DEVIATE_REACH * column.x;
+    let highest_base = floor + PARCEL_DEVIATE_REACH * column.x;
+    let deepest = max(
+        2.0 * (column.y + PARCEL_DEVIATE_REACH * (column.x + column.z)),
+        form_least_depth(adiabatic, 0.0),
+    );
+    // (A capped deck's top undulates by `TOP_UNDULATION` of the layer's depth over its parcels' tops.)
+    let undulation = PARCEL_DEVIATE_REACH * TOP_UNDULATION * (column.w + column.y);
+    let lowest_top = floor + column.y - PARCEL_DEVIATE_REACH * column.z - undulation;
+    let highest_top = floor + column.y + PARCEL_DEVIATE_REACH * column.z + undulation;
+    return vec2<f32>(
+        mix(lowest_base, lowest_top - deepest, capped),
+        max(mix(highest_base + deepest, highest_top, capped), lowest_base + 1.0),
+    );
+}
+
 // ★ THE LAYERS AT A PLACE (ruling B162): its parcel's own base and top ([`layers_of`]) on the floor `floor` and the column
 // `column` read there.
 fn layers_at(position: vec3<f32>, here: Here, floor: f32, column: vec4<f32>) -> vec4<f32> {
-    return layers_of(floor, column, parcel_deviate(position, here, column.w));
+    let xi = parcel_deviate(position, here, column.w);
+    media_xi = xi;
+    return layers_of(floor, column, xi);
 }
 
 // Each layer's height fraction at `height` over the sea's level under the low and middle layers' bounds `layers`; the high
@@ -610,6 +687,176 @@ fn normal_cdf(x: f32) -> f32 {
     let t = 1.0 / (1.0 + 0.3275911 * z);
     let poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
     return 0.5 * (1.0 + sign(x) * (1.0 - poly * exp(-z * z)));
+}
+
+// The standard normal's quantile (Abramowitz & Stegun 26.2.23, within 4.5 × 10⁻⁴), `p` held inside (10⁻⁶, 1 − 10⁻⁶).
+fn normal_quantile(p: f32) -> f32 {
+    let q = clamp(p, 1.0e-6, 1.0 - 1.0e-6);
+    let tail = select(1.0 - q, q, q < 0.5);
+    let t = sqrt(-2.0 * log(tail));
+    let x = t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+    return select(x, -x, q < 0.5);
+}
+
+// The standard normal's density.
+fn normal_pdf(x: f32) -> f32 {
+    return 0.39894228 * exp(-0.5 * x * x);
+}
+
+// ★ THE DEVIATES' TABLE (the thickness law's bench `VD_CLOUDS_FORM=1`, ruling B418; `clouds_cover.wesl`'s `cover_deviates`):
+// the shape noise's own distribution function at every level, of the values the march reads (filtered), each row's 257 edges of
+// its 256 bins — every bin one of the texture's 8-bit values. A read becomes a standard deviate exactly through it (the
+// probability transform, whatever the noise's own distribution).
+@group(0) @binding(66) var deviate_tex: texture_2d<f32>;
+const DEVIATE_BINS: u32 = 256u;
+
+// A row's probability at the value `v`, across `v`'s 8-bit bin by `t` (nought its lower edge, one its upper).
+fn table_probability(v: f32, row: u32, t: f32) -> f32 {
+    let i = min(u32(round(clamp(v, 0.0, 1.0) * 255.0)), DEVIATE_BINS - 1u);
+    let lo = textureLoad(deviate_tex, vec2<u32>(i, row), 0).x;
+    let hi = textureLoad(deviate_tex, vec2<u32>(i + 1u, row), 0).x;
+    return mix(lo, hi, clamp(t, 0.0, 1.0));
+}
+
+// ★ THE SHAPE NOISE'S DEVIATE of a read `v` at the level `lod`: a texel's own value at its bin's middle, a filtered value
+// between two texels' across their bins (the mid-bin transform, continuous in `v`), the two levels round a fractional `lod`
+// blended as the read blends them.
+fn shape_deviate(v: f32, lod: f32) -> f32 {
+    let x = clamp(v, 0.0, 1.0) * 255.0;
+    let t = x - round(x) + 0.5;
+    let last = textureNumLevels(shape_tex) - 1u;
+    let l = clamp(lod, 0.0, f32(last));
+    let l0 = u32(floor(l));
+    var p = table_probability(v, l0, t);
+    if l > f32(l0) && l0 < last {
+        p = mix(p, table_probability(v, l0 + 1u, t), l - f32(l0));
+    }
+    return normal_quantile(p);
+}
+
+// ★ THE MESOSCALE CELLS (the thickness law's bench, ruling B418; the sources note's candidate B): their period over the boundary
+// layer's depth, λ₁ : z_i 30–40 — 35–40 after the estimator's bias, "quite insensitive to whether the MCC type is open or closed"
+// (Wood & Hartmann 2006, NE/SE Pacific MODIS; a MARKED Earth calibration, dimensionless) — the middle of 35–40.
+const CELLS_PER_DEPTH: f32 = 37.5;
+// The thickness's spectrum by the parent field's own exponent (H = 1/3): a band of scale `L` holds a share ∝ `L^(2H)` of its
+// variance, so the thermals' band (the boundary layer's depth) holds `(z_i/λ₁)^(2H)` of the cells'.
+const FORM_HURST: f32 = 1.0 / 3.0;
+// The shape noise's own dominant cell, metres: its Worley of eight cells a period (`clouds_noise.wesl`'s `shape`, weight 0.625).
+const SHAPE_CELL_M: f32 = 1.0 / (8.0 * SHAPE_REPEAT.x);
+// ★ THE CAPPED DECK'S TOP UNDULATION over the boundary layer's depth (the thickness law's bench, ruling B418): the top of a
+// stratocumulus deck under its inversion stands within a few hundredths of the layer's depth — airborne lidar, a stable marine
+// layer: σ 6–14 m over 507–983 m (Brooks, AMS preprint 10.6); a convective marine deck: 30–40 m over ~900 m (Boers, Spinhirne &
+// Hart 1988, via Brooks) — MARKED Earth readings, dimensionless, the middle of their 1–5 %; carried by the thermals' own field
+// (an updraft domes the top it reaches).
+const TOP_UNDULATION: f32 = 0.03;
+
+// The second scale's place in the shape noise (its texture's metres): about a third of its period each way, so the two scales'
+// reads are independent.
+const CELL_OFFSET: vec3<f32> = vec3<f32>(1234.5, 2345.6, 987.3);
+// The turbulence's place in the shape noise (its texture's metres): apart from the cells' two reads, so the bands are independent.
+const TURBULENCE_OFFSET: vec3<f32> = vec3<f32>(2771.3, 613.9, 1877.1);
+// ★ THE TURBULENCE UNDER THE THERMALS (the thickness law's bench, ruling B418): the parcels' field `ξ` holds the thermals' two
+// octaves (the mixed layer's depth `z_i` and its half, [`parcel_noise`]), so the column's deviate takes the eddies finer than
+// those — from a quarter of `z_i` down — as its own band, the shape noise read at that width (the same spectrum's share,
+// [`FORM_HURST`]): the clouds' sides and tops ragged at the scales a thermal's eddies have, by the law that sizes the cells.
+const TURBULENCE_PER_DEPTH: f32 = 4.0;
+
+// The cells' deviate of one draw at `p` (metres) for cells `period_m` wide: the shape noise at the two power-of-two scales round
+// the period, each read its own standard deviate, blended by the period's logarithm and held standard (two independent deviates
+// at weights `1 − f` and `f` over `√((1 − f)² + f²)`) — a period changing from place to place never rescales the coordinates
+// themselves (`parcel_field`'s rule: the body's metres over a varying width cut the field along the texels' rows, B233).
+fn cell_deviate(p: vec3<f32>, period_m: f32) -> f32 {
+    // (A period under the noise's own cell reads it at finer coordinates, at the coarser level that keeps its texels' size.)
+    let level = log2(max(period_m, 1.0) / SHAPE_CELL_M);
+    let k = floor(level);
+    let f = level - k;
+    let lod_a = max(media_noise_lods.x - k, 0.0);
+    let lod_b = max(media_noise_lods.x - k - 1.0, 0.0);
+    let a = shape_deviate(textureSampleLevel(shape_tex, linear_repeat, p * exp2(-k) * SHAPE_REPEAT, lod_a).r, lod_a);
+    let b = shape_deviate(
+        textureSampleLevel(shape_tex, linear_repeat, (p * exp2(-k - 1.0) + CELL_OFFSET) * SHAPE_REPEAT, lod_b).r,
+        lod_b,
+    );
+    return (a * (1.0 - f) + b * f) / sqrt((1.0 - f) * (1.0 - f) + f * f);
+}
+
+// ★ THE COLUMN'S DEVIATE `g` (the thickness law's bench, ruling B418): the mesoscale cells' (the shape noise sized to
+// `λ₁ = 37.5·z_i`, `z_i` the layer's top over the ground, turned as the drift turns the shape's two draws) and the thermals'
+// (the parcels' own deviate `ξ`, ruling B162: a moister thermal stands lower and reaches higher), by the spectrum's shares —
+// a standard deviate at every place and turn, continuous (no tie, no bin's step: MEASURED before it, the weather texture's
+// deviate drew wood-grain lines across the deck from below — each of its 8-bit bins one step of the column's thickness).
+fn form_deviate(place: Place) -> f32 {
+    let z_i = max(media_column.w + media_column.y, 1.0);
+    let period = CELLS_PER_DEPTH * z_i;
+    var cells = cell_deviate(place.shape_a, period);
+    if place.shape_turn.y != 0.0 {
+        cells = cells * place.shape_turn.x + cell_deviate(place.shape_b, period) * place.shape_turn.y;
+    }
+    let under_depth = pow(1.0 / CELLS_PER_DEPTH, 2.0 * FORM_HURST);
+    let thermals = under_depth - form_turbulence_share();
+    return sqrt(1.0 - under_depth) * cells + sqrt(thermals) * media_xi;
+}
+
+// The turbulence's share of the column's variance (its band, from `z_i/4` down, of the cells' whole spectrum).
+fn form_turbulence_share() -> f32 {
+    return pow(1.0 / (TURBULENCE_PER_DEPTH * CELLS_PER_DEPTH), 2.0 * FORM_HURST);
+}
+
+// The sample's height over the sea's level, as `sample_weather` read it (the turbulence's column, [`form_turbulence`]).
+var<private> media_height: f32 = 0.0;
+
+// ★ THE TURBULENCE'S DEVIATE at a place's COLUMN (its band's standard deviate, turned as the cells' draws turn): read where the
+// column meets the sea's level, one value up its whole height — the thickness law's cover is a column's (its cloud one segment
+// from its base to its top), so the eddies ruffle the columns' outlines and tops, never a column's cover. MEASURED before it
+// (rb110, 2026-12-21): read in three dimensions, a column ~1 km deep drew ~4 independent eddies of `z_i/4` and counted as cloud
+// wherever any one passed — the visible cover 3–4 points over the climate's at every cover (0.44 → 0.486).
+fn form_turbulence(place: Place) -> f32 {
+    let width = max(media_column.w + media_column.y, 1.0) / TURBULENCE_PER_DEPTH;
+    let a = place.shape_a - normalize(place.shape_a) * media_height;
+    var eddies = cell_deviate(a + TURBULENCE_OFFSET, width);
+    if place.shape_turn.y != 0.0 {
+        let b = place.shape_b - normalize(place.shape_b) * media_height;
+        eddies = eddies * place.shape_turn.x + cell_deviate(b + TURBULENCE_OFFSET, width) * place.shape_turn.y;
+    }
+    return eddies;
+}
+
+// ★ THE CHANCE A COLUMN IS CLOUD at the sample (the thickness law's bench): its deviate past the threshold `t` (nought where none
+// is, `t` past [`FORM_NONE`]), the resolved deviate `g` and the unresolved band's spread `s` — a step where every band is
+// resolved, the normal's distribution where the footprint holds the finer eddies unseen (their mean; the cover kept exactly).
+const FORM_NONE: f32 = 1.0e9;
+fn form_chance(g: f32, t: f32, s: f32) -> f32 {
+    if t >= FORM_NONE {
+        return 0.0;
+    }
+    if s < 1.0e-4 {
+        return select(0.0, 1.0, g >= t);
+    }
+    return normal_cdf((g - t) / s);
+}
+
+// The column's mean deviate where it is cloud (past `t`): `g` itself where every band is resolved, else the normal's mean over
+// its tail past `t` (the inverse Mills ratio, the tail's share read on its own side).
+fn form_cloudy_mean(g: f32, t: f32, s: f32) -> f32 {
+    if s < 1.0e-4 {
+        return max(g, t);
+    }
+    let u = (t - g) / s;
+    return g + s * normal_pdf(u) / max(normal_cdf(-u), 1.0e-30);
+}
+
+// The threshold a column's deviate passes where a sample `position_m` into it (over its base where the parcels lift, under its
+// top where a layer caps them) is cloud: past the visible columns' `a` and deep enough, `h = h₁ + σ_h·(g − a)` reaching it;
+// none past the bound `bound_m` or outside the column.
+fn form_threshold(position_m: f32, a: f32, h1: f32, sigma_h: f32, bound_m: f32) -> f32 {
+    if position_m < 0.0 || position_m > bound_m {
+        return FORM_NONE;
+    }
+    let over = max(position_m - h1, 0.0);
+    if over <= 0.0 {
+        return a;
+    }
+    return select(FORM_NONE, a + over / sigma_h, sigma_h > 1.0e-3);
 }
 
 // ★ THE PLACE'S COVER UNDER THE PARENT (C5): the share of the parent's tile part over its threshold, given the resolved part
@@ -1001,6 +1248,17 @@ fn layer_coverage_of(local: f32, here: Here, mip_level: f32) -> vec4<f32> {
     @if(TAKRAM_COVER)
     return vec4<f32>(COVERAGE);
     let levels = vec2<f32>(textureDimensions(coverage_lut));
+    // (The thickness law reads the place's visible cover itself: its cloud covers exactly that share by construction.)
+    @if(CLOUD_FORM)
+    {
+        let anvils_form = clamp(2.0 * (here.climate.r - ANVIL_ONSET), 0.0, 1.0);
+        let high_form_at = vec2<f32>((anvils_form * (levels.x - 1.0) + 0.5) / levels.x, (mip_level + 0.5) / levels.y);
+        @if(HIGH_TAKRAM)
+        let high_form = COVERAGE * f32(textureDimensions(cover_tex).x > 1u);
+        @if(!HIGH_TAKRAM)
+        let high_form = textureSampleLevel(coverage_lut, cover_sampler, high_form_at, 0.0).z;
+        return vec4<f32>(clamp(local, 0.0, 1.0), 0.0, high_form, 0.0);
+    }
     // ★ THE FOOTPRINT SHARE that shows the place's cover once eroded (C5), drawn at the weather's level by the table.
     let cover = cover_share(local, here_land(here));
     let at = vec2<f32>(
@@ -1195,6 +1453,11 @@ struct WeatherSample {
     density: vec4<f32>,
     // The low and middle layers' own thickness here, metres (ruling B162).
     thickness: vec2<f32>,
+    // ★ THE THICKNESS LAW'S INPUTS (the bench's `VD_CLOUDS_FORM=1`, rulings B417, B418): the column's standard deviate `g`
+    // ([`form_deviate`]), its parcel's depth `D` (m), the sample's height over its parcel's base and under its parcel's top
+    // (m); and the visible cover `C`.
+    form: vec4<f32>,
+    form_cover: f32,
 }
 
 // A semicircle over each layer's normalized height, so the clouds round toward their tops.
@@ -1229,6 +1492,28 @@ fn sample_weather(
         factor,
         factor + COVERAGE_FILTER_WIDTHS,
     );
+    // ★ THE THICKNESS LAW (the bench's `VD_CLOUDS_FORM=1`, ruling B417; Considine et al. 1997, Wood & Hartmann 2006): the low and
+    // middle layers one column from the parcel's base to its top, the weather's own deviate there, the coverage the place's
+    // visible cover (`layer_coverage_of`); the column's thickness and its cloud in `sample_media`, which holds the droplets' air.
+    @if(CLOUD_FORM)
+    {
+        media_height = height;
+        let depth = max(layers.w - layers.x, 1.0);
+        weather.form_cover = clamp(coverage.x, 0.0, 1.0) * layer_mask.x;
+        weather.form = vec4<f32>(0.0, depth, height - layers.x, layers.w - height);
+        if weather.form_cover > 1.0e-3 {
+            weather.form.x = form_deviate(place);
+        }
+        // The column's height fraction over twice its parcel's depth (a thick column reaches past its parcel's); `sample_media`
+        // sets it over the column's own base.
+        weather.height_fraction.x = clamp((height - layers.x) / (2.0 * depth), 0.0, 1.0);
+        weather.height_fraction.y = 0.0;
+        weather.thickness = vec2<f32>(2.0 * depth, 1.0);
+        // (The readers' early test: a column may stand here wherever the cover is not nought — a capped layer's hangs under its
+        // parcel's base; its thickness and its place are decided in `sample_media`.)
+        weather.density.x = select(0.0, 1.0, weather.form_cover > 1.0e-3);
+        weather.density.y = 0.0;
+    }
     return weather;
 }
 
@@ -1334,6 +1619,89 @@ fn sample_media(
         shaped = mix(shaped, shape_expected(density), far);
     }
     density = shaped;
+    // ★ THE THICKNESS LAW (the bench's `VD_CLOUDS_FORM=1`, rulings B417, B418; Considine, Curry & Wielicki 1997, tested by Wood &
+    // Hartmann 2006): a column's cloud is `h = h̄ + σ_h·g` thick (`g` the column's standard deviate, [`form_deviate`]), cloud
+    // where it reaches the depth `h₁` at which the cloud's optical depth from above reaches one — the visible cover `C` exactly,
+    // `a = Φ⁻¹(1 − C)` — and its mean over the cloudy columns the parcel's depth `D`: `λ = φ(a)/C`, `σ_h = (D − h₁)/(λ − a)`,
+    // `h̄ = h₁ − σ_h·a`. Where the parcels lift (Neggers' entraining parcel) the cloud stands on its parcel's base up `h`, its top
+    // the free one; under a capped layer (Lilly's, under its inversion) it hangs from its parcel's top down `h`, its base the
+    // free one (a deck varies at its base under a flat top, Wood & Hartmann 2006; the top undulates by a few hundredths of the
+    // layer's depth, `TOP_UNDULATION`); the capped share between ([`cloud_capped_at`]).
+    // Its water the adiabatic law's from its own base, at the share its parcels keep (ruling B420); no eraser — a cover past one
+    // half draws one sheet with holes, toward one a closed deck, under it the field's own islands.
+    var fractions = weather.height_fraction;
+    // (Under the form: the sample's height over its own column's base, the adiabatic water's height.)
+    var form_rise = 0.0;
+    var form_extinction = 0.0;
+    @if(CLOUD_FORM)
+    {
+        let g = weather.form.x;
+        let c = weather.form_cover;
+        let depth = weather.form.y;
+        // The adiabatic extinction a metre over the base (`β = β₁·h^(2/3)`, so `τ(h) = (3/5)·β₁·h^(5/3)`), at the water the
+        // clouds keep (ruling B420: the liquid water `f·Γ_l·h`, so the extinction `f^(2/3)` of the adiabatic's).
+        let water_share = pow(clamp(media_adiabatic, 1.0e-3, 1.0), 2.0 / 3.0);
+        let h1 = form_least_depth(media_adiabatic, land);
+        var chance = 0.0;
+        var rise = 0.0;
+        var extinction = 0.0;
+        // Only the visible columns (`g ≥ a`: `h ≥ h₁`) — the cover counts a column as cloud where its optical depth reaches one,
+        // so a thinner one is no cloud (ruling B150 item 3: clear air, not haze). Where the water is too thin for the parcel's
+        // depth to reach `h₁` (MEASURED: a third of the floor's texels keep under a hundredth of the adiabatic water — the
+        // entraining parcel never saturating) the law's own boundary: `σ_h → 0`, every visible column `h₁` deep — the cover
+        // kept, at the least cloud that is one. MEASURED before it: those columns were cut away by the bench's bound of twice
+        // the depth, the cover lost there and its edge the fraction's iso-line between the climate's cells (straight steps).
+        if c > 1.0e-3 {
+            let a = normal_quantile(1.0 - c);
+            let lambda = normal_pdf(a) / c;
+            let sigma_h = max(depth - h1, 0.0) / max(lambda - a, 1.0e-3);
+            let bound = max(2.0 * depth, h1);
+            // ★ THE EDDIES UNDER THE THERMALS ([`TURBULENCE_PER_DEPTH`]): their band joins the column's deviate where the
+            // sample's footprint resolves it (the shape's own rule: from a quarter of its width to one), its unseen part the
+            // threshold's spread — a column's sides and top ragged at the eddies' scales, their mean where they are unseen.
+            let width = max(media_column.w + media_column.y, 1.0) / TURBULENCE_PER_DEPTH;
+            let seen = 1.0 - smoothstep(0.25, 1.0, footprint_m / width);
+            let share = form_turbulence_share();
+            var g_seen = g;
+            if seen > 0.0 {
+                g_seen += sqrt(share) * seen * form_turbulence(place);
+            }
+            let spread = sqrt(share * (1.0 - seen * seen));
+            // Where the parcels lift: the sample `form.z` over its parcel's base, cloud where its column reaches it, its water
+            // that height's.
+            let t_lift = form_threshold(weather.form.z, a, h1, sigma_h, bound);
+            let lift = form_chance(g_seen, t_lift, spread);
+            // Under a capped layer: the sample `form.w` under its parcel's top (undulating by `TOP_UNDULATION` of the layer's
+            // depth with the thermals' deviate), cloud where its column hangs down to it, its water the column's mean thickness
+            // where it is cloud less that depth.
+            let undulation = TOP_UNDULATION * max(media_column.w + media_column.y, 1.0) * media_xi;
+            let under = weather.form.w + undulation;
+            let t_cap = form_threshold(under, a, h1, sigma_h, bound);
+            let cap = form_chance(g_seen, t_cap, spread);
+            var cap_rise = 0.0;
+            if cap > 0.0 {
+                cap_rise = max(min(h1 + sigma_h * (form_cloudy_mean(g_seen, t_cap, spread) - a), bound) - under, 0.0);
+            }
+            let lift_water = adiabatic_water(vec2<f32>(weather.form.z, 0.0), land).x;
+            let cap_water = adiabatic_water(vec2<f32>(cap_rise, 0.0), land).x;
+            chance = mix(lift, cap, media_capped);
+            // ★ THE WATER IT KEEPS scales its extinction, after its shape (ruling B420: `f^(2/3)` of the adiabatic's) — MEASURED
+            // before (2026-12-21): read as the shape's density, takram's detail remap (`2d` against its erosion) doubled a thin
+            // cloud's share where the detail was low and erased it where high, and left a whole one untouched (flat decks).
+            extinction = water_share * mix(lift * lift_water, cap * cap_water, media_capped);
+            rise = mix(max(weather.form.z, 0.0), cap_rise, media_capped);
+            // The column's own share of its depth (the detail's "fluffy at the top, whippy at the bottom", the high layer's).
+            let h_seen = min(h1 + sigma_h * max(g_seen - a, 0.0), bound);
+            fractions.x = clamp(rise / max(h_seen, 1.0), 0.0, 1.0);
+        }
+        density.x = chance;
+        density.y = 0.0;
+        // ★ ITS WATER BY ITS OWN HEIGHT over its base (MEASURED 2026-12-21: read as a share of twice the parcel's depth, a
+        // column deeper than that — every one where the parcel is shallower than `h₁` — held the water of that depth alone,
+        // far under an optical depth of one: the lifted cells' clouds cut away, their edge the regime's straight iso-line).
+        form_rise = rise;
+        form_extinction = extinction;
+    }
     @if(COST_NO_DETAIL)
     let detail_on = false;
     @if(!COST_NO_DETAIL)
@@ -1352,16 +1720,26 @@ fn sample_media(
         var modifier = mix(
             vec4<f32>(pow(detail, 6.0)),
             vec4<f32>(1.0 - detail),
-            remap_clamped4(weather.height_fraction, vec4<f32>(0.2), vec4<f32>(0.4)),
+            remap_clamped4(fractions, vec4<f32>(0.2), vec4<f32>(0.4)),
         );
         modifier = mix(vec4<f32>(0.0), modifier, SHAPE_DETAIL_AMOUNTS);
         density = remap_clamped4(density * 2.0, modifier * 0.5, vec4<f32>(1.0));
     }
     // ★ THE MEDIUM (ruling B157): the low and the middle layer's by the adiabatic law, the weather's fullness the share of the
     // adiabatic water the cloud keeps; the high layer's ice at takram's own density (its law owed).
-    let adiabatic = adiabatic_water(weather.height_fraction.xy * weather.thickness, land);
-    let takram = clamp(density * DENSITY_SCALES * layer_density(weather.height_fraction), vec4<f32>(0.0), vec4<f32>(1.0));
+    var water_heights = fractions.xy * weather.thickness;
+    @if(CLOUD_FORM)
+    {
+        water_heights.x = form_rise;
+    }
+    let adiabatic = adiabatic_water(water_heights, land);
+    let takram = clamp(density * DENSITY_SCALES * layer_density(fractions), vec4<f32>(0.0), vec4<f32>(1.0));
     density = vec4<f32>(density.xy * adiabatic.xy, takram.z, 0.0);
+    // (The thickness law's cloud: its chance at the sample times its water's extinction — the detail is in its deviate.)
+    @if(CLOUD_FORM)
+    {
+        density.x = form_extinction;
+    }
     // ★ NO SUB-VISIBLE CLOUD (ruling B150 item 3): the cover counts a column as cloud where its optical depth across the layer
     // reaches one (`clouds_cover.wesl`'s `cover_visible`), so a medium too thin to reach one across its whole layer is no
     // cloud by the same measure — takram's soft coverage ramp drew such wisps everywhere, and along an oblique ray over a
@@ -1371,7 +1749,12 @@ fn sample_media(
         vec4<f32>(weather.thickness, MAX_LAYER_HEIGHTS.z - MIN_LAYER_HEIGHTS.z, 1.0),
         vec4<f32>(1.0),
     );
-    let sub_visible = density * layer_thickness < vec4<f32>(1.0);
+    var sub_visible = density * layer_thickness < vec4<f32>(1.0);
+    // (The thickness law draws only its visible columns, each whole: the test on one sample is not the column's, ruling B418.)
+    @if(CLOUD_FORM)
+    {
+        sub_visible.x = false;
+    }
     density = select(density, vec4<f32>(0.0), sub_visible & vec4<bool>(true, true, false, false));
     var media: MediaSample;
     let sum = density.x + density.y + density.z + density.w;

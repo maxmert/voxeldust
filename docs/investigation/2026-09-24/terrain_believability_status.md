@@ -6705,3 +6705,25 @@ B395 THE PLANTS DESIGN FINISHED, ITEM BY ITEM (2026-12-13; the mountain forms st
     measured); the live run's one event left (the reach's quarter-octave step) and the wind's drift bakes answered by THE MAP'S
     WIND EPOCH and THE FADE of its changes (on by default, their benefit owed a film); the shadow cascades' own step (a
     lighting step at ~109.5 km) and the crowns' kinds on the node lattice registered (D-TERRAIN-26).
+
+**The clouds' far/near switch and the thickness law (B416–B421, 2026-12-19…21; `docs/investigation/2026-12-19/clouds_far_near_switch.md`,
+`cloud_form_sources.md`).** Behind `VD_CLOUDS_FORM=1` (the bench; today's default unchanged): the near clouds' form by
+Considine et al.'s thickness law at the climate's visible cover (B417), Cahalan's `χ` kept in the far field; the law completed
+(B418) — the mesoscale cells (λ₁ = 37.5·z_i), the capped decks' tops, the deviates' table, the straight cracks of the default
+cumulus cured; the clouds' adiabatic fraction on the climate record (B420, version 14: the clouds' OWN parcels — the cover's
+tail —, Deardorff's scale nought at a ground-level base, no rise past the tropopause). Measured and cured on the bench (rb107–
+rb111): a column's water clamped to twice the parcel's depth (the straight cuts from 1 600 km), the mean parcel's fraction, the
+water share through takram's detail remap (thin clouds doubled or erased, full ones flat) — the detail now the column's own
+eddy band of the same spectrum (from `z_i/4`, per column: the cover exact within a point). A capture fault found and guarded (a
+run without the climate record: `RECORD <run> yes|NO`). STAGE 1 OF THE LAYER CLOUDS BUILT (B422–B425, record version 15): the
+capped decks are Lilly's layer driven by its top's longwave loss under the free troposphere's own air (the convecting air's moist
+adiabat by the weak temperature gradient, the latitude circle's beyond the cells' edge — a MARKED interim), the deck's sunlight by
+Slingo's bands on the star's spectrum, BW97's coupling (a₂ 60, κ 130 MARKED); on the home planet decks fall 30.1 → 1.2 % of the
+cloudy cell-seasons (inversions ~2–4 K over moist air) — pairs owed (session 185 void: a record recomputed after the gateway
+cached the realm never reaches a client — the gateway reads the same digest's new head as a re-answer; REGISTERED in
+`2026-12-19/clouds_far_near_switch.md`; session 186 again on the stored record). OPEN: stage 2, the rain-made layers' ascent law
+(B422; researched — `2026-12-19/synoptic_layer_sources.md`, the owner's ruling owed: no published ascent law, the Eady-time
+slab its first option, the rain-out length by the rain's accretion; that note's "Where the clouds' work stands" lists the
+next steps); the gateway's late record; the decoupled deck's raised base; the shadow map's reach ending in a straight
+line from 1 600 km (B233); the 60 km deck's flat look (its optical depth at the stand unmeasured — the visible table's τ 60–140 is its reference column's, takram's 1 450 m at the whole adiabatic water, not the stand's); the rung 8/9 wave
+(B419).
