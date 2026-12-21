@@ -152,7 +152,10 @@ pub(crate) fn on_gateway_msg(
                 stats.attaches_deferred += 1;
                 return;
             };
-            let dot = dots.0.entry(session).or_insert_with(|| {
+            // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 8a (i)): whether this attach makes the copy.
+            let Dots(book, indexes) = &mut *dots;
+            let fresh = !book.contains_key(&session);
+            let dot = book.entry(session).or_insert_with(|| {
                 let entity = mint_entity(mint, ctx.identity.node_id);
                 // Birth at the pose the gateway measured against THIS realm (or this realm's own stored
                 // one), or at the origin when there is none. ONE admit path — only the pose value changes;
@@ -219,18 +222,31 @@ pub(crate) fn on_gateway_msg(
                 };
                 push_session_reply(outbox, from, &reply);
             } else {
-                // The avatar exists ONLY provisionally until the directory
-                // records its grant (requested by `request_pending_grants`,
-                // retried every tick). No reply yet — the gateway retries attach.
-                let op = DirectoryOp::LeaseGrant {
-                    key: DirectoryKey::Entity(dot.entity),
-                    owner: AuthorityRef::Shard(ctx.identity.node_id),
-                    fence: Fence::GENESIS.next(),
-                };
-                outbox.push_flow(
-                    ctx.config.orchestrator,
-                    MsgClass::Saga,
-                    &InterShardFlow::Directory(op),
+                // The avatar exists ONLY provisionally until the directory records its grant. No reply yet — the
+                // gateway retries attach. ★ F7-9, THE ATTACH'S OWN ASK (ruling PH75; the step 1 plan's §3.105 item 8a
+                // (i)): the attach that makes the copy asks at once, and the copy joins the index of the copies that wait
+                // at its next ask (`stub::waiting`, asked by `request_pending_grants`). An attach that comes again asks
+                // nothing: the gateway retries the attach of a static session at each tick, and the index asks at the
+                // retry interval. Example: 500 logins during a cut of the link to the orchestrator ask 500 times at once,
+                // then 500 times at each retry interval, never at each tick.
+                if fresh {
+                    let op = DirectoryOp::LeaseGrant {
+                        key: DirectoryKey::Entity(dot.entity),
+                        owner: AuthorityRef::Shard(ctx.identity.node_id),
+                        fence: Fence::GENESIS.next(),
+                    };
+                    outbox.push_flow(
+                        ctx.config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
+                indexes.waiting.join(
+                    session,
+                    crate::stub::waiting::next_ask(
+                        ctx.clock.local_tick.0,
+                        ctx.config.realm_recheck_interval,
+                    ),
                 );
             }
         }
@@ -260,6 +276,9 @@ pub(crate) fn on_gateway_msg(
                     // `request_pending_grants`; the SessionDetached reply waits
                     // for the confirmation.
                     dot.departing = true;
+                    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (a)): the departing copy waits for its revoke,
+                    // asked from the index at the next tick, then at the retry interval.
+                    dots.1.waiting.join(session, ctx.clock.local_tick.0);
                 }
                 Some(_) => {
                     // A provisional dot has no directory record: safe to drop now. NO remove
@@ -533,6 +552,14 @@ fn adopt_input_slot(
         stats.input_slots_stale += 1;
         return;
     }
+    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 items 3 (a), 8a (iii) and 8a (iv)): a slot that waits for its grant
+    // joins the index of the copies that wait (asked at the next tick, then at the retry interval), and a new adopt of a
+    // copy ends its life as a tombstone. Example: a late slot of a player that went elsewhere asks for its head at the
+    // retry interval, and its tombstone's life starts at the head's answer.
+    if dot.waits_for_directory() {
+        dots.1.waiting.join(session, clock.local_tick.0);
+    }
+    dots.1.tombs.end(session);
     // SECURITY / HR1: only arm input from the gateway that owns the session — a shard must
     // never apply input for a session it was not legitimately routed. `!granted` gates: only
     // a fresh adopt-Ghost slot arms `input_active` + re-seeds its watermark; a granted dot

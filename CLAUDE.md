@@ -1019,6 +1019,33 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     copy that never simulated leaves at the rows' life W), its design and gates first (the step 1 plan's §3.105), which
     reads first what the later fixes changed in these paths; then its red run; FOUND AT THE FETCH: the remote `perf` is
     still at `bb601bdd`.
+    ★ PH75's BUILD, F7-9 (2026-12-21; the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's word; no
+    new field or arm): THE COPIES THAT WAIT ASK AT A CADENCE (`stub/waiting.rs`: one index of the copies that wait for
+    the directory, each with the tick of its next ask, in the book's own resource, `Dots`'s second field; the pass at
+    each tick visits the due entries alone, and a copy that still waits asks again one retry interval later,
+    `StubConfig::realm_recheck_interval`; the attach asks once; the harness checks after each step of each shard that
+    each waiting copy is in the index) AND A TOMBSTONE LEAVES AFTER THE ROWS' LIFE (a copy that holds nothing of its
+    thing, made by the stale rule, the rule at a paused copy's own head, the order to a former holder, or an input slot
+    whose own head names another holder, leaves W ticks later where its state is the same and no crossing of its thing
+    is in flight here; ★ CORRECTED after the first runs by two defects found by reading, each with its red run first: a
+    head locked by a hand-over in flight ends a slot's life, and the rule at a paused copy's own head reads the latch);
+    (vvvvv) and (mmmmm) CURED: gates 1 to 7 on the scaffold as predicted, then PASS; the six controls FAILED as
+    predicted (control (2) NOT PREDICTED by name in three gates); G-TOMB-PAUSED's first run FAILED, NOT PREDICTED, by
+    the rig's pause (the test CORRECTED); vd-sim 966, vd-node 299, vd-harness 123 and vd-connection-plane 323 PASS; the
+    pins 19 PASS and 4 red by design; the sweep's runs 31 and 32 have 105 red seeds (113 in run 30), each one with a
+    registered item, and (mmmmm)'s three seeds are green; vd-tests whole 227 PASS and 9 red by design (the prediction of
+    226 and 10 FAILED AS WRITTEN: a debug part of the sweep turned green); clippy's first run FAILED on two findings in
+    the new code (NOT PREDICTED), CORRECTED; clippy clean; THE COST MEASURED: 0.042 to 0.083 µs a pass beside 10 000
+    granted copies (30.2 to 34.1 µs before), no new message; (qqqq) stays registered: F7-9b, the book's index by the
+    thing, designed and NOT BUILT; owed: HR5's coverage, the cluster gates; NEXT: F7-9b.
+    ★ PH76 (2026-12-21, "Commit, push and proceed"): F7-9 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `29904abd` with no rebase; each "NOT COMMITTED" of F7-9 now reads "committed and pushed on PH76's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 4's F7-9b, (qqqq), THE BOOK'S INDEX
+    BY THE THING (each step of a player's hand-over searches the shard's whole book of copies for the thing's copy: one
+    demote 1.0 to 1.3 µs beside 1 000 players; the cure: an index from each thing to its copies, exact at every change,
+    read by each search and checked by the harness after each step of each shard), its design and gates first (the step
+    1 plan's §3.106, from §3.105 item 3 (c)), then its red run; FOUND AT THE FETCH: the remote `perf` is still at
+    `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

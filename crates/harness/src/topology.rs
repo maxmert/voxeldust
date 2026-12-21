@@ -228,6 +228,11 @@ pub trait SteppableNode {
     fn hand_overs_are_indexed(&mut self) -> bool {
         true
     }
+    /// ★ Whether each copy of the node's book of players that waits for the directory is in the index of the copies that
+    /// wait (F7-9; ruling PH75; the step 1 plan's §3.105 item 3 (a)) (default: the node keeps no such book).
+    fn waiting_copies_are_indexed(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -254,6 +259,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn hand_overs_are_indexed(&mut self) -> bool {
         hand_overs_of_are_indexed(self.world_mut())
+    }
+    fn waiting_copies_are_indexed(&mut self) -> bool {
+        waiting_copies_of_are_indexed(self.world_mut())
     }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
@@ -290,6 +298,14 @@ fn hand_overs_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_node::saga_runtime::SagaRuntimeRes>()
         .is_none_or(vd_node::saga_runtime::SagaRuntimeRes::hand_overs_are_indexed)
+}
+
+/// ★ Whether each waiting copy of one world's book of players is in its index ([`vd_sim::stub::Dots::waiting_copies_are_indexed`],
+/// F7-9); so is a world with no such book (the orchestrator, a gateway).
+fn waiting_copies_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_sim::stub::Dots>()
+        .is_none_or(vd_sim::stub::Dots::waiting_copies_are_indexed)
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -695,6 +711,7 @@ impl Topology {
             let tokens = node.go_tokens();
             let book_is_exact = node.loose_book_is_exact();
             let hand_overs_are_indexed = node.hand_overs_are_indexed();
+            let waiting_copies_are_indexed = node.waiting_copies_are_indexed();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
@@ -710,6 +727,12 @@ impl Topology {
             assert!(
                 hand_overs_are_indexed,
                 "the index of the live hand-overs at {id} is not exact at {tick}"
+            );
+            // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (a)): no change of a player's copy, in any scenario,
+            // leaves a copy that waits for the directory out of the shard's index of the copies that wait.
+            assert!(
+                waiting_copies_are_indexed,
+                "a copy that waits for the directory at {id} is not in the index of the copies that wait at {tick}"
             );
             self.trace.push(TraceEvent::Stepped {
                 tick,
@@ -1006,6 +1029,31 @@ mod tests {
         let _ = fabric.register(A);
         let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
         topo.add_node(Box::new(Unindexed));
+        topo.step();
+    }
+
+    /// ★ THE CONTROL OF THE WAITING INDEX'S ASSERTION (F7-9; ruling PH75; the step 1 plan's §3.105 item 3 (a)): a shard
+    /// whose copy that waits for the directory is not in its index after a step stops the topology at that tick. The
+    /// game's own check has its gate in vd-sim (G-ASK-INDEX).
+    #[test]
+    #[should_panic(expected = "a copy that waits for the directory at")]
+    fn a_shard_whose_waiting_copy_is_not_indexed_after_a_step_stops_the_topology() {
+        struct Unlisted;
+        impl SteppableNode for Unlisted {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn waiting_copies_are_indexed(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Unlisted));
         topo.step();
     }
 

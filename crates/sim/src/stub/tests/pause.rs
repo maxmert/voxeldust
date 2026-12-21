@@ -1309,6 +1309,90 @@ fn g_pause_picture_a_paused_copy_with_no_record_leaves_the_paused_list() {
     );
 }
 
+/// One case of G-TOMB-PAUSED on a shard of the kind `kind`: the walker's paused copy meets the head of another holder at a
+/// newer fence after the resume, with the walker's own crossing in flight here at that head where `latched`, and that
+/// crossing's latch gone 10 ticks later (as the request's expiry takes it back). The realm's own head confirms its lease
+/// at each tick after the resume, so the realm does not pause again (★ CORRECTED after the gate's first run: the rig's
+/// lease lapsed again past its grace, and no pass of F7-9 runs in a pause, item 8a (ix)). Returns whether the copy is in
+/// the book at the last tick of the rows' life W after the head, and at the tick after it.
+fn tomb_paused_run(kind: NodeKind, latched: bool) -> (bool, bool) {
+    let mut rig = pause_rig(kind);
+    rig.world.resource_mut::<StubConfig>().rows_life_ticks = WAIT_TICKS;
+    let _ = walk_to_the_lapse(&mut rig, "G-TOMB-PAUSED");
+    let _ = tick_at(&mut rig, LAPSE_AT + 1, vec![realm_head(SHARD, Fence(1))]);
+    if latched {
+        let _ = rig
+            .world
+            .resource_mut::<RequestInFlight>()
+            .0
+            .insert(walker(), TransferId(9));
+    }
+    let fenced_at = LAPSE_AT + 2;
+    let _ = tick_at(
+        &mut rig,
+        fenced_at,
+        vec![
+            realm_head(SHARD, Fence(1)),
+            head(DirectoryKey::Entity(walker()), DEST_NODE, Fence(2)),
+        ],
+    );
+    assert_eq!(
+        (
+            walker_authority(&rig),
+            rig.world.resource::<StubStats>().paused_copies_fenced,
+        ),
+        (
+            Authority::Ghost {
+                source_fence: Fence(2),
+                since_tick: TickId(fenced_at),
+            },
+            1,
+        ),
+        "G-TOMB-PAUSED: the head of another holder at a newer fence fences the paused copy"
+    );
+    for t in fenced_at + 1..fenced_at + u64::from(WAIT_TICKS) {
+        if t == fenced_at + 10 {
+            let _ = rig
+                .world
+                .resource_mut::<RequestInFlight>()
+                .0
+                .remove(&walker());
+        }
+        let _ = tick_at(&mut rig, t, vec![realm_head(SHARD, Fence(1))]);
+    }
+    let before = rig.world.resource::<Dots>().0.contains_key(&SESSION);
+    let _ = tick_at(
+        &mut rig,
+        fenced_at + u64::from(WAIT_TICKS),
+        vec![realm_head(SHARD, Fence(1))],
+    );
+    (
+        before,
+        rig.world.resource::<Dots>().0.contains_key(&SESSION),
+    )
+}
+
+/// ★ F7-9's G-TOMB-PAUSED (the step 1 plan's §3.105 item 9, correction B; ADDED after the build's first runs, written
+/// before its run): the rule at a paused copy's own head (fact (c1)) fences the walker's paused copy after the resume.
+/// Two cases on a star system's and a planet's shard kind with equal readings (HR4), with the rows' life W: (a) no
+/// crossing of the walker in flight here: the copy holds nothing of its thing, and it leaves W ticks after the head,
+/// (true, false); (b) the walker's own crossing in flight here at the head: the copy is the seam copy of that crossing,
+/// which the destination's band exit ends, and it does not leave by this rule, (true, true). Predicted on the build
+/// before correction B: (a) PASSES, (b) FAILS ((true, false): the seam copy leaves at W). Example: the orchestrator took
+/// a walker from a cut-off System 7 into the planet; System 7's paused copy leaves 256 ticks after its head names the
+/// planet, unless the walker's own crossing from System 7 was in flight there.
+#[test]
+fn g_tomb_paused_a_fenced_paused_copy_leaves_unless_its_own_crossing_was_in_flight() {
+    let readings = [system_kind(), planet_kind()]
+        .map(|kind| [false, true].map(|latched| tomb_paused_run(kind, latched)));
+    assert_eq!(
+        readings,
+        [[(true, false), (true, true)]; 2],
+        "(a star system's shard kind, a planet's) x ((a) no crossing in flight, (b) its own crossing in flight) x (here \
+         at the last tick of W, here after W)"
+    );
+}
+
 /// ★ G-PAUSE-COST (the step 1 plan's §3.92 item 4; a reading, `#[ignore]`, run alone in a release build): one realm with
 /// 10 000 loose things (half at rest), 1 000 walkers and 100 hulls pauses and resumes. Predicted: the pause and the resume
 /// each under 20 ms, once; a tick while paused under 0.1 ms. The tick before the lapse is printed beside them.

@@ -87,7 +87,7 @@ fn self_fence_foreign_entity(
     transfer: TransferId,
     at_tick: TickId,
     stats: &mut StubStats,
-) -> (DemoteMet, Option<TransferId>) {
+) -> (DemoteMet, Option<TransferId>, Option<SessionId>) {
     // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4, corrected after the build's first run): where no granted copy
     // is here, an arrival that waits for its grant is the copy that the guard below fences.
     let Some(session) = dots
@@ -96,7 +96,7 @@ fn self_fence_foreign_entity(
         .or_else(|| dots.iter().find(|(_, d)| arrival_before_grant(d, entity)))
         .map(|(session, _)| *session)
     else {
-        return (DemoteMet::NoCopy, None); // no matching dot: never held here — a clean no-op
+        return (DemoteMet::NoCopy, None, None); // no matching dot: never held here — a clean no-op
     };
     let dot = dots
         .get_mut(&session)
@@ -105,7 +105,7 @@ fn self_fence_foreign_entity(
     let placed_by = dot.placed_by;
     if dot.authority.step_is_late(new_owner_fence) {
         stats.demotes_late += 1;
-        return (DemoteMet::AsIs, placed_by);
+        return (DemoteMet::AsIs, placed_by, None);
     }
     // Idempotency WITHOUT relying on IllegalTransition as control flow: only an Owned source
     // demotes; an already-Ghost redelivery is a COUNTED no-op (the covered guard arm). ★ F8-3 (ruling PH62; the step 1
@@ -136,9 +136,9 @@ fn self_fence_foreign_entity(
                     "a copy that does not simulate is a ghost, and a ghost takes a newer fence",
                 );
             stats.ghosts_fenced_by_demote += 1;
-            return (DemoteMet::AsIs, placed_by);
+            return (DemoteMet::AsIs, placed_by, None);
         }
-        return (DemoteMet::Again, placed_by);
+        return (DemoteMet::Again, placed_by, None);
     }
     // Owned → Frozen (always legal) → Ghost (the foreign CAS fence is strictly newer than the
     // source's own grant fence — the directory CAS is fence-monotone). An Err here is a real
@@ -158,8 +158,9 @@ fn self_fence_foreign_entity(
     );
     // KEEP the dot (no remove) and KEEP `granted` == true — it survives as the retained Ghost, holding
     // the pose it last had under this shard's authority. That dot IS the subject's pose truth across the
-    // hand-off (FG-2), which is why the hand-off hold stores no pose of its own.
-    (DemoteMet::Flipped, placed_by)
+    // hand-off (FG-2), which is why the hand-off hold stores no pose of its own. ★ F7-9 (§3.105 item 3 (b)): with the
+    // session of the copy that it fenced, for the caller's rule of a tombstone.
+    (DemoteMet::Flipped, placed_by, Some(session))
 }
 
 /// SOURCE consumer of the saga-pushed ordered `Demote` (1d.5b.1, D-2): the binding fence-enforced
@@ -212,7 +213,10 @@ pub(crate) fn on_saga_demote(
     }
     match cmd.subject.transfer_subject_entity() {
         Some(entity) => {
-            let (met, placed_by) = self_fence_foreign_entity(
+            // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 items 3 (b) and 8a (vi)): whether a crossing of the thing is in
+            // flight here, read before the order clears the source's own latch.
+            let latched = in_flight.0.contains_key(&entity);
+            let (met, placed_by, flipped) = self_fence_foreign_entity(
                 &mut dots.0,
                 entity,
                 cmd.new_owner_fence,
@@ -220,6 +224,15 @@ pub(crate) fn on_saga_demote(
                 clock.local_tick,
                 stats,
             );
+            // ★ F7-9, FACT (c1): an order that fenced an owned copy here with no crossing of its thing in flight here (F6-1's
+            // order to a former holder) leaves a copy that holds nothing of its thing, and its life as a tombstone starts.
+            // The source's own order (its crossing in flight here) leaves the seam copy, which the destination's band exit
+            // ends. Example: the galaxy promoted a player late, and a re-home's order fences the galaxy's copy; it leaves
+            // after the rows' life.
+            if let Some(session) = flipped.filter(|_| !latched) {
+                let state = crate::stub::waiting::TombState::of(&dots.0[&session]);
+                dots.1.tombs.start(session, state, clock.local_tick.0);
+            }
             // ★ F6-1's THIRD CURE (ruling PH55; the step 1 plan's §3.86 item 4, the third correction): a copy that this
             // hand-over placed here, by its promote or by its re-home, is a former destination, never the source. A source
             // never promotes and never re-homes in its own hand-over, and its own order comes before any re-home.

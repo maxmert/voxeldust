@@ -54,6 +54,11 @@ impl<K: Copy + Ord> Lives<K> {
     pub(crate) fn first(&self) -> Option<(u64, K)> {
         self.order.first().copied()
     }
+
+    /// ★ F7-9 (the step 1 plan's §3.105): the start of `key`'s life, where it has one.
+    pub(crate) fn since(&self, key: K) -> Option<u64> {
+        self.since.get(&key).copied()
+    }
 }
 
 /// ★ WHETHER A LIFE IS OVER: an entry that started at `since` leaves at the end of the drain of the local tick

@@ -90,6 +90,9 @@ mod stand;
 mod stick_life;
 /// The whole D-7 transient/debris batched-crossing machinery: status tiers, re-advance of held items, emit/adopt/release/promote/complete, discard/abandon poisoning, re-drive and re-solicit, and the inbound dispatch arms.
 mod transients;
+/// ★ F7-9, NO PASS OVER ALL AT EACH TICK (ruling PH75; the step 1 plan's §3.105): G-ASK-CADENCE, G-ASK-INDEX,
+/// G-ASK-AT-EACH-TICK, G-TOMB-STALE, G-TOMB-SLOT, G-TOMB-FORMER, G-TOMB-REVIVED and the cost reading G-ASK-COST.
+mod waiting;
 /// ★ THE WALKER'S BODY UNDER THE LAW (S1.6): G-LEGS, G-SUIT, the cases of the suit's rule and G-IDENTICAL.
 mod walker;
 /// The Q2 window-relay lane and THE WINDOW LANE Slice A (banner 15096): sealed batches held verbatim with fail-closed admission, forwarded send-on-change and TTL-pruned, byte-identical across two hops, egress and union over-draw measured, the structural proof that production never opens a seal; the ship half (a shard sealing its own self-authored statements up to its resolved parent on resolve/change/cadence) and the read-only accessors; what a realm states about itself on a window (SL3 self-look) and the membership verdict's anti-flicker grace hold; then one frame per tick per open window, the pre-inverted hop row, self-look and point-of-light marker bodies, the send-on-change beat, the derived TTL, the Child-scope guards, the Q1 one-level fence and the membership verdict fold.
@@ -344,11 +347,16 @@ impl Rig {
             .collect()
     }
 
-    /// Each index of the book of loose things holds exactly the entries of its copies.
+    /// Each index of the book of loose things holds exactly the entries of its copies. ★ F7-9 (ruling PH75; the step 1
+    /// plan's §3.105 item 8a (vii)): and each copy that waits for the directory is in the index of the copies that wait.
     fn assert_the_book_is_exact(&self) {
         assert!(
             self.world.resource::<OwnedTransients>().indexes_are_exact(),
             "a change of a loose thing's copy left an index of the book behind"
+        );
+        assert!(
+            self.world.resource::<Dots>().waiting_copies_are_indexed(),
+            "a copy that waits for the directory is not in the index of the copies that wait"
         );
     }
 

@@ -70,6 +70,8 @@ pub mod stand;
 mod stats;
 pub mod told;
 mod transient;
+/// ★ F7-9 (ruling PH75; the step 1 plan's §3.105): the copies that wait for the directory and the tombstones.
+mod waiting;
 pub mod walker;
 pub mod weather;
 mod window;

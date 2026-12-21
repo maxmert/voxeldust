@@ -4165,3 +4165,80 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((vvvvv), as registered): 500 players log in to the home planet at the start of a 2 s cut of the link between
   the planet's shard and the orchestrator. The shard sends 50 000 held messages (500 copies, 100 ticks).
+
+### PH75's build: F7-9, (vvvvv) and (mmmmm): no pass over all at each tick (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH76's word)
+
+- The track's build under PH75's PROCEED (the step 1 plan's §3.105). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data
+  crosses a realm, so no part asks SL6.
+- ★ THE DESIGN'S FACTS (§3.105 item 2): the shard's pass of its asks to the directory passed over every copy of its book
+  at each tick, and each copy that waits for the directory (a login before its grant, an input slot before its grant, a
+  departing copy before its revoke) sent one ask at each tick, also behind a cut link ((vvvvv)). A copy that holds
+  nothing of its thing, whose thing's holder is elsewhere, and that nothing ends stayed in the book for ever ((mmmmm)):
+  a ghost that another holder's fence made (F7-4's stale rule, the rule at a paused copy's own head, F6-1's order to a
+  former holder), and an input slot whose own head names another holder.
+- ★ (a) THE COPIES THAT WAIT ASK AT A CADENCE: one index of the waiting copies, each with the tick of its next ask, in
+  the book's own resource; the pass at each tick visits the due entries alone; a copy that still waits asks again one
+  retry interval later (`StubConfig::realm_recheck_interval`; 0 asks at each tick, as before); the attach asks once,
+  where it makes the copy. The harness checks after each step of each shard that each waiting copy is in the index.
+- ★ (b) A TOMBSTONE LEAVES AFTER THE ROWS' LIFE (W, `StubConfig::rows_life_ticks`): at the end of its life a tombstone
+  leaves the book silently, where its state is the same and no crossing of its thing is in flight here. ★ CORRECTED
+  after the build's first runs (two defects found by reading, each with its red run first): (A) a head whose key is
+  locked by a hand-over in flight (`OwnerRecord::in_transfer`) ends an input slot's life, because the slot can be that
+  crossing's destination copy; (B) the rule at a paused copy's own head starts a life only where no crossing of the
+  thing is in flight here, so a seam copy keeps its own end.
+- (c) F7-9b, THE BOOK'S INDEX BY THE THING ((qqqq)): designed, NOT BUILT; its own slice, next.
+- No kind of thing or realm is named: the rules read a copy's own state, the directory's head of its thing and the
+  crossing's latch.
+- THE RUNS: gates 1, 2, 4, 5 (a) and 6 (a) FAILED on the scaffold as predicted, and gates 3, 5 (b), 6 (b) and 7 PASSED
+  as predicted; after the build all seven PASS. The four controls FAILED as predicted; control (2) also stopped gates 1,
+  3 and 6, and 10 of the 11 tests of `p1_gates` at tick 5 (NOT PREDICTED by name). The rule of the next ask was
+  CORRECTED by reading before the older runs (an interval of 0 asks at each pass). Gate 5's cases (c) and (d) and
+  G-TOMB-PAUSED FAILED on the build before the corrections A and B as predicted (G-TOMB-PAUSED's first run FAILED, NOT
+  PREDICTED, by a defect of the test: the rig's realm paused again; CORRECTED), and they PASS after; controls (5) and
+  (6) FAILED as predicted. vd-sim 966, vd-node 299, vd-harness 123 and vd-connection-plane 323 PASS. The pins: 19 PASS
+  and 4 red by design. The sweep's runs 31 and 32 (run 30's 600 seeds): 105 red seeds (113 in run 30), each one with a
+  registered item; (mmmmm)'s three seeds are green, and the two seeds that moved were moved by the traffic (H27), read
+  in their traces. vd-tests whole: 227 PASS and 9 red by design; the prediction (226 PASS and 10 red) FAILED AS WRITTEN,
+  because the sweep's debug hull part 1 turned green with its one seed of run 30. Clippy's first run FAILED on two
+  findings in the new code (NOT PREDICTED), CORRECTED; then clippy is clean.
+- THE COST (MEASURED, G-ASK-COST, a release build): the pass of the asks beside 10 000 granted copies and none waiting
+  takes 30.2 to 34.1 µs on the scaffold and 0.042 to 0.083 µs after the build (the prediction at most 1 µs). A waiting
+  copy asks once at each retry interval in place of once at each tick; no message is new. A crash of each machine loses
+  what it lost before: the indexes are in a shard's RAM, as its book is.
+- Registered: (vvvvv) and (mmmmm) CURED; (qqqq) stays registered (F7-9b). Nothing new. Owed: HR5's coverage of F7-9, and
+  the cluster gates (B74). NEXT (§3.88 section 9): F7-9b ((qqqq)), its design read again first.
+- Example: 500 players log in to the home planet at the start of a 2 s cut of the link between the planet's shard and
+  the orchestrator, at a retry interval of 10 ticks. Before F7-9 the shard sent 50 000 held asks; after F7-9 it sends
+  5 000. 100 players come back to System 7 from a galaxy whose links were cut: the galaxy's 100 fenced copies leave 256
+  ticks later, where before they stayed until each player logged out.
+
+## PH76. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH75's build (F7-9, (vvvvv) and (mmmmm): no pass over all at each tick) and its
+  question ("May I commit F7-9 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push and
+  proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH75's build, F7-9 (the step 1 plan's §3.105), with D-PHYS-1 (vvvvv) and (mmmmm) cured, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `29904abd` with no rebase. Nothing
+     merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F7-9, each "not committed" now reads "committed and pushed on PH76's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 4's
+     F7-9b, D-PHYS-1 (qqqq), THE BOOK'S INDEX BY THE THING: each step of a player's hand-over (the demote, the flush,
+     the crossing, the promote, the re-home and the late checks) searches the shard's whole book of copies for the
+     thing's copy, and F7-9's rule (c2) adds one more search of that form. Its cure (§3.105 item 3 (c)): the book keeps
+     an index from each thing to its copies, exact at every change, and each search by the thing reads it; the harness
+     checks the index after each step of each shard; each search measured before and after at 10 000 copies. Its design
+     and gates come first (the step 1 plan's §3.106, from §3.105 item 3 (c)), then its red run, then the build (PH-Q14).
+     A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F7-9
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, the SL6 question of (ppppppp), the change of k3d's deployment for (sssssss) (asked separately), and the cures
+     of (eeeeeee), (ttttttt), (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn),
+     (ooooooo), (qqqqqqq), (rrrrrrr) and the rest of (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((qqqq), as registered): one demote of a player's copy takes 1.0 to 1.3 µs beside 1 000 players, because the
+  step searches the shard's book of copies for the thing.

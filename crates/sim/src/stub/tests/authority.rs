@@ -163,6 +163,10 @@ fn a_granted_shard_renews_its_realm_and_granted_entities_on_cadence() {
         dots.0.insert(SessionId(1), mk(granted_e, true, false));
         dots.0.insert(SessionId(2), mk(provisional_e, false, false)); // emits LeaseGrant
         dots.0.insert(SessionId(3), mk(departing_e, true, true)); // emits LeaseRevoke
+        // ★ F7-9 (the step 1 plan's §3.105 item 8a (vii)): a copy that waits for the directory is in its index, as the
+        // attach and the log-out put it there.
+        dots.1.waiting.join(SessionId(2), 0);
+        dots.1.waiting.join(SessionId(3), 0);
     }
     let renew_keys = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<DirectoryKey> {
         sent.iter()
@@ -256,6 +260,13 @@ fn a_cohosting_shard_renews_its_child_realm_lease_on_cadence() {
             placed_by: None,
         },
     );
+    // ★ F7-9 (the step 1 plan's §3.105 item 8a (vii)): the provisional copy is in the index of the copies that wait, as
+    // its attach puts it there.
+    rig.world
+        .resource_mut::<Dots>()
+        .1
+        .waiting
+        .join(SessionId(1), 0);
     let renew_keys = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<DirectoryKey> {
         sent.iter()
             .filter(|(to, _, _)| *to == ORCH)

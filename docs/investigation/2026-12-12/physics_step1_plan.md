@@ -15617,6 +15617,327 @@ on the wire, no row in a store, and no new data crosses a realm, so no part asks
   hand-over, the release closed its picture of System 7, and for 1.65 s it held no picture at all. After F6-4 the first
   player keeps its picture of System 7 until its own picture of the galaxy shows a frame, 5 ticks after the link heals.
 
+### 3.105 PH75: F7-9, (vvvvv), (mmmmm) and (qqqq): no pass over all at each tick (2026-12-21; ruling PH75; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH76's word. PH75's word is "Commit, push and proceed", and the plan's next item
+is class 4's F7-9: D-PHYS-1 (vvvvv), (qqqq) and (mmmmm) (§3.88 section 9). Its order (§3.87 item 8): its design and
+gates first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run. Item
+9 holds the runs. Each fact is read in the code and NOT RUN, unless it says RUN. F7-9 adds no field, no arm and no minor
+on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F7-9 meets them.**
+- PH55, "all only based on laws, extremely generic": F7-9 changes no law of motion. Its rules read only a copy's own
+  state (whether it waits for the directory, whether it holds its thing) and the rows' life, so they act the same way
+  for a player's copy on a planet, in a star system, in a galaxy or in a hull's realm.
+- PH57 and PH61, robust once and for all, robust and scalable: no pass over all the copies of a shard at each tick for
+  the asks to the directory, one ask a copy at each retry interval in place of one at each tick (also behind a cut
+  link), and a copy that holds nothing and that nothing ends leaves after the rows' life. No thing is lost: a copy
+  leaves only where it holds nothing of its thing and its thing's holder is elsewhere.
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE ASK AT EACH TICK ((vvvvv)): `stub::realm_head::request_pending_grants` passes over every copy of the shard's
+  book (`Dots`) at each tick. Each copy that waits for the directory sends one message at each tick
+  (`pending_grant_op`): a login's copy before its grant (`LeaseGrant`), an input slot before its grant (`HeadRead`), and
+  a departing copy (`LeaseRevoke`). The messages go also while the orchestrator's link is cut (the transport holds
+  them). A paused realm asks nothing (F8-3). The realm's own head, the co-hosted heads and the exterior keys have their
+  own short lists (not this item).
+- (b) WHERE A COPY STARTS TO WAIT: a login's copy (`session.rs`, the attach's `or_insert_with`, not granted); an input
+  slot (`session::adopt_input_slot`, adopting, not granted); a log-out of a granted copy (`departing = true`,
+  `session.rs`); a silent copy's end (`silent_copy.rs`, `departing = true`). A re-home's landing and the join make a
+  granted copy that does not wait. No code sets `granted` back to false. A copy stops waiting at its grant
+  (`flip_grant`) or at its removal (the head with no record, F6-2; the log-out's end; a copy's delete).
+- (c) THE TOMBSTONES ((mmmmm)): a copy that holds nothing of its thing, whose thing's holder is elsewhere, and that
+  nothing ends:
+  - (c1) a ghost that another holder's fence made: F7-4's stale rule (`stale::stale_copy_at_head`), F8-3's and F7-2's
+    rule at a paused copy's own head (`pause::paused_copy_at_head`), and F6-1's order to a former holder
+    (`saga_runtime::execute::order_demote` from `SagaAction::DemoteFormer`: the same `Demote` command as the source's
+    own, with no source in it; at a former holder no crossing of the thing is in flight there, `RequestInFlight`). It is
+    granted and not departing, so it asks nothing; since F7-4 it renews no lease; so it stays until a return lands on it
+    or the session ends.
+  - (c2) an input slot whose own head names another holder (a late `OpenInputSlot`, S0's run 19): it is never granted,
+    so it asks for its head at each tick for ever ((vvvvv)) and stays.
+  - A ghost of this shard's own crossing (the copy at the seam) is NOT a tombstone: the destination's band exit ends it
+    (S1.9 part 3, `ghost::on_ghost_flow`).
+  - A tombstone's one role is to meet a late step of its hand-over with the thing's state (D1,
+    `Authority::step_is_late`). The rows of that hand-over leave this shard W ticks after the last new one (D3), and the
+    hand-over's own life is shorter than W (W is derived as 32 re-drive periods).
+- (d) THE ROWS' LIFE: `stub::lives` (one rule `is_over`, one index `Lives`), `StubConfig::rows_life_ticks` (W, 256 ticks
+  at the defaults; 0 disarmed in the unit rigs).
+- (e) THE RETRY CADENCE: `StubConfig::realm_recheck_interval`, the shard's cadence of its re-reads of the directory (4
+  ticks in the default fixture, half a second in the D-3 rigs, the shipped D-3 `node_recheck`; 0 in the unit rigs).
+- (f) THE SEARCH BY THE THING ((qqqq)): thirteen places search the book by the thing at a step (`.find`, `.any`,
+  `.filter` over `Dots`' values: `saga_arms.rs`, `ghost.rs`, `register.rs`, `stale.rs`, `realm_head.rs`, and the
+  predicates of `session.rs`, `crossing_receive.rs` and `saga_arms.rs`). The book is
+  `Dots(pub BTreeMap<SessionId, Dot>)`, and about 47 places of the tests build or change it by hand. RUN: one demote
+  takes 1.0 to 1.3 µs beside 1 000 players.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE COPIES THAT WAIT ASK AT A CADENCE (the cure of (vvvvv)). The shard keeps one index of its waiting copies, each
+  with the tick of its next ask (`WaitingCopies`). A copy joins it where it starts to wait (fact (b): the login's copy,
+  the input slot, the two departing sites), due at once. The pass at each tick visits the due entries alone: a copy that
+  still waits asks, and its next ask is R ticks later (R the retry cadence, fact (e); 0 asks at each tick, as today); a
+  copy that waits no more, or is gone, leaves the index. A paused realm asks nothing, and its due entries stay due. The
+  harness checks after each step of each shard that each waiting copy of the book is in the index.
+  **Example.** 500 players log in to the home planet at the start of a 2 s cut of the link between the planet's shard
+  and the orchestrator (R 10 ticks). The shard sends 5 000 asks in place of 50 000, and it passes over its waiting
+  copies alone at each tick.
+- (b) A TOMBSTONE LEAVES AFTER THE ROWS' LIFE (the cure of (mmmmm)). Where a copy becomes a tombstone (fact (c1): the
+  stale rule, the rule at a paused copy's head, a former holder's demote with no crossing of the thing in flight here;
+  fact (c2): an input slot whose own head names another holder, with no crossing of the thing in flight here), its life
+  starts (`Lives`). At the end of its life (W), the copy leaves the book where it is still the same tombstone (its
+  authority, grant and adopt state as at its start) and no crossing of its thing is in flight here; it leaves silently
+  (its player lives elsewhere, so no word goes to the gateway), counted. A step that makes it live again (a return that
+  lands on it, a new adopt, a promote) changes its state, so it does not leave. A seam copy and a departing copy keep
+  their own ends.
+  **Example.** 100 players come back to System 7 from a galaxy whose links were cut. The galaxy's 100 fenced copies
+  leave 256 ticks later, and no player loses anything: each one lives in System 7.
+- (c) A SECOND SLICE, F7-9b, THE BOOK'S INDEX BY THE THING (the cure of (qqqq)), designed here and built after parts (a)
+  and (b): the book keeps an index from each thing to its copies, exact at every change, and the thirteen searches read
+  it. It is its own slice because its index must be exact at every change of the book, which touches each fixture that
+  builds a book by hand (about 47 places), and it needs its own check in the harness; its cost is per step, not per tick
+  (fact (f)).
+
+**4. The gates** (each one written before its run, with its prediction on `29904abd`).
+- vd-sim (new, `stub/tests`):
+  - 1. G-ASK-CADENCE: 100 copies of logins wait for their grants, and no reply comes for 100 ticks (R = 10). Required:
+    each copy asks in its first tick, and the shard sends 1 000 asks in the 100 ticks. Predicted on `29904abd`: FAILS
+    (10 000 asks).
+  - 2. G-ASK-INDEX (★ RESTATED before its run: the index drops an entry at its next due pass, not at once): after each
+    tick each waiting copy of the book is in the index, and an entry whose copy waits no more leaves at its next due
+    pass: two logins (they join), one grant (its entry leaves within R ticks), one log-out (it joins again), the
+    log-out's head with no record (its entry leaves within R ticks). Predicted on `29904abd` with the scaffold (the
+    index's resource, never written): FAILS (the waiting copies are not in the index).
+  - 3. G-ASK-AT-EACH-TICK: with R = 0, a waiting copy asks at each tick, as today. Predicted: PASSES before and after.
+  - 4. G-TOMB-STALE: a copy fenced by the stale rule leaves the book W ticks after it was fenced, not before, with no
+    word to its gateway. Predicted on `29904abd`: FAILS (it stays).
+  - 5. G-TOMB-SLOT: an input slot whose head names another holder leaves W ticks after that head; a slot whose head
+    names this shard is granted and stays. Predicted on `29904abd`: FAILS (the first slot stays).
+  - 6. G-TOMB-FORMER: a former holder's demote (no crossing of the thing in flight there) makes a tombstone that leaves
+    at W; the source's own demote (its crossing in flight) makes a seam copy that does not leave by this rule. Predicted
+    on `29904abd`: the first part FAILS (it stays), the second PASSES.
+  - 7. G-TOMB-REVIVED: a tombstone whose state a later step changes before W (a promote makes it owned again) does not
+    leave. Predicted: PASSES before and after.
+- The cost (G-ASK-COST, `#[ignore]`, a release build): one pass of the asks with 10 000 granted copies and none waiting.
+  PREDICTED: on the scaffold 10 to 50 µs (the walk); after the build at most 1 µs.
+- The older gates. PREDICTED: vd-sim PASSES whole with the new gates, except each older test that builds a waiting copy
+  by hand and expects its ask (its fixture CORRECTED to put the copy into the index; NOT PREDICTED by name); vd-node,
+  vd-harness and vd-connection-plane PASS whole. The matrix 62 PASS and M4 (f) as registered; the pins 19 PASS and 4 red
+  by design. The sweep's run 31 (run 30's 600 seeds): the asks change in number, so THE TRAFFIC MOVES THE TIMING (H27):
+  PREDICTED 113 ± 8 red seeds, each one with a registered item; the (mmmmm) lines of `0x4eed000d0` and `0x4eed000ef` go
+  where the run goes on W ticks past the start of the copy's life (NOT PREDICTED per seed). vd-tests whole: 226 PASS and
+  the same 10 red by design (more red where a seed's timing moves; each one with a registered item).
+
+**5. The cost, and what a crash loses.**
+- Part (a): one entry for each waiting copy; at each tick a look at the first due entry and the due entries alone; one
+  ask a waiting copy at each R ticks in place of each tick. Part (b): one life for each tombstone; the end reads the due
+  lives alone. No message is new; fewer asks go.
+- WHAT A CRASH LOSES: a shard: the index and the lives are in RAM, as the book is, and a restart drops all three. The
+  orchestrator and a gateway: no change. A tombstone holds nothing, so its leave loses nothing; a copy that waits asks
+  again at its next due tick.
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (a)'s next ask at once (R read as 0): gate 1 FAILS.
+- (2) A login's copy does not join the index: gate 2 FAILS, and the logins of every e2e test never complete (the
+  harness's check stops the topology at the first step).
+- (3) Part (b)'s end ignores the state's check: gate 7 FAILS (the revived copy leaves).
+- (4) Part (b) at a former holder ignores the crossing in flight: gate 6's second part FAILS (the seam copy leaves at
+  W).
+
+**7. What stays registered.**
+- (qqqq), with part (c)'s reason: F7-9b, next.
+
+**8. The order of the work.**
+- The red runs first, on `29904abd` with the scaffold (the index's and the lives' resources, never written; no new
+  behaviour): gates 1 to 7 as new tests of vd-sim, the cost reading on the scaffold. Then the build (parts (a) and (b)),
+  the harness's check, the gates, the controls, the older targeted tests, the sweep (run 31), clippy and the format;
+  then the records. Then F7-9b's design is read again and built.
+
+**8a. Added before the first run (★ ADDED, read in the code while the scaffold was written; NOT RUN).**
+- (i) THE ATTACH'S OWN ASK. The attach arm asks for the grant at each attach of a copy that waits, and the gateway
+  retries the attach of a static session at each tick (`gateway::liveness::attach_retry_due`). So a login also asks at
+  each tick through its gateway's retries. Part (a) takes this ask too: the attach asks once, where it makes the copy,
+  and the copy joins the index at its next ask; an attach that comes again asks nothing (the index asks). Gate 1 sends
+  one attach for each copy, so its prediction does not change. Example: a gateway retries the attach of 500 static
+  sessions at each tick of a 2 s cut; the shard asks 500 times at the first tick and then at its retry interval.
+- (ii) WHERE THE INDEXES LIVE: in the book's own resource (the second field of `Dots`, `stub::waiting::CopyIndexes`), so
+  each place that changes the book reaches them with no new parameter of a system.
+- (iii) THE JOIN: a copy that starts to wait joins at the tick of the change, so the pass of the next tick asks, as
+  today (an input slot, a log-out, a silent copy's end); a copy that asked at once (the attach) joins at its next ask. A
+  join never delays an entry that is due earlier.
+- (iv) A TOMBSTONE'S LIFE starts once for one state: the same state again (a head that comes again; an input slot's
+  answer at each of its asks) keeps the life that runs, and another state starts a new life. A new adopt of the copy (an
+  input slot that comes for it) ends its life, and the copy does not leave.
+- (v) Fact (c2)'s rule acts on an input slot alone (adopting, not granted). A login before its grant that meets the head
+  of another holder keeps today's rule (`foreign_entity_grants_and_pregrant_races_are_survived`).
+- (vi) The rule at an order to demote reads the crossing's latch BEFORE the order clears it (the source's own order
+  clears its latch).
+- (vii) THE CHECKS: the harness's check (`Dots::waiting_copies_are_indexed`, after each step of each shard) and the stub
+  rig's own tick, as the rig checks the book of loose things. PREDICTED, NAMED NOW: three older tests that build a
+  waiting copy by hand FAIL by the rig's check until each fixture puts its copy into the index:
+  `a_granted_shard_renews_its_realm_and_granted_entities_on_cadence`,
+  `a_cohosting_shard_renews_its_child_realm_lease_on_cadence` and
+  `g_silent_asks_a_live_a_ghost_a_crossing_a_departing_and_a_paused_copy_ask_nothing` (each fixture CORRECTED, no
+  required value changed).
+- (viii) THE RETRY INTERVAL R is `StubConfig::realm_recheck_interval`. The cloud profile states D-3's `node_recheck`;
+  the DevTest profile states 0, so there a waiting copy still asks at each tick (as today), and the pass visits the
+  waiting copies alone.
+- (ix) Neither pass runs while the realm is paused: the asks wait for the resume (as today), and a tombstone's life that
+  ends in a pause ends at the first tick after the resume.
+- (x) THE SCAFFOLD of the red runs: the types (`CopyIndexes`, `WaitingCopies`, `Tombstones`), their readers and the
+  counter `tombstones_ended`, never written; no system calls them.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (items 3 (a) and (b) with item 8a, and the corrections A and B below; part (c), F7-9b, not built):
+  - vd-sim, NEW `stub/waiting.rs`: the indexes `CopyIndexes` (`WaitingCopies` and `Tombstones`) in the second field of
+    the book `Dots`; `WaitingCopies::join` (a join never delays an entry that is due earlier), `take_due` and `next_ask`
+    (`now + R`); `TombState` (a copy's authority, grant and adopt); `Tombstones::start` (the same state again keeps the
+    life that runs) and `end`; `end_tombstones` (at the end of a life, the copy leaves where its state is the same and
+    no crossing of its thing is in flight here, counted by `tombstones_ended`); `slot_at_foreign_head` (fact (c2));
+    `Dots::waiting_copies_are_indexed` (the harness's check).
+  - `dot.rs`: `Dots(pub BTreeMap<SessionId, Dot>, pub(crate) CopyIndexes)` and `Dot::waits_for_directory` (not granted,
+    or departing). `lives.rs`: `Lives::since`. `stats.rs`: `tombstones_ended`.
+  - `realm_head.rs`: `request_pending_grants` takes the due entries of the index in place of its pass over the whole
+    book, asks for each copy that still waits and puts it back at its next ask, then ends each tombstone whose life is
+    over; neither part runs in a pause (item 8a (ix)). At a head of a thing's own key that names another holder,
+    `slot_at_foreign_head` runs after the stale rule.
+  - `session.rs`: the attach asks once, only where it makes the copy, and the copy joins at its next ask (item 8a (i));
+    a log-out of a granted copy joins at once; `adopt_input_slot` joins a slot that waits and ends its tombstone's life
+    (item 8a (iv)). `silent_copy.rs`: a silent copy's end joins at once (`on_session_head` takes the index as its eighth
+    parameter, with clippy's allowance, as 20 older functions of the stub have it). `stale.rs`, `pause.rs` (the branch
+    that fences) and `saga_arms.rs` (a former holder's demote; the latch read before the order clears it, item 8a (vi))
+    start a tombstone's life.
+  - vd-harness `topology.rs`: the check after each step of each shard (`SteppableNode::waiting_copies_are_indexed`) and
+    its control, which must stop the topology; the stub rig's own tick asserts the same.
+  - The tests: gates 1 to 7 and the cost reading in `stub/tests/waiting.rs`, and G-TOMB-PAUSED in `stub/tests/pause.rs`
+    (correction B). Gate 2's name was shortened after its red run, for rustfmt; no clause changed. The three named
+    fixtures of item 8a (vii) put their copies into the index; no required value changed.
+  - No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data crosses a
+    realm, so no part asks SL6. Fact (c2)'s rule searches the book for the thing once at such a head: a cost at a step,
+    not at a tick, in the form of fact (f)'s thirteen searches (F7-9b's index takes it too).
+- ★ CORRECTED BY READING, after the gates' first green run and before the older runs (no prediction named it): the first
+  form of `next_ask` was `now + max(R, 1)`. The older test `attach_is_two_phase_authority_derives_from_the_directory`
+  ticks with a local clock that does not move (the unit rig moves it only with `set_local_tick`), and it requires one
+  ask at each tick; at R = 0 the first form put the next ask one tick past a clock that never reaches it. Item 3 (a)
+  states "0 asks at each tick, as today", so the rule became `now + R`: at R = 0 an entry is due at the tick that the
+  next pass has reached. Gate 3 reads R = 0 with a clock that moves, and it passes with both forms. The four controls
+  ran again on the final form (round 2), with the same results as round 1.
+- THE RED RUNS on the scaffold (`29904abd` with the types, their readers and the counter, never written; no new
+  behaviour), each one as predicted:
+  - Gate 1 FAILED: `(100, 10 000)` against `(100, 1 000)`: each copy asked at each tick.
+  - Gate 2 FAILED: `(false, false, false, false)` against `(true, false, true, false)`: no copy was in the index.
+  - Gate 3 PASSED.
+  - Gate 4 FAILED on both shard kinds: `(true, true, false, 0)` against `(true, false, false, 1)`: the fenced copy
+    stayed.
+  - Gate 5: (a) FAILED on both shard kinds (`(true, true)`: the slot stayed), (b) PASSED.
+  - Gate 6: (a) FAILED on both shard kinds (`(true, true)`: the former holder's copy stayed), (b) PASSED.
+  - Gate 7 PASSED.
+  - One defect of the tests, corrected before the red run that counts (no prediction): two constructors of the cost
+    reading took the wrong integer types (`SessionId` holds a `u128`, and the index of `EntityId::pack` a `u32`).
+- THE GATES AFTER THE BUILD: gates 1 to 7 PASS, on the first form of `next_ask` and again on the final form.
+- THE CONTROLS (item 6; each prediction written before its run). After each run the files were restored from their saved
+  copies, and the gates ran again on the restored build: each PASSES. Both rounds gave the same results.
+  - (1) The next ask at once (R read as 0): gate 1 FAILED (`(100, 10 000)`); the others PASSED. As predicted.
+  - (2) A login's copy does not join the index: gate 2 FAILED, as predicted. ★ Gates 1, 3 and 6 FAILED too, NOT
+    PREDICTED by name: each one makes a login, and the rig's own tick check stopped it. `p1_gates` (e2e): 10 of 11 tests
+    FAILED, each one by the harness's check ("a copy that waits for the directory at node-3 is not in the index of the
+    copies that wait at tick-5"); the prediction said "at the first step", and the check stopped each topology at tick
+    5, its first tick with a login's copy.
+  - (3) The end ignores the state's check: gate 7 FAILED (`((true, false, false, 1), false)` on both shard kinds: the
+    copy that a re-home made live again left). As predicted.
+  - (4) The order to demote ignores the crossing in flight: gate 6 (b) FAILED (`(true, false)` on both shard kinds: the
+    source's seam copy left at W). As predicted.
+- ★ TWO DEFECTS OF THE BUILD, FOUND BY READING after its first older runs (no prediction named them; NOT RUN before),
+  each one with its red run first:
+  - A: THE DESTINATION'S SLOT OF A CROSSING IN FLIGHT. The destination's copy of a player's crossing is its input slot
+    (adopting, not granted), and it asks for its head until the commit. Before the commit the head names the source, so
+    fact (c2)'s rule started the slot's life, and a hand-over that waits longer than W before its commit (an
+    orchestrator outage of more than about 13 s) would lose its slot at the first tick after the resume, and F7-1's net
+    would land the thing again only after a stall (read in the code, NOT RUN). The directory's record states the lock of
+    a durable hand-over in flight (`OwnerRecord::in_transfer`, set at the hand-over's start and cleared at its commit or
+    its abort), and every head carries it. CORRECTION A: where the head's key is locked, the slot's life ends and the
+    slot stays; an unlocked head starts it again (the hand-over ended elsewhere or aborted). Gate 5's cases (c) (a
+    locked head of another holder) and (d) (an unlocked head, then a locked one 10 ticks later) were ADDED before their
+    run; predicted on the build before the correction: (c) and (d) FAIL. Its red run: (c) and (d) FAILED
+    (`(true, false)` on both shard kinds), (a) and (b) PASSED, as predicted.
+  - B: A SEAM COPY FENCED AT ITS OWN HEAD. The rule at a paused copy's own head started a life with no test of the
+    latch. A paused source whose crossing committed in a cut reads its head first: its copy becomes the seam copy of its
+    own crossing, the late order then meets a ghost and clears no latch (`DemoteMet::Again`), and the request's expiry
+    clears it (read in the code, NOT RUN); W ticks after the head the seam copy would leave, which item 2 (c) says it
+    must not. CORRECTION B: the rule starts a life only where no crossing of the thing is in flight here. Its gate
+    G-TOMB-PAUSED (NEW, `stub/tests/pause.rs`, written before its run): on both shard kinds, (a) no crossing in flight:
+    the fenced copy leaves at W, `(true, false)`; (b) its own crossing in flight at the head, the latch gone 10 ticks
+    later: the copy stays, `(true, true)`. Predicted on the build before the correction: (a) PASSES, (b) FAILS. ★ Its
+    first run FAILED, NOT PREDICTED: (a) read `(true, true)`. The cause was a defect of the test: the pause rig's lease
+    needs a confirmation, none came after the resume, so the realm paused again past its grace, and no pass of F7-9 runs
+    in a pause (item 8a (ix)); (b) passed for the same reason, so its reading told nothing. CORRECTED: the realm's own
+    head confirms its lease at each tick of the run. Its second run: (a) PASSED, (b) FAILED (`(true, false)` on both
+    shard kinds), as predicted.
+  - After both corrections every gate PASSES. The two controls of the corrections (each prediction written before its
+    run) ran on the final build: (5) correction A off (a locked head starts the slot's life as an unlocked one does):
+    gate 5 (c) and (d) FAILED (`(true, false)` on both shard kinds), and the other gates PASSED; (6) correction B off
+    (the rule at a paused copy's own head does not read the latch): G-TOMB-PAUSED (b) FAILED (`(true, false)` on both
+    shard kinds), and the other gates PASSED. As predicted. After the restore every gate PASSES, and no line of a
+    control is left in the files.
+- THE COST (MEASURED; G-ASK-COST in a release build on this Mac, which another session also loaded): the pass of the
+  asks beside 10 000 granted copies and none waiting, five runs of 1 000 passes, the median of each run. On the scaffold
+  30.208, 30.750, 32.583, 32.833 and 34.083 µs a pass, inside the prediction (10 to 50 µs). After the build 0.042,
+  0.083, 0.083, 0.083 and 0.083 µs a pass, inside the prediction (at most 1 µs): the pass reads the first due entry and
+  the first life alone. The end of the tombstones runs in the same system, so the reading holds both parts at rest.
+- THE OLDER TARGETED TESTS, on the final build: vd-sim 966 PASS and 21 ignored (958 before, the seven gates and
+  G-TOMB-PAUSED; the cost reading is the new ignored test), with no older test changed beyond the three fixtures named
+  in item 8a (vii), as predicted; vd-node 299 PASS and 6 ignored; vd-harness 123 PASS (122 before and the control of the
+  harness's check); vd-connection-plane 323 PASS and 1 ignored; as predicted. On the build before the corrections A and
+  B the same counts, with vd-sim 965.
+- THE PINS: 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's crash), as predicted:
+  each of the 30 tests of the pins' run gives the same result as in F6-4's run, test for test, on the build before the
+  corrections and on the final build.
+- THE SWEEP (run 30's 600 seeds). RUN 31, on the build before the corrections A and B: 105 red seeds, each one with a
+  registered item (N2 in 98, N4 in 5 and N3 in 3), inside the prediction (113 ± 8, at its lower edge). Against run 30, 9
+  seeds turned green, among them the 3 seeds that had a part with no item in runs 22 to 30 (hull `0x5eed000ee`, planet
+  `0x4eed000d0` and `0x4eed000ef`: (mmmmm)'s tombstones, which item 4 predicted would go); 1 turned red and 1 changed.
+  RUN 32, on the final build: run 31, seed for seed. THE TWO MOVED SEEDS, read in their traces (`VD_SWEEP_TRACE=2`; NOT
+  RUN with F7-9's parts off): THE TRAFFIC MOVES THE TIMING (H27). In hull `0x5eed0002f` (new red, N2) the fault "a crash
+  at the step Cutting" hit the walker's own hand-over at tick 724; in run 30 the fault "a cut at the step Demoting"
+  fired first, at tick 712, on the hull's. In hull `0x5eed0001b` (N2, now N2 and N3) the hull asked for its crossing at
+  tick 726, its key was locked at 727, its source (node 3) died for good at 728 before the flush, the hand-over aborted
+  at 751, and the spare took the realm on another node with no rows at 788: (eeeee)'s form of §3.90 (the hull's bytes
+  were only in node 3's memory). In run 30 the hull had no hand-over at tick 728, and the sweep accounted the same loss
+  as (cc). The attribution names each lost hull N3 (§3.90).
+- VD-TESTS WHOLE: ★ THE PREDICTION FAILED AS WRITTEN (226 PASS and the same 10 red by design): 227 PASS and 9 FAILED, on
+  the build before the corrections A and B and again on the final build, test for test. The 9 are red by design: the
+  matrix's M4 (f) (the matrix 62 PASS, as predicted), the 2 registered reds of `frame_conversion_e2e`, the 4 red pins,
+  and the sweep's debug planet parts 1 and 3. The 10th red of F6-4's run, the sweep's debug hull part 1 (the seeds
+  `0x5eed00000` to `0x5eed00003`), PASSES: its one red seed in run 30, `0x5eed00002` (N2), is one of the nine seeds that
+  turned green in run 31 (its cause NOT TRACED). The prediction allowed more red where a seed's timing moves, not less.
+  Each other test gives the same result as in F6-4's run, test for test.
+- ★ CLIPPY FAILED at the first run, NOT PREDICTED: two findings in the new code (`dead_code`: `Dots::is_in_wait_index`,
+  which only gate 2 reads; `too_many_arguments`: `on_session_head`, with the index as its eighth parameter), and the run
+  stopped at vd-sim. CORRECTED with no change of behaviour (one attribute each): the method is `#[cfg(test)]`, and the
+  function takes clippy's allowance, as 20 older functions of the stub have it. Then clippy
+  (`-p vd-sim -p vd-node -p vd-connection-plane -p vd-harness -p vd-tests --all-targets --no-deps -D warnings`) is clean
+  on the final build, and `-p vd-bins --no-deps -D warnings` is clean. rustfmt finds nothing in the changed files of
+  code.
+- WHAT A CRASH LOSES (as item 5): a shard: the two indexes are in RAM, as the book is, and a restart drops all three; a
+  copy that waits asks again at its next due tick in its new life, and a tombstone holds nothing. The orchestrator and a
+  gateway: no change.
+- THE LIMITS (read in the code, NOT RUN):
+  - The DevTest profile states R = 0, so there a waiting copy still asks at each tick; the pass visits the waiting
+    copies alone (item 8a (viii)).
+  - A tombstone's life that ends in a pause ends at the first tick after the resume (item 8a (ix)). Each rule that
+    starts a life now reads the thing's crossing in flight here (the latch) or the directory's lock, so a copy that a
+    hand-over in flight still needs starts no life.
+  - A slot holds nothing of its thing (the thing's state comes with its own bytes), so a slot that leaves loses no
+    thing; a later input slot of the session opens a new one.
+- REGISTERED: (vvvvv) CURED (part (a)), (mmmmm) CURED (part (b)); (qqqq) stays registered, with part (c)'s reason:
+  F7-9b, next. Nothing new. Owed: HR5's coverage of F7-9, and the cluster gates (B74).
+- **Example.** 500 players log in to the home planet at the start of a 2 s cut of the link between the planet's shard
+  and the orchestrator, at a retry interval of 10 ticks: the shard sends 5 000 asks in place of 50 000, and at each tick
+  it visits only its waiting copies that are due. 100 players come back to System 7 from a galaxy whose links were cut:
+  the galaxy's 100 fenced copies leave 256 ticks later, and no player loses anything. A player's crossing into the
+  galaxy waits through a 20 s outage of the orchestrator: its slot in the galaxy stays, because each head names System 7
+  with the key locked.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

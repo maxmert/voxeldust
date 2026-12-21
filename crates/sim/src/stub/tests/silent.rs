@@ -217,12 +217,11 @@ fn g_silent_asks_a_live_a_ghost_a_crossing_a_departing_and_a_paused_copy_ask_not
                 .insert(entity, TransferId(0x7F));
         });
         let departing = ask_run(silent_config(), kind, &|rig: &mut Rig| {
-            rig.world
-                .resource_mut::<Dots>()
-                .0
-                .get_mut(&SESSION)
-                .expect("the copy")
-                .departing = true;
+            let mut dots = rig.world.resource_mut::<Dots>();
+            dots.0.get_mut(&SESSION).expect("the copy").departing = true;
+            // ★ F7-9 (the step 1 plan's §3.105 item 8a (vii)): a departing copy is in the index of the copies that wait,
+            // as the log-out puts it there.
+            dots.1.waiting.join(SESSION, 0);
         });
         let paused = ask_run(
             StubConfig {

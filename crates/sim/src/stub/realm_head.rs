@@ -288,14 +288,39 @@ pub(crate) fn request_pending_grants(
     // 1c.8 SOURCE granted-key poll is GONE (1d.5b.2): the saga-pushed `Demote` (on_saga_demote) is
     // now the SOLE source-demote driver — the source no longer polls the directory to DISCOVER a
     // foreign takeover. ★ F8-3: not while the realm is paused (a login, an adopt and a log-out wait for the resume).
-    for dot in dots.0.values().filter(|_| !paused) {
-        if let Some(op) = pending_grant_op(dot, identity.node_id) {
+    // ★ F7-9, PART (a) (ruling PH75; the step 1 plan's §3.105 item 3 (a)): THE COPIES THAT WAIT ASK FROM THEIR INDEX, at
+    // the retry interval (`StubConfig::realm_recheck_interval`; 0 asks at each tick, as before); the pass visits the due
+    // entries alone, where it passed over the whole book at each tick (D-PHYS-1 (vvvvv)). A copy that waits no more, or that
+    // left the book, leaves the index here. PART (b): each tombstone whose life is over leaves the book. Neither runs while
+    // the realm is paused (the entries stay due; item 8a (ix)). Example: 500 players log in during a 2 s cut of the link to
+    // the orchestrator, at a retry interval of 10 ticks; the shard sends 5 000 asks in place of 50 000.
+    if !paused {
+        let now = clock.local_tick.0;
+        let Dots(book, indexes) = &mut *dots;
+        for session in indexes.waiting.take_due(now) {
+            let Some(op) = book
+                .get(&session)
+                .and_then(|dot| pending_grant_op(dot, identity.node_id))
+            else {
+                continue;
+            };
             outbox.push_flow(
                 config.orchestrator,
                 MsgClass::Saga,
                 &InterShardFlow::Directory(op),
             );
+            indexes.waiting.join(
+                session,
+                crate::stub::waiting::next_ask(now, config.realm_recheck_interval),
+            );
         }
+        crate::stub::waiting::end_tombstones(
+            &mut dots,
+            now,
+            config.rows_life_ticks,
+            &in_flight,
+            &mut stats,
+        );
     }
 }
 
@@ -1307,8 +1332,10 @@ pub(crate) fn on_directory_reply(
                     identity.node_id,
                     clock.local_tick,
                     false,
+                    in_flight,
                     pause,
                     &mut dots.0,
+                    &mut dots.1.tombs,
                     stats,
                 ) {
                     return;
@@ -1327,8 +1354,10 @@ pub(crate) fn on_directory_reply(
                 identity.node_id,
                 clock.local_tick,
                 true,
+                in_flight,
                 pause,
                 &mut dots.0,
+                &mut dots.1.tombs,
                 stats,
             ) {
                 return;
@@ -1377,7 +1406,19 @@ pub(crate) fn on_directory_reply(
                     clock.local_tick,
                     in_flight,
                     &mut dots.0,
+                    &mut dots.1.tombs,
                     stats,
+                );
+                // ★ F7-9, FACT (c2) (ruling PH75; the step 1 plan's §3.105 items 2 (c) and 8a (v)): an input slot of the
+                // thing that this head names elsewhere holds nothing of it, and its life as a tombstone starts. Example: a
+                // player's inputs that waited behind a cut link make a slot after a re-home took the player away; the
+                // slot's head names the planet, and the slot leaves after the rows' life.
+                crate::stub::waiting::slot_at_foreign_head(
+                    entity,
+                    record.in_transfer.is_some(),
+                    in_flight,
+                    dots,
+                    clock.local_tick.0,
                 );
             }
         }
@@ -1450,6 +1491,7 @@ pub(crate) fn on_directory_reply(
             clock,
             in_flight,
             &mut dots.0,
+            &mut dots.1.waiting,
             stats,
         ),
         // Headless realm reads, CAS results, clock answers: no obligation in P1.

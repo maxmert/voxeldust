@@ -919,4 +919,7 @@ pub struct StubStats {
     /// ★ PH52 (item 5): moving copies that the containment did not read at a tick, because the delete of their row is
     /// not proven yet (the pin).
     pub crossing_pinned: u64,
+    /// ★ F7-9 (ruling PH75; the step 1 plan's §3.105 part (b)): tombstones that left the book at the end of their life
+    /// (a copy that held nothing of its thing, whose thing's holder is elsewhere).
+    pub tombstones_ended: u64,
 }

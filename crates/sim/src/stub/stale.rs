@@ -39,11 +39,13 @@ pub(crate) fn stale_copy_at_head(
     at_tick: TickId,
     in_flight: &RequestInFlight,
     dots: &mut BTreeMap<SessionId, Dot>,
+    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (b)): the fenced copy is a tombstone.
+    tombs: &mut crate::stub::waiting::Tombstones,
     stats: &mut StubStats,
 ) {
-    let Some(dot) = dots
-        .values_mut()
-        .find(|d| (d.entity == entity) & owned_older_than(&d.authority, record))
+    let Some((session, dot)) = dots
+        .iter_mut()
+        .find(|(_, d)| (d.entity == entity) & owned_older_than(&d.authority, record))
     else {
         return;
     };
@@ -61,6 +63,12 @@ pub(crate) fn stale_copy_at_head(
             })
         })
         .expect("an owned copy pauses, and a paused copy demotes at a newer fence");
+    // ★ F7-9: it holds nothing of the player now, and its life as a tombstone starts (it leaves after the rows' life).
+    tombs.start(
+        *session,
+        crate::stub::waiting::TombState::of(dot),
+        at_tick.0,
+    );
     stats.stale_copies_fenced += 1;
 }
 

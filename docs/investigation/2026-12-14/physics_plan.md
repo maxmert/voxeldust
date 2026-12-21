@@ -564,6 +564,11 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   watermark form cured. No new field, arm or message kind. NEXT: class 4, F7-9 ((vvvvv), (qqqq), (mmmmm)). ★ PH75
   ("Commit, push and proceed"): F6-4 COMMITTED and PUSHED; NEXT: class 4, F7-9 ((vvvvv), (qqqq), (mmmmm)), its design
   first (the step 1 plan's §3.105), then its red run.
+- ★ PH75's BUILD, F7-9 (the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's word): no pass over all
+  at each tick: the copies that wait for the directory ask from one index at a retry interval, and a copy that holds
+  nothing of its thing leaves after the rows' life. (vvvvv) and (mmmmm) cured. No new field, arm or message kind. NEXT:
+  F7-9b ((qqqq), the book's index by the thing). ★ PH76 ("Commit, push and proceed"): F7-9 COMMITTED and PUSHED; NEXT:
+  class 4, F7-9b ((qqqq), the book's index by the thing), its design first (the step 1 plan's §3.106), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -784,6 +789,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH74's BUILD, F6-4 (the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's word): (vvvv) cured (the
    wait for the picture asks about its own session). NEXT: class 4, F7-9. ★ PH75 ("Commit, push and proceed"): F6-4
    COMMITTED and PUSHED.
+   ★ PH75's BUILD, F7-9 (the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's word): (vvvvv) and
+   (mmmmm) cured (no pass over all at each tick). NEXT: F7-9b. ★ PH76 ("Commit, push and proceed"): F7-9 COMMITTED and
+   PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

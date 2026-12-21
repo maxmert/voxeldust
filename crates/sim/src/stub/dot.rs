@@ -167,8 +167,13 @@ pub struct BeforeBytes {
 
 /// All avatars on this shard, in deterministic session order. The key set IS the
 /// shard's held-set for the AUTHORITY-UNIQUE oracle.
+/// ★ F7-9 (ruling PH75; the step 1 plan's §3.105): the second field holds the indexes of the book that F7-9 keeps
+/// (`stub::waiting`): the copies that wait for the directory and the tombstones.
 #[derive(Resource, Debug, Default)]
-pub struct Dots(pub BTreeMap<SessionId, Dot>);
+pub struct Dots(
+    pub BTreeMap<SessionId, Dot>,
+    pub(crate) crate::stub::waiting::CopyIndexes,
+);
 
 /// ★ THE MINT OF A LIFE (F8-4; ruling PH63; the step 1 plan's §3.93): the players' ids of one life of a shard. The
 /// count starts at the life's draw ([`LifeDraw`](crate::io::LifeDraw)) and adds 1 at each mint, with a wrap at 2^64, so
@@ -450,6 +455,13 @@ fn face(dot: &mut Dot, look: [f64; 2]) {
 }
 
 impl Dot {
+    /// ★ F7-9 (ruling PH75; the step 1 plan's §3.105 fact (b)): whether this copy waits for the directory, before its
+    /// grant (a login's copy, an input slot) or before its revoke (a departing copy). The predicate of the asks of
+    /// `realm_head::pending_grant_op`.
+    pub(crate) fn waits_for_directory(&self) -> bool {
+        !self.granted | self.departing
+    }
+
     /// ★ WHETHER THIS DOT'S STICKS ARE HELD (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (c)): the newest input set
     /// them at most `life` ticks before the local tick `now`, on this shard's own clock ([`crate::stub::ttl_alive`]).
     pub(crate) fn stick_is_held(&self, now: TickId, life: u64) -> bool {

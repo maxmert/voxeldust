@@ -312,8 +312,12 @@ pub(crate) fn paused_copy_at_head(
     self_node: NodeId,
     at_tick: TickId,
     realm_held: bool,
+    // ★ F7-9 (item 9, correction B): the crossings in flight here; a copy whose own crossing is in flight is its seam copy.
+    in_flight: &crate::stub::RequestInFlight,
     pause: &mut RealmPause,
     dots: &mut BTreeMap<SessionId, Dot>,
+    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (b)): a copy fenced here is a tombstone.
+    tombs: &mut crate::stub::waiting::Tombstones,
     stats: &mut StubStats,
 ) -> bool {
     // Any head of the copy after the resume is its answer for the picture's wait (item 8).
@@ -354,6 +358,13 @@ pub(crate) fn paused_copy_at_head(
         dot.entity_fence = record.fence;
         stats.paused_copies_resumed += 1;
     } else {
+        // ★ F7-9: the fenced copy holds nothing of its thing, and its life as a tombstone starts. ★ CORRECTED after the
+        // build's first runs (the step 1 plan's §3.105 item 9, correction B): only where no crossing of the thing is in
+        // flight here. A copy whose own crossing is in flight here is that crossing's seam copy, which the destination's
+        // band exit ends.
+        if !in_flight.0.contains_key(&entity) {
+            tombs.start(session, crate::stub::waiting::TombState::of(dot), at_tick.0);
+        }
         stats.paused_copies_fenced += 1;
     }
     true

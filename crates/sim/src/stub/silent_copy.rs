@@ -86,6 +86,7 @@ pub(crate) fn silent_session_reads(
 ///
 /// **Example.** The reaper revoked the session of a player whose gateway died. The planet's shard gets the head with no
 /// record, and the player's copy leaves as at a log-out.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn on_session_head(
     session: SessionId,
     record: Option<&OwnerRecord>,
@@ -93,6 +94,8 @@ pub(crate) fn on_session_head(
     clock: &ClockSample,
     in_flight: &RequestInFlight,
     dots: &mut BTreeMap<SessionId, Dot>,
+    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (a)): the index of the copies that wait.
+    waiting: &mut crate::stub::waiting::WaitingCopies,
     stats: &mut StubStats,
 ) {
     let life = stick_life_ticks(config);
@@ -105,6 +108,8 @@ pub(crate) fn on_session_head(
     match record {
         None => {
             dot.departing = true;
+            // ★ F7-9: the departing copy waits for its revoke, asked from the index at the next tick.
+            waiting.join(session, clock.local_tick.0);
             stats.sessions_ended_at_head += 1;
         }
         Some(record) => {

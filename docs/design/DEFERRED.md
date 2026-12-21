@@ -15274,6 +15274,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   demote, the flush, the crossing, the promote, the re-home and the late checks name the thing. RUN: one demote takes
   1.0 to 1.3 µs beside 1 000 players. The release of a hull passes the table of the areas of interest once (read in the
   code, NOT MEASURED). The cure: an index by the thing in that book. WHEN: before one shard holds thousands of players.
+  ★ DESIGNED BY F7-9 AS ITS PART (c), F7-9b (2026-12-21, PH75's build; the step 1 plan's §3.105 item 3 (c); NOT A
+  RULING; NOT BUILT): the book keeps an index from each thing to its copies, exact at every change, and the searches by
+  the thing read it. It is its own slice, because the index must be exact at every change of the book (about 47
+  fixtures build a book by hand) and needs its own check in the harness. F7-9's rule of (c2) adds one more search of the
+  same form, at a head that names another holder. NEXT.
   ✅ F4 BUILT AND RUN, THE STICK OF A PLAYER THAT A RE-HOME BROUGHT BACK (2026-12-17, PH50; the step 1 plan's §3.77 to
   §3.80; NOT A RULING; COMMITTED AND PUSHED on PH51's word): WHOEVER A COMMIT TOLD WHERE A THING WENT IS TOLD WHERE ITS
   RE-HOME TOOK IT. No new field and no new arm. The red runs FAILED as predicted, and each of the seventeen controls
@@ -15505,6 +15510,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   player back to the planet (tick 1033). They make an input slot there (no state, adopting, fence 0) that stays to the
   end of the run, 1 980 m from the seam. It never simulates, so no second holder and no loss. F7-9's cure takes this
   form too.
+  ★ CURED BY F7-9 (2026-12-21, PH75's build; the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's
+  word): a tombstone leaves the book at the end of the rows' life W, silently, where its state is the same and no
+  crossing of its thing is in flight here; a head locked by a hand-over in flight ends a slot's life, and the rule at a
+  paused copy's own head reads the latch (two corrections after the first runs). RUN: G-TOMB-STALE, G-TOMB-SLOT (four
+  cases), G-TOMB-FORMER, G-TOMB-REVIVED and G-TOMB-PAUSED on two shard kinds; the sweep's three seeds of (mmmmm) are
+  green in runs 31 and 32.
   (nnnnn) THE B-CELL'S STEP (RUN): the largest drawn step in G-FORMER-HOLDER b is 0.30 m with F6-1 and 0.10 m before
   F6-1 (the tolerance 0.5 m), as in the runs where the galaxy's copy was not fenced but simulated at fence 2 (the
   controls (1) and (4b)). So the step follows the fenced copy that the second hand-over lands on (inferred from the
@@ -15581,6 +15592,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   record went asked for ever; F6-2's rule removes it at the first answer. Example: 500 players log in to the home planet
   at the start of a 2 s cut of the link between the planet's shard and the orchestrator; the shard sends 50 000 held
   messages (500 copies, 100 ticks).
+  ★ CURED BY F7-9 (2026-12-21, PH75's build; the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's
+  word): the copies that wait for the directory ask from one index (`stub/waiting.rs`), each at its own next tick, one
+  retry interval after its last ask; the pass at each tick visits the due entries alone; the attach asks once. RUN:
+  G-ASK-CADENCE (100 logins, 100 ticks, a retry interval of 10: 1 000 asks, 10 000 before), G-ASK-INDEX and
+  G-ASK-AT-EACH-TICK; G-ASK-COST 30.2 to 34.1 µs a pass before, 0.042 to 0.083 µs after (10 000 granted copies).
   ⬜ NOT RUN: HR5's coverage of F6-2, and the cluster gates (B74).
   ★ ADDED (2026-12-18, PH57; the step 1 plan's §3.87; NOT A RULING; COMMITTED AND PUSHED on PH58's word): THE CROSSING
   CLOSED ONCE AND FOR ALL, ITS DESIGN. The list holds each open item of the crossing, classed by what it can do to a
@@ -16237,6 +16253,21 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   PREDICTED), CORRECTED; clippy clean. The cost (MEASURED): 6.3 to 27.8 µs a pass with 10 000 sessions and 100 reported
   hand-overs (3.07 to 3.32 ms before).
   ⬜ NOT RUN: HR5's coverage of F6-4, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH75's build; the step 1 plan's §3.105; NOT A RULING; COMMITTED AND PUSHED on PH76's word): F7-9,
+  NO PASS OVER ALL AT EACH TICK (`stub/waiting.rs`: the copies that wait for the directory ask from one index at a retry
+  interval, and a tombstone leaves after the rows' life; `Dots`'s second field `CopyIndexes`;
+  `Dot::waits_for_directory`; the counter `tombstones_ended`; the harness's check `waiting_copies_are_indexed`). (vvvvv)
+  and (mmmmm) CURED; (qqqq) designed as F7-9b, NOT BUILT. No field, arm, value or minor on the wire, no row and no
+  message. ★ Two defects of the build found by reading after its first runs, CORRECTED, each with its red run first: a
+  head locked by a hand-over in flight ends a slot's life (the slot can be the crossing's destination copy), and the
+  rule at a paused copy's own head reads the latch (a seam copy keeps its own end). Gates 1 to 7 and G-TOMB-PAUSED as
+  predicted, then PASS; the six controls FAILED as predicted (control (2) NOT PREDICTED by name in three gates); vd-sim
+  966, vd-node 299, vd-harness 123 and vd-connection-plane 323 PASS; the pins 19 PASS and 4 red by design; the sweep's
+  runs 31 and 32 have 105 red seeds (113 in run 30), each one with a registered item, and (mmmmm)'s three seeds are
+  green; vd-tests whole 227 PASS and 9 red by design (the prediction of 226 and 10 FAILED AS WRITTEN: a debug part of
+  the sweep turned green); clippy's first run FAILED on two findings in the new code (NOT PREDICTED), CORRECTED; clippy
+  clean. The cost (MEASURED): 0.042 to 0.083 µs a pass beside 10 000 granted copies (30.2 to 34.1 µs before).
+  ⬜ NOT RUN: HR5's coverage of F7-9, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
