@@ -23,7 +23,7 @@ use vd_harness::topology::{InspectReport, Topology};
 use vd_tests::{
     GATEWAY, ORCH, RIG_TICK_HZ, RigD3, SHARD, gateway_sessions_released_unheld, mesh_redial,
     orchestrator_session_rows_probed, p1_client, p1_cluster, p1_cluster_d3, shard_stats,
-    start_gateway, start_gateway_d3, walk_forward,
+    start_gateway, start_gateway_d3, start_gateway_with_life, walk_forward,
 };
 use vd_wire::seams::directory::DirectoryKey;
 
@@ -476,6 +476,81 @@ fn g_gateway_restart_a_new_life_gives_no_session_of_an_earlier_life() {
     assert_eq!(
         held, both,
         "[G-GATEWAY-RESTART] the shard holds the player of the account 1000 and the player of the account 1001"
+    );
+}
+
+/// ★ G-ACCOUNT-E2E (F8-11 part B; ruling PH80; the step 1 plan's §3.110 item 4 (7); written before its run): the
+/// player of the account 1000 logs in and walks. The gateway's process starts again with the draw of its first life
+/// (life 0, a stated life, so that the session id comes again by force), and the account 1001 logs in.
+///
+/// Required: (i) the account 1001 gets the session id of the account 1000 (the fixture); (ii) the account 1001 gets its
+/// own player, never the player of the account 1000; (iii) 60 ticks later the shard holds only the player of the
+/// account 1001; (iv) AUTHORITY-UNIQUE at each tick.
+///
+/// **Example.** The computer of a gateway stops and starts again under its number, and by chance the first login of its
+/// new life gets the session id of a player of its earlier life. The attach of the new account ends the earlier
+/// player's body as a log-out ends it, and the new account gets its own player one round trip later.
+///
+/// Predicted on the scaffold (`95815390` with the new tests only): (i) PASSES, (ii) FAILS (the player of the account
+/// 1000).
+#[test]
+fn g_account_e2e_a_session_id_that_comes_again_takes_no_player_of_another_account() {
+    let fabric = FaultFabric::new(101, 2);
+    let mut topo = p1_cluster(&fabric, 8);
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(100),
+        AccountId(1000),
+        walk_forward(),
+    )));
+    run_checked(&mut topo, 60);
+    let first_session = with_client(&mut topo, NodeId(100), |c| c.session())
+        .expect("the account 1000 has a session");
+    let first_player = client_view(&mut topo, NodeId(100))
+        .own_entity
+        .expect("the account 1000 has its player");
+
+    // The gateway's process stops: its client loses the connection, and a new process starts under the same number
+    // with the draw of the first life (the rig's first gateway states the draw 0).
+    fabric.kill(NodeId(100));
+    start_gateway_with_life(&mut topo, &fabric, std::iter::once(SHARD).collect(), 8, 0);
+    topo.add_node(Box::new(p1_client(
+        &fabric,
+        NodeId(101),
+        AccountId(1001),
+        |_| None,
+    )));
+    run_checked(&mut topo, 60);
+    let second_session = with_client(&mut topo, NodeId(101), |c| c.session());
+    let second_player = client_view(&mut topo, NodeId(101)).own_entity;
+    eprintln!(
+        "[G-ACCOUNT-E2E] the account 1000: {first_session:?} {first_player:?}; the account 1001: \
+         {second_session:?} {second_player:?}"
+    );
+    assert_eq!(
+        second_session,
+        Some(first_session),
+        "[G-ACCOUNT-E2E] (i) the fixture: the new life gives the account 1001 the session id of the account 1000"
+    );
+    assert_ne!(
+        second_player,
+        Some(first_player),
+        "[G-ACCOUNT-E2E] (ii) the account 1001 steers the player of the account 1000"
+    );
+    assert!(
+        second_player.is_some(),
+        "[G-ACCOUNT-E2E] (ii) the account 1001 has its own player"
+    );
+    let reports = topo.inspect_all();
+    let held: Vec<_> = shard_report(&reports)
+        .held_entities
+        .iter()
+        .map(|(id, _)| Some(*id))
+        .collect();
+    assert_eq!(
+        held,
+        vec![second_player],
+        "[G-ACCOUNT-E2E] (iii) the shard holds only the player of the account 1001"
     );
 }
 

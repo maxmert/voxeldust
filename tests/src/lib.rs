@@ -1020,6 +1020,29 @@ pub fn start_gateway_d3(
     ));
 }
 
+/// ★ F8-11 (ruling PH80; the step 1 plan's §3.110 item 4 (7)): [`start_gateway`] with a STATED life's draw, so that a
+/// test can make a new life repeat the draw of an earlier one: its session ids then come again by force. A fixture of
+/// G-ACCOUNT-E2E only; a real process draws its life from the operating system (F8-4), so two lives meet on one id only
+/// by chance.
+///
+/// **Example.** The computer of the gateway stops and comes back under its number with the draw of its first life (0),
+/// so the first login of its new life gets the session id of the first login of its earlier life.
+pub fn start_gateway_with_life(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    known_shards: BTreeSet<NodeId>,
+    max_sessions: usize,
+    life: u64,
+) {
+    topo.replace_node(rig_gateway(
+        fabric.reregister(GATEWAY),
+        known_shards,
+        max_sessions,
+        None,
+        life,
+    ));
+}
+
 /// One shard of a rig as a process that has just started: its transport, its number, its kind, its realm's config, and the
 /// life number of the process (D10).
 fn rig_shard(

@@ -1873,8 +1873,10 @@ mod tests {
             | S::BatchCommitting { .. }
             // The transient tail is counted through its OWN phase enum below, not here.
             | S::BatchHandoff { .. }
-            // A re-home never shields, so its dwell is not the shield's to cover.
+            // A re-home never shields, so its dwell is not the shield's to cover (★ F8-11's two re-home states too).
             | S::ReHoming { .. }
+            | S::ReHomingAfterDemote { .. }
+            | S::ReHomeDemoting { .. }
             | S::Done { .. }
             | S::Aborting { .. }
             | S::Aborted { .. } => false,
@@ -1935,6 +1937,14 @@ mod tests {
             },
             S::Aborted {
                 reason: crate::saga::AbortReason::CasLost,
+            },
+            S::ReHomingAfterDemote {
+                target: NodeId(1),
+                prev_fence: Fence(2),
+            },
+            S::ReHomeDemoting {
+                new_fence: Fence(3),
+                target: NodeId(1),
             },
         ];
         let durable = all.iter().filter(|s| is_post_commit_dwell(s)).count() as u64;

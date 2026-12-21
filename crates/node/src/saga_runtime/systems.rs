@@ -333,8 +333,11 @@ pub(crate) fn no_copy_arms(
 /// ★ F6-1, THE PROMOTE'S OWN ACKNOWLEDGEMENT (ruling PH55; the step 1 plan's §3.86 item 4): whether an acknowledgement
 /// from node `from` moves its saga. In `Promoting`, the state that a `PromoteAck` changes, only the promoter's
 /// `PromoteAck` moves the saga ([`promoter`]); a `PromoteAck` of another node there moves nothing and is counted
-/// (`promote_acks_foreign`). Every other acknowledgement, and a `PromoteAck` in any other state, goes on as before: there
-/// it changes nothing already. One lookup; no walk.
+/// (`promote_acks_foreign`). ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (b)): in `ReHomeDemoting` only the
+/// demoter's `DemoteAck` moves the saga ([`demoter`]); a `DemoteAck` of another node there moves nothing and is counted
+/// (`demote_acks_foreign`). Every other acknowledgement, a `PromoteAck` in any other state and a `DemoteAck` in any
+/// other state, goes on as before: there it changes nothing already, or (a crossing's `Demoting`) each one moves it.
+/// One lookup; no walk.
 ///
 /// Example: a player's commit names the galaxy at fence 2, the galaxy's links are cut, and a re-home brings the player
 /// back to System 7 at fence 3. When the links are good again, the galaxy's late acknowledgement of the promote at fence
@@ -344,14 +347,30 @@ pub(crate) fn ack_moves_its_saga(
     from: NodeId,
     ack: &TransferControlAck,
 ) -> bool {
-    let foreign = match (ack, runtime.sagas.get(&ack.transfer())) {
+    let (foreign, demote) = match (ack, runtime.sagas.get(&ack.transfer())) {
         (TransferControlAck::PromoteAck { .. }, Some(live)) => {
-            promoter(live).is_some_and(|node| node != from)
+            (promoter(live).is_some_and(|node| node != from), false)
         }
-        _ => false,
+        // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (b)): only the demoter's `DemoteAck` moves a re-home
+        // that waits for it.
+        (TransferControlAck::DemoteAck { .. }, Some(live)) => {
+            (demoter(live).is_some_and(|node| node != from), true)
+        }
+        _ => (false, false),
     };
-    runtime.promote_acks_foreign += u64::from(foreign);
+    runtime.promote_acks_foreign += u64::from(foreign & !demote);
+    runtime.demote_acks_foreign += u64::from(foreign & demote);
     !foreign
+}
+
+/// ★ F8-11, THE DEMOTER (ruling PH80; the step 1 plan's §3.110 part A (b)): the node whose `DemoteAck` moves `live` —
+/// in `ReHomeDemoting`, the hand-over's first destination, which the re-home ordered to demote; `None` in any other
+/// state (a crossing's `Demoting` takes each `DemoteAck` of its hand-over, as before).
+fn demoter(live: &LiveSaga) -> Option<NodeId> {
+    match live.state {
+        SagaState::ReHomeDemoting { .. } => Some(live.ctx.dest),
+        _ => None,
+    }
 }
 
 /// ★ F6-1: the node whose `PromoteAck` moves `live` — in `Promoting`, the re-home's target where the hand-over re-homed,

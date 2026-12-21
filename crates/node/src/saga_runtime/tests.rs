@@ -51,6 +51,10 @@ use vd_wire::seams::transfer_control::{
 /// ★ SLICE 2's PART 2g (the step 1 plan's §3.75): G-STORE-COUNT, and the timing reading of the deadline scan.
 mod burst;
 
+/// ★ F8-11, part A (ruling PH80; the step 1 plan's §3.110): the target of a re-home by a run of "no copy" answers
+/// adopts only when the first destination is fenced.
+mod fenced;
+
 /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 item 4 (4)): G-KEEP-RUNTIME, the destination's refusal of a loose
 /// thing's batch and the keep at its source, through the orchestrator's inbox.
 mod keep;

@@ -46,6 +46,11 @@ pub(crate) fn deadline_for(state: &SagaState, tuning: &SagaTuning) -> u64 {
         // PERSISTS in ReHoming and this deadline is not consulted at runtime; the redrive value is the
         // consistent CAS-in-flight choice (and the D-32 async-routed CAS re-drive home, if it ever persists).
         | SagaState::ReHoming { .. }
+        // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A): the re-home of a run of answers in its commit (a
+        // CAS-in-flight state, as `ReHoming`), and its wait for the first destination's answer to the order to demote
+        // (a cheap re-drive of the order, as `Demoting`).
+        | SagaState::ReHomingAfterDemote { .. }
+        | SagaState::ReHomeDemoting { .. }
         | SagaState::Releasing { .. } => tuning.redrive_deadline_ticks,
         SagaState::Done { .. } | SagaState::Aborted { .. } => u64::MAX,
     }
@@ -132,7 +137,8 @@ pub(crate) fn waits_for_its_promote(state: &SagaState) -> bool {
 ///   the thing behind a cut);
 /// - an answer since the deadline before, the run as old as `budget` (`abort_deadline_ticks`), and a live owner of the
 ///   realm of the flushed place (`target`, from [`select_rehome_target`](super::select_rehome_target)): the event is
-///   `ReHomeTo { target }` (the one machinery of D-37's cell 2, F1, F4 and F6-1), and the run ends;
+///   `ReHomeAfterDemote { target }` (★ F8-11, ruling PH80, the step 1 plan's §3.110 part A: the target adopts only when
+///   the first destination is fenced; before F8-11 `ReHomeTo`, which adopts at the re-home's commit), and the run ends;
 /// - an answer since the deadline before and no target: the re-drive, and the run goes on (no re-home that a receiver
 ///   must refuse);
 /// - else: the re-drive.
@@ -162,7 +168,7 @@ pub(crate) fn no_copy_event(
     match target.filter(|_| ripe) {
         Some(target) => {
             run.since = None;
-            SagaEvent::ReHomeTo { target }
+            SagaEvent::ReHomeAfterDemote { target }
         }
         None => event,
     }

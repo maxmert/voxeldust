@@ -327,3 +327,88 @@ fn g_keep_runtime_vi_a_dead_source_ends_the_keep_with_the_counted_loss() {
         "(the ticks of a discard, the counted losses, the live hand-overs)"
     );
 }
+
+/// ★ F8-11's rig of G-REHOME-FENCED-DEAD: a player's re-home by a run of "no copy" answers committed at fence 3 toward
+/// System 7 (SOURCE, the owner of the flushed pose's realm), and it waits in `ReHomeDemoting` from tick 0 for the
+/// galaxy's (DEST's, the first destination's) answer to the order to demote; the player's session stands, its head
+/// names System 7 at fence 3, and System 7 holds the realm of the flushed pose.
+fn waits_for_the_first_destination() -> (SagaRuntimeRes, DirectoryCore) {
+    let mut runtime = runtime_with(
+        SagaState::ReHomeDemoting {
+            new_fence: Fence(3),
+            target: SOURCE,
+        },
+        rig_liveness(),
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+    let mut dir = rig_directory();
+    session_head(&mut dir); // the player's session stands (its client is connected)
+    let _ = dir.grant(
+        subject(),
+        AuthorityRef::Shard(SOURCE),
+        Fence(3),
+        UniverseTick(0),
+    );
+    let _ = dir.grant(
+        DirectoryKey::Realm(FROM_REALM),
+        AuthorityRef::Shard(SOURCE),
+        Fence(1),
+        UniverseTick(0),
+    );
+    (runtime, dir)
+}
+
+/// ★ G-REHOME-FENCED-DEAD (F8-11 part A; ruling PH80; the step 1 plan's §3.110 item 4 (2)). The rig of
+/// [`waits_for_the_first_destination`]: no answer comes, and the galaxy's shard dies at tick 0. PREDICTED before the
+/// run: the order again at each deadline before D-3's reassign horizon of that death (ticks 8 to 144, 18 orders); the
+/// adopt at System 7 (the re-home at fence 3) at tick 152, the first deadline past the horizon, and nothing before; one
+/// dead destination. On the scaffold the gate does not build (the state is new).
+///
+/// **Example.** A player's re-home to System 7 waits for the galaxy to demote its copy, and the galaxy's computer dies.
+/// About 7.6 s after the death, when the dead shard has paused its realm by D-3's own bound, System 7 lands the player
+/// from its bytes.
+#[test]
+fn g_rehome_fenced_dead_a_dead_first_destination_ends_the_wait_past_the_horizon() {
+    let order = InterShardFlow::Demote(DemoteCmd {
+        transfer: XFER,
+        subject: subject(),
+        new_owner_fence: Fence(3),
+        step_id: DEMOTE_STEP,
+    });
+    let rehome = InterShardFlow::ReHome(ReHomeCmd {
+        transfer: XFER,
+        universe_epoch: EpochId(1),
+        subject: subject(),
+        new_fence: Fence(3),
+        step_id: RE_HOME_STEP,
+        state: ReHomeState::PoseOnly(flushed_pose()),
+        source: SOURCE,
+    });
+    // One run reads the orders, one the adopts: the scan is deterministic, so both runs are the same run.
+    let (mut runtime, mut dir) = waits_for_the_first_destination();
+    let orders = drive(&mut runtime, &mut dir, DEST, None, |_, outbox| {
+        flows_to_node(outbox, DEST).contains(&order)
+    });
+    let (mut again, mut dir_again) = waits_for_the_first_destination();
+    let rehomes = drive(&mut again, &mut dir_again, DEST, None, |_, outbox| {
+        flows_to_node(outbox, SOURCE).contains(&rehome)
+    });
+    let before: Vec<u64> = orders
+        .iter()
+        .copied()
+        .filter(|t| *t < PAST_THE_HORIZON)
+        .collect();
+    assert_eq!(
+        (
+            before,
+            rehomes.first().copied(),
+            runtime.dest_unreachable_resolutions()
+        ),
+        (
+            (1..=18).map(|k| 8 * k).collect::<Vec<u64>>(),
+            Some(PAST_THE_HORIZON),
+            1
+        ),
+        "(the orders before the horizon, the first adopt, the dead destinations)"
+    );
+}

@@ -22,6 +22,9 @@
 // Test NAMES are unchanged, so every `cargo test <name>` filter still selects what it always did.
 // The PATHS gain one level (`stub::tests::<subject>::<name>`); the six doc citations that named a
 // full path are updated with this change.
+/// ★ F8-11, PART B (ruling PH80; the step 1 plan's §3.110 item 4): G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT, G-ACCOUNT-SAME and
+/// G-ACCOUNT-OLDER, the word of a session names its account.
+mod account;
 /// ★ D10's GATES AT ONE SHARD (ruling PH48; the step 1 plan's §3.62 item 12): G-ADOPT-ID, G-LATE-10 and G-EXIT-3's two parts.
 mod adopt;
 /// RLM Step 2, the demand-driven realm lifecycle (banner 11218): the hysteresis state machine that decides SpinUp/KeepAlive/drop per observer, the scalar primitives the demand fold reduces to (live and predictive distance, the cross-observer union, seed-lineage coord recovery, the counted coord-less ship exclusion), the evaluate_realm_aoi fold end to end through the rig, the downward interest byte of the look horizon (fail-closed admission, down-proxy, rising/beat/falling edges, self-proxy exclusion), the SL7 occupied-child liveness bit as a demand input, and the whole loop's latches, G-IDENTICAL spin-up, recheck cadence, parent/child directory head-reads, node caches, and the ChildLive bit shipped upward with its hand-off hold budget.

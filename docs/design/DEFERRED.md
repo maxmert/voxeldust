@@ -15844,6 +15844,18 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   order to demote at the re-home's fence. The destination then flips the thing, and two shards hold it until that order
   lands. F6-1's class of window. Example: the galaxy's link to the orchestrator is slow; the run brings a player back to
   System 7, and a late promote then flips the galaxy's copy for a few ticks. Class 2.
+  ★ CURED BY F8-11 (2026-12-21, PH80's build; the step 1 plan's §3.110 part A; NOT A RULING; COMMITTED AND PUSHED on
+  PH81's word): THE TARGET OF A RE-HOME BY A RUN OF "NO COPY" ANSWERS ADOPTS ONLY WHEN THE FIRST DESTINATION IS FENCED.
+  The run's event is `ReHomeAfterDemote`; after the re-home's commit the hand-over waits in `ReHomeDemoting` and orders
+  the first destination to demote at the re-home's fence; the target adopts at that destination's own `DemoteAck`
+  (`demote_acks_foreign` counts the others), or past D-3's reassign horizon of its death (F8-1's rule, as D-37's cell 1
+  reads a dead source). RUN in M17 (the window of this item, built by a tape on the shipped cloud D-3 set): RED on the
+  scaffold (2 shards), GREEN after the build (the galaxy alone held the player until its answer); M17b (the cut stays
+  until the horizon): the galaxy paused its copy (F8-3) before System 7 took the player, one holder at each tick. ★ A
+  LIMIT OF THE TEST PROFILE, RUN (M17's first tape, NOT PREDICTED): where the leases are inert (DevTest), the horizon is
+  0 and no shard pauses, so a cut of a first destination's links past the latch ends the wait by its false death, and
+  two shards hold the thing until the order lands. The registry's D-3 note already states that the test profile has no
+  protection against two holders; the shipped cloud profile arms D-3.
   (oooooo) THE LOOP BEHIND A CUT GATEWAY (F7-1; RUN in seeds 0x4eed000d4 and 0x4eed000ad): while the gateway's link to a
   destination is cut, that destination can take no player by a crossing (its copy comes only with the gateway's input
   slot). A player that goes up into the parent comes back to its source by the run, and its source asks for the crossing
@@ -15862,6 +15874,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   with no holder from tick 100 to tick 133; at tick 136 its picture moves 3.5 m. Older than F7-1 in kind (a re-home
   after a death lands the same way; read in the code), but the loop of (oooooo) makes it come each 45 ticks behind a cut
   gateway. A cure needs its own design (no client-side prediction is allowed). Class 4.
+  ★ AMENDED BY F8-11 (2026-12-21, §3.110 item 7; read in the code; COMMITTED AND PUSHED on PH81's word): THE ROLLBACK AT
+  A FENCED RE-HOME is of this kind. Where a late promote flipped the first destination's copy, that copy simulates the
+  player (with its stick, since the route names that shard) until the order to demote lands, and the target lands the
+  player from its flushed bytes, so the picture moves back in one frame. F8-11 removes the second holder there, not the
+  jump. M17 and M17b do not measure the jump.
   (rrrrrr) A DESTINATION THAT CAN NEVER READ THE BYTES (F7-1; read in the code, NOT RUN): such a destination (the bytes
   of a newer build; D-31's floor at PREPARE is owed) answers "no copy" at each crossing. A thing that goes up into the
   parent comes back to its source each time and crosses again (nothing lost or doubled). A thing that goes down into a
@@ -15975,6 +15992,17 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the dot's account with the attach's account and refuses another account. Example: two gateways start with draws whose
   streams meet; a login on the second gets a session of the first, and a shard gives it the first one's player. Class 2,
   by chance only.
+  ★ CURED BY F8-11 (2026-12-21, PH80's build; the step 1 plan's §3.110 part B; NOT A RULING; COMMITTED AND PUSHED on
+  PH81's word): THE WORD OF A SESSION NAMES ITS ACCOUNT. At an attach, and at an input slot before THE JOIN, a copy of
+  the session with another account is an earlier life's: the word answers nothing and is counted
+  (`session_words_other_account`). Where the word's fence is not older than the copy's session fence, a granted copy
+  departs once (its revoke is asked, as at a log-out), and a copy that was never granted goes at once; an older word
+  changes nothing more. The gateway's retry then makes the new account's copy. RUN: G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT and
+  G-ACCOUNT-OLDER FAILED on the scaffold and PASS on both shard kinds with the same bits, G-ACCOUNT-SAME PASSES before
+  and after; G-ACCOUNT-E2E (the real path: a gateway that starts again with the draw of its first life gives account
+  1001 the session id of account 1000) FAILED at (ii) on the scaffold (account 1001 got the player of account 1000) and
+  PASSES after the build (its own player, and the shard holds only it). The directory's grant of the session key again
+  to the same gateway (the first check) stays: the shard's comparison makes it harmless. No field, arm or row.
   ⬜ NOT RUN: HR5's coverage of F8-4, and the cluster gates (B74).
   ★ ADDED (2026-12-19, PH64's build; the step 1 plan's §3.94; NOT A RULING; COMMITTED AND PUSHED on PH65's word): F7-2,
   (ll)'s CURE. F8-3's pause already stops each child whose lease a realm holds (the red run: F7-2's own example PASSES
@@ -16388,6 +16416,36 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   crate's first batch meets a late copy of another batch in the galaxy; the orchestrator asks System 7 to ship it again,
   and the crate lands in the galaxy 5 cm off its line.
   ⬜ NOT RUN: HR5's coverage of F8-10, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH80's build; the step 1 plan's §3.110; NOT A RULING; COMMITTED AND PUSHED on PH81's word):
+  F8-11, (zzzzzz) AND (nnnnnn). Part A, the orchestrator: the event `ReHomeAfterDemote` (the run of "no copy" answers,
+  `no_copy_event`), the states `ReHomingAfterDemote` (the re-home's commit) and `ReHomeDemoting` (the wait for the first
+  destination's answer to the order to demote), the function `re_homed`, the sender rule `demoter` (only the first
+  destination's `DemoteAck` moves the wait; the counter `demote_acks_foreign`) and the death rule of `ReHomeDemoting`
+  (no budget, D-3's reassign horizon). Part B, the shard: `ends_another_accounts_copy` at an attach and at an input
+  slot, the counter `session_words_other_account`. (zzzzzz) and (nnnnnn) CURED. No field, arm, value or minor on the
+  wire, no row and no new kind of message. On the scaffold G-REHOME-FENCED, G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT,
+  G-ACCOUNT-OLDER, G-ACCOUNT-E2E (at (ii)) and the matrix's new cell M17 (at (1)) FAILED, as predicted, and
+  G-ACCOUNT-SAME PASSED; after the build each one PASSES (the account gates on both shard kinds with the same bits),
+  with G-REHOME-FENCED-DEAD and G-REHOME-FENCED-FSM. Six older gates of F7-1 FAILED as predicted (one not named) and
+  were CORRECTED to the new order. ★ M17's first tape FAILED on the build, NOT PREDICTED: it ran on the test profile (no
+  leases: the horizon 0, no pause), so the death rule ended the wait 8 ticks after the commit while the cut-off galaxy
+  still simulated. M17 now runs on the shipped cloud D-3 set, and M17b (a cut past the horizon) is ADDED; both PASS (in
+  M17b the galaxy paused first, and System 7 took the player 153 ticks after the commit). The four controls FAILED, each
+  at its predicted gates. ★ THE SWEEP's RUN 37 (run 36's 600 seeds): the same 3 red seeds (N3), each with its registered
+  item, as predicted. vd-sim 991, vd-node 305, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 240 PASS
+  and the same 3 red by design, test for test; the matrix 65 PASS and M4 (f) as registered; the pins 25 PASS; clippy
+  clean at its first run, rustfmt clean after its layout. The cost: no pass at each tick and no memory for each thing;
+  part A's adopt waits one round trip to the first destination; part B costs one comparison at each attach and each
+  input slot.
+  (xxxxxxx) THE REST OF A SESSION ID THAT COMES AGAIN (F8-11, §3.110 item 7; read in the code, NOT RUN; by chance only,
+  after F8-4's draw; class 2). Three paths do not read part B: (1) an input of a session that comes before its input
+  slot (an order that a cut changes) meets the earlier life's copy before the slot ends it, and moves it one step;
+  (2) the earlier life's body at another shard stays while the new session holds the row (F7-6 keeps a copy whose row
+  has a record), until the new player's word reaches that shard or the new session ends; (3) the commands of a hand-over
+  of the earlier life's player name the session id, which the new life holds. Example: a gateway starts again, and by
+  chance its first login gets the session id of a player of its earlier life who stood on the planet; the new player
+  logs in on System 7, and the planet keeps the earlier body until the new player walks onto the planet or logs out.
+  ⬜ NOT RUN: HR5's coverage of F8-11, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

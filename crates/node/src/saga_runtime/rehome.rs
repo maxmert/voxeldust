@@ -304,6 +304,29 @@ pub(crate) fn rehome_event_for(
                 SagaEvent::Timeout
             }
         },
+        // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (c)): a re-home of a run of "no copy" answers that
+        // waits for its first destination's answer to the order to demote reads that destination's death as D-37's cell
+        // 1 reads a dead source in `Demoting`: no budget, D-3's reassign horizon. Past it the dead shard has paused its
+        // realm by D-3's own bound (F8-3), so no copy there steps, and the target adopts (`DestUnreachable`). A live
+        // destination only re-drives the order.
+        SagaState::ReHomeDemoting { .. } => match party_death(
+            liveness,
+            dead_observed_since,
+            ctx.dest,
+            now,
+            0,
+            reassign_horizon,
+        ) {
+            PartyDeath::Past => {
+                *dead_observed_since = None;
+                SagaEvent::DestUnreachable
+            }
+            PartyDeath::Waiting => SagaEvent::Timeout,
+            PartyDeath::Alive => {
+                *dead_observed_since = None;
+                SagaEvent::Timeout
+            }
+        },
         // D-37 CELL 2: a POST-commit `Promoting` saga whose committed DEST is confirmed dead FORWARD
         // re-homes onto a live capability-matched target — the dead dest can never `PromoteAck`, and
         // (unlike CELL 1's Demoting source-death) there is no already-committed live owner to self-promote

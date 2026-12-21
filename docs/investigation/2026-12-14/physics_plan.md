@@ -596,6 +596,16 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   build. No new field, arm or message kind. NEXT: class 2, (zzzzzz) and (nnnnnn). ★ PH80 ("Commit, psuh and proceed"):
   F8-10 COMMITTED and PUSHED; NEXT: class 2, F8-11 ((zzzzzz): the attach of a session compares no account; (nnnnnn): a
   late promote after a re-home), its design first (the step 1 plan's §3.110), then its red runs.
+- ★ PH80's BUILD, F8-11 (the step 1 plan's §3.110; NOT A RULING; COMMITTED AND PUSHED on PH81's word): the target of a
+  re-home by a run of "no copy" answers adopts only when the first destination is fenced (its own answer to the order to
+  demote, or its death past D-3's horizon), and the word of a session names its account (a copy of another account's
+  session is an earlier life's, and the word ends it). (zzzzzz) and (nnnnnn) cured: G-ACCOUNT-E2E and the matrix's new
+  cell M17 RED on the scaffold and GREEN after the build; M17's first tape, on the test profile, FAILED on the build
+  (NOT PREDICTED: there no rule keeps one holder through a cut), so M17 runs on the shipped cloud D-3 set, with M17b for
+  a cut past the horizon. No new field, arm or message kind. NEXT: class 3, (qqqqqqq), its design first. ★ PH81 ("Please
+  commit, push and proceed"): F8-11 COMMITTED and PUSHED; NEXT: class 3, F8-12 ((qqqqqqq): after an orchestrator's
+  restart a dead realm that a hand-over waits for does not start again), its design first (the step 1 plan's §3.111),
+  then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -831,6 +841,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH79's BUILD, F8-10 (the step 1 plan's §3.109; NOT A RULING; COMMITTED AND PUSHED on PH80's word): (hhhhhhh) cured
    (a batch that its destination cannot place keeps its thing at its source). NEXT: (zzzzzz) and (nnnnnn). ★ PH80
    ("Commit, psuh and proceed"): F8-10 COMMITTED and PUSHED.
+   ★ PH80's BUILD, F8-11 (the step 1 plan's §3.110; NOT A RULING; COMMITTED AND PUSHED on PH81's word): (zzzzzz) and
+   (nnnnnn) cured (the word of a session names its account; a re-home by a run of answers adopts only when the first
+   destination is fenced). NEXT: (qqqqqqq). ★ PH81 ("Please commit, push and proceed"): F8-11 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

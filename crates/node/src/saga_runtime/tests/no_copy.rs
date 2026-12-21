@@ -15,7 +15,7 @@ use super::*;
 const LAST: u64 = 400;
 
 /// The orchestrator's clock.
-fn clock(rig: &mut Rig) -> u64 {
+pub(super) fn clock(rig: &mut Rig) -> u64 {
     rig.orch
         .world_mut()
         .resource::<ClockSample>()
@@ -25,7 +25,7 @@ fn clock(rig: &mut Rig) -> u64 {
 
 /// The answer "no copy" to the promote of the test's hand-over: the loose lane's proof at the promote's step, with no
 /// adopt id.
-fn no_copy() -> InterShardFlow {
+pub(super) fn no_copy() -> InterShardFlow {
     InterShardFlow::TransferAck(TransferAck::PromoteProof {
         transfer_id: XFER,
         step_id: PROMOTE_STEP,
@@ -34,13 +34,19 @@ fn no_copy() -> InterShardFlow {
     })
 }
 
+/// ★ F8-11 (ruling PH80; the step 1 plan's §3.110 item 4 (9)): the acknowledgement of an order to demote for the test's
+/// hand-over (`DemoteAck`): it names only the hand-over.
+pub(super) fn demote_acked() -> InterShardFlow {
+    InterShardFlow::SagaAck(TransferControlAck::DemoteAck { transfer: XFER })
+}
+
 /// The destination's acknowledgement of the promote of the test's hand-over.
 fn acknowledged() -> InterShardFlow {
     InterShardFlow::SagaAck(TransferControlAck::PromoteAck { transfer: XFER })
 }
 
 /// The source's grant of System 7's realm (the realm of the flushed place).
-fn realm_grant() -> InterShardFlow {
+pub(super) fn realm_grant() -> InterShardFlow {
     InterShardFlow::Directory(DirectoryOp::LeaseGrant {
         key: DirectoryKey::Realm(FROM_REALM),
         owner: AuthorityRef::Shard(SOURCE),
@@ -55,7 +61,7 @@ pub(super) struct Thing {
     ctx: SagaCtx,
     waits: SagaState,
     bytes: Vec<u8>,
-    rehome: InterShardFlow,
+    pub(super) rehome: InterShardFlow,
 }
 
 /// The re-home of `key` at fence 3 to the source, with `state`.
@@ -137,7 +143,7 @@ pub(super) fn waiting(thing: &Thing) -> (Rig, u64) {
 }
 
 /// `flow` from the destination (`from_dest`) or from the source, sent with no step: the next step reads it.
-fn send(rig: &mut Rig, from_dest: bool, flow: &InterShardFlow) {
+pub(super) fn send(rig: &mut Rig, from_dest: bool, flow: &InterShardFlow) {
     let peer = if from_dest {
         &mut rig.dest
     } else {
@@ -162,7 +168,9 @@ pub(super) struct Firsts {
 
 /// Drive the rig for [`LAST`] steps. At step `realm_at` (from 1) the source's grant of System 7's realm comes (0: never).
 /// One step after the k-th promote (k from 0) reached the destination, `reply(k)` comes: (the destination sends it,
-/// else the source; the flow), or nothing.
+/// else the source; the flow), or nothing. ★ CORRECTED BY F8-11 (ruling PH80; the step 1 plan's §3.110 item 4 (9)): one
+/// step after the first order to demote at fence 3 reached the destination, the destination acknowledges it, as a live
+/// shard does (a re-home by a run of answers adopts only at that acknowledgement).
 pub(super) fn drive(
     rig: &mut Rig,
     t0: u64,
@@ -188,10 +196,13 @@ pub(super) fn drive(
         rehome: None,
         demote: None,
     };
-    let (mut promotes, mut pending) = (0, None);
+    let (mut promotes, mut pending, mut demote_answer) = (0, None, None);
     for step in 1..=LAST {
         if let Some((from_dest, flow)) = pending.take() {
             send(rig, from_dest, &flow);
+        }
+        if let Some(flow) = demote_answer.take() {
+            send(rig, true, &flow);
         }
         if step == realm_at {
             send(rig, false, &realm_grant());
@@ -208,6 +219,9 @@ pub(super) fn drive(
         }
         if to_source.contains(&thing.rehome) {
             let _ = firsts.rehome.get_or_insert(now);
+        }
+        if to_dest.contains(&demote) & firsts.demote.is_none() {
+            demote_answer = Some(demote_acked());
         }
         if to_dest.contains(&demote) {
             let _ = firsts.demote.get_or_insert(now);
@@ -228,10 +242,10 @@ pub(super) fn head_of(rig: &mut Rig, key: DirectoryKey) -> Option<(AuthorityRef,
 
 /// The orchestrator's counters after a run: (the answers "no copy" that armed a run, the hand-overs that a run
 /// re-homed, the promote's other proofs).
-type Counts = (u64, u64, u64);
+pub(super) type Counts = (u64, u64, u64);
 
 /// The orchestrator's [`Counts`].
-fn counts(rig: &mut Rig) -> Counts {
+pub(super) fn counts(rig: &mut Rig) -> Counts {
     let runtime = rig.orch.world_mut().resource::<SagaRuntimeRes>();
     (
         runtime.promote_no_copy_answers(),
@@ -244,13 +258,15 @@ fn counts(rig: &mut Rig) -> Counts {
 /// orchestrator's [`Counts`].
 type Readings = (Firsts, Option<(AuthorityRef, Fence)>, Counts);
 
-/// The readings of a run that re-homes at `tick` after `answers` answers: the first promote at t0 + 8, the re-home and
-/// the order to demote at `tick`, the head on the source at fence 3, and one re-home by the run.
+/// The readings of a run that re-homes at `tick` after `answers` answers: the first promote at t0 + 8, the order to
+/// demote at `tick` and the re-home (the adopt) one step later, at the destination's acknowledgement of that order (★
+/// CORRECTED BY F8-11, ruling PH80, the step 1 plan's §3.110 item 4 (9): before F8-11 the adopt came at `tick`, with
+/// the order), the head on the source at fence 3, and one re-home by the run.
 fn rehomed_at(tick: u64, answers: u64) -> Readings {
     (
         Firsts {
             promote: Some(8),
-            rehome: Some(tick),
+            rehome: Some(tick + 1),
             demote: Some(tick),
         },
         Some((AuthorityRef::Shard(SOURCE), Fence(3))),
@@ -488,9 +504,10 @@ fn g_no_copy_restart_the_run_starts_again_after_a_restart() {
         ),
         (
             true,
+            // ★ CORRECTED BY F8-11 (§3.110 item 4 (9)): the adopt one step after the order, at its acknowledgement.
             Firsts {
                 promote: Some(8),
-                rehome: Some(32),
+                rehome: Some(33),
                 demote: Some(32),
             },
             Some((AuthorityRef::Shard(SOURCE), Fence(3))),
@@ -532,7 +549,9 @@ fn no_copy_event_takes_each_operand() {
     const BUDGET: u64 = 24;
     let target = Some(SOURCE);
     let f81 = SagaEvent::ReHomeTo { target: NodeId(9) };
-    let rehome = SagaEvent::ReHomeTo { target: SOURCE };
+    // ★ CORRECTED BY F8-11 (ruling PH80; the step 1 plan's §3.110 item 4 (9)): the run's event is `ReHomeAfterDemote`
+    // (before F8-11 `ReHomeTo`); F8-1's own death re-home stays `ReHomeTo`.
+    let rehome = SagaEvent::ReHomeAfterDemote { target: SOURCE };
     let acked = SagaState::Promoting {
         new_fence: Fence(2),
         promote_acked: true,

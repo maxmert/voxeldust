@@ -4585,3 +4585,91 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((zzzzzz), as registered): two gateways start with draws whose streams meet; a login on the second gets a
   session of the first, and a shard gives it the first one's player.
+
+### PH80's build: F8-11, (zzzzzz) and (nnnnnn): the word of a session names its account, and a re-home by a run of "no copy" answers adopts only when the first destination is fenced (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH81's word)
+
+- The track's build under PH80's PROCEED (the step 1 plan's §3.110). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire (part A uses the existing order to demote and its `DemoteAck`;
+  part B reads the account that each attach and each input slot carry already), no row in a store, no new kind of
+  message, and no new data crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is named: part A
+  reads only the parties of a hand-over, and part B only the account of a session.
+- ★ THE DESIGN'S FACTS (§3.110 item 2, read in the code): after F8-4 a session id comes again only by chance (or by a
+  forced draw), and a shard then answered the attach or the input slot of the new account with the player of the
+  earlier life's copy. The run of "no copy" answers (F7-1's part (c)) adopted the thing at its target at the re-home's
+  commit, in the same step as the order to demote the first destination; a promote that was in flight before the
+  re-home could flip that destination's copy after its grant and before the order, so two shards held the thing until
+  the order landed.
+- ★ PART A, (nnnnnn): THE TARGET OF A RE-HOME BY A RUN OF "NO COPY" ANSWERS ADOPTS ONLY WHEN THE FIRST DESTINATION IS
+  FENCED. The run's event is `ReHomeAfterDemote`; after the re-home's commit the hand-over waits in `ReHomeDemoting` and
+  orders the first destination to demote at the re-home's fence (again at each deadline). The target adopts at that
+  destination's own `DemoteAck` (another node's `DemoteAck` moves nothing and is counted), or past D-3's reassign
+  horizon of its death, as D-37's cell 1 reads a dead source (F8-1). Where the first destination is the target, it
+  adopts at once. The end of the player's session ends the wait as a log-out ends it. The re-home after a death
+  (`ReHomeTo`) does not change.
+- ★ PART B, (zzzzzz): THE WORD OF A SESSION NAMES ITS ACCOUNT. At an attach, and at an input slot before THE JOIN, a
+  copy of the session with another account is an earlier life's: the word answers nothing and is counted. Where the
+  word's fence is not older than the copy's session fence, a granted copy departs once (its revoke is asked, as at a
+  log-out), and a copy that was never granted goes at once. The gateway's retry then makes the new account's copy.
+- THE RUNS: on the scaffold G-REHOME-FENCED (the player and the hull), G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT,
+  G-ACCOUNT-OLDER, G-ACCOUNT-E2E at (ii) and the matrix's new cell M17 at (1) FAILED, as predicted, and G-ACCOUNT-SAME
+  PASSED; after the build each one PASSES (the account gates on both shard kinds with the same bits), with
+  G-REHOME-FENCED-DEAD and the four G-REHOME-FENCED-FSM gates. Six older gates of F7-1 that read the adopt at the ripe
+  deadline FAILED, as predicted (one of them not named), and were CORRECTED to the new order. ★ M17's FIRST TAPE FAILED
+  ON THE BUILD, NOT PREDICTED: it ran on the test profile, whose leases are inert, so the reassign horizon is 0 and no
+  shard pauses; the death rule ended the wait 8 ticks after the commit while the galaxy, cut off both ways, still
+  simulated the player (2 shards). The build followed its design. M17 now runs on the shipped cloud D-3 set (as the
+  sweep's rigs), with claim (4) (no rule of a death ends a short cut's wait), and M17b is ADDED (the cut stays until
+  System 7 simulates: the galaxy paused its copy first, and System 7 took the player 153 ticks after the commit). Both
+  PASS at each claim, as predicted. The four controls FAILED, each at its predicted gates. ★ THE SWEEP's RUN 37 (run
+  36's 600 seeds): the same 3 red seeds (N3), each with its registered item, as predicted. vd-sim 991, vd-node 305,
+  vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 240 PASS and the same 3 red by design, test for
+  test; the matrix 65 PASS and M4 (f) as registered; the pins 25 PASS; clippy clean at its first run, rustfmt clean
+  after its layout.
+- THE COST AND THE CRASH: no pass at each tick and no memory for each thing (the saga's state is one value of its
+  record). Part A: the adopt waits for one round trip to the first destination in each re-home by a run of answers,
+  and each `DemoteAck` costs one lookup. Part B: one comparison at each attach and each input slot. A crash: the
+  orchestrator's crash loses nothing (a stored `ReHomeDemoting` sends the order again at its next deadline); the first
+  destination's crash ends the wait at D-3's horizon of its death; the target's crash is the existing second re-home;
+  part B loses nothing new (the earlier life's player ends as a log-out ends it, with its state, as at each log-out
+  until P7).
+- Registered: (zzzzzz) and (nnnnnn) CURED. NEW: (xxxxxxx), the rest of a session id that comes again (three paths
+  that do not read part B; by chance only). (qqqqqq) AMENDED (the rollback of the picture at a fenced re-home is of its
+  kind). A LIMIT OF THE TEST PROFILE, RUN: where the leases are inert, the horizon is 0 and no shard pauses, so no rule
+  keeps one holder through a cut (D-3's note: "DevTest stays intentionally inert"); the shipped cloud profile arms D-3.
+  Owed: HR5's coverage of F8-11, and the cluster gates (B74). NEXT (§3.88 section 9 item 6, as amended by PH77):
+  (qqqqqqq), class 3, its design first.
+- Example: a player walks from System 7 into the galaxy while the gateway's link to the galaxy is cut, and the
+  orchestrator brings the player back to System 7. A promote that was on its way then reaches the galaxy, and the galaxy
+  moves the player. System 7 now waits until the galaxy demotes its copy, so at no tick do two computers move the
+  player. And when a gateway's computer starts again and by chance gives a new player the session id of an earlier
+  player, the shard ends the earlier body and gives the new player its own body.
+
+## PH81. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH80's build (F8-11, (zzzzzz) and (nnnnnn): the word of a session names its
+  account, and a re-home by a run of "no copy" answers adopts only when the first destination is fenced) and its
+  question ("May I commit F8-11 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Please commit,
+  push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH80's build, F8-11 (the step 1 plan's §3.110), with D-PHYS-1 (zzzzzz) and (nnnnnn) cured, is
+     COMMITTED in one commit and PUSHED to the track's own branch, forward from `95815390` with no rebase. Nothing
+     merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F8-11, each "not committed" now reads "committed and pushed on PH81's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): the next item by
+     §3.88 section 9 item 6 (amended by PH77) is class 3's (qqqqqqq), one part named F8-12. (qqqqqqq), THE CELL AFTER AN
+     ORCHESTRATOR'S RESTART: the reconciler's ledger lives in RAM and starts empty after a restart (D-6), a want can act
+     only on a cell that the ledger holds, and F7-7's want holds only the realm's id, not its lineage, so it cannot make
+     the cell; where the orchestrator starts again while a hand-over waits for a dead realm that nothing else demands,
+     the realm does not come back until a demand makes its cell (read in the code, NOT RUN). The design and gates come
+     first (the step 1 plan's §3.111), which reads first how a cell is made and what F7-7's want and D-6's restore hold;
+     then the red run, then the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), the rule of the close for the seeds of a later phase, and the cures of (uuuuuuu), (vvvvvvv),
+     (wwwwwww) and (xxxxxxx) before their place in the list. Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `5350ac7e`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((qqqqqqq), as registered): the orchestrator restarts while a player waits for its dead planet, and no other
+  player is near that planet; the player waits until it logs out.

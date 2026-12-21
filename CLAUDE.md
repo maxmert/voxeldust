@@ -1157,6 +1157,32 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     demote at the re-home's fence lands), its design and gates first (the step 1 plan's §3.110), which reads first what
     F8-4, F6-1 and F7-4 already do there; then its red runs; FOUND AT THE FETCH: the remote `perf` is at `5350ac7e`
     (B417 to B425, the clouds; no file of the crossing or of the law).
+    ★ PH80's BUILD, F8-11 (2026-12-21; the step 1 plan's §3.110; NOT A RULING; COMMITTED AND PUSHED on PH81's word; no
+    new field or arm): THE TARGET OF A RE-HOME BY A RUN OF "NO COPY" ANSWERS ADOPTS ONLY WHEN THE FIRST DESTINATION IS
+    FENCED (part A: the event `ReHomeAfterDemote`, the states `ReHomingAfterDemote` and `ReHomeDemoting`; after the
+    commit the first destination is ordered to demote, and the target adopts at that shard's own `DemoteAck`, another
+    node's counted (`demote_acks_foreign`), or past D-3's reassign horizon of its death) AND THE WORD OF A SESSION NAMES
+    ITS ACCOUNT (part B: at an attach and at an input slot a copy of another account is an earlier life's; the word
+    answers nothing, `session_words_other_account`; a granted copy departs, a copy never granted goes); (zzzzzz) and
+    (nnnnnn) CURED: G-REHOME-FENCED, G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT, G-ACCOUNT-OLDER, G-ACCOUNT-E2E and the matrix's
+    new cell M17 FAILED on the scaffold as predicted and PASS; ★ M17's FIRST TAPE FAILED ON THE BUILD, NOT PREDICTED: it
+    ran the test profile, where the leases are inert, the horizon 0 and no shard pauses, so the death rule ended the
+    wait 8 ticks after the commit while the cut-off galaxy still simulated (D-3's note: the test profile has no
+    protection against two holders); M17 now runs on the shipped cloud D-3 set, and M17b is ADDED (a cut past the
+    horizon: the galaxy paused first, System 7 took the player 153 ticks after the commit, one holder at each tick); the
+    four controls FAILED as predicted; vd-sim 991, vd-node 305, vd-harness 124 and vd-connection-plane 323 PASS;
+    vd-tests whole 240 PASS and 3 red by design; the matrix 65 PASS and M4 (f); the sweep's run 37 has run 36's 3 red
+    seeds (N3), each with a registered item; clippy and rustfmt clean; registered (xxxxxxx) (the rest of a session id
+    that comes again, by chance only), (qqqqqq) amended; owed: HR5's coverage, the cluster gates; NEXT: class 3's
+    (qqqqqqq), its design first.
+    ★ PH81 (2026-12-21, "Please commit, push and proceed"): F8-11 COMMITTED in one commit and PUSHED to the track's own
+    branch, forward from `95815390` with no rebase; each "NOT COMMITTED" of F8-11 now reads "committed and pushed on
+    PH81's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): class
+    3's F8-12, (qqqqqqq) (the reconciler's ledger starts empty after an orchestrator's restart, and F7-7's want holds
+    only the realm's id, so a dead realm that a hand-over waits for, and that nothing else demands, does not start again
+    until a demand makes its cell: the player waits until it logs out), its design and gates first (the step 1 plan's
+    §3.111), which reads first how a cell is made and what F7-7's want and D-6's restore hold; then its red run; FOUND
+    AT THE FETCH: the remote `perf` is still at `5350ac7e`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

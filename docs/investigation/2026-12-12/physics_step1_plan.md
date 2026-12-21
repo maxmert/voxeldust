@@ -13569,7 +13569,8 @@ written before its run).
   input slot, so it holds no copy at a re-driven promote. A run of "no copy" answers as old as the abort budget re-homes
   the player to the live owner of the realm of its flushed place, and the re-home's head moves the stick there. The
   player's next crossing sends the slot to the new process with its commit. The player's way: back to System 7 and out
-  again (the picture's catch-up after a gap is (rrrrrr)).
+  again (the picture's catch-up after a gap is (qqqqqq); ★ CORRECTED by F8-11's records, 2026-12-21: it cited
+  (rrrrrr), which is the destination that can never read the bytes).
 - (i) D-34 (A1), READ AGAIN (§3.87's table asks it): a log-out sends its detach to the session's route (`end_session_of`
   → `session_target`), and the commit's move and the head's move keep the route at the holder (RLM 5f-4, F4). So A1 is
   closed. Its second clause, that each source's picture closes only at its own release, is the part that F6-5 makes true
@@ -17057,6 +17058,309 @@ records.
   their F8-10 use in their doc comments; no field, no value and no byte changes.
 - CLIPPY AND RUSTFMT (RUN): clippy with warnings as errors on vd-wire, vd-core, vd-sim, vd-node and vd-tests clean at
   its first run; rustfmt clean on each changed file; vd-wire 119 PASS after its comments.
+
+### 3.110 PH80: F8-11, (zzzzzz) and (nnnnnn): the account of a session's word, and a late promote after a re-home (2026-12-21; ruling PH80; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH81's word. PH80's word is "Commit, psuh and proceed" (the track reads "psuh" as
+"push"), and its PROCEED is class 2's F8-11: D-PHYS-1 (zzzzzz), a shard compares no account at a session's word, and
+(nnnnnn), a late promote after a re-home makes a second holder. Its order (§3.87 item 8): its design and gates first,
+then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run of the build. Item
+9 holds the runs. Each fact is read in the code on `95815390` and NOT RUN, unless it says RUN. F8-11 adds no field, no
+arm and no minor on the wire, and no row in a shard's store. It uses messages that exist with their own fields: the
+order to demote (`Demote`) and its acknowledgement (`DemoteAck`), between the orchestrator and a shard, which is not a
+realm. It adds two states and one event to the hand-over's state machine, in the orchestrator's own store (a new state
+goes last, as `PromoteAlone` and `KeepAtSource` did). So the track reads no part as an SL6 ask.
+
+**1. The owner's conditions, and how F8-11 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-11 changes no law of motion. Part A acts on each thing that a
+  re-home moves (a player, a hull, any kind in the table of kinds), at each kind of realm. Part B acts on each word of a
+  session at each shard kind. No part names a kind of thing or a kind of realm (HR2).
+- PH57 and PH61, robust and scalable: no thing is held by two shards after a re-home, and no account steers another
+  account's player. No step passes over things, sessions or sagas at each tick: part A is one lookup at an
+  acknowledgement, part B one comparison at a session's word.
+- PH35, durable and performant: item 5.
+- PH44, seamless: item 3 (c) and item 7.
+
+**2. The facts that the design reads** (read in the code on `95815390`, NOT RUN, unless it says RUN).
+- (a) THE SESSION'S MINT (`gateway::session::SessionMint`): a session id is two draws of one SplitMix64 stream whose
+  start is `session_seed` XOR the life's draw (F8-4). One life never mints an id twice. Two lives of one gateway number
+  meet on one id only by chance, about (n1 + n2) / 2^64 for n1 and n2 logins.
+- (b) THE DIRECTORY'S GRANT OF A SESSION KEY (`DirectoryCore::grant`, the gateway's `on_directory_reply`): a grant to
+  another gateway is refused, and the gateway closes that login ("session mint refused by the directory"). A grant to
+  the same gateway number at the record's fence is an idempotent re-grant, and at a lower fence a refusal whose head
+  names this gateway, which F7-3's rule takes. So a new life of one gateway number can take its earlier life's row of a
+  session id that comes again. The directory and the gateway cannot tell the two lives apart without new data.
+- (c) THE SHARD'S WORDS OF A SESSION (`stub::session`): the attach (`AttachSession`, with its `account`) of a session
+  that has a copy here makes no copy and, where the copy is granted, answers `SessionAttached` with that copy's player.
+  The input slot (`OpenInputSlot`, with its `account`) of a session that has a copy here keeps that copy, and where the
+  copy simulates and its gateway is the sender, it says "the player is here" (F4's `say_the_player_is_here`), so the
+  gateway moves the session's picture and stick to that copy. Neither compares the account. An input (`SessionInput`)
+  carries no account; `apply_input` drops each input at a copy that departs (`DiscardReason::Departing`).
+- (d) WHY A REFUSAL ALONE IS NOT ENOUGH: a static session in `AwaitingAttach` retries its attach at each tick, and no
+  rule ends it. The copy of the earlier life stays (F7-6's ask finds the row, which the new session holds). So the
+  written cure of (zzzzzz) ("refuses another account") alone leaves the new login waiting for ever on a static gateway,
+  and until its bootstrap's end on a dynamic one. Only the earlier life's copy is wrong: two live sessions never share
+  an id (facts (a) and (b)).
+- (e) THE RE-HOME OF A RUN OF "NO COPY" ANSWERS (F7-1 part (c); `deadlines::no_copy_event`): the run ripens on an
+  answer since the deadline before. An answer names no promote, so it can answer an older promote while a newer one is
+  in flight (a round trip longer than the re-drive interval, a duplicate, or an order that a cut changes). At the
+  re-home's commit (`saga::re_home_adopt`), the adopt at the target and the order to the first destination to demote go
+  out together. A promote of the older fence that comes to the first destination after its copy was granted and before
+  the order flips the copy (`promote_apply`: the late test reads the copy's own fence), so two shards hold the thing
+  until the order lands. The first destination answers each promote, so it is alive when the run ripens.
+- (f) F6-1's GUARD (`self_fence_foreign_entity`): an order to demote fences each copy of the thing that does not
+  simulate there (an arrival that waits for its grant too) at the order's fence, so an older promote that comes after
+  the order is late. A copy that comes after the order reads a head after the re-home's commit, which names the target,
+  so it is not granted. So once the first destination took the order, no older promote can flip a copy there, whatever
+  the order of delivery.
+- (g) THE ORDER OF A CROSSING: a crossing's commit waits in `Demoting` for its source's `DemoteAck` before the promote
+  (demote before promote). A re-home has no such wait. The death re-home (`ReHomeTo` from `rehome_event_for`, D-37's
+  cell 2) acts only past D-3's reassign horizon of the first destination's latched death, by which a cut-off shard
+  paused its realm (F8-3), so its copies do not step.
+- (h) THE SENDER'S RULE (`systems::ack_moves_its_saga`): only the promoter's `PromoteAck` moves a saga in `Promoting`
+  (F6-1). A `DemoteAck` names only its hand-over, and each `DemoteAck` moves a saga in `Demoting` today.
+
+**3. The parts** (the track's decisions under PH30).
+- PART A, (nnnnnn): THE TARGET ADOPTS ONLY WHEN THE FIRST DESTINATION IS FENCED. The rule of a crossing (demote before
+  promote) for a re-home whose first destination is alive. A fenced first destination is one that took the order to
+  demote at the re-home's fence (fact (f)), or one past D-3's reassign horizon of its latched death (fact (g)).
+  - (a) The run of "no copy" answers (fact (e)) gives the new event `ReHomeAfterDemote { target }` in place of
+    `ReHomeTo { target }`. In `Promoting` it goes to the new state `ReHomingAfterDemote { target, prev_fence }` with the
+    re-home's commit (the CAS, as `ReHoming`). At `CasWon { new_fence }`: where the first destination is not the target,
+    the saga goes to the new state `ReHomeDemoting { new_fence, target }` and sends only the order to the first
+    destination to demote at `new_fence`; where it is the target, there is nothing to fence, and the saga goes to
+    `Promoting { rehome_target: Some(target) }` with the adopt, as today. `CasLost` ends it as in `ReHoming`.
+  - (b) In `ReHomeDemoting`, the first destination's `DemoteAck` moves the saga to `Promoting { new_fence,
+    rehome_target: Some(target) }` with the adopt and the order again (`re_home_adopt`, as at each re-drive). Only that
+    shard's `DemoteAck` moves it (the sender's rule of fact (h), named the demoter); another node's is counted
+    (`demote_acks_foreign`) and moves nothing.
+  - (c) A deadline in `ReHomeDemoting` sends the order again. The first destination's latched death past D-3's reassign
+    horizon (no budget, as D-37's cell 1 reads a dead source in `Demoting`) gives `DestUnreachable`, which adopts as
+    (b). A session that ended gives F6-2's end after a commit (the target named). The thing is held by no shard in this
+    state, as in `Demoting`: the source demoted at the first commit, the first destination holds at most a copy that
+    the order ends, and the target waits. Its picture and its stick move at the adopt (F4's head goes with
+    `ReHomeAdopt`, as today).
+  - (d) The death re-home (`ReHomeTo`) does not change: it adopts at its commit (fact (g)).
+  - (e) Both new states and the new event go last in their enums (a stored saga reads its state by its position).
+- PART B, (zzzzzz): THE WORD OF A SESSION NAMES ITS ACCOUNT.
+  - (f) At an attach and at an input slot, a copy of the session whose account is not the word's account is an earlier
+    life's (fact (d)). Where the word's fence is not older than the copy's session fence, the word ends that copy as a
+    log-out ends it: a granted copy departs (no input applies to it; its revoke goes from the index of the copies that
+    wait, at once and then at the retry interval; the head with no record removes it, F6-2); a copy that was never
+    granted leaves at once. Counted (`session_words_other_account`). A word whose fence is older is counted
+    (`session_words_other_account`, too) and changes nothing.
+  - (g) The attach then answers nothing and makes no copy. The gateway's own retry makes the new player's copy after the
+    old one left (one round trip to the directory).
+  - (h) The input slot arms nothing and says nothing. The hand-over's promote then finds no copy of the new player
+    there, and F7-1's run brings the player to the live owner of the realm of its flushed place, where the gateway sends
+    the slot again at the re-home (F4).
+  - (i) The directory's grant does not change (fact (b)): with (f), a session id that comes again takes no player.
+
+**Example (part A).** A player walks from System 7 into the galaxy while the gateway's link to the galaxy is cut, so the
+galaxy answers "no copy" to each promote. The link heals just before the run of answers ripens, so the galaxy's copy is
+granted, and a promote that was in flight flips it. Now the re-home's commit gives the player back to System 7: the
+orchestrator first orders the galaxy to demote, and System 7 takes the player only at the galaxy's answer. No tick has
+two shards that hold the player.
+
+**Example (part B).** The computer of a gateway stops and starts again under its number, and by chance the first login
+of its new life gets the session id of a player of its earlier life. The planet's shard holds that player's body. The
+attach of the new account ends that body as a log-out, and the new account gets its own player one round trip later.
+
+**4. The gates**, each with its prediction on the scaffold (`95815390` with the new tests only).
+- (1) G-REHOME-FENCED (vd-node, the orchestrator's rig of F7-1; a player and a hull): a hand-over waits in `Promoting`
+  at fence 2; the destination answers "no copy" one step after each promote; the run ripens. Then a `DemoteAck` comes
+  from the SOURCE one step after the order to the destination, and from the DESTINATION three steps after it. The claim:
+  the adopt at the source (`ReHome` at fence 3) comes only after the destination's `DemoteAck`. ON THE SCAFFOLD: FAILS:
+  the adopt and the order at t0 + 40, at the same step, before any acknowledgement. AFTER THE BUILD: the order at
+  t0 + 40 alone (the head on the source at fence 3 from that commit); the source's acknowledgement moves nothing
+  (`demote_acks_foreign` 1); the adopt at t0 + 43 with the destination's acknowledgement.
+- (2) G-REHOME-FENCED-DEAD (vd-node, the deadline rig of `n9.rs`): a hand-over waits in `ReHomeDemoting` at fence 3
+  from tick 0, no acknowledgement comes, and the destination dies at tick 0 (the re-dials' notices of `n9.rs`). The
+  claim: the order again at each deadline before D-3's reassign horizon of that death, and the adopt at the first
+  deadline past it (tick 152, as `g_n9_cell1`). ON THE SCAFFOLD: it does not build (the state is new).
+- (3) G-REHOME-FENCED-FSM (vd-sim, the state machine alone): the arms of items 3 (a) to (c): `ReHomeAfterDemote` in
+  `Promoting`; `CasWon` with the first destination the target and not; `CasLost`; `DemoteAcked`, `Timeout`,
+  `DestUnreachable` and `SessionEnded` in `ReHomeDemoting`; and `ReHomeTo` as today. ON THE SCAFFOLD: it does not
+  build (the event and the states are new).
+- (4) G-ACCOUNT-ATTACH (vd-sim; `system_kind()` and `planet_kind()`, HR4): a shard holds a granted, owned copy of
+  session S of account 1000. An attach of S of account 1001 at the copy's fence comes. The claim: no `SessionAttached`
+  names the copy's player; the copy departs and its revoke goes; after the head with no record, the next attach of S of
+  account 1001 makes a new copy of account 1001; the same bits on both kinds. ON THE SCAFFOLD: FAILS at the first claim
+  (`SessionAttached` with the player of account 1000).
+- (5) G-ACCOUNT-SLOT (vd-sim; both kinds): a shard holds an owned copy of session S of account 1000, whose gateway is G.
+  An input slot of S of account 1001 from G comes (another player's hand-over into this realm), then an input of S. The
+  claim: no `SubscriptionReady` names the copy's player; the copy departs; the input moves nothing (discarded,
+  `Departing`); the same bits on both kinds. ON THE SCAFFOLD: FAILS at the first claim.
+- (6) G-ACCOUNT-SAME (vd-sim; both kinds): an attach and an input slot of the copy's own account behave as today (the
+  attach's reply names the copy's player; a slot of a player that lives here says "the player is here"). PASSES on the
+  scaffold and after the build.
+- (7) G-ACCOUNT-E2E (vd-tests, `p1_gates.rs`, the real path through a gateway and a shard): the player of account 1000
+  logs in and walks. The gateway's process starts again with the same life's draw as its first one (a stated life, so
+  that the session id comes again by force; a new test helper), and account 1001 logs in. The claims: (i) account 1001
+  gets the session id of account 1000 (the fixture); (ii) account 1001 gets its own player, never the player of account
+  1000; (iii) after 60 ticks the shard holds only the player of account 1001; (iv) AUTHORITY-UNIQUE at each tick. ON THE
+  SCAFFOLD: (i) PASSES, (ii) FAILS (the player of account 1000).
+- (8) M17 (vd-tests, the matrix; the red run of (nnnnnn) on the mesh): a player flies out of System 7 into the galaxy
+  with its stick held outward, as in G-DEST-RESTART. The gateway's link to the galaxy is cut from before the commit, so
+  the galaxy answers "no copy". The orchestrator keeps its saga lane's copies (`keep_sent`). After the fourth answer the
+  gateway's link heals. When the galaxy's copy is granted, the galaxy's link to the orchestrator is cut (its
+  acknowledgement waits), and the newest kept promote goes again. When the galaxy simulates the player, the
+  orchestrator's link to the galaxy is cut too (the order to demote waits). After the re-home's commit, 12 more ticks,
+  then both links heal. The claims: (1) at most one live shard simulates the player at each tick; (2) the player is at
+  System 7 with no hand-over open within 1 500 ticks; (3) one re-home by the run. ON THE SCAFFOLD: (1) FAILS (two
+  shards: System 7 takes the player at the commit, and the galaxy holds it until the order lands), (2) and (3) PASS.
+  AFTER THE BUILD: each claim PASSES (the galaxy alone holds the player until the order lands; System 7 takes it at the
+  galaxy's answer). The tape's events are read at each tick (no fixed tick); where the run ripens before the galaxy's
+  flip, the tape has no window, and it is written again before the build.
+- (9) THE OLDER TESTS: F7-1's `g_no_copy_rehome_*` and `g_no_copy_hull_*` assert the adopt at the ripe deadline, and
+  each other gate of `no_copy.rs` that re-homes (`g_no_copy_no_target_*`, `g_no_copy_restart_*`) and
+  `no_copy_event_takes_each_operand` assert `ReHomeTo` or the adopt there. PREDICTED: they FAIL after the build, and
+  they are CORRECTED to the new order (the destination's acknowledgement one step after the order). Each other older
+  gate gives its verdict as before; the e2e re-homes by a run of answers land one round trip later.
+- (10) THE SWEEP's RUN 37 (run 36's 600 seeds): PREDICTED 3 ± 3 red seeds, each with a registered item. Part A adds one
+  round trip to a re-home by a run, so a seed with such a re-home can move its traffic's timing.
+
+**5. The cost, and what a crash loses.**
+- THE COST: no pass at each tick and no memory for each thing (the saga's state is one value of its record). Part A:
+  one round trip to the first destination in each re-home by a run of answers (2 to 4 ticks in a rig), and one lookup at
+  each `DemoteAck`. Part B: one comparison at each attach and each input slot. No new message: the order to demote and
+  its acknowledgement exist.
+- WHAT A CRASH LOSES: part A: the orchestrator's crash loses nothing (a stored `ReHomeDemoting` sends the order again at
+  its next deadline); the first destination's crash ends the wait at D-3's horizon of its death; the target's crash is
+  the existing second re-home after the adopt. Part B: nothing new; the earlier life's player ends as a log-out ends it
+  (its state goes, as at each log-out until P7; F7-6 ends the same body about 145 ticks after a restart).
+- A NEW WAIT: a re-home now waits for the first destination's answer as a crossing waits for its source's (fact (g)).
+  Through a cut of the link from that shard to the orchestrator alone, the thing stays held by no shard until the cut
+  heals, as in a crossing's `Demoting`. Through a cut of the link to that shard, its latch ends the wait.
+
+**6. The controls** (each one switches one part off in the build; each must make a gate fail).
+- (1) Part A's wait off (`CasWon` adopts at once): G-REHOME-FENCED and M17 (1) FAIL.
+- (2) Part A's sender rule off (each `DemoteAck` moves `ReHomeDemoting`): G-REHOME-FENCED FAILS (the source's
+  acknowledgement moves the saga).
+- (3) Part A's death rule off (no `DestUnreachable` in `ReHomeDemoting`): G-REHOME-FENCED-DEAD FAILS.
+- (4) Part B's comparison off: G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT and G-ACCOUNT-E2E FAIL.
+
+**7. What stays registered.**
+- AN INPUT BEFORE ITS SLOT: an input of a session that comes before its input slot (an order that a cut changes) meets
+  the earlier life's copy before the slot ends it, and moves it one step. By chance only (fact (a)), and the copy then
+  ends.
+- THE EARLIER LIFE'S BODY ELSEWHERE: where a session id comes again, the earlier life's body at another shard stays
+  while the new session holds the row (F7-6 keeps a copy whose row has a record), until the new player's word reaches
+  that shard (part B) or the new session ends. By chance only.
+- A HAND-OVER OF THE EARLIER LIFE: where the earlier life's player was in a hand-over when its gateway stopped, the
+  hand-over's commands name the session id, which the new life holds. By chance only; no part of F8-11 reads it.
+- THE ROLLBACK AT A FENCED RE-HOME: where a late promote flipped the first destination's copy, that copy simulated the
+  player until the order (with its stick, since the route named the first destination), and the target lands the
+  player from its flushed bytes. The jump is as before F8-11 ((rrrrrr)), without the second holder. ★ CORRECTED
+  after the runs (a citation only): the jump is of the kind of (qqqqqq), the picture that moves in one frame at a
+  re-home's landing; (rrrrrr) is the destination that can never read the bytes.
+
+**8. The order.** The scaffold's tests first: G-REHOME-FENCED, G-REHOME-FENCED-DEAD, G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT,
+G-ACCOUNT-SAME, G-ACCOUNT-E2E and M17, red on the scaffold where predicted. Then the build of parts A and B. Then the
+gates, the corrections of item 4 (9), the controls, the older suites (vd-sim, vd-node, vd-harness, vd-connection-plane,
+and vd-tests whole with the matrix and the pins), the sweep's run 37, clippy and rustfmt, and the records.
+
+**9. The runs** (written after the runs; COMMITTED AND PUSHED on PH81's word).
+
+- THE SCAFFOLD (RUN, debug; `95815390` with the new tests only), each result as predicted:
+  - G-REHOME-FENCED FAILED for the player and the hull: the order and the adopt at t0 + 40, at the same step, before any
+    acknowledgement (the head on the source at fence 3 from that commit; 4 answers, 1 re-home by a run).
+  - G-ACCOUNT-ATTACH FAILED at its first claim: a `SessionAttached` named the earlier player, the copy did not depart,
+    and no revoke went. G-ACCOUNT-SLOT FAILED at its first claim: a `SubscriptionReady` named the earlier player, and
+    the copy did not depart. G-ACCOUNT-SAME PASSED. G-ACCOUNT-OLDER (ADDED before its run, for the word with an older
+    fence of part B (f)) FAILED: the late attach of account 1000 got a `SessionAttached` that named the new player.
+  - G-ACCOUNT-E2E: (i) PASSED (the new life gave account 1001 the session id of account 1000); (ii) FAILED (account 1001
+    got the player of account 1000).
+  - M17, on the mesh of the test profile: the tape had its window (out after 233 ticks; the galaxy's fourth "no copy"
+    27 ticks later; its copy granted 4 ticks later; the kept promote sent again; the galaxy simulated 1 tick later; the
+    re-home's commit 2 ticks later). (1) FAILED (2 shards simulated the player); (2) PASSED (at System 7 with no
+    hand-over open 87 ticks after the heal); (3) PASSED (4 answers, 1 re-home).
+  - G-REHOME-FENCED-DEAD and G-REHOME-FENCED-FSM name the new state and event, so they do not build on the scaffold.
+- AFTER THE BUILD (RUN, debug):
+  - vd-sim: G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT, G-ACCOUNT-SAME and G-ACCOUNT-OLDER PASS on both shard kinds with the same
+    bits (`session_words_other_account` 1, 1, 0 and 2, as predicted with the build); the four gates of
+    G-REHOME-FENCED-FSM and the state machine's property tests PASS.
+  - vd-node: G-REHOME-FENCED PASSES for the player and the hull: the order at t0 + 40 alone, the source's
+    acknowledgement moved nothing (`demote_acks_foreign` 1), and the adopt came at t0 + 43 with the destination's
+    acknowledgement. G-REHOME-FENCED-DEAD PASSES: the order at each deadline from tick 8 to tick 144, the adopt at tick
+    152, one dead destination.
+  - ITEM 4 (9): vd-node's library 294 PASS and 6 FAILED, as predicted: `g_no_copy_rehome_*`, `g_no_copy_hull_*`,
+    `g_no_copy_no_target_*`, `g_no_copy_restart_*`, `no_copy_event_takes_each_operand`, and `g_no_copy_silent_again_*`
+    (NOT PREDICTED by name: it re-homes, but item 4 (9) did not name it). Each one read the adopt at the ripe deadline,
+    or `ReHomeTo`. CORRECTED to the new order (the destination's acknowledgement one step after the first order, the
+    adopt one step later, and the table's ripe event `ReHomeAfterDemote`); then vd-node's library 300 PASS, 6 ignored.
+  - G-ACCOUNT-E2E PASSES: (i) the same session id; (ii) account 1001 got its own player; (iii) 60 ticks later the shard
+    holds only that player; (iv) AUTHORITY-UNIQUE at each tick (`run_checked`).
+  - ★ M17 FAILED at (1), NOT PREDICTED: 2 shards simulated the player. THE CAUSE, TRACED (a test that read the
+    orchestrator's counters at each tick; deleted after the trace): the saga waited in `ReHomeDemoting` from the
+    commit. 6 ticks after the commit the orchestrator had two notices of failed sends to the galaxy. At the first
+    deadline, 8 ticks after the commit, the death rule ended the wait (`dest_unreachable_resolutions` 1), and System 7
+    took the player while the galaxy, cut off both ways, still simulated it. The mesh of M17's first tape runs the test
+    profile: there the leases are inert, so the reassign horizon is 0 (F8-1: "0 where the renewals are off"), and no
+    shard pauses (F8-3 reads the leases). The registry states that the test profile has no protection against two
+    holders (D-3's note: "DevTest stays intentionally inert"), and the shipped orchestrator arms D-3 in the cloud
+    profile. So the build followed its design, and the first tape tested a profile where no rule can keep one holder
+    through a cut.
+  - THE CORRECTION (the track's decision under PH30): M17 runs on the shipped cloud D-3 set
+    (`a_player_leaves_system_7_on_the_cloud_mesh`: `hull_crossing_cluster_d3` with `RigD3::cloud_without_reaper`, as the
+    sweep's rigs; S0's H21). Claim (4) ADDED: no rule of a death ends the wait. A second cell, M17b, ADDED: the same
+    tape, but the two links stay cut until System 7 simulates the player, and 12 ticks more; its claims (1) to (3) as
+    M17's, and (4) one rule of a death ends the wait, and the galaxy paused its copy first. PREDICTED (written before
+    their runs): each claim of both cells PASSES (in M17b the galaxy pauses about 57 ticks after the commit, and System
+    7 simulates about 150 ticks after it).
+  - M17 and M17b (RUN): each claim PASSES, as predicted. M17: the same window; (1) at most 1 shard; (2) at System 7 with
+    no hand-over open 122 ticks after the heal (87 on the test profile; the cause of the difference NOT TRACED); (3) 1
+    re-home; (4) no rule of a death ended the wait. M17b: System 7 simulated the player 153 ticks after the commit, and
+    the galaxy had paused 1 copy then; (1) at most 1 shard; (2) 1 tick after the heal; (3) 1 re-home; (4) 1 rule of a
+    death ended the wait. The galaxy's own head did not end its paused copy (0 fenced, 0 resumed, 0 kept); which step
+    ended it is NOT TRACED.
+- THE CONTROLS, RESTATED BEFORE THEIR RUNS (item 6 named the gates of the plan; the gates added after it, and the gates
+  that item 6 did not name, were ADDED to the predictions before the runs):
+  - (1) The wait off (the won commit adopts at once). PREDICTED: G-REHOME-FENCED (player and hull), G-REHOME-FENCED-FSM
+    (b), M17 (1) and M17b (1) FAIL; G-REHOME-FENCED-DEAD (it starts in `ReHomeDemoting`) and the FSM gates (a), (c) and
+    (d) PASS.
+  - (2) The sender rule off (`demoter` gives nothing, so each `DemoteAck` moves the wait). PREDICTED: G-REHOME-FENCED
+    FAILS (the source's acknowledgement moves the saga: the adopt at t0 + 41, `demote_acks_foreign` 0); M17 and M17b
+    PASS (no acknowledgement of another node comes in their windows).
+  - (3) The death rule off (past the horizon the wait only sends the order again). PREDICTED: G-REHOME-FENCED-DEAD FAILS
+    (no adopt at tick 152); M17b's fixture FAILS (System 7 does not simulate the player within 400 ticks); M17 PASSES.
+  - (4) The comparison off. PREDICTED: G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT and G-ACCOUNT-OLDER FAIL (each as on the
+    scaffold), G-ACCOUNT-SAME PASSES, and G-ACCOUNT-E2E FAILS at (ii).
+- THE CONTROLS (RUN, debug; the script's restore gives each file the time of now, and after each restore the file is
+  the build's, byte for byte): each result as predicted.
+  - (1): G-REHOME-FENCED-FSM (b) FAILED (the commit adopted at once, with the order); G-REHOME-FENCED FAILED for the
+    player and the hull (the adopt at t0 + 40 with the order; `demote_acks_foreign` 0); M17 FAILED at (1) (2 shards) and
+    M17b FAILED at (1) (2 shards; System 7 simulated the player 1 tick after the commit, before the galaxy paused). The
+    other gates PASS.
+  - (2): G-REHOME-FENCED FAILED for the player and the hull (the adopt at t0 + 41); M17 and M17b PASS with the build's
+    readings; G-REHOME-FENCED-DEAD PASSES.
+  - (3): G-REHOME-FENCED-DEAD FAILED (the order from tick 8 to tick 144, no adopt, no dead destination); M17b's fixture
+    FAILED (the galaxy paused its copy, and System 7 did not simulate the player within 400 ticks; after the heal the
+    galaxy's own answer ended the wait); M17 and G-REHOME-FENCED PASS.
+  - (4): G-ACCOUNT-ATTACH, G-ACCOUNT-SLOT and G-ACCOUNT-OLDER FAILED, each as on the scaffold (the counter 0);
+    G-ACCOUNT-SAME PASSES; G-ACCOUNT-E2E FAILED at (ii) (account 1001 got the player of account 1000).
+- THE OLDER SUITES, PREDICTED (written before their runs; F8-10's counts plus the new tests): vd-sim 991 PASS (983, the
+  four account gates and the four FSM gates), 26 ignored; vd-node 305 PASS (302, G-REHOME-FENCED for the player and the
+  hull, and G-REHOME-FENCED-DEAD); vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 240 PASS (237,
+  G-ACCOUNT-E2E, M17 and M17b) and the same 3 red by design, test for test (M4 (f) and the two registered reds of
+  `frame_conversion_e2e`); the matrix 65 PASS and M4 (f); the sweep's file 40 PASS with its 25 pins.
+- THE OLDER SUITES (RUN, debug, on clean builds after the controls): each count as predicted. vd-sim 991 PASS, 26
+  ignored; vd-node 305 PASS (300 and 5), 6 ignored; vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 240
+  PASS and the same 3 red by design, test for test; in it the matrix 65 PASS and M4 (f), and the sweep's file 40 PASS
+  with its 25 pins.
+- THE SWEEP's RUN 37 (RUN, release; run 36's 600 seeds): 3 red seeds, the same 3 as run 36 (N3, the loss of (eeeee)
+  until P7), each with its registered item; no new red seed, and no seed turned green; as predicted (item 4 (10)). The
+  readings of many seeds moved by a few ticks against run 36 (the cause NOT TRACED; item 4 (10) predicted that part A's
+  round trip can move the traffic's timing).
+- CLIPPY AND RUSTFMT (RUN): rustfmt's first check found layout changes in five files (`saga.rs`, `session.rs`, the two
+  new test files and the matrix's file), each in lines that F8-11 changed; applied. The new comment lines and string
+  lines over 120 characters were wrapped (each string's text unchanged). Then rustfmt is clean on each changed file, and
+  clippy with warnings as errors on vd-wire, vd-core, vd-sim, vd-node, vd-harness, vd-connection-plane and vd-tests is
+  clean at its first run. The controls and the older suites ran on that code.
+- REGISTERED (DEFERRED's D-PHYS-1): (zzzzzz) and (nnnnnn) CURED; NEW (xxxxxxx), the three paths of item 7 that part B
+  does not read (a session id that comes again, by chance only); (qqqqqq) AMENDED by item 7's rollback at a fenced
+  re-home; the limit of the test profile that M17's first tape ran is noted under (nnnnnn)'s cure. Owed: HR5's coverage
+  of F8-11, and the cluster gates (B74).
 
 ## 4. What a player and the owner see change
 

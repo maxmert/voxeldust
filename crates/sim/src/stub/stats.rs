@@ -770,6 +770,12 @@ pub struct StubStats {
     /// became departing). Example: the reaper revoked the session of a gateway that died, and the shard's copy of its
     /// player leaves.
     pub sessions_ended_at_head: u64,
+    /// ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part B (f); D-PHYS-1 (zzzzzz)): the words of a session (an
+    /// attach, an input slot) that met a copy of that session with another account. Each one answered nothing; where
+    /// its fence was not older than the copy's, it ended that copy as a log-out ends it. `0` while each session id
+    /// names one login. Example: a gateway's computer starts again and by chance gives a new login the session id of a
+    /// player of its earlier life; the new account's attach ends that player's body here.
+    pub session_words_other_account: u64,
     /// THE INTEREST (D-9, slice 2) — snapshot bodies shipped this run: one per cube with rows, per
     /// MTU chunk (a body for every observer rides the whole-realm arm and counts here too).
     pub interest_bodies: u64,

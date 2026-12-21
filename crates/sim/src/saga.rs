@@ -553,6 +553,19 @@ pub enum SagaState {
     },
     /// Terminal failure: the subject is alive and authoritative on the SOURCE.
     Aborted { reason: AbortReason },
+    /// ★ F8-11 PART A (ruling PH80; the step 1 plan's §3.110 part A (a)): the re-home of a run of "no copy" answers
+    /// (`ReHomeAfterDemote`) is in its commit, as in `ReHoming`: the directory's CAS at `prev_fence` naming `target`.
+    /// Its `CasWon` orders the first destination to demote and waits in `ReHomeDemoting`, or adopts at once where the
+    /// first destination is the target; its `CasLost` ends it as in `ReHoming`.
+    ReHomingAfterDemote { target: NodeId, prev_fence: Fence },
+    /// ★ F8-11 PART A (§3.110 part A (b) and (c)): the re-home of a run of "no copy" answers committed at `new_fence`
+    /// naming `target`, and the first destination (`ctx.dest`) is ordered to demote at that fence. The target adopts
+    /// only at the first destination's `DemoteAck` (only that shard's acknowledgement moves the state), or at its
+    /// latched death past D-3's reassign horizon (`DestUnreachable`). A deadline sends the order again. No shard holds
+    /// the thing here, as in `Demoting`: a crossing's demote before its promote, for a re-home. Example: a late promote
+    /// flipped the galaxy's copy of a player just before the re-home's commit; System 7 lands the player only after the
+    /// galaxy demoted that copy, so no tick has two shards that hold the player.
+    ReHomeDemoting { new_fence: Fence, target: NodeId },
 }
 
 /// Why a saga aborted. Typed end-to-end (client feedback derives from this).
@@ -694,6 +707,16 @@ pub enum SagaEvent {
     /// the thing again. `KeepAtSource` ends (`Done`, `Tombstone`); in each other state it is the no-op. The runtime
     /// delivers it only from the saga's source node.
     SourceKept,
+    /// ★ F8-11 PART A (ruling PH80; the step 1 plan's §3.110 part A (a); D-PHYS-1 (nnnnnn)): a run of the first
+    /// destination's answers "no copy" is as old as the abort budget, and the live owner of the realm of the flushed
+    /// place is `target`. As `ReHomeTo`, but the target adopts only when the first destination is fenced: `Promoting`
+    /// moves to `ReHomingAfterDemote` with the re-home's commit; in each other state it is the no-op. The runtime
+    /// produces it only from the run (`no_copy_event`); a dead first destination still gives `ReHomeTo`. Example: the
+    /// galaxy answered "no copy" four times for a player that walked out of System 7, and the player goes back to
+    /// System 7 only after the galaxy demoted its own copy.
+    ReHomeAfterDemote {
+        target: NodeId,
+    },
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -896,9 +919,11 @@ pub fn ends_with_session(state: &SagaState) -> bool {
         | SagaState::Swapping { .. }
         | SagaState::Demoting { .. }
         | SagaState::Promoting { .. }
+        | SagaState::ReHomeDemoting { .. }
         | SagaState::Releasing { .. } => true,
         SagaState::CommittingCas { .. }
         | SagaState::ReHoming { .. }
+        | SagaState::ReHomingAfterDemote { .. }
         | SagaState::BatchCommitting { .. }
         | SagaState::BatchHandoff { .. }
         | SagaState::Done { .. }
@@ -951,6 +976,28 @@ pub fn start(ctx: &SagaCtx) -> (SagaState, Vec<SagaAction>) {
             }
         }
     }
+}
+
+/// THE ADOPT OF A COMMITTED RE-HOME (D-37's `ReHoming → CasWon`; ★ F8-11, ruling PH80, the step 1 plan's §3.110 part A:
+/// also `ReHomeDemoting`'s end and `ReHomingAfterDemote`'s `CasWon` where the first destination is the target): the
+/// saga enters `Promoting` with the live target and sends the adopt there ([`re_home_adopt`]). The release gate
+/// (`PromoteAcked` and `DestDelivered`) then drives `Releasing → Done`, never `Done` on the promote.
+fn re_homed(ctx: &SagaCtx, new_fence: Fence, target: NodeId) -> (SagaState, Vec<SagaAction>) {
+    (
+        SagaState::Promoting {
+            new_fence,
+            promote_acked: false,
+            // ★ AN EXTERIOR WALK HAS NO OBSERVER TO DELIVER TO (F1; the step 1 plan's §3.37 item 2), as at its first
+            // commit: the target's ack alone ends a hull's re-home. An occupant's re-home still waits for its delivery
+            // to observers.
+            dest_delivered: ctx.exterior,
+            // D-37 Slice 2d: carry the LIVE target so a Promoting Timeout re-drives the ReHome adopt HERE, not Promote
+            // to the dead dest — the re-home's self-sufficient re-drive.
+            rehome_target: Some(target),
+        },
+        // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the adopt orders the first destination to demote.
+        re_home_adopt(ctx, new_fence, target),
+    )
 }
 
 /// ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the actions of a re-home's adopt at `new_fence` on `target` —
@@ -1581,21 +1628,7 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // PH50; the step 1 plan's §3.77; it ends D-36's wedge): the executor sends the gateway the directory's head of
         // the player with each `ReHomeAdopt`, the gateway moves the route to `target` and waits for the picture there,
         // so the delivery watermark comes from a living shard.
-        (S::ReHoming { target, .. }, E::CasWon { new_fence }) => (
-            S::Promoting {
-                new_fence,
-                promote_acked: false,
-                // ★ AN EXTERIOR WALK HAS NO OBSERVER TO DELIVER TO (F1; the step 1 plan's §3.37 item 2), as at its first
-                // commit: the target's ack alone ends a hull's re-home. An occupant's re-home still waits for its
-                // delivery to observers.
-                dest_delivered: ctx.exterior,
-                // D-37 Slice 2d: carry the LIVE target so a Promoting Timeout re-drives the ReHome
-                // adopt HERE, not Promote to the dead dest — the re-home's self-sufficient re-drive.
-                rehome_target: Some(target),
-            },
-            // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): the commit orders the first destination to demote.
-            re_home_adopt(ctx, new_fence, target),
-        ),
+        (S::ReHoming { target, .. }, E::CasWon { new_fence }) => re_homed(ctx, new_fence, target),
         // The re-home CAS LOST (rule 3): some other writer moved the fence past `prev_fence` — this saga
         // is the loser and no-ops. The entity is alive at the CAS winner; no compensation (the re-home
         // froze nothing new). Defensive in the single-orchestrator in-process model (the Entity key is
@@ -1606,6 +1639,48 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 reason: AbortReason::CasLost,
             },
             vec![A::Tombstone],
+        ),
+        // ---- ★ F8-11 PART A: the re-home of a run of "no copy" answers adopts only when the first destination is
+        // fenced (ruling PH80; the step 1 plan's §3.110 part A; D-PHYS-1 (nnnnnn)). The first destination answered each
+        // promote, so it is alive, and a promote of the older fence that came after its copy was granted may have
+        // flipped that copy. The order to demote fences each copy there that does not simulate, and the one that does
+        // (F6-1's guard), so its acknowledgement proves that no older promote can flip a copy there any more. Only then
+        // does the target adopt: the rule of a crossing (demote before promote), for a re-home.
+        (S::Promoting { new_fence, .. }, E::ReHomeAfterDemote { target }) => (
+            S::ReHomingAfterDemote {
+                target,
+                prev_fence: new_fence,
+            },
+            vec![A::ReHomeCommit {
+                expected: new_fence,
+                target,
+            }],
+        ),
+        (S::ReHomingAfterDemote { target, .. }, E::CasWon { new_fence }) => {
+            match demote_first_destination(ctx, new_fence, target) {
+                // The first destination is not the target: order it to demote, and wait for its answer.
+                Some(order) => (S::ReHomeDemoting { new_fence, target }, vec![order]),
+                // The first destination is the target: nothing there to fence, so it adopts at once.
+                None => re_homed(ctx, new_fence, target),
+            }
+        }
+        (S::ReHomingAfterDemote { .. }, E::CasLost { .. }) => (
+            S::Aborted {
+                reason: AbortReason::CasLost,
+            },
+            vec![A::Tombstone],
+        ),
+        // The first destination took the order (the runtime delivers only that shard's `DemoteAck`), or it died and
+        // D-3's reassign horizon of its death passed: the target adopts, as at a re-home's `CasWon`.
+        (S::ReHomeDemoting { new_fence, target }, E::DemoteAcked | E::DestUnreachable) => {
+            re_homed(ctx, new_fence, target)
+        }
+        // A deadline sends the order again (a lost order or a lost answer).
+        (S::ReHomeDemoting { new_fence, target }, E::Timeout) => (
+            S::ReHomeDemoting { new_fence, target },
+            demote_first_destination(ctx, new_fence, target)
+                .into_iter()
+                .collect(),
         ),
         (S::Releasing { new_fence }, E::Released) => (S::Done { new_fence }, vec![A::Tombstone]),
         // ★ F6-5 (ruling PH68; §3.98 item 4 (c)): the release again, with the head first ((wwww): a restored hand-over
@@ -1634,6 +1709,10 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::SessionEnded,
         ) => session_ended_after_the_commit(new_fence, rehome_target),
+        // ★ F8-11 (§3.110 part A (c)): the re-home committed and names its target.
+        (S::ReHomeDemoting { new_fence, target }, E::SessionEnded) => {
+            session_ended_after_the_commit(new_fence, Some(target))
+        }
 
         // ---- compensation ---------------------------------------------------------------
         (
@@ -4267,6 +4346,8 @@ mod tests {
             // `KeepAtSource` take them).
             Just(SagaEvent::DestRefused),
             Just(SagaEvent::SourceKept),
+            // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A): the re-home of a run of "no copy" answers.
+            Just(SagaEvent::ReHomeAfterDemote { target: NodeId(9) }),
         ]
     }
 
@@ -4316,6 +4397,9 @@ mod tests {
             // D-37: when set, re-home ONCE from the first Promoting (ReHomeTo → ReHoming → CasWon →
             // Promoting), proving the forward-re-home path ALSO reaches a terminal in bounded steps.
             rehome in proptest::bool::ANY,
+            // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A): when set, that re-home is a run's
+            // (ReHomeAfterDemote → ReHomingAfterDemote → CasWon → ReHomeDemoting → DemoteAcked → Promoting).
+            after_demote in proptest::bool::ANY,
             class in prop_oneof![
                 Just(DurabilityClass::Durable),
                 Just(DurabilityClass::Transient),
@@ -4376,9 +4460,16 @@ mod tests {
                         ..
                     } if rehome && !rehomed => {
                         rehomed = true;
-                        SagaEvent::ReHomeTo { target: NodeId(9) }
+                        if after_demote {
+                            SagaEvent::ReHomeAfterDemote { target: NodeId(9) }
+                        } else {
+                            SagaEvent::ReHomeTo { target: NodeId(9) }
+                        }
                     }
-                    SagaState::ReHoming { .. } => SagaEvent::CasWon { new_fence: Fence(9) },
+                    SagaState::ReHoming { .. } | SagaState::ReHomingAfterDemote { .. } => {
+                        SagaEvent::CasWon { new_fence: Fence(9) }
+                    }
+                    SagaState::ReHomeDemoting { .. } => SagaEvent::DemoteAcked,
                     SagaState::Promoting {
                         promote_acked: false,
                         ..
@@ -4659,5 +4750,301 @@ mod exterior_walk_tests {
             1,
             "the durable walk still prepares at the gateway"
         );
+    }
+}
+
+/// ★ F8-11 PART A (ruling PH80; the step 1 plan's §3.110 item 4 (3); D-PHYS-1 (nnnnnn)): G-REHOME-FENCED-FSM, the state
+/// machine's arms of the re-home of a run of "no copy" answers (§3.110 part A (a) to (c)), for a player's walk and a
+/// hull's exterior walk, and the death re-home (`ReHomeTo`) as before. Each prediction was written before its run. On
+/// the scaffold the gate does not build (the event and the states are new).
+#[cfg(test)]
+mod rehome_fenced_tests {
+    use super::*;
+
+    /// The hand-over's source (System 7's shard), the target of each re-home here.
+    const SOURCE: NodeId = NodeId(10);
+
+    /// The hand-over's first destination (the galaxy's shard).
+    const FIRST: NodeId = NodeId(20);
+
+    /// A player's walk out of System 7 into the galaxy: its session, from SOURCE to FIRST.
+    fn player() -> SagaCtx {
+        SagaCtx {
+            transfer: TransferId(1),
+            session: SessionId(2),
+            subject: DirectoryKey::Entity(vd_core::EntityId(7)),
+            expected_fence: Fence(1),
+            source: SOURCE,
+            dest: FIRST,
+            class: DurabilityClass::Durable,
+            needs_provision: false,
+            from_realm: RealmId::System(7),
+            to_realm: RealmId::Galaxy(1),
+            to_parent: None,
+            exterior: false,
+        }
+    }
+
+    /// A hull's exterior walk on the same way: no session.
+    fn hull() -> SagaCtx {
+        SagaCtx {
+            session: SessionId::NONE,
+            subject: DirectoryKey::Ship(vd_core::EntityId(8)),
+            exterior: true,
+            ..player()
+        }
+    }
+
+    /// The hand-over's promote at fence 2, with no re-home: the state in which a run of answers ripens.
+    fn promoting() -> SagaState {
+        SagaState::Promoting {
+            new_fence: Fence(2),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: None,
+        }
+    }
+
+    /// The re-home's wait for the first destination's answer, at fence 3, toward `target`.
+    fn waits(target: NodeId) -> SagaState {
+        SagaState::ReHomeDemoting {
+            new_fence: Fence(3),
+            target,
+        }
+    }
+
+    /// The adopt of a committed re-home at fence 3 on `target` for `ctx`: `Promoting` with the live target, the adopt,
+    /// and the order to the first destination where it is not the target.
+    fn adopted(ctx: &SagaCtx, target: NodeId) -> (SagaState, Vec<SagaAction>) {
+        let mut actions = vec![SagaAction::ReHomeAdopt {
+            new_fence: Fence(3),
+            target,
+        }];
+        if target != FIRST {
+            actions.push(SagaAction::DemoteFormer {
+                node: FIRST,
+                new_owner_fence: Fence(3),
+            });
+        }
+        (
+            SagaState::Promoting {
+                new_fence: Fence(3),
+                promote_acked: false,
+                dest_delivered: ctx.exterior,
+                rehome_target: Some(target),
+            },
+            actions,
+        )
+    }
+
+    /// The order to the first destination to demote at fence 3.
+    fn order() -> SagaAction {
+        SagaAction::DemoteFormer {
+            node: FIRST,
+            new_owner_fence: Fence(3),
+        }
+    }
+
+    /// ★ G-REHOME-FENCED-FSM (a) and (c): the run's event in `Promoting` goes to the re-home's commit; a lost commit
+    /// ends the hand-over as `ReHoming`'s does; the event changes nothing in any other state. PREDICTED before the run:
+    /// as asserted, for a player and a hull.
+    ///
+    /// **Example.** The galaxy answered "no copy" four times: the orchestrator commits the player's re-home to System 7
+    /// at fence 3, and it sends nothing to System 7 yet.
+    #[test]
+    fn g_rehome_fenced_fsm_the_runs_event_commits_and_adopts_nothing() {
+        for ctx in [player(), hull()] {
+            assert_eq!(
+                step(
+                    &ctx,
+                    promoting(),
+                    SagaEvent::ReHomeAfterDemote { target: SOURCE }
+                ),
+                (
+                    SagaState::ReHomingAfterDemote {
+                        target: SOURCE,
+                        prev_fence: Fence(2),
+                    },
+                    vec![SagaAction::ReHomeCommit {
+                        expected: Fence(2),
+                        target: SOURCE,
+                    }],
+                ),
+                "the run's event in Promoting ({ctx:?})"
+            );
+            assert_eq!(
+                step(
+                    &ctx,
+                    SagaState::ReHomingAfterDemote {
+                        target: SOURCE,
+                        prev_fence: Fence(2),
+                    },
+                    SagaEvent::CasLost { current: Fence(4) }
+                ),
+                (
+                    SagaState::Aborted {
+                        reason: AbortReason::CasLost,
+                    },
+                    vec![SagaAction::Tombstone],
+                ),
+                "a lost commit ({ctx:?})"
+            );
+            let demoting = SagaState::Demoting {
+                new_fence: Fence(2),
+                dest_delivered: false,
+            };
+            assert_eq!(
+                step(
+                    &ctx,
+                    demoting,
+                    SagaEvent::ReHomeAfterDemote { target: SOURCE }
+                ),
+                (demoting, vec![]),
+                "the run's event outside Promoting ({ctx:?})"
+            );
+        }
+    }
+
+    /// ★ G-REHOME-FENCED-FSM (a): the won commit orders the first destination to demote and waits, where the first
+    /// destination is not the target; where it is the target, there is nothing to fence and it adopts at once (no
+    /// order). PREDICTED before the run: as asserted, for a player and a hull.
+    ///
+    /// **Example.** The player's re-home to System 7 commits: the galaxy is ordered to demote at fence 3, and System 7
+    /// waits. A thing whose flushed place is in the galaxy's own realm re-homes to the galaxy itself, which adopts at
+    /// once.
+    #[test]
+    fn g_rehome_fenced_fsm_the_won_commit_orders_the_first_destination_first() {
+        for ctx in [player(), hull()] {
+            assert_eq!(
+                step(
+                    &ctx,
+                    SagaState::ReHomingAfterDemote {
+                        target: SOURCE,
+                        prev_fence: Fence(2),
+                    },
+                    SagaEvent::CasWon {
+                        new_fence: Fence(3)
+                    }
+                ),
+                (waits(SOURCE), vec![order()]),
+                "the won commit toward another shard ({ctx:?})"
+            );
+            assert_eq!(
+                step(
+                    &ctx,
+                    SagaState::ReHomingAfterDemote {
+                        target: FIRST,
+                        prev_fence: Fence(2),
+                    },
+                    SagaEvent::CasWon {
+                        new_fence: Fence(3)
+                    }
+                ),
+                adopted(&ctx, FIRST),
+                "the won commit toward the first destination itself ({ctx:?})"
+            );
+        }
+    }
+
+    /// ★ G-REHOME-FENCED-FSM (b) and (c): in the wait, the first destination's acknowledgement and its death past D-3's
+    /// horizon adopt; a deadline sends the order again; the end of the player's session ends the hand-over with the
+    /// target named (a hull's walk names no session: no change); any other event changes nothing. PREDICTED before the
+    /// run: as asserted, for a player and a hull.
+    ///
+    /// **Example.** The galaxy acknowledges the order at fence 3, and System 7 lands the player from its bytes. Had the
+    /// galaxy's shard died, System 7 would land it once D-3's horizon of that death passed.
+    #[test]
+    fn g_rehome_fenced_fsm_the_wait_ends_at_the_first_destinations_answer() {
+        for ctx in [player(), hull()] {
+            for event in [SagaEvent::DemoteAcked, SagaEvent::DestUnreachable] {
+                assert_eq!(
+                    step(&ctx, waits(SOURCE), event),
+                    adopted(&ctx, SOURCE),
+                    "{event:?} in the wait ({ctx:?})"
+                );
+            }
+            assert_eq!(
+                step(&ctx, waits(SOURCE), SagaEvent::Timeout),
+                (waits(SOURCE), vec![order()]),
+                "a deadline in the wait ({ctx:?})"
+            );
+            assert_eq!(
+                step(&ctx, waits(SOURCE), SagaEvent::PromoteAcked),
+                (waits(SOURCE), vec![]),
+                "another event in the wait ({ctx:?})"
+            );
+        }
+        assert_eq!(
+            step(&player(), waits(SOURCE), SagaEvent::SessionEnded),
+            (
+                SagaState::Done {
+                    new_fence: Fence(3)
+                },
+                vec![
+                    SagaAction::EndSession {
+                        fence: Fence(3),
+                        target: Some(SOURCE),
+                    },
+                    SagaAction::Tombstone,
+                ],
+            ),
+            "the session's end in the wait (a player)"
+        );
+        assert_eq!(
+            step(&hull(), waits(SOURCE), SagaEvent::SessionEnded),
+            (waits(SOURCE), vec![]),
+            "the session's end in the wait (a hull: no session)"
+        );
+        assert_eq!(
+            (
+                ends_with_session(&SagaState::ReHomingAfterDemote {
+                    target: SOURCE,
+                    prev_fence: Fence(2),
+                }),
+                ends_with_session(&waits(SOURCE)),
+            ),
+            (false, true),
+            "the session's end: not in the re-home's commit, yes in the wait"
+        );
+    }
+
+    /// ★ G-REHOME-FENCED-FSM (d): the death re-home does not change: `ReHomeTo` in `Promoting` commits, and its won
+    /// commit adopts at once with the order beside the adopt. PREDICTED before the run: as asserted, for a player and a
+    /// hull.
+    ///
+    /// **Example.** The galaxy's shard died, and D-3's horizon of its death passed: System 7 lands the player at the
+    /// re-home's commit, because the dead shard paused its realm by D-3's own bound.
+    #[test]
+    fn g_rehome_fenced_fsm_the_death_re_home_adopts_at_its_commit() {
+        for ctx in [player(), hull()] {
+            assert_eq!(
+                step(&ctx, promoting(), SagaEvent::ReHomeTo { target: SOURCE }),
+                (
+                    SagaState::ReHoming {
+                        target: SOURCE,
+                        prev_fence: Fence(2),
+                    },
+                    vec![SagaAction::ReHomeCommit {
+                        expected: Fence(2),
+                        target: SOURCE,
+                    }],
+                ),
+                "the death re-home's event ({ctx:?})"
+            );
+            assert_eq!(
+                step(
+                    &ctx,
+                    SagaState::ReHoming {
+                        target: SOURCE,
+                        prev_fence: Fence(2),
+                    },
+                    SagaEvent::CasWon {
+                        new_fence: Fence(3)
+                    }
+                ),
+                adopted(&ctx, SOURCE),
+                "the death re-home's won commit ({ctx:?})"
+            );
+        }
     }
 }

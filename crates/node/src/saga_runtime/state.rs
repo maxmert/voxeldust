@@ -156,6 +156,10 @@ pub(crate) fn arrival_dest(live: &LiveSaga) -> Option<RealmId> {
     match live.state {
         SagaState::Aborting { .. } | SagaState::Aborted { .. } | SagaState::Done { .. } => None,
         SagaState::ReHoming { .. }
+        // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A): the re-home of a run of answers, in its commit and in
+        // its wait for the first destination's answer.
+        | SagaState::ReHomingAfterDemote { .. }
+        | SagaState::ReHomeDemoting { .. }
         | SagaState::Promoting {
             rehome_target: Some(_),
             ..
@@ -536,6 +540,11 @@ pub struct SagaRuntimeRes {
     /// move nothing. Example: the galaxy's late acknowledgement of a promote at fence 2, after a re-home brought the
     /// player back to System 7 at fence 3.
     pub(crate) promote_acks_foreign: u64,
+    /// ★ F8-11, THE DEMOTER'S OWN ACKNOWLEDGEMENT (ruling PH80; the step 1 plan's §3.110 part A (b)): `DemoteAck`s from
+    /// a node that is not the demoter of their saga in `ReHomeDemoting` (the first destination, which the re-home
+    /// orders to demote). They move nothing. Example: System 7's late acknowledgement of the crossing's demote at fence
+    /// 2, while the re-home waits for the galaxy's answer to its order at fence 3.
+    pub(crate) demote_acks_foreign: u64,
     /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed
     /// their hand-over's run (from its first destination, while it waits in `Promoting` with no re-home). Example: the
     /// galaxy answers "no copy" to a player's promote because the gateway's link to it is cut and it made no copy.
@@ -974,6 +983,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn promote_acks_foreign(&self) -> u64 {
         self.promote_acks_foreign
+    }
+
+    /// ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (b)): `DemoteAck`s from a node that is not their saga's
+    /// demoter. They moved nothing.
+    #[must_use]
+    pub fn demote_acks_foreign(&self) -> u64 {
+        self.demote_acks_foreign
     }
 
     /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed

@@ -152,6 +152,19 @@ pub(crate) fn on_gateway_msg(
                 stats.attaches_deferred += 1;
                 return;
             };
+            // ★ F8-11 PART B (ruling PH80; the step 1 plan's §3.110 part B (f) and (g)): a copy of the session with
+            // another account is an earlier life's. The attach ends it as a log-out ends it, and answers nothing and
+            // makes no copy; the gateway's own retry makes the new account's copy after the old one left.
+            if ends_another_accounts_copy(
+                dots,
+                session,
+                account,
+                fence,
+                ctx.clock.local_tick.0,
+                stats,
+            ) {
+                return;
+            }
             // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 8a (i)): whether this attach makes the copy.
             let Dots(book, indexes) = &mut *dots;
             let fresh = !book.contains_key(&session);
@@ -448,6 +461,53 @@ pub(crate) fn say_the_player_is_here(
     );
 }
 
+/// ★ F8-11, THE WORD OF A SESSION NAMES ITS ACCOUNT (ruling PH80; the step 1 plan's §3.110 part B (f); D-PHYS-1
+/// (zzzzzz)): whether the copy of `session` here carries another account than the word's `account`. A session id names
+/// one login, so such a copy is the player of an earlier life of the gateway, whose new life gave the id again (by
+/// chance after F8-4, or by a defect). Each such word is counted (`session_words_other_account`) and answers nothing.
+/// Where its `fence` is not older than the copy's session fence, it ends that copy as a log-out ends it (the
+/// `DetachSession` arm): a granted copy departs, once (no input applies to it; its revoke is asked from the index of
+/// the copies that wait at the next tick, then at the retry interval; the head with no record removes it, F6-2); a copy
+/// that was never granted has no record at the directory and leaves at once. Where the word is older (a late word of
+/// the earlier life), nothing else changes. One lookup; no walk.
+///
+/// **Example.** A gateway's computer starts again under its number, and by chance the first login of its new life gets
+/// the session id of a player of its earlier life, whose body stands on the planet's shard. The new account's attach
+/// ends that body as a log-out ends it, and the gateway's next attach makes the new account's own player.
+fn ends_another_accounts_copy(
+    dots: &mut Dots,
+    session: SessionId,
+    account: AccountId,
+    fence: Fence,
+    now: u64,
+    stats: &mut StubStats,
+) -> bool {
+    let Some(dot) = dots
+        .0
+        .get_mut(&session)
+        .filter(|dot| dot.account != account)
+    else {
+        return false;
+    };
+    stats.session_words_other_account += 1;
+    if fence.is_stale_against(dot.session_fence) {
+        return true;
+    }
+    if dot.granted {
+        // A granted copy departs once: a word that comes again (the gateway retries its attach at each tick) asks
+        // nothing more, and the index asks for the revoke at the retry interval.
+        if !dot.departing {
+            dot.departing = true;
+            dots.1.waiting.join(session, now);
+        }
+    } else {
+        // No record at the directory (a login before its grant, a slot before its adopt): safe to drop now. NO remove
+        // message: a copy before its grant never emitted.
+        dots.0.remove(&session);
+    }
+    true
+}
+
 /// ADOPT a transfer-destination input slot — the body of `GatewayToShard::OpenInputSlot`, extracted so
 /// the lease-affirm drain replays a buffered slot through the IDENTICAL path (one adopt rule, two
 /// callers — Stage B2). Mints the adopt-Ghost dot, gates staleness, arms input from the owning
@@ -493,6 +553,14 @@ fn adopt_input_slot(
         );
         return;
     };
+    // ★ F8-11 PART B (ruling PH80; the step 1 plan's §3.110 part B (f) and (h)): a copy of the session with another
+    // account is an earlier life's. The slot ends it as a log-out ends it, and arms nothing and says nothing; the new
+    // player's hand-over then finds no copy here, and its run of "no copy" answers brings it to the live owner of the
+    // realm of its flushed place, where the gateway sends its slot again (F4). Checked before THE JOIN, so that the
+    // join never puts a body over the earlier life's copy.
+    if ends_another_accounts_copy(dots, session, account, fence, clock.local_tick.0, stats) {
+        return;
+    }
     // ★ THE JOIN (F4; see the doc above).
     let clientless = clientless_key(subject_entity);
     let lands_first = dots

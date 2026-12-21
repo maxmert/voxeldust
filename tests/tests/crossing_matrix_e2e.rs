@@ -98,9 +98,10 @@ use vd_tests::rigs::{
 };
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, RIG_TICK_HZ,
-    SHARD, SPARE, armed_crossing_redrive_budget, armed_request_ttl_ticks, armed_rows_life_ticks,
-    crossing_requests_refused, entity_head_node, hand_over_census, hand_over_sets,
-    hull_crossing_cluster_and, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
+    RigD3, SHARD, SPARE, armed_crossing_redrive_budget, armed_request_ttl_ticks,
+    armed_rows_life_ticks, crossing_requests_refused, dest_unreachable_resolutions,
+    entity_head_node, hand_over_census, hand_over_sets, hull_crossing_cluster_and,
+    hull_crossing_cluster_d3, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
     p2_cluster_cohost, p2_cluster_planet_in_system_and, plant_seed_neighbourhood_held,
     read_subject, realm_fence, rebuild_orchestrator_as, saga_states, start_shard,
     transient_refusals_on_orchestrator,
@@ -6246,5 +6247,294 @@ fn g_own_picture_e2e_b_a_planet_into_its_star_system_with_a_watcher_there() {
         subject,
         SHARD,
         DEST,
+    );
+}
+
+// ── ★ M17 (F8-11 part A; ruling PH80; the step 1 plan's §3.110 item 4 (8)): a late promote after a run of "no copy"
+// answers ──
+
+/// ★ M17's seed: the mesh's draw of the order between two lanes. The tape reads its events at each tick, never at a
+/// fixed tick.
+const M17_SEED: u64 = 0x0051_9380;
+
+/// The newest of `copies` that the orchestrator sent `to`: a promote of the subject `key`.
+fn newest_promote_to(copies: &[SentCopy], to: NodeId, key: DirectoryKey) -> Option<SentCopy> {
+    copies
+        .iter()
+        .rev()
+        .find(|copy| {
+            let promote = match postcard::from_bytes::<InterShardFlow>(&copy.bytes) {
+                Ok(InterShardFlow::Promote(cmd)) => cmd.subject == key,
+                _ => false,
+            };
+            (copy.from == ORCH) & (copy.to == to) & promote
+        })
+        .cloned()
+}
+
+/// Whether `node` holds a copy of the player `thing` that the directory granted.
+fn granted_on(topo: &mut Topology, node: NodeId, thing: EntityId) -> bool {
+    world_of(topo, node)
+        .resource::<vd_sim::stub::Dots>()
+        .0
+        .values()
+        .any(|dot| (dot.entity == thing) & dot.granted)
+}
+
+/// ★ [`a_player_leaves_system_7_on_the_mesh`] with the shipped cloud D-3 set armed (S0's H21; the reaper off, as in
+/// the sweep's rigs): each holder renews its leases, a shard whose lease is not confirmed past the grace pauses (F8-3),
+/// and a rule that reads a death acts only past the reassign horizon (F8-1).
+///
+/// ★ ADDED BY F8-11 (§3.110 item 9): M17 first ran on the test profile, whose leases are inert. There a shard that is
+/// only cut off is dead at the latch (the horizon 0), and nothing pauses it, so no rule can keep one holder in a cut.
+///
+/// Example: the galaxy's computer loses its link to the orchestrator for 20 s. On this mesh it pauses the player 3 s
+/// after its last confirmation, and the orchestrator gives the player to another computer only 7 s after the first
+/// failed message.
+fn a_player_leaves_system_7_on_the_cloud_mesh(seed: u64) -> (Leaver, MemStore) {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let stick = Stick::default();
+    let (cluster, store) = hull_crossing_cluster_d3(
+        &fabric,
+        8,
+        &[],
+        Some(RigD3::cloud_without_reaper(RIG_TICK_HZ)),
+    );
+    let (topo, _session, player) = boot_hull_rig(cluster, &fabric, &stick, 20.0, false);
+    stick.set(1);
+    let run = Leaver {
+        fabric,
+        topo,
+        stick,
+        key: DirectoryKey::Entity(player),
+        thing: player,
+        home: FROM_SYSTEM_7,
+        far: INTO_THE_GALAXY,
+        shards: HULL_RIG_SHARDS.to_vec(),
+        trace: Trace::default(),
+        most: 0,
+    };
+    (run, store)
+}
+
+/// The readings of M17's tape up to the re-home's commit.
+struct M17Window {
+    committed: Option<u64>,
+    answered: Option<u64>,
+    granted: Option<u64>,
+    promote: bool,
+    flipped: Option<u64>,
+    re_homed: Option<u64>,
+    state_then: Vec<String>,
+}
+
+impl M17Window {
+    /// Whether the tape had its window: the player leaves, the galaxy answers "no copy" 4 times, its copy is granted, a
+    /// kept promote flips it, and the re-home commits.
+    fn held(&self) -> bool {
+        self.committed.is_some()
+            & self.answered.is_some()
+            & self.granted.is_some()
+            & self.promote
+            & self.flipped.is_some()
+            & self.re_homed.is_some()
+    }
+}
+
+/// M17's tape up to the re-home's commit. After it, both links between the galaxy and the orchestrator are cut, and the
+/// stick turns inward, so that the player stays at System 7.
+fn m17_to_the_re_homes_commit(run: &mut Leaver) -> M17Window {
+    let (home, far, thing, key) = (run.home.node, run.far.node, run.thing, run.key);
+    hold_link(&run.fabric, GATEWAY, far, true);
+    run.fabric.keep_sent(MsgClass::Saga);
+    let (committed, _) = run.fly_to_the_commit();
+    let answered = run.until(400, |run| stats(&mut run.topo, far).promotes_no_copy >= 4);
+    hold_link(&run.fabric, GATEWAY, far, false);
+    let granted = run.until(100, |run| granted_on(&mut run.topo, far, thing));
+    hold_link(&run.fabric, far, ORCH, true);
+    let promote = newest_promote_to(&run.fabric.take_sent(), far, key);
+    if let Some(copy) = &promote {
+        let _ = run.fabric.send_again(copy);
+    }
+    let flipped = run.until(40, |run| simulates_on(&mut run.topo, far, thing));
+    hold_link(&run.fabric, ORCH, far, true);
+    let re_homed = run.until(400, |run| {
+        head_of(&mut run.topo, run.key).is_some_and(|record| record.authority.node() == home)
+    });
+    let state_then = saga_states(&mut run.topo);
+    run.stick.set(-1);
+    M17Window {
+        committed,
+        answered,
+        granted,
+        promote: promote.is_some(),
+        flipped,
+        re_homed,
+        state_then,
+    }
+}
+
+/// The re-homes by a run of "no copy" answers, as the orchestrator counts them.
+fn rehomes_by_a_run(run: &mut Leaver) -> (u64, u64) {
+    let sagas = world_of(&mut run.topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+    (
+        sagas.promote_no_copy_answers(),
+        sagas.promote_no_copy_rehomes(),
+    )
+}
+
+/// ★ M17 (F8-11 part A; §3.110 item 4 (8); written before its run; ★ CORRECTED BY §3.110 item 9): THE RED RUN OF
+/// (nnnnnn) ON THE MESH. A player flies out of System 7 into the galaxy with its stick held outward. The gateway's link
+/// to the galaxy is cut from before the commit, so the galaxy holds no copy and answers "no copy" to each promote; the
+/// orchestrator keeps its saga lane's copies. When the galaxy has answered "no copy" 4 times, the gateway's link heals.
+/// When the galaxy's copy is granted, the galaxy's link to the orchestrator is cut (its acknowledgement waits), and the
+/// newest kept promote goes again. When the galaxy simulates the player, the orchestrator's link to the galaxy is cut
+/// too (the order to demote waits). At the re-home's commit (the head names System 7) the stick turns inward, so that
+/// the player stays at System 7; 12 ticks later both links heal.
+///
+/// The claims: (1) at most one live shard simulates the player at each tick; (2) within 1 500 ticks of the heal the
+/// player is at System 7 with no hand-over open; (3) one re-home by the run of answers; (4) (ADDED by the correction)
+/// no rule of a death ends the wait: the galaxy's own answer ends it.
+///
+/// **Example.** A player walks from System 7 into the galaxy while the gateway's link to the galaxy is cut. The link
+/// heals just before the run of "no copy" answers ripens, so the galaxy's copy is granted, and a promote that was in
+/// flight flips it. The re-home gives the player back to System 7: System 7 must not take the player while the galaxy
+/// still simulates it.
+///
+/// Predicted on the scaffold (`95815390` with the new tests only): (1) FAILS (two shards: System 7 takes the player at
+/// the re-home's commit, and the galaxy holds it until the order lands); (2) and (3) PASS. After the build: each claim
+/// PASSES. Where the run ripens before the galaxy's flip, the tape has no window (the fixture fails), and the tape is
+/// written again before the build.
+///
+/// ★ CORRECTED BY F8-11 (§3.110 item 9; NOT PREDICTED): on the build, on the test profile's mesh, (1) FAILED (2
+/// shards): the orchestrator latched the cut-off galaxy dead 6 ticks after the commit, the reassign horizon there is 0
+/// (the renewals are off; F8-1), so the deadline 8 ticks after the commit ended the wait by the galaxy's death while
+/// the galaxy still simulated. The tape now runs on the shipped cloud D-3 set
+/// ([`a_player_leaves_system_7_on_the_cloud_mesh`]), and claim (4) checks that the short cut ends by the galaxy's own
+/// answer. Predicted on the build: each claim PASSES; under control (1) (the wait off), (1) FAILS.
+#[test]
+fn m17_a_late_promote_after_a_run_of_no_copy_answers_makes_no_second_holder() {
+    let label = "M17";
+    let (mut run, _store) = a_player_leaves_system_7_on_the_cloud_mesh(M17_SEED);
+    let (home, far) = (run.home.node, run.far.node);
+    let window = m17_to_the_re_homes_commit(&mut run);
+    let _ = run.until(12, |_| false);
+    hold_link(&run.fabric, far, ORCH, false);
+    hold_link(&run.fabric, ORCH, far, false);
+    let settled = run.until(1_500, |run| run.is_settled_at(home));
+    let (answers, rehomes) = rehomes_by_a_run(&mut run);
+    let deaths = dest_unreachable_resolutions(&mut run.topo);
+    println!(
+        "[{label}] reading: out after {:?} ticks; the galaxy's fourth \"no copy\" after {:?} more; its copy granted \
+         after {:?} more; a kept promote sent again {}; the galaxy simulated after {:?} more; the re-home's commit \
+         after {:?} more ({:?}); at System 7 with no hand-over open {settled:?} ticks after the heal, else live {:?}; \
+         the answers that armed a run {answers}, the re-homes by a run {rehomes}; the waits ended by a death {deaths}; \
+         at most {} live shards simulated the player",
+        window.committed,
+        window.answered,
+        window.granted,
+        window.promote,
+        window.flipped,
+        window.re_homed,
+        window.state_then,
+        saga_states(&mut run.topo),
+        run.most,
+    );
+    assert!(
+        window.held(),
+        "[{label}] the fixture: the player leaves, the galaxy answers \"no copy\" 4 times, its copy is granted, a kept \
+         promote flips it, and the re-home commits",
+    );
+    assert!(
+        run.most <= 1,
+        "[{label}] (1) at most one live shard simulates the player at each tick: {}",
+        run.most,
+    );
+    assert!(
+        settled.is_some(),
+        "[{label}] (2) within 1 500 ticks of the heal the player is at System 7 with no hand-over open: {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        rehomes, 1,
+        "[{label}] (3) one re-home by the run of answers"
+    );
+    assert_eq!(deaths, 0, "[{label}] (4) no rule of a death ends the wait");
+}
+
+/// ★ M17b (F8-11 part A; ADDED BY §3.110 item 9, written before its run): THE LONG CUT. M17's tape on the shipped cloud
+/// D-3 set, but both links between the galaxy and the orchestrator stay cut after the re-home's commit until System 7
+/// simulates the player, and 12 ticks more. The galaxy's own answer cannot come, so the wait ends by the galaxy's death
+/// past the reassign horizon (F8-1), and the galaxy pauses its copy before that (F8-3).
+///
+/// The claims: (1) at most one live shard simulates the player at each tick; (2) within 1 500 ticks of the heal the
+/// player is at System 7 with no hand-over open; (3) one re-home by the run of answers; (4) one rule of a death ends
+/// the wait, and the galaxy paused its copy before System 7 simulated the player.
+///
+/// **Example.** A player walks from System 7 into the galaxy, and the galaxy's computer loses its link to the
+/// orchestrator for 10 s just after a late promote flipped its copy. The galaxy stops the player 3 s after its last
+/// confirmation, and System 7 takes the player back about 7 s after the first failed message. At no tick do two
+/// computers move the player.
+///
+/// Predicted on the build: each claim PASSES (the galaxy pauses about 57 ticks after the commit, System 7 simulates
+/// about 150 ticks after it). Under control (1) (the wait off): (1) FAILS. Under control (3) (the death rule off): the
+/// fixture of the adopt fails (System 7 never simulates in 400 ticks).
+#[test]
+fn m17b_a_long_cut_ends_the_wait_after_the_first_destination_paused() {
+    let label = "M17b";
+    let (mut run, _store) = a_player_leaves_system_7_on_the_cloud_mesh(M17_SEED);
+    let (home, far, thing) = (run.home.node, run.far.node, run.thing);
+    let window = m17_to_the_re_homes_commit(&mut run);
+    let adopted = run.until(400, |run| simulates_on(&mut run.topo, home, thing));
+    let paused_then = stats(&mut run.topo, far).copies_paused;
+    let _ = run.until(12, |_| false);
+    hold_link(&run.fabric, far, ORCH, false);
+    hold_link(&run.fabric, ORCH, far, false);
+    let settled = run.until(1_500, |run| run.is_settled_at(home));
+    let (answers, rehomes) = rehomes_by_a_run(&mut run);
+    let deaths = dest_unreachable_resolutions(&mut run.topo);
+    let galaxy = stats(&mut run.topo, far);
+    println!(
+        "[{label}] reading: out after {:?} ticks; the galaxy's fourth \"no copy\" after {:?} more; its copy granted \
+         after {:?} more; a kept promote sent again {}; the galaxy simulated after {:?} more; the re-home's commit \
+         after {:?} more ({:?}); System 7 simulated {adopted:?} ticks after the commit, the galaxy's copies paused \
+         then {paused_then}; at System 7 with no hand-over open {settled:?} ticks after the heal, else live {:?}; the \
+         answers that armed a run {answers}, the re-homes by a run {rehomes}; the waits ended by a death {deaths}; the \
+         galaxy's paused copies fenced {}, resumed {}, kept {}; at most {} live shards simulated the player",
+        window.committed,
+        window.answered,
+        window.granted,
+        window.promote,
+        window.flipped,
+        window.re_homed,
+        window.state_then,
+        saga_states(&mut run.topo),
+        galaxy.paused_copies_fenced,
+        galaxy.paused_copies_resumed,
+        galaxy.paused_copies_kept,
+        run.most,
+    );
+    assert!(
+        window.held() & adopted.is_some(),
+        "[{label}] the fixture: the tape's window, and System 7 simulates the player within 400 ticks of the commit",
+    );
+    assert!(
+        run.most <= 1,
+        "[{label}] (1) at most one live shard simulates the player at each tick: {}",
+        run.most,
+    );
+    assert!(
+        settled.is_some(),
+        "[{label}] (2) within 1 500 ticks of the heal the player is at System 7 with no hand-over open: {:?}",
+        saga_states(&mut run.topo),
+    );
+    assert_eq!(
+        rehomes, 1,
+        "[{label}] (3) one re-home by the run of answers"
+    );
+    assert_eq!(
+        (deaths, paused_then >= 1),
+        (1, true),
+        "[{label}] (4) one rule of a death ends the wait, and the galaxy paused its copy first",
     );
 }
