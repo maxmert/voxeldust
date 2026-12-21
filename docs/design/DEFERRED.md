@@ -15651,6 +15651,13 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (yyyyy) N2, A PICTURE COPY STAYS AFTER ITS OWNER WENT DOWN (S0; RUN, 84 seeds; two pins red). Example: System 7 holds
   a picture copy of a player at its seam, and the shard that owned the player goes down. The copy stays still, and the
   players in System 7 see it. Class 4. Its cure (F8-7, NOT BUILT): a picture copy retires when its source goes silent.
+  ★ CURED BY F8-7 (2026-12-21, PH77's build; the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's
+  word): a picture copy (a retained ghost that its hold draws no more) asks for its thing's head at the renewal beat,
+  once in each period of the max grace; a head of a newer holder, or a head at the copy's own fence past its reassign
+  deadline, makes it a tombstone, which leaves after W (`stub/stale_picture.rs`). A crossing that lands on a tombstone
+  ends its life. The sweep's check reads a copy that a live holder registered at its fence as lawful (H30). RUN: the
+  five pins of N2's three forms PASS (red before), and the sweep's run 34 has no N2 line (98 seeds before). Its limits
+  stay registered (§3.107 item 7).
   (zzzzz) N3, A HULL LOST AT ITS PROMOTE (S0; RUN, 6 seeds; its pin red). Example: the orchestrator crashes for 36 ticks
   right after a hull's crossing from the galaxy into System 7 commits. The galaxy releases its copy, and System 7
   acknowledges the promote with no hull (`on_saga_promote` acknowledges a hull's key with no check): the hull is gone.
@@ -16289,6 +16296,25 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   by design, test for test; clippy and rustfmt clean at their first run. The cost (MEASURED): one demote 1.441 µs beside
   10 000 players (12.075 µs before).
   ⬜ NOT RUN: HR5's coverage of F7-9b, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH77's build; the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's word): F8-7,
+  A PICTURE COPY WHOSE REGISTRAR CAN END IT NO MORE (`stub/stale_picture.rs`: the asks at the renewal beat,
+  `picture_head_reads`; the answer at a foreign head, `picture_at_head`, with rule (b1), a newer holder, and rule (b2),
+  a lapsed registrar; the end of a tombstone's life at a crossing, `crossing_lands`; `Tombstones::holds`; four counters;
+  H30 in the sweep). (yyyyy) CURED. No field, arm, value or minor on the wire, no row and no new kind of message. The
+  first red run FAILED, NOT PREDICTED, by a defect of the test's rig (CORRECTED). The second: gates 1, 2, 3 and 5 FAILED
+  and gate 4 PASSED on the scaffold, the pins of gates 6 and 7 FAILED and the pin of gate 8 PASSED with H30 alone, as
+  predicted. After the build all PASS; the pins 24 PASS and N4's pin red by design; the sweep's run 34: 8 red seeds (N4
+  in 5, N3 in 3), no N2 line, each one with a registered item; the six controls FAILED as predicted (two more failures
+  NOT PREDICTED by name); vd-sim 974, vd-node 299, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 235
+  PASS and 4 red by design; the matrix 62 PASS and M4 (f) (the written count 55 FAILED AS WRITTEN); clippy and rustfmt
+  clean. The cost (MEASURED): 3.10 ns a copy at a beat with nothing due, 9.50 ns with all due.
+  (uuuuuuu) THE RENEWAL BEAT PASSES OVER THE BOOK THREE TIMES (F8-7, §3.107 item 9; MEASURED; class 4): the renewals,
+  F7-6's silent reads and F8-7's asks each pass over the shard's book of copies at each beat (each 10 ticks at 20 Hz).
+  F8-7's pass costs about 3.1 ns a copy with nothing due (31 µs a beat beside 10 000 copies); the other two passes were
+  not measured here. Its cure: one fused pass at the beat, or an index of the copies that are due at a beat (NOT BUILT).
+  Example: 10 000 players stand on the home planet, and at each beat the planet's shard passes over their copies three
+  times.
+  ⬜ NOT RUN: HR5's coverage of F8-7, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

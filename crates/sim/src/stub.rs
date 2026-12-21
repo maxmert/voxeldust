@@ -68,6 +68,8 @@ mod session;
 /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): a silent copy asks for its session's head.
 mod silent_copy;
 mod stale;
+/// ★ F8-7 (ruling PH77; the step 1 plan's §3.107): a picture copy whose registrar can end it no more becomes a tombstone.
+mod stale_picture;
 pub mod stand;
 mod stats;
 pub mod told;

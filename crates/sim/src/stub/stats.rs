@@ -922,4 +922,19 @@ pub struct StubStats {
     /// ★ F7-9 (ruling PH75; the step 1 plan's §3.105 part (b)): tombstones that left the book at the end of their life
     /// (a copy that held nothing of its thing, whose thing's holder is elsewhere).
     pub tombstones_ended: u64,
+    /// ★ F8-7 (ruling PH77; the step 1 plan's §3.107 item 3 (a); D-PHYS-1 (yyyyy), N2): the reads of a thing's head that
+    /// its picture copies sent at a renewal beat. Example: a player stands still near a seam after a crossing; the copy
+    /// that its source keeps asks once in each period of the max grace while it stays.
+    pub picture_heads_asked: u64,
+    /// ★ F8-7 (§3.107 item 3 (b1)): the picture copies that a head of a newer holder made tombstones. Example: a re-home
+    /// took a player to the planet's spare shard at fence 8; the source's copy at fence 7 starts its life as a tombstone.
+    pub stale_pictures_newer: u64,
+    /// ★ F8-7 (§3.107 item 3 (b2)): the picture copies that a head at their own fence, past its reassign deadline, made
+    /// tombstones. Example: the galaxy's shard lost a player in a crash; System 7's copy of the player starts its life as
+    /// a tombstone once the galaxy's record ran past its deadline.
+    pub stale_pictures_lapsed: u64,
+    /// ★ F8-7 (§3.107 item 3 (c)): the tombstones whose life ended because a crossing landed on them. Example: a player
+    /// walks back into the planet while the planet's old copy of the player is a tombstone; the copy stays, and the
+    /// return's promote finds it.
+    pub tombstones_ended_by_crossing: u64,
 }

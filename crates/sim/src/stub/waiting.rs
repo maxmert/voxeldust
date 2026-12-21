@@ -121,6 +121,11 @@ impl Tombstones {
         self.lives.end(session);
         self.state.remove(&session);
     }
+
+    /// ★ F8-7 (ruling PH77; the step 1 plan's §3.107 item 3): whether the copy of `session` is a tombstone now.
+    pub(crate) fn holds(&self, session: SessionId) -> bool {
+        self.state.contains_key(&session)
+    }
 }
 
 /// ★ THE END OF THE TOMBSTONES (part (b)): at the local tick `now`, each tombstone whose life `life` (W) is over leaves

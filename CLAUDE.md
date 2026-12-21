@@ -1074,6 +1074,30 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     with the close's rule (b)): class 4's F8-7, N2 ((yyyyy): a picture copy stays after its owner went down; the cure: a
     picture copy retires when its source goes silent), its design and gates first (the step 1 plan's §3.107), then its
     red run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+    ★ PH77's BUILD, F8-7 (2026-12-21; the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's word; no
+    new field or arm): A PICTURE COPY WHOSE REGISTRAR CAN END IT NO MORE BECOMES A TOMBSTONE (`stub/stale_picture.rs`:
+    at the renewal beat a picture copy, a retained ghost that its hold draws no more, asks for its thing's head once in
+    each period of the max grace, with no state; at a head with no lock that names another holder, (b1) a newer fence or
+    (b2) its own fence past the reassign deadline starts its life as a tombstone, which F7-9's end removes after W; A
+    CROSSING THAT LANDS ON A COPY ENDS ITS LIFE AS A TOMBSTONE; H30, the sweep's check of N2 reads a copy that a live
+    holder registered at its fence as lawful); N2 ((yyyyy)) CURED in its three forms (a lost registrar, a re-home at a
+    newer fence, the registrar's new life): the first red run FAILED, NOT PREDICTED, by a defect of the test's rig (its
+    demote met no crossing in flight, so F7-9's rule made a tombstone), CORRECTED; then each gate and pin FAILED or
+    PASSED on the scaffold as predicted, and after the build all PASS; the pins 24 PASS and N4's pin red by design;
+    ★ THE SWEEP's RUN 34: 8 red seeds (N4 in 5, N3 in 3; 105 before), no N2 line, each one with a registered item; the
+    six controls FAILED as predicted (two more failures NOT PREDICTED by name); vd-sim 974, vd-node 299, vd-harness 124
+    and vd-connection-plane 323 PASS; vd-tests whole 235 PASS and 4 red by design (228 and 9 before); the matrix 62 PASS
+    and M4 (f) (its written count 55 FAILED AS WRITTEN); clippy and rustfmt clean; THE COST MEASURED: 3.10 ns a copy at
+    a beat with nothing due (9.50 ns with all due), no byte a copy, one ask a picture copy in each 5 s; the design's "in
+    the pass that the beat makes already" CORRECTED (a pass of its own); registered (uuuuuuu) (the beat passes over the
+    book three times); owed: HR5's coverage, the cluster gates; NEXT: F8-8 (N4, (aaaaaa)), its design first.
+    ★ PH78 (2026-12-21, "Commit, push and proceed"): F8-7 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `61235d27` with no rebase; each "NOT COMMITTED" of F8-7 now reads "committed and pushed on PH78's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): class 4's F8-8,
+    N4 ((aaaaaa): a cut holds a player's crossing, the player crosses late, far past the seam, and the shard that the
+    player left keeps its picture copy far from its seam; the registered cure: the band's anchor at the seam), its
+    design and gates first (the step 1 plan's §3.108), which reads first where the band's anchor is set and what F8-6
+    and F8-7 already do for such a copy; then its red run; FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

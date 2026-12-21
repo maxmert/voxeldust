@@ -67,6 +67,9 @@ mod movement;
 /// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
 /// the reading G-PAUSE-COST.
 mod pause;
+/// ★ F8-7, A PICTURE COPY WHOSE REGISTRAR CAN END IT NO MORE (ruling PH77; the step 1 plan's §3.107 item 4):
+/// G-PICTURE-ASK, G-PICTURE-NEWER, G-PICTURE-LAPSED, G-PICTURE-HOLD, G-CROSSING-ENDS-TOMB and G-PICTURE-COST.
+mod picture;
 /// The ONE WRITER: a parent authoring its direct children's placements and every SL1 conversion built on it.
 mod pilot;
 mod placement;

@@ -397,7 +397,7 @@ pub(crate) fn land_occupant(
     match found {
         Some(session) => {
             let dot = dots.0.get_mut(&session).expect("just found");
-            apply_crossing(
+            let landed = apply_crossing(
                 dot,
                 arrival.transfer,
                 arrival.step_id,
@@ -409,6 +409,10 @@ pub(crate) fn land_occupant(
                 stats,
                 outbox,
             );
+            // ★ F8-7, PART (c) (ruling PH77; the step 1 plan's §3.107 item 3 (c)): the copy is this crossing's
+            // destination, so its life as a tombstone ends. Example: a player walks back into the planet while the
+            // planet's old copy of the player is a tombstone; the copy stays for the return's promote.
+            crate::stub::stale_picture::crossing_lands(&mut dots.1.tombs, session, landed, stats);
         }
         // The adopt grant has not flipped yet: buffer for the flip to drain (no journal/ack).
         None => pending.wait(
@@ -475,7 +479,7 @@ fn apply_crossing(
     config: &StubConfig,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
-) {
+) -> bool {
     if fence.is_stale_against(dot.entity_fence) {
         stats.crossings_stale += 1;
         tracing::warn!(
@@ -485,12 +489,15 @@ fn apply_crossing(
             entity_fence = ?dot.entity_fence,
             "crossing DROPPED as stale — below the dot's recorded authority fence"
         );
-        return;
+        return false;
     }
-    if applied.is_applied(transfer, step_id) {
+    // ★ F8-7 (ruling PH77; the step 1 plan's §3.107 item 3 (c)): whether the step lands on the copy now.
+    let landed = if applied.is_applied(transfer, step_id) {
         // A redelivery: the journal holds the step, so it is acknowledged again below and applied no second time.
+        false
     } else if dot.authority.step_is_late(fence) {
         stats.crossings_late += 1;
+        false
     } else {
         let _ = applied.journal_step(transfer, step_id);
         // Never trust the network: sanitize to finite at this ingress before storing. The crossing
@@ -519,7 +526,8 @@ fn apply_crossing(
         // and the dot renews and revokes its lease at the directory's fence after its promote.
         dot.entity_fence = fence;
         stats.crossings_applied += 1;
-    }
+        true
+    };
     outbox.push_flow(
         config.orchestrator,
         MsgClass::Saga,
@@ -528,6 +536,7 @@ fn apply_crossing(
             step_id,
         }),
     );
+    landed
 }
 
 /// Drain a crossing buffered before its dot adopted (1d.1): on the adopt grant-flip, apply the
@@ -548,7 +557,9 @@ pub(crate) fn drain_pending_crossing(
         return;
     };
     let dot = dots.get_mut(&session).expect("the just-adopted dot");
-    apply_crossing(
+    // A copy that its grant adopted just now is no tombstone (its grant changed its state), so the landing's answer is
+    // not read here.
+    let _ = apply_crossing(
         dot,
         crossing.transfer,
         crossing.step_id,

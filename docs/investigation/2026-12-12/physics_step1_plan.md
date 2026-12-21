@@ -16222,6 +16222,260 @@ pass); no method keeps the index; the rig's and the harness's checks not yet wir
   found it. After F7-9b it takes about 1.4 µs: it reads the index and finds the player's one copy. A burst of 100 such
   crossings in one tick takes about 0.14 ms in place of 1.2 ms.
 
+### 3.107 PH77: F8-7, N2 ((yyyyy)): a picture copy whose registrar can end it no more (2026-12-21; ruling PH77; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH78's word. PH77's word is "Commit, push and proceed", and its PROCEED is class
+4's F8-7: D-PHYS-1 (yyyyy), N2, a picture copy that stays after its owner went down. Its order (§3.87 item 8): its
+design and gates first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any
+run of the build. Item 9 holds the runs. Each fact is read in the code on `61235d27` and NOT RUN, unless it says RUN.
+F8-7 adds no field, no arm and no minor on the wire, no row in a store, and no new data crosses a realm, so no part asks
+SL6.
+
+**1. The owner's conditions, and how F8-7 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-7 changes no law of motion. Its rules read a copy's own
+  authority and its thing's head in the directory. They name no kind of thing and no kind of realm (HR2), so they act
+  the same way on a player's copy at a planet's, a star system's, a galaxy's or a hull's shard. Today only a player
+  makes such a copy (a hull and a loose thing make none, PH42).
+- PH57 and PH61, robust and scalable: each copy that a registrar can end no more leaves, by one rule for each of its
+  forms (item 2 (b)). No step passes over the copies at each tick: the asks ride the renewal beat's own pass over the
+  copies (as F7-6's asks do), and an answer reads the copies of its own thing by the book's index (F7-9b).
+- PH35, durable and performant: item 5.
+- PH44, seamless: no rule acts on a copy that is still drawn (its hold is open), and a return that lands on a copy keeps
+  it (part (c)).
+
+**2. The facts that the design reads** (read in the code on `61235d27`, NOT RUN, unless it says RUN).
+- (a) THE PICTURE COPY (S1.9 part 3; `stub/ghost.rs`): at its own demote a source turns its copy into a retained ghost
+  (`Authority::Ghost { source_fence, since_tick }`, granted, not departing; `is_retained_ghost`), with the hand-over's
+  fence and the shard's local tick. It is drawn only while its hold (`HoldRole::Source`) is open. After the hold closes,
+  it stays as the return target of its thing. The destination (the REGISTRAR) keeps one entry of it
+  (`GhostColliderRegistration`, at the promote's fence) and ends it by a delete (`GhostFlow::Despawn`) at the band exit
+  or when its own copy of the thing leaves (`watch_copy`). The delete removes only a copy at the delete's own fence
+  (`copy_of_crossing`). A head with no record removes it (F6-2). Nothing else ends it.
+- (b) N2's THREE FORMS (RUN: the sweep's run 33, its two pins, and the four live lines traced at the trace level 3). Run
+  33 has 101 N2 lines in 98 seeds.
+  - FORM 1, THE REGISTRAR LOST THE THING (97 lines, each an ended player, and the two pins): the registrar crashed or
+    died after the hand-over ended, and the thing's bytes were only in its memory ((cc), P7). Its entry is lost, and the
+    thing's record names it at the copy's fence and lapses: no copy renews it (fact (d)). Example: the N2 pin of the
+    crash (hull seed 0x5eed00067): the galaxy's shard crashes at tick 661 for 40 ticks, and System 7 keeps a copy of the
+    walker at fence 6 to the end of the run.
+  - FORM 2, A RE-HOME AT A NEWER FENCE (2 lines: planet seeds 0x4eed00105 and 0x4eed00035): the destination died inside
+    the hand-over, and a re-home took the thing to the destination realm's new shard at a newer fence. The new holder
+    registered the source's copy at the NEW fence (`register_and_spawn_source_ghost` takes `cmd.new_fence`), so its
+    delete can never meet the copy's own fence (fact (c)). A real leak, older than F8-7 (since D-37's re-home and S1.9
+    part 3). Example (0x4eed00105, RUN): the destination dies at tick 1123, the source demotes the walker at fence 7 at
+    tick 1125, the spare takes the walker at fence 8 at tick 1279, and the source keeps `Ghost { source_fence: 7 }` to
+    the end of the run. The minimizer's smallest tape: the destination's death at its Swapping step after tick 1066.
+  - FORM 3, THE REGISTRAR'S NEW LIFE AT THE SAME FENCE (2 lines: hull seed 0x5eed000b3 and planet seed 0x4eed0008f): the
+    destination crashed inside the hand-over, and its new life took the thing at the SAME fence by the promote, which
+    registered the copy again (`promote_apply`). The copy is S1.9 part 3's lawful return target: the walker stands 3.0 m
+    (and the second player 6.0 m) from the seam. The sweep's N2 check reads only "the owner at the copy's fence went
+    down", so it calls this copy red: a fault of the check. The minimizer's smallest tape of 0x5eed000b3: System 7's
+    shard crashes at tick 1160 for 38 ticks.
+- (c) THE DELETE'S FENCE: `remove_retained_ghost` removes a ghost whose source fence EQUALS the delete's fence, and a
+  re-home's entry carries the re-home's own fence. So after a re-home at a newer fence no delete ends the source's copy.
+- (d) A PICTURE COPY RENEWS NO LEASE: its authority's fence is the hand-over's, and its `entity_fence` stays at the
+  fence where it last held the thing, so `renews_its_lease` is false. So the record of a registrar that lost the thing
+  lapses (RUN: H2 accounts that record in each form-1 line).
+- (e) THE RENEWAL BEAT (`realm_head::request_pending_grants`): with D-3's renewals on, a shard passes over its copies at
+  each renewal beat to renew their leases, and F7-6's silent copies ask there. With the renewals off (the unit rigs and
+  the pre-D-3 configs) the beat never comes.
+- (f) A RETURN THAT LANDS ON A COPY (`crossing_receive::land_occupant`): a crossing lands on the granted copy that does
+  not depart, a retained ghost included, and stores its pose alone. The copy's tombstone state (`TombState`: its
+  authority, its grant and its adopt) stays the same until the promote flips it. So a tombstone whose life ends between
+  a return's landing and its promote leaves, and the promote finds no copy (NOT RUN; gate 5 runs it with F7-4's
+  tombstone).
+- (g) THE SOURCE'S LATCH: the source clears its crossing latch (`RequestInFlight`) at its own demote, so after the
+  demote only the hold marks a copy that is still drawn.
+- (h) THE DIRECTORY'S HEAD: `DirectoryReply::Head { Entity, Some(record) }` carries the holder, the fence, the lease's
+  end (`lease_expires`, in the universe's ticks) and the lock of a hand-over in flight (`in_transfer`). Any shard may
+  ask it (`HeadRead { Entity }`); F8-3's pause and F7-9's waiting copies do.
+
+**3. The parts** (the track's decisions under PH30; module `stub/stale_picture.rs`).
+- (a) THE ASK: at each renewal beat, while the realm is not paused, each PICTURE COPY that is due asks for its thing's
+  head (`HeadRead { Entity }`). A picture copy is a retained ghost (fact (a)) that adopts nothing, whose hold is closed
+  and that is no tombstone. It is due at the first beat of each period of the max self-fence grace
+  (`max_self_fence_grace_ticks`) that starts at its own start tick plus that grace: its age `a = now − since` meets `a ≥
+  G` and `(a − G) mod G < I` (G the grace, I the renewal interval; a window of I ticks holds one beat). So a copy that
+  its registrar ends within G ticks never asks, and a copy that stays asks once in each G ticks (5 s at 20 Hz). No field
+  is new: the schedule reads the copy's own start tick. G = 0 asks nothing. Counted by `picture_heads_asked`.
+- (b) THE ANSWER: at a head of the thing that names another holder, with no lock, each picture copy of the thing here
+  starts its life as a tombstone (F7-9's `Tombstones`) where:
+  - (b1) A NEWER HOLDER: the head's fence is newer than the copy's own (form 2, and a chain whose middle registrar went
+    down); counted by `stale_pictures_newer`;
+  - (b2) A LAPSED REGISTRAR: the head's fence is the copy's own, D-3's renewals are on, and the shard's universe tick is
+    past the record's reassign deadline (`lease_expires + max_self_fence_grace_ticks`) (form 1); counted by
+    `stale_pictures_lapsed`.
+  A locked head, a head that names this shard, and any other head change nothing; the copy asks again in its next
+  period.
+  F7-9's end removes the copy W ticks later where its state is the same. A head with no record keeps F6-2's rule.
+- (c) A CROSSING THAT LANDS ON A COPY ENDS ITS LIFE AS A TOMBSTONE (`land_occupant`'s arm that finds the copy): the copy
+  is that crossing's destination, and its promote or its own rules decide it. This closes fact (f) for each tombstone
+  (F7-4's, F7-9's and F8-7's). Counted by `tombstones_ended_by_crossing`.
+- (d) H30, THE SWEEP'S N2 CHECK READS THE REGISTRAR (a correction of the check, stated before its run): a picture copy
+  whose fence's owner went down is no N2 where a live shard that simulates the thing holds the copy's entry at the
+  copy's own fence (form 3). The live branch's distance check still reads that copy (a copy past the seam's reach stays
+  red).
+
+**4. The gates** (each one written before its run, with its prediction on `61235d27` with the scaffold). The scaffold:
+the module with its three functions and no rule in them, the counters, the tombstones' `holds`, and the calls wired.
+- vd-sim (new, `stub/tests/picture.rs`; the rig arms the renewals at 10 ticks and the max grace at 100 ticks; the player
+  logs in at fence 1 and its source demotes it at fence 2 at the local tick 20; the hold is inert unless a case arms
+  it):
+  - 1. G-PICTURE-ASK: (i) the copy asks `HeadRead { Entity }` once at the beat 120, never before, never at 130 to 210,
+    and once at 220; (ii) with the renewals off it asks nothing to the tick 400; (iii) with its hold open (a hold of 1
+    000 ticks) it asks nothing to the tick 400; (iv) a copy in a tombstone life asks nothing; (v) while the realm is
+    paused it asks nothing. PREDICTED on the scaffold: (i) FAILS (no ask), (ii) to (v) PASS. After the build: all PASS.
+  - 2. G-PICTURE-NEWER, on a star system's and a planet's shard kind with equal readings (HR4): a head of the thing that
+    names another node at fence 3 with no lock comes at the tick 30, and W + 1 ticks later the copy is gone (counted by
+    `stale_pictures_newer` once). Two more cases: the same head locked, and a head at fence 2 with a live lease; in each
+    the copy stays after W + 1 ticks. PREDICTED on the scaffold: the first case FAILS (the copy stays), the two others
+    PASS. After the build: all PASS.
+  - 3. G-PICTURE-LAPSED, on both kinds: a head at fence 2 that names another node, its lease ended more than the max
+    grace before the shard's universe tick; W + 1 ticks later the copy is gone (`stale_pictures_lapsed` once). Two more
+    cases: the same head with the renewals off, and a lease within its deadline; the copy stays. PREDICTED on the
+    scaffold: the first case FAILS, the two others PASS. After the build: all PASS.
+  - 4. G-PICTURE-HOLD: with the hold open (1 000 ticks), a newer head comes; W + 1 ticks later the copy is still there.
+    PREDICTED: PASS on the scaffold and after the build (control (6) makes it fail).
+  - 5. G-CROSSING-ENDS-TOMB, on both kinds (part (c)): an owned copy at fence 1 meets a head that names another node at
+    fence 2, so F7-4's stale rule makes it a ghost and starts its tombstone life; a return's crossing at fence 3 lands
+    on it W − 2 ticks later, and its promote at fence 3 comes at W + 2. The copy is owned at fence 3 at the end.
+    PREDICTED on `61235d27`: FAILS (the tombstone left at W, and the promote found no copy). After the build: PASSES.
+- vd-tests (the sweep, `crossing_sweep_e2e.rs`; a seed runs in about 0.1 to 0.8 s):
+  - 6. The pins that N2 holds red: the N2 pin of the crash (hull 0x5eed00067), the N2 pin of the death (planet
+    0x4eed0000e) and N5's pin of the galaxy's crash (hull 0x5eed000d0, red by N2 alone since F7-1). PREDICTED: they FAIL
+    on the scaffold (RUN on `61235d27`: each red by N2) and PASS after the build.
+  - 7. NEW PIN, N2 AT A RE-HOME (form 2; planet 0x4eed00105, the destination's death at its Swapping step after tick
+    1066). PREDICTED: FAILS on the scaffold (N2), PASSES after the build.
+  - 8. NEW PIN, THE OWNER'S NEW LIFE KEEPS THE COPY (form 3; hull 0x5eed000b3, System 7's shard crashes at tick 1160 for
+    38 ticks). PREDICTED: FAILS on `61235d27` without H30 (N2), PASSES with H30 alone (on the scaffold), and PASSES
+    after the build.
+  - 9. THE SWEEP's RUN 34 (run 33's 600 seeds): no N2 line; 8 red seeds (N4 in 5, N3 in 3), each with a registered item.
+    The asks add messages, and the fabric draws each delivery from one seeded stream, so the timing moves: the band is 8
+    ± 8 red seeds, and each new red seed is explained.
+- The reading (vd-sim, `#[ignore]`, a release build, five runs, the middle one the reading):
+  - 10. G-PICTURE-COST: the ask's pass at one beat over a book of 10 000 copies: (i) all owned, (ii) all picture copies
+    not yet due, (iii) all picture copies due. PREDICTED: (i) and (ii) at most 10 ns a copy; (iii) at most 200 ns a copy
+    (the asks' messages).
+- The older suites, after the build: vd-sim whole, vd-node, vd-harness, vd-connection-plane, the matrix, the pins,
+  vd-tests whole, clippy and the format. PREDICTED: vd-sim 968 and the new gates PASS; vd-node 299, vd-harness 124 and
+  vd-connection-plane 323 PASS; the matrix 55 PASS and M4 (f) as registered; the pins 24 PASS (19, the three of gate 6,
+  and the two new ones) and N4's pin red by design; vd-tests whole: each test as before, except the five pins of gates 6
+  to 8, which PASS, and the sweep's parts whose seeds are all green, which PASS.
+
+**5. The cost, and what a crash loses.**
+- NO STATE IS NEW: the schedule reads the copy's own start tick, and a started life is an entry of F7-9's tombstones, as
+  before. A copy costs no byte more.
+- THE ASKS: one `HeadRead { Entity }` and its reply for each picture copy in each period of the max grace (100 ticks at
+  20 Hz) after its first; none for a copy that its registrar ends within one period (a normal band exit). Example: 1 000
+  players stand still near seams for an hour after their crossings: 10 asks a tick to the orchestrator, against 1 000
+  renewals a tick for 10 000 owned copies.
+- THE PASS: one test of each copy at each renewal beat, in the pass that the beat makes already (gate 10). The answer
+  reads the copies of its own thing by the book's index.
+- WHAT A CRASH LOSES: a shard: the copies and the tombstones are in RAM, as before, and a restart drops them. The
+  orchestrator: an ask or an answer is lost, and the copy asks again in its next period. A gateway: nothing changes.
+
+**6. The controls** (each one predicted before its run, after the build).
+- (1) Rule (b1) off: gate 2's first case FAILS; gate 7's pin is red by N2.
+- (2) Rule (b2) off: gate 3's first case FAILS; the three pins of gate 6 are red by N2.
+- (3) The ask off: gate 1 (i) FAILS; the pins of gate 6 are red by N2 (no other step asks for those heads).
+- (4) Part (c) off: gate 5 FAILS.
+- (5) H30 off: gate 8's pin is red by N2.
+- (6) The hold's test off (at the ask and at the answer): gate 4 FAILS.
+
+**7. What stays registered.**
+- With the renewals off (the unit rigs, a pre-D-3 config) the copies ask nothing and rule (b2) does not act; rule (b1)
+  acts at any head that comes.
+- A copy whose registrar is paused past its deadline (F8-3) leaves after W, and a copy of a chain leaves one period
+  after its thing went past the registrar: a later return into its realm then takes the ordinary crossing (no loss: the
+  copy holds nothing). Example: a player walks from a planet into System 7 and on into the galaxy, and stays at System
+  7's seam for a minute; the planet's copy leaves after about 18 s, and the player's later walk back into the planet
+  builds a new copy there from the crossing.
+
+**8. The order of the work.**
+- The scaffold and the gates; the red runs on the scaffold (gates 1 to 8; gate 9 is run 33); the build (the three parts
+  and H30); the gates, the reading, the controls, the older targeted tests, the sweep's run 34, clippy and the format;
+  then the records.
+
+**9. The build and its runs.** (Written after the runs; COMMITTED AND PUSHED on PH78's word.)
+- THE BUILD (the track's decisions under PH30): `stub/stale_picture.rs` holds the three rules of item 3. The asks run at
+  the renewal beat in `realm_head::request_pending_grants`, after F7-6's silent reads. The answer runs in the arm of a
+  foreign head of `realm_head::on_directory_reply`, after F7-4's stale rule and F7-9's rule (c2). The end at a crossing
+  runs in `crossing_receive::land_occupant` (`apply_crossing` now returns whether its crossing landed; the drain of a
+  buffered crossing ignores the answer). Beside them: `waiting::Tombstones::holds`, the counters `picture_heads_asked`,
+  `stale_pictures_newer`, `stale_pictures_lapsed` and `tombstones_ended_by_crossing`, and H30 in the sweep
+  (`registered_by_a_live_holder`, read inside N2's check). No field, arm, value or minor on the wire, no row in a store,
+  no new kind of message, and no new data crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is
+  named.
+- TWO CORRECTIONS OF THIS SECTION (no ruling changes): (a) the section was first written after Appendix A; it stands
+  before part 4 now, as each section of part 3. (b) Item 5 said that the asks' test runs "in the pass that the beat
+  makes already". The beat passes over the book already (the renewals, and F7-6's silent reads), and the asks' test is a
+  pass of its own of the same form at the same beat. Its cost is the reading 10 below.
+- ★ THE FIRST RED RUN FAILED, NOT PREDICTED, BY A DEFECT OF THE TEST'S RIG: gate 4 FAILED, and the first cases of gates
+  2 and 3 found the copy gone with no count. The rig's demote met no crossing of the player in flight at the source. So
+  F7-9's fact (c1) read the demote as F6-1's order to a former holder and started the copy's life as a tombstone at the
+  demote, and the copy left W ticks later. CORRECTED before the second run: the rig latches the player's crossing (the
+  hand-over 7) at the source before the demote, as a source holds it. No line of the game changed for it.
+- THE SECOND RED RUN (on `61235d27` with the scaffold): gate 1 (i) FAILED (no ask), the first cases of gates 2 and 3
+  FAILED (the copy stays), gate 5 FAILED (the tombstone left at W, and the return's promote found no copy), and gate 4
+  PASSED: each one as predicted. Gate 1's cases (ii) to (v) and the other cases of gates 2 and 3 were not reached,
+  because a test stops at its first failed check; they ran after the build. The pins on the scaffold: the three pins of
+  gate 6 and the new pin of gate 7 FAILED by N2, and the new pin of gate 8 PASSED with H30 alone: each one as predicted.
+  Gate 8's red on `61235d27` without H30 is the minimizer's own run (its smallest tape for N2).
+- WRITTEN BEFORE THEIR FIRST RUN, BESIDE THE GATES: G-PICTURE-ASK's test checks more than its written form (the asks at
+  the beats 120, 220 and 320 and at no other tick to 400). Its case (v) arms the pause after the demote, so the realm
+  pauses at the tick 21 while the copy is a picture copy. The schedule has a check of its own
+  (`g_picture_ask_the_schedule`: one beat in each period from the first; a grace of 0 is never due; a start after the
+  beat is not due). It PASSED on the scaffold and after the build.
+- AFTER THE BUILD: gates 1 to 5 and the schedule's check PASS; gates 2, 3 and 5 run on a star system's and a planet's
+  shard kind, and the readings of gates 2 and 3 are equal on both (HR4). The pins: 24 PASS and N4's pin red by design
+  (L4, the far picture), as predicted. ★ THE SWEEP's RUN 34 (run 33's 600 seeds): 8 red seeds, N4 in 5 and N3 in 3, each
+  one with a registered item, and no N2 line, as predicted (8 ± 8). No seed is newly red. The 97 seeds of N2 alone are
+  green, and 0x5eed0001b keeps its N3 alone.
+- THE CONTROLS (each one predicted before its run): (1) rule (b1) off: gate 2 FAILED, and gate 7's pin is red by N2. (2)
+  Rule (b2) off: gate 3 FAILED, and the three pins of gate 6 are red by N2. (3) The ask off: gate 1 FAILED at (i), and
+  the three pins of gate 6 are red by N2; ★ gate 7's pin is red by N2 too (NOT PREDICTED by name: no other step sends
+  the old source the thing's head after a re-home either). (4) Part (c) off: gate 5 FAILED. (5) H30 off: gate 8's pin is
+  red by N2. (6) The hold's test off: gate 4 FAILED; ★ gate 1 FAILED at (iii) too (NOT PREDICTED by name: the copy that
+  its hold draws asked at 120, 220 and 320). Each file was restored after its control and checked byte for byte.
+- A CHANGE AFTER THE RUNS (stated before the older suites): the call of the asks carried a test that the realm is not
+  paused. The beat's arm runs only while the realm holds its lease, and a paused realm holds none (F8-3), so that test
+  never acted. It is removed, and the comment states the reason. The gates ran again on the final code and PASS; the
+  older suites, the pins and run 34 ran again on the final code (below).
+- ★ THE READING 10, G-PICTURE-COST (a release build; five runs, the middle one the reading; another session also loaded
+  the machine): one pass at a beat beside 10 000 copies costs (i) all owned 3.10 ns a copy (3.06 to 3.40), (ii) all
+  picture copies not yet due 3.82 ns (3.67 to 4.04), (iii) all picture copies due 9.50 ns (9.17 to 9.80), with 10 000
+  asks a pass: inside the prediction (10, 10 and 200 ns). The reading counts the pass and the asks' values, not their
+  encoding into the outbox (NOT MEASURED).
+- THE OLDER SUITES on the final code: vd-sim 974 PASS (968 and the six new tests), vd-node 299, vd-harness 124 and
+  vd-connection-plane 323 PASS, as predicted. The release run of the sweep file's pins and pinned cells: 31 PASS and
+  N4's pin red by design (the pins alone: 24 PASS). Run 34 again: the same 8 red seeds and items, and its log is the
+  first run's line for line in sorted order (apart from the thread ids, the wall clock and cargo's own lines). vd-tests
+  whole: 235 PASS and 4 red by design (N4's pin, the matrix's M4 (f) and the two registered reds of
+  `frame_conversion_e2e`; 228 PASS and 9 red before). Each test is as before, except the five pins of gates 6 to 8 and
+  the planet rig's sweep parts 1 and 3 (their seeds are all green now), which PASS, as predicted. ★ The matrix: 62 PASS
+  and M4 (f) red as registered, the same as on `61235d27`; the written count (55 PASS) FAILED AS WRITTEN: it was F7-5's
+  count, and the matrix had 63 cells before F8-7. Clippy (`-D warnings` on the five crates and on vd-bins) and rustfmt
+  are clean at their first run. After the runs two comments were corrected: the new pin of gate 7 named the walk's
+  direction the wrong way (in its tape the walker goes from System 7 down into the planet, and the planet's shard dies),
+  and the module's note of its cost repeated item 5's sentence. Only comment lines changed, and both crates compile and
+  are formatted.
+- THE COST AND THE CRASH: no byte a copy (the schedule reads the copy's own start tick). At each renewal beat (each 10
+  ticks at 20 Hz), one more pass over the book: about 31 µs beside 10 000 copies with nothing due, so about 3 µs a tick.
+  One ask and its reply for each picture copy in each period of the max grace (100 ticks) after its first. A crash: a
+  shard loses its copies and its tombstones with its RAM, as before; the orchestrator loses an ask or an answer, and the
+  copy asks again in its next period; a gateway changes nothing.
+- Registered: item 7's limits (with the renewals off the copies ask nothing and rule (b2) does not act; the copy of a
+  paused registrar leaves after W; the copy of a chain leaves one period after its thing went past its registrar). NEW,
+  (uuuuuuu): the renewal beat passes over the book three times (the renewals, F7-6's silent reads and F8-7's asks),
+  about 3 ns a copy each with nothing due; one fused pass, or an index of the copies due at a beat, is a later cure of
+  class 4 (NOT BUILT). (yyyyy) CURED. Owed: HR5's coverage of F8-7, and the cluster gates (B74). NEXT (§3.88 section 9):
+  F8-8, N4 ((aaaaaa): a far picture after a late crossing), its design first.
+- **Example.** A player walks from System 7 down into the home planet's realm, and then the planet's computer dies for
+  good. The orchestrator lands the player on the planet's spare computer at fence 8. System 7's computer still holds its
+  picture copy of the player at fence 7, at the planet's edge. Before F8-7 that frozen picture stayed there for the rest
+  of the session. Now the copy asks for the player's head once in each 5 s. When the head names the spare at the newer
+  fence, the copy leaves about 13 s later.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

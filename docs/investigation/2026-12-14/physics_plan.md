@@ -577,6 +577,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   step 1 plan's §3.88 section 9 item 6): F8-7, F8-8, F8-9 and F8-10, about 14 registered items that the close's rule (b)
   also needs, the close, the owner's questions Q1 to Q4; NEXT: class 4, F8-7 (N2, (yyyyy)), its design first (the step 1
   plan's §3.107), then its red run.
+- ★ PH77's BUILD, F8-7 (the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's word): a picture copy
+  whose registrar can end it no more asks for its thing's head at the renewal beat, and a newer holder or a lapsed
+  registrar makes it a tombstone, which leaves after W; a crossing that lands on a tombstone ends its life. N2 ((yyyyy))
+  cured: the sweep's run 34 has no N2 line. No new field, arm or message kind. Registered (uuuuuuu). NEXT: F8-8 (N4,
+  (aaaaaa)), its design first. ★ PH78 ("Commit, push and proceed"): F8-7 COMMITTED and PUSHED; NEXT: class 4, F8-8 (N4,
+  (aaaaaa): a far picture after a late crossing), its design first (the step 1 plan's §3.108), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -803,6 +809,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH76's BUILD, F7-9b (the step 1 plan's §3.106; NOT A RULING; COMMITTED AND PUSHED on PH77's word): (qqqq)'s first
    part cured (the book's index by the thing). NEXT: class 4, F8-7. ★ PH77 ("Commit, push and proceed"): F7-9b COMMITTED
    and PUSHED.
+   ★ PH77's BUILD, F8-7 (the step 1 plan's §3.107; NOT A RULING; COMMITTED AND PUSHED on PH78's word): N2 ((yyyyy))
+   cured (a picture copy asks for its thing's head, and leaves after a newer holder or a lapsed registrar). NEXT: F8-8.
+   ★ PH78 ("Commit, push and proceed"): F8-7 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

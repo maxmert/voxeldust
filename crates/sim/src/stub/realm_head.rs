@@ -147,6 +147,8 @@ pub(crate) fn request_pending_grants(
     pause: Res<crate::stub::pause::RealmPause>,
     // ★ F7-6: a copy whose crossing is in flight here does not ask (its hand-over decides where its thing is).
     in_flight: Res<RequestInFlight>,
+    // ★ F8-7 (ruling PH77; the step 1 plan's §3.107 item 3 (a)): a copy that its hold still draws asks nothing.
+    holds: Res<HandoffHolds>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
@@ -271,6 +273,25 @@ pub(crate) fn request_pending_grants(
                 for op in crate::stub::silent_copy::silent_session_reads(
                     &mut dots.0,
                     &in_flight,
+                    &config,
+                    clock.local_tick,
+                    &mut stats,
+                ) {
+                    outbox.push_flow(
+                        config.orchestrator,
+                        MsgClass::Saga,
+                        &InterShardFlow::Directory(op),
+                    );
+                }
+                // ★ F8-7, A PICTURE COPY ASKS FOR ITS THING'S HEAD (ruling PH77; the step 1 plan's §3.107 item 3 (a)): at
+                // the same beat, each thing whose picture copy here is due is asked for once; the answer's rule is
+                // `stale_picture::picture_at_head`. A paused realm holds no lease here, so it asks nothing (its link to
+                // the orchestrator is the fault). Example: a player stands still in System 7, 3 m from the planet's seam;
+                // the planet's copy of the player asks once in each 5 s.
+                for op in crate::stub::stale_picture::picture_head_reads(
+                    &dots.0,
+                    &dots.1.tombs,
+                    &holds,
                     &config,
                     clock.local_tick,
                     &mut stats,
@@ -1419,6 +1440,13 @@ pub(crate) fn on_directory_reply(
                     in_flight,
                     dots,
                     clock.local_tick.0,
+                );
+                // ★ F8-7 (ruling PH77; the step 1 plan's §3.107 item 3 (b)): a picture copy of the thing whose registrar
+                // this head shows can end it no more (a newer holder, or its own fence past its reassign deadline) starts
+                // its life as a tombstone. Example: a re-home took a player to the planet's spare shard at fence 8; this
+                // shard's copy at fence 7 leaves after the rows' life.
+                crate::stub::stale_picture::picture_at_head(
+                    entity, &record, config, clock, holds, dots, stats,
                 );
             }
         }

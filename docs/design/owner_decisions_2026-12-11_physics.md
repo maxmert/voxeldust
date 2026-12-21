@@ -4338,3 +4338,82 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example (N2, as registered): System 7 holds a picture copy of a player at its seam, and the shard that owned the
   player goes down. The copy stays still, and the players in System 7 see it. F8-7's aim: the copy leaves when its
   source goes silent.
+
+### PH77's build: F8-7, N2 ((yyyyy)): a picture copy whose registrar can end it no more (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH78's word)
+
+- The track's build under PH77's PROCEED (the step 1 plan's §3.107). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data
+  crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is named.
+- ★ THE DESIGN'S FACTS (§3.107 item 2): at its own demote a source keeps its copy of the thing as the thing's return
+  target (a retained ghost). Only the copy's registrar, the shard that took the thing from it, ends that copy: by a
+  delete at the band exit, or when its own copy of the thing leaves. N2 has three forms, each one RUN in run 33: the
+  registrar lost the thing (a crash or a death, (cc)); a re-home took the thing to another shard at a newer fence, whose
+  delete never meets the copy's own fence; the registrar's new life took the thing again at the same fence and
+  registered the copy again (then the copy is lawful, and the sweep's check was falsely red).
+- ★ (a) THE ASK: at the renewal beat a picture copy (a retained ghost that adopts nothing, that its hold draws no more,
+  and that is no tombstone) asks for its thing's head once in each period of the max self-fence grace, from its own
+  start tick plus that grace. The schedule reads the copy's own start tick, so it keeps no state.
+- ★ (b) THE ANSWER: at a head with no lock that names another holder, a picture copy starts its life as a tombstone
+  where (b1) the head's fence is newer than the copy's own (a newer holder), or (b2) the head's fence is the copy's own,
+  D-3's renewals are on, and the record ran past its reassign deadline (a lapsed registrar). F7-9's end removes it W
+  ticks later.
+- ★ (c) A CROSSING THAT LANDS ON A COPY ENDS ITS LIFE AS A TOMBSTONE: the copy is that crossing's destination, and its
+  promote decides it. Before, a tombstone could leave between a return's landing and its promote.
+- ★ (d) H30, THE SWEEP'S CHECK OF N2 CORRECTED: a copy that a live shard which simulates the thing registered at the
+  copy's own fence is no stale picture.
+- THE RUNS: the first red run FAILED, NOT PREDICTED, by a defect of the test's rig: its demote met no crossing in flight
+  at the source, so F7-9's rule made the copy a tombstone at the demote. CORRECTED: the rig latches the source's
+  crossing before the demote. The second red run on the scaffold: gates 1, 2, 3 and 5 FAILED and gate 4 PASSED; the
+  three pins of gate 6 and the new pin of gate 7 FAILED by N2, and the new pin of gate 8 PASSED with H30 alone: each one
+  as predicted. After the build the gates PASS; the pins 24 PASS and N4's pin red by design. ★ THE SWEEP's RUN 34 (run
+  33's 600 seeds): 8 red seeds (N4 in 5, N3 in 3; 105 before), each one with a registered item, and no N2 line, as
+  predicted. The six controls FAILED as predicted; control (3) also turned gate 7's pin red, and control (6) also failed
+  gate 1 at (iii) (both NOT PREDICTED by name). G-PICTURE-COST: 3.10 ns a copy at a beat with nothing due, 9.50 ns with
+  all due (the prediction: at most 10 and 200 ns). vd-sim 974, vd-node 299, vd-harness 124 and vd-connection-plane 323
+  PASS; vd-tests whole 235 PASS and 4 red by design (228 and 9 before); the matrix 62 PASS and M4 (f) as registered (the
+  written count 55 FAILED AS WRITTEN: it was F7-5's count); clippy and rustfmt clean.
+- CORRECTIONS: the design said that the asks' test runs in the pass that the beat makes already; it is a pass of its own
+  at the beat (CORRECTED in §3.107 and in the code's comments). After the runs, a test of the pause in the asks' call
+  was removed (the beat's arm never runs while the realm is paused), and two comments were corrected (the new pin of
+  gate 7 named the walk's direction the wrong way; the module's note of its cost). The gates, the pins and run 34 ran
+  again on the final code, with the same results.
+- THE COST AND THE CRASH: no byte a copy; one more pass over the book at each renewal beat (about 31 µs beside 10 000
+  copies, so about 3 µs a tick at 20 Hz); one ask and its reply for each picture copy in each 5 s. A crash of each
+  machine loses what it lost before: the copies and the tombstones are in a shard's RAM, and a lost ask or answer is
+  asked again in the next period.
+- Registered: (yyyyy) CURED. Item 7's limits stay: with the renewals off no copy asks and rule (b2) does not act; the
+  copy of a paused registrar, and the copy of a chain, leave after W. NEW, (uuuuuuu): the renewal beat passes over the
+  book three times (a later cure of class 4). Owed: HR5's coverage of F8-7, and the cluster gates (B74). NEXT (§3.88
+  section 9): F8-8, N4 ((aaaaaa): a far picture after a late crossing), its design first.
+- Example: a player walks from System 7 down into the home planet's realm, and the planet's computer dies for good. The
+  player lands on the planet's spare computer at fence 8. Before F8-7, System 7 kept a frozen picture of the player at
+  the planet's edge for the rest of the session. Now System 7's copy asks for the player's head once in each 5 s, sees
+  the newer fence, and leaves about 13 s later.
+
+## PH78. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH77's build (F8-7, N2 ((yyyyy)): a picture copy whose registrar can end it no
+  more) and its question ("May I commit F8-7 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push and
+  proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH77's build, F8-7 (the step 1 plan's §3.107), with D-PHYS-1 (yyyyy) cured, is COMMITTED in one
+     commit and PUSHED to the track's own branch, forward from `61235d27` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-7, each "not committed" now reads "committed and pushed on PH78's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): the next item by
+     §3.88 section 9 item 6 (amended by PH77) is class 4's F8-8, D-PHYS-1 (aaaaaa), N4, A FAR PICTURE AFTER A LATE
+     CROSSING: a cut holds a player's crossing, the player walks on and crosses late, far past the seam, and the shard
+     that the player left keeps its picture copy far from its seam (the N4 pin: 19.4 m past the planet's edge; 5 of run
+     34's 8 red seeds). Its registered cure: the band's anchor at the seam. Its design and gates come first (the step 1
+     plan's §3.108), which reads first where the band's anchor is set and what F8-6 and F8-7 already do for such a copy;
+     then its red run, then the build (PH-Q14). A form that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), the rule of the close for the seeds of a later phase, and the cure of (uuuuuuu). Each one waits for
+     its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example (N4, as registered): a player walks out of the home planet's realm while System 7's computer cannot answer,
+  and a picture of that player stays on the planet, 19 m past the realm's edge.

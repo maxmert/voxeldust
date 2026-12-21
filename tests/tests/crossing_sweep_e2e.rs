@@ -1737,19 +1737,26 @@ impl Sweep {
         }
         let entity = self.things[i].entity;
         let world = world_of(&mut self.topo, node);
-        let dot = world
+        let (held, adopting) = world
             .resource::<vd_sim::stub::Dots>()
             .0
             .values()
-            .find(|d| d.entity == entity)?;
-        let source = match dot.authority {
+            .find(|d| d.entity == entity)
+            .map(|d| (d.authority, d.adopting))?;
+        let source = match held {
             vd_sim::authority::Authority::Ghost { source_fence, .. } => source_fence,
             _ => return None,
         };
-        if dot.adopting {
+        if adopting {
             return None;
         }
-        let authority = format!("{:?}", dot.authority);
+        // ★ H30 (F8-7; the step 1 plan's §3.107 item 3 (d); stated before run 34): a copy that a live shard which
+        // simulates the thing registered at the copy's own fence is no stale picture. That shard's band ends it: the
+        // registrar's new life took the thing again at the same fence and registered the copy again (N2's form 3).
+        if self.registered_by_a_live_holder(entity, node, source) {
+            return None;
+        }
+        let authority = format!("{held:?}");
         let (owner, since) = *self.things[i].owners.get(&source.0)?;
         let down = self
             .went_down
@@ -1760,6 +1767,31 @@ impl Sweep {
         Some(format!(
             "{authority}; its source {owner:?}, the owner at {source:?} from tick {since}, went down at tick {down}"
         ))
+    }
+
+    /// ★ H30 (F8-7; the step 1 plan's §3.107 item 3 (d)): whether a live shard that simulates `entity` holds the
+    /// registration of its copy on `node` at `fence`, so that its band ends that copy. **Example.** System 7's shard
+    /// crashes and comes back, takes the walker again at fence 9 and registers the galaxy's copy at fence 9 again; the
+    /// galaxy's copy is the walker's lawful picture at the seam.
+    fn registered_by_a_live_holder(
+        &mut self,
+        entity: EntityId,
+        node: NodeId,
+        fence: Fence,
+    ) -> bool {
+        self.live_shards().into_iter().any(|holder| {
+            let world = world_of(&mut self.topo, holder);
+            let simulates = world
+                .resource::<vd_sim::stub::Dots>()
+                .0
+                .values()
+                .any(|d| (d.entity == entity) & d.authority.simulates());
+            let registered = world
+                .resource::<vd_sim::stub::GhostColliderRegistration>()
+                .get(entity, node)
+                .is_some_and(|neighbor| neighbor.fence == fence);
+            simulates & registered
+        })
     }
 
     fn hull_at(&mut self) -> DVec3 {
@@ -4231,6 +4263,43 @@ fn g_sweep_pin_n2_a_stale_picture_after_its_owner_died() {
         vec![Fault::Death {
             node: DEST,
             at: 708,
+        }],
+    );
+}
+
+/// ★ PINNED N2 AT A RE-HOME (class 4; F8-7, the step 1 plan's §3.107 item 4, gate 7; N2's form 2): the walker's hand-over
+/// from System 7 down into the planet's realm reaches its Swapping step after tick 1066, and then the planet's shard dies
+/// for good. The spare shard takes the planet's realm, and a re-home lands the walker there at a newer fence; the spare
+/// registers System 7's copy at that fence, which never meets the copy's own. **Example.** A player walks from System 7
+/// down into the home planet's realm, and the planet's computer dies. The player lands on the planet's spare computer,
+/// and System 7's computer keeps a frozen picture of the player at the planet's edge. Red until F8-7.
+#[test]
+fn g_sweep_pin_n2_at_a_re_home_at_a_newer_fence() {
+    pinned(
+        Rig::Planet,
+        0x4_eed0_0105,
+        vec![Fault::AtStep {
+            step: "Swapping",
+            after: 1066,
+            what: AtStep::Death { party: Party::Dest },
+        }],
+    );
+}
+
+/// ★ PINNED, THE OWNER'S NEW LIFE KEEPS THE COPY (F8-7, the step 1 plan's §3.107 item 4, gate 8; N2's form 3): System 7's
+/// shard crashes at tick 1160 for 38 ticks while the walker stands 3 m inside it; the galaxy keeps its copy of the walker
+/// at the seam. System 7's new life takes the walker again at the same fence and registers the galaxy's copy again, so
+/// the copy is lawful. **Example.** System 7's computer restarts while a player stands 3 m from the galaxy's edge; the
+/// galaxy still shows the player at the edge, as it must. Red on `61235d27` by the sweep's check alone; green with H30.
+#[test]
+fn g_sweep_pin_n2_the_owners_new_life_keeps_the_copy() {
+    pinned(
+        Rig::Hull,
+        0x5_eed0_00b3,
+        vec![Fault::Crash {
+            node: SHARD,
+            at: 1160,
+            ticks: 38,
         }],
     );
 }
