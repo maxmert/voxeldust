@@ -224,8 +224,19 @@ pub fn register_orchestrator_with_store(
 /// ownership record by a pure read, so "has it changed" is answerable by comparing the answer, and no
 /// mutator anywhere has to remember to raise a flag. A flag is a second thing to keep in step, and
 /// keeping two things in step is the defect this whole change exists to remove.
+///
+/// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): the roster is read only at a tick where the directory's
+/// count of roster changes grew ([`DirectoryCore::roster_changes`]). The index by holder keeps that count at the one
+/// place where a key changes its holder, so no mutator raises a flag of its own; the sent value is still compared.
 #[derive(Resource, Default)]
-struct PublishedShardRoster(Vec<NodeId>);
+struct PublishedShardRoster {
+    /// The directory's count of roster changes at the last read.
+    changes: u64,
+    /// The roster that was sent last.
+    nodes: Vec<NodeId>,
+    /// MONOTONE count of the reads of the roster (G-ROSTER-QUIET): one at each tick where the count grew.
+    reads: u64,
+}
 
 /// Tell every gateway which nodes the ownership record shows holding a realm — the fact a router needs
 /// to decide whose frames it may read at all.
@@ -251,11 +262,17 @@ fn publish_shard_roster(
     mut published: ResMut<PublishedShardRoster>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let changes = dir.0.roster_changes();
+    if changes == published.changes {
+        return; // ★ F8-9: no node took its first realm or gave up its last one, so nothing to read
+    }
+    published.changes = changes;
+    published.reads += 1;
     let nodes = dir.0.realm_holders();
-    if nodes == published.0 {
+    if nodes == published.nodes {
         return; // nothing moved: a settled cluster costs nothing
     }
-    published.0.clone_from(&nodes);
+    published.nodes.clone_from(&nodes);
     let flow = InterShardFlow::ShardRoster(vd_wire::intershard::ShardRoster {
         nodes,
         at: clock.universe_tick,
@@ -873,6 +890,99 @@ mod tests {
             gateway_t.drain_inbound(),
             vec![sync_at(2)],
             "a settled record re-ships nothing"
+        );
+    }
+
+    /// ★ G-ROSTER-QUIET (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 10): the roster is read only at a tick
+    /// where the set of the realm holders can have changed, and it goes whole to a gateway with a session, as before.
+    /// The gateway here (node 12) is no clock peer, so it hears the rosters alone. What changed before each tick:
+    /// - 1: node 2 takes two realms, and the gateway takes a session: read and sent;
+    /// - 2: nothing: not read;
+    /// - 3: a renewal, a player's key, a hull's key at a new node, a second session: not read;
+    /// - 4: a commit moves a realm to node 5, its first: read and sent;
+    /// - 5: node 6 takes a realm and gives it up: read, and not sent (the set is the same);
+    /// - 6: node 5 gives up its realm: read and sent.
+    ///
+    /// **Example.** 50 000 players are online, and 500 shards hold 10 000 realms. At a tick where no shard takes its
+    /// first realm and none gives up its last one, the roster costs one comparison of two numbers.
+    #[test]
+    fn g_roster_quiet_the_roster_is_read_only_where_the_realm_holders_can_change() {
+        const ROUTER: NodeId = NodeId(12);
+        let hub = MemHub::new();
+        let mut orch = build_app(
+            NodeConfig {
+                node_id: ORCH,
+                kind: NodeKind::Orchestrator,
+            },
+            hub.register(ORCH, 64),
+        );
+        let (world, schedule) = orch.parts_mut();
+        register_orchestrator(world, schedule, &cfg());
+        let mut router = hub.register(ROUTER, 64);
+        let take = |dir: &mut DirectoryCore, key: DirectoryKey, holder: AuthorityRef| {
+            let _ = dir.grant(key, holder, Fence(1), UniverseTick(0));
+        };
+        let realm = |i| DirectoryKey::Realm(RealmId::System(i));
+        let session = |i| DirectoryKey::Session(SessionId(i));
+        let thing = |kind| vd_core::EntityId::pack(kind, 1, 1, 0);
+        let shard = |n| AuthorityRef::Shard(NodeId(n));
+        let changes: [&dyn Fn(&mut DirectoryCore); 6] = [
+            &|dir| {
+                take(dir, realm(7), shard(2));
+                take(dir, realm(8), shard(2));
+                take(dir, session(1), AuthorityRef::Gateway(ROUTER));
+            },
+            &|_dir| {},
+            &|dir| {
+                use vd_core::entity_kind::EntityKind::{Player, Ship};
+                assert!(dir.renew(realm(7), Fence(1), UniverseTick(2)));
+                take(dir, DirectoryKey::Entity(thing(Player)), shard(2));
+                take(dir, DirectoryKey::Ship(thing(Ship)), shard(4));
+                take(dir, session(2), AuthorityRef::Gateway(ROUTER));
+            },
+            &|dir| {
+                let _ = dir.commit_cas(realm(8), Fence(1), shard(5), UniverseTick(3));
+            },
+            &|dir| {
+                take(dir, realm(9), shard(6));
+                let _ = dir.revoke(realm(9), Fence(1));
+            },
+            &|dir| {
+                let _ = dir.revoke(realm(8), Fence(2));
+            },
+        ];
+        let mut seen = Vec::new();
+        for change in changes {
+            change(&mut orch.world_mut().resource_mut::<DirectoryRes>().0);
+            let _ = orch.step_tick();
+            hub.pump();
+            let reads = orch.world_mut().resource::<PublishedShardRoster>().reads;
+            seen.push((reads, router.drain_inbound()));
+        }
+        let sent = |nodes: &[u64], tick: u64| {
+            let roster = vd_wire::intershard::ShardRoster {
+                nodes: nodes.iter().copied().map(NodeId).collect(),
+                at: UniverseTick(tick),
+            };
+            vec![Inbound::Wire {
+                from: ORCH,
+                class: MsgClass::Saga,
+                bytes: postcard::to_allocvec(&InterShardFlow::ShardRoster(roster))
+                    .expect("encode")
+                    .into(),
+            }]
+        };
+        assert_eq!(
+            seen,
+            [
+                (1, sent(&[2], 1)),
+                (1, vec![]),
+                (1, vec![]),
+                (2, sent(&[2, 5], 4)),
+                (3, vec![]),
+                (4, sent(&[2], 6)),
+            ],
+            "[G-ROSTER-QUIET] (the reads of the roster so far, what the gateway got) after each tick"
         );
     }
 

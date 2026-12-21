@@ -11,7 +11,9 @@
 //! READ-ONLY by construction: no mutating route exists to misuse.
 
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use axum::Json;
@@ -38,14 +40,87 @@ impl SnapshotSource for FixedSnapshot {
 
 /// A LIVE source backed by a lock-free cell the sim thread republishes after every tick (RLM RG-4). The
 /// HTTP scrape task holds `Arc<PublishedSnapshot>` and only ever `load()`s — it never touches the sim
-/// thread, so a slow `curl` cannot stall a tick. Both the orchestrator (directory/saga/lease view) and the
-/// gateway (session/dynamic-shard view) publish through this ONE type — a bin that grew its own private
-/// `Published` would drift from this contract.
+/// thread, so a slow `curl` cannot stall a tick. The gateway publishes through it (its session and dynamic-shard
+/// counts, a few numbers a tick). ★ F8-9 (ruling PH82): the orchestrator's view grows with its directory, so it serves
+/// an [`AskedSnapshot`]. A bin that grew its own private source would drift from the [`SnapshotSource`] contract.
 pub struct PublishedSnapshot(pub Arc<ArcSwap<AdminSnapshot>>);
 
 impl SnapshotSource for PublishedSnapshot {
     fn snapshot(&self) -> AdminSnapshot {
         self.0.load().as_ref().clone()
+    }
+}
+
+/// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (d)): how long a reader of an [`AskedSnapshot`] waits for the
+/// sim thread's next build before it takes the last one. One second is twenty ticks at 20 Hz and fifty at 50 Hz: a sim
+/// thread that builds nothing in that time is stalled, and the snapshot's tick then shows its age.
+pub const SNAPSHOT_ASK_WAIT: Duration = Duration::from_secs(1);
+
+/// ★ THE SNAPSHOT ON A READER'S ASK (F8-9; ruling PH82; the step 1 plan's §3.112 item 3 (d)). The orchestrator's
+/// snapshot writes two strings for each key of its directory and a view of each hand-over: 27.6 to 33.2 ms at 100 000
+/// keys (G-ORCH-PASS-COST), which it built after EACH tick for a reader that came perhaps once an hour. Here the sim
+/// thread builds only after a reader asks: a reader sets the ask and waits for the next build (at most the wait); the
+/// sim thread reads the ask after its tick ([`take_ask`](AskedSnapshot::take_ask)), builds once for every reader of
+/// that tick, and publishes ([`publish`](AskedSnapshot::publish)). With no reader, nothing is built. A reader that
+/// comes while a build is under way may take that build (at most one tick old, as before).
+///
+/// **Example.** An operator runs `curl` on `/admin/snapshot` once an hour. The orchestrator builds one snapshot in that
+/// hour, not 72 000.
+pub struct AskedSnapshot {
+    /// The last build.
+    cell: ArcSwap<AdminSnapshot>,
+    /// Whether a reader asked since the sim thread's last [`take_ask`](AskedSnapshot::take_ask).
+    asked: AtomicBool,
+    /// The count of builds, which a reader waits on.
+    builds: Mutex<u64>,
+    /// Wakes the readers at each build.
+    built: Condvar,
+    /// The longest wait of a reader ([`SNAPSHOT_ASK_WAIT`] in the program).
+    wait: Duration,
+}
+
+impl AskedSnapshot {
+    /// A source with no build yet (its first reader waits for the first build).
+    #[must_use]
+    pub fn new(wait: Duration) -> AskedSnapshot {
+        AskedSnapshot {
+            cell: ArcSwap::from_pointee(AdminSnapshot::default()),
+            asked: AtomicBool::new(false),
+            builds: Mutex::new(0),
+            built: Condvar::new(),
+            wait,
+        }
+    }
+
+    /// The sim thread's question after each tick: whether a reader asked since the last call (the call clears the ask).
+    pub fn take_ask(&self) -> bool {
+        self.asked.swap(false, Ordering::AcqRel)
+    }
+
+    /// The sim thread's build: it becomes the snapshot that each waiting reader takes.
+    pub fn publish(&self, snapshot: AdminSnapshot) {
+        self.cell.store(Arc::new(snapshot));
+        *self.builds.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.built.notify_all();
+    }
+
+    /// The count of builds so far (G-SNAPSHOT-ASKED).
+    #[must_use]
+    pub fn builds(&self) -> u64 {
+        *self.builds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl SnapshotSource for AskedSnapshot {
+    fn snapshot(&self) -> AdminSnapshot {
+        let count = self.builds.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *count;
+        self.asked.store(true, Ordering::Release);
+        let _ = self
+            .built
+            .wait_timeout_while(count, self.wait, |builds| *builds == before)
+            .unwrap_or_else(PoisonError::into_inner);
+        self.cell.load().as_ref().clone()
     }
 }
 
@@ -131,7 +206,14 @@ pub fn admin_router(
 }
 
 async fn snapshot_handler(State(state): State<AdminState>) -> Json<AdminSnapshot> {
-    Json(state.snapshot.snapshot())
+    // ★ F8-9: a source may wait for the sim thread's next build (an `AskedSnapshot`), so the read runs on the blocking
+    // pool, never on a worker of the async runtime. A source that panics answers the shaped-empty default.
+    let source = Arc::clone(&state.snapshot);
+    Json(
+        tokio::task::spawn_blocking(move || source.snapshot())
+            .await
+            .unwrap_or_default(),
+    )
 }
 
 async fn metrics_handler(State(state): State<AdminState>) -> String {
@@ -225,17 +307,22 @@ mod tests {
     /// One blocking HTTP/1.1 GET against the served router (no client dependency —
     /// the raw bytes ARE the thing being verified: this is what `curl` sends).
     fn http_get(path: &str) -> (String, String) {
+        http_get_from(Arc::new(FixedSnapshot(of_tick(7))), path)
+    }
+
+    /// The snapshot of tick `tick`, with nothing else in it.
+    fn of_tick(tick: u64) -> AdminSnapshot {
+        AdminSnapshot::shaped_empty(UniverseTick(tick), EpochId(3), 0)
+    }
+
+    /// [`http_get`] with a snapshot source of the test's own.
+    fn http_get_from(source: Arc<dyn SnapshotSource>, path: &str) -> (String, String) {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("tokio runtime");
         rt.block_on(async move {
-            let source = Arc::new(FixedSnapshot(AdminSnapshot::shaped_empty(
-                UniverseTick(7),
-                EpochId(3),
-                0,
-            )));
             let metrics = Arc::new(FixedMetrics(seeded_metrics()));
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
@@ -296,6 +383,113 @@ mod tests {
             source.snapshot(),
             AdminSnapshot::shaped_empty(UniverseTick(9), EpochId(2), 0),
             "the read reflects the republished cell, not the boot snapshot"
+        );
+    }
+
+    /// What the orchestrator's program does after the tick `tick`: one build where a reader asked.
+    fn after_tick(source: &AskedSnapshot, tick: u64) {
+        if source.take_ask() {
+            source.publish(of_tick(tick));
+        }
+    }
+
+    /// Ticks of the orchestrator's program from tick 101 on, one in each millisecond, until `done` says so. Returns the
+    /// last tick.
+    fn ticks_until(source: &AskedSnapshot, done: impl Fn() -> bool) -> u64 {
+        let mut tick = 100;
+        while !done() {
+            tick += 1;
+            after_tick(source, tick);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        tick
+    }
+
+    /// The wait of the readers that must get a build: far longer than a pause of a loaded machine.
+    const PATIENT: Duration = Duration::from_secs(60);
+
+    /// ★ G-SNAPSHOT-ASKED (a) THE COUNT OF BUILDS (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 13), with
+    /// readers that do not wait: a hundred ticks with no reader build nothing; two reads before a tick cost one build;
+    /// the nine ticks after it build nothing. A read that gets no build within its wait takes the last one: the empty
+    /// snapshot before any build, and tick 101's after it.
+    ///
+    /// **Example.** An operator runs `curl` on `/admin/snapshot` once an hour. The orchestrator builds one snapshot in
+    /// that hour, not 72 000.
+    #[test]
+    fn g_snapshot_asked_a_a_tick_builds_only_after_a_read_and_once_for_all_of_them() {
+        let source = AskedSnapshot::new(Duration::ZERO);
+        for tick in 1..=100 {
+            after_tick(&source, tick);
+        }
+        let unread = source.builds();
+        let early = [source.snapshot(), source.snapshot()];
+        for tick in 101..=110 {
+            after_tick(&source, tick);
+        }
+        assert_eq!(
+            (unread, early, source.builds(), source.snapshot()),
+            (
+                0,
+                [AdminSnapshot::default(), AdminSnapshot::default()],
+                1,
+                of_tick(101)
+            ),
+            "[G-SNAPSHOT-ASKED (a)] the builds of 100 ticks with no reader, two reads before the first build, the \
+             builds after them, a later read"
+        );
+    }
+
+    /// ★ G-SNAPSHOT-ASKED (b) THE WAIT (gate 13): four readers on their own threads while the program ticks. Each one
+    /// gets a build that followed its ask, never the empty snapshot of the start, and the builds are never more than
+    /// the readers.
+    #[test]
+    fn g_snapshot_asked_b_each_waiting_reader_gets_a_build_that_follows_its_ask() {
+        let source = Arc::new(AskedSnapshot::new(PATIENT));
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let source = Arc::clone(&source);
+                std::thread::spawn(move || source.snapshot().universe_tick)
+            })
+            .collect();
+        let last = ticks_until(&source, || readers.iter().all(|r| r.is_finished()));
+        let built: Vec<bool> = readers
+            .into_iter()
+            .map(|reader| (101..=last).contains(&reader.join().expect("a reader")))
+            .collect();
+        assert_eq!(
+            built, [true; 4],
+            "(each reader's snapshot is a build of the run)"
+        );
+        let builds = source.builds();
+        assert!(
+            (1..=4).contains(&builds),
+            "one build for each tick with an ask before it: {builds} builds for four readers"
+        );
+    }
+
+    /// ★ G-SNAPSHOT-ASKED (c) THE ROUTE (gate 13): one `curl` on `/admin/snapshot` while the program ticks. The route
+    /// answers with the one build that followed the ask.
+    #[test]
+    fn g_snapshot_asked_c_the_route_answers_with_the_build_after_its_ask() {
+        let source = Arc::new(AskedSnapshot::new(PATIENT));
+        let answered = Arc::new(AtomicBool::new(false));
+        let program = {
+            let (source, answered) = (Arc::clone(&source), Arc::clone(&answered));
+            std::thread::spawn(move || ticks_until(&source, || answered.load(Ordering::Acquire)))
+        };
+        let served: Arc<dyn SnapshotSource> = source.clone();
+        let (head, body) = http_get_from(served, "/admin/snapshot");
+        answered.store(true, Ordering::Release);
+        let last = program.join().expect("the program's ticks");
+        let snapshot: AdminSnapshot = serde_json::from_str(&body).expect("contract JSON");
+        assert_eq!(
+            (
+                head.starts_with("HTTP/1.1 200"),
+                (101..=last).contains(&snapshot.universe_tick),
+                source.builds()
+            ),
+            (true, true, 1),
+            "[G-SNAPSHOT-ASKED (c)] the status, whether the snapshot is a build of the run, the builds: {head}"
         );
     }
 

@@ -1,12 +1,11 @@
 //! The orchestrator binary: directory + universe clock + the read-only admin
-//! endpoint (the 2am `curl`). The admin snapshot is republished after every tick
-//! through a lock-free cell — the HTTP task never touches the sim thread.
+//! endpoint (the 2am `curl`). The sim thread builds the admin snapshot after the tick in which a reader asked for it
+//! (F8-9) and hands it over through a cell — the HTTP task never touches the sim thread.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use arc_swap::ArcSwap;
-use vd_io_prod::admin::{MeshMetrics, PublishedSnapshot};
+use vd_io_prod::admin::MeshMetrics;
 use vd_io_prod::mesh::{MeshConfig, spawn_mesh};
 use vd_io_prod::runtime::{EnvConfig, TickPacer};
 use vd_io_prod::store::{RedbStore, StoreTuning};
@@ -23,7 +22,6 @@ use vd_core::{Fence, UniverseTick};
 #[cfg(feature = "store-test-hooks")]
 use vd_node::orchestrator::DirectoryRes;
 use vd_sim::capability::NodeKind;
-use vd_wire::admin::AdminSnapshot;
 #[cfg(feature = "store-test-hooks")]
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey};
 
@@ -490,20 +488,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         launch_seed,
     );
 
-    // The admin endpoint: republished after every tick, served off-thread.
-    let cell = Arc::new(ArcSwap::from_pointee(AdminSnapshot::default()));
+    // The admin endpoint, served off-thread. ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (d)): the sim thread
+    // builds the snapshot only after a reader asks (it wrote two strings for each key of the directory after EACH
+    // tick).
+    let cell = Arc::new(vd_io_prod::admin::AskedSnapshot::new(
+        vd_io_prod::admin::SNAPSHOT_ASK_WAIT,
+    ));
     let admin_addr: std::net::SocketAddr = env.parse("VD_ADMIN_ADDR")?;
     let served = Arc::clone(&cell);
     // R-4d M4: the live mesh-metrics source shares the retained MeshControl.
     let metrics = Arc::new(MeshMetrics(Arc::clone(&control)));
     // RLM RG-4: the ONE shared bind+serve helper (was an inline runtime.spawn + a private `Published`), so the
-    // gateway (RG-4a5) and the orchestrator publish through the identical PublishedSnapshot contract.
-    vd_bins::spawn_admin_server(
-        runtime.handle(),
-        admin_addr,
-        Arc::new(PublishedSnapshot(served)),
-        metrics,
-    );
+    // gateway (RG-4a5) and the orchestrator serve through the identical `SnapshotSource` contract.
+    vd_bins::spawn_admin_server(runtime.handle(), admin_addr, served, metrics);
 
     // PERSIST-BEFORE-EFFECT (Slice D parked-flush): split each tick into run_schedule (stages + submits
     // this tick's durable batch via the group-commit barrier) and flush_outbox (sends the tick's egress),
@@ -595,10 +592,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Advance: run this tick's schedule (commit() submits this tick's batch); park its seq for next tick.
         let prologue = node.run_schedule();
         parked = Some((prologue, durability.last_submitted()));
-        cell.store(Arc::new(admin_snapshot(
-            node.world_mut(),
-            vd_bins::world_generation(),
-        )));
+        if cell.take_ask() {
+            cell.publish(admin_snapshot(
+                node.world_mut(),
+                vd_bins::world_generation(),
+            ));
+        }
         // S3: publish the liveness heartbeat + readiness (orchestrator = own-serving, always ready once
         // ticking). `publish_tick` preserves `draining` so a post-SIGTERM tick cannot re-route.
         vd_io_prod::probe::publish_tick(&health, node.tick().0, vd_node::health::orch_ready(true));

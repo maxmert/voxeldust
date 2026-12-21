@@ -10839,6 +10839,13 @@ tick 106.
    class 4. THE CLOSE'S RULE (a): the seeds of (eeeee) (a shard that dies for good during a hull's crossing, and a spare
    with no rows; P7) keep it red as written; the track will propose at the close that a seed whose only item waits for a
    listed later phase counts as known and is named, and it changes no rule of a gate without the owner's word (PH-Q14).
+   ★ AMENDED by F8-9 (2026-12-21, PH82's build; the track's decision under PH30, NOT RULED): F8-9 is (tttttt)'s first
+   part, the orchestrator's passes over its keys (§3.112). Its second part, the reconcile kernel that decides only what
+   changed, is F8-9b, the next part (§3.113). The rest of class 4 follows F8-9b.
+   ★ READ AGAIN AT PH83 (2026-12-21; the track's reading, NOT RULED): PH83's word is "proceed with all fixes and
+   optimisations", so class 4's costs that F8-7 to F8-9 registered are in the list by name: (uuuuuuu), (aaaaaaaa),
+   (bbbbbbbb) and (cccccccc). The track goes on from part to part. A cure that would break a hard rule or a standing law
+   is refused, and a cure that needs new data asks SL6 first.
 - Each part keeps §3.87 section 4's rule: its red run first (a pin), its build, its controls and its records; what a
   crash of each machine loses, and its cost for each thing at each tick (PH35); no part names a kind of thing, a kind of
   realm or a body (PH55); a new field, arm or row asks SL6 first.
@@ -17599,6 +17606,379 @@ calls and counters with no behaviour).
   (zzzzzzz), A HULL'S REALM THAT MOVED IN THE WINDOW (item 7; class 4); the lowered id stays D-RLM-10's (the directory's
   lossy key; the cure reads it as the want and arm C do, and never widens it). Owed: HR5's coverage of F8-12, and the
   cluster gates (B74).
+
+### 3.112 PH82: F8-9, (tttttt): the orchestrator's passes over all its keys and all its cells at each tick (2026-12-21; ruling PH82; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH83's word. PH82's word is "Commit, push and proceed.", and its PROCEED is class
+4's F8-9: D-PHYS-1 (tttttt), the launcher's reaper passes over every key of the directory at each tick, and the
+reconcile kernel walks its ledger at each tick. Its order (§3.87 item 8): its design and gates first, then its red run,
+then the build. The design first reads each pass of the orchestrator over all its keys or all its cells at each tick,
+and measures each one (item 2). Items 1 to 8 are the design and its gates, written before any run of the build. Item 9
+holds the runs. Each fact is read in the code on `261bda9d` and NOT RUN, unless it says RUN. F8-9 adds no field, no arm
+and no minor on the wire, no row in a store and no message. It adds indexes that the orchestrator keeps in its memory, a
+memory of the reconcile kernel between its sweeps, and a flag that a reader of the admin snapshot sets. So the track
+reads no part as an SL6 ask.
+
+★ THE SPLIT (2026-12-21, after part 1's red run and its gates on the build, and before any code of part 2; the track's
+decision under PH30): F8-9 IS PART 1, item 3 (a), (b), (d) and (e). PART 2, item 3 (c), THE KERNEL, IS F8-9b, the next
+part, with its own section (§3.113). A second reading of the ledger's code changed the kernel's design: the pace lives
+in the ledger itself, and not beside it. So item 3 (c), gates 3 to 6 and 12, item 5 (c) and controls (3) to (5) below
+stay as they were first written, as F8-9b's first form, and F8-9 holds no code of them.
+
+**1. The owner's conditions, and how F8-9 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-9 changes no law of motion and no decision. It acts on each key
+  and each realm by one rule, and it names no kind of thing or of realm. The reconcile kernel decides as before, bit for
+  bit (G-PACE-EQUAL, item 4).
+- PH57 and PH61, robust and scalable: item 2 measures about 45 ms of passes that find no change at each tick, at 100 000
+  keys and 10 000 realms (a tick is 50 ms at 20 Hz). After F8-9 each of these passes costs at the rate of its own
+  changes (a grant, a revoke, a death, a demand, a reader's ask), and not at the count of keys or realms.
+- PH35, durable and performant: item 5.
+- PH44, seamless: no rule of a crossing or of a picture changes.
+
+**2. The facts that the design reads, and the reading (RUN).**
+- (A) THE LAUNCHER'S REAPER. At each sweep of the realm manager (one sweep a tick in the cloud's tuning)
+  `reap_retired_heads` makes one pass over every key of the directory (`revoke_dead_holder_keys`), and asks the launcher
+  (`RealmSpawner::retired`, one lock a call) for the holder of each realm key and each hull key.
+- (B) THE SHARD ROSTER. At each tick `publish_shard_roster` makes one pass over every key
+  (`DirectoryCore::realm_holders`) and compares the result with the roster that it sent last. At a change it makes one
+  pass more (`session_gateways`).
+- (C) THE ADMIN SNAPSHOT. After each tick the orchestrator's program builds its admin snapshot
+  (`orchestrator::admin_snapshot`): two passes over every key, each of which writes two strings for each key, and one
+  view of each hand-over. A reader of `/admin/snapshot` reads the last one.
+- (D) D-3's REAPER. At each reaper interval (4 ticks at 20 Hz) `reap_lapsed_leases` makes one pass over every key. F7-6
+  measured 2.0 to 7.7 ns a key.
+- (E) THE RECONCILE KERNEL. At each sweep `vd_sim::rlm::reconcile` walks every cell three times, copies the set of
+  desired cells into its ancestor closure, and walks the closure once. (E') The gauges (`update_gauges`) walk every cell
+  once more.
+- (F) THE LAUNCHER'S LIVE SET. At each sweep the reconciler asks the launcher for its live nodes twice
+  (`reconcile_launches`, and the clock's dynamic peers). At each call the process launcher probes each live child
+  (`ProcLaunchBackend::is_alive`: one `waitpid` for a child that it started).
+- (G) AT EACH COMMITTED CROSSING OF A HULL the reconciler makes one pass over every key (`session_gateways`) and two
+  passes over every cell (`DemandLedger::coord_of_realm` and `rekey`).
+- (H) THE ARRIVAL SET. At each sweep `wanted_realms` walks the hand-overs (F7-7 measured 30 to 35 ns for each hand-over
+  in `Promoting` with a flushed place).
+- (I) THE RENEW TRAFFIC. The holder of each key renews its lease once in each renew interval (10 ticks at 20 Hz). At
+  100 000 keys that is 10 000 renew messages a tick, and each one changes one record. It is the lease protocol's own
+  cost (D-3): one message for each key.
+- (J) THE DEMAND TRAFFIC. A realm sends a keep-alive for each child that an observer reaches, at each beat of its area
+  of interest (twice a second, `stub::aoi::push_demand`). At 10 000 demanded realms the orchestrator gets about 1 000
+  demands a tick, and each one changes one cell.
+
+THE READING (RUN; G-ORCH-PASS-COST in the tests of `rlm_runtime.rs`; a release build on this Mac, while another session
+loads it, about 6 to 15; its predictions written before its run; the steady state: no action). The directory holds the
+realm heads of the cells (a tenth systems, the rest planets under them, each head at one of 500 live shards), and of the
+other keys a tenth hulls' (at the shards), and half each players' (at the shards) and sessions' (at one gateway). Each
+cell was demanded one tick before. The least and the most of five warm calls, in ms:
+
+| Pass | 10 000 keys, 1 000 cells | 100 000 keys, 1 000 cells | 100 000 keys, 10 000 cells |
+|---|---|---|---|
+| (A) the launcher's reaper | 0.043 to 0.043 | 2.16 to 2.57 | 2.17 to 2.48 |
+| (B) `realm_holders` (each tick) | 0.041 to 0.055 | 1.94 to 2.23 | 1.96 to 2.27 |
+| (B') `session_gateways` (at a change) | 0.035 to 0.041 | 2.21 to 2.68 | 2.03 to 2.26 |
+| (C) the admin snapshot | 2.64 to 2.99 | 27.6 to 29.8 | 29.3 to 33.2 |
+| (E) the kernel | 0.77 to 1.39 | 0.72 to 0.79 | 10.1 to 12.3 |
+| (E') the gauges | 0.048 to 0.061 | 0.062 to 0.072 | 0.88 to 0.94 |
+| (S) the whole sweep (with (A), (E) and (E')) | 0.91 to 1.03 | 3.27 to 3.41 | 13.7 to 16.4 |
+
+So at 100 000 keys and 10 000 realms the passes (A), (B), (C), (E) and (E') cost about 45 ms at each tick, and none of
+them finds a change. 17 of the 21 predicted ranges hold. 4 FAILED AS WRITTEN: (A) at 10 000 keys under its range (0.043
+against 0.05), (B) at 100 000 keys over it in both columns (2.23 and 2.27 against 2), and (E') at 10 000 keys under it
+(0.048 against 0.05). The counts of the reading hold (no spin-up, no kill, no revoke; each gauge 1 000 or 10 000; the
+snapshot's rows; 500 realm holders; one gateway).
+
+**3. The parts** (the track's decisions under PH30). Two parts are built one after the other: part 1 is (a), (b), (d)
+and (e), each a pass that no change needs; part 2 is (c), the kernel.
+- (a) THE DIRECTORY KEEPS ITS KEYS BY HOLDER. `DirectoryCore` keeps, beside its records, an index by the holder's node
+  (`HolderIndex`): for each node, its realm keys and its hull keys (one set), its count of realm keys, and its count of
+  sessions that it holds as a gateway. Each change of a record's holder keeps the index: a grant that makes a record or
+  moves it to another holder, a commit, and a revoke. The restore builds it from the records. A renewal, a lock, an
+  abort and a grant at the same holder do not touch it. A counter (`roster_changes`) grows where a node takes its first
+  realm key or gives up its last one, so where the roster can change. A set (`gained`) names each node that took a realm
+  key or a hull key; each sweep of the realm manager takes it (part (b)), and after a restore it names each holder of
+  such a key. `holder_index_is_exact` compares the index with the records (the harness asks it after each step of each
+  node, as F7-9b's book). The readers:
+  - the launcher's reaper reads only the keys of a node that has retired (part (b));
+  - `realm_holders` reads the realm counts (one entry for each holder), and `publish_shard_roster` reads nothing at a
+    tick where `roster_changes` did not change;
+  - `session_gateways` reads the gateways' counts (one entry for each holder), at a change of the roster and at each
+    committed crossing of a hull;
+  - F7-8's force-reap reads only the keys of the reaped holder.
+  **Example.** 50 000 players are online, and 500 shards hold 10 000 realms. At a tick where no shard takes its first
+  realm and none gives up its last one, the roster costs one comparison of two numbers.
+- (b) THE LAUNCHER'S REAPER READS ONLY THE NODES THAT RETIRED. A node that the launcher minted and that runs no more
+  never runs again (`retired`). So the reconciler finds each retirement once, and keeps each retired node that still
+  holds a realm key or a hull key (`retired_holding`):
+  - each node that was in the launcher's live set at the sweep before and is not in it now has retired (part (e));
+  - each node that a kill or a force-reap of the sweep before stopped has retired (`ask_next`): it left the live set
+    inside that sweep, and it can still hold the key of a parked hull;
+  - each node of `gained` is asked once: a late commit of a hand-over can bring a key to a node after its retirement,
+    and the first sweep of a new orchestrator asks about each holder that its store restored;
+  - for each node of `retired_holding`, the reaper revokes each of its realm and hull keys that no live hand-over owns,
+    as before (F8-2), and the node leaves the set where it holds no such key.
+  In the steady state no node retires and none gains a key, so the reaper asks nothing and reads no key. Its result is
+  the old pass's result at each sweep (G-REAP-EQUAL). One time changes, with the process launcher alone: that launcher
+  finds a crashed child only when it is asked for its live set. The old sweep asked for it after its reaper ran, so the
+  reaper acted one sweep after the launcher saw the crash; now it acts in the same sweep.
+  **Example.** A shard that held System 7 and two parked hulls dies, and the launcher sees its process gone. At the next
+  sweep the reaper reads the three keys of that node alone, and revokes them.
+- (c) THE KERNEL DECIDES ONLY WHAT CHANGED (part 2). A new pure structure in `vd_sim::rlm`, the kernel's pace
+  (`KernelPace`), keeps from one sweep to the next: the desired cells; for each path, the count of desired cells at it
+  and under it (the ancestor closure is each path with a count, and a path has a desired descendant where its count
+  passes its own desire); the due queue (each cell's next tick at which a test of time can change its decision: the end
+  of its demand's life, of its empty grace, of its dwell, of its spin-up and teardown cooldowns, of its drain, and the
+  quiesce's end); the cells that the arrival shield holds alone and the cells that run (the gauges); and the marked
+  paths. One sweep (`KernelPace::reconcile`) decides only the marked paths and the due cells, with the same predicates
+  as `reconcile`, in two steps:
+  - 1. the desire of each marked or due cell; where a cell's desire changes, the counts along its chain change, and each
+    path whose membership of the closure or whose desired descendant changes is marked;
+  - 2. the force-reap, the spin-up and the teardown of each marked path, in the same orders as `reconcile` (force-reaps
+    and spin-ups from the root down, kills from the leaves up).
+  A path that gives an action or a change of its cell stays marked for the next sweep, so a refused revoke is tried
+  again, as before. The first sweep of a pace decides every cell. The events that mark a path, each one from its own
+  source:
+  - the ledger's own changes: `DemandLedger` marks each path that it makes, changes or removes (a demand, the stamp of a
+    spin-up or a teardown, a drain, a retirement, a re-key, a chain);
+  - a realm head's change: the directory records each realm key whose holder or fence changes; the reconciler marks the
+    paths of that realm (the ledger's index by realm, and the pace's index of its closure);
+  - a death's change: a latch set or cleared (the liveness tracker records each node whose latch changes) and a
+    retirement (part (b)): the reconciler marks the paths of each realm key of that node (the holder index);
+  - a launch's change: the reconciler marks each path whose minted launches change;
+  - the arrival set's change: the reconciler compares it with the set of the sweep before;
+  - time: the due queue.
+  THE AUDIT. Each sweep also decides the next `audit_cells_per_sweep` cells (64 in the cloud's tuning) in the order of
+  their paths, so each cell is decided again at least once in each ceil(cells / 64) sweeps, with no event (the level
+  trigger's self-healing, at a bound cost). An audited cell whose decision changes counts `pace_audit_corrections`: it
+  shows an event that did not come (0 in each gate). THE CHECK: with `pace_check` (a test tuning), each sweep also runs
+  `reconcile` on the same inputs and counts each difference (`pace_mismatches`); the tests of the reconciler and of the
+  orchestrator's whole chain turn it on.
+  The gauges read the pace's sets. The ledger keeps an index by realm (each `RealmId` to its paths), kept at each insert
+  and removal, so `coord_of_realm` and `rekey` read it (G).
+  **Example.** 10 000 realms run, and each one's parent sends its keep-alive twice a second. At a tick about 1 000 cells
+  take a demand, and each of them is decided once; the other 9 000 are not read, except the 64 of the audit.
+- (d) THE ADMIN SNAPSHOT ON A READER'S ASK. The orchestrator's program builds its admin snapshot only after a reader
+  asks. A reader of `/admin/snapshot` sets a flag and waits for the next build (at most `SNAPSHOT_ASK_WAIT`, 1 s; past
+  it the reader gets the last snapshot, and its tick shows its age). The program builds once, at the end of the first
+  tick after the flag, for every reader of that tick. With no reader nothing is built. The wait runs on the blocking
+  pool of the HTTP runtime, never on the sim thread. The gateway's snapshot holds counts only and stays as it is.
+  **Example.** An operator runs `curl` on `/admin/snapshot` once an hour. The orchestrator builds one snapshot in that
+  hour, not 72 000.
+- (e) THE LIVE SET ONCE A SWEEP. The reconciler asks the launcher for its live set once, at the start of each sweep. It
+  adds each node that a spin-up of the sweep mints, and removes each node that a kill or a force-reap of the sweep
+  stops. `reconcile_launches` and the clock's dynamic peers read that set.
+
+**4. The gates** (each one written before its run, with its prediction on the scaffold: the build with its behaviour
+off. Part 1's scaffold: the index's updates off and each reader of the index with its old pass, the reaper's pass over
+every key with its count, the launcher asked for its live set twice, the roster read at each tick, a snapshot built
+after each tick, and no check in the harness).
+- vd-sim (`directory.rs`, `rlm.rs`):
+  - 1. G-HOLDER-EXACT: random runs of the directory's calls (a grant that makes, keeps or moves a record, a renewal, a
+    lock, a commit, both aborts, a revoke) on 32 keys of each of the four families over 8 holders (two gateways, six
+    shards), 400 calls in each of 50 seeds. After each call the index is exact (`holder_index_is_exact`); the realm
+    holders, the session gateways and each node's realm and hull keys equal one pass over the record (kept as the test's
+    oracle); the count of roster changes grew exactly where the set of the realm holders changed; and `gained` names the
+    new holder exactly where a realm key or a hull key took one. A restore of the records builds the same index, and its
+    `gained` names each holder. Each kind of change of a holder comes more than 100 times. PREDICTED on the scaffold:
+    FAILS at the first grant of a key that the index holds.
+  - 2. G-ROSTER-CHANGES: one sequence of calls, with the count and the roster after each: it grows at a node's first
+    realm key and where its last one leaves (by a commit or by a revoke); it stays at a second realm key, at a renewal,
+    a lock, a hull's key and a session, and at a move between two nodes that keep another realm. PREDICTED on the
+    scaffold: FAILS (the counter stays 0).
+  - 3. G-LEDGER-BY-REALM: random demands, stamps, re-keys, chains, drains and retirements on a ledger of 40 cells in
+    three levels, 50 seeds; after each call the index by realm is exact, and `coord_of_realm` and `rekey` give the old
+    passes' results. PREDICTED on the scaffold: FAILS (the index stays empty).
+  - 4. G-PACE-EQUAL: the pace against `reconcile`, with no audit (`audit_cells_per_sweep` 0, so the events alone must be
+    complete): random worlds of 8 to 40 cells in two or three levels, the heads at 6 nodes; at each sweep random events
+    (demands of each verb, empty reports, grants and revokes of realm heads, latches set and cleared, retirements,
+    launches made and ended, the arrival set changed, the quiesce changed, steps of 1 to 40 ticks); each action applied
+    to both copies (a spin-up stamps and launches, a kill revokes and stamps, a force-reap revokes). 400 sweeps in each
+    of 200 seeds. At each sweep both give the same actions and the same change of the ledger, bit for bit, and the same
+    gauges. PREDICTED on the scaffold: FAILS (the scaffold's pace decides nothing).
+  - 5. G-PACE-DUE: each test of time alone, with no event: a demand's life that ends at T, an empty grace, a dwell, a
+    spin-up cooldown, a teardown cooldown, a drain, the quiesce. The pace's decision changes at T exactly, as
+    `reconcile`'s. PREDICTED on the scaffold: FAILS.
+  - 6. G-PACE-QUIET: in the steady state of 1 000 cells with no event, a sweep decides only the 64 cells of the audit
+    (`decided` 64), and with 10 demands at most 74. PREDICTED on the scaffold: FAILS (it decides 1 000).
+- vd-node (`rlm_runtime.rs`, `orchestrator.rs`, `saga_runtime/tests/reap_owned.rs`):
+  - 7. G-REAP-RETIRED, a node that the launcher minted, with System 7 and two hulls: (a) while it runs nothing goes; its
+    process dies, and at the next sweep the realm and the free hull go, and the hull of a live hand-over at the sweep
+    after that hand-over ended; (b) a late commit brings a third hull to the dead node after the sweep that found its
+    death: it goes at the next sweep; (c) a new orchestrator on a restored directory takes the keys of a node of an
+    earlier life at its first sweep; (d) the sweep's own kill stops the node: the realm goes in that sweep and the two
+    parked hulls at the next one; (e) the sweep's own force-reap stops the node: the hull of a live hand-over stays, and
+    goes at the sweep after that hand-over ended. PREDICTED on the scaffold: PASSES, each case (the old pass does each
+    of them; the gate holds the behaviour).
+  - 8. G-REAP-EQUAL: random runs of the whole realm manager, 300 sweeps in each of 50 seeds: six systems demanded or
+    empty (so the sweeps mint nodes and stop them), late registrations, twelve hulls that move between nodes that run
+    and nodes that are gone, crashes, hand-overs that own a hull's key and end, transfers that lock a key and unlock it.
+    Before each sweep one pass over the record finds the keys that must go (the realm and hull keys of each retired
+    node, less the owned ones and the locked ones). The reaper takes exactly that many, and none of them keeps its
+    record. Each case comes more than 100 times. PREDICTED on the scaffold: PASSES (it is the old pass).
+  - 9. G-REAP-QUIET: 10 000 keys, and one minted node with ten more hulls: two sweeps while it runs read no key; the
+    node dies, and the next sweep reads and takes its ten keys; the sweep after it reads none. PREDICTED on the
+    scaffold: FAILS at the first sweep (it reads 10 010 keys).
+  - 10. G-ROSTER-QUIET: six ticks of the orchestrator's app, each after one change of the directory: the roster is read
+    at ticks 1, 4, 5 and 6 (a node's first realm key; a commit to a node with none; a realm that a new node takes and
+    gives up in one tick; a last realm key given up) and not at ticks 2 and 3 (nothing; a renewal, a player's key, a
+    hull's key and a session); it goes whole to the gateway at ticks 1, 4 and 6, as before. PREDICTED on the scaffold:
+    FAILS at tick 2 (it reads the roster at each tick).
+  - 11. G-LIVE-ONCE: three runs of the realm manager's system on a launcher that counts the questions: one that mints
+    two nodes, one that stops a node by a kill, one that stops a node by a force-reap. Each run asks for the live set
+    once, and the clock's dynamic peers equal the launcher's live set after it. PREDICTED on the scaffold: FAILS (two
+    questions a run; the peers equal).
+  - 12. G-PACE-CHAIN: the reconciler's whole sweep with `pace_check` on: the tests of `rlm_runtime.rs` and F7-7's and
+    F8-12's gates of `arrival_race_e2e.rs` end with `pace_mismatches` 0 and `pace_audit_corrections` 0. PREDICTED on the
+    scaffold: FAILS (the scaffold's pace decides nothing, so each sweep with an action differs).
+- vd-io-prod (`admin.rs`):
+  - 13. G-SNAPSHOT-ASKED: (a) with readers that do not wait: 100 ticks with no reader build nothing, two reads before a
+    tick cost one build, and the nine ticks after it build nothing; a read with no build in its wait takes the last
+    snapshot; (b) four readers on their own threads while the program ticks: each one gets a build that followed its
+    ask, and there are at most four builds; (c) one `curl` on the route gets the one build that followed its ask.
+    PREDICTED on the scaffold: (a) and (c) FAIL (a build at each tick); (b) can pass (its count of builds depends on the
+    threads).
+  - ★ ADDED TO GATE 13 (2026-12-21, after the runs of (a) to (c) and before its own run, because no test ran the
+    orchestrator's own program with the ask): (d) one orchestrator process alone
+    (`crates/bins/tests/probe_endpoints.rs`): a read of `/admin/snapshot` shows a tick past the start, and a later read
+    shows a later tick. PREDICTED: PASSES on the build, and on the scaffold too (a build after each tick); FAILS under
+    control (8).
+- vd-harness (`topology.rs`):
+  - 14. The control of the harness's check: an orchestrator whose holder index is not exact after a step stops the
+    topology. PREDICTED on the scaffold: FAILS (no check).
+- The older gates stay as they are, with one change named before the run:
+  `a_child_that_starts_and_dies_without_registering_is_counted_as_a_failed_launch` drives a part of the sweep, so it
+  reads the launcher's live set first, as each sweep does. PREDICTED: vd-sim, vd-node, vd-harness, vd-connection-plane
+  and vd-io-prod PASS whole (the old tests of `reconcile` stay, as the oracle's own tests); vd-tests whole PASSES with
+  the 3 red by design; the sweep (its reconciler inert) has run 38's 3 red seeds and items, seed for seed.
+
+**5. The cost, and what a crash loses.**
+- (a): one set entry for each realm key and hull key, and two counts for each holder: at 20 000 such keys about 1 to 2
+  MB. Two more set operations at a change of a record's holder; none at a renewal (I).
+- (b): in the steady state one comparison of two sets of nodes (the live set of this sweep and of the one before); at a
+  retirement, one read of the retired node's keys.
+- (c): one entry in the desired set and two in the due queue for each cell, one count for each path of the closure, one
+  entry in the ledger's index for each cell: at 10 000 cells about 2 to 4 MB. At each sweep: the marked and due cells
+  and the audit's 64, each decided once (about 1 µs each), and a walk up the chain (at most six levels) where a desire
+  changes. With `pace_check` (tests only) the full kernel runs too.
+- (d): one test of a flag at each tick; one build at each tick after a reader's ask; a reader waits for at most one
+  tick.
+- (e): one probe pass of the launcher a sweep (two before).
+- MEASURED at the build: G-ORCH-PASS-COST again (release), and G-WANT-CELL-COST.
+- No message, no store row, no byte on a thing, no wire.
+- WHAT A CRASH LOSES: nothing new. The indexes and the pace are in the orchestrator's memory: a restore builds the
+  holder index from the records, the ledger's index grows with its cells, and the pace's first sweep decides every cell.
+  A shard's and a gateway's crash: as before.
+
+**6. The controls** (each one predicted before its run).
+- (1) The index's update in `commit_cas` off: gates 1 and 2 FAIL; gate 7 (b) FAILS (the late commit gives no gain); gate
+  8 FAILS; gate 10 FAILS at tick 4.
+- (2a) The retirement's edge off (the live set's difference ignored): gate 7 (a) FAILS; gates 8 and 9 FAIL. Cases (b) to
+  (e) of gate 7 PASS (another rule finds their node).
+- (2b) The kills of the sweep before not asked about (`ask_next` ignored): gate 7 (d) and (e) FAIL; gate 8 FAILS.
+- (2c) `gained` not read: gate 7 (b) and (c) FAIL; gate 8 FAILS.
+- (3) The pace's rule "a path with an action stays marked" off: gate 4 FAILS (a refused force-reap is not tried again).
+- (4) One time of the due queue off (the drain's end): gate 5 FAILS for the drain; gate 4 FAILS.
+- (5) The head's event off: gate 4 FAILS; gate 12 FAILS (`pace_mismatches` or `pace_audit_corrections` over 0).
+- (6) The roster's counter not read (the roster read at each tick again): gate 10 FAILS at tick 2.
+- (7) The kills not taken out of the sweep's live set: gate 11 FAILS at its second run (the clock's peers name a node
+  that is gone).
+- (8) ★ ADDED with gate 13 (d), before its run: the program does not answer the ask (it never builds): gate 13 (d) FAILS
+  (no read shows a tick past the start).
+
+**7. What stays registered.**
+- D-3's REAPER (D): one pass over every key at its interval, about 0.2 to 0.8 ms at 100 000 keys (F7-6's reading a key),
+  at 5 passes a second. An index by the lease's end would cost each renewal two more operations (I: 10 000 a tick at
+  100 000 keys, about 2 ms a tick), more than the pass. So the pass stays.
+- THE RENEW TRAFFIC (I): one message for each key in each renew interval. A lease for each holder in place of each key
+  would make it one message for each node; it is a change of the lease protocol and an SL6 question.
+- THE DEMAND TRAFFIC (J): the pace decides each demanded cell at its demand (about cells / 10 a tick); the keep-alive at
+  each beat is the area of interest's protocol.
+- THE GATEWAY'S READINESS: the gateway's program reads its freshest session at each tick
+  (`GatewaySessions::freshest_session_confirmed`: one pass over its sessions). It is a pass of the gateway, outside
+  F8-9's scope.
+- THE PROCESS LAUNCHER'S PROBE: one `waitpid` for each child at each sweep (read in the code, NOT RUN). A cadence or the
+  child's exit signal would cut it. The process launcher is the local cluster's.
+- THE AUDIT'S BOUND: an event that does not come delays a decision by at most ceil(cells / 64) sweeps (157 sweeps, 7.9 s
+  at 20 Hz, at 10 000 cells).
+
+**9. The runs of F8-9** (part 1; written after the runs; COMMITTED AND PUSHED on PH83's word).
+
+- TWO FAULTS OF THE FIRST FORM, FOUND BY READING BEFORE ANY RUN AND CURED: a node that the sweep's own kill stops leaves
+  the live set inside that sweep, so no later sweep would ask about it, and the key of a hull parked there would stay
+  with a stopped node for ever (`ask_next`, `end_node`; gate 7 (d) and (e) hold it); and a force-reap also stops a node,
+  which did not leave the sweep's live set, so the clock would send its beat to a stopped node (gate 11's third run
+  holds it).
+- THE SCAFFOLD (RUN, debug; part 1 with its behaviour off, item 4), each result as predicted:
+  - vd-sim: G-HOLDER-EXACT FAILED at the first grant of a realm key (seed 1, call 2); G-ROSTER-CHANGES FAILED (the count
+    stays 0).
+  - vd-node: G-REAP-RETIRED (a) to (e) and G-REAP-EQUAL PASSED (the old pass does each of them); G-REAP-QUIET FAILED at
+    its first sweep (10 010 keys read); G-ROSTER-QUIET FAILED from tick 2 on (a read at each tick); G-LIVE-ONCE FAILED
+    (two questions a run; the peers equal).
+  - vd-io-prod: G-SNAPSHOT-ASKED (a) FAILED (100 builds in 100 ticks with no reader) and (c) FAILED; (b) PASSED
+    (allowed). vd-harness: the control of its check FAILED (no check).
+- AFTER THE BUILD (RUN, debug): each of the 15 tests PASSES (vd-sim 2, vd-node 9, vd-io-prod 3, vd-harness 1), and again
+  on the last text, after the layout step below.
+- ★ GATE 13 (d), THE ORCHESTRATOR'S OWN PROGRAM (RUN, debug, one process with its own store and ports): a read shows a
+  tick past the start and a later read shows a later tick: PASSES, as predicted. The older test of the program alone
+  (`orchestrator_alone_is_ready_without_a_shard`) PASSES beside it.
+- THE CONTROLS (RUN, debug; (1) to (7) in one build of vd-sim and vd-node behind a switch that a run names, and (8) in a
+  build of the orchestrator's program; the switch is a test variant and never in the tree; after the build each file is
+  the build's again, byte for byte). With no control named, the 11 tests PASS. Each control FAILED exactly the gates
+  that item 6 names, and no other gate:
+  - (1) The commit does not keep the index: G-HOLDER-EXACT (seed 1, call 66), G-ROSTER-CHANGES, G-REAP-RETIRED (b),
+    G-REAP-EQUAL and G-ROSTER-QUIET. NOT PREDICTED, their place: G-ROSTER-CHANGES and G-ROSTER-QUIET stop at the index's
+    own check (a key that leaves a holder must be in that holder's set), before their assertions.
+  - (2a) The live set's difference not read: G-REAP-RETIRED (a), G-REAP-EQUAL and G-REAP-QUIET (no key read, none
+    taken). (2b) The nodes that the sweep before stopped not asked about: G-REAP-RETIRED (d) and (e), and G-REAP-EQUAL.
+    (2c) `gained` not read: G-REAP-RETIRED (b) and (c), and G-REAP-EQUAL.
+  - (6) The roster read at each tick again: G-ROSTER-QUIET at tick 2. (7) A stopped node not taken out of the sweep's
+    live set: G-LIVE-ONCE at its second run (the clock's peers name the stopped node).
+  - (8) The program does not answer the ask: gate 13 (d) FAILED (no read showed a tick past the start in 30 s), as
+    predicted; the program's file is the build's again.
+- THE COST (RUN, release; G-ORCH-PASS-COST again, ten runs of five warm calls each; other sessions loaded the machine,
+  load average 29 to 39; the median of the ten least calls, and of the ten most calls, in ms):
+
+| Pass | 10 000 keys, 1 000 cells | 100 000 keys, 1 000 cells | 100 000 keys, 10 000 cells |
+|---|---|---|---|
+| (A) the launcher's reaper | under 0.0001 | under 0.0001 | under 0.0001 |
+| (B) `realm_holders` (at a change) | 0.0011 to 0.0042 | 0.0012 to 0.0013 | 0.0012 to 0.0014 |
+| (B') `session_gateways` (at a change) | under 0.005 | under 0.0003 | under 0.0003 |
+| (C) the admin snapshot (after a reader's ask) | 2.0 to 2.3 | 24.0 to 25.7 | 23.5 to 25.7 |
+| (E) the kernel (F8-9b) | 0.55 to 0.61 | 0.58 to 0.61 | 7.4 to 7.9 |
+| (E') the gauges (F8-9b) | 0.042 to 0.056 | 0.047 to 0.056 | 0.64 to 0.74 |
+| (S) the whole sweep | 0.65 to 0.80 | 0.63 to 0.69 | 7.9 to 8.7 |
+
+  So at 100 000 keys and 10 000 realms a tick with no change loses (A), (B) and (C): about 34 to 38 ms by the first
+  reading. The sweep no longer grows with the keys (at 1 000 cells 0.63 to 0.69 ms at 100 000 keys, 3.27 to 3.41
+  before). What stays is the kernel and its gauges, about 8 ms at 10 000 realms: F8-9b. The counts of the reading hold
+  in each run. The first single run, under the load, FAILED four of its predicted ranges AS WRITTEN at their most only
+  (a snapshot 153 ms against 80, the kernel 12.8 ms against 3 and 30.6 ms against 30, the whole sweep 36.8 ms against
+  35: another program took the core inside one call); every least and each median of the ten runs lies inside its range.
+  G-WANT-CELL-COST (F8-12's reading; part 1 does not touch the ledger), the medians of ten runs of a later sweep: 0.011
+  ms at 1 000 cells with one waited realm and 0.105 ms with 100; 0.087 ms at 10 000 cells with one and 0.29 ms with 100;
+  the steady state at most 0.13 µs. In the first single run the value at 10 000 cells with one waited realm was 0.38 to
+  0.57 ms against 0.3: FAILED AS WRITTEN, by the load.
+- THE OLDER SUITES ON THE BUILD (RUN, debug), each whole and as predicted: vd-sim 995 PASS (993 in a run that its time
+  limit stopped, and the last two each alone), vd-node 316 (311 and the 5 of `spike0a_virtual`) PASS, vd-harness 125,
+  vd-io-prod 179 (vd-node, vd-harness and vd-io-prod again whole on the final text, the same counts),
+  vd-connection-plane 323; vd-tests whole 242 PASS and 3 red by design (M4 (f) and `frame_conversion_e2e`'s two
+  registered reds), the matrix 65 PASS and M4 (f) among them. F8-9 adds no test to vd-tests; the harness's check of the
+  index runs there after each step of each orchestrator.
+- ★ THE SWEEP's RUN 39 (RUN, release, run 38's 600 seeds): the same 3 red seeds (N3 in each, the registered loss
+  (eeeee)), none new and none gone, as predicted; the log is run 38's line for line except the wall times. So F8-9
+  changes no decision on these tapes.
+- THE FORMAT AND CLIPPY. rustfmt's check FAILED at its first run on two changed files
+  (`crates/bins/src/bin/orchestrator.rs` and `reap_owned.rs`; NOT PREDICTED), CORRECTED; the new comment lines over 120
+  characters wrapped again. Both steps change the layout and the comments only: with every comment and every space
+  removed, the code is the code of the runs above. Clippy (warnings as errors, no dependencies) FAILED at its first run
+  with six findings (NOT PREDICTED), all in `crates/bins/examples/column_bench.rs`, a bench of the terrain track that
+  came with `perf` (`0ebbb6b5`): F8-9 does not change that file, and its findings stay the terrain track's. Its second
+  run FAILED on one comment that the wrap had broken (a line of a list with no indent; NOT PREDICTED), CORRECTED with
+  two more lines of the same kind (comments only; the gates ran again after them). The third run, over the libraries,
+  the programs and the tests of the nine crates, finds nothing.
+- REGISTERED (DEFERRED's D-PHYS-1): (tttttt) CURED IN ITS FIRST PART: the reaper, the roster, the snapshot and the
+  launcher's live set. OPEN: its second part, the reconcile kernel's walk over its cells (F8-9b, §3.113). NEW:
+  (aaaaaaaa), THE RENEW TRAFFIC; (bbbbbbbb), THE GATEWAY'S READINESS PASS; (cccccccc), THE PROCESS LAUNCHER'S PROBE
+  (item 7; class 4). D-3's reaper stays one pass over every key at its interval (item 7). Owed: HR5's coverage of F8-9,
+  and the cluster gates (B74).
 
 ## 4. What a player and the owner see change
 

@@ -1210,6 +1210,38 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     and the kernel's walks are paced by their own changes), its design and gates first (the step 1 plan's §3.112), which
     reads first each pass of the orchestrator over all keys or all cells at each tick; then its red run; FOUND AT THE
     FETCH: the remote `perf` is still at `5350ac7e`.
+    ★ PH82's BUILD, F8-9 (2026-12-21; the step 1 plan's §3.112; NOT A RULING; COMMITTED AND PUSHED on PH83's word; no
+    new field or arm): THE ORCHESTRATOR READS ITS KEYS BY THEIR HOLDER (measured first: at 100 000 keys and 10 000
+    realms about 45 ms of each tick went to passes that find no change; `HolderIndex` in the directory, kept at each
+    grant, commit and revoke, built by a restore: each node's realm and hull keys, its count of realms and of sessions),
+    THE LAUNCHER'S REAPER READS ONLY THE KEYS OF A NODE THAT RETIRED (a node that left the live set, one that the sweep
+    before stopped, one that took a key since), THE SHARD ROSTER IS READ ONLY WHERE IT CAN CHANGE, THE ADMIN SNAPSHOT IS
+    BUILT ONLY AFTER A READER ASKS (`AskedSnapshot`), THE LAUNCHER IS ASKED FOR ITS LIVE SET ONCE A SWEEP; (tttttt)
+    CURED IN ITS FIRST PART; two faults of the first form found by reading before any run and cured (a node that the
+    sweep itself stopped kept its parked hulls' keys for ever; a force-reaped node stayed in the clock's peers); the red
+    run on the scaffold as predicted, then each of the 16 new tests PASSES (the 16th, the orchestrator's own program,
+    ADDED before its run); the seven controls FAILED exactly their predicted gates; vd-sim 995, vd-node 316, vd-harness
+    125, vd-io-prod 179 and vd-connection-plane 323 PASS; vd-tests whole 242 PASS and 3 red by design, the matrix 65
+    PASS and M4 (f); the sweep's run 39 is run 38 seed for seed and line for line (3 red seeds, N3); rustfmt and clippy
+    FAILED at their first runs (NOT PREDICTED: the layout of two files, one comment that a wrap had broken, and six
+    findings in the terrain track's `column_bench.rs`, not changed here), CORRECTED, then clean; THE COST MEASURED: a
+    tick with no change loses about 34 to 38 ms at 100 000 keys and 10 000 realms, the realm manager's sweep no longer
+    grows with the keys (0.63 to 0.69 ms at 1 000 realms, 3.27 to 3.41 before), a snapshot 23.5 to 25.7 ms at a reader's
+    ask alone; ★ THE SPLIT: the reconcile kernel's walk (about 8 ms at 10 000 realms) is F8-9b, the next part, because a
+    second reading changed its design; registered (aaaaaaaa) (the renew traffic), (bbbbbbbb) (the gateway's readiness
+    pass) and (cccccccc) (the process launcher's probe), class 4; owed: HR5's coverage, the cluster gates; NEXT: F8-9b
+    (the kernel decides only what changed), its design first.
+    ★ PH83 (2026-12-21, "Commit, push and proceed with all fixes and optimisations. We need robust and scalable
+    solutions, but at the same time the one that doesn't break ground rules and laws."): F8-9 COMMITTED in one commit
+    and PUSHED to the track's own branch, forward from `261bda9d` with no rebase; each "NOT COMMITTED" of F8-9 now reads
+    "committed and pushed on PH83's word"; PROCEED WITH ALL FIXES AND OPTIMISATIONS (the track's reading, NOT RULED:
+    PH61's full list stands, with the close's rule (b), and class 4's costs are in it by name, (uuuuuuu) and (aaaaaaaa)
+    to (cccccccc); the track goes on from part to part, and each commit and each push still waits for its own word);
+    ★ THE OWNER'S CONDITION: ROBUST AND SCALABLE, AND NO GROUND RULE OR LAW BROKEN (a cure that would break a hard rule
+    or a standing law is refused, whatever it saves; a cure that needs new data asks SL6 first); NEXT: class 4's F8-9b,
+    (tttttt)'s second part (the reconcile kernel passes over every cell of its ledger at each tick, about 8 ms at 10 000
+    realms; the cure: the kernel decides only the cells that a change touched), its design and gates first (the step 1
+    plan's §3.113), then its red run; FOUND AT THE FETCH: the remote `perf` is still at `5350ac7e`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

@@ -613,6 +613,14 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   RED on the scaffold and GREEN after the build. No new field, arm or message kind. NEXT: class 4, F8-9 ((tttttt)), its
   design first. ★ PH82 ("Commit, push and proceed."): F8-12 COMMITTED and PUSHED; NEXT: class 4, F8-9 ((tttttt): the
   launcher's reaper passes over every key at each tick), its design first (the step 1 plan's §3.112), then its red run.
+- ★ PH82's BUILD, F8-9 (the step 1 plan's §3.112; NOT A RULING; COMMITTED AND PUSHED on PH83's word): (tttttt)'s first
+  part: the directory keeps its keys by holder, the launcher's reaper reads only the keys of a node that retired, the
+  shard roster is read only where it can change, and the admin snapshot is built only after a reader asks. At 100 000
+  keys and 10 000 realms a tick with no change loses about 34 to 38 ms of its 45 ms of passes. NEXT: F8-9b, the
+  reconcile kernel decides only what changed (about 8 ms a tick today), its design first (§3.113). ★ PH83 ("Commit, push
+  and proceed with all fixes and optimisations. We need robust and scalable solutions, but at the same time the one that
+  doesn't break ground rules and laws."): F8-9 COMMITTED and PUSHED; the whole list goes on, the optimisations with it;
+  NEXT: F8-9b, its design first (the step 1 plan's §3.113), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -854,6 +862,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH81's BUILD, F8-12 (the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's word): (qqqqqqq) cured
    (a waited realm with no cell takes its lineage from the reconciler's ledger, and the reconciler makes the cells of
    its chain). NEXT: F8-9 ((tttttt)). ★ PH82 ("Commit, push and proceed."): F8-12 COMMITTED and PUSHED.
+   ★ PH82's BUILD, F8-9 (the step 1 plan's §3.112; NOT A RULING; COMMITTED AND PUSHED on PH83's word): (tttttt) cured in
+   its first part (the orchestrator reads its keys by their holder). NEXT: F8-9b (the reconcile kernel). ★ PH83
+   ("Commit, push and proceed with all fixes and optimisations."): F8-9 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

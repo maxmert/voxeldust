@@ -469,7 +469,7 @@ fn g_retired_horizon_the_launchers_word_waits_for_the_reassign_horizon() {
 }
 
 /// ★ G-LAUNCHER-PASS-COST (F8-2; §3.91 item 8; a reading in a release build on this Mac, not a gate). One pass of the
-/// launcher's reaper (`revoke_dead_holder_keys`) over a directory of `n` keys, all at live holders (a key in ten a
+/// launcher's reaper (`revoke_holder_keys`) over a directory of `n` keys, all at live holders (a key in ten a
 /// hull's, a key in ten a realm's, the rest players'), with the index of 1 000 live hand-overs as its reader and no
 /// node retired: the pass that the cloud set runs at each tick (`RlmTuning::cloud`'s reconcile interval is one tick).
 /// Three passes for each `n`. This reading was rewritten before its first run (the first form read no index); its
@@ -479,6 +479,9 @@ fn g_retired_horizon_the_launchers_word_waits_for_the_reassign_horizon() {
 /// - THE FORM THAT ASKS THE LAUNCHER ONLY FOR A REALM'S OR A HULL'S KEY, AND THE INDEX ONLY FOR SUCH A KEY OF A DEAD
 ///   HOLDER (`2d38240f`'s pass in the steady state): 3 to 20 ns a key, so 0.03 to 0.2 ms at 10 000 keys and 0.3 to 2 ms
 ///   at 100 000 keys.
+///
+/// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b)): the reaper reads only the keys of the nodes that retired
+/// (the directory's index by holder), so with no node retired it reads no key at any `n`.
 ///
 /// `cargo test --release -p vd-node --lib g_launcher_pass_cost -- --ignored --nocapture --test-threads=1`
 #[test]
@@ -518,16 +521,20 @@ fn g_launcher_pass_cost_one_pass_of_the_launchers_reaper_over_the_directory() {
             );
         }
         for pass in 1..=3 {
-            let mut revoked = 0;
+            let mut revoked = (0, 0);
             let took = wall_ms(|| {
-                revoked = crate::rlm_runtime::revoke_dead_holder_keys(
+                let (attempts, read) = crate::rlm_runtime::revoke_holder_keys(
                     &mut dir,
-                    &|node| node == NodeId(99),
+                    &std::collections::BTreeSet::new(),
                     &|key| runtime.owns(key),
-                )
-                .len();
+                );
+                revoked = (attempts.len(), read);
             });
-            assert_eq!(revoked, 0, "no node is retired, so nothing is revoked");
+            assert_eq!(
+                revoked,
+                (0, 0),
+                "no node is retired, so nothing is read or revoked"
+            );
             let per_key_ns = took * 1.0e6 / f64::from(n);
             println!(
                 "G-LAUNCHER-PASS-COST, {n} keys, pass {pass}: {took:.3} ms a pass, {per_key_ns:.1} ns a key"

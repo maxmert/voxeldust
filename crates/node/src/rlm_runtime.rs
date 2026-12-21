@@ -163,6 +163,19 @@ pub struct RlmReconcilerRes {
     /// Which hand-offs have already been alarmed about, so a wedged one alarms once rather than every
     /// sweep forever. Pruned each sweep to the still-expiring set — bounded by the live saga count.
     arrivals_shield_expired_seen: std::collections::BTreeSet<vd_core::TransferId>,
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set, read once at the start of
+    /// each sweep, with the nodes that the sweep's own spin-ups mint and without those that its kills end. The clock's
+    /// dynamic peers and `reconcile_launches` read it; a node in it at one sweep and not at the next has retired.
+    live_seen: BTreeSet<NodeId>,
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b)): each node that a kill of the last sweep ended. It
+    /// left `live_seen` in that sweep, so the difference of the two live sets does not show it: the next sweep asks
+    /// about it.
+    ask_next: BTreeSet<NodeId>,
+    /// ★ F8-9: each node that retired and still holds a realm key or a hull key. The launcher's reaper reads the keys
+    /// of these nodes alone; a node leaves the set where it holds no such key. Empty in the steady state.
+    retired_holding: BTreeSet<NodeId>,
+    /// ★ F8-9: MONOTONE count of the keys that the launcher's reaper read (G-REAP-QUIET). 0 in the steady state.
+    pub reaper_keys_read: u64,
 }
 
 impl RlmReconcilerRes {
@@ -226,6 +239,10 @@ impl RlmReconcilerRes {
             want_cells_made: 0,
             want_cells_unnamed: 0,
             arrivals_shield_expired_seen: std::collections::BTreeSet::new(),
+            live_seen: BTreeSet::new(),
+            ask_next: BTreeSet::new(),
+            retired_holding: BTreeSet::new(),
+            reaper_keys_read: 0,
         }
     }
 
@@ -369,12 +386,20 @@ impl RlmReconcilerRes {
         &self.tuning
     }
 
-    /// The current live demand-spawned node roster (RLM 5f-4c). Republished into
-    /// [`DynamicClockPeers`](crate::orchestrator::DynamicClockPeers) each sweep so a spawned shard receives
-    /// the `ClockSync` broadcast (and therefore syncs, then authors + demands its own children).
+    /// The launcher's own answer now: its live demand-spawned nodes (RLM 5f-4c). It costs one probe of each child, so
+    /// the sweep asks it once and publishes what it saw ([`live_nodes_seen`](RlmReconcilerRes::live_nodes_seen)).
     #[must_use]
     pub fn live_nodes(&self) -> std::collections::BTreeSet<NodeId> {
         self.spawner.live_nodes()
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set as the last sweep read it,
+    /// with that sweep's own mints and kills. Each sweep republishes it into
+    /// [`DynamicClockPeers`](crate::orchestrator::DynamicClockPeers), so a spawned shard receives the `ClockSync`
+    /// broadcast (and therefore syncs, then authors and demands its own children), and a sweep asks the launcher once.
+    #[must_use]
+    pub fn live_nodes_seen(&self) -> &BTreeSet<NodeId> {
+        &self.live_seen
     }
 
     /// The launcher's own truth about a node it minted: retired means gone for good (see
@@ -414,6 +439,8 @@ impl RlmReconcilerRes {
         now: UniverseTick,
         arriving: &BTreeSet<RealmId>,
     ) {
+        let left = self.read_live();
+        self.find_retired(dir, &left);
         self.reap_retired_heads(dir, owned);
         // ★ DEAD IS THE LATCH **OR** THE LAUNCHER'S OWN LEDGER (foundation slice 5, 2026-09-06). The
         // latch needs frames to fail; a shard that died with this orchestrator's pod has no address,
@@ -487,6 +514,7 @@ impl RlmReconcilerRes {
                     .entry(path.clone())
                     .or_default()
                     .insert(node, now);
+                let _ = self.live_seen.insert(node); // ★ F8-9: the sweep's own mint is live
                 // ★ THE STREAK IS NOT CLEARED HERE, AND THAT IS THE FIX (owner ruling 2026-08-24 —
                 // slice S1's third part).
                 //
@@ -522,6 +550,18 @@ impl RlmReconcilerRes {
         }
     }
 
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b) and (e)): the launcher stops `node` (a kill or a
+    /// force-reap of this sweep). A node that the launcher stopped leaves the live set of the sweep, so the clock's
+    /// peers do not name it. It may still hold another key (a hull parked in its realm), so the next sweep asks the
+    /// launcher about it, and the reaper takes that key. A node that the launcher does not run (an anchor, a node that
+    /// is gone already) changes nothing.
+    fn end_node(&mut self, node: NodeId) {
+        if self.spawner.kill_realm(node).is_ok() {
+            let _ = self.live_seen.remove(&node);
+            let _ = self.ask_next.insert(node);
+        }
+    }
+
     /// Execute a `Kill` — tear down the pod (idempotent: any `SpawnError` converges) then revoke the head.
     /// A REFUSED revoke (a fence race — a newer owner grabbed the realm) leaves the head + cell so the next
     /// sweep re-decides rather than desyncing (critique H-1).
@@ -533,7 +573,7 @@ impl RlmReconcilerRes {
         fence: Fence,
         now: UniverseTick,
     ) {
-        let _ = self.spawner.kill_realm(node);
+        self.end_node(node);
         if apply_revoke(dir, path, fence) {
             self.ledger.mark_reaped(path, now);
             self.launches.minted.remove(path);
@@ -541,15 +581,14 @@ impl RlmReconcilerRes {
         }
     }
 
-    /// ★ REAP EVERY REALM HEAD A RETIRED SHARD STILL HOLDS, DEMANDED OR NOT (foundation slice 5,
-    /// 2026-09-06). The kernel judges only the realms in its demand ledger, and a rebuilt
-    /// orchestrator's ledger is empty. MEASURED in k3d: after a pod restart the durable directory
-    /// still named the dead universe and galaxy shards; a login re-spawned only the home it demanded,
-    /// the fresh home asked for a galaxy no launch record could name, and the first login always
-    /// died on the bootstrap TTL. A head whose holder this launcher minted and no longer runs is a
-    /// zombie by the launcher's own truth, whoever wants the realm. One pass over the directory's
-    /// realm rows per sweep — the running realms, the same order as the ledger walk the sweep already
-    /// makes, never a realm's children. A refused revoke (a transfer lock) stands until the next sweep.
+    /// ★ REAP EVERY REALM HEAD A RETIRED SHARD STILL HOLDS, DEMANDED OR NOT (foundation slice 5, 2026-09-06). The
+    /// kernel judges only the realms in its demand ledger, and a rebuilt orchestrator's ledger is empty. MEASURED in
+    /// k3d: after a pod restart the durable directory still named the dead universe and galaxy shards; a login
+    /// re-spawned only the home it demanded, the fresh home asked for a galaxy no launch record could name, and the
+    /// first login always died on the bootstrap TTL. A head whose holder this launcher minted and no longer runs is a
+    /// zombie by the launcher's own truth, whoever wants the realm. ★ F8-9 (ruling PH82; the step 1 plan's §3.112
+    /// item 3 (b)): each sweep reads the keys of the nodes that retired (`retired_holding`) alone, never the whole
+    /// directory, as the forms before it did. A refused revoke (a transfer lock) stands until the next sweep.
     ///
     /// ★ EVERY KEY A RETIRED SHARD HOLDS, not the realm keys alone (the dormant-then-return hull,
     /// MEASURED 2026-09-20 12:35: the tree drained, the window re-spawned it, and the new hull
@@ -564,13 +603,56 @@ impl RlmReconcilerRes {
         dir: &mut DirectoryCore,
         owned: &dyn Fn(DirectoryKey) -> bool,
     ) {
-        let spawner = &*self.spawner;
-        let attempts = revoke_dead_holder_keys(dir, &|node| spawner.retired(node), owned);
+        let holders = std::mem::take(&mut self.retired_holding);
+        let (attempts, read) = revoke_holder_keys(dir, &holders, owned);
+        self.reaper_keys_read += read;
         self.retired_heads_reaped += self.settle_revoked_keys(attempts);
+        // A node keeps its place while it holds a key that a live hand-over owns (or that a lock kept).
+        self.retired_holding = holders
+            .into_iter()
+            .filter(|node| dir.reapable_keys_of(*node).next().is_some())
+            .collect();
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set, read once at the start of
+    /// each sweep. Returns each node that left it since the sweep before: such a node has retired (or a caller outside
+    /// the sweep stopped it).
+    fn read_live(&mut self) -> Vec<NodeId> {
+        let live = self.spawner.live_nodes();
+        let left = self.live_seen.difference(&live).copied().collect();
+        self.live_seen = live;
+        left
+    }
+
+    /// ★ F8-9, THE LAUNCHER'S REAPER FINDS EACH RETIREMENT ONCE (ruling PH82; the step 1 plan's §3.112 item 3 (b)). A
+    /// node that the launcher minted and that runs no more never runs again (`RealmSpawner::retired`), so the launcher
+    /// is asked only where a retirement can be new:
+    /// - about each node that left its live set since the sweep before (`left`);
+    /// - about each node that a kill of the sweep before ended (`ask_next`);
+    /// - about each node that took a realm key or a hull key since the sweep before
+    ///   ([`DirectoryCore::take_gained`]): a late commit can move a key to a node that already retired, and a restored
+    ///   directory names each holder there, so the first sweep of a new orchestrator asks about each node of an
+    ///   earlier life.
+    ///
+    /// Each one found retired that holds such a key joins `retired_holding`. In the steady state nothing is asked.
+    ///
+    /// **Example.** The galaxy's computer dies, and its process is gone. At the next sweep the galaxy's node is not in
+    /// the live set, the launcher says that it retired, and the reaper reads the galaxy's realm key and the keys of the
+    /// hulls in the galaxy, and no other key.
+    fn find_retired(&mut self, dir: &mut DirectoryCore, left: &[NodeId]) {
+        let mut asked = std::mem::take(&mut self.ask_next);
+        asked.append(&mut dir.take_gained());
+        asked.extend(left.iter().copied());
+        let spawner = &*self.spawner;
+        for node in asked {
+            if spawner.retired(node) & dir.reapable_keys_of(node).next().is_some() {
+                let _ = self.retired_holding.insert(node);
+            }
+        }
     }
 
     /// ★ F7-8, THE FORCE-REAP TAKES EACH OTHER KEY OF THE DEAD HOLDER (ruling PH73; the step 1 plan's §3.103 item 3 (a)):
-    /// after the sweep's actions, the one revoke of a dead holder's keys ([`revoke_dead_holder_keys`]) for each holder in
+    /// after the sweep's actions, the one revoke of a dead holder's keys ([`revoke_holder_keys`]) for each holder in
     /// `reaped` (each holder whose realm head a force-reap of this sweep revoked), except a key that a live hand-over
     /// owns, as the launcher's reaper does for a retired node. It runs in the same sweep as the realm's head, so in the
     /// same commit and before any `SpinUp` of the realm: no new shard of the realm can read a head of a hull that names
@@ -590,7 +672,7 @@ impl RlmReconcilerRes {
         if reaped.is_empty() {
             return;
         }
-        let attempts = revoke_dead_holder_keys(dir, &|node| reaped.contains(&node), owned);
+        let (attempts, _read) = revoke_holder_keys(dir, reaped, owned);
         self.force_reap_keys_revoked += self.settle_revoked_keys(attempts);
     }
 
@@ -625,7 +707,7 @@ impl RlmReconcilerRes {
         fence: Fence,
     ) -> bool {
         self.force_reaps += 1;
-        let _ = self.spawner.kill_realm(node);
+        self.end_node(node);
         let landed = apply_revoke(dir, path, fence);
         self.launches.minted.remove(path);
         landed
@@ -638,7 +720,8 @@ impl RlmReconcilerRes {
     /// silent async failure) — so a `SpinUp` re-fires for a genuinely-dead launch but never double-spawns a
     /// still-pending one. Bitwise operators (no short-circuit false-arm, HR5).
     fn reconcile_launches(&mut self, dir: &DirectoryCore, now: UniverseTick) {
-        let live = self.spawner.live_nodes();
+        // ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the live set that this sweep read once.
+        let live = &self.live_seen;
         let ttl = self.tuning.launch_ttl_ticks;
         let mut observed_boot = self.boot_ticks_observed_max;
         // Split the borrow so the streak can be written while the minted set is walked — the two live in
@@ -811,39 +894,48 @@ pub fn record_realm_demands(
     }
 }
 
-/// ★ REVOKE EACH `Realm` AND `Ship` KEY THAT A DEAD HOLDER HOLDS, EXCEPT A KEY THAT A LIVE HAND-OVER OWNS (F8-2;
-/// ruling PH61; the step 1 plan's §3.91 item 3 (b)). The one revoke of a dead holder's keys: the launcher's reaper calls
-/// it with the launcher's word (`dead`: a node that it minted and that runs no more), and the harness's stand-in for a
-/// launcher (a spare that takes a dead shard's realm) calls it with that shard. `owned` states each key that a live
-/// hand-over names (the saga runtime's index, [`SagaRuntimeRes::owns`](crate::saga_runtime::SagaRuntimeRes::owns));
-/// such a key stays at its dead holder until its hand-over moves it (D-37's cell 2, F1, F8-1) or ends it (F6-2's
-/// log-out, F7-1's overtaken end), because a revoke would leave the hand-over's re-home no record to commit against,
-/// and the thing would be lost with its bytes (N6, D-PHYS-1 (cccccc)). A lock refuses a revoke as before (a refused
-/// revoke stands until the next sweep). One pass over the directory, paced by the caller. The pass asks `dead` only for
-/// a `Realm` or `Ship` key, and `owned` only for such a key of a dead holder (§3.91 item 8: the first form asked both
-/// for every key, 41 to 65 ns a key in the steady state, 5.6 to 6.5 ms a pass at 100 000 keys, a pass that the cloud
-/// set runs at each tick). Returns each key that it tried to revoke, with the outcome, in the directory's order.
+/// ★ REVOKE EACH `Realm` AND `Ship` KEY THAT A DEAD HOLDER HOLDS, EXCEPT A KEY THAT A LIVE HAND-OVER OWNS (F8-2; ruling
+/// PH61; the step 1 plan's §3.91 item 3 (b)). The one revoke of a dead holder's keys: the launcher's reaper calls it
+/// with the nodes that retired (a node that it minted and that runs no more), F7-8's force-reap with the holders whose
+/// realm head it revoked, and the harness's stand-in for a launcher (a spare that takes a dead shard's realm) with that
+/// shard. `owned` states each key that a live hand-over names (the saga runtime's index,
+/// [`SagaRuntimeRes::owns`](crate::saga_runtime::SagaRuntimeRes::owns)); such a key stays at its dead holder until its
+/// hand-over moves it (D-37's cell 2, F1, F8-1) or ends it (F6-2's log-out, F7-1's overtaken end), because a revoke
+/// would leave the hand-over's re-home no record to commit against, and the thing would be lost with its bytes (N6,
+/// D-PHYS-1 (cccccc)). A lock refuses a revoke as before (a refused revoke stands until the next sweep).
+///
+/// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): the keys come from the directory's index by holder
+/// ([`DirectoryCore::reapable_keys_of`]), so the call reads the keys of `holders` alone, never the whole directory (the
+/// pass of F8-2's form: 2.05 to 2.70 ms at 100 000 keys, at each tick of the cloud set). Returns each key that it tried
+/// to revoke, with the outcome (holder by holder, each holder's keys in their order), and the count of the keys that it
+/// read.
 ///
 /// **Example.** A pilot flies a ship from the galaxy into System 7 as System 7's computer dies; the crossing committed.
 /// The launcher's reaper revokes System 7's realm key and the key of a ship parked there, and it leaves the flying
 /// ship's key, so the hand-over re-homes that ship to System 7's new computer.
-pub fn revoke_dead_holder_keys(
+pub fn revoke_holder_keys(
     dir: &mut DirectoryCore,
-    dead: &dyn Fn(NodeId) -> bool,
+    holders: &BTreeSet<NodeId>,
     owned: &dyn Fn(DirectoryKey) -> bool,
-) -> Vec<(DirectoryKey, RevokeOutcome)> {
-    // Three filters in this order, so each reader is asked only where the one before it holds: a player's or a
-    // session's key costs the kind's test alone, and the index is read only for a key that the pass would revoke.
-    let held: Vec<(DirectoryKey, Fence)> = dir
-        .entries()
-        .filter(|(key, _)| matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_)))
-        .filter(|(_, record)| dead(record.authority.node()))
-        .filter(|(key, _)| !owned(**key))
-        .map(|(key, record)| (*key, record.fence))
+) -> (Vec<(DirectoryKey, RevokeOutcome)>, u64) {
+    let keys: Vec<DirectoryKey> = holders
+        .iter()
+        .flat_map(|node| dir.reapable_keys_of(*node))
         .collect();
-    held.into_iter()
+    let read = keys.len() as u64;
+    let held: Vec<(DirectoryKey, Fence)> = keys
+        .into_iter()
+        .filter(|key| !owned(*key))
+        .map(|key| {
+            let head = dir.head(key).expect("an indexed key has its record");
+            (key, head.fence)
+        })
+        .collect();
+    let attempts = held
+        .into_iter()
         .map(|(key, fence)| (key, dir.revoke(key, fence)))
-        .collect()
+        .collect();
+    (attempts, read)
 }
 
 /// Slice 3e — the orchestrator's realm-lifecycle reconcile SWEEP, chained BETWEEN `drive_sagas_core` (the
@@ -915,7 +1007,9 @@ pub fn reconcile_realm_lifecycle(
     // RLM 5f-4c: republish the live spawned-node roster so the clock broadcast (next tick) reaches every
     // demand-spawned shard — a node spawned in THIS sweep is included immediately, a reaped one drops next
     // sweep. Assigned (not merged) so the set can only shrink when the roster does (no unbounded growth).
-    dynamic_peers.0 = rlm.live_nodes();
+    // ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the live set that the sweep read once, with its own
+    // mints and kills.
+    dynamic_peers.0.clone_from(rlm.live_nodes_seen());
 }
 
 #[cfg(test)]
@@ -1146,6 +1240,7 @@ mod tests {
         // slice built, and why this loop had to be closed before that refusal shipped.
         rlm.spawner.kill_realm(child).expect("the child dies");
         let past_ttl = UniverseTick(1 + rlm.tuning.launch_ttl_ticks + 1);
+        let _ = rlm.read_live(); // each sweep reads the launcher's live set first (F8-9)
         rlm.reconcile_launches(&dir, past_ttl);
 
         assert_eq!(
@@ -2921,5 +3016,635 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The steady state of G-ORCH-PASS-COST and G-REAP-QUIET: a directory of `keys` keys and a ledger of `cells` cells,
+    /// on `launcher`. The cells are the realms of `cells / 10` systems and of the planets under them, each demanded one
+    /// tick before `now` and each head at one of 500 live shards; the other keys are a hull's in ten (at the shards),
+    /// and half each the players' (at the shards) and their sessions' (at the gateway, node 10).
+    fn pass_cost_world(
+        launcher: Box<dyn RealmSpawner + Send + Sync>,
+        keys: u64,
+        cells: u64,
+        now: UniverseTick,
+    ) -> (RlmReconcilerRes, DirectoryCore) {
+        use RealmKindTag::{Planet, System};
+        let shard = |i: u64| NodeId(2_000 + i % 500);
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), launcher);
+        let mut d = dir();
+        let systems = cells / 10;
+        for i in 0..cells {
+            let levels = [(System, i % systems), (Planet, i)];
+            let coord = coord_on(&levels[..1 + usize::from(i >= systems)]);
+            rlm.ledger.record_demand(
+                &coord,
+                DemandVerb::KeepAlive,
+                UniverseTick(now.0 - 1),
+                Fence(1),
+            );
+            grant_key(&mut d, DirectoryKey::Realm(coord.lowered()), shard(i), 1);
+        }
+        for i in 0..keys - cells {
+            let thing = |kind| vd_core::EntityId::pack(kind, 2, i, 0);
+            match i % 20 {
+                0 | 1 => grant_key(
+                    &mut d,
+                    DirectoryKey::Ship(thing(vd_core::entity_kind::EntityKind::Ship)),
+                    shard(i),
+                    1,
+                ),
+                n if n % 2 == 0 => {
+                    grant_key(
+                        &mut d,
+                        DirectoryKey::Entity(thing(vd_core::entity_kind::EntityKind::Player)),
+                        shard(i),
+                        1,
+                    );
+                }
+                _ => {
+                    let _ = d.grant(
+                        DirectoryKey::Session(vd_core::SessionId(u128::from(i))),
+                        AuthorityRef::Gateway(NodeId(10)),
+                        Fence(1),
+                        UniverseTick(0),
+                    );
+                }
+            }
+        }
+        (rlm, d)
+    }
+
+    /// The least and the most of `calls` warm calls of `run`, in ms (one call before them warms the caches).
+    fn warm_ms(calls: u32, mut run: impl FnMut()) -> (f64, f64) {
+        run();
+        (0..calls).fold((f64::MAX, 0.0), |(least, most), _| {
+            let ms = wall_ms(&mut run);
+            (least.min(ms), most.max(ms))
+        })
+    }
+
+    /// ★ G-ORCH-PASS-COST (F8-9; ruling PH82; the step 1 plan's §3.112 item 2): a timing reading, with no claim of its
+    /// own past the counts. Each pass that the orchestrator makes at each tick over all its keys or all its cells, in
+    /// the steady state of [`pass_cost_world`] (no action): (A) the launcher's reaper, (B) the shard roster's read of
+    /// the realm holders (each tick) and (B') of the session gateways (at a change), (C) the admin snapshot that the
+    /// orchestrator's program builds after each tick, (E) the reconcile kernel and (E') its gauges, and (S) the whole
+    /// sweep of the realm manager. Its predictions are written before its run (the step 1 plan's §3.112 item 2).
+    ///
+    /// **Example.** 50 000 players online hold about 100 000 keys, and 10 000 realms run; each tick of the orchestrator
+    /// makes each of these passes, and none of them finds a change.
+    /// `cargo test --release -p vd-node --lib g_orch_pass_cost -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "a timing reading: run in a release build on the owner's word"]
+    fn g_orch_pass_cost_each_pass_of_a_tick_at_scale() {
+        let now = UniverseTick(10_000);
+        for (keys, cells) in [(10_000u64, 1_000u64), (100_000, 1_000), (100_000, 10_000)] {
+            let (mut rlm, mut d) = pass_cost_world(spawner(), keys, cells, now);
+            let arriving = BTreeSet::new();
+            let sweep = warm_ms(5, || {
+                rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &arriving)
+            });
+            let reaper = warm_ms(5, || {
+                let retired = rlm.retired_holding.clone();
+                let _ = revoke_holder_keys(&mut d, &retired, &|_k| false);
+            });
+            let kernel = warm_ms(5, || {
+                let spawner = &*rlm.spawner;
+                let _ = reconcile(
+                    &rlm.ledger,
+                    &d,
+                    &|n| spawner.retired(n),
+                    rlm.launches.live(),
+                    &rlm.tuning,
+                    now,
+                    rlm.rlm_quiesced_until,
+                    &arriving,
+                );
+            });
+            let gauges = warm_ms(5, || rlm.update_gauges(&d, &|_n| false, now, &arriving));
+            let mut holders = Vec::new();
+            let roster = warm_ms(5, || holders = d.realm_holders());
+            let mut gateways = Vec::new();
+            let gateway_read = warm_ms(5, || gateways = d.session_gateways());
+            let mut world = World::new();
+            world.insert_resource(vd_sim::runtime::ClockSample {
+                universe_tick: now,
+                ..Default::default()
+            });
+            world.insert_resource(crate::orchestrator::DirectoryRes(d));
+            let mut rows = (0, 0);
+            let snapshot = warm_ms(5, || {
+                let snap = crate::orchestrator::admin_snapshot(&mut world, 0);
+                rows = (snap.directory.len(), snap.leases.len());
+            });
+            println!(
+                "G-ORCH-PASS-COST, {keys} keys, {cells} cells (ms a call, least to most of 5 warm calls): \
+                 (A) the reaper {:.4} to {:.4}; (B) realm_holders {:.4} to {:.4}; (B') session_gateways {:.4} to \
+                 {:.4}; (C) the admin snapshot {:.4} to {:.4}; (E) the kernel {:.4} to {:.4}; (E') the gauges {:.4} \
+                 to {:.4}; (S) the whole sweep {:.4} to {:.4}",
+                reaper.0,
+                reaper.1,
+                roster.0,
+                roster.1,
+                gateway_read.0,
+                gateway_read.1,
+                snapshot.0,
+                snapshot.1,
+                kernel.0,
+                kernel.1,
+                gauges.0,
+                gauges.1,
+                sweep.0,
+                sweep.1,
+            );
+            assert_eq!(
+                (
+                    rlm.spins_requested,
+                    rlm.teardowns_reaped,
+                    rlm.retired_heads_reaped,
+                    rlm.running_gauge,
+                    rlm.desired_gauge,
+                ),
+                (0, 0, 0, cells, cells),
+                "(the steady state: no spin-up, no kill, no revoke; each cell running and desired)"
+            );
+            assert_eq!(
+                rows,
+                (keys as usize, keys as usize),
+                "(the snapshot's directory and leases rows)"
+            );
+            assert_eq!(holders.len(), 500, "(the shards that hold a realm head)");
+            assert_eq!(
+                gateways,
+                vec![NodeId(10)],
+                "(the one gateway that holds the sessions)"
+            );
+        }
+    }
+
+    // ── ★ THE LAUNCHER'S REAPER READS THE RETIRED NODES ALONE, AND A SWEEP ASKS FOR THE LIVE SET ONCE (F8-9; ruling
+    // PH82; the step 1 plan's §3.112 item 4, gates 7 to 9 and 11) ────────────────────────────────────────────────────
+
+    /// One sweep at `now` with no latch set and no arrival, where a live hand-over owns each key of `owned`.
+    fn sweep_with_owned(
+        rlm: &mut RlmReconcilerRes,
+        d: &mut DirectoryCore,
+        owned: &BTreeSet<DirectoryKey>,
+        now: u64,
+    ) {
+        rlm.reconcile_and_drive(
+            d,
+            &|_n| false,
+            &|key| owned.contains(&key),
+            UniverseTick(now),
+            &BTreeSet::new(),
+        );
+    }
+
+    /// The keys whose record names `node`, by one pass over the record.
+    fn keys_at(d: &DirectoryCore, node: NodeId) -> Vec<DirectoryKey> {
+        d.entries()
+            .filter(|(_, record)| record.authority.node() == node)
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    const SYSTEM_7: DirectoryKey = DirectoryKey::Realm(RealmId::System(7));
+
+    /// The world of G-REAP-RETIRED: a launcher that minted one node (1000), a directory where that node holds System 7
+    /// (fence 3) and the hulls 1 and 2 (fences 5 and 6), and a reconciler of the cloud's tuning on that launcher.
+    fn one_minted_node() -> (MemSpawner, NodeId, RlmReconcilerRes, DirectoryCore) {
+        let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let node = sp.spawn_realm(&sys(7), UniverseTick(1)).expect("minted");
+        let rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
+        let mut d = dir();
+        for (key, fence) in [(SYSTEM_7, 3), (hull(1), 5), (hull(2), 6)] {
+            grant_key(&mut d, key, node, fence);
+        }
+        (sp, node, rlm, d)
+    }
+
+    /// ★ G-REAP-RETIRED (a) THE DEATH (F8-9; the step 1 plan's §3.112 item 4 gate 7): while the node runs, no key goes.
+    /// Its process dies; at the next sweep its realm's key and the free hull's key go. The hull of a live hand-over
+    /// keeps its key until the hand-over ends, and it goes at the sweep after that.
+    ///
+    /// **Example.** System 7's computer dies with two hulls in System 7; one of them flies out as the computer dies.
+    /// The orchestrator takes System 7 and the parked hull at once, and the flying hull stays with its hand-over.
+    #[test]
+    fn g_reap_retired_a_a_dead_nodes_keys_go_at_the_next_sweep() {
+        let (sp, node, mut rlm, mut d) = one_minted_node();
+        let flying = BTreeSet::from([hull(2)]);
+        sweep_with_owned(&mut rlm, &mut d, &flying, 100);
+        let runs = keys_at(&d, node);
+        sp.crash(node);
+        sweep_with_owned(&mut rlm, &mut d, &flying, 101);
+        let first = keys_at(&d, node);
+        sweep_with_owned(&mut rlm, &mut d, &flying, 102);
+        let second = keys_at(&d, node);
+        sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), 103);
+        assert_eq!(
+            (
+                runs,
+                first,
+                second,
+                keys_at(&d, node),
+                rlm.retired_heads_reaped
+            ),
+            (
+                vec![SYSTEM_7, hull(1), hull(2)],
+                vec![hull(2)],
+                vec![hull(2)],
+                vec![],
+                3
+            ),
+            "[G-REAP-RETIRED (a)] the node's keys (while it runs, at the sweep after its death, at the next one, at \
+             the sweep after the hand-over ended), and the keys that the launcher's reaper took"
+        );
+    }
+
+    /// ★ G-REAP-RETIRED (b) THE LATE COMMIT (gate 7): the sweep that found the node's death is over when a hand-over
+    /// commits a hull toward that node. The next sweep takes the hull's key.
+    #[test]
+    fn g_reap_retired_b_a_key_that_a_late_commit_brings_to_a_dead_node_goes_at_the_next_sweep() {
+        let (sp, node, mut rlm, mut d) = one_minted_node();
+        grant_key(&mut d, hull(3), NodeId(60), 4);
+        sp.crash(node);
+        sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), 100);
+        let after_death = keys_at(&d, node);
+        let _ = d.commit_cas(
+            hull(3),
+            Fence(4),
+            AuthorityRef::Shard(node),
+            UniverseTick(100),
+        );
+        let committed = keys_at(&d, node);
+        sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), 101);
+        assert_eq!(
+            (
+                after_death,
+                committed,
+                keys_at(&d, node),
+                rlm.retired_heads_reaped
+            ),
+            (vec![], vec![hull(3)], vec![], 4),
+            "[G-REAP-RETIRED (b)] the node's keys (after its death, after the late commit, at the next sweep), and the \
+             keys that the launcher's reaper took"
+        );
+    }
+
+    /// ★ G-REAP-RETIRED (c) THE EARLIER LIFE (gate 7): the orchestrator's program and the node die together. The new
+    /// orchestrator restores the directory from its store, with a new reconciler on the same launch record. Its first
+    /// sweep takes the node's three keys.
+    #[test]
+    fn g_reap_retired_c_a_new_orchestrators_first_sweep_takes_the_keys_of_an_earlier_life() {
+        let (sp, node, _earlier, d) = one_minted_node();
+        sp.crash(node);
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
+        let mut restored = DirectoryCore::restore(
+            DirectoryTuning::default(),
+            d.entries().map(|(key, record)| (*key, *record)),
+            d.water(),
+        );
+        sweep_with_owned(&mut rlm, &mut restored, &BTreeSet::new(), 100);
+        assert_eq!(
+            (keys_at(&restored, node), rlm.retired_heads_reaped),
+            (vec![], 3),
+            "[G-REAP-RETIRED (c)] the node's keys after the first sweep, and the keys that the launcher's reaper took"
+        );
+    }
+
+    /// ★ G-REAP-RETIRED (d) THE SWEEP'S OWN KILL (gate 7): System 7 is empty and its drain is over, so the sweep stops
+    /// its node and revokes its realm's key. The hulls parked in it keep their keys in that sweep; the next sweep takes
+    /// them.
+    ///
+    /// **Example.** The last player leaves a planet with two hulls parked on it, and the orchestrator stops the
+    /// planet's computer. One sweep later no key names that computer, so the planet's next computer can take the hulls.
+    #[test]
+    fn g_reap_retired_d_the_keys_of_a_node_that_the_sweep_stopped_go_at_the_next_sweep() {
+        let (_sp, node, mut rlm, mut d) = one_minted_node();
+        let now = 500;
+        let empty_at = UniverseTick(now - 2);
+        rlm.ledger
+            .record_demand(&sys(7), DemandVerb::Empty, empty_at, Fence(1));
+        let mut drained = LedgerDelta::default();
+        let since = UniverseTick(now - rlm.tuning.teardown_drain_ticks);
+        drained
+            .set_draining
+            .insert(sys(7).path().clone(), Some(since));
+        rlm.ledger.apply_delta(&drained);
+        sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), now);
+        let stopped = (keys_at(&d, node), rlm.teardowns_reaped);
+        sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), now + 1);
+        assert_eq!(
+            (stopped, keys_at(&d, node), rlm.retired_heads_reaped),
+            ((vec![hull(1), hull(2)], 1), vec![], 2),
+            "[G-REAP-RETIRED (d)] the node's keys and the kills at the sweep that stopped it, its keys at the next \
+             sweep, and the keys that the launcher's reaper took"
+        );
+    }
+
+    /// ★ G-REAP-RETIRED (e) THE SWEEP'S OWN FORCE-REAP (gate 7): the latch reads the node dead while its process runs.
+    /// The sweep stops it, revokes its realm's key and the free hull's key (F7-8), and leaves the key of the hull that
+    /// a live hand-over owns. That key goes at the sweep after the hand-over ended.
+    #[test]
+    fn g_reap_retired_e_an_owned_key_of_a_force_reaped_node_goes_after_its_hand_over() {
+        let (_sp, node, mut rlm, mut d) = one_minted_node();
+        rlm.ledger
+            .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        let mut sweep = |rlm: &mut RlmReconcilerRes, owned: Option<DirectoryKey>, now: u64| {
+            rlm.reconcile_and_drive(
+                &mut d,
+                &|n| n == node,
+                &|key| Some(key) == owned,
+                UniverseTick(now),
+                &BTreeSet::new(),
+            );
+            keys_at(&d, node)
+        };
+        let reaped = sweep(&mut rlm, Some(hull(2)), 100);
+        let owned = sweep(&mut rlm, Some(hull(2)), 101);
+        let ended = sweep(&mut rlm, None, 102);
+        assert_eq!(
+            (
+                reaped,
+                owned,
+                ended,
+                rlm.force_reaps,
+                rlm.retired_heads_reaped
+            ),
+            (vec![hull(2)], vec![hull(2)], vec![], 1, 1),
+            "[G-REAP-RETIRED (e)] the node's keys (at the force-reap, at the next sweep, at the sweep after the \
+             hand-over ended), the force-reaps, and the keys that the launcher's reaper took"
+        );
+    }
+
+    /// The next of the tests' own deterministic numbers (splitmix64).
+    fn draw(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Whether a drawn number says yes, once in `n` on average.
+    fn once_in(state: &mut u64, n: u64) -> bool {
+        draw(state).is_multiple_of(n)
+    }
+
+    /// ★ G-REAP-EQUAL (F8-9; the step 1 plan's §3.112 item 4 gate 8): random runs of the whole realm manager, 300
+    /// sweeps in each of 50. Six systems are demanded or report themselves empty, so the sweeps mint nodes and stop
+    /// them; each new node takes its realm's key after a drawn delay; twelve hulls move between nodes that run and
+    /// nodes that are gone (a late commit); nodes crash; live hand-overs own hull keys and end; transfers lock keys and
+    /// unlock them.
+    ///
+    /// Before each sweep one pass over the record finds the keys that must go: the realm keys and hull keys of each
+    /// node that the launcher retired, less each key that a live hand-over owns or a lock holds. The sweep's reaper
+    /// takes exactly that many keys, and none of those keys keeps its record. The last claim shows that the runs are
+    /// not empty: each case came more than a hundred times.
+    #[test]
+    fn g_reap_equal_a_sweep_takes_exactly_the_keys_that_one_pass_over_the_record_finds() {
+        let tuning = RlmTuning {
+            demand_ttl_ticks: 4,
+            empty_grace_ticks: 2,
+            teardown_cooldown_ticks: 1,
+            teardown_drain_ticks: 1,
+            spinup_cooldown_ticks: 1,
+            launch_ttl_ticks: 2,
+            ..RlmTuning::cloud(20)
+        };
+        assert_eq!(tuning.validate(), Ok(()), "(a lawful tuning)");
+        let (mut crashed, mut late, mut kept, mut locked, mut stopped, mut taken) =
+            (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        for seed in 1..=50u64 {
+            let mut state = seed;
+            let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+            let mut rlm = RlmReconcilerRes::new(tuning, Box::new(sp.clone()));
+            let mut d = dir();
+            let mut owned: BTreeSet<DirectoryKey> = BTreeSet::new();
+            let mut busy = [true; 6];
+            for now in 100..400u64 {
+                let at_now = UniverseTick(now);
+                for (i, busy) in busy.iter_mut().enumerate() {
+                    *busy ^= once_in(&mut state, 12);
+                    let verb = if *busy {
+                        DemandVerb::KeepAlive
+                    } else {
+                        DemandVerb::Empty
+                    };
+                    rlm.ledger
+                        .record_demand(&sys(i as u64), verb, at_now, Fence(1));
+                }
+                let launched: Vec<(RealmId, NodeId)> = rlm
+                    .launches
+                    .live()
+                    .iter()
+                    .flat_map(|(path, nodes)| nodes.keys().map(move |node| (path, *node)))
+                    .filter_map(|(path, node)| Some((path.realm_id()?, node)))
+                    .collect();
+                for (realm, node) in launched {
+                    if once_in(&mut state, 2) {
+                        grant(&mut d, realm, node.0, 1);
+                    }
+                }
+                let live: Vec<NodeId> = sp.live_nodes().into_iter().collect();
+                if once_in(&mut state, 8) & !live.is_empty() {
+                    let node = live[draw(&mut state) as usize % live.len()];
+                    crashed += u64::from(!keys_at(&d, node).is_empty());
+                    sp.crash(node);
+                }
+                let moving = hull(draw(&mut state) % 12);
+                let toward = if once_in(&mut state, 2) & !live.is_empty() {
+                    live[draw(&mut state) as usize % live.len()]
+                } else {
+                    let minted = live.last().map_or(1, |node| node.0 - 999);
+                    NodeId(1000 + draw(&mut state) % minted)
+                };
+                match d.head(moving) {
+                    None => grant_key(&mut d, moving, toward, 1),
+                    Some(record) => {
+                        let _ =
+                            d.commit_cas(moving, record.fence, AuthorityRef::Shard(toward), at_now);
+                    }
+                }
+                late += u64::from(sp.retired(toward));
+                let flying = hull(draw(&mut state) % 12);
+                let ends = owned.remove(&flying);
+                if !ends & once_in(&mut state, 2) {
+                    let _ = owned.insert(flying);
+                }
+                let in_transfer = hull(draw(&mut state) % 12);
+                let transfer = vd_core::TransferId(1);
+                let _ = d.abort_clear(hull(draw(&mut state) % 12), transfer);
+                if once_in(&mut state, 3) {
+                    let _ = d.lock_transfer(in_transfer, transfer);
+                }
+
+                // One pass over the record: what must go at this sweep.
+                let dead: Vec<(DirectoryKey, bool)> = d
+                    .entries()
+                    .filter(|(_, record)| sp.retired(record.authority.node()))
+                    .map(|(key, record)| (*key, record.in_transfer.is_some()))
+                    .collect();
+                kept += dead.iter().filter(|(key, _)| owned.contains(key)).count() as u64;
+                locked += dead.iter().filter(|(_, lock)| *lock).count() as u64;
+                let must_go: Vec<DirectoryKey> = dead
+                    .into_iter()
+                    .filter(|(key, lock)| !owned.contains(key) & !lock)
+                    .map(|(key, _)| key)
+                    .collect();
+                let before = (rlm.retired_heads_reaped, sp.live_nodes());
+                sweep_with_owned(&mut rlm, &mut d, &owned, now);
+                let left: Vec<DirectoryKey> = must_go
+                    .iter()
+                    .copied()
+                    .filter(|key| d.head(*key).is_some())
+                    .collect();
+                assert_eq!(
+                    (rlm.retired_heads_reaped - before.0, left),
+                    (must_go.len() as u64, vec![]),
+                    "[G-REAP-EQUAL] (seed {seed}, tick {now}: the keys that the reaper took, and those of the pass's \
+                     keys that stayed; the pass found {must_go:?})"
+                );
+                taken += must_go.len() as u64;
+                stopped += before
+                    .1
+                    .difference(&sp.live_nodes())
+                    .filter(|node| !keys_at(&d, **node).is_empty())
+                    .count() as u64;
+            }
+        }
+        let least = [crashed, late, kept, locked, stopped, taken]
+            .into_iter()
+            .min();
+        assert!(
+            least > Some(100),
+            "each case came: {crashed} crashes of a node with a key, {late} moves to a node that is gone, {kept} keys \
+             of a live hand-over at such a node, {locked} locked keys at such a node, {stopped} nodes that a sweep \
+             stopped with a hull's key, {taken} keys taken"
+        );
+    }
+
+    /// ★ G-REAP-QUIET (F8-9; the step 1 plan's §3.112 item 4 gate 9): a directory of 10 000 keys, and one minted node
+    /// that holds ten more hulls. While the node runs, the reaper reads no key at a sweep. The node dies: the next
+    /// sweep reads and takes its ten keys, and the sweep after that reads none.
+    #[test]
+    fn g_reap_quiet_the_reaper_reads_the_keys_of_a_dead_node_once_and_no_other_key() {
+        let now = UniverseTick(10_000);
+        let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let (mut rlm, mut d) = pass_cost_world(Box::new(sp.clone()), 10_000, 100, now);
+        let node = sp.spawn_realm(&sys(999), now).expect("minted");
+        for n in 0..10 {
+            grant_key(&mut d, hull(n), node, 1);
+        }
+        let mut counts = Vec::new();
+        for tick in 0..4 {
+            if tick == 2 {
+                sp.crash(node);
+            }
+            sweep_with_owned(&mut rlm, &mut d, &BTreeSet::new(), now.0 + tick);
+            counts.push((rlm.reaper_keys_read, rlm.retired_heads_reaped));
+        }
+        assert_eq!(
+            counts,
+            [(0, 0), (0, 0), (10, 10), (10, 10)],
+            "[G-REAP-QUIET] the keys that the reaper read and took so far, after each of four sweeps; the node dies \
+             before the third one"
+        );
+    }
+
+    /// The in-process launcher, which counts each question for its live set.
+    struct CountingLauncher {
+        launcher: MemSpawner,
+        asked: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    }
+    impl RealmSpawner for CountingLauncher {
+        fn spawn_realm(&self, coord: &RealmCoord, at: UniverseTick) -> Result<NodeId, SpawnError> {
+            self.launcher.spawn_realm(coord, at)
+        }
+        fn kill_realm(&self, node: NodeId) -> Result<(), SpawnError> {
+            self.launcher.kill_realm(node)
+        }
+        fn live_nodes(&self) -> BTreeSet<NodeId> {
+            let _ = self
+                .asked
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.launcher.live_nodes()
+        }
+        fn retired(&self, node: NodeId) -> bool {
+            self.launcher.retired(node)
+        }
+    }
+
+    /// ★ G-LIVE-ONCE (F8-9; the step 1 plan's §3.112 item 4 gate 11): each run of the realm manager's system asks the
+    /// launcher for its live set once, and the clock's peers are the launcher's live set after the sweep: with the
+    /// nodes that the sweep minted, and without those that it stopped by a kill or by a force-reap.
+    ///
+    /// The run: Systems 7 and 8 are demanded, and the first sweep mints a node for each one. System 7 is empty and its
+    /// drain is over, and the second sweep stops its node. System 8's node is latched dead while it runs, and the third
+    /// sweep stops it (a force-reap); no realm is asked for in that sweep.
+    #[test]
+    fn g_live_once_a_sweep_asks_for_the_live_set_once_and_the_clocks_peers_equal_it() {
+        let launcher = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counting = CountingLauncher {
+            launcher: launcher.clone(),
+            asked: std::sync::Arc::clone(&asked),
+        };
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(counting));
+        for i in [7, 8] {
+            rlm.ledger
+                .record_demand(&sys(i), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        }
+        let mut world = lifecycle_world(rlm, 100);
+        let run = |world: &mut World, tick: u64| {
+            world
+                .resource_mut::<vd_sim::runtime::ClockSample>()
+                .universe_tick = UniverseTick(tick);
+            let _ = run_lifecycle(world);
+            let peers = world
+                .resource::<crate::orchestrator::DynamicClockPeers>()
+                .0
+                .clone();
+            let questions = asked.swap(0, std::sync::atomic::Ordering::Relaxed);
+            (questions, peers == launcher.live_nodes(), peers)
+        };
+        let minted = run(&mut world, 100);
+        for (i, node) in [(7, 1000), (8, 1001)] {
+            grant(
+                &mut world.resource_mut::<crate::orchestrator::DirectoryRes>().0,
+                RealmId::System(i),
+                node,
+                1,
+            );
+        }
+        {
+            let mut rlm = world.resource_mut::<RlmReconcilerRes>();
+            let since = UniverseTick(500 - rlm.tuning.teardown_drain_ticks);
+            rlm.ledger
+                .record_demand(&sys(7), DemandVerb::Empty, UniverseTick(498), Fence(1));
+            let mut drained = LedgerDelta::default();
+            drained
+                .set_draining
+                .insert(sys(7).path().clone(), Some(since));
+            rlm.ledger.apply_delta(&drained);
+        }
+        let killed = run(&mut world, 500);
+        world
+            .resource_mut::<crate::saga_runtime::SagaRuntimeRes>()
+            .liveness
+            .record_unreachable(NodeId(1001), UniverseTick(501));
+        let force_reaped = run(&mut world, 501);
+        let node = |n| BTreeSet::from([NodeId(n)]);
+        assert_eq!(
+            [minted, killed, force_reaped],
+            [
+                (1, true, BTreeSet::from([NodeId(1000), NodeId(1001)])),
+                (1, true, node(1001)),
+                (1, true, BTreeSet::new()),
+            ],
+            "[G-LIVE-ONCE] (the questions for the live set, whether the peers equal the launcher's set, the peers) \
+             after the sweep that minted two nodes, the one that stopped System 7's, and the one that force-reaped \
+             System 8's"
+        );
     }
 }

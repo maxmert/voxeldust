@@ -4754,3 +4754,88 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((tttttt), as registered): 50 000 players online hold about 100 000 keys, and each tick of the orchestrator
   spends about 2 ms only to find that no computer died.
+
+### PH82's build: F8-9, (tttttt)'s first part: the orchestrator reads its keys by their holder (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH83's word)
+
+- The track's build under PH82's PROCEED, and the owner's later "Proceed" of the same evening, after a stop of the tool
+  (read as "continue the same work", not as a commit word). The step 1 plan's §3.112. The track's decisions under PH30,
+  PH35, PH55, PH57 and PH61. No field, arm, value or minor on the wire, no row in a store, no message, and no new data
+  crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is named, and no decision of the reconcile
+  kernel changes.
+- ★ THE DESIGN'S READING (§3.112 item 2, RUN on `261bda9d`): at 100 000 keys and 10 000 realms the orchestrator spent
+  about 45 ms of each tick on passes that find no change (a tick is 50 ms at 20 Hz): the launcher's reaper 2.2 to 2.5
+  ms, the shard roster 2.0 to 2.3, the admin snapshot 29 to 33, the reconcile kernel 10 to 12, its gauges 0.9.
+- ★ PART (a): THE DIRECTORY KEEPS ITS KEYS BY HOLDER (`HolderIndex`: for each node its realm and hull keys, its count of
+  realms, its count of sessions). Each grant, commit and revoke keeps it, and a restore builds it. The shard roster is
+  read only at a tick where a node took its first realm or gave up its last one.
+- ★ PART (b): THE LAUNCHER'S REAPER READS ONLY THE KEYS OF A NODE THAT RETIRED. Each retirement is found once: a node
+  that left the launcher's live set, a node that the sweep before stopped, and a node that took a key since the last
+  sweep (a late commit; after a restore each holder). A key that a live hand-over owns stays with its hand-over, as
+  before (F8-2).
+- ★ PART (d): THE ADMIN SNAPSHOT IS BUILT ONLY AFTER A READER ASKS (`AskedSnapshot`; one build for all readers of a
+  tick; a reader waits for at most 1 s). ★ PART (e): THE LAUNCHER IS ASKED FOR ITS LIVE SET ONCE A SWEEP.
+- ★ THE SPLIT: part (c), the reconcile kernel that decides only what changed, is F8-9b, the next part (§3.113), because
+  a second reading of the ledger's code changed its design.
+- THE RUNS: the red run on the scaffold as predicted (eight of the first 15 new tests FAILED there, and seven PASSED,
+  because the old pass does what they ask); after the build each one PASSES. ★ ADDED before its own run: the 16th test
+  runs the orchestrator's own program and reads its page twice (gate 13 (d)); it PASSES. The seven controls FAILED
+  exactly their predicted gates and no other gate. ★ THE SWEEP's RUN 39 (run 38's 600 seeds): the same 3 red seeds (N3),
+  as predicted, and the log is run 38's line for line except the wall times. The older suites PASS whole (vd-sim 995,
+  vd-node 316, vd-harness 125, vd-io-prod 179, vd-connection-plane 323); vd-tests whole has 242 PASS and the 3 red by
+  design, as before. Rustfmt's check FAILED at its first run (the layout of two files), and clippy FAILED twice (six
+  findings in `column_bench.rs`, a bench of the terrain track that F8-9 does not change, and one comment that the wrap
+  had broken), all NOT PREDICTED; F8-9's own text is CORRECTED, and both are clean on the libraries, the programs and
+  the tests of the nine crates.
+- THE COST (RUN, release): at 100 000 keys and 10 000 realms a tick with no change loses about 34 to 38 ms: the reaper
+  reads no key, the roster costs one comparison, the snapshot is built only for a reader (23.5 to 25.7 ms at the ask).
+  The realm manager's sweep no longer grows with the keys (at 1 000 realms 0.63 to 0.69 ms at 100 000 keys, 3.27 to 3.41
+  before). What stays is the kernel and its gauges, about 8 ms at 10 000 realms (F8-9b). Memory: about 1 to 2 MB at
+  20 000 realm and hull keys (computed, not measured).
+- WHAT A CRASH LOSES: nothing new. The index is in the orchestrator's memory, and a restore builds it from the records.
+  A shard's and a gateway's crash: as before.
+- Registered: (tttttt) CURED IN ITS FIRST PART, its second part OPEN (F8-9b). NEW, class 4: (aaaaaaaa) THE RENEW TRAFFIC
+  (one message for each key in each renew interval; a lease for each holder would be an SL6 question), (bbbbbbbb) THE
+  GATEWAY'S READINESS PASS (one pass over its sessions at each tick), (cccccccc) THE PROCESS LAUNCHER'S PROBE (one call
+  of the operating system for each child at each sweep). Owed: HR5's coverage of F8-9, and the cluster gates (B74).
+  NEXT: F8-9b, its design first.
+- Example: 50 000 players online hold about 100 000 keys, and 500 shards hold 10 000 realms. Before F8-9 each tick of
+  the orchestrator read every key about four times to find that nothing changed. Now a shard that held System 7 and two
+  parked hulls dies, and the orchestrator reads the three keys of that shard and no other key.
+
+## PH83. COMMIT, PUSH AND PROCEED WITH ALL FIXES AND OPTIMISATIONS (2026-12-21)
+
+- The owner, after the track's report on PH82's build (F8-9, (tttttt)'s first part: the orchestrator reads its keys by
+  their holder) and its question ("May I commit F8-9 (the code, the tests and the records) as one commit on the branch
+  mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit, push and
+  proceed with all fixes and optimisations. We need robust and scalable solutions, but at the same time the one that
+  doesn't break ground rules and laws."* The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH82's build, F8-9 (the step 1 plan's §3.112), with the first part of D-PHYS-1 (tttttt) cured,
+     is COMMITTED in one commit and PUSHED to the track's own branch, forward from `261bda9d` with no rebase. Nothing
+     merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F8-9, each "not committed" now reads "committed and pushed on PH83's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED WITH ALL FIXES AND OPTIMISATIONS (the track's reading, NOT RULED). PH61's full list stands, with the
+     close's rule (b). The optimisations are in it by name: F8-9b ((tttttt)'s second part), (uuuuuuu) (three passes over
+     the copies at one beat), (aaaaaaaa) (one renewal message for each key), (bbbbbbbb) (the gateway's readiness pass)
+     and (cccccccc) (the launcher's probe of each child). The track goes on from part to part and does not wait for a
+     new "proceed" between them. Each commit and each push still waits for its own word, because the owner's rule names
+     each of these actions.
+  4. ★ THE OWNER'S CONDITION ON EVERY PART: ROBUST AND SCALABLE, AND NO GROUND RULE OR LAW BROKEN (the track's reading,
+     NOT RULED). Robust and scalable are PH47's, PH48's and PH61's conditions: no thing lost or doubled beyond PH35, no
+     pass at each tick over things, sessions, keys, cells or children, a bound on each kept set, each cost measured. The
+     ground rules are the hard rules HR1 to HR6 and the standing laws SL1 to SL10. Where the two pull apart, the law
+     wins: the track refuses a cure that would break a rule, whatever it saves, and records the refusal. A cure that
+     needs a new message, field, arm or row asks SL6 first.
+  5. NEXT by §3.88 section 9 item 6 (amended by F8-9): class 4's F8-9b. The reconcile kernel passes over every cell of
+     its ledger at each tick, about 8 ms at 10 000 realms with its gauges. The registered cure: the kernel decides only
+     the cells that a change touched. The design and gates come first (the step 1 plan's §3.113), then the red run, then
+     the build (PH-Q14).
+  6. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, each SL6 question ((ppppppp), (aaaaaaaa)), the change of k3d's
+     deployment for (sssssss), and the rule of the close for the seeds of a later phase. Each one waits for its own word
+     or its place in the list.
+  7. FOUND AT THE FETCH: the remote `perf` is still at `5350ac7e`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example (item 4): one lease for a whole shard, in place of one lease for each key, would save thousands of messages in
+  each tick. But it changes the lease protocol, so the track does not build it on this word: it asks first.

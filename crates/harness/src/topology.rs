@@ -238,6 +238,11 @@ pub trait SteppableNode {
     fn copies_are_indexed_by_thing(&mut self) -> bool {
         true
     }
+    /// ★ Whether the node's index of its directory by holder is exactly the index of its records (F8-9; ruling PH82;
+    /// the step 1 plan's §3.112 item 3 (a)) (default: the node keeps no directory).
+    fn holders_are_indexed(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -270,6 +275,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn copies_are_indexed_by_thing(&mut self) -> bool {
         copies_of_are_indexed_by_thing(self.world_mut())
+    }
+    fn holders_are_indexed(&mut self) -> bool {
+        holders_of_are_indexed(self.world_mut())
     }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
@@ -323,6 +331,15 @@ fn copies_of_are_indexed_by_thing(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_sim::stub::Dots>()
         .is_none_or(|dots| dots.0.copies_are_indexed_by_thing())
+}
+
+/// ★ Whether one world's index of its directory by holder is exact
+/// ([`vd_sim::directory::DirectoryCore::holder_index_is_exact`], F8-9); so is a world with no directory (a shard, a
+/// gateway).
+fn holders_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_node::orchestrator::DirectoryRes>()
+        .is_none_or(|dir| dir.0.holder_index_is_exact())
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -730,6 +747,7 @@ impl Topology {
             let hand_overs_are_indexed = node.hand_overs_are_indexed();
             let waiting_copies_are_indexed = node.waiting_copies_are_indexed();
             let copies_are_indexed_by_thing = node.copies_are_indexed_by_thing();
+            let holders_are_indexed = node.holders_are_indexed();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
@@ -757,6 +775,12 @@ impl Topology {
             assert!(
                 copies_are_indexed_by_thing,
                 "the index of the copies by their thing at {id} is not exact at {tick}"
+            );
+            // ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): no change of a key's holder, in any scenario,
+            // leaves the orchestrator's index of its directory by holder behind.
+            assert!(
+                holders_are_indexed,
+                "the index of the directory by holder at {id} is not exact at {tick}"
             );
             self.trace.push(TraceEvent::Stepped {
                 tick,
@@ -1096,6 +1120,31 @@ mod tests {
                 TickReport::default()
             }
             fn copies_are_indexed_by_thing(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Unindexed));
+        topo.step();
+    }
+
+    /// ★ THE CONTROL OF THE HOLDER INDEX'S ASSERTION (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 14): an
+    /// orchestrator whose index of its directory by holder is not exact after a step stops the topology at that tick.
+    /// The index's own gates are in vd-sim (G-HOLDER-EXACT, G-ROSTER-CHANGES).
+    #[test]
+    #[should_panic(expected = "the index of the directory by holder at")]
+    fn an_orchestrator_whose_directory_is_not_indexed_by_holder_after_a_step_stops_the_topology() {
+        struct Unindexed;
+        impl SteppableNode for Unindexed {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn holders_are_indexed(&mut self) -> bool {
                 false
             }
         }

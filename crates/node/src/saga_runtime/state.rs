@@ -729,7 +729,7 @@ impl SagaRuntimeRes {
 
     /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): whether a live hand-over names `key` (one lookup in
     /// the index of the live hand-overs by their thing). A reaper of a dead holder's keys leaves such a key to its
-    /// hand-over ([`revoke_dead_holder_keys`](crate::rlm_runtime::revoke_dead_holder_keys)).
+    /// hand-over ([`revoke_holder_keys`](crate::rlm_runtime::revoke_holder_keys)).
     ///
     /// **Example.** A ship's crossing into System 7 committed, and System 7's computer died. This answers true for the
     /// ship's key until the hand-over re-homes the ship or ends.

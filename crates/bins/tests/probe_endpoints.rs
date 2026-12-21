@@ -186,6 +186,62 @@ fn orchestrator_alone_is_ready_without_a_shard() {
     let _ = std::fs::remove_file(&store);
 }
 
+/// ★ G-SNAPSHOT-ASKED (d) THE PROGRAM (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 13): the orchestrator's
+/// own program, alone. A read of `/admin/snapshot` gets a build of a tick past the start, and a later read gets a build
+/// of a later tick. The program builds a snapshot only after a read, so a program that did not answer the ask would
+/// give the empty snapshot of tick 0 for ever.
+///
+/// **Example.** An operator runs `curl` on the orchestrator's `/admin/snapshot` twice, half a second apart. The second
+/// answer shows a tick about ten later than the first.
+#[test]
+fn g_snapshot_asked_d_the_orchestrators_program_answers_a_read_with_a_new_build() {
+    // FIRST statement: hold the process tier for the whole body (see `vd_bins::cluster_tier`).
+    let _tier = vd_bins::cluster_tier();
+    let addrs = addrs();
+    let trust = write_trust("asked");
+    let store = orch_store("asked");
+    let common = common_env(&trust.display().to_string(), &DEV);
+    let mut cluster = Cluster::new();
+    cluster.push(
+        "vd-orchestrator",
+        spawn_node(
+            env!("CARGO_BIN_EXE_vd-orchestrator"),
+            &common,
+            &orchestrator_env(&addrs, &DEV, &store, vd_bins::ClusterShape::Single),
+        )
+        .expect("spawn orch"),
+    );
+    let _guard = cluster;
+
+    // The first tick past `after` that a read shows, or none within the time.
+    let read_past = |after: u64| -> Option<u64> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            let body = vd_bins::admin_get_body(
+                addrs.admin,
+                "/admin/snapshot",
+                Some(Duration::from_secs(5)),
+            );
+            let tick = body
+                .and_then(|json| serde_json::from_str::<vd_wire::admin::AdminSnapshot>(&json).ok())
+                .map(|snapshot| snapshot.universe_tick);
+            if tick > Some(after) {
+                return tick;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    };
+    let first = read_past(0);
+    let second = first.and_then(read_past);
+    assert!(
+        second > first,
+        "a read shows a tick past the start, and a later read a later tick: {first:?}, then {second:?}"
+    );
+    let _ = std::fs::remove_dir_all(&trust);
+    let _ = std::fs::remove_file(&store);
+}
+
 #[test]
 fn sigterm_de_routes_readyz_while_healthz_stays_live() {
     // FIRST statement: hold the process tier for the whole body, so it outlives the Cluster reap that

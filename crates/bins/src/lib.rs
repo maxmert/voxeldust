@@ -195,12 +195,12 @@ pub fn spawn_probe_server(
     });
 }
 
-/// RLM RG-4: spawn the read-only admin HTTP endpoint (`/admin/snapshot` + `/metrics`) on `addr` — the
-/// orchestrator's + gateway's 2am `curl`. Mirrors [`spawn_probe_server`]: a detached task that binds then
-/// serves forever, and a bind failure is a LOUD panic (a mis-set `VD_ADMIN_ADDR` must not boot silently
-/// un-observable). ONE helper both bins call — the `snapshot` source is a lock-free cell the sim thread
-/// republishes after every tick (a `curl` never touches the sim thread) and `metrics` is a pure atomic load
-/// off the live mesh.
+/// RLM RG-4: spawn the read-only admin HTTP endpoint (`/admin/snapshot` + `/metrics`) on `addr` — the orchestrator's +
+/// gateway's 2am `curl`. Mirrors [`spawn_probe_server`]: a detached task that binds then serves forever, and a bind
+/// failure is a LOUD panic (a mis-set `VD_ADMIN_ADDR` must not boot silently un-observable). ONE helper both bins call
+/// — the `snapshot` source is a cell that the sim thread fills (the gateway's after every tick; ★ F8-9, ruling PH82:
+/// the orchestrator's only after a reader asks), so a `curl` never touches the sim thread, and `metrics` is a pure
+/// atomic load off the live mesh.
 pub fn spawn_admin_server(
     runtime: &tokio::runtime::Handle,
     addr: SocketAddr,

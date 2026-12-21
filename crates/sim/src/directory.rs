@@ -11,7 +11,7 @@
 //! - `in_transfer` is ENFORCED: a key locked by a saga refuses concurrent grants
 //!   and revokes until commit/abort clears it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use vd_core::{Fence, NodeId, TickId, TransferId, UniverseTick};
 use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryKey, OwnerRecord};
@@ -424,6 +424,122 @@ pub struct DirectoryCore {
     /// Whether a revoke raised [`water`](Self::water) since the last [`take_water`](Self::take_water). The group commit
     /// writes the water in the same commit as the revoke's delete, so a restart never sees the delete without it.
     water_dirty: bool,
+    /// ★ THE KEYS BY HOLDER (F8-9; ruling PH82; the step 1 plan's §3.112 item 3 (a)): what a question about one holder
+    /// needs, so that it reads that holder's keys alone and never passes over the whole record.
+    holders: HolderIndex,
+}
+
+/// ★ THE KEYS BY HOLDER (F8-9; ruling PH82; the step 1 plan's §3.112 item 3 (a)). For each holder's node: its realm
+/// keys and hull keys (the keys that the reapers revoke), its count of realm keys (the shard roster), and its count of
+/// the sessions that it holds as a gateway. Each change of a record's holder keeps it (a grant that makes a record or
+/// moves it to another holder, a commit, a revoke), and a restore builds it from the records. A renewal, a lock, an
+/// abort and a grant at the same holder leave it. Its size follows the realm, hull and session keys, and no call passes
+/// over it.
+///
+/// **Example.** A shard that holds System 7 and two parked hulls dies. The launcher's reaper reads the three keys of
+/// that shard from here, and never reads the 100 000 keys of the players.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HolderIndex {
+    /// Each holder's realm keys and hull keys.
+    reapable: BTreeMap<NodeId, BTreeSet<DirectoryKey>>,
+    /// Each holder's count of realm keys: the shard roster is the set of its nodes.
+    realms: BTreeMap<NodeId, u64>,
+    /// Each gateway's count of the sessions that it holds as a gateway.
+    sessions: BTreeMap<NodeId, u64>,
+    /// Grows where a node takes its first realm key or gives up its last one: where the shard roster can change.
+    roster_changes: u64,
+    /// Each node that took a realm key or a hull key since the last [`DirectoryCore::take_gained`].
+    gained: BTreeSet<NodeId>,
+}
+
+impl HolderIndex {
+    /// The index of `records`, as a restore builds it.
+    fn of<'a>(
+        records: impl IntoIterator<Item = (&'a DirectoryKey, &'a OwnerRecord)>,
+    ) -> HolderIndex {
+        let mut index = HolderIndex::default();
+        for (key, record) in records {
+            index.add(*key, record.authority);
+        }
+        index
+    }
+
+    /// `key` is now held by `authority`.
+    fn add(&mut self, key: DirectoryKey, authority: AuthorityRef) {
+        let node = authority.node();
+        match key {
+            DirectoryKey::Realm(_) => {
+                let _ = self.reapable.entry(node).or_default().insert(key);
+                let count = self.realms.entry(node).or_insert(0);
+                self.roster_changes += u64::from(*count == 0);
+                *count += 1;
+                let _ = self.gained.insert(node);
+            }
+            DirectoryKey::Ship(_) => {
+                let _ = self.reapable.entry(node).or_default().insert(key);
+                let _ = self.gained.insert(node);
+            }
+            DirectoryKey::Session(_) => {
+                if let AuthorityRef::Gateway(gateway) = authority {
+                    *self.sessions.entry(gateway).or_insert(0) += 1;
+                }
+            }
+            DirectoryKey::Entity(_) => {}
+        }
+    }
+
+    /// `key` is no longer held by `authority`.
+    fn remove(&mut self, key: DirectoryKey, authority: AuthorityRef) {
+        let node = authority.node();
+        match key {
+            DirectoryKey::Realm(_) => {
+                self.forget_reapable(node, key);
+                let last = count_down(&mut self.realms, node);
+                self.roster_changes += u64::from(last);
+            }
+            DirectoryKey::Ship(_) => self.forget_reapable(node, key),
+            DirectoryKey::Session(_) => {
+                if let AuthorityRef::Gateway(gateway) = authority {
+                    let _ = count_down(&mut self.sessions, gateway);
+                }
+            }
+            DirectoryKey::Entity(_) => {}
+        }
+    }
+
+    /// `key` leaves `node`'s realm and hull keys, and `node` leaves the map where it holds no more of them.
+    fn forget_reapable(&mut self, node: NodeId, key: DirectoryKey) {
+        let keys = self
+            .reapable
+            .get_mut(&node)
+            .expect("a held realm or hull key is in its holder's set");
+        let _ = keys.remove(&key);
+        if keys.is_empty() {
+            let _ = self.reapable.remove(&node);
+        }
+    }
+
+    /// `key` moves from `old` to `new` (nothing where the holder stays).
+    fn moved(&mut self, key: DirectoryKey, old: AuthorityRef, new: AuthorityRef) {
+        if old != new {
+            self.remove(key, old);
+            self.add(key, new);
+        }
+    }
+}
+
+/// One down from `node`'s count in `counts`, which holds one or more; `node` leaves the map at nought. Returns whether
+/// that was its last one.
+fn count_down(counts: &mut BTreeMap<NodeId, u64>, node: NodeId) -> bool {
+    let count = counts
+        .get_mut(&node)
+        .expect("a held key is counted at its holder");
+    *count -= 1;
+    let last = *count == 0;
+    if last {
+        let _ = counts.remove(&node);
+    }
+    last
 }
 
 impl DirectoryCore {
@@ -435,6 +551,7 @@ impl DirectoryCore {
             dirty: BTreeMap::new(),
             water: Fence::GENESIS,
             water_dirty: false,
+            holders: HolderIndex::default(),
         }
     }
 
@@ -460,12 +577,15 @@ impl DirectoryCore {
         records: impl IntoIterator<Item = (DirectoryKey, OwnerRecord)>,
         water: Fence,
     ) -> DirectoryCore {
+        let records: BTreeMap<DirectoryKey, OwnerRecord> = records.into_iter().collect();
+        let holders = HolderIndex::of(&records);
         DirectoryCore {
-            records: records.into_iter().collect(),
+            records,
             tuning,
             dirty: BTreeMap::new(),
             water,
             water_dirty: false,
+            holders,
         }
     }
 
@@ -500,6 +620,22 @@ impl DirectoryCore {
         raised.then_some(self.water)
     }
 
+    /// The gateways this record shows holding a SESSION — the routers that currently have somebody to
+    /// route, and therefore the only ones that need to be told anything.
+    ///
+    /// Taken from the record for the same reason as [`realm_holders`](Self::realm_holders): a roster of
+    /// gateways in configuration is a second copy of a fact, and a second copy drifts. A gateway holding
+    /// no session is routing nobody, so telling it nothing is correct rather than an omission — it learns
+    /// the moment it takes a session, because taking one changes this record. A session held by a SHARD is not a thing
+    /// this record can mean; it is not counted, and silently addressing it as a gateway would spread the defect.
+    ///
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): read from the holder index, one entry for each
+    /// gateway that holds a session; never a pass over the record.
+    #[must_use]
+    pub fn session_gateways(&self) -> Vec<NodeId> {
+        self.holders.sessions.keys().copied().collect()
+    }
+
     /// THE SHARD ROSTER: every distinct node this record shows holding a REALM, ascending.
     ///
     /// This is the answer to "whose frames may a router read", and it is deliberately taken from HERE
@@ -516,42 +652,51 @@ impl DirectoryCore {
     /// Ascending + deduplicated, so one set of holders has ONE encoding and an unchanged roster is
     /// byte-identical rather than merely equal — which is what lets the sender skip an unchanged push
     /// without keeping a second copy to diff against.
-    /// The gateways this record shows holding a SESSION — the routers that currently have somebody to
-    /// route, and therefore the only ones that need to be told anything.
     ///
-    /// Taken from the record for the same reason as [`realm_holders`](Self::realm_holders): a roster of
-    /// gateways in configuration is a second copy of a fact, and a second copy drifts. A gateway holding
-    /// no session is routing nobody, so telling it nothing is correct rather than an omission — it learns
-    /// the moment it takes a session, because taking one changes this record.
-    #[must_use]
-    pub fn session_gateways(&self) -> Vec<NodeId> {
-        let mut nodes: Vec<NodeId> = self
-            .records
-            .iter()
-            .filter(|(key, _)| matches!(key, DirectoryKey::Session(_)))
-            .filter_map(|(_, record)| match record.authority {
-                AuthorityRef::Gateway(node) => Some(node),
-                // A session held by a SHARD is not a thing this record can mean; if it ever appears it is
-                // a defect elsewhere, and silently addressing it as a gateway would spread it.
-                AuthorityRef::Shard(_) => None,
-            })
-            .collect();
-        nodes.sort_unstable();
-        nodes.dedup();
-        nodes
-    }
-
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): read from the holder index, one entry for each holder
+    /// of a realm; never a pass over the record.
     #[must_use]
     pub fn realm_holders(&self) -> Vec<NodeId> {
-        let mut nodes: Vec<NodeId> = self
-            .records
-            .iter()
-            .filter(|(key, _)| matches!(key, DirectoryKey::Realm(_)))
-            .map(|(_, record)| record.authority.node())
-            .collect();
-        nodes.sort_unstable();
-        nodes.dedup();
-        nodes
+        self.holders.realms.keys().copied().collect()
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): a count that grows where a node takes its first realm
+    /// key or gives up its last one, so where the shard roster ([`realm_holders`](Self::realm_holders)) can change. The
+    /// roster's sender reads the roster only at a tick where this count grew.
+    #[must_use]
+    pub fn roster_changes(&self) -> u64 {
+        self.holders.roster_changes
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b)): the nodes that took a realm key or a hull key since
+    /// the last call (the call clears the set). Each sweep of the realm manager takes it and asks the launcher about
+    /// each one, so a key that comes to a node after its retirement is revoked too. After a restore the set names each
+    /// holder of such a key (the restore builds the index with the same call), so the first sweep asks about each one.
+    /// An orchestrator with no realm manager never takes the set: it holds at most one entry for each node of its
+    /// static cluster.
+    pub fn take_gained(&mut self) -> BTreeSet<NodeId> {
+        std::mem::take(&mut self.holders.gained)
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): `node`'s realm keys and hull keys, in the order of
+    /// the keys; none where it holds none. The reapers read this, never the whole record.
+    pub fn reapable_keys_of(&self, node: NodeId) -> impl Iterator<Item = DirectoryKey> + '_ {
+        self.holders
+            .reapable
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .copied()
+    }
+
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): whether the holder index is exactly the index of the
+    /// records. One pass over the record: the harness asks it after each step of each node, never the game.
+    #[must_use]
+    pub fn holder_index_is_exact(&self) -> bool {
+        let built = HolderIndex::of(&self.records);
+        (built.reapable == self.holders.reapable)
+            & (built.realms == self.holders.realms)
+            & (built.sessions == self.holders.sessions)
     }
 
     /// Assign authority at `fence`. Idempotent by fence; refuses stale fences,
@@ -576,6 +721,7 @@ impl DirectoryCore {
                 };
                 self.records.insert(key, record);
                 self.dirty.insert(key, Some(record)); // new row → durable PUT
+                self.holders.add(key, owner); // ★ F8-9: the key's first holder
                 GrantOutcome::Granted
             }
             Some(record) => {
@@ -592,6 +738,7 @@ impl DirectoryCore {
                 if fence <= record.fence {
                     return GrantOutcome::Refused { current: *record };
                 }
+                self.holders.moved(key, record.authority, owner); // ★ F8-9: a move to another holder
                 *record = OwnerRecord {
                     authority: owner,
                     fence,
@@ -633,6 +780,7 @@ impl DirectoryCore {
                 if record.in_transfer.is_some() || record.fence != fence {
                     return RevokeOutcome::Refused { current: *record };
                 }
+                self.holders.remove(key, record.authority); // ★ F8-9: the key leaves its holder
                 self.records.remove(&key);
                 self.dirty.insert(key, None); // row removed → durable DELETE (the COMP-2 anti-zombie)
                 // ★ THE WATER (F7-3): the removed fence is the largest of the key's life (the exact fence above).
@@ -676,6 +824,7 @@ impl DirectoryCore {
         match self.records.get_mut(&key) {
             Some(record) => match Fence::cas_next(record.fence, expected) {
                 Some(new_fence) => {
+                    self.holders.moved(key, record.authority, new_owner); // ★ F8-9: the commit's new holder
                     *record = OwnerRecord {
                         authority: new_owner,
                         fence: new_fence,
@@ -1630,6 +1779,241 @@ mod tests {
                 Some(Fence(13)),
             ),
             "[G-WATER] the water keeps the largest revoked fence, and a first grant starts past it"
+        );
+    }
+
+    /// The next of the tests' own deterministic numbers (splitmix64).
+    fn draw(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// One of 32 keys of one of the four families.
+    fn drawn_key(state: &mut u64) -> DirectoryKey {
+        use vd_core::EntityId;
+        use vd_core::entity_kind::EntityKind;
+        let i = draw(state) % 32;
+        match draw(state) % 4 {
+            0 => DirectoryKey::Session(SessionId(u128::from(i))),
+            1 => DirectoryKey::Entity(EntityId::pack(EntityKind::Player, 1, i, 0)),
+            2 => DirectoryKey::Realm(RealmId::System(i)),
+            _ => DirectoryKey::Ship(EntityId::pack(EntityKind::Ship, 1, i, 0)),
+        }
+    }
+
+    /// One of eight holders: a gateway (nodes 0 and 1) or a shard (nodes 2 to 7).
+    fn drawn_holder(state: &mut u64) -> AuthorityRef {
+        match draw(state) % 8 {
+            n @ 0..=1 => AuthorityRef::Gateway(NodeId(n)),
+            n => AuthorityRef::Shard(NodeId(n)),
+        }
+    }
+
+    /// What the holder index answers, by one pass over the record (the forms before F8-9): the realm holders, the
+    /// session gateways, and each node's realm keys and hull keys.
+    type ByPass = (
+        Vec<NodeId>,
+        Vec<NodeId>,
+        BTreeMap<NodeId, Vec<DirectoryKey>>,
+    );
+
+    fn by_pass(dir: &DirectoryCore) -> ByPass {
+        let mut holders = BTreeSet::new();
+        let mut gateways = BTreeSet::new();
+        let mut reapable: BTreeMap<NodeId, Vec<DirectoryKey>> = BTreeMap::new();
+        for (key, record) in dir.entries() {
+            let node = record.authority.node();
+            match (key, record.authority) {
+                (DirectoryKey::Realm(_), _) => {
+                    let _ = holders.insert(node);
+                    reapable.entry(node).or_default().push(*key);
+                }
+                (DirectoryKey::Ship(_), _) => reapable.entry(node).or_default().push(*key),
+                (DirectoryKey::Session(_), AuthorityRef::Gateway(gateway)) => {
+                    let _ = gateways.insert(gateway);
+                }
+                (DirectoryKey::Session(_) | DirectoryKey::Entity(_), _) => {}
+            }
+        }
+        (
+            holders.into_iter().collect(),
+            gateways.into_iter().collect(),
+            reapable,
+        )
+    }
+
+    /// The same three answers, read from the holder index (the drawn holders are nodes 0 to 7).
+    fn by_index(dir: &DirectoryCore) -> ByPass {
+        let reapable = (0..8)
+            .map(|n| {
+                (
+                    NodeId(n),
+                    dir.reapable_keys_of(NodeId(n)).collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, keys)| !keys.is_empty())
+            .collect();
+        (dir.realm_holders(), dir.session_gateways(), reapable)
+    }
+
+    /// ★ G-HOLDER-EXACT (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 1): 400 random calls of the directory
+    /// in each of 50 runs, over 32 keys of each family and eight holders (two gateways, six shards). After each call:
+    /// - the holder index is exactly the index of the records, and its three answers are those of one pass over the
+    ///   record (the forms before F8-9);
+    /// - the count of roster changes grew exactly where the set of the realm holders changed;
+    /// - the set of the nodes that gained a key names the new holder exactly where a realm key or a hull key took one.
+    ///
+    /// At the end of each run a restore of the records builds the same index, and its set of the nodes that gained a
+    /// key names each holder of a realm key or a hull key (a new orchestrator asks the launcher about each one). The
+    /// last claim shows that the runs are not empty: each kind of change of a holder came more than a hundred times.
+    #[test]
+    fn g_holder_exact_the_index_follows_each_change_of_a_holder() {
+        let (mut first, mut moved, mut left, mut roster) = (0u64, 0u64, 0u64, 0u64);
+        for seed in 1..=50u64 {
+            let mut state = seed;
+            let mut dir = DirectoryCore::new(TUNING);
+            for call in 0..400u64 {
+                let key = drawn_key(&mut state);
+                let holder = drawn_holder(&mut state);
+                let now = UniverseTick(call);
+                let was = dir.head(key).map(|record| record.authority);
+                let fence = dir.head(key).map_or(Fence(1), |record| record.fence);
+                let (holders, changes) = (dir.realm_holders(), dir.roster_changes());
+                match draw(&mut state) % 10 {
+                    0..=2 => {
+                        let _ = dir.grant(key, holder, fence.next(), now);
+                    }
+                    3 => {
+                        let _ = dir.grant(key, holder, fence, now);
+                    }
+                    4 => {
+                        let _ = dir.renew(key, fence, now);
+                    }
+                    5 => {
+                        let _ = dir.lock_transfer(key, TransferId(1));
+                    }
+                    6 => {
+                        let _ = dir.commit_cas(key, fence, holder, now);
+                    }
+                    7 => {
+                        let _ = dir.abort_cas(key, fence);
+                    }
+                    8 => {
+                        let _ = dir.abort_clear(key, TransferId(1));
+                    }
+                    _ => {
+                        let _ = dir.revoke(key, fence);
+                    }
+                }
+                let is = dir.head(key).map(|record| record.authority);
+                first += u64::from(was.is_none() & is.is_some());
+                moved += u64::from(was.is_some() & is.is_some() & (was != is));
+                left += u64::from(was.is_some() & is.is_none());
+                let roster_moved = dir.realm_holders() != holders;
+                roster += u64::from(roster_moved);
+                let reapable = matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_));
+                let gained: BTreeSet<NodeId> = is
+                    .filter(|_| reapable & (was != is))
+                    .map(AuthorityRef::node)
+                    .into_iter()
+                    .collect();
+                assert_eq!(
+                    (
+                        dir.holder_index_is_exact(),
+                        by_index(&dir),
+                        dir.roster_changes() > changes,
+                        dir.take_gained(),
+                    ),
+                    (true, by_pass(&dir), roster_moved, gained),
+                    "(seed {seed}, call {call}: the index is exact; its answers are the pass's; the roster's count \
+                     grew where the holders changed; the node that gained a key)"
+                );
+            }
+            let mut restored = DirectoryCore::restore(
+                TUNING,
+                dir.entries().map(|(key, record)| (*key, *record)),
+                dir.water(),
+            );
+            let holders: BTreeSet<NodeId> = by_pass(&dir).2.keys().copied().collect();
+            assert_eq!(
+                (
+                    restored.holder_index_is_exact(),
+                    by_index(&restored),
+                    restored.take_gained()
+                ),
+                (true, by_index(&dir), holders),
+                "(seed {seed}: a restore builds the same index and names each holder)"
+            );
+        }
+        let least = first.min(moved).min(left).min(roster);
+        assert!(
+            least > 100,
+            "each kind of change came: {first} first holders, {moved} moves, {left} ends, {roster} changes of the \
+             roster"
+        );
+    }
+
+    /// ★ G-ROSTER-CHANGES (F8-9; ruling PH82; the step 1 plan's §3.112 item 4 gate 2): the count of roster changes,
+    /// call by call, and the roster after each one. It grows at a node's first realm key and where its last one leaves
+    /// (by a commit or by a revoke). It stays at a second realm key, at a renewal, at a lock, at a commit from a node
+    /// that keeps another realm to a node that holds one, at a hull's key and at a session.
+    #[test]
+    fn g_roster_changes_the_count_grows_where_a_node_takes_its_first_realm_or_loses_its_last() {
+        let realm = |i| DirectoryKey::Realm(RealmId::System(i));
+        let hull = DirectoryKey::Ship(vd_core::EntityId::pack(
+            vd_core::entity_kind::EntityKind::Ship,
+            1,
+            1,
+            0,
+        ));
+        let mut dir = DirectoryCore::new(TUNING);
+        let mut seen: Vec<(&str, u64, Vec<u64>)> = Vec::new();
+        let mut read = |call: &'static str, dir: &DirectoryCore| {
+            let holders = dir.realm_holders().into_iter().map(|node| node.0).collect();
+            seen.push((call, dir.roster_changes(), holders));
+        };
+        read("the start", &dir);
+        let _ = dir.grant(realm(1), shard(3), Fence(1), NOW);
+        read("node 3 takes its first realm", &dir);
+        let _ = dir.grant(realm(2), shard(3), Fence(1), NOW);
+        read("node 3 takes a second realm", &dir);
+        let _ = dir.renew(realm(1), Fence(1), NOW);
+        let _ = dir.lock_transfer(realm(1), TransferId(9));
+        let _ = dir.grant(hull, shard(6), Fence(1), NOW);
+        let _ = dir.grant(key(), AuthorityRef::Gateway(NodeId(9)), Fence(1), NOW);
+        read("a renewal, a lock, a hull's key, a session", &dir);
+        let _ = dir.commit_cas(realm(1), Fence(1), shard(4), NOW);
+        read("realm 1 moves to node 4, its first", &dir);
+        let _ = dir.grant(realm(3), shard(4), Fence(1), NOW);
+        let _ = dir.commit_cas(realm(3), Fence(1), shard(3), NOW);
+        read("realm 3 moves between two nodes that keep another", &dir);
+        let _ = dir.commit_cas(realm(1), Fence(2), shard(3), NOW);
+        read("node 4 gives up its last realm", &dir);
+        for i in [1, 2, 3] {
+            let fence = dir.head(realm(i)).expect("held").fence;
+            let _ = dir.revoke(realm(i), fence);
+        }
+        read("node 3 loses its three realms", &dir);
+        assert_eq!(
+            seen,
+            [
+                ("the start", 0, vec![]),
+                ("node 3 takes its first realm", 1, vec![3]),
+                ("node 3 takes a second realm", 1, vec![3]),
+                ("a renewal, a lock, a hull's key, a session", 1, vec![3]),
+                ("realm 1 moves to node 4, its first", 2, vec![3, 4]),
+                (
+                    "realm 3 moves between two nodes that keep another",
+                    2,
+                    vec![3, 4]
+                ),
+                ("node 4 gives up its last realm", 3, vec![3]),
+                ("node 3 loses its three realms", 4, vec![]),
+            ],
+            "[G-ROSTER-CHANGES] (the call, the count, the roster)"
         );
     }
 }

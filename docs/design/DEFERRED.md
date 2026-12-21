@@ -15914,6 +15914,14 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the orchestrator spends about 2 ms only to find that no computer died. Its cure (proposed as F8-9, NOT BUILT): the
   directory keeps its keys by holder (kept at each grant and revoke), the reaper reads only the keys of a node that the
   launcher retired (once, at its retirement), and the kernel's walks are paced by their own changes. Class 4.
+  ★ CURED IN ITS FIRST PART BY F8-9 (2026-12-21, PH82's build; the step 1 plan's §3.112; NOT A RULING; COMMITTED AND
+  PUSHED on PH83's word): THE DIRECTORY KEEPS ITS KEYS BY HOLDER (`HolderIndex`), and the launcher's reaper reads only
+  the keys of a node that retired (found once each: it left the live set, or the sweep before stopped it, or it took a
+  key since). The other passes over all keys at each tick are gone too: the shard roster is read only at a change of its
+  holders, the admin snapshot is built only after a reader asks, and the launcher is asked for its live set once a
+  sweep. RUN: in the steady state the reaper reads no key (2.2 to 2.5 ms a tick before at 100 000 keys, under 0.0001 ms
+  after). OPEN, ITS SECOND PART: the reconcile kernel's walk over its cells at each tick, about 8 ms at 10 000 realms
+  with its gauges (F8-9b, §3.113).
   ⬜ NOT RUN: HR5's coverage of F8-2, and the cluster gates (B74).
   ★ ADDED (2026-12-19, PH62's build; the step 1 plan's §3.92; NOT A RULING; COMMITTED LOCALLY on PH63's word, pushed by
   PH64): F8-3, THE PAUSE. A realm whose lease is not confirmed past the grace pauses and keeps its things (each copy of
@@ -16491,6 +16499,39 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the ship coasts out of System 7 into the galaxy, where no player is near it; the ship's realm starts again and the
   player lands, but after the player leaves the ship, the ship's computer keeps running until the ship's next crossing.
   ⬜ NOT RUN: HR5's coverage of F8-12, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH82's build; the step 1 plan's §3.112; NOT A RULING; COMMITTED AND PUSHED on PH83's word): F8-9,
+  (tttttt)'s first part. The directory's index by holder (`HolderIndex` in `DirectoryCore`: the realm and hull keys, the
+  realms' count and the sessions' count of each node; `roster_changes`, `gained`; `holder_index_is_exact`, which the
+  harness asks after each step of each node). The reaper (`find_retired`, `retired_holding`, `ask_next`;
+  `revoke_holder_keys` in place of `revoke_dead_holder_keys`). The roster (`PublishedShardRoster`). The admin snapshot
+  (`AskedSnapshot`, `SNAPSHOT_ASK_WAIT`). The live set once a sweep (`live_seen`). No field, arm, value or minor on the
+  wire, no row in a store and no message. The red run on the scaffold as predicted; after the build each of the 16 new
+  tests PASSES (the 16th, the orchestrator's own program, ADDED before its run); the seven controls FAILED exactly their
+  predicted gates. The sweep's run 39 is run 38 seed for seed (3 red seeds, N3). The older suites PASS whole (vd-sim
+  995, vd-node 316, vd-harness 125, vd-io-prod 179, vd-connection-plane 323); vd-tests whole has 242 PASS and the 3 red
+  by design, as before. Rustfmt's check FAILED at its first run (the layout of two files), and clippy FAILED twice (six
+  findings in `column_bench.rs`, a bench of the terrain track that F8-9 does not change, and one comment that the wrap
+  had broken), all NOT PREDICTED; F8-9's own text is CORRECTED, and both are clean on the libraries, the programs and
+  the tests of the nine crates. The cost: at 100 000 keys and 10 000 realms a tick with no change loses about 34 to 38
+  ms of its 45 ms of passes; the kernel and its gauges stay, about 8 ms (F8-9b).
+  (aaaaaaaa) THE RENEW TRAFFIC (F8-9, §3.112 item 7; read in the code, NOT MEASURED; class 4). The holder of each key
+  renews that key's lease once in each renew interval (10 ticks at 20 Hz), with one message for each key. At 100 000
+  keys that is 10 000 messages a tick to the orchestrator. It is the lease protocol's own cost (D-3), and it grows with
+  the keys. A lease for each holder in place of each key would make it one message for each node in an interval; it
+  changes the lease protocol and a message, so it is an SL6 question. Example: 50 000 players are online, and their
+  shards and gateways send the orchestrator about 10 000 renewals in each tick, though nobody moved.
+  (bbbbbbbb) THE GATEWAY'S READINESS PASS (F8-9, §3.112 item 7; read in the code, NOT RUN; class 4). At each tick the
+  gateway's program reads its freshest confirmed session (`GatewaySessions::freshest_session_confirmed`), one pass over
+  all its sessions, for its readiness probe. Its cure is the freshest tick kept at each confirmation. Example: a gateway
+  holds 10 000 players, and each tick it reads 10 000 sessions to answer a probe that asks once in some seconds.
+  (cccccccc) THE PROCESS LAUNCHER'S PROBE (F8-9, §3.112 item 7; read in the code, NOT RUN; class 4). At each sweep
+  `SpawnCore::live_nodes` asks the launcher's backend about each child that it believes to live
+  (`LaunchBackend::is_alive`: one `waitpid` for a child that this process started, a cached probe for a child of an
+  earlier life). F8-9 halved it (one question a sweep, two before), and it still grows with the launched shards. The
+  process launcher is the only backend today. Its cure is the child's exit signal, or a cadence with a stated delay.
+  Example: a cluster runs 500 launched shards, and the orchestrator makes 500 system calls in each tick to learn that
+  none of them died.
+  ⬜ NOT RUN: HR5's coverage of F8-9, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
