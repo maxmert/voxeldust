@@ -110,6 +110,15 @@ pub(crate) struct TransferProgress {
     /// It is INTERNAL gateway state — NOT on the wire (no `InterShardFlow` arm, no `TransferControl`
     /// variant, no `PROTO_MINOR` bump); commit already knows the old home locally.
     pub(crate) demoting_home: Option<NodeId>,
+    /// ★ F6-4, THE WAIT ASKS ABOUT ITS OWN SESSION (ruling PH74; the step 1 plan's §3.104 item 3 (a)): whether the
+    /// session's own picture of [`Self::dest`] forwarded an accepted frame after this hand-over's commit at this gateway.
+    /// The gateway reports the hand-over delivered only where it is set ([`super::recompute_delivery_watermarks`]); the
+    /// frames of another session's picture count for nothing. A re-home's move clears it (the frames of the shard that
+    /// the player left, or of the holder's picture before the move, do not count).
+    ///
+    /// **Example.** A player walks from System 7 into the galaxy while another player stands in the galaxy. The hand-over
+    /// waits until the first player's own picture of the galaxy has forwarded a frame.
+    pub(crate) own_picture_seen: bool,
     /// The applied-steps idempotency journal: `(transfer, step_id) -> the recorded ack`,
     /// re-sent VERBATIM on an at-least-once redelivery (never re-applies the effect),
     /// reached ONLY through [`TransferProgress::recorded`] / [`TransferProgress::journal`]
@@ -189,6 +198,19 @@ impl Session {
     /// Each open hand-over of the session, to change: the earlier ones, then the newest.
     pub(crate) fn open_progress_mut(&mut self) -> impl Iterator<Item = &mut TransferProgress> {
         self.earlier.iter_mut().chain(&mut self.transfer)
+    }
+
+    /// ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (a)): the session's own picture of `from` forwarded an
+    /// accepted frame. Each open hand-over past its commit whose destination is `from` has seen its own picture; whether
+    /// one of them saw it for the first time (so the session joins the gateway's set of seen pictures).
+    pub(crate) fn see_own_picture(&mut self, from: NodeId) -> bool {
+        let mut first = false;
+        for progress in self.open_progress_mut() {
+            let sees = (progress.dest == from) & progress.committed();
+            first |= sees & !progress.own_picture_seen;
+            progress.own_picture_seen |= sees;
+        }
+        first
     }
 
     /// The open progress of the hand-over `transfer`, the newest or an earlier one.
@@ -566,12 +588,6 @@ pub(crate) struct Session {
     /// `publish_subs` (the sole `SubTable` writer — HR3). The hot `SubTable` is its
     /// forwarding projection.
     pub(crate) subs: BTreeMap<NodeId, SubRecord>,
-    /// 1d.5a — the per-observer-sub delivery high-water: `SubId -> highest delivered frame_id`.
-    /// COLD (off the wait-free `SubTable` — HR1), written in `on_shard_frame` at the push instant
-    /// (only ACCEPTED, past-fence dest frames advance it), removed when the sub is swept (no leak).
-    /// The (a) demote predicate's input: the standing "every current dest observer got >=1 frame"
-    /// watermark. Absent ≡ watermark 0 ≡ re-blocks (an observer opening mid-demote is undelivered).
-    pub(crate) delivered: BTreeMap<SubId, u64>,
     /// THE WINDOW LANE's session lineage (Slice B — `docs/design/window_lane.md` §2.6.2), the
     /// realm chain root→leaf this session stands under. SESSION HISTORY ONLY, never a forest
     /// read: seeded by the login descent's [`RealmCoord`] (dynamic) or the attach frame's realm
@@ -599,6 +615,10 @@ pub struct GatewaySessions {
     /// a player names the player and no session, so this index finds the session without a walk. One row for each session
     /// from its attach to its end.
     pub(crate) by_entity: BTreeMap<EntityId, SessionId>,
+    /// ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (b)): the sessions with an open hand-over whose own picture of
+    /// its destination forwarded a frame after its commit. The pass that reports a hand-over delivered visits this set
+    /// alone, never every session.
+    pub(crate) own_pictures_seen: BTreeSet<SessionId>,
     /// ★ THE PAUSE'S PROBE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f)): whether a directory reply came
     /// since the last recheck. The recheck reads the head of every fenced session where one came, else of one fenced
     /// session only (the probe), so a cut link carries one read a recheck. Set by `directory::on_directory_reply`,
@@ -1188,21 +1208,17 @@ impl GatewaySessions {
         for (session_id, session) in &mut self.by_session {
             // Capture (shard, sub) up front so the watermark cleanup needs no fallible re-lookup
             // (a `subs.remove` here is always Some — the shard came from this very filter).
-            let draining: Vec<(NodeId, SubId)> = session
+            let draining: Vec<NodeId> = session
                 .subs
                 .iter()
                 .filter(|(_, r)| r.state == SubState::Draining)
-                .map(|(shard, r)| (*shard, r.sub))
+                .map(|(shard, _)| *shard)
                 .collect();
             if draining.is_empty() {
                 continue;
             }
-            for (shard, sub) in &draining {
+            for shard in &draining {
                 session.subs.remove(shard);
-                // 1d.5a: the delivery watermark dies WITH its sub (no leak; a swept observer
-                // leaves the conjunction). Removed at the sweep — not at `close_sub` — so a
-                // one-tick-Draining sub still counts its delivered frames until it is truly gone.
-                session.delivered.remove(sub);
                 drained.push((*session_id, *shard));
             }
             publish_subs(&session.hot, &session.subs);

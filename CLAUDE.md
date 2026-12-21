@@ -991,6 +991,34 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     all sessions), its design and gates first (the step 1 plan's §3.104), which reads first the gateway's delivery
     watermark and what the other watchers of the destination need; then its red run; FOUND AT THE FETCH: the remote
     `perf` is still at `bb601bdd`.
+    ★ PH74's BUILD, F6-4 (2026-12-21; the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's word; no
+    new field or arm): THE WAIT FOR THE PICTURE ASKS ABOUT ITS OWN SESSION (each open hand-over holds one flag,
+    `TransferProgress::own_picture_seen`, set where the session's own picture of its destination forwards an accepted
+    frame after its commit; only that flag reports it; a re-home's move clears it) AND NO PASS OVER ALL SESSIONS (the
+    set `GatewaySessions::own_pictures_seen`; the old high-water mark and its predicate deleted); THE OTHER WATCHERS
+    NEED NOTHING FROM THE WAIT (the release closes only the player's own pictures); (vvvv) and N5's watermark form
+    CURED: gates 1 to 4 and the real-path G-OWN-PICTURE-E2E (two pairs of realms, a watcher in the destination, the
+    destination's link to the gateway held for 2 s: before, the player held no picture for 1.65 s; after, it keeps its
+    picture of the source and the hand-over ends 5 ticks after the heal) FAILED on the scaffold as predicted and PASS;
+    the two re-home gates PASS before and after; the four controls FAILED as predicted (control (2), restated before its
+    run, also failed gate 2: its restated prediction FAILED AS WRITTEN); three older tests CORRECTED (one NOT PREDICTED
+    by name); vd-connection-plane 323, vd-node 299, vd-sim 958 and vd-harness 122 PASS; the pins 19 PASS and 4 red by
+    design; the sweep's run 30 is run 29 seed for seed (113 red seeds, each one with a registered item); vd-tests whole
+    226 PASS and 10 red by design; clippy's first run FAILED on one `Instant::now` in the new cost reading (NOT
+    PREDICTED), CORRECTED; clippy clean; THE COST MEASURED: 6.3 to 27.8 µs a pass with 10 000 sessions and 100 reported
+    hand-overs (3.07 to 3.32 ms before; the prediction of 10 to 50 ms before FAILED AS WRITTEN), no message beyond the
+    reports; nothing new registered; owed: HR5's coverage, the cluster gates; NEXT: class 4's F7-9 ((vvvvv), (qqqq),
+    (mmmmm)), its design first.
+    ★ PH75 (2026-12-21, "Commit, push and proceed"): F6-4 COMMITTED in one commit and PUSHED to the track's own branch,
+    forward from `1f2b54ac` with no rebase; each "NOT COMMITTED" of F6-4 now reads "committed and pushed on PH75's
+    word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands): class 4's F7-9, (vvvvv), (qqqq) and
+    (mmmmm), NO PASS OVER ALL AT EACH TICK (a copy that waits for the directory is asked again at each tick, with one
+    message each tick also while the orchestrator's link is cut; a step of a player's hand-over searches the shard's
+    players; a fenced copy that never simulated stays as a tombstone in each pass over the copies; the cure: an index of
+    the copies that wait, each asked again after a retry interval; an index by the thing in the session's book; a fenced
+    copy that never simulated leaves at the rows' life W), its design and gates first (the step 1 plan's §3.105), which
+    reads first what the later fixes changed in these paths; then its red run; FOUND AT THE FETCH: the remote `perf` is
+    still at `bb601bdd`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

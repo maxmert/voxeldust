@@ -26,53 +26,47 @@ use vd_wire::seams::transfer_control::{
 };
 use vd_wire::session_flow::GatewayToShard;
 
-/// 1d.5a — the STANDING per-observer delivery watermark pass. For each in-flight transfer, emit
-/// `DeliveredToObservers` iff the dest observer set is NON-EMPTY (an empty set is NEVER vacuously
-/// satisfied — in the window before the dest sub opens the saga must NOT be told delivery is done)
-/// AND every current dest observer has received >=1 dest frame. RECOMPUTED each tick (never latched
-/// here): an observer opening mid-demote inherits watermark 0 and RE-BLOCKS. Idempotent re-emit
-/// while true (the saga latches `dest_delivered` and the FSM absorbs the repeat) — a STANDING
-/// per-TICK (not per-frame; no 20Hz regression — D-24) reliable ack for the demote-tail duration;
-/// bounded by the tail, rising-edge gating deferred. HR1: the watermark is gateway-internal; only
-/// the boolean `DeliveredToObservers` crosses, on the existing SagaAck arm.
+/// ★ F6-4, THE REPORT OF A HAND-OVER'S PICTURE (ruling PH74; the step 1 plan's §3.104 item 3; it replaces 1d.5a's pass over
+/// every watcher of the destination): at the end of each tick, each open hand-over whose session's own picture of its
+/// destination forwarded a frame after its commit ([`TransferProgress::own_picture_seen`]) is reported delivered
+/// (`DeliveredToObservers`), by its own id. The pass visits the gateway's set of such sessions alone, never every
+/// session, and it drops a session that has no such hand-over left (its release, its abort, its end). The report
+/// repeats at each tick while the hand-over is open (the saga latches it, and an orchestrator that starts again reads it
+/// again; D-24's rising edge stays deferred). Only this session's own picture counts: another player's frames cannot pass
+/// a release, and another player's silence cannot hold one back. HR1: the flag is the gateway's own; only the report
+/// crosses, on the existing SagaAck arm.
+///
+/// **Example.** A player walks from System 7 into the galaxy while another player stands there. The other player's
+/// frames report nothing; the first frame of the galaxy that reaches the first player reports its hand-over.
 pub(crate) fn recompute_delivery_watermarks(
-    sessions: &GatewaySessions,
+    sessions: &mut GatewaySessions,
     config: &GatewayConfig,
     outbox: &mut OutboundBox,
 ) {
-    // ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): each open hand-over of a session, the earlier ones too,
-    // reports its own delivery by its own id.
-    for session in sessions.by_session.values() {
-        for progress in session.open_progress() {
-            if every_observer_delivered(sessions, progress.dest) {
-                reply_ack(
-                    outbox,
-                    config.orchestrator,
-                    TransferControlAck::DeliveredToObservers {
-                        transfer: progress.transfer,
-                    },
-                );
-            }
+    let GatewaySessions {
+        by_session,
+        own_pictures_seen,
+        ..
+    } = sessions;
+    own_pictures_seen.retain(|id| {
+        let mut any = false;
+        let seen = by_session
+            .get(id)
+            .into_iter()
+            .flat_map(Session::open_progress)
+            .filter(|progress| progress.own_picture_seen);
+        for progress in seen {
+            any = true;
+            reply_ack(
+                outbox,
+                config.orchestrator,
+                TransferControlAck::DeliveredToObservers {
+                    transfer: progress.transfer,
+                },
+            );
         }
-    }
-}
-
-/// Whether the dest observer set is NON-EMPTY AND every observer has delivered >=1 frame on its
-/// dest sub. Iterates sessions directly (the `subs.get(&dest)` Some/None is the observer /
-/// non-observer split — a domain case, never a cross-lookup desync). Bitwise `&` so neither the
-/// found-nor-all arm is a short-circuit-uncoverable region (HR5). Empty observer set ⇒ false.
-#[must_use]
-pub(crate) fn every_observer_delivered(sessions: &GatewaySessions, dest: NodeId) -> bool {
-    let mut found = false;
-    let mut all = true;
-    for session in sessions.by_session.values() {
-        let Some(rec) = session.subs.get(&dest) else {
-            continue;
-        };
-        found = true;
-        all &= session.delivered.get(&rec.sub).copied().unwrap_or(0) >= 1;
-    }
-    found & all
+        any
+    });
 }
 
 /// THE gateway counterpart to the saga runtime: consume one `TransferControl` command.
@@ -350,6 +344,8 @@ pub(crate) fn apply_prepare(
         // `None`, which is why the DISPLACED progress's stash must be handed back at the replace
         // (`on_transfer_control`'s PrepareSubscribe arm) or its source claim would be stranded.
         demoting_home: None,
+        // ★ F6-4: no picture of the destination is seen before the commit.
+        own_picture_seen: false,
         applied: BTreeMap::new(),
         dest_buffer: VecDeque::new(),
     });
@@ -720,13 +716,17 @@ pub(crate) fn on_player_head(
         let dest_left = std::mem::replace(&mut progress.dest, holder);
         roster.release.push(Some(dest_left));
     }
+    // ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (a)): a frame that reached the session before this move does not
+    // count for a hand-over toward the holder (§3.80's rule, on the hand-over's own flag).
+    for progress in session.open_progress_mut().filter(|tp| tp.dest == holder) {
+        progress.own_picture_seen = false;
+    }
     let open = session
         .subs
         .get(&holder)
         .filter(|record| record.state == SubState::Active)
         .copied();
     if let Some(picture) = open {
-        session.delivered.remove(&picture.sub);
         avatar_stands_in(session, entity, picture.sub, picture.frame.realm(), outbox);
     }
     sessions.apply_roster(config, roster);

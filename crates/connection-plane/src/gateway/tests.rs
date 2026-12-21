@@ -644,10 +644,11 @@ fn on_shard_frame_skips_a_self_fenced_session() {
         stats.frame_sub_desync, 0,
         "skipped via the Active-only phase gate, never counted a desync"
     );
-    assert_eq!(
-        sessions.by_session[&sid].delivered.get(&SubId(0)),
-        None,
-        "no frame ⇒ the delivery watermark is untouched"
+    // ★ CORRECTED by F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (c)): the old watermark is gone; no frame ⇒ no
+    // picture is seen.
+    assert!(
+        sessions.own_pictures_seen.is_empty(),
+        "no frame ⇒ no picture is seen"
     );
 }
 
@@ -4482,7 +4483,6 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            delivered: BTreeMap::new(),
             lineage: Vec::new(),
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
@@ -4589,7 +4589,6 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            delivered: BTreeMap::new(),
             lineage: Vec::new(),
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
@@ -4859,7 +4858,6 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            delivered: BTreeMap::new(),
             lineage: Vec::new(),
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
@@ -5105,74 +5103,87 @@ fn a_dead_realm_frame_routes_through_the_dispatch_arm_and_serves_nobody() {
 }
 
 #[test]
-fn every_observer_delivered_requires_a_non_empty_all_delivered_observer_set() {
-    // The 1d.5a (a) predicate's three load-bearing properties, asserted directly (the p2
-    // capstone proves them end-to-end — a vacuous fire would release the source early and
-    // re-open the vanish — this pins them as a unit gate). `one_active_session` subscribes the
-    // session to SHARD as sub 0.
-    let (mut sessions, sid, _) = one_active_session();
-    // (1) ANTI-VACUOUS: no session subscribes to DEST → the EMPTY observer set is NOT satisfied
-    // (never a vacuous true — the saga must not be told "delivered" before the dest sub opens).
-    assert!(
-        !every_observer_delivered(&sessions, DEST),
-        "an empty dest-observer set never vacuously fires the demote",
-    );
-    // (2) NOT DELIVERED: the SHARD observer exists but its watermark is absent (0) → blocked.
-    assert!(
-        !every_observer_delivered(&sessions, SHARD),
-        "an observer with no delivered frame (watermark 0) blocks the predicate",
-    );
-    // (3) DELIVERED: advance the observer's sub-0 watermark to >=1 → satisfied.
-    sessions
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .delivered
-        .insert(SubId(0), 1);
-    assert!(
-        every_observer_delivered(&sessions, SHARD),
-        "every (here: the one) dest observer delivered >=1 frame -> satisfied",
+fn see_own_picture_sees_a_committed_hand_over_toward_the_frame_s_shard_once() {
+    // ★ CORRECTED by F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (c)): the old unit gate pinned 1d.5a's predicate
+    // over every watcher (`every_observer_delivered`), which F6-4 deletes. Its successor pins `Session::see_own_picture`:
+    // (1) no open hand-over: nothing is seen; (2) a hand-over toward DEST before its commit: a frame of DEST sees
+    // nothing; (3) after its commit: a frame of SHARD sees nothing, a frame of DEST sees it for the first time, and a
+    // second frame of DEST sees it again but not for the first time.
+    let mut rig = Rig::new();
+    let (sid, _) = rig.login();
+    let see = |rig: &mut Rig, from: NodeId| {
+        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        let session = sessions.by_session.get_mut(&sid).expect("the session");
+        let first = session.see_own_picture(from);
+        (
+            first,
+            session.progress(XFER).is_some_and(|tp| tp.own_picture_seen),
+        )
+    };
+    let none = see(&mut rig, DEST);
+    let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
+        transfer: XFER,
+        session: sid,
+        dest: DEST,
+    })]);
+    let before_commit = see(&mut rig, DEST);
+    let _ = commit_after_prepare(&mut rig, sid, XFER, DEST, Fence(2));
+    let other_shard = see(&mut rig, SHARD);
+    let first = see(&mut rig, DEST);
+    let again = see(&mut rig, DEST);
+    assert_eq!(
+        (none, before_commit, other_shard, first, again),
+        (
+            (false, false),
+            (false, false),
+            (false, false),
+            (true, true),
+            (false, true)
+        ),
+        "(no hand-over, before the commit, another shard's frame, the first frame of DEST, the second one)"
     );
 }
 
 #[test]
-fn on_shard_frame_advances_the_delivery_watermark_max_wins_and_stale_does_not() {
-    // 1d.5a: the delivery watermark advances through the REAL `on_shard_frame` path (not a
-    // manual insert): an accepted past-fence frame sets `delivered[sub] = frame_id`; a LOWER
-    // frame_id does NOT regress it (`.max`); a fence-STALE frame does NOT advance it (dropped
-    // before the advance). `one_active_session` = SubId(0) on SHARD @ accepted Fence(1).
-    let (mut sessions, sid, _) = one_active_session();
-    let mut stats = GatewayStats::default();
-    let mut outbox = OutboundBox::default();
-    let wm = |s: &GatewaySessions| s.by_session[&sid].delivered.get(&SubId(0)).copied();
-
-    // (a) an accepted frame (Fence(1), frame_id 9) advances the watermark to 9.
-    let f9 = postcard::to_allocvec(&frame_msg(Fence(1), 9)).expect("encode");
-    on_shard_frame(SHARD, &f9, &mut sessions, &mut stats, &mut outbox);
+fn on_shard_frame_sees_the_own_picture_after_the_commit_and_a_stale_frame_does_not() {
+    // ★ CORRECTED by F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (a)): the old test read 1d.5a's high-water mark of
+    // each picture, which F6-4 deletes. Through the REAL `on_shard_frame` path: a frame of the destination before the
+    // session's own picture of it opens sees nothing; a fence-STALE frame of the open picture sees nothing (dropped
+    // before); an accepted frame sees the hand-over's own picture, and the session joins the set.
+    let mut rig = Rig::new();
+    let (sid, _) = rig.login();
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
+    let seen = |rig: &Rig| {
+        let sessions = rig.world.resource::<GatewaySessions>();
+        (
+            sessions.by_session[&sid]
+                .progress(XFER)
+                .is_some_and(|tp| tp.own_picture_seen),
+            sessions.own_pictures_seen.contains(&sid),
+        )
+    };
+    let unopened = {
+        let _ = rig.tick(vec![dest_frame(1)]);
+        seen(&rig)
+    };
+    let _ = rig.tick(vec![subscription_ready(DEST, sid)]);
+    let stale = {
+        let _ = rig.tick(vec![wire(
+            DEST,
+            MsgClass::Snapshot,
+            &frame_msg(Fence(4), 2),
+        )]);
+        seen(&rig)
+    };
+    let accepted = {
+        let _ = rig.tick(vec![dest_frame(3)]);
+        seen(&rig)
+    };
     assert_eq!(
-        wm(&sessions),
-        Some(9),
-        "an accepted frame advances delivered[sub] to its frame_id"
+        (unopened, stale, accepted, rig.stats().stale_frames_dropped),
+        ((false, false), (false, false), (true, true), 1),
+        "(before the picture opens, a stale frame, an accepted frame, the stale frames dropped)"
     );
-
-    // (b) a LOWER frame_id (5) does NOT regress the high-water (`.max`).
-    let f5 = postcard::to_allocvec(&frame_msg(Fence(1), 5)).expect("encode");
-    on_shard_frame(SHARD, &f5, &mut sessions, &mut stats, &mut outbox);
-    assert_eq!(
-        wm(&sessions),
-        Some(9),
-        "a lower frame_id never lowers the watermark (.max)"
-    );
-
-    // (c) a fence-STALE frame (Fence(0) < accepted Fence(1)) is dropped — no advance.
-    let stale = postcard::to_allocvec(&frame_msg(Fence(0), 99)).expect("encode");
-    on_shard_frame(SHARD, &stale, &mut sessions, &mut stats, &mut outbox);
-    assert_eq!(
-        wm(&sessions),
-        Some(9),
-        "a fence-stale frame does not advance the watermark"
-    );
-    assert_eq!(stats.stale_frames_dropped, 1);
 }
 
 // ---- Slice 1d.2b: SubscriptionReady + the source-sub close primitives -------
@@ -5968,7 +5979,6 @@ fn active_session() -> Session {
         transfer: None,
         earlier: Vec::new(),
         subs: BTreeMap::new(),
-        delivered: BTreeMap::new(),
         lineage: Vec::new(),
         shadow: window::ShadowScene::default(),
         hot: Arc::new(SessionHot {
@@ -11455,7 +11465,6 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            delivered: BTreeMap::new(),
             lineage: (0..DEPTH as u64)
                 .rev()
                 .map(|k| RealmId::System(10 * o + k))
@@ -16411,4 +16420,356 @@ fn g_release_unheld_releases_nothing_for_an_absent_head_another_holder_or_a_held
         (0, 0, 0, true, 0),
         "(absent head, another holder's head, revokes of the held session, held session active, the count)"
     );
+}
+
+// ── ★ F6-4: the wait for the picture asks about its own session (ruling PH74; the step 1 plan's §3.104) ─────────────
+
+/// ★ F6-4: a client of the rig at `node`, logged in fully with its own player `entity` (as [`second_login`]).
+fn login_as(rig: &mut Rig, node: NodeId, entity: EntityId) -> SessionId {
+    let before: BTreeSet<SessionId> = rig.world.resource::<GatewaySessions>().sessions().collect();
+    let _ = rig.tick(vec![wire(node, MsgClass::Control, &hello_msg())]);
+    let session = rig
+        .world
+        .resource::<GatewaySessions>()
+        .sessions()
+        .find(|s| !before.contains(s))
+        .expect("the new session is pending");
+    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(session))]);
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::Control,
+        &ShardToGateway::SessionAttached {
+            session,
+            entity,
+            frame: FrameRef::SystemSpace { system_seed: 7 },
+            realm_fence: Fence(1),
+        },
+    )]);
+    session
+}
+
+/// ★ F6-4: `from` says that the player `entity` of `session` is here (the destination's word at its promote).
+fn ready_for(from: NodeId, session: SessionId, entity: EntityId) -> Inbound {
+    wire(
+        from,
+        MsgClass::Control,
+        &ShardToGateway::SubscriptionReady {
+            session,
+            entity,
+            frame: FrameRef::SystemSpace { system_seed: 8 },
+            realm_fence: Fence(5),
+        },
+    )
+}
+
+/// ★ F6-4: the four steps of a crossing to its commit at `fence`, one command a tick.
+fn steps_to_commit(
+    session: SessionId,
+    transfer: TransferId,
+    dest: NodeId,
+    fence: Fence,
+) -> [TransferControl; 4] {
+    [
+        TransferControl::PrepareSubscribe {
+            transfer,
+            session,
+            dest,
+        },
+        TransferControl::RequestCut { transfer, session },
+        TransferControl::FreezeSource {
+            transfer,
+            session,
+            marker_seq: 0,
+            dest,
+        },
+        TransferControl::CommitAuthority {
+            transfer,
+            session,
+            new_fence: fence,
+            subject: XFER_SUBJECT,
+        },
+    ]
+}
+
+/// ★ F6-4: how many times `sent` reports the hand-over `transfer` delivered.
+fn reports_of(sent: &[(NodeId, MsgClass, Vec<u8>)], transfer: TransferId) -> usize {
+    acks_to_orch(sent)
+        .into_iter()
+        .filter(|ack| *ack == TransferControlAck::DeliveredToObservers { transfer })
+        .count()
+}
+
+/// ★ F6-4: a frame of DEST for each of its watchers (DEST's realm fence is the rig's `Fence(5)`).
+fn dest_frame(frame_id: u64) -> Inbound {
+    wire(DEST, MsgClass::Snapshot, &frame_msg(Fence(5), frame_id))
+}
+
+/// ★ F6-4: a frame of SHARD for each of its watchers (SHARD's realm fence is the login's `Fence(1)`).
+fn shard_frame(frame_id: u64) -> Inbound {
+    wire(SHARD, MsgClass::Snapshot, &frame_msg(Fence(1), frame_id))
+}
+
+/// ★ G-OWN-PICTURE (a), ANOTHER PLAYER'S FRAMES (F6-4; ruling PH74; the step 1 plan's §3.104 item 4, gate 1; written
+/// before its run): a second session watches DEST (its own crossing, its picture of DEST with a frame, its release). The
+/// first session crosses to DEST one step a tick with no picture of DEST yet, while DEST's frames reach the second
+/// session. Required: no report of the first hand-over until the first session's own picture of DEST forwarded a frame,
+/// and a report in that frame's tick. PREDICTED on `1f2b54ac`: FAILS (the second session's picture reports the first
+/// hand-over from its prepare on).
+///
+/// **Example.** A player walks from System 7 into the galaxy while another player stands in the galaxy: the other
+/// player's frames do not end the first player's hand-over.
+#[test]
+fn g_own_picture_a_another_players_frames_report_no_hand_over() {
+    let mut rig = Rig::new();
+    let (first, _) = rig.login();
+    let second = login_as(&mut rig, NodeId(101), EntityId(78));
+    let _ = cross_to(&mut rig, second, XFER2, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, second, EntityId(78))]);
+    let _ = rig.tick(vec![dest_frame(1)]);
+    let _ = rig.tick(vec![saga_cmd(TransferControl::ReleaseSubscribe {
+        transfer: XFER2,
+        session: second,
+        src: SHARD,
+    })]);
+    let mut early = 0;
+    for (frame_id, step) in (2_u64..).zip(steps_to_commit(first, XFER, DEST, Fence(2))) {
+        let sent = rig.tick(vec![dest_frame(frame_id), saga_cmd(step)]);
+        early += reports_of(&sent, XFER);
+    }
+    let sent = rig.tick(vec![dest_frame(6)]);
+    early += reports_of(&sent, XFER);
+    let sent = rig.tick(vec![ready_for(DEST, first, EntityId(77))]);
+    early += reports_of(&sent, XFER);
+    let seen = rig.tick(vec![dest_frame(7)]);
+    assert_eq!(
+        (early, reports_of(&seen, XFER)),
+        (0, 1),
+        "[G-OWN-PICTURE (a)] (the reports of the first hand-over before its own picture of DEST forwarded a frame, the \
+         reports in the tick of that frame)"
+    );
+}
+
+/// ★ G-OWN-PICTURE (b), ANOTHER PLAYER'S SILENCE (F6-4; §3.104 item 4, gate 2; written before its run): the first session
+/// crosses to DEST and its picture of DEST opens; a second session crosses to DEST and its picture of DEST opens with no
+/// frame; then a DEST frame for the first session alone. Required: the first hand-over is reported in that tick, and the
+/// second one is not. PREDICTED on `1f2b54ac`: FAILS (the second session's empty picture holds the first hand-over back).
+#[test]
+fn g_own_picture_b_another_players_silence_holds_no_hand_over_back() {
+    let mut rig = Rig::new();
+    let (first, _) = rig.login();
+    let second = login_as(&mut rig, NodeId(101), EntityId(78));
+    let _ = cross_to(&mut rig, first, XFER, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, first, EntityId(77))]);
+    let _ = cross_to(&mut rig, second, XFER2, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, second, EntityId(78))]);
+    let seen = rig.tick(vec![wire(
+        DEST,
+        MsgClass::Snapshot,
+        &frame_for_msg(Fence(5), 1, vec![first]),
+    )]);
+    assert_eq!(
+        (reports_of(&seen, XFER), reports_of(&seen, XFER2)),
+        (1, 0),
+        "[G-OWN-PICTURE (b)] (the reports of the first hand-over, of the second hand-over)"
+    );
+}
+
+/// ★ G-AFTER-COMMIT (F6-4; §3.104 item 4, gate 3; written before its run): the first session crosses to DEST (committed,
+/// its picture of DEST fed, not released, so its picture of SHARD stays), then it crosses back to SHARD, one step a tick,
+/// with a SHARD frame first in each tick. Required: no report of the second hand-over from its prepare to its commit; the
+/// first SHARD frame after the commit reports it. PREDICTED on `1f2b54ac`: FAILS (the second hand-over is reported from
+/// its prepare on, by the login picture's frames).
+#[test]
+fn g_after_commit_a_frame_before_the_commit_reports_no_hand_over() {
+    let mut rig = Rig::new();
+    let (first, _) = rig.login();
+    let _ = rig.tick(vec![shard_frame(1)]);
+    let _ = cross_to(&mut rig, first, XFER, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, first, EntityId(77))]);
+    let _ = rig.tick(vec![dest_frame(1)]);
+    let mut early = 0;
+    for (frame_id, step) in (2_u64..).zip(steps_to_commit(first, XFER2, SHARD, Fence(3))) {
+        let sent = rig.tick(vec![shard_frame(frame_id), saga_cmd(step)]);
+        early += reports_of(&sent, XFER2);
+    }
+    let seen = rig.tick(vec![shard_frame(9)]);
+    assert_eq!(
+        (early, reports_of(&seen, XFER2)),
+        (0, 1),
+        "[G-AFTER-COMMIT] (the reports of the second hand-over to its commit, the reports in the tick of the first SHARD \
+         frame after the commit)"
+    );
+}
+
+/// ★ G-DELIVERY-SET (F6-4; §3.104 item 4, gate 4; written before its run): three sessions; the first one's and the third
+/// one's hand-overs to DEST are reported, and the second session has no hand-over. Required: the set holds the first and
+/// the third session and never the second; after the first hand-over's release the first session is out of the set;
+/// after the third session's `Bye` the set is empty. PREDICTED on `1f2b54ac` with the scaffold: FAILS (the set stays
+/// empty).
+#[test]
+fn g_delivery_set_holds_the_sessions_with_a_seen_picture_alone() {
+    let mut rig = Rig::new();
+    let (first, _) = rig.login();
+    let _second = login_as(&mut rig, NodeId(101), EntityId(78));
+    let third = login_as(&mut rig, NodeId(102), EntityId(79));
+    let set = |rig: &Rig| {
+        rig.world
+            .resource::<GatewaySessions>()
+            .own_pictures_seen
+            .iter()
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let _ = cross_to(&mut rig, first, XFER, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, first, EntityId(77))]);
+    let _ = cross_to(&mut rig, third, XFER2, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, third, EntityId(79))]);
+    let _ = rig.tick(vec![dest_frame(1)]);
+    let both = set(&rig);
+    let _ = rig.tick(vec![release_of(first, SHARD)]);
+    let _ = rig.tick(vec![]);
+    let after_release = set(&rig);
+    let _ = rig.tick(vec![wire(
+        NodeId(102),
+        MsgClass::Control,
+        &ClientControlMsg::Bye,
+    )]);
+    let _ = rig.tick(vec![]);
+    let after_bye = set(&rig);
+    let mut expected = vec![first, third];
+    expected.sort_unstable();
+    assert_eq!(
+        (both, after_release, after_bye),
+        (expected, vec![third], vec![]),
+        "[G-DELIVERY-SET] (the set with two reported hand-overs, after the first one's release, after the third \
+         session's Bye)"
+    );
+}
+
+/// ★ G-MOVE-CLEARS (F6-4; §3.104 item 4, gate 5 (b); written before its run): the session crosses to DEST, its picture
+/// of DEST forwards a frame after the commit (the hand-over is reported), then a head of the re-homed player names SHARD
+/// (DEST died). Required: no report in the head's tick or the tick after it; the next SHARD frame reports the hand-over.
+/// PREDICTED on `1f2b54ac`: PASSES (today the move clears the high-water mark of the holder's open picture).
+///
+/// **Example.** A player flies into the galaxy and sees one frame of it; the galaxy's shard dies and the player is back
+/// in System 7. The hand-over ends on System 7's next frame, never on the galaxy's old one.
+#[test]
+fn g_move_clears_a_frame_of_the_left_destination_reports_no_moved_hand_over() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DEST);
+    let _ = rig.tick(vec![ready_for(DEST, session, EntityId(77))]);
+    let fed = rig.tick(vec![dest_frame(1)]);
+    let moved = rig.tick(vec![held_by(SHARD, 3)]);
+    let waits = rig.tick(vec![]);
+    let seen = rig.tick(vec![shard_frame(1)]);
+    assert_eq!(
+        (
+            reports_of(&fed, XFER),
+            reports_of(&moved, XFER),
+            reports_of(&waits, XFER),
+            reports_of(&seen, XFER)
+        ),
+        (1, 0, 0, 1),
+        "[G-MOVE-CLEARS] (the reports at DEST's frame, at the head's tick, at the tick after it, at SHARD's next frame)"
+    );
+}
+
+/// ★ G-DELIVERY-COST (F6-4; §3.104 item 4; a reading in a release build on this Mac, not a gate; its prediction written
+/// before its run): one pass of the report (`recompute_delivery_watermarks`) with 10 000 sessions, 100 of them in a
+/// hand-over to DEST whose own picture forwarded a frame after the commit; three passes. PREDICTED: on the scaffold 10 to
+/// 50 ms a pass; after the build at most 50 µs.
+///
+/// `cargo test --release -p vd-connection-plane --lib g_delivery_cost -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+// The seam ban targets PRODUCTION wall-clock reads; a reading of elapsed time is exactly what Instant is for (the
+// SPIKE-2a exemption, same reasoning).
+#[allow(clippy::disallowed_methods)]
+fn g_delivery_cost_one_pass_over_10_000_sessions_with_100_hand_overs() {
+    let mut rig = Rig::new();
+    // The rig's gateway holds 4 sessions; this reading holds 10 000.
+    rig.world
+        .resource_mut::<GatewayConfig>()
+        .tuning
+        .max_sessions = 20_000;
+    let clients: Vec<NodeId> = (0..10_000_u64).map(|i| NodeId(10_000 + i)).collect();
+    let before: BTreeSet<SessionId> = rig.world.resource::<GatewaySessions>().sessions().collect();
+    let _ = rig.tick(
+        clients
+            .iter()
+            .map(|&node| wire(node, MsgClass::Control, &hello_msg()))
+            .collect(),
+    );
+    let sessions: Vec<SessionId> = rig
+        .world
+        .resource::<GatewaySessions>()
+        .sessions()
+        .filter(|s| !before.contains(s))
+        .collect();
+    assert_eq!(sessions.len(), 10_000, "every client's session is pending");
+    let _ = rig.tick(
+        sessions
+            .iter()
+            .map(|&s| wire(ORCH, MsgClass::Saga, &granted_head(s)))
+            .collect(),
+    );
+    let _ = rig.tick(
+        sessions
+            .iter()
+            .zip(1_000_u64..)
+            .map(|(&session, n)| {
+                wire(
+                    SHARD,
+                    MsgClass::Control,
+                    &ShardToGateway::SessionAttached {
+                        session,
+                        entity: EntityId(u128::from(n)),
+                        frame: FrameRef::SystemSpace { system_seed: 7 },
+                        realm_fence: Fence(1),
+                    },
+                )
+            })
+            .collect(),
+    );
+    let crossing: Vec<(SessionId, TransferId, EntityId)> = sessions
+        .iter()
+        .take(100)
+        .zip(1_000_u64..)
+        .map(|(&s, n)| (s, TransferId(u128::from(n)), EntityId(u128::from(n))))
+        .collect();
+    for step in 0..4 {
+        let _ = rig.tick(
+            crossing
+                .iter()
+                .map(|&(s, t, _)| saga_cmd(steps_to_commit(s, t, DEST, Fence(2))[step]))
+                .collect(),
+        );
+    }
+    let _ = rig.tick(
+        crossing
+            .iter()
+            .map(|&(s, _, e)| ready_for(DEST, s, e))
+            .collect(),
+    );
+    let sent = rig.tick(vec![dest_frame(1)]);
+    let reported = crossing
+        .iter()
+        .filter(|&&(_, t, _)| reports_of(&sent, t) == 1)
+        .count();
+    for pass in 1..=3 {
+        let started = std::time::Instant::now();
+        rig.world.resource_scope(
+            |world, mut sessions: bevy_ecs::prelude::Mut<GatewaySessions>| {
+                let config = world.resource::<GatewayConfig>();
+                let mut outbox = OutboundBox::default();
+                recompute_delivery_watermarks(&mut sessions, config, &mut outbox);
+            },
+        );
+        let took_ms = started.elapsed().as_secs_f64() * 1.0e3;
+        println!(
+            "G-DELIVERY-COST, 10 000 sessions, 100 hand-overs ({reported} reported at the frame), pass {pass}: \
+             {took_ms:.4} ms a pass"
+        );
+    }
 }

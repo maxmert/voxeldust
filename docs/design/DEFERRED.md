@@ -15352,6 +15352,12 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Example: 1 000 players stand in the galaxy when a player flies in: their frames count for it before its own picture is
   open, and one other player with no frame yet holds it back. It also passes over all sessions for each open hand-over
   at each tick. WHEN: before many players.
+  ★ CURED BY F6-4 (2026-12-21, PH74's build; the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's
+  word): each open hand-over holds one flag, set where the session's own picture of its destination forwards an accepted
+  frame after its commit; only that flag reports it, and the gateway's pass visits only the set of the sessions with
+  such a hand-over. RUN: G-OWN-PICTURE (a) and (b), G-AFTER-COMMIT, G-DELIVERY-SET and G-OWN-PICTURE-E2E (two pairs of
+  realms) FAILED before and PASS; G-DELIVERY-COST 3.07 to 3.32 ms a pass before, 6.3 to 27.8 µs after (10 000 sessions,
+  100 reported hand-overs).
   (wwww) A WINDOW OF THE STICK (read in the code, NOT RUN; §3.77 item 7): where the galaxy's picture reached the client
   before the death, the release can leave the orchestrator 2 ticks after the re-home. If the orchestrator dies then, and
   the link to the gateway did not carry the head yet, the restart sends only the release. The stick then stays dead
@@ -15650,6 +15656,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   bytes until one shard holds the player (by a later promote, or by the run of rule (c)). The pin behind a cut gateway
   PASSES (by rule (b) alone); the pin when System 7 crashes keeps N1 alone (F8-4); the pin when the galaxy crashes keeps
   the walker's N2 alone (F8-7). The sweep's runs 15 and 16 have no N5 form. The watermark's path stays (F6-4).
+  ★ ITS WATERMARK FORM CURED BY F6-4 (2026-12-21, PH74's build; the step 1 plan's §3.104; NOT A RULING; COMMITTED AND
+  PUSHED on PH75's word): only the player's own picture of the destination reports its hand-over, so another player's
+  frames cannot pass the release. RUN: G-OWN-PICTURE (a) and G-OWN-PICTURE-E2E.
   (cccccc) N6, A HULL LOST TO THE REAPER OF A DEAD SHARD (S0; RUN in runs 8 to 11; its pin red, by N9 today). Example:
   System 7's shard dies right after a hull's crossing into it commits. The reaper of the dead shard's keys revokes the
   hull's key, which the live hand-over owns (`RlmReconcilerRes::reap_retired_heads` has no such check; the rig's spare
@@ -16215,6 +16224,19 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the planet's shard (an anchor) runs on, but its link to the orchestrator is cut for 2 s; at the latch the reconciler
   revokes the planet's head and the parked hull's key, before the 7 s of D-3's horizon have passed.
   ⬜ NOT RUN: HR5's coverage of F7-8, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH74's build; the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's word): F6-4,
+  THE WAIT FOR THE PICTURE ASKS ABOUT ITS OWN SESSION (the flag `TransferProgress::own_picture_seen`, set by
+  `Session::see_own_picture` in `on_shard_frame`; the set `GatewaySessions::own_pictures_seen`; `Session::delivered` and
+  `every_observer_delivered` deleted). (vvvv) and N5's watermark form CURED. No field, arm, value or minor on the wire,
+  no row and no message. Gates 1 to 4 FAILED on the scaffold as predicted and PASS; gates 5 (a) and (b) PASS before and
+  after; gate 6 FAILED at (i) as predicted and PASSES; the four controls FAILED as predicted (control (2), restated
+  before its run, also failed gate 2: its restated prediction FAILED AS WRITTEN); three older tests CORRECTED (one NOT
+  PREDICTED by name). vd-connection-plane 323, vd-node 299, vd-sim 958 and vd-harness 122 PASS; the pins 19 PASS and 4
+  red by design; the sweep's run 30 is run 29 seed for seed (113 red seeds, each one with a registered item); vd-tests
+  whole 226 PASS and 10 red by design; clippy's first run FAILED on one `Instant::now` in the new cost reading (NOT
+  PREDICTED), CORRECTED; clippy clean. The cost (MEASURED): 6.3 to 27.8 µs a pass with 10 000 sessions and 100 reported
+  hand-overs (3.07 to 3.32 ms before).
+  ⬜ NOT RUN: HR5's coverage of F6-4, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

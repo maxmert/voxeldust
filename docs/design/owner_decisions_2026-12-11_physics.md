@@ -4089,3 +4089,79 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((vvvv), as registered): 1 000 players stand in the galaxy when a player flies in. Their frames count for its
   hand-over before its own picture is open, and one other player with no frame yet holds it back.
+
+### PH74's build: F6-4, (vvvv) with N5's watermark: the wait for the picture asks about its own session (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH75's word)
+
+- The track's build under PH74's PROCEED (the step 1 plan's §3.104). The track's decisions under PH30, PH35, PH44, PH55,
+  PH57 and PH61. No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no
+  part asks SL6.
+- ★ THE DESIGN'S FACTS (§3.104 item 2): the gateway reported a player's hand-over delivered when every session that
+  holds a picture of the destination's shard had a frame (1d.5a), by a pass over all sessions for each open hand-over at
+  each tick. The saga releases the player's picture of the source on that report and the promote's acknowledgement, and
+  the release closes only that player's own pictures. The player's own picture of the destination opens after the commit
+  (the destination's word at its promote). So another player's frames passed the release (N5's form), another player's
+  silence held it back ((vvvv)), and the other watchers of the destination need nothing from the wait (the question that
+  §3.87 item 7 left open): the release does not touch their own pictures, and the demoted copy is in no frame after the
+  demote.
+- ★ (a) THE WAIT ASKS ABOUT ITS OWN SESSION: each open hand-over holds one flag, set where the session's own picture of
+  the hand-over's destination forwards an accepted frame after the hand-over's commit at this gateway; only that flag
+  reports the hand-over. A re-home's move clears it (§3.80's rule).
+- ★ (b) NO PASS OVER ALL SESSIONS: the gateway keeps one set of the sessions with a flagged hand-over; the pass at each
+  tick visits that set alone and drops a session with none left.
+- (c) The old high-water mark of each picture and its predicate are deleted (no reader is left).
+- No kind of thing or realm is named: the rule reads the hand-over's own session and destination; a hull and a loose
+  thing have no session at the gateway.
+- THE RUNS: gates 1 to 4 FAILED on the scaffold as predicted, gates 5 (a) and (b) PASSED as predicted, and gate 6 (the
+  real path on two pairs of realms, a watcher in the destination, the destination's link to the gateway held for 2 s)
+  FAILED at (i) as predicted: the hand-over read its destination delivered by the watcher's frames, the release closed
+  the player's picture of the source, and for 1.65 s the player held no picture. After the build every gate PASSES: the
+  hand-over waits with the player's picture of the source open, and it ends 5 ticks after the link heals. The four
+  controls FAILED as predicted, but control (2), restated before its run, also failed gate 2 (its restated prediction
+  FAILED AS WRITTEN; the design's first prediction for it holds). vd-connection-plane 323 (three older tests CORRECTED,
+  one NOT PREDICTED by name), vd-node 299, vd-sim 958 and vd-harness 122 PASS. The pins: 19 PASS and 4 red by design.
+  The sweep's run 30 is run 29, seed for seed (113 red seeds, each one with a registered item). vd-tests whole: 226 PASS
+  and 10 red by design. Clippy's first run found one `Instant::now` in the new cost reading (NOT PREDICTED), CORRECTED
+  with the lint's allow; then clippy is clean.
+- THE COST (MEASURED, G-DELIVERY-COST, a release build): one pass with 10 000 sessions and 100 reported hand-overs takes
+  6.3 to 27.8 µs (the prediction at most 50 µs); on the scaffold it took 3.07 to 3.32 ms (the prediction 10 to 50 ms
+  FAILED AS WRITTEN: lower). At each forwarded frame one look at the session's open hand-overs; no message beyond the
+  reports (none before the commit); no row and no byte on a thing. A crash of each machine loses what it lost before.
+- Registered: (vvvv) and N5's watermark form CURED; nothing new. Owed: HR5's coverage of F6-4, and the cluster gates
+  (B74). NEXT (§3.88 section 9): class 4's F7-9 ((vvvvv), (qqqq), (mmmmm): no pass over all at each tick), its design
+  first.
+- Example: a player walks from System 7 into the galaxy while another player stands in the galaxy, and the link from the
+  galaxy's shard to the gateway is cut for 2 s. Before F6-4 the other player's frames ended the first player's
+  hand-over, and for 1.65 s it held no picture at all. After F6-4 it keeps its picture of System 7 until its own picture
+  of the galaxy shows a frame.
+
+## PH75. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH74's build (F6-4, (vvvv) with N5's watermark: the wait for the picture asks
+  about its own session) and its question ("May I commit F6-4 (the code, the tests and the records) as one commit on the
+  branch mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"): *"Commit,
+  push and proceed"*. The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH74's build, F6-4 (the step 1 plan's §3.104), with D-PHYS-1 (vvvv) and N5's watermark form
+     cured, is COMMITTED in one commit and PUSHED to the track's own branch, forward from `1f2b54ac` with no rebase.
+     Nothing merges into `perf` (PH7).
+  2. ★ THE MARKERS: in the records of F6-4, each "not committed" now reads "committed and pushed on PH75's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands): the next item by §3.88 section 9 is class 4's
+     F7-9, D-PHYS-1 (vvvvv), (qqqq) and (mmmmm), NO PASS OVER ALL AT EACH TICK: a copy that waits for the directory is
+     asked again at each tick, with one message each tick also while the orchestrator's link is cut ((vvvvv)); a step of
+     a player's hand-over searches all the shard's players ((qqqq)); and a fenced copy that never simulated stays as a
+     tombstone in each pass over the copies ((mmmmm)). Its cure (§3.87 item 7): an index of the copies that wait for the
+     directory, each asked again after a retry interval and not at each tick; an index by the thing in the session's
+     book; and a fenced copy that never simulated leaves at the rows' life W (`stub/lives.rs`); each one measured before
+     and after at 10 000 copies and 10 000 players. Its design and gates come first (the step 1 plan's §3.105), and the
+     design reads first what the later fixes changed in these paths; then its red run, then the build (PH-Q14). A form
+     that needs new data asks SL6 first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage of each build since F6-1 (F6-4
+     included) and of S0's harness, the cluster gates (B74), the move onto the new `perf`, the owner's questions Q1 to
+     Q4, the SL6 question of (ppppppp), the change of k3d's deployment for (sssssss) (asked separately), and the cures
+     of (eeeeeee), (ttttttt), (tttttt) (F8-9, proposed), (hhhhhhh) (F8-10, proposed), (kkkkkkk), (mmmmmmm), (nnnnnnn),
+     (ooooooo), (qqqqqqq), (rrrrrrr) and the rest of (xxxxxx). Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `bb601bdd`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((vvvvv), as registered): 500 players log in to the home planet at the start of a 2 s cut of the link between
+  the planet's shard and the orchestrator. The shard sends 50 000 held messages (500 copies, 100 ticks).

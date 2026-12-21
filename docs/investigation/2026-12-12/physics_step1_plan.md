@@ -15359,6 +15359,264 @@ minor on the wire, no row in a store, and no new data crosses a realm, so no par
   the planet's file and gets the hull's key at fence 6 (before: the key named the dead shard for ever, and the hull
   could never move again).
 
+### 3.104 PH74: F6-4, (vvvv) with N5's watermark: the wait for the picture asks about its own session (2026-12-21; ruling PH74; the track's decisions under PH30, PH35, PH44, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH75's word. PH74's word is "Commit, push and proceed", and the plan's next item
+is class 3's F6-4: D-PHYS-1 (vvvv) with N5's watermark (§3.88 section 9). Its order (§3.87 item 8): its design and gates
+first, then its red runs, then the build. Items 1 to 8 are the design and its gates, written before any run. Item 9
+holds the runs. Each fact is read in the code and NOT RUN, unless it says RUN. F6-4 adds no field, no arm and no minor
+on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+
+**1. The owner's conditions, and how F6-4 meets them.**
+- PH55, "all only based on laws, extremely generic": F6-4 changes no law of motion. Its rule reads only the hand-over's
+  own session and the hand-over's own destination, so it acts the same way where the destination is a planet, a star
+  system, a galaxy or a hull's realm. A hull and a loose thing have no session at the gateway, so their hand-overs have
+  no such wait, as today.
+- PH57 and PH61, robust once and for all, robust and scalable: a player's picture of the source is released only after
+  its own picture of the destination has shown a frame (N5's form cured: the frames of another player cannot pass the
+  release; the silence of another player cannot hold the hand-over back). Scalable: no pass over all sessions at each
+  tick (item 5).
+- PH44, seamless: the release keeps the crossing player's own overlap of its two pictures, whoever else watches the
+  destination.
+- PH35, durable and performant: item 5.
+
+**2. The facts that the design reads** (read in the code, NOT RUN, unless it says RUN).
+- (a) THE WAIT TODAY (1d.5a; `gateway::transfer::recompute_delivery_watermarks`, at the end of each tick of the
+  gateway): for each session, for each open hand-over of that session, `every_observer_delivered` walks every session
+  again. It finds each session that holds a picture (a subscription) of the destination's shard, and it reports the
+  hand-over delivered (`DeliveredToObservers`) where at least one session holds such a picture and each such picture has
+  forwarded at least one frame (`Session::delivered`, the high-water mark of the frame ids that each picture forwarded).
+  The report repeats at each tick while it holds, and the saga latches it.
+- (b) THE SAGA'S GATE: `Promoting → Releasing` needs `PromoteAcked` and `DestDelivered` (1d.5b.1,
+  `saga::promoting_advance`); an early `DestDelivered` in `Demoting` is latched. The release (`ReleaseSubscribe`) closes
+  at the gateway only the crossing session's own pictures (its source's, and by F6-5's rule (d) each one that no other
+  open hand-over of the session names), and it hands back only that session's claims (the `ReleaseSubscribe` arm of
+  `transfer.rs`). No other session's picture changes.
+- (c) THE CROSSING SESSION'S OWN PICTURE OF THE DESTINATION OPENS AFTER THE COMMIT: the destination says "the player is
+  here" (`SubscriptionReady`, `stub::session::say_the_player_is_here`) at its promote (1d.5b.3b), at a re-home's landing
+  and at an input slot that meets a player who lives there, and the gateway opens a picture only from the shard that the
+  session's route names (F4). So the crossing session's own picture of the destination opens after the commit, and its
+  first frame comes one tick after the promote at the earliest. Where the session holds a picture of the destination
+  already (a return while an earlier hand-over of the session keeps that picture, F6-5), that picture forwarded frames
+  before the commit.
+- (d) WHAT THE OTHER WATCHERS OF THE DESTINATION NEED (the question that §3.87 item 7 left open): nothing from this
+  wait. Their pictures are their own subscriptions, which the release does not touch (fact (b)). The source's demoted
+  copy (a `Ghost`) is in no frame after the demote (`Authority::Ghost.simulates()` is false, and `emit_frames` filters
+  it), so no watcher sees the player from the source after the demote, whatever the release's timing. A watcher sees the
+  player in the destination's frames from the promote on, through its own picture of the destination. So today's rule
+  asks about the other watchers for no effect, and it is wrong both ways (fact (e)).
+- (e) THE HARM TODAY (N5's form, S0's N5 lines; (vvvv)). Example: a player walks from System 7 into the galaxy while the
+  link from the galaxy's shard to the gateway is cut, and another player stands in the galaxy. The hand-over reads its
+  destination delivered by the other player's earlier frames, the release closes the first player's picture of System 7,
+  and its picture of the galaxy cannot open until the link heals: the first player sees nothing. The converse: a third
+  player that has just opened a picture of the galaxy and has no frame yet holds the first player's hand-over back.
+- (f) THE COST TODAY: the pass walks every session at each tick (the outer loop), and for each open hand-over it walks
+  every session again (the inner walk). With 10 000 sessions and 100 open hand-overs that is about 1 000 000 map reads a
+  tick (MEASURED at the build on the scaffold, G-DELIVERY-COST).
+- (g) THE RE-HOME (F4, §3.80): a head of a re-homed player moves each open hand-over whose destination the route leaves
+  to the holder (`transfer::on_player_head`), and the frames that the holder's open picture forwarded before the move do
+  not count (`session.delivered.remove`). Its gate at the gateway is
+  `a_frame_from_before_a_players_move_does_not_end_the_wait_for_its_picture` (G-NEW-SHARD).
+- (h) THE ONE READER: `Session::delivered` is read only by `every_observer_delivered`. `on_shard_frame` writes it, and
+  the drain of a picture and a re-home's move clear it.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE WAIT ASKS ABOUT ITS OWN SESSION. Each open hand-over of a session holds one flag: whether the session's own
+  picture of the hand-over's destination forwarded an accepted frame after the hand-over's commit at this gateway
+  (`TransferProgress::own_picture_seen`). `on_shard_frame` sets it where it forwards an accepted frame from the
+  hand-over's destination to the session and the hand-over is past its commit (`committed()`). A re-home's move clears
+  the flag of each open hand-over whose destination is the holder (fact (g)). The gateway reports a hand-over delivered
+  only where its flag is set. It reads no other session.
+  **Example.** A player walks from System 7 into the galaxy while another player stands in the galaxy. The hand-over
+  waits until the first player's own picture of the galaxy has forwarded a frame; the other player's frames count for
+  nothing.
+- (b) NO PASS OVER ALL SESSIONS. The gateway keeps one set of the sessions with a flagged hand-over
+  (`GatewaySessions::own_pictures_seen`). `on_shard_frame` adds a session where it sets a flag. The pass at the end of
+  each tick visits only that set: it reports each flagged open hand-over of each session in it, and it drops a session
+  that has no flagged open hand-over left (after its release, its abort or the session's end). The report repeats at
+  each tick while the hand-over is open, as today: the saga latches it, and an orchestrator that starts again reads it
+  again.
+- (c) THE OLD WATERMARK GOES: `Session::delivered` and `every_observer_delivered` are deleted, because no reader is left
+  (fact (h)). The drain of a picture clears nothing; a re-home's move clears the flags (part (a)).
+- (d) NOT BUILT: a report only at the flag's rising edge. The repeats are bounded by the hand-over's last steps (D-24's
+  note, "rising-edge gating deferred"), and they are fewer than today's, because no report goes before the commit.
+
+**4. The gates** (each one written before its run, with its prediction on `1f2b54ac`).
+- vd-connection-plane (new, in `gateway/tests.rs`; the rig's second client is `second_login`'s):
+  - 1. G-OWN-PICTURE (a), ANOTHER PLAYER'S FRAMES: a second session crosses to DEST, its picture of DEST opens and
+    forwards a frame, and its hand-over is released, so it watches DEST. Then the first session crosses to DEST (the
+    prepare, the cut, the freeze and the commit, one tick each), with no picture of DEST yet, and a DEST frame reaches
+    the second session. Required: no `DeliveredToObservers` for the first hand-over in any tick from its prepare to that
+    frame; then DEST says that the first player is here and a DEST frame reaches the first session, and the first
+    hand-over is reported in that tick. Predicted on `1f2b54ac`: FAILS (the second session's picture reports the first
+    hand-over from its prepare on).
+  - 2. G-OWN-PICTURE (b), ANOTHER PLAYER'S SILENCE: the first session crosses to DEST and its picture of DEST opens; a
+    second session crosses to DEST and its picture of DEST opens with no frame; then a DEST frame for the first session
+    alone (`FrameFor`). Required: the first hand-over is reported in that tick, and the second one is not. Predicted on
+    `1f2b54ac`: FAILS (the second session's empty picture holds the first hand-over back).
+  - 3. G-AFTER-COMMIT: the first session crosses to DEST (committed; its picture of DEST open and fed; not released, so
+    its picture of SHARD stays), then it crosses back to SHARD (a second hand-over, committed at fence 3). Required: no
+    report of the second hand-over in any tick from its prepare to its commit, although SHARD's frames reach the session
+    in each of them; the first SHARD frame after the commit reports it. Predicted on `1f2b54ac`: FAILS (the second
+    hand-over is reported from its prepare on, by the old frames of the login picture).
+  - 4. G-DELIVERY-SET: three sessions; the first one's and the third one's hand-overs are reported, and the second
+    session has no hand-over. Required: the set holds the first and the third session and never the second; one tick
+    after the first hand-over's release the first session is out of the set; one tick after the third session logs out
+    (`Bye`) the set is empty. Predicted on `1f2b54ac` with the scaffold (the set's field, never written): FAILS (the set
+    stays empty).
+  - 5. (a) G-NEW-SHARD at the gateway (fact (g)), as it stands: PASSES before and after. (b) G-MOVE-CLEARS (new): the
+    first session crosses to DEST, its picture of DEST opens, and a DEST frame reaches it after the commit (the
+    hand-over is reported). Then a head of the re-homed player names SHARD (DEST died). Required: no report of the
+    hand-over in the head's tick or in the tick after it; the next SHARD frame reports it. Predicted on `1f2b54ac`:
+    PASSES (today the move clears the high-water mark of the holder's open picture).
+- vd-tests (`crossing_matrix_e2e.rs`, the real path through a gateway, on two pairs of realms; a second scripted client
+  with its own account is the watcher):
+  - 6. G-OWN-PICTURE-E2E: (a) the hull cell: the watcher walks from System 7 into the galaxy and stops there; then the
+    cell's player walks from System 7 into the galaxy, and at its commit the link from the galaxy's shard to the gateway
+    is held for 40 ticks. Required: (i) at each tick of the hold, the player's hand-over is live and its state does not
+    read `dest_delivered: true`; (ii) after the hold, the hand-over ends within 60 ticks, and the galaxy simulates the
+    player. (b) the planet cell: the same from the planet into System 7, the link from System 7's shard to the gateway
+    held. Predicted on `1f2b54ac`: (i) FAILS in both (the watcher's earlier frames report the hand-over, and it ends
+    during the hold); (ii) PASSES in both.
+- The cost (G-DELIVERY-COST, `#[ignore]`, a release build, in `gateway/tests.rs`): 10 000 sessions, 100 of them in a
+  hand-over to DEST whose own picture forwarded a frame after the commit; the time of one pass
+  (`recompute_delivery_watermarks`). PREDICTED: on the scaffold 10 to 50 ms; after the build at most 50 µs (§3.87 item
+  7's figure).
+- The older gates. PREDICTED: vd-connection-plane PASSES whole with the new gates, except each older test that asserts
+  today's rule or reads `Session::delivered`; each such test is CORRECTED to the new rule and recorded (the ones that
+  read `Session::delivered` today: `on_shard_frame_advances_the_delivery_watermark_max_wins_and_stale_does_not` and
+  `on_shard_frame_skips_a_self_fenced_session`). vd-node, vd-sim and vd-harness PASS whole (no change in their code).
+  The matrix 60 PASS and M4 (f) as registered; the pins 19 PASS and 4 red by design. The sweep's run 30 (run 29's 600
+  seeds): the reports change in number (none before the commit), and the fabric draws each delivery from one seeded
+  stream, so THE TRAFFIC MOVES THE TIMING (H27): PREDICTED 113 ± 8 red seeds, each one with a registered item, and each
+  new red seed green with part (a) off. vd-tests whole: 226 PASS (224 and the two new cells) and the same 10 red by
+  design.
+
+**5. The cost, and what a crash loses.**
+- At each forwarded frame: one look at the session's open hand-overs (none or one in the steady state). At each tick:
+  one pass over the set (the sessions with a flagged open hand-over, from its first own frame after its commit to its
+  release). No message beyond today's reports (fewer: none before the commit), no row and no byte on a thing.
+- WHAT A CRASH LOSES: the gateway: a session and its hand-overs are soft state, as today (a gateway that starts again
+  ends its sessions, F7-6), and the flag is a part of the hand-over's progress. The orchestrator: its saga's latch comes
+  back from the repeated reports, as today. A shard: no change.
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (a)'s flag set by any accepted frame of the destination, before the commit too: gate 3 FAILS; gates 1 and 2
+  PASS.
+- (2) Part (a) reads every watcher again (the old rule over the set): gates 1 and 2 FAIL.
+- (3) Part (b)'s pass keeps each session in the set: gate 4 FAILS (the first session stays in the set after its
+  release).
+- (4) The re-home's move does not clear the flags: gate 5 (b) FAILS (the hand-over is reported in the head's tick); gate
+  5 (a) PASSES.
+
+**7. What stays registered.**
+- The repeated reports (part (d)): D-24's note stands.
+- Nothing new is predicted.
+
+**8. The order of the work.**
+- The red runs first, on `1f2b54ac` with the scaffold (the flag's field and the set's field, never written; no new
+  behaviour): gates 1 to 4 as new tests of vd-connection-plane, gate 6 as a new cell of the matrix, the cost reading on
+  the scaffold. Then the build (parts (a) to (c)), then the gates, the controls, the older targeted tests, the sweep
+  (run 30), clippy and the format; then the records.
+
+**9. The build and its runs.** (Written after the runs.)
+- THE BUILD (items 3 (a) to (c), as designed; part (d) not built):
+  - vd-connection-plane, `session.rs`: the flag `TransferProgress::own_picture_seen`; `Session::see_own_picture(from)`,
+    which sets the flag of each open hand-over past its commit whose destination is `from` and says whether one of them
+    saw its picture for the first time; the set `GatewaySessions::own_pictures_seen`. `Session::delivered` is deleted,
+    and the drain of a picture collects only its shards.
+  - `client.rs`: `on_shard_frame` takes each accepted frame that it forwards to a session as that session's own picture
+    of the frame's shard (`see_own_picture`), and after its loop it adds each session that saw a picture for the first
+    time to the set. The peek of the frame's id stays as the check of the body.
+  - `transfer.rs`: `recompute_delivery_watermarks` takes the set (`&mut GatewaySessions`), reports each flagged open
+    hand-over of each session in it, and drops a session with none left; `every_observer_delivered` is deleted;
+    `apply_prepare` starts the flag false; `on_player_head` clears the flag of each open hand-over whose destination is
+    the holder, in place of the old mark's removal. `register.rs` passes `&mut sessions`.
+  - The tests: gates 1 to 5 (b) and the cost reading in `gateway/tests.rs` (the helpers `login_as`, `ready_for`,
+    `steps_to_commit`, `reports_of`, `dest_frame` and `shard_frame`); gate 6 in `crossing_matrix_e2e.rs` (the watcher's
+    client, `step_both`, `both_until` and `the_watcher`).
+  - No field, arm, value or minor on the wire, no row in a store, and no new data crosses a realm, so no part asks SL6.
+    No new pass at each tick: the pass visits the set alone.
+- THE RED RUNS on the scaffold (`1f2b54ac` with the set's field, never written; no new behaviour), each one as
+  predicted:
+  - Gate 1 FAILED: `(5, 1)` against `(0, 1)`. The first hand-over was reported 5 times before its own picture of DEST
+    forwarded a frame, from its prepare on, by the second session's picture.
+  - Gate 2 FAILED: `(0, 0)` against `(1, 0)`. The second session's empty picture held the first hand-over back.
+  - Gate 3 FAILED: `(4, 1)` against `(0, 1)`. The second hand-over was reported in each of its 4 steps before its
+    commit, by the login picture's frames.
+  - Gate 4 FAILED: `([], [], [])`. The set stayed empty.
+  - Gates 5 (a) and 5 (b) PASSED.
+  - Gate 6 FAILED at (i) in both cells, and (ii) PASSED. From the hold's second tick the hand-over read its destination
+    delivered, by the watcher's earlier frames. The release closed the player's picture of the source at the hold's 7th
+    tick, and the hand-over ended at its 8th. So for the last 33 ticks of the hold (1.65 s) the player held no open
+    picture: its picture of the destination could not open while the link was held. ★ The track's first reading of the
+    print said that the hand-over stayed live; that reading was wrong (the print showed the first tick that broke (i)
+    only). The cell's print was widened after the first run (the states at the hold's first and last tick, the first
+    tick with the source's picture closed and with no live hand-over), and the run again showed the end during the hold.
+    No clause changed.
+  - Defects of the tests, corrected before the runs that count (no prediction): `EntityId` holds a `u128` (two places in
+    the cost reading); `.clone()` on a `Copy` command (clippy's form); and the cost reading's first run stopped in its
+    own setup, because the rig's gateway holds 4 sessions (`max_sessions`), so the reading raises that limit on the
+    rig's config.
+- THE GATES AFTER THE BUILD: gates 1 to 5 PASS. Gate 6 PASSES in both cells: for the whole hold the hand-over waits in
+  `Promoting { promote_acked: true, dest_delivered: false }` with the player's picture of the source open; it ends 5
+  ticks after the hold, and the destination simulates the player.
+- THE COST (MEASURED; G-DELIVERY-COST in a release build on this Mac, which another session also loaded): one pass with
+  10 000 sessions, 100 of them in a hand-over to DEST that reported. On the scaffold 3.315, 3.313 and 3.074 ms a pass:
+  the prediction 10 to 50 ms FAILED AS WRITTEN (lower: about 1 000 000 reads of small maps, about 3 ns each). After the
+  build 0.0278, 0.0079 and 0.0063 ms a pass, inside the prediction (at most 50 µs). The pass now follows the hand-overs
+  whose own picture was seen, not the count of sessions.
+- THE CONTROLS (item 6; the predictions written before the runs; ★ control (2) RESTATED before its run, because its form
+  in item 6, "the old rule over the set", reads the high-water mark that part (c) deletes). After each run the files
+  were restored from their saved copies (the build) and checked for no line of a control, and the gates ran again on the
+  restored build: each PASSES.
+  - (1) The flag set by any accepted frame of the destination, before the commit too: gate 3 FAILED (`(3, 1)` against
+    `(0, 1)`); gates 1, 2, 4 and 5 PASSED. As predicted.
+  - (2) RESTATED: a frame forwarded to any session flags each committed open hand-over toward the frame's shard (another
+    player's frames count). Gate 1 FAILED (`(2, 1)` against `(0, 1)`), as predicted. ★ Gate 2 FAILED too (`(1, 1)`
+    against `(1, 0)`): the first session's frame reported the second session's hand-over. The restated prediction said
+    that gate 2 PASSES, so it FAILED AS WRITTEN; item 6's first prediction for control (2) (gates 1 and 2 FAIL) holds.
+    Gates 3, 4 and 5 PASSED.
+  - (3) The pass keeps each session in the set: gate 4 FAILED (the first session stays in the set after its release);
+    the others PASSED. As predicted.
+  - (4) The re-home's move does not clear the flags: gate 5 (b) FAILED (`(1, 1, 1, 1)` against `(1, 0, 0, 1)`: the
+    hand-over is reported in the head's tick and in the tick after it); gate 5 (a) and the others PASSED. As predicted.
+- THE OLDER TARGETED TESTS: vd-connection-plane 323 PASS and 1 ignored (318 before and the five new gates; three older
+  tests CORRECTED, because they read the old high-water mark or its predicate:
+  `on_shard_frame_advances_the_delivery_watermark_max_wins_and_stale_does_not` became
+  `on_shard_frame_sees_the_own_picture_after_the_commit_and_a_stale_frame_does_not`,
+  `on_shard_frame_skips_a_self_fenced_session` asserts the set empty in place of the old mark, and ★
+  `every_observer_delivered_requires_a_non_empty_all_delivered_observer_set`, NOT PREDICTED by name (it pinned the
+  deleted predicate), became `see_own_picture_sees_a_committed_hand_over_toward_the_frame_s_shard_once`; three session
+  literals of the tests dropped the old field); vd-node 299 PASS and 6 ignored; vd-sim 958 PASS and 20 ignored;
+  vd-harness 122 PASS; as predicted.
+- THE PINS: 19 PASS and 4 red by design (the two N2 pins, the N4 pin and N5's pin at the galaxy's crash), as predicted:
+  each of the 30 tests of the pins' run gives the same result as in F7-8's run, test for test.
+- THE SWEEP'S RUN 30 (run 29's 600 seeds): 113 red seeds, the same seeds and the same items as run 29, seed for seed (no
+  seed turned green, no seed turned red, and no seed changed its items), inside the prediction (113 ± 8): N2 in 103, N4
+  in 5 and N3 in 2; 110 attributed whole, and the same 3 in part as in runs 22 to 29. The reports before a commit are
+  gone, but no seed moved (NOT PREDICTED as exactly none: the prediction allowed for the traffic to move the timing).
+- VD-TESTS WHOLE: 226 PASS and 10 FAILED, each one red by design and the same 10 as in F7-8's run, as predicted: the
+  matrix's M4 (f) (the matrix 62 PASS: 60 and the two cells of gate 6), the 2 registered reds of `frame_conversion_e2e`,
+  the 4 red pins and the same 3 red debug parts of the sweep. Each older test gives the same result as in F7-8's run,
+  test for test.
+- ★ CLIPPY FAILED at the first run, NOT PREDICTED: one finding in the new cost reading (`disallowed_methods`:
+  `std::time::Instant::now`; vd-connection-plane's lint bans the wall clock in its tests too), and the run stopped
+  there. CORRECTED as the older readings of the gateway's tests do it (`#[allow(clippy::disallowed_methods)]` on the
+  reading, with its reason), before the run of vd-connection-plane that counts. Then clippy
+  (`-p vd-sim -p vd-node -p vd-connection-plane -p vd-harness -p vd-tests --all-targets --no-deps -D warnings`) is
+  clean, and `-p vd-bins --no-deps -D warnings` is clean. rustfmt finds nothing in the changed files of code.
+- WHAT A CRASH LOSES (as item 5): the gateway: a session and its hand-overs are soft state, as before; the flag is a
+  part of the hand-over's progress. The orchestrator: its saga's latch comes back from the repeated reports. A shard: no
+  change.
+- REGISTERED: (vvvv) CURED, and N5's watermark form CURED. Nothing new. Owed: HR5's coverage of F6-4, and the cluster
+  gates (B74). NEXT (§3.88 section 9): class 4's F7-9 ((vvvvv), (qqqq), (mmmmm): no pass over all at each tick), its
+  design first.
+- **Example.** A player walks from System 7 into the galaxy while another player stands in the galaxy, and the link from
+  the galaxy's shard to the gateway is cut for 2 s. Before F6-4 the other player's frames ended the first player's
+  hand-over, the release closed its picture of System 7, and for 1.65 s it held no picture at all. After F6-4 the first
+  player keeps its picture of System 7 until its own picture of the galaxy shows a frame, 5 ticks after the link heals.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

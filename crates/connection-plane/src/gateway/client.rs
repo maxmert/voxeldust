@@ -180,7 +180,6 @@ pub(crate) fn on_client_control(
                     transfer: None,
                     earlier: Vec::new(),
                     subs: BTreeMap::new(),
-                    delivered: BTreeMap::new(),
                     // THE WINDOW LANE (Slice B): no home yet ⇒ no lineage and an empty shadow
                     // scene — both fill strictly downstream (the descent / the attach frame).
                     lineage: Vec::new(),
@@ -663,14 +662,13 @@ pub(crate) fn on_shard_frame(
             }
         };
     let named = recipients.is_some();
-    // 1d.5a: peek the `frame_id` ONCE off the wire (the per-observer delivery watermark advances
-    // by it). A malformed body fails HERE and the whole frame is abandoned (counted once) — and
-    // because the peek validates the leading `sub` varint, the per-session `retag_snapshot_sub`
-    // below is then INFALLIBLE (`.expect()`), so there is no second decode-error region.
-    let Ok(frame_id) = peek_snapshot_frame_id(&snapshot_bytes) else {
+    // Peek the body ONCE off the wire. A malformed body fails HERE and the whole frame is abandoned (counted once) — and
+    // because the peek validates the leading `sub` varint, the per-session `retag_snapshot_sub` below is then INFALLIBLE
+    // (`.expect()`), so there is no second decode-error region.
+    if peek_snapshot_frame_id(&snapshot_bytes).is_err() {
         stats.undecodable += 1;
         return;
-    };
+    }
     // SCALE-1: re-tag the snapshot body ONCE per distinct sub-id into a SHARED `Arc`; the
     // per-session fan-out is then a cheap fence check + refcount bump, never an O(entities)
     // re-allocation per subscriber.
@@ -684,6 +682,9 @@ pub(crate) fn on_shard_frame(
     let mut retagged: BTreeMap<SubId, vd_sim::io::Bytes> = BTreeMap::new();
     // ★ THE BODY, DECODED AT MOST ONCE (ruling B88), and only when a session behind it wants its eye this beat.
     let mut decoded = None;
+    // ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (b)): the sessions whose hand-over saw its own picture for the
+    // first time in this frame; they join the gateway's set after the loop, which holds `&mut` of a session.
+    let mut seen = Vec::new();
     let targets = recipients.unwrap_or_else(|| sessions.subscribers_of(from));
     for session_id in targets {
         let Some(session) = sessions.by_session.get_mut(&session_id) else {
@@ -743,14 +744,12 @@ pub(crate) fn on_shard_frame(
             session.eye.vel = vel;
             session.eye.wanted = false;
         }
-        // 1d.5a: an ACCEPTED, past-fence frame ADVANCES this observer-sub's delivery high-water —
-        // the standing (a) demote-predicate input. Only delivered (forwarded) frames count; a
-        // stale-dropped frame (above) does NOT advance it.
-        session
-            .delivered
-            .entry(sub)
-            .and_modify(|w| *w = (*w).max(frame_id))
-            .or_insert(frame_id);
+        // ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (a)): an ACCEPTED frame forwarded to this session is its
+        // own picture of `from`; each of its open hand-overs past its commit toward `from` has now seen it. A stale-dropped
+        // frame (above) counts for nothing.
+        if session.see_own_picture(from) {
+            seen.push(session_id);
+        }
         let body =
             retagged.entry(sub).or_insert_with(|| {
                 vd_sim::io::bytes(retag_snapshot_sub(&snapshot_bytes, sub).expect(
@@ -764,4 +763,5 @@ pub(crate) fn on_shard_frame(
             vd_sim::io::Durability::Ephemeral,
         ));
     }
+    sessions.own_pictures_seen.extend(seen);
 }

@@ -228,8 +228,8 @@ fn process_gateway_inbound(
             }
         }
     }
-    // 1d.5a: after draining the tick's inbound, recompute the STANDING delivery watermark for each
-    // in-flight transfer and emit `DeliveredToObservers` when satisfied (the (a) demote-predicate
-    // input). Run once per tick, NOT per frame — no 20Hz regression (D-24).
-    recompute_delivery_watermarks(&sessions, &config, &mut outbox);
+    // After draining the tick's inbound, report each open hand-over whose session's own picture of its destination
+    // forwarded a frame after its commit (★ F6-4, the step 1 plan's §3.104; 1d.5a's pass over every watcher before it).
+    // Run once per tick, NOT per frame — no 20Hz regression (D-24).
+    recompute_delivery_watermarks(&mut sessions, &config, &mut outbox);
 }

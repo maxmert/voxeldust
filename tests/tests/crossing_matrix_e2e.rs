@@ -5884,3 +5884,187 @@ fn g_dest_restart_b_a_destination_that_starts_again_after_its_promote_keeps_the_
         "[{label}] (3) the stick answers in the galaxy as it did before the player left",
     );
 }
+
+// ── ★ F6-4: the wait for the picture asks about its own session (ruling PH74; the step 1 plan's §3.104 item 4, gate 6) ──
+
+/// ★ F6-4's watcher: a second client with its own account, its stick on the first axis as the cell's player's.
+const WATCHER: NodeId = NodeId(101);
+const WATCHER_ACCOUNT: vd_core::ids::AccountId = vd_core::ids::AccountId(1001);
+
+/// ★ F6-4: how long the link from the destination's shard to the gateway is held, in ticks (2 s at 20 Hz).
+const OWN_PICTURE_HOLD_TICKS: usize = 40;
+
+/// ★ F6-4: the scripted watcher.
+fn watcher_client(fabric: &FaultFabric, stick: &Stick) -> ScriptedClient {
+    let held_stick = stick.clone();
+    vd_tests::p1_client(fabric, WATCHER, WATCHER_ACCOUNT, move |_view| {
+        let mut movement = [0.0_f32; 3];
+        #[allow(clippy::cast_precision_loss)]
+        let value = held_stick.0.load(std::sync::atomic::Ordering::SeqCst) as f32;
+        movement[0] = value;
+        Some(vd_harness::client::InputCmd {
+            movement,
+            look: [0.0, 0.0],
+        })
+    })
+}
+
+/// ★ F6-4: one tick with the input of both clients resumed (a scripted client pauses at the marker that it stamps).
+fn step_both(topo: &mut Topology) {
+    for node in [vd_tests::rigs::CLIENT, WATCHER] {
+        if let Some(client) = topo
+            .node_mut(node)
+            .and_then(|n| n.as_any_mut())
+            .and_then(|any| any.downcast_mut::<ScriptedClient>())
+        {
+            client.resume_input();
+        }
+    }
+    topo.step();
+}
+
+/// ★ F6-4: [`step_both`] at most `max` ticks until `cond` holds; the count of steps it took, or `None`.
+fn both_until(
+    topo: &mut Topology,
+    max: u64,
+    mut cond: impl FnMut(&mut Topology) -> bool,
+) -> Option<u64> {
+    (1..=max).find(|_| {
+        step_both(topo);
+        cond(topo)
+    })
+}
+
+/// ★ F6-4: the player of the gateway's session that is not `subject`'s (the watcher's).
+fn the_watcher(topo: &mut Topology, subject: EntityId) -> Option<EntityId> {
+    let sessions = world_of(topo, GATEWAY).resource::<GatewaySessions>();
+    sessions
+        .sessions()
+        .filter_map(|s| sessions.entity_of(s))
+        .find(|e| *e != subject)
+}
+
+/// ★ G-OWN-PICTURE-E2E (F6-4; ruling PH74; the step 1 plan's §3.104 item 4, gate 6; written before its run): the watcher
+/// walks from the login realm (on `source`) into the realm of `dest` and stops there. Then the cell's player walks the
+/// same way, and at its commit the link from `dest` to the gateway is held for [`OWN_PICTURE_HOLD_TICKS`]. Required: (i)
+/// at each tick of the hold, the player's hand-over is live, its state does not read `dest_delivered: true`, and the
+/// player's picture of `source` stays open; (ii) after the hold, the hand-over ends within 60 ticks, and `dest`
+/// simulates the player. PREDICTED on `1f2b54ac`: (i) FAILS (the watcher's earlier frames report the hand-over, and its
+/// release closes the player's picture of `source` during the hold); (ii) PASSES.
+#[allow(clippy::too_many_arguments)]
+fn own_picture_e2e(
+    label: &str,
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    stick: &Stick,
+    session: SessionId,
+    subject: EntityId,
+    source: NodeId,
+    dest: NodeId,
+) {
+    let watcher_stick = Stick::default();
+    topo.add_node(Box::new(watcher_client(fabric, &watcher_stick)));
+    let logged = both_until(topo, 400, |t| {
+        the_watcher(t, subject).is_some_and(|w| simulates_on(t, source, w))
+    });
+    assert!(
+        logged.is_some(),
+        "[{label}] the fixture: the watcher logs in on {source:?}"
+    );
+    let watcher = the_watcher(topo, subject).expect("the watcher's player");
+    watcher_stick.set(1);
+    let arrived = both_until(topo, 1_200, |t| {
+        crossed_to(t, dest, watcher) && live_sagas(t) == 0
+    });
+    watcher_stick.set(0);
+    assert!(
+        arrived.is_some(),
+        "[{label}] the fixture: the watcher walks into the realm of {dest:?}: sagas {:?}",
+        saga_states(topo)
+    );
+    stick.set(1);
+    let committed = both_until(topo, 600, |t| entity_head_node(t, subject) == Some(dest));
+    assert!(
+        committed.is_some(),
+        "[{label}] the fixture: the player's crossing into the realm of {dest:?} commits"
+    );
+    hold_link(fabric, dest, GATEWAY, true);
+    let mut readings = Vec::new();
+    let mut states_seen = Vec::new();
+    for _ in 0..OWN_PICTURE_HOLD_TICKS {
+        step_both(topo);
+        let states = saga_states(topo);
+        states_seen.push(states.clone());
+        let read_delivered = states.iter().any(|s| s.contains("dest_delivered: true"));
+        let source_open = world_of(topo, GATEWAY)
+            .resource::<GatewaySessions>()
+            .open_subs_of(session)
+            .iter()
+            .any(|(node, _)| *node == source);
+        readings.push((states.len(), read_delivered, source_open));
+    }
+    hold_link(fabric, dest, GATEWAY, false);
+    let ended = both_until(topo, 60, |t| {
+        live_sagas(t) == 0 && simulates_on(t, dest, subject)
+    });
+    stick.set(0);
+    let first_bad = readings
+        .iter()
+        .position(|&(live, read_delivered, source_open)| {
+            (live != 1) | read_delivered | !source_open
+        });
+    println!(
+        "[{label}] reading: the first tick of the hold that breaks (i): {first_bad:?} of {OWN_PICTURE_HOLD_TICKS} \
+         (its reading (live hand-overs, read delivered, the source's picture open): {:?}); the hand-over ended {ended:?} \
+         ticks after the hold",
+        first_bad.map(|i| readings[i]),
+    );
+    println!(
+        "[{label}] reading: the hand-overs at the hold's first tick {:?} and at its last tick {:?}; the first tick of \
+         the hold with the source's picture closed {:?}, with no live hand-over {:?}",
+        states_seen.first(),
+        states_seen.last(),
+        readings.iter().position(|r| !r.2),
+        readings.iter().position(|r| r.0 == 0),
+    );
+    assert_eq!(
+        (first_bad, ended.is_some()),
+        (None, true),
+        "[{label}] (i) the first tick of the hold where the hand-over is not live, reads its destination delivered or \
+         closed the player's picture of the source; (ii) the hand-over ends within 60 ticks after the hold"
+    );
+}
+
+#[test]
+fn g_own_picture_e2e_a_star_system_into_the_galaxy_with_a_watcher_there() {
+    let fabric = FaultFabric::new(0x0051_9364, 2);
+    let stick = Stick::default();
+    let (mut topo, session, subject) = boot_hull_cell(&fabric, &stick, 20.0, false);
+    own_picture_e2e(
+        "G-OWN-PICTURE-E2E (a)",
+        &mut topo,
+        &fabric,
+        &stick,
+        session,
+        subject,
+        SHARD,
+        GALAXY,
+    );
+}
+
+#[test]
+fn g_own_picture_e2e_b_a_planet_into_its_star_system_with_a_watcher_there() {
+    let fabric = FaultFabric::new(0x0051_9365, 2);
+    let stick = Stick::default();
+    let (mut topo, session, subject) = boot_planet_cell(&fabric, &stick);
+    own_picture_e2e(
+        "G-OWN-PICTURE-E2E (b)",
+        &mut topo,
+        &fabric,
+        &stick,
+        session,
+        subject,
+        SHARD,
+        DEST,
+    );
+}

@@ -558,6 +558,12 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   new field, arm or message kind. NEXT: class 3, F6-4 ((vvvv), with N5's watermark). ★ PH74 ("Commit, push and
   proceed"): F7-8 COMMITTED and PUSHED; NEXT: class 3, F6-4 ((vvvv), with N5's watermark), its design first (the step 1
   plan's §3.104), then its red run.
+- ★ PH74's BUILD, F6-4 (the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's word): the wait for the
+  picture asks about its own session: a player's hand-over waits for the player's own picture of the destination, never
+  another player's, and the gateway's pass visits only the hand-overs whose own picture was seen. (vvvv) and N5's
+  watermark form cured. No new field, arm or message kind. NEXT: class 4, F7-9 ((vvvvv), (qqqq), (mmmmm)). ★ PH75
+  ("Commit, push and proceed"): F6-4 COMMITTED and PUSHED; NEXT: class 4, F7-9 ((vvvvv), (qqqq), (mmmmm)), its design
+  first (the step 1 plan's §3.105), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -775,6 +781,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH73's BUILD, F7-8 (the step 1 plan's §3.103; NOT A RULING; COMMITTED AND PUSHED on PH74's word): (kk) and
    (fffffff) cured (the force-reap of a dead holder's realm takes each other key of that holder with it). NEXT: class 3,
    F6-4. ★ PH74 ("Commit, push and proceed"): F7-8 COMMITTED and PUSHED.
+   ★ PH74's BUILD, F6-4 (the step 1 plan's §3.104; NOT A RULING; COMMITTED AND PUSHED on PH75's word): (vvvv) cured (the
+   wait for the picture asks about its own session). NEXT: class 4, F7-9. ★ PH75 ("Commit, push and proceed"): F6-4
+   COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.
