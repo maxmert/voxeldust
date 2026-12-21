@@ -17362,6 +17362,244 @@ and vd-tests whole with the matrix and the pins), the sweep's run 37, clippy and
   re-home; the limit of the test profile that M17's first tape ran is noted under (nnnnnn)'s cure. Owed: HR5's coverage
   of F8-11, and the cluster gates (B74).
 
+### 3.111 PH81: F8-12, (qqqqqqq): the cell of a waited realm after an orchestrator's restart (2026-12-21; ruling PH81; the track's decisions under PH30, PH35, PH55, PH57 and PH61; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH82's word. PH81's word is "Please commit, push and proceed", and its PROCEED is
+class 3's F8-12: D-PHYS-1 (qqqqqqq), a realm that a hand-over waits for has no cell after the orchestrator's restart, so
+nothing starts it again. Its order (§3.87 item 8): its design and gates first, then its red run, then the build. Items 1
+to 8 are the design and its gates, written before any run of the build. Item 9 holds the runs. Each fact is read in the
+code on `f34b7f44` and NOT RUN, unless it says RUN. F8-12 adds no field, no arm and no minor on the wire, no row in a
+store and no message. It adds one field to a value that the orchestrator computes at each sweep (`WantedRealms`), two
+calls on the reconciler's ledger, one call on the reconciler and two counters. So the track reads no part as an SL6 ask.
+
+**1. The owner's conditions, and how F8-12 meets them.**
+- PH55, "all only based on laws, extremely generic": F8-12 changes no law of motion. It acts on each hand-over that
+  waits for the owner of its thing's realm (a player, a hull, any kind in the table of kinds), at each kind of realm, a
+  ship's realm included. It reads only the world's tree (a realm's lineage), never a kind of thing or of realm (HR2,
+  HR3).
+- PH57 and PH61, robust and scalable: after an orchestrator's restart, a waited realm starts again as it does with no
+  restart (F7-7). No step passes over things, sessions or sagas at each tick: the want's walk exists (F7-7), and the one
+  new pass, over the reconciler's cells, runs only in a sweep where a hand-over waits for a dead holder (item 5).
+- PH35, durable and performant: item 5.
+- PH44, seamless: the thing comes to its realm's next owner by F7-7's path (the re-home from its flushed bytes and
+  place). No rule of a picture changes.
+
+**2. The facts that the design reads.**
+- (a) THE LEDGER IS IN RAM. The reconciler's ledger (`vd_sim::rlm::DemandLedger`) keys a cell by its realm's lineage
+  (`RealmPath`). Its doc states that it heals after a restart from the demands that the live shards assert again, and
+  D-RLM-2 defers a stored ledger. A cell is made only by a demand of any verb (`record_demand`: a parent's area of
+  interest, a realm's own `Empty` report, a login), by the reconciler's own spin-up (`mark_spawned`) and by the ruler
+  switch's move (`rekey`).
+- (b) THE WANT ACTS ONLY ON A CELL. F7-7's want (`SagaRuntimeRes::wanted_realms`, `waits_for`) names a realm by its
+  `RealmId` (the frame of the flushed place). The reconciler reads it as arm C
+  (`arriving.contains(&cell.coord.lowered())`) in its walk over the cells (`rlm::reconcile`). A `RealmId` is not a
+  lineage: a planet's id is a hash of its system's seed, and the general inversion is P4's (`realm_path.rs`). So a want
+  for a realm with no cell does nothing.
+- (c) AFTER A RESTART THE LEDGER IS EMPTY, AND THE HAND-OVER STAYS. The rehydrate (`saga_runtime::store::rehydrate`)
+  restores the directory, each hand-over with its context and its flushed place (`SagaSnapshot`), and the clock at its
+  ceiling. It builds the reconciler with an empty ledger and the launcher's seed (`RlmReconcilerRes::with_launch_seed`;
+  the seed is empty for the in-process spawner). The freeze (`recovery_grace_ticks`, the demand's life: 80 ticks at 20
+  Hz) blocks a teardown, not a spin-up.
+- (d) A LIVE REALM'S CELL COMES BACK WITHIN ONE BEAT. At each tick a shard asserts a `KeepAlive` for each child that an
+  observer reaches (`stub::aoi::evaluate_realm_aoi`), an occupied child's own proxy among them. An empty realm reports
+  `Empty` on its beat, unless a first solve is in hand (B91). So after a restart the ledger names each live realm again
+  within one beat, and each realm above it in that cell's path.
+- (e) THE REALM OF THE FLUSHED PLACE IS THE CHILD SIDE OF ITS CROSSING. A crossing goes between a realm and its parent
+  (SL2). By F7-1's frame the flushed place is in the destination's frame where the thing goes down, and in the source's
+  frame where it goes up (§3.102 fact (b)). So the realm that the want names is the child side, and the hand-over's
+  other side (`ctx.from_realm` or `ctx.to_realm`) is its parent at the crossing.
+- (f) THE RECONCILER ALREADY DERIVES A CHILD'S LINEAGE FROM ITS PARENT'S CELL. The ruler switch
+  (`RlmReconcilerRes::reparent`, slice 4) builds a hull's realm's new coord as `parent.child(level_of(child))` from the
+  new parent's cell, at each hull's commit. `level_of` is total over the realm kinds, a ship's 128-bit id included.
+- (g) A DEAD ANCESTOR NEEDS A CELL TO START AGAIN. The closure (`ancestor_close`) pulls each realm above a desired realm
+  into the spin-up set, with a cell or not. But the force-reap of a dead head (`reconcile`'s step 2) walks the cells
+  only, and a spin-up needs the head absent (step 3). So a dead ancestor with no cell keeps its dead head and never
+  starts again. With no restart its cell stands (its own reports made it); after a restart it has none.
+- (h) RUN, the wait with no restart is cured: F7-7's G-DEST-DIES-LATE passes on `f34b7f44` (the step 1 plan's §3.102
+  item 9; vd-tests whole, F8-11's runs). The rigs of the sweep run the reconciler inert (§3.102 fact (f)), so no seed of
+  the sweep can show (qqqqqqq). The orchestrator's chain with an armed reconciler is `tests/tests/arrival_race_e2e.rs`.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE WANT NAMES ITS HAND-OVER'S OTHER SIDE. `WantedRealms` gains `waited`: each realm that a hand-over waits for,
+  with the other side of that hand-over (`Some(ctx.from_realm)` where the realm is `ctx.to_realm`, `Some(ctx.to_realm)`
+  where it is `ctx.from_realm`, `None` where it is neither), from the same walk (no new pass). Where two hand-overs wait
+  for one realm, the first in the order of the hand-overs names its side (deterministic).
+- (b) A WAITED REALM WITH NO CELL TAKES ITS LINEAGE FROM THE LEDGER. At each sweep, before the reconcile, and only where
+  `waited` is not empty, the reconciler makes one pass over its cells (`DemandLedger::lineages_of`). For each waited
+  realm and each side, the pass finds the part of a cell's path that ends at it (its own cell, or a cell of a realm
+  under it). A waited realm's lineage is its own where any path names it (so a hull's realm keeps its re-keyed row),
+  else its side's lineage extended by its own level (`level_of`, as fact (f)). The reconciler then makes the cell of the
+  realm and the cell of each realm above it that has none (`DemandLedger::ensure_chain`: an empty cell, no demand, no
+  stamp). So the want is arm C on that cell in the same sweep, and a dead ancestor's head is force-reaped on its own
+  cell (fact (g)). A waited realm that no path names makes nothing, the counter `want_cells_unnamed` grows, and the next
+  sweep looks again. The counter `want_cells_made` counts the cells made.
+  **Example.** A player walks from System 7 into its planet. The planet's shard dies after the commit, and then the
+  orchestrator restarts. System 7 is empty now, so its shard reports `Empty` within its beat, and the ledger names
+  System 7 again. At the latch of the planet's death the hand-over wants the planet. The reconciler makes the planet's
+  cell under System 7's lineage, starts the planet on a new shard, and the player lands there.
+- (c) A CELL THAT THE CURE MAKES BEHAVES AS ANY CELL. A made cell has no demand and no empty report. The want desires
+  its realm (arm C), and where the realm runs, its live head desires it too (arm B). It is never ready for a teardown
+  until its realm reports `Empty` (`empty_confirmed`), as the cell that the realm's own report makes. Where it has no
+  head and nothing desires it (the want ended), the next sweep retires it (`reconcile`'s step 4). So the cure adds no
+  kill and no lasting row.
+
+**4. The gates** (each one written before its run, with its prediction on `f34b7f44` with the scaffold: the new field,
+calls and counters with no behaviour).
+- vd-sim (the tests of `rlm.rs`):
+  - 1. G-LINEAGE-NAMED: `lineages_of` on a ledger with the cells [S1], [S1, P3] and [S1, P2, A9]: (a) S1 gives [S1] (its
+    own cell); (b) P2 gives [S1, P2] (a cell of a realm under it); (c) P4 gives nothing; (d) on a ledger with the cells
+    [G1, S1] and [G2, S1] (one system seed in two galaxies), S1 gives [G1, S1], the first path in the ledger's order
+    (deterministic; the limit of item 7). PREDICTED on the scaffold: (a), (b) and (d) FAIL (an empty answer); (c)
+    PASSES.
+  - 2. G-ENSURE-CHAIN: `ensure_chain([S1, P2])` on a ledger whose only cell is [S1], with a demand stamped: it makes
+    [S1, P2] (no demand, no empty report, the sentinel stamps) and returns 1, and [S1] keeps its stamp. On an empty
+    ledger it makes both and returns 2. PREDICTED on the scaffold: both counts FAIL (nothing made); the stamp kept
+    PASSES.
+- vd-node:
+  - 3. G-WANT-SIDE (`saga_runtime/tests/wait.rs`): `wanted_realms` with a hand-over in `Promoting` whose thing's holder
+    is dead, past the shield's age: (a) the thing goes down (its flushed place in `ctx.to_realm`'s frame): `waited`
+    names the destination with the source; (b) it goes up (in `ctx.from_realm`'s frame): the source with the
+    destination; (c) a flushed place in a third realm: that realm with `None`; (d) a hand-over within the shield's age
+    whose holder lives: no entry. PREDICTED on the scaffold: (a), (b) and (c) FAIL; (d) PASSES.
+  - 4. G-WANT-CELL (the tests of `rlm_runtime.rs`, on `RlmReconcilerRes::cells_for_waits`): (a) the waited realm P2 has
+    its own cell: nothing made; (b) P2 has no cell, its side S1 has its own: [S1, P2] made (made 1); (c) neither has a
+    cell, and a cell [S1, P3] names S1: [S1] and [S1, P2] made (made 2); (d) no cell names P2 or S1: nothing made,
+    `want_cells_unnamed` 1; (e) P2's side `None`, and the only cell [S1, P2, A9]: [S1] and [S1, P2] made (made 2); (f)
+    an empty `waited`: no pass, the counters unchanged. PREDICTED on the scaffold: (b), (c), (d) and (e) FAIL; (a) and
+    (f) PASS.
+- vd-tests (`arrival_race_e2e.rs`: the orchestrator's whole chain with the armed reconciler, the peers' frames modelled;
+  the restart is a new World on the kept store, as the D-6 rebuild of `tests/src/lib.rs`):
+  - 5. G-RESTART-WAIT: F7-7's gate 3 up to the shield's end (`crossing_into_a_planet_visited_once`, the shield expired),
+    then THE ORCHESTRATOR RESTARTS on its store, and at the first tick after it the live system reports `Empty` once
+    ([S1]). Then the planet's shard dies (one notice latches it, as `the_planet_dies`). Required: (i) within
+    `SPIN_MOST_TICKS` (3) of the latch the reconciler asks the spawner for the planet; (ii) within `REHOME_MOST_TICKS`
+    (48) of the latch the hand-over re-homes the player to the minted node. PREDICTED on the scaffold: FAILS at (i) (the
+    planet has no cell after the restart, so nothing starts it) and so at (ii).
+  - 6. G-RESTART-WAIT-BOTH: gate 5, but the system's shard dies too: one notice latches the source in the planet's latch
+    tick. After the restart a sibling planet P3 (its head live on its own node) reports `Empty` once ([S1, P3]), and the
+    system reports nothing. Required: (i) within `SPIN_MOST_TICKS` of the latches the reconciler asks the spawner for
+    the system and for the planet (two spins: a node of the profile `System` and one of the profile `Planet`); (ii) once
+    each minted node registers its realm's head, within `REHOME_MOST_TICKS` of the latches the hand-over re-homes the
+    player to the planet's minted node. PREDICTED on the scaffold: FAILS at (i) and so at (ii).
+- The older gates stay as they are. PREDICTED: vd-sim, vd-harness and vd-connection-plane PASS whole; vd-node PASSES
+  whole with the new tests; the older tests of `arrival_race_e2e.rs` PASS (F7-7's gates 3 and 4 among them: the cure
+  acts only where a cell is missing); the sweep (its reconciler inert: `wanted_realms` gives nothing, so `waited` is
+  empty) has run 37's 3 red seeds and items, seed for seed.
+
+**5. The cost, and what a crash loses.**
+- (a): no new pass. One map insert for each hand-over that waits, in F7-7's walk.
+- (b): in a sweep where `waited` is empty (the steady state), one test of an empty map. In a sweep where a hand-over
+  waits for a dead holder (from the latch until its re-home commits, F7-7), one pass over the cells: for each cell, one
+  lookup for each level of its path (at most six) in the set of the waited realms and their sides; then one
+  `ensure_chain` for each waited realm (one ledger lookup for each level). The reconcile walks every cell three times in
+  each sweep already, so the pass adds a part of a cost that exists. MEASURED at the build (release): one
+  `cells_for_waits` at 1 000 and 10 000 cells, with 1 and 100 waited realms, and with an empty `waited`.
+- No message, no store row, no byte on a thing, no wire.
+- WHAT A CRASH LOSES: no store row changes. After an orchestrator's restart the want comes back at the first new latch
+  of the dead holder (D-6's freeze, as F7-7), and the waited realm's cell comes from the lineage that the live realms'
+  reports bring back within one beat (fact (d)). A shard's crash: the case that F7-7 and F8-12 cure. A gateway's crash:
+  as before (F6-2, F7-6). A launcher that cannot start the realm: the want stays while the hand-over waits, and the
+  launcher's backoff paces the attempts (as F7-7).
+
+**6. The controls** (each one predicted before its run).
+- (1) Part (b) off (`cells_for_waits` returns at once): gate 4 (b) to (e) FAILS, and gates 5 and 6 FAIL.
+- (2) The chain off (`ensure_chain` makes the waited realm's own cell only): gate 6 FAILS at (i) (the system's dead head
+  is never reaped, so the system does not start again); gate 5 PASSES; gate 2's count on an empty ledger FAILS; gate 4
+  (c) FAILS (the side's cell is not made). ★ RESTATED BEFORE ITS RUN (read in the code after the build's runs): gate 4
+  (e) FAILS too, because it makes [S1] above P2 by the same chain.
+- (3) Part (a)'s side off (`waited` names `None` for each side): gates 5 and 6 FAIL (no cell names the planet after the
+  restart); gate 3 (a) and (b) FAIL; gate 4 PASSES (it calls `cells_for_waits` directly).
+
+**7. What stays registered.**
+- A WAIT THAT NO CELL NAMES (read in the code, NOT RUN): where the orchestrator restarts while no live realm's path
+  names the waited realm or its side, nothing is made, the counter grows, and the realm starts again only when a demand
+  names it. This is where the side's shard and the shards of all realms under it are dead, or where the side withholds
+  its report for a first solve (B91) and no observer of its own parent reaches it. Example: System 7's shard and the
+  shards of all its planets die while a player crosses into one of them, and then the orchestrator restarts.
+- A HULL'S REALM THAT MOVED IN THE WINDOW (read in the code, NOT RUN): a hull's realm that waits and has no cell after a
+  restart, and whose hull crossed to another parent before the want made the cell (the move's `reparent` finds no cell
+  and counts `reparents_unresolved`), takes its cell under its old parent's path. The ruler switch re-keys that cell at
+  the hull's next crossing, and the realm's own shard hears its lineage from its new parent (F8-5).
+- THE LOWERED ID (older): the ledger, arm C and the ruler switch read a realm by its lowered `RealmId`, and two systems
+  of one seed in two galaxies lower to one id (`realm_coord.rs`). The cure reads the same id, so it has the same limit
+  (P4).
+
+**8. The order of the work.**
+- The scaffold on `f34b7f44` (the field, the calls and the counters, with no behaviour), then the red runs: gates 1 and
+  2 (vd-sim), 3 and 4 (vd-node), 5 and 6 (vd-tests). Then the build (parts (a) and (b)), then the gates, the controls,
+  the older targeted tests, the sweep, the cost readings, clippy and the format; then the records.
+
+**9. The runs** (written after the runs; COMMITTED AND PUSHED on PH82's word).
+
+- THE SCAFFOLD (RUN, debug; `f34b7f44` with the new field, calls and counters with no behaviour, and the new tests),
+  each result as predicted:
+  - G-LINEAGE-NAMED: (a), (b) and (d) FAILED (an empty answer); (c) PASSED.
+  - G-ENSURE-CHAIN: the two counts FAILED (nothing made: the reading 0 on the ledger with [S1], and 0 on the empty
+    ledger); the stamp of [S1] kept PASSED.
+  - G-WANT-SIDE: (a), (b) and (c) FAILED (no entry); (d) PASSED.
+  - G-WANT-CELL: (b), (c), (d) and (e) FAILED (nothing made, and `want_cells_unnamed` 0 in (d)); (a) and (f) PASSED.
+  - G-RESTART-WAIT FAILED at (i) and (ii): no spin and no re-home; the wait's gauge 1, no cell made, no force-reap. Its
+    fixture PASSED: after the restart and the system's one report, the ledger held only [S1].
+  - G-RESTART-WAIT-BOTH FAILED at (i) and (ii): no spin, no re-home, no force-reap and no node minted. Its fixture
+    PASSED: after the restart and the sibling's one report, the ledger held only [S1, P3].
+- AFTER THE BUILD (RUN, debug):
+  - vd-sim: G-LINEAGE-NAMED and G-ENSURE-CHAIN PASS. vd-node: G-WANT-SIDE and G-WANT-CELL PASS.
+  - G-RESTART-WAIT PASSES: the reconciler asked the spawner for the planet 1 tick after the latch of its death (the most
+    3), and the hand-over re-homed the player to the minted node 30 ticks after the latch (the most 48). One cell made
+    ([S1, P2]), one force-reap of the planet's dead head; the ledger [S1] and [S1, P2].
+  - G-RESTART-WAIT-BOTH PASSES: 1 tick after the latches the spawner minted two nodes, one of the profile `System` and
+    one of the profile `Planet`, and the hand-over re-homed the player to the planet's node 30 ticks after the latches.
+    Two cells made ([S1] and [S1, P2]), two force-reaps, two spins.
+- THE CONTROLS (RUN, debug; each one predicted before its run, control (2)'s prediction RESTATED BEFORE ITS RUN, item 6;
+  the script's restore gives each file the time of now, and after each restore the file is the build's, byte for byte):
+  each result as predicted.
+  - (1) Part (b) off: G-WANT-CELL FAILED at (b) to (e) ((a) and (f) PASS); G-RESTART-WAIT and G-RESTART-WAIT-BOTH FAILED
+    (no spin, no re-home, no cell made); G-LINEAGE-NAMED, G-ENSURE-CHAIN and G-WANT-SIDE PASS.
+  - (2) The chain off: G-ENSURE-CHAIN FAILED (the count on the empty ledger); G-WANT-CELL FAILED at (c) (one cell made,
+    no [S1]) and at (e) ((a), (b), (d) and (f) PASS); G-RESTART-WAIT PASSED (the spin 1 tick and the re-home 30 ticks
+    after the latch); G-RESTART-WAIT-BOTH FAILED at (i): the spawner minted the planet alone (one spin), the system's
+    dead head was never reaped (one force-reap), and the player still re-homed to the planet's new node 30 ticks after
+    the latches.
+  - (3) Part (a)'s side off: G-WANT-SIDE FAILED at (a) and (b) ((c) and (d) PASS); G-WANT-CELL PASSED; G-RESTART-WAIT
+    and G-RESTART-WAIT-BOTH FAILED (`want_cells_unnamed` 49 in each, one count at each sweep of the wait).
+- THE COST (RUN, release; `g_want_cell_cost_one_pass_over_many_cells`, three runs; another session loaded the machine,
+  load 4 to 6): one `cells_for_waits`, the first sweep and a later sweep with the same waits.
+  - An empty `waited` (the steady state): at most 0.25 µs.
+  - 1 000 cells: 1 waited realm 0.0087 to 0.0094 ms in a later sweep (the first sweep 0.016 to 0.077 ms, with the
+    warm-up); 100 waited realms 0.083 to 0.101 ms.
+  - 10 000 cells: 1 waited realm 0.073 to 0.087 ms in a later sweep (the first 0.087 to 0.177 ms); 100 waited realms
+    0.237 to 0.343 ms.
+  - In each case the call made two cells for each waited realm (the realm and its side) and named each one, as the test
+    asserts. The pass runs only in a sweep where a hand-over waits for a dead holder; the reconcile's own walk over the
+    cells was not measured here.
+- THE OLDER SUITES, PREDICTED (written before their results; F8-11's counts plus the new tests): vd-sim 993 PASS (991,
+  G-LINEAGE-NAMED and G-ENSURE-CHAIN), 26 ignored; vd-node 307 PASS (302 and 5), 7 ignored (6 and the cost reading);
+  vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 242 PASS (240, G-RESTART-WAIT and G-RESTART-WAIT-BOTH)
+  and the same 3 red by design, test for test (M4 (f) and the two registered reds of `frame_conversion_e2e`), the older
+  tests of `arrival_race_e2e.rs` among the passes; the sweep's run 38 (its reconciler inert, so `waited` is empty): run
+  37's 3 red seeds and items, seed for seed.
+- THE OLDER SUITES (RUN, debug; on the build before the format step below): each count as predicted. vd-sim 993 PASS, 26
+  ignored; vd-node 307 PASS (302 and 5), 7 ignored; vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 242
+  PASS and the same 3 red by design, test for test (M4 (f) and the two registered reds of `frame_conversion_e2e`); in it
+  `arrival_race_e2e.rs` 11 PASS (G-RESTART-WAIT, G-RESTART-WAIT-BOTH and F7-7's gates among them), the matrix 65 PASS
+  and M4 (f), and the sweep's file 40 PASS with its 25 pins.
+- THE SWEEP's RUN 38 (RUN, release; run 37's 600 seeds): 3 red seeds, the same 3 as run 37 (0x5eed0001b, 0x5eed000b7 and
+  0x5eed0010e: N3, the loss of (eeeee) until P7), each with its registered item; no new red seed, and no seed turned
+  green; as predicted. Its log is run 37's line for line, except the seeds' wall times (0.3 to 0.7 s a seed against 0.1
+  to 0.3 s): another session loaded the machine (its load average 41 at the run's end), so those times are not
+  comparable, and F8-12's own cost in a sweep with no wait is at most 0.25 µs (the cost reading above).
+- CLIPPY AND RUSTFMT (RUN): rustfmt's check found layout changes in one file (`rlm.rs`, the test of G-LINEAGE-NAMED),
+  applied after the older suites and the sweep. The 39 new comment lines over 120 characters were wrapped (28
+  paragraphs; two wordings shortened so that a line fits: "(it goes down)" and "(it goes up)" in G-WANT-SIDE's cases,
+  and "the planet P2, and S1 is its side" in G-WANT-CELL's text). Then rustfmt is clean on each changed file, the six
+  gates PASS again on that code (vd-sim's two, vd-node's two, and `arrival_race_e2e.rs` whole, 11 PASS), and clippy with
+  warnings as errors on vd-wire, vd-core, vd-sim, vd-node, vd-harness, vd-connection-plane and vd-tests is clean at its
+  first run.
+- REGISTERED (DEFERRED's D-PHYS-1): (qqqqqqq) CURED; NEW (yyyyyyy), A WAIT THAT NO CELL NAMES (item 7; class 3), and
+  (zzzzzzz), A HULL'S REALM THAT MOVED IN THE WINDOW (item 7; class 4); the lowered id stays D-RLM-10's (the directory's
+  lossy key; the cure reads it as the want and arm C do, and never widens it). Owed: HR5's coverage of F8-12, and the
+  cluster gates (B74).
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

@@ -105,6 +105,13 @@ fn crossing_ctx() -> SagaCtx {
 struct Rig {
     world: World,
     schedule: Schedule,
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gates 5 and 6): the orchestrator's store, kept so that a
+    /// restart builds a new orchestrator on it (the D-6 rebuild).
+    store: MemStore,
+    /// ★ F8-12: the saga budget that the orchestrator is built with (a restart uses the same).
+    saga: SagaTuning,
+    /// ★ F8-12: a handle on the running orchestrator's spawner (each node that it minted, with its profile).
+    spawner: MemSpawner,
 }
 
 fn orch_cfg(saga: SagaTuning) -> OrchestratorConfig {
@@ -126,20 +133,47 @@ impl Rig {
     /// bound is DERIVED from it at boot — so shrinking it is a production-legal way to give the shield
     /// a budget too small to cover the reclaim window, which is exactly the mutation control.
     fn with_saga(saga: SagaTuning) -> Rig {
+        let store = MemStore::new();
+        let (world, schedule, spawner) = Rig::orchestrator_on(saga, &store);
+        Rig {
+            world,
+            schedule,
+            store,
+            saga,
+            spawner,
+        }
+    }
+
+    /// A new orchestrator on `store`, with a new in-process spawner: a genesis on an empty store, a recovery (D-6) on a
+    /// store that holds a committed write.
+    fn orchestrator_on(saga: SagaTuning, store: &MemStore) -> (World, Schedule, MemSpawner) {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(OutboundBox::default());
         world.insert_resource(ClockSample::default());
         let mut schedule = vd_sim::schedule::tick_schedule();
+        let spawner = MemSpawner::new(MemHub::new(), NodeId(1_000_000), 8);
         register_orchestrator_with_store(
             &mut world,
             &mut schedule,
             &orch_cfg(saga),
-            Box::new(MemStore::new()),
-            Box::new(MemSpawner::new(MemHub::new(), NodeId(1_000_000), 8)),
+            Box::new(store.clone()),
+            Box::new(spawner.clone()),
             vd_node::rlm_runtime::LaunchSeed::new(),
         );
-        Rig { world, schedule }
+        (world, schedule, spawner)
+    }
+
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gates 5 and 6): THE ORCHESTRATOR RESTARTS. The RAM of its
+    /// process goes with its World (the reconciler's ledger, the latches of the deaths, the in-process launcher's
+    /// book), and a new orchestrator recovers from the store (D-6): the directory, each hand-over with its flushed
+    /// place, and the clock at its ceiling. The end-of-tick barrier committed each earlier tick, so nothing staged is
+    /// lost.
+    fn restart(&mut self) {
+        let (world, schedule, spawner) = Rig::orchestrator_on(self.saga, &self.store);
+        self.world = world;
+        self.schedule = schedule;
+        self.spawner = spawner;
     }
 
     fn now(&self) -> UniverseTick {
@@ -214,8 +248,14 @@ fn wire(from: NodeId, flow: &InterShardFlow) -> Inbound {
 
 /// A realm demand exactly as a shard's AoI/crossing machinery emits it.
 fn demand(coord: &RealmCoord, verb: DemandVerb, tick: UniverseTick) -> Inbound {
+    demand_from(SOURCE, coord, verb, tick)
+}
+
+/// [`demand`] from the shard `from`. ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gate 6): a sibling planet's
+/// own shard reports its own realm.
+fn demand_from(from: NodeId, coord: &RealmCoord, verb: DemandVerb, tick: UniverseTick) -> Inbound {
     wire(
-        SOURCE,
+        from,
         &InterShardFlow::RealmDemand(RealmDemand {
             child: coord.clone(),
             parent_fence: Fence(1),
@@ -914,5 +954,222 @@ fn g_kk_remint_the_dead_anchors_hull_goes_with_its_realm() {
         (true, None, true),
         "[G-KK-REMINT] (i) the spin-up in its bound, (ii) the hull's key at the spin, (iii) the minted node holds the \
          hull's key past fence {HULL_FENCE}: the spin {at}, the head at the spin {hull_at_spin:?}, after {hull_after:?}"
+    );
+}
+
+// ---- ★ F8-12: the cell of a waited realm after an orchestrator's restart --------------------------------------------
+
+/// The shard of the planet's sibling (another planet of the same system), alive through gate 6.
+const SIBLING: NodeId = NodeId(50);
+
+/// The seed of the planet's sibling.
+const SIBLING_SEED: u64 = 3;
+
+/// The system's own lineage, [S1].
+fn system_coord() -> RealmCoord {
+    RealmCoord::from_path(RealmPath::from_levels(vec![RealmLevel::new(
+        RealmKindTag::System,
+        SYSTEM_SEED,
+    )]))
+    .expect("a one-level path has a leaf")
+}
+
+/// The sibling planet's lineage, [S1, P3].
+fn sibling_coord() -> RealmCoord {
+    system_coord().child(RealmLevel::new(RealmKindTag::Planet, SIBLING_SEED))
+}
+
+/// One notice of the orchestrator's transport: a send toward the system's shard could not be delivered.
+fn source_unreachable() -> Inbound {
+    Inbound::NodeUnreachable {
+        to: SOURCE,
+        class: MsgClass::Saga,
+        undelivered: MsgId(1),
+    }
+}
+
+/// The paths of the reconciler's cells, in the ledger's order.
+fn cells(rig: &Rig) -> Vec<RealmPath> {
+    rig.rlm()
+        .ledger()
+        .iter()
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+/// F7-7's gate 3 up to the end of the shield: the crossing from the system into the planet waits in `Promoting`, with
+/// its flushed place in the planet's frame, and nothing has started the planet yet.
+fn waiting_past_the_shield() -> Rig {
+    let mut rig = crossing_into_a_planet_visited_once();
+    for _ in 0..200 {
+        if rig.rlm().arrivals_shield_expired == 1 {
+            break;
+        }
+        rig.tick(vec![]);
+    }
+    assert_eq!(
+        (rig.rlm().arrivals_shield_expired, rig.rlm().spins_requested),
+        (1, 0),
+        "the fixture: the shield expired, and nothing has started the planet yet"
+    );
+    rig
+}
+
+/// ★ G-RESTART-WAIT (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 5; written before its run): F7-7's
+/// gate 3 up to the end of the shield, then THE ORCHESTRATOR RESTARTS on its store. Its first tick resumes the clock at
+/// the ceiling; at the next tick the live system reports `Empty` once ([S1]). Then the planet's shard dies (one notice
+/// latches it, as [`the_planet_dies`]). Required: (i) within [`SPIN_MOST_TICKS`] of the latch the reconciler asks the
+/// spawner for the planet; (ii) within [`REHOME_MOST_TICKS`] of the latch the hand-over re-homes the player to the
+/// minted node. PREDICTED on `f34b7f44` with the scaffold: FAILS at (i) (the planet has no cell after the restart, so
+/// nothing starts it) and so at (ii).
+///
+/// **Example.** A player walks from the star system into its planet and waits for the promote, and the orchestrator
+/// restarts. Then the planet's computer dies. The orchestrator starts the planet again on a new computer, and the
+/// player lands there.
+#[test]
+fn g_restart_wait_a_waited_realm_starts_again_after_the_orchestrators_restart() {
+    let mut rig = waiting_past_the_shield();
+    rig.restart();
+    rig.tick(vec![]);
+    let report = demand(&system_coord(), DemandVerb::Empty, rig.now());
+    rig.tick(vec![report]);
+    assert_eq!(
+        (cells(&rig), rig.saga_states().len()),
+        (vec![system_coord().path().clone()], 1),
+        "the fixture: after the restart the ledger names the system alone, and the hand-over is open"
+    );
+    let after = the_planet_dies(&mut rig);
+    println!(
+        "  reading [G-RESTART-WAIT]: {after:?}; the wait gauge {}, the cells made {}, unnamed {}, the force-reaps {}, \
+         the cells {:?}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().want_cells_made,
+        rig.rlm().want_cells_unnamed,
+        rig.rlm().force_reaps,
+        cells(&rig)
+    );
+    let spin_ok = after.spin.is_some_and(|t| t <= SPIN_MOST_TICKS);
+    let rehome_ok = after.rehome.is_some_and(|t| t <= REHOME_MOST_TICKS);
+    assert_eq!(
+        (spin_ok, rehome_ok),
+        (true, true),
+        "[G-RESTART-WAIT] (i) the spin-up and (ii) the re-home, each in its bound: {after:?}; the hand-overs {:?}",
+        rig.saga_states()
+    );
+}
+
+/// ★ F8-12 (§3.111 item 4, gate 6): the system's shard and the planet's shard die: one notice latches each in one tick,
+/// L. Each node that the reconciler mints registers its realm's head at once (fence 2), the system's on a node of the
+/// profile `System` and the planet's on one of the profile `Planet` (the spawner's own record). Returns the ticks after
+/// L at which both spins were seen and at which the hand-over re-homed the player to the planet's minted node.
+fn the_system_and_the_planet_die(rig: &mut Rig) -> AfterTheDeath {
+    let spins = rig.rlm().spins_requested;
+    rig.tick(vec![dest_unreachable(), source_unreachable()]);
+    let latch = rig.now().0;
+    let mut after = AfterTheDeath {
+        spin: None,
+        rehome: None,
+    };
+    let mut planet_node = None;
+    let mut registered: Vec<NodeId> = Vec::new();
+    for _ in 0..REHOME_MOST_TICKS {
+        rig.tick(vec![]);
+        let at = rig.now().0 - latch;
+        let minted = rig.spawner.live();
+        for (node, (profile, _)) in &minted {
+            if registered.contains(node) {
+                continue;
+            }
+            registered.push(*node);
+            let realm = if *profile == vd_core::taxonomy::ProfileKind::System {
+                FROM_REALM
+            } else {
+                planet_node = Some(*node);
+                TO_REALM
+            };
+            rig.grant(DirectoryKey::Realm(realm), *node, Fence(2));
+        }
+        let profiles: Vec<vd_core::taxonomy::ProfileKind> =
+            minted.values().map(|(profile, _)| *profile).collect();
+        let both = (rig.rlm().spins_requested >= spins + 2)
+            & (profiles
+                == vec![
+                    vd_core::taxonomy::ProfileKind::System,
+                    vd_core::taxonomy::ProfileKind::Planet,
+                ]);
+        if after.spin.is_none() & both {
+            after.spin = Some(at);
+        }
+        let record = rig
+            .world
+            .resource::<DirectoryRes>()
+            .0
+            .head(subject())
+            .map(|r| r.authority);
+        let waits = planet_node.is_some_and(|node| {
+            rig.saga_states().iter().any(|s| {
+                s.starts_with("Promoting") & s.contains(&format!("rehome_target: Some({node:?})"))
+            })
+        });
+        if (after.rehome.is_none())
+            & planet_node.is_some_and(|node| record == Some(AuthorityRef::Shard(node)))
+            & waits
+        {
+            after.rehome = Some(at);
+        }
+    }
+    after
+}
+
+/// ★ G-RESTART-WAIT-BOTH (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 6; written before its run): gate 5,
+/// but the system's shard dies too. A sibling planet P3 holds its head on its own live shard from before the restart;
+/// after the restart it reports `Empty` once ([S1, P3]), and the system reports nothing. Then one notice latches the
+/// source and one the planet's shard, in one tick. Required: (i) within [`SPIN_MOST_TICKS`] of the latches the
+/// reconciler asks the spawner for the system and for the planet (two spins: a node of the profile `System` and one of
+/// the profile `Planet`); (ii) once each minted node registers its realm's head, within [`REHOME_MOST_TICKS`] of the
+/// latches the hand-over re-homes the player to the planet's minted node. PREDICTED on `f34b7f44` with the scaffold:
+/// FAILS at (i) and so at (ii).
+///
+/// **Example.** A player walks from the star system into its planet, the orchestrator restarts, and then the shards of
+/// the star system and of the planet die together. The orchestrator starts both again on new computers, the system
+/// first, and the player lands on the planet.
+#[test]
+fn g_restart_wait_both_a_dead_parent_starts_again_with_its_child() {
+    let mut rig = waiting_past_the_shield();
+    rig.grant(
+        DirectoryKey::Realm(RealmId::Planet(SIBLING_SEED)),
+        SIBLING,
+        Fence(1),
+    );
+    rig.tick(vec![]);
+    rig.restart();
+    rig.tick(vec![]);
+    let report = demand_from(SIBLING, &sibling_coord(), DemandVerb::Empty, rig.now());
+    rig.tick(vec![report]);
+    assert_eq!(
+        (cells(&rig), rig.saga_states().len()),
+        (vec![sibling_coord().path().clone()], 1),
+        "the fixture: after the restart the ledger names the sibling planet alone, and the hand-over is open"
+    );
+    let after = the_system_and_the_planet_die(&mut rig);
+    println!(
+        "  reading [G-RESTART-WAIT-BOTH]: {after:?}; the wait gauge {}, the cells made {}, unnamed {}, the force-reaps \
+         {}, the spins {}, the minted {:?}, the cells {:?}",
+        rig.rlm().arrival_waits_gauge,
+        rig.rlm().want_cells_made,
+        rig.rlm().want_cells_unnamed,
+        rig.rlm().force_reaps,
+        rig.rlm().spins_requested,
+        rig.spawner.live(),
+        cells(&rig)
+    );
+    let spin_ok = after.spin.is_some_and(|t| t <= SPIN_MOST_TICKS);
+    let rehome_ok = after.rehome.is_some_and(|t| t <= REHOME_MOST_TICKS);
+    assert_eq!(
+        (spin_ok, rehome_ok),
+        (true, true),
+        "[G-RESTART-WAIT-BOTH] (i) the two spin-ups and (ii) the re-home, each in its bound: {after:?}; the hand-overs \
+         {:?}",
+        rig.saga_states()
     );
 }

@@ -606,6 +606,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   commit, push and proceed"): F8-11 COMMITTED and PUSHED; NEXT: class 3, F8-12 ((qqqqqqq): after an orchestrator's
   restart a dead realm that a hand-over waits for does not start again), its design first (the step 1 plan's §3.111),
   then its red run.
+- ★ PH81's BUILD, F8-12 (the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's word): a waited realm
+  with no cell takes its lineage from the reconciler's ledger (its own, else its hand-over's other side's and its own
+  level), and the reconciler makes the empty cell of the realm and of each realm above it that has none. (qqqqqqq)
+  cured: G-RESTART-WAIT and G-RESTART-WAIT-BOTH (an orchestrator that restarts on its store, in `arrival_race_e2e.rs`)
+  RED on the scaffold and GREEN after the build. No new field, arm or message kind. NEXT: class 4, F8-9 ((tttttt)), its
+  design first. ★ PH82 ("Commit, push and proceed."): F8-12 COMMITTED and PUSHED; NEXT: class 4, F8-9 ((tttttt): the
+  launcher's reaper passes over every key at each tick), its design first (the step 1 plan's §3.112), then its red run.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -844,6 +851,9 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH80's BUILD, F8-11 (the step 1 plan's §3.110; NOT A RULING; COMMITTED AND PUSHED on PH81's word): (zzzzzz) and
    (nnnnnn) cured (the word of a session names its account; a re-home by a run of answers adopts only when the first
    destination is fenced). NEXT: (qqqqqqq). ★ PH81 ("Please commit, push and proceed"): F8-11 COMMITTED and PUSHED.
+   ★ PH81's BUILD, F8-12 (the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's word): (qqqqqqq) cured
+   (a waited realm with no cell takes its lineage from the reconciler's ledger, and the reconciler makes the cells of
+   its chain). NEXT: F8-9 ((tttttt)). ★ PH82 ("Commit, push and proceed."): F8-12 COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

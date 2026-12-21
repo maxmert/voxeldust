@@ -333,6 +333,67 @@ fn g_want_waits_a_hand_over_that_waits_for_its_realm_wants_it() {
     );
 }
 
+// ── ★ G-WANT-SIDE (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 3) ──────────────────────────────────────
+
+/// The waited realms of one case of gate 3, each with its hand-over's other side.
+fn waited(case: &Case) -> BTreeMap<RealmId, Option<RealmId>> {
+    let (mut runtime, mut dir) = saga_book();
+    inject_saga(&mut runtime, case.state, UniverseTick(0));
+    if let Some(seed) = case.place {
+        stash_flush(&mut runtime, XFER, place_in(seed), Vec::new());
+    }
+    if let Some((node, fence)) = case.holder {
+        let _ = dir.grant(subject(), AuthorityRef::Shard(node), fence, UniverseTick(0));
+    }
+    let dead = case.dead;
+    runtime
+        .wanted_realms(UniverseTick(case.now), shield_age(), &dir, &|node| {
+            dead.contains(&node)
+        })
+        .waited
+}
+
+/// ★ G-WANT-SIDE (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 3; written before its run): THE WANT NAMES
+/// ITS HAND-OVER'S OTHER SIDE. The hand-over goes from System 7 (`ctx.from_realm`) to System 8 (`ctx.to_realm`), waits
+/// in `Promoting`, and the record of its thing names [`DEST`]. Required, exact, each case alone:
+/// (a) its flushed place in System 8 (it goes down), [`DEST`] dead, past the shield's age: System 8 with System 7;
+/// (b) its flushed place in System 7 (it goes up), the same: System 7 with System 8;
+/// (c) its flushed place in a third realm, System 9, the same: System 9 with `None`;
+/// (d) within the shield's age (the sweep at tick 10), [`DEST`] alive: no entry.
+/// PREDICTED on `f34b7f44` with the scaffold (`waited` always empty): (a), (b) and (c) FAIL; (d) PASSES.
+///
+/// **Example.** A player waits to land in its planet, and the planet's computer died. The want names the planet with
+/// the star system that the player came from, which is the planet's parent.
+#[test]
+fn g_want_side_the_want_names_its_hand_overs_other_side() {
+    let case = |place: u64, dead: &'static [NodeId], now: u64| Case {
+        state: promoting(),
+        place: Some(place),
+        holder: Some((DEST, Fence(2))),
+        dead,
+        now,
+    };
+    let got = vec![
+        ("a", waited(&case(8, &[DEST], 1_000))),
+        ("b", waited(&case(7, &[DEST], 1_000))),
+        ("c", waited(&case(9, &[DEST], 1_000))),
+        ("d", waited(&case(8, &[], 10))),
+    ];
+    let required = vec![
+        ("a", BTreeMap::from([(TO_REALM, Some(FROM_REALM))])),
+        ("b", BTreeMap::from([(FROM_REALM, Some(TO_REALM))])),
+        ("c", BTreeMap::from([(RealmId::System(9), None)])),
+        ("d", BTreeMap::new()),
+    ];
+    for ((name, g), (_, r)) in got.iter().zip(&required) {
+        println!("  reading [G-WANT-SIDE] ({name}): {g:?}; required {r:?}");
+    }
+    assert_eq!(
+        got, required,
+        "[G-WANT-SIDE] each case: the waited realms, each with its hand-over's other side"
+    );
+}
+
 // ── ★ G-WANT-COST (§3.102 item 5) ────────────────────────────────────────────────────────────────────────────────────
 
 /// The wall time of `run`, in milliseconds.

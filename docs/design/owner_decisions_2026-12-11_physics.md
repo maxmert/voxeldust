@@ -4673,3 +4673,84 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   field, no commit or push without the owner's word, B74, PH-Q14.
 - Example ((qqqqqqq), as registered): the orchestrator restarts while a player waits for its dead planet, and no other
   player is near that planet; the player waits until it logs out.
+
+### PH81's build: F8-12, (qqqqqqq): the cell of a waited realm after an orchestrator's restart (2026-12-21; NOT A RULING; COMMITTED AND PUSHED on PH82's word)
+
+- The track's build under PH81's PROCEED (the step 1 plan's §3.111). The track's decisions under PH30, PH35, PH55, PH57
+  and PH61. No field, arm, value or minor on the wire, no row in a store, no new kind of message, and no new data
+  crosses a realm, so no part asks SL6. No kind of thing and no kind of realm is named: the cure reads only the world's
+  tree (a realm's lineage in the reconciler's ledger) and the two realms of a hand-over.
+- ★ THE DESIGN'S FACTS (§3.111 item 2, read in the code): the reconciler's ledger lives in RAM and starts empty after an
+  orchestrator's restart (D-6; D-RLM-2 defers a stored ledger), while each hand-over comes back with its flushed place.
+  F7-7's want acts only on a cell that the ledger holds (arm C), and it names a realm by its `RealmId`, not by its
+  lineage, so it could not make the cell. The live realms' own reports bring their cells back within one beat. The
+  waited realm is the child side of its crossing (SL2 and F7-1's frame), so the hand-over's other side is its parent. A
+  dead realm above it with no cell keeps its dead head for ever, because the force-reap walks the cells only.
+- ★ PART (a): THE WANT NAMES ITS HAND-OVER'S OTHER SIDE (`WantedRealms::waited`, from F7-7's walk; no new pass).
+- ★ PART (b): A WAITED REALM WITH NO CELL TAKES ITS LINEAGE FROM THE LEDGER. In a sweep where a hand-over waits for a
+  dead holder, and before the reconcile, the reconciler makes one pass over its cells (`DemandLedger::lineages_of`). A
+  waited realm's lineage is its own where any cell's path names it, else its side's lineage and its own level
+  (`level_of`, as the ruler switch derives a child's coord). Then the reconciler makes the empty cell of the realm and
+  of each realm above it that has none (`DemandLedger::ensure_chain`). So the want acts on the realm's cell in the same
+  sweep, and a dead realm above it is force-reaped on its own cell and starts again. The counters are `want_cells_made`
+  and `want_cells_unnamed`.
+- ★ PART (c): A MADE CELL BEHAVES AS ANY CELL: no kill until its realm reports `Empty`, and it retires when it has no
+  head and nothing desires it. So the cure adds no kill and no lasting row.
+- THE RUNS: on the scaffold G-LINEAGE-NAMED, G-ENSURE-CHAIN, G-WANT-SIDE, G-WANT-CELL, G-RESTART-WAIT and
+  G-RESTART-WAIT-BOTH FAILED in their predicted cases and PASSED in the others, as predicted; after the build each one
+  PASSES. G-RESTART-WAIT: after the orchestrator's restart the planet started again 1 tick after the latch of its death,
+  and the player re-homed to it 30 ticks after the latch (before the build: never). G-RESTART-WAIT-BOTH: the system and
+  the planet started again in one tick, and the player re-homed 30 ticks after the latches. The three controls FAILED,
+  each at its predicted gates (control (2)'s prediction restated before its run). ★ THE SWEEP's RUN 38 (run 37's 600
+  seeds): the same 3 red seeds (N3), each with its registered item, as predicted. vd-sim 993, vd-node 307, vd-harness
+  124 and vd-connection-plane 323 PASS; vd-tests whole 242 PASS and the same 3 red by design, test for test; the matrix
+  65 PASS and M4 (f) as registered; the pins 25 PASS; clippy clean at its first run, rustfmt clean after its layout.
+- THE COST AND THE CRASH: in the steady state (no hand-over waits for a dead holder) one test of an empty map, at most
+  0.25 µs a sweep. In a sweep where hand-overs wait, one pass over the cells: 0.0087 to 0.0094 ms at 1 000 cells and
+  0.073 to 0.087 ms at 10 000 cells with one waited realm, 0.24 to 0.34 ms at 10 000 cells with 100 (release, three
+  runs). No message, no store row, no byte on a thing. A crash: no store row changes; after an orchestrator's restart
+  the want comes back at the next latch of the dead holder (D-6's freeze, as F7-7), and the cell comes from the lineage
+  that the live realms' reports bring back within one beat. A shard's crash is the case that F7-7 and F8-12 cure; a
+  gateway's crash is as before (F6-2, F7-6).
+- Registered: (qqqqqqq) CURED. NEW: (yyyyyyy), A WAIT THAT NO CELL NAMES (where no live realm's path names the waited
+  realm or its side after the restart, nothing is made, and the realm starts again only when a demand names it; class
+  3). (zzzzzzz), A HULL'S REALM THAT MOVED IN THE WINDOW (a made cell under the hull's old parent; class 4). The lowered
+  id stays D-RLM-10's (the cure reads it as the want and arm C do, and never widens it). Owed: HR5's coverage of F8-12,
+  and the cluster gates (B74). NEXT (§3.88 section 9 item 6, as amended by PH77): class 4, F8-9 ((tttttt): the reaper's
+  pass over all keys at each tick), its design first; the items registered after PH77's answer ((uuuuuuu) to (zzzzzzz))
+  follow that answer's list, each by its class (the track's decision under PH30).
+- Example: a player walks from System 7 into its planet, the planet's shard dies after the commit, and then the
+  orchestrator restarts. Before F8-12 nothing started the planet again, and the player waited until it logged out. Now
+  System 7's own report names its lineage again within one beat, the reconciler makes the planet's cell under it, a new
+  shard takes the planet, and the player lands there about 1.5 s after the latch of the death.
+
+## PH82. COMMIT, PUSH AND PROCEED (2026-12-21)
+
+- The owner, after the track's report on PH81's build (F8-12, (qqqqqqq): the cell of a waited realm after an
+  orchestrator's restart) and its question ("May I commit F8-12 (the code, the tests and the records) as one commit on
+  the branch mc/native-6073641305012099-1797002629876, and push that commit to the same branch on the remote?"):
+  *"Commit, push and proceed."* The word answers the question's two actions.
+  1. ★ COMMIT AND PUSH: PH81's build, F8-12 (the step 1 plan's §3.111), with D-PHYS-1 (qqqqqqq) cured, is COMMITTED in
+     one commit and PUSHED to the track's own branch, forward from `f34b7f44` with no rebase. Nothing merges into `perf`
+     (PH7).
+  2. ★ THE MARKERS: in the records of F8-12, each "not committed" now reads "committed and pushed on PH82's word". The
+     commit's hash goes into the records of the next build.
+  3. ★ PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): the next item by
+     §3.88 section 9 item 6 (amended by PH77) is class 4's (tttttt), one part named F8-9. (tttttt), THE LAUNCHER'S
+     REAPER PASSES OVER THE WHOLE DIRECTORY AT EACH TICK: an orchestrator that spawns its shards on demand sweeps its
+     reconciler at each tick, and its reaper passes over every key to find a dead holder (2.05 to 2.70 ms a tick at
+     100 000 keys, F8-2's reading); the reconcile kernel also walks its ledger twice at each tick (read in the code, NOT
+     RUN). The registered cure: the directory keeps its keys by holder (kept at each grant and revoke), the reaper reads
+     only the keys of a node that the launcher retired, and the kernel's walks are paced by their own changes. The
+     design and gates come first (the step 1 plan's §3.112), which reads first each pass of the orchestrator over all
+     keys or all cells at each tick; then the red run, then the build (PH-Q14). A form that needs new data asks SL6
+     first.
+  4. What the word does not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), the move
+     onto the new `perf`, the owner's questions Q1 to Q4, the SL6 question of (ppppppp), the change of k3d's deployment
+     for (sssssss), the rule of the close for the seeds of a later phase, and the cures of (uuuuuuu) to (zzzzzzz) before
+     their place in the list. Each one waits for its own word or its place in the list.
+  5. FOUND AT THE FETCH: the remote `perf` is still at `5350ac7e`.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55 and PH61, SL6 for each new message or
+  field, no commit or push without the owner's word, B74, PH-Q14.
+- Example ((tttttt), as registered): 50 000 players online hold about 100 000 keys, and each tick of the orchestrator
+  spends about 2 ms only to find that no computer died.

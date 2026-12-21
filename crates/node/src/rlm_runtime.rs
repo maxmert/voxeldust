@@ -153,6 +153,13 @@ pub struct RlmReconcilerRes {
     /// wait for its owner (the thing's holder dead, the thing's flushed place in that realm; last sweep's gauge). 0 on a
     /// healthy run.
     pub arrival_waits_gauge: u64,
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): MONOTONE count of the cells that the reconciler made
+    /// for the realms that hand-overs wait for (and for the realms above them), from the lineage that its ledger names.
+    /// 0 on a healthy run with no restart.
+    pub want_cells_made: u64,
+    /// ★ F8-12: MONOTONE count of the waited realms, sweep by sweep, that no cell's path named (nothing made; the next
+    /// sweep looks again). 0 on a healthy run.
+    pub want_cells_unnamed: u64,
     /// Which hand-offs have already been alarmed about, so a wedged one alarms once rather than every
     /// sweep forever. Pruned each sweep to the still-expiring set — bounded by the live saga count.
     arrivals_shield_expired_seen: std::collections::BTreeSet<vd_core::TransferId>,
@@ -216,6 +223,8 @@ impl RlmReconcilerRes {
             arrival_shield_gauge: 0,
             arrivals_shield_expired: 0,
             arrival_waits_gauge: 0,
+            want_cells_made: 0,
+            want_cells_unnamed: 0,
             arrivals_shield_expired_seen: std::collections::BTreeSet::new(),
         }
     }
@@ -225,6 +234,46 @@ impl RlmReconcilerRes {
     #[must_use]
     pub fn boot_ticks_observed_max(&self) -> u64 {
         self.boot_ticks_observed_max
+    }
+
+    /// ★ F8-12, (qqqqqqq)'s CURE (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE CELL OF A WAITED REALM. Where
+    /// a hand-over waits for a realm (F7-7's want) and the ledger holds no cell of it (after the orchestrator's restart
+    /// the ledger is empty, D-6), the realm's lineage comes from the ledger: its own where any cell's path names it,
+    /// else its side's (its parent at the crossing) extended by its own level, as the ruler switch derives a child's
+    /// coord ([`RlmReconcilerRes::reparent`]). The cell of the realm and of each realm above it that has none is made
+    /// empty, so the want is arm C on it in the same sweep, and a dead ancestor's head is force-reaped on its own cell.
+    /// Nothing runs where `waited` is empty (the steady state); else one pass over the cells. It names no kind of thing
+    /// or of realm.
+    ///
+    /// **Example.** A player walks from System 7 into its planet, the planet's shard dies, and the orchestrator
+    /// restarts. System 7's `Empty` report names System 7 again, so the planet's cell is made under System 7's lineage,
+    /// and the planet starts again on a new shard.
+    pub fn cells_for_waits(&mut self, waited: &BTreeMap<RealmId, Option<RealmId>>) {
+        if waited.is_empty() {
+            return; // the steady state: no hand-over waits for a dead holder
+        }
+        let named: BTreeSet<RealmId> = waited
+            .iter()
+            .flat_map(|(realm, side)| std::iter::once(*realm).chain(*side))
+            .collect();
+        let lineages = self.ledger.lineages_of(&named);
+        for (realm, side) in waited {
+            match lineage_of_wait(&lineages, *realm, *side) {
+                Some(path) => {
+                    let made = self.ledger.ensure_chain(&path);
+                    self.want_cells_made += made;
+                    if made > 0 {
+                        tracing::info!(
+                            ?realm,
+                            ?path,
+                            made,
+                            "WANT CELL: a waited realm with no cell took its lineage from the ledger (F8-12)"
+                        );
+                    }
+                }
+                None => self.want_cells_unnamed += 1,
+            }
+        }
     }
 
     /// Read the demand ledger (the reconcile system + tests).
@@ -694,6 +743,26 @@ fn demand_sender_is_lawful(dir: &DirectoryCore, child: &RealmCoord, from: NodeId
         || parent.is_some_and(|record| record.authority.node() == from)
 }
 
+/// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE OF A WAITED REALM, from the lineages that
+/// the ledger names: its own where any cell's path names it (so a hull's realm keeps its re-keyed row), else its side's
+/// extended by its own level (as the ruler switch derives a child's coord), else `None`.
+///
+/// **Example.** The ledger names System 7 and not its planet; the planet's side is System 7, so the planet's lineage is
+/// System 7's with the planet's level after it.
+fn lineage_of_wait(
+    lineages: &BTreeMap<RealmId, RealmPath>,
+    realm: RealmId,
+    side: Option<RealmId>,
+) -> Option<RealmPath> {
+    let own = lineages.get(&realm).cloned();
+    let below_side = side.and_then(|s| lineages.get(&s)).map(|above| {
+        let mut levels = above.levels().to_vec();
+        levels.push(vd_core::worldgen::level_of(realm));
+        RealmPath::from_levels(levels)
+    });
+    own.or(below_side)
+}
+
 /// Slice 3c — INGEST: fold every re-asserted `RealmDemand` on the `Saga` class into the kernel ledger
 /// (the SOURCE-AGNOSTIC ingress — an AoI demand and a player-spawn demand are indistinguishable). Mirrors
 /// `serve_directory`'s decode; a Saga frame that is not a `RealmDemand` is skipped (it is another
@@ -839,6 +908,9 @@ pub fn reconcile_realm_lifecycle(
     };
     rlm.report_expired_arrivals(&wanted.expired);
     rlm.arrival_waits_gauge = wanted.waits;
+    // ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): a waited realm with no cell takes its lineage from
+    // the ledger before the sweep reads the want.
+    rlm.cells_for_waits(&wanted.waited);
     rlm.reconcile_and_drive(&mut dir.0, &dead, &owned, now, &wanted.realms);
     // RLM 5f-4c: republish the live spawned-node roster so the clock broadcast (next tick) reaches every
     // demand-spawned shard — a node spawned in THIS sweep is included immediately, a reaped one drops next
@@ -2717,5 +2789,137 @@ mod tests {
             1,
             "the live realm is counted ⇒ the liveness closure was consulted"
         );
+    }
+
+    // ── ★ G-WANT-CELL (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 4) ──────────────────────────────────
+
+    /// A lineage of `levels`, root to leaf.
+    fn path_on(levels: &[(RealmKindTag, u64)]) -> RealmPath {
+        RealmPath::from_levels(
+            levels
+                .iter()
+                .map(|(kind, seed)| RealmLevel::new(*kind, *seed))
+                .collect(),
+        )
+    }
+
+    /// The coord of the lineage `levels`.
+    fn coord_on(levels: &[(RealmKindTag, u64)]) -> RealmCoord {
+        RealmCoord::from_path(path_on(levels)).expect("a lineage has a leaf")
+    }
+
+    /// One case of gate 4: the cells of the ledger (each by an `Empty` report at tick 10), and the waited realm P2 with
+    /// its side. Returns the cells after the call (their paths), and the two counters.
+    fn want_cell_case(
+        cells: &[&[(RealmKindTag, u64)]],
+        waited: &BTreeMap<RealmId, Option<RealmId>>,
+    ) -> (Vec<RealmPath>, u64, u64) {
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+        for levels in cells {
+            rlm.ledger.record_demand(
+                &coord_on(levels),
+                DemandVerb::Empty,
+                UniverseTick(10),
+                Fence(1),
+            );
+        }
+        rlm.cells_for_waits(waited);
+        (
+            rlm.ledger.iter().map(|(path, _)| path.clone()).collect(),
+            rlm.want_cells_made,
+            rlm.want_cells_unnamed,
+        )
+    }
+
+    /// ★ G-WANT-CELL (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 4; written before its run): THE CELL OF
+    /// A WAITED REALM, on [`RlmReconcilerRes::cells_for_waits`]. The waited realm is the planet P2, and S1 is its side.
+    /// Required, exact, each case alone (the cells after the call, `want_cells_made`, `want_cells_unnamed`):
+    /// (a) P2 has its own cell [S1, P2] (and [S1]): nothing made;
+    /// (b) P2 has no cell, S1 has its own: [S1, P2] made (made 1);
+    /// (c) neither has a cell, and the cell [S1, P3] names S1: [S1] and [S1, P2] made (made 2);
+    /// (d) no cell names P2 or S1 (the only cell [S9]): nothing made, unnamed 1;
+    /// (e) P2's side `None`, and the only cell [S1, P2, A9]: [S1] and [S1, P2] made (made 2);
+    /// (f) an empty `waited`, the cell [S1]: nothing made, the counters 0.
+    /// PREDICTED on `f34b7f44` with the scaffold (nothing made, nothing counted): (b), (c), (d) and (e) FAIL; (a) and
+    /// (f) PASS.
+    ///
+    /// **Example.** The orchestrator restarted while a player waits for its dead planet. The planet's sibling reports
+    /// `Empty`, and its path names the system, so the reconciler makes the system's cell and the planet's cell.
+    #[test]
+    fn g_want_cell_a_waited_realm_with_no_cell_takes_its_lineage_from_the_ledger() {
+        use RealmKindTag::{Area, Planet, System};
+        let s1: &[(RealmKindTag, u64)] = &[(System, 1)];
+        let p2: &[(RealmKindTag, u64)] = &[(System, 1), (Planet, 2)];
+        let p3: &[(RealmKindTag, u64)] = &[(System, 1), (Planet, 3)];
+        let a9: &[(RealmKindTag, u64)] = &[(System, 1), (Planet, 2), (Area, 9)];
+        let s9: &[(RealmKindTag, u64)] = &[(System, 9)];
+        let wait = |side: Option<RealmId>| BTreeMap::from([(RealmId::Planet(2), side)]);
+        let on_s1 = wait(Some(RealmId::System(1)));
+        let got = vec![
+            ("a", want_cell_case(&[s1, p2], &on_s1)),
+            ("b", want_cell_case(&[s1], &on_s1)),
+            ("c", want_cell_case(&[p3], &on_s1)),
+            ("d", want_cell_case(&[s9], &on_s1)),
+            ("e", want_cell_case(&[a9], &wait(None))),
+            ("f", want_cell_case(&[s1], &BTreeMap::new())),
+        ];
+        let required = vec![
+            ("a", (vec![path_on(s1), path_on(p2)], 0, 0)),
+            ("b", (vec![path_on(s1), path_on(p2)], 1, 0)),
+            ("c", (vec![path_on(s1), path_on(p2), path_on(p3)], 2, 0)),
+            ("d", (vec![path_on(s9)], 0, 1)),
+            ("e", (vec![path_on(s1), path_on(p2), path_on(a9)], 2, 0)),
+            ("f", (vec![path_on(s1)], 0, 0)),
+        ];
+        for ((name, g), (_, r)) in got.iter().zip(&required) {
+            println!("  reading [G-WANT-CELL] ({name}): {g:?}; required {r:?}");
+        }
+        assert_eq!(
+            got, required,
+            "[G-WANT-CELL] each case: (the cells after the call, made, unnamed)"
+        );
+    }
+
+    /// ★ G-WANT-CELL-COST (F8-12; ruling PH81; the step 1 plan's §3.111 item 5): a timing reading, with no claim of its
+    /// own past the counts. A ledger of `cells` cells, each a planet under its own system ([S_i, P_i]: no system has a
+    /// cell of its own), and `waits` waited planets, each under one of those systems, with no cell. One call makes the
+    /// cells of each waited planet and of its system (the first sweep of a wait); the next call finds them (each later
+    /// sweep of a wait); a call with an empty `waited` is the steady state.
+    ///
+    /// **Example.** 10 000 realms run, and the orchestrator restarted while 100 players wait for their dead planets;
+    /// each sweep makes one pass over the 10 000 cells until the planets' new shards take them.
+    /// `cargo test --release -p vd-node --lib g_want_cell_cost -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "a timing reading: run in a release build on the owner's word"]
+    fn g_want_cell_cost_one_pass_over_many_cells() {
+        use RealmKindTag::{Planet, System};
+        for cells in [1_000u64, 10_000] {
+            for waits in [1u64, 100] {
+                let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
+                for i in 0..cells {
+                    rlm.ledger.record_demand(
+                        &coord_on(&[(System, i), (Planet, i)]),
+                        DemandVerb::Empty,
+                        UniverseTick(10),
+                        Fence(1),
+                    );
+                }
+                let waited: BTreeMap<RealmId, Option<RealmId>> = (0..waits)
+                    .map(|i| (RealmId::Planet(1_000_000 + i), Some(RealmId::System(i))))
+                    .collect();
+                let first_ms = wall_ms(|| rlm.cells_for_waits(&waited));
+                let again_ms = wall_ms(|| rlm.cells_for_waits(&waited));
+                let steady_ms = wall_ms(|| rlm.cells_for_waits(&BTreeMap::new()));
+                println!(
+                    "G-WANT-CELL-COST, {cells} cells, {waits} waits: the first sweep {first_ms:.4} ms, a later sweep \
+                     {again_ms:.4} ms, the steady state {steady_ms:.6} ms"
+                );
+                assert_eq!(
+                    (rlm.want_cells_made, rlm.want_cells_unnamed),
+                    (2 * waits, 0),
+                    "(the cells made: each waited planet's and its system's; unnamed)"
+                );
+            }
+        }
     }
 }

@@ -1183,6 +1183,33 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     until a demand makes its cell: the player waits until it logs out), its design and gates first (the step 1 plan's
     §3.111), which reads first how a cell is made and what F7-7's want and D-6's restore hold; then its red run; FOUND
     AT THE FETCH: the remote `perf` is still at `5350ac7e`.
+    ★ PH81's BUILD, F8-12 (2026-12-21; the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's word; no
+    new field or arm): A WAITED REALM WITH NO CELL TAKES ITS LINEAGE FROM THE LEDGER (the want names its hand-over's
+    other side, `WantedRealms::waited`; in a sweep where a hand-over waits for a dead holder, the reconciler finds the
+    waited realm's lineage in one pass over its cells, `DemandLedger::lineages_of`: its own, else its side's and its own
+    level, as the ruler switch derives a child's coord; then it makes the empty cell of the realm and of each realm
+    above it that has none, `DemandLedger::ensure_chain`, so a dead realm above it starts again too; the counters
+    `want_cells_made` and `want_cells_unnamed`); (qqqqqqq) CURED: G-LINEAGE-NAMED, G-ENSURE-CHAIN, G-WANT-SIDE,
+    G-WANT-CELL, G-RESTART-WAIT and G-RESTART-WAIT-BOTH FAILED on the scaffold as predicted and PASS (after the
+    orchestrator's restart the planet starts again 1 tick after the latch of its death, and the player re-homes 30 ticks
+    after it; with the system dead too, both start in one tick; before: never); the three controls FAILED as predicted
+    (control (2)'s prediction restated before its run); vd-sim 993, vd-node 307, vd-harness 124 and vd-connection-plane
+    323 PASS; vd-tests whole 242 PASS and 3 red by design; the matrix 65 PASS and M4 (f); the sweep's run 38 has run
+    37's 3 red seeds (N3), each with a registered item; clippy clean at its first run, rustfmt clean after its layout;
+    THE COST MEASURED: at most 0.25 µs a sweep in the steady state, 0.073 to 0.087 ms a sweep at 10 000 cells with one
+    waited realm (0.24 to 0.34 ms with 100), no message and no row; registered (yyyyyyy) (a wait that no cell names: the
+    side and all realms under it dead; class 3) and (zzzzzzz) (a hull's realm that moved in the window keeps a stale row
+    until its next crossing; class 4); owed: HR5's coverage, the cluster gates; NEXT: class 4's F8-9 ((tttttt)), its
+    design first.
+    ★ PH82 (2026-12-21, "Commit, push and proceed."): F8-12 COMMITTED in one commit and PUSHED to the track's own
+    branch, forward from `f34b7f44` with no rebase; each "NOT COMMITTED" of F8-12 now reads "committed and pushed on
+    PH82's word"; PROCEED (the track's reading, NOT RULED: PH61's full list stands, with the close's rule (b)): class
+    4's F8-9, (tttttt) (the launcher's reaper passes over every key of the directory at each tick to find a dead holder,
+    2.05 to 2.70 ms a tick at 100 000 keys, and the reconcile kernel walks its ledger twice at each tick; the registered
+    cure: the directory keeps its keys by holder, the reaper reads only the keys of a node that the launcher retired,
+    and the kernel's walks are paced by their own changes), its design and gates first (the step 1 plan's §3.112), which
+    reads first each pass of the orchestrator over all keys or all cells at each tick; then its red run; FOUND AT THE
+    FETCH: the remote `perf` is still at `5350ac7e`.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

@@ -367,6 +367,51 @@ impl DemandLedger {
             .map(|c| c.coord.clone())
     }
 
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE THAT THE LEDGER NAMES. For each realm of
+    /// `realms`, the part of a cell's path that ends at that realm: its own cell, or a cell of a realm under it. The
+    /// first cell in the ledger's order names it, so the answer is deterministic. A realm that no path names is absent
+    /// from the answer. One pass over the cells, with one lookup for each level of a path.
+    ///
+    /// **Example.** The ledger holds the cell of a planet of System 7, and none of System 7 itself (its shard is dead,
+    /// and the orchestrator restarted). System 7's lineage is the part of the planet's path that ends at System 7.
+    #[must_use]
+    pub fn lineages_of(&self, realms: &BTreeSet<RealmId>) -> BTreeMap<RealmId, RealmPath> {
+        let mut found: BTreeMap<RealmId, RealmPath> = BTreeMap::new();
+        for path in self.cells.keys() {
+            let levels = path.levels();
+            for (depth, level) in levels.iter().enumerate() {
+                let realm = level.to_realm_id();
+                if realms.contains(&realm) {
+                    found
+                        .entry(realm)
+                        .or_insert_with(|| RealmPath::from_levels(levels[..=depth].to_vec()));
+                }
+            }
+        }
+        found
+    }
+
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): MAKE THE CELL OF EACH REALM ON `path` THAT HAS NONE,
+    /// from the root to the leaf. A made cell is empty: no demand, no empty report, the sentinel stamps
+    /// ([`LedgerCell::empty`]), so a spin-up is eligible at once. A cell that exists keeps every field. Returns the
+    /// count of the cells made.
+    ///
+    /// **Example.** After the orchestrator's restart the ledger holds no cell of System 7 and none of its planet. The
+    /// chain of the planet's lineage makes both, so the dead System 7's head is force-reaped on its own cell.
+    pub fn ensure_chain(&mut self, path: &RealmPath) -> u64 {
+        let before = self.cells.len();
+        let levels = path.levels();
+        for depth in 1..=levels.len() {
+            let prefix = RealmPath::from_levels(levels[..depth].to_vec());
+            let coord = RealmCoord::from_path(prefix.clone())
+                .expect("a part of a lineage with one level or more has a leaf");
+            self.cells
+                .entry(prefix)
+                .or_insert_with(|| LedgerCell::empty(coord));
+        }
+        (self.cells.len() - before) as u64
+    }
+
     /// Stamp a realm's `teardown_watermark` on a Kill (slice 3d). No-op if the cell is gone.
     pub fn mark_reaped(&mut self, path: &RealmPath, tick: UniverseTick) {
         if let Some(cell) = self.cells.get_mut(path) {
@@ -2440,6 +2485,119 @@ mod tests {
             UniverseTick(100 + t.spinup_cooldown_ticks),
             &t
         )); // past cooldown
+    }
+
+    // ---- ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gates 1 and 2) -------------------------------------
+
+    /// ★ G-LINEAGE-NAMED (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 1; written before its run): THE
+    /// LINEAGE THAT THE LEDGER NAMES, on [`DemandLedger::lineages_of`]. On a ledger with the cells [S1], [S1, P3] and
+    /// [S1, P2, A9], required, exact, each case alone:
+    /// (a) S1 gives [S1] (its own cell);
+    /// (b) P2 gives [S1, P2] (a cell of a realm under it);
+    /// (c) P4 gives nothing (no path names it);
+    /// (d) on a ledger with the cells [G1, S1] and [G2, S1] (one system seed in two galaxies), S1 gives [G1, S1], the
+    ///     first path in the ledger's order (deterministic; the lowered id's limit, §3.111 item 7).
+    /// PREDICTED on `f34b7f44` with the scaffold (an empty answer): (a), (b) and (d) FAIL; (c) PASSES.
+    ///
+    /// **Example.** The orchestrator restarted, System 7's shard is dead, and the shard of System 7's other planet
+    /// reports `Empty`. That planet's path names System 7, so the ledger knows System 7's lineage.
+    #[test]
+    fn g_lineage_named_a_realm_takes_the_part_of_a_path_that_ends_at_it() {
+        use RealmKindTag::{Area, Galaxy, Planet, System};
+        let mut ledger = DemandLedger::default();
+        for levels in [
+            &[(System, 1)][..],
+            &[(System, 1), (Planet, 3)][..],
+            &[(System, 1), (Planet, 2), (Area, 9)][..],
+        ] {
+            ledger.record_demand(&deep(levels), DemandVerb::Empty, UniverseTick(10), Fence(1));
+        }
+        let mut two = DemandLedger::default();
+        for levels in [
+            &[(Galaxy, 1), (System, 1)][..],
+            &[(Galaxy, 2), (System, 1)][..],
+        ] {
+            two.record_demand(&deep(levels), DemandVerb::Empty, UniverseTick(10), Fence(1));
+        }
+        let asked = |realm: RealmId| BTreeSet::from([realm]);
+        let one = |ledger: &DemandLedger, realm: RealmId| {
+            ledger.lineages_of(&asked(realm)).remove(&realm)
+        };
+        let got = vec![
+            ("a", one(&ledger, RealmId::System(1))),
+            ("b", one(&ledger, RealmId::Planet(2))),
+            ("c", one(&ledger, RealmId::Planet(4))),
+            ("d", one(&two, RealmId::System(1))),
+        ];
+        let required = vec![
+            ("a", Some(deep(&[(System, 1)]).path().clone())),
+            ("b", Some(deep(&[(System, 1), (Planet, 2)]).path().clone())),
+            ("c", None),
+            ("d", Some(deep(&[(Galaxy, 1), (System, 1)]).path().clone())),
+        ];
+        for ((name, g), (_, r)) in got.iter().zip(&required) {
+            println!("  reading [G-LINEAGE-NAMED] ({name}): {g:?}; required {r:?}");
+        }
+        assert_eq!(
+            got, required,
+            "[G-LINEAGE-NAMED] each case: the lineage that the ledger names"
+        );
+    }
+
+    /// ★ G-ENSURE-CHAIN (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 2; written before its run): THE
+    /// CHAIN OF CELLS, on [`DemandLedger::ensure_chain`] with the lineage [S1, P2]. Required, exact:
+    /// (a) on a ledger whose only cell is [S1], with a demand stamped at tick 10: it makes [S1, P2] empty (no demand,
+    ///     no empty report, the sentinel stamps, fence 0) and returns 1;
+    /// (b) [S1] keeps its stamp (tick 10);
+    /// (c) on an empty ledger it makes both cells and returns 2.
+    /// PREDICTED on `f34b7f44` with the scaffold (nothing made): (a) and (c) FAIL; (b) PASSES.
+    ///
+    /// **Example.** After the orchestrator's restart the ledger holds no cell of System 7 and none of its planet. The
+    /// chain of the planet's lineage makes both, so System 7's dead head is force-reaped on its own cell.
+    #[test]
+    fn g_ensure_chain_makes_each_missing_cell_of_a_lineage_empty() {
+        use RealmKindTag::{Planet, System};
+        let s1 = deep(&[(System, 1)]);
+        let p2 = deep(&[(System, 1), (Planet, 2)]);
+        let mut ledger = DemandLedger::default();
+        ledger.record_demand(&s1, DemandVerb::KeepAlive, UniverseTick(10), Fence(1));
+        let made_a = ledger.ensure_chain(p2.path());
+        let cell_a = ledger.get(p2.path()).map(|c| {
+            (
+                c.coord.clone(),
+                c.last_demand_tick,
+                c.last_empty_tick,
+                c.spawn_watermark,
+                c.teardown_watermark,
+                c.draining_since,
+                c.last_fence,
+            )
+        });
+        let kept_b = ledger.get(s1.path()).map(|c| c.last_demand_tick);
+        let mut empty = DemandLedger::default();
+        let made_c = empty.ensure_chain(p2.path());
+        let cells_c: Vec<RealmPath> = empty.iter().map(|(path, _)| path.clone()).collect();
+        let got = (made_a, cell_a, kept_b, made_c, cells_c);
+        println!("  reading [G-ENSURE-CHAIN]: {got:?}");
+        assert_eq!(
+            got,
+            (
+                1,
+                Some((
+                    p2.clone(),
+                    UniverseTick(0),
+                    None,
+                    UniverseTick(0),
+                    UniverseTick(0),
+                    None,
+                    Fence(0)
+                )),
+                Some(UniverseTick(10)),
+                2,
+                vec![s1.path().clone(), p2.path().clone()],
+            ),
+            "[G-ENSURE-CHAIN] (made with [S1], the made cell, [S1]'s stamp, made on an empty ledger, its cells)"
+        );
     }
 
     // ==============================================================================================

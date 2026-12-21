@@ -16260,6 +16260,16 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   realm, the realm does not come back until a demand makes its cell (a parent's area of interest, a login). Class 3.
   Example: the orchestrator restarts while a player waits for its dead planet, and no other player is near that planet;
   the player waits until it logs out.
+  ★ CURED BY F8-12 (2026-12-21, PH81's build; the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's
+  word): A WAITED REALM WITH NO CELL TAKES ITS LINEAGE FROM THE LEDGER. The want names its hand-over's other side
+  (`WantedRealms::waited`); in a sweep where a hand-over waits for a dead holder, the reconciler finds the waited
+  realm's lineage in one pass over its cells (`DemandLedger::lineages_of`: the realm's own, else its side's and its own
+  level) and makes the empty cell of the realm and of each realm above it that has none (`DemandLedger::ensure_chain`),
+  so the want acts in the same sweep and a dead realm above it starts again too. RUN in `arrival_race_e2e.rs` with the
+  armed reconciler and an orchestrator that restarts on its store: G-RESTART-WAIT RED on the scaffold (nothing started
+  the planet), GREEN after the build (the planet's spin 1 tick and the player's re-home 30 ticks after the latch);
+  G-RESTART-WAIT-BOTH (the system dies too) GREEN after the build (two spins in one tick, the re-home 30 ticks after the
+  latches). Its limits: (yyyyyyy) and (zzzzzzz); the lowered id stays D-RLM-10's.
   (rrrrrrr) THE WANT AND A THING THAT NO RECEIVER LANDS (§3.102 item 9; read in the code, NOT RUN): where the realm that
   F7-7's want starts cannot land the thing after the commit (a kind with no row in a mixed build, D-31), its new shard
   holds nothing, reports itself empty and is killed after its dwell; its node is retired, so the want starts the realm
@@ -16446,6 +16456,41 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   chance its first login gets the session id of a player of its earlier life who stood on the planet; the new player
   logs in on System 7, and the planet keeps the earlier body until the new player walks onto the planet or logs out.
   ⬜ NOT RUN: HR5's coverage of F8-11, and the cluster gates (B74).
+  ★ ADDED (2026-12-21, PH81's build; the step 1 plan's §3.111; NOT A RULING; COMMITTED AND PUSHED on PH82's word):
+  F8-12, (qqqqqqq). Part (a), the orchestrator's want: `WantedRealms::waited` names each waited realm with its
+  hand-over's other side (`side_of`; from F7-7's walk, no new pass). Part (b), the reconciler:
+  `RlmReconcilerRes::cells_for_waits` before the reconcile, only where `waited` is not empty; the ledger's `lineages_of`
+  (one pass over the cells) and `ensure_chain` (the empty cells of a lineage); the counters `want_cells_made` and
+  `want_cells_unnamed`. (qqqqqqq) CURED. No field, arm, value or minor on the wire, no row in a store and no new kind of
+  message. On the scaffold G-LINEAGE-NAMED, G-ENSURE-CHAIN, G-WANT-SIDE, G-WANT-CELL, G-RESTART-WAIT and
+  G-RESTART-WAIT-BOTH FAILED in their predicted cases and PASSED in the others; after the build each one PASSES. The
+  three controls FAILED, each at its predicted gates (control (2)'s prediction restated before its run). ★ THE SWEEP's
+  RUN 38 (run 37's 600 seeds): the same 3 red seeds (N3), each with its registered item, as predicted. vd-sim 993,
+  vd-node 307, vd-harness 124 and vd-connection-plane 323 PASS; vd-tests whole 242 PASS and the same 3 red by design,
+  test for test; the matrix 65 PASS and M4 (f) as registered; the pins 25 PASS; clippy clean at its first run, rustfmt
+  clean after its layout. The cost: at most 0.25 µs a sweep in the steady state; in a sweep where a hand-over waits for
+  a dead holder, one pass over the cells (0.073 to 0.087 ms at 10 000 cells with one waited realm, 0.24 to 0.34 ms with
+  100; release); no message and no row.
+  (yyyyyyy) A WAIT THAT NO CELL NAMES (F8-12, §3.111 item 7; read in the code, NOT RUN; class 3). After an
+  orchestrator's restart the cure finds a waited realm's lineage only where a live realm's cell names the realm or the
+  hand-over's other side. Where no cell names either one, nothing is made (`want_cells_unnamed` grows at each sweep),
+  and the realm starts again only when a demand names it. This is where the side's shard and the shards of all realms
+  under it are dead, or where the side withholds its own report for a first solve (B91) and no observer of its own
+  parent reaches it. Its cure needs the realm's lineage from another source (P4's inversion of a realm's id, the
+  launcher's records, or a lineage stored with the hand-over, which asks SL6 first). Example: System 7's shard and the
+  shards of all its planets die while a player crosses into one of the planets, and then the orchestrator restarts; the
+  player waits until a player near System 7 makes the galaxy demand it, or until it logs out.
+  (zzzzzzz) A HULL'S REALM THAT MOVED IN THE WINDOW (F8-12, §3.111 item 7; read in the code, NOT RUN; class 4). A hull's
+  realm that a hand-over waits for, that has no cell after the orchestrator's restart, and whose hull crossed to another
+  parent before the want made the cell (the ruler switch found no cell and counted `reparents_unresolved`), takes its
+  cell under its old parent's path, because the hand-over names the old parent. Once the realm's new shard hears its
+  lineage from its new parent (F8-5), its own reports come under the new path (`lineage::apply_lineage`), so the made
+  cell is the stale row of `rekey`'s note: its live head desires it, and no `Empty` report confirms it. So the empty
+  realm keeps its shard until the ruler switch re-keys its rows at the hull's next crossing. Nothing is lost or doubled.
+  Example: a player walks into a ship parked in System 7, and the ship's computer dies; the orchestrator restarts, and
+  the ship coasts out of System 7 into the galaxy, where no player is near it; the ship's realm starts again and the
+  player lands, but after the player leaves the ship, the ship's computer keeps running until the ship's next crossing.
+  ⬜ NOT RUN: HR5's coverage of F8-12, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

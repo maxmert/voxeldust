@@ -138,6 +138,10 @@ pub struct WantedRealms {
     pub expired: Vec<ExpiredArrival>,
     /// The count of the hand-overs that want a realm because they wait for its owner.
     pub waits: u64,
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (a)): each realm that a hand-over waits for, with the
+    /// other side of that hand-over: the realm's parent at the crossing, or `None` where the realm is neither side. The
+    /// first hand-over in their order names a realm's side.
+    pub waited: BTreeMap<RealmId, Option<RealmId>>,
 }
 
 /// THE ARRIVAL CLASSIFIER: the realm this saga is currently delivering its subject INTO, or `None` if
@@ -227,6 +231,23 @@ fn waits_for(
     let realm = live.flushed_pose.map(|pose| pose.frame.realm())?;
     let holder = dir.head(live.ctx.subject)?.authority.node();
     dead(holder).then_some(realm)
+}
+
+/// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (a)): THE OTHER SIDE OF A HAND-OVER, from the realm that it
+/// waits for: the source where that realm is the destination, the destination where it is the source, and `None` where
+/// it is neither. By F7-1's frame the waited realm is the child side of its crossing (SL2: a crossing goes between a
+/// realm and its parent), so the other side is its parent at the crossing.
+///
+/// **Example.** A player walks from System 7 into its planet and waits for the planet's next owner. The other side is
+/// System 7, the planet's parent.
+fn side_of(ctx: &SagaCtx, realm: RealmId) -> Option<RealmId> {
+    if realm == ctx.to_realm {
+        Some(ctx.from_realm)
+    } else if realm == ctx.from_realm {
+        Some(ctx.to_realm)
+    } else {
+        None
+    }
 }
 
 /// A pending create-on-trigger. Enqueued by [`SagaRuntimeRes::start_transfer`] and processed
@@ -799,6 +820,11 @@ impl SagaRuntimeRes {
             if let Some(realm) = waits_for(live, dir, dead) {
                 wanted.realms.insert(realm);
                 wanted.waits += 1;
+                // ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (a)): with the other side of its hand-over.
+                let _ = wanted
+                    .waited
+                    .entry(realm)
+                    .or_insert(side_of(&live.ctx, realm));
             }
         }
         wanted
