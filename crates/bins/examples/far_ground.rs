@@ -5,6 +5,9 @@
 //! (`far_lakes_key`; the record names its own form, so the shard reads it back and offers it as it offers the far lakes, and
 //! every client reads either form). On every core: the main thread reads the records, the workers decode and fold them.
 //!
+//! Its canopy is the fold of the tiles' own FAR WORDS (`examples/far_words.rs` writes them: run it first; a tile without a row of
+//! this build's version gives none and is counted).
+//!
 //! The body is the home planet unless `--planet <seed>` names another planet of the home system (the same code for every body).
 //!
 //! `VD_REALM_STORE=<store> cargo run --release -p vd-bins --example far_ground [-- --planet <seed>] [-- --dry]`
@@ -23,6 +26,7 @@ use vd_terrain::fine::l1::TileKey;
 use vd_terrain::fine::level::{FineLevel, LevelGeom};
 use vd_terrain::fine::tile::{decode_water_levels_runon, decode_water_range_runon, input_word_of};
 use vd_terrain::plants::far_canopy::{FarCanopy, Mix, cell_whole, tile_canopy};
+use vd_terrain::plants::far_words::{Word, decode_level, mask, tile_blocks};
 
 const UNIVERSE: u64 = vd_bins::DEV.universe_seed;
 
@@ -151,26 +155,32 @@ fn main() {
     let mut solved = SolvedTiles::new(lattice.edge >> shift);
     let mut rows: Vec<FarNode> = Vec::new();
     let mut mixes: Vec<(usize, Mix)> = Vec::new();
-    // (Tiles whose record holds no run-on fold at the level read: their canopy the law at the height alone — counted.)
-    let mut no_canopy = 0usize;
+    // (Tiles without far words of this build's version: no canopy of theirs — counted.)
+    let mut no_words = 0usize;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let (mut unread, mut undecoded) = (0usize, 0usize);
     for batch in tiles.chunks(threads * 64) {
         // The records read here, one after another (the store's one handle); decoded and folded on every core.
-        let records: Vec<(TileKey, FineForm, Option<Vec<u8>>)> = batch
+        type Record = (TileKey, FineForm, Option<Vec<u8>>, Option<Vec<u8>>);
+        let records: Vec<Record> = batch
             .iter()
             .map(|&(key, form)| {
-                let at = FineAt {
-                    form,
-                    input,
-                    level: FineLevel::L1.id(),
-                    face: key.face.index(),
-                    tx: key.tx as u32,
-                    ty: key.ty as u32,
+                let read = |form| {
+                    let at = FineAt {
+                        form,
+                        input,
+                        level: FineLevel::L1.id(),
+                        face: key.face.index(),
+                        tx: key.tx as u32,
+                        ty: key.ty as u32,
+                    };
+                    read_fine_record(&store, &at).ok().flatten()
                 };
-                (key, form, read_fine_record(&store, &at).ok().flatten())
+                let words = laws.as_ref().and_then(|_| read(FineForm::FarWords));
+                (key, form, read(form), words)
             })
             .collect();
+        // (A tile's far nodes, its canopy's mixes and whether its words were read.)
         type Folded = (TileKey, Option<(Vec<FarNode>, (Vec<(usize, Mix)>, bool))>);
         let folded: Vec<Folded> = std::thread::scope(|s| {
             let chunk = records.len().div_ceil(threads).max(1);
@@ -190,24 +200,19 @@ fn main() {
                             )
                         });
                         part.iter()
-                            .map(|(key, form, bytes)| {
+                            .map(|(key, form, bytes, words)| {
                                 let got = bytes.as_deref().and_then(|b| {
                                     let k = vd_bins::fine_source::FAR_FIRST_LEVEL;
-                                    let (levels, index, fold) = match form {
+                                    let (levels, index) = match form {
                                         FineForm::Finished => {
-                                            let (_, levels, fold) =
+                                            let (_, levels, _) =
                                                 decode_water_levels_runon(b, FineLevel::L1)?;
-                                            (
-                                                levels,
-                                                k as usize,
-                                                fold.get(k as usize).cloned().flatten(),
-                                            )
+                                            (levels, k as usize)
                                         }
                                         _ => {
-                                            let (_, lo, levels, fold) =
+                                            let (_, lo, levels, _) =
                                                 decode_water_range_runon(b, FineLevel::L1)?;
-                                            let index = (k as usize).checked_sub(lo as usize)?;
-                                            (levels, index, fold.get(index).cloned().flatten())
+                                            (levels, (k as usize).checked_sub(lo as usize)?)
                                         }
                                     };
                                     let planes = (
@@ -217,19 +222,30 @@ fn main() {
                                     );
                                     let rows =
                                         tile_far_ground(*key, planes, k, geom, lattice, sea_m);
-                                    // ★ THE FAR CANOPY (B398 step 4): the law over the tile's run-on classes and its nodes' facts.
+                                    // ★ THE FAR CANOPY (B398 step 4): the tile's own far words at the level, and its nodes' facts.
+                                    let land = mask(planes.0, planes.2);
+                                    let words: Option<Vec<Word>> = words
+                                        .as_deref()
+                                        .and_then(tile_blocks)
+                                        .and_then(|(lo, blocks)| {
+                                            let at = k.checked_sub(lo)? as usize;
+                                            decode_level(
+                                                blocks.get(at)?,
+                                                &land,
+                                                (1usize << geom.ts) >> k,
+                                            )
+                                        });
                                     let canopy = match field.as_mut() {
                                         Some(f) => tile_canopy(
                                             f,
                                             *key,
-                                            (planes.0, planes.2, fold.as_deref()),
+                                            (planes.0, planes.2, words.as_deref()),
                                             k,
                                             geom,
                                         ),
                                         None => Vec::new(),
                                     };
-                                    let canopy = (canopy, fold.is_none());
-                                    Some((rows, canopy))
+                                    Some((rows, (canopy, words.is_some())))
                                 });
                                 (*key, got.filter(|(r, _)| !r.is_empty()))
                             })
@@ -242,12 +258,12 @@ fn main() {
                 .flat_map(|h| h.join().expect("a fold"))
                 .collect()
         });
-        for ((key, rows_of), (_, _, bytes)) in folded.into_iter().zip(&records) {
+        for ((key, rows_of), (_, _, bytes, _)) in folded.into_iter().zip(&records) {
             match rows_of {
-                Some((r, (m, unfolded))) => {
+                Some((r, (m, worded))) => {
                     solved.insert(key);
                     rows.extend(r);
-                    no_canopy += usize::from(unfolded);
+                    no_words += usize::from(!worded);
                     mixes.extend(m);
                 }
                 None if bytes.is_none() => unread += 1,
@@ -294,7 +310,7 @@ fn main() {
         record = vd_terrain::fine::far::with_far_canopy(record, &canopy).expect("the canopy codes");
     }
     println!(
-        "THE FAR CANOPY (B398 step 4): {canopy_cells} cells, {:.2} MB coded; {no_canopy} solved tiles without a run-on fold (read at the height alone)",
+        "THE FAR CANOPY (B398 step 4): {canopy_cells} cells, {:.2} MB coded; {no_words} solved tiles without far words of this version (none of theirs in it)",
         (record.len() - ground_len) as f64 / 1e6
     );
     let before = store.get(&far_lakes_key(input)).map_or(0, |b| b.len());

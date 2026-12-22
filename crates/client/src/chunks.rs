@@ -174,9 +174,10 @@ pub struct ChunkGeometry {
     /// relief or a box sampled elsewhere (the card).
     pub field_level: u32,
     /// ★ THE ARTIFACT THE CHUNK WAS BUILT ON (the coast flight's stale builds, 2026-09-20): the
-    /// head's digest, or `None` for the recipe's own relief. The lane refuses a chunk built on
-    /// another artifact than the one it holds for the realm when the chunk lands.
-    pub built_on: Option<[u64; 2]>,
+    /// head's digest with the late records landed under it ([`ArtifactCache::stamp`]), or `None` for
+    /// the recipe's own relief. The lane refuses a chunk built on another than it holds for the realm
+    /// when the chunk lands.
+    pub built_on: Option<crate::artifact_book::ArtifactStamp>,
     /// ★ BUILT ON THE ROUGH GROUND (ruling B86 item 7, the safety net): the chunk, or a parent its morph read, stood on
     /// the field under the fine ground because a fine tile had not landed. The lane builds it again once every tile
     /// it and its parents read is here ([`ChunkLane::upgradable`]).
@@ -2322,7 +2323,7 @@ pub fn geometry_with_thin(
             .detail
             .as_ref()
             .is_some_and(|d| d.material.awaits_far);
-    geometry.built_on = artifact.map(|a| a.head.digest);
+    geometry.built_on = artifact.map(ArtifactCache::stamp);
     geometry.rough |= artifact
         .zip(body.macro_lattice())
         .is_some_and(|(a, lattice)| a.is_rough(&lattice, key));
@@ -4711,7 +4712,11 @@ impl ChunkLane {
     /// pointer and refreshed when the book's epoch moved (a level or a tile landed), so the next
     /// request reads the newest field. The FIRST artifact for a realm that already has chunks
     /// drops them: they were built from the recipe's own relief and would stand beside chunks
-    /// built on the field (counted as `artifact_rebuilds`).
+    /// built on the field (counted as `artifact_rebuilds`). ★ A LATE RECORD under the head held (2026-12-22): every piece
+    /// standing is built again with it, drawn as it is until then.
+    ///
+    /// **Example.** A new world: a pilot stands on the home planet while its climate is still computed, on bare ground under
+    /// a clear sky; the record lands, and grass, trees and the sea's waves come piece by piece where she stands.
     pub fn state_artifact(&mut self, realm: RealmId, cache: &ArtifactCache) {
         let held = self.artifacts.get(&realm).map(|a| (a.head, a.epoch));
         if held == Some((cache.head, cache.epoch)) {
@@ -4742,6 +4747,17 @@ impl ChunkLane {
             if had | moved {
                 self.drop_chunks(realm);
             }
+        } else if self
+            .artifacts
+            .get(&realm)
+            .is_some_and(|a| a.late != cache.late)
+        {
+            // ★ A LATE RECORD under the same head (2026-12-22): the realm's climate or its far shares landed after its
+            // pieces were built, so everything read for them is read again and each piece standing is built again — drawn
+            // as it is until its new build lands (a build in flight on the old cache is stale as it lands).
+            self.parents.forget(realm);
+            self.dry
+                .extend(self.resident.iter().filter(|(r, _)| *r == realm).copied());
         }
         // ★ THE SNOW LINE (ruling B75 item 4): read again with every change of the cache, so it stands from the moment
         // the artifact is whole; the chunks keep their bytes, the drawing paints the line.
@@ -5293,7 +5309,7 @@ impl ChunkLane {
         // relief before the head, or an older head). Its pending entry is gone with the retain
         // above, so the next request submits it again, on the field.
         let stale = |lane: &ChunkLane, ready: &ChunkReady| {
-            ready.geometry.built_on != lane.artifacts.get(&ready.realm).map(|a| a.head.digest)
+            ready.geometry.built_on != lane.artifacts.get(&ready.realm).map(|a| a.stamp())
         };
         let mut kept = Vec::with_capacity(out.len());
         for ready in out {
@@ -5696,7 +5712,7 @@ pub fn ruler_on_surface(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// ★ A VERTEX'S QUARTER is the half of its chunk's cells it stands in along each face axis: the finer column over it.
@@ -5977,7 +5993,7 @@ mod tests {
         );
         // Harvested with no wait: forgotten; a plane made then asks no walk of the realm.
         g.canopy_wait.clear();
-        g.built_on = lane.artifact(home).map(|a| a.head.digest);
+        g.built_on = lane.artifact(home).map(|a| a.stamp());
         shared
             .0
             .lock()
@@ -6132,11 +6148,11 @@ mod tests {
         rx.book().get(realm).cloned().expect("a cache")
     }
 
-    /// A year's wind of one speed over the smallest climate grid (two rows of four cells).
-    fn even_wind(speed_cms: u16) -> vd_terrain::sea_wind::SeaWind {
+    /// A year's trade of one speed, blowing to the west, over the smallest climate grid (two rows of four cells).
+    pub(crate) fn even_wind(speed_cms: u16) -> vd_terrain::sea_wind::SeaWind {
         vd_terrain::sea_wind::SeaWind {
             rows: 2,
-            east_cms: vec![0; 8],
+            east_cms: vec![-(speed_cms as i16); 8],
             north_cms: vec![0; 8],
             speed_cms: vec![speed_cms; 8],
             seasons: 0,
@@ -6154,6 +6170,7 @@ mod tests {
             rh: vec![0; 8],
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: Vec::new(),
         }
     }
 
@@ -6579,18 +6596,33 @@ mod tests {
         );
     }
 
-    /// ★ THE LANE ON THE ARTIFACT (slice 8c stage C4c, C5): the moon's artifact stated to the lane
-    /// gives its body the solved sea; a coarse chunk reads a pyramid level and builds; a fine
-    /// chunk whose tiles are not here waits (counted) while the same request with the tiles held
-    /// builds; a first head after chunks were built drops them (counted); a second statement of
-    /// the same cache is a no-op; the parents and the morph fallback read the field.
-    /// ★ A STALE BUILD IS REFUSED (2026-09-20): a job the workers were already running on the
-    /// recipe's relief when the realm's head arrived lands after the rebuild dropped the realm's
-    /// chunks, under the fresh request's pending entry. Workers that keep a finished job through
-    /// a cancel stand in for the running thread. The lane refuses it, counts it, and the next
-    /// request builds the chunk on the field; a chunk built on the field is kept.
-    #[test]
-    fn a_chunk_built_on_the_recipe_that_lands_after_the_head_is_refused_and_rebuilt() {
+    /// Inline workers whose cancel does nothing: a job already on a thread.
+    struct LateWorkers(InlineWorkers);
+    impl ChunkWorkers for LateWorkers {
+        fn submit(&mut self, job: ChunkJob) {
+            self.0.submit(job);
+        }
+        fn drain(&mut self, out: &mut Vec<ChunkReady>, max: usize) {
+            self.0.drain(out, max);
+        }
+        fn cancel(&mut self, _realm: RealmId, _key: ChunkKey) {}
+        fn reprioritise(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
+            self.0.reprioritise(realm, key, priority);
+        }
+        fn built(&self) -> BuildCount {
+            self.0.built()
+        }
+    }
+
+    /// ★ THE MOON UNDER [`LateWorkers`]: its realm, its artifact, the receiver that took the artifact whole, a lane that knows
+    /// the moon's body and not its artifact, and a key of its coarse ground.
+    fn late_moon() -> (
+        RealmId,
+        vd_terrain::artifact::Artifact,
+        crate::artifact_book::ArtifactReceiver,
+        ChunkLane,
+        ChunkKey,
+    ) {
         use crate::artifact_book::ArtifactReceiver;
         use vd_terrain::home::{
             HOME_MOON_BULK_DENSITY_KGM3, HOME_MOON_GRAVITY_MM_S2, HOME_MOON_RADIUS_BITS,
@@ -6598,23 +6630,6 @@ mod tests {
         };
         use vd_terrain::solve::Schedule;
         use vd_wire::channels::BulkMsg;
-        /// Inline workers whose cancel does nothing: a job already on a thread.
-        struct LateWorkers(InlineWorkers);
-        impl ChunkWorkers for LateWorkers {
-            fn submit(&mut self, job: ChunkJob) {
-                self.0.submit(job);
-            }
-            fn drain(&mut self, out: &mut Vec<ChunkReady>, max: usize) {
-                self.0.drain(out, max);
-            }
-            fn cancel(&mut self, _realm: RealmId, _key: ChunkKey) {}
-            fn reprioritise(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
-                self.0.reprioritise(realm, key, priority);
-            }
-            fn built(&self) -> BuildCount {
-                self.0.built()
-            }
-        }
         let moon = home_moon();
         let lattice = moon.macro_lattice().expect("a lattice");
         let words = home_moon_solve_words();
@@ -6651,7 +6666,6 @@ mod tests {
                 water_m: artifact.pyramid_water[k].clone(),
             });
         }
-        let cache = rx.book().get(realm).cloned().expect("a cache");
         let moon_charter = vd_core::look::BodyCharter {
             gravity_mm_s2: HOME_MOON_GRAVITY_MM_S2,
             bulk_density_kgm3: HOME_MOON_BULK_DENSITY_KGM3,
@@ -6676,6 +6690,23 @@ mod tests {
             y: 0,
             z: vd_terrain::digest::surface_chunk_z(&moon, Face::PosX, top - 1, 0, 0),
         };
+        (realm, artifact, rx, lane, key)
+    }
+
+    /// ★ THE LANE ON THE ARTIFACT (slice 8c stage C4c, C5): the moon's artifact stated to the lane
+    /// gives its body the solved sea; a coarse chunk reads a pyramid level and builds; a fine
+    /// chunk whose tiles are not here waits (counted) while the same request with the tiles held
+    /// builds; a first head after chunks were built drops them (counted); a second statement of
+    /// the same cache is a no-op; the parents and the morph fallback read the field.
+    /// ★ A STALE BUILD IS REFUSED (2026-09-20): a job the workers were already running on the
+    /// recipe's relief when the realm's head arrived lands after the rebuild dropped the realm's
+    /// chunks, under the fresh request's pending entry. Workers that keep a finished job through
+    /// a cancel stand in for the running thread. The lane refuses it, counts it, and the next
+    /// request builds the chunk on the field; a chunk built on the field is kept.
+    #[test]
+    fn a_chunk_built_on_the_recipe_that_lands_after_the_head_is_refused_and_rebuilt() {
+        let (realm, artifact, rx, mut lane, key) = late_moon();
+        let cache = rx.book().get(realm).cloned().expect("a cache");
         // Built on the recipe before the head, sitting finished in the workers: then the head
         // lands, the rebuild drops the realm's chunks, and the same key is asked again.
         lane.request(realm, key, 0);
@@ -6709,12 +6740,73 @@ mod tests {
         assert_eq!(lane.counters().submitted, 3);
         let third = lane.poll(1);
         assert_eq!(third.len(), 1);
-        assert_eq!(third[0].geometry.built_on, Some(artifact.digest()));
+        assert_eq!(third[0].geometry.built_on, Some((artifact.digest(), 0)));
         assert!(lane.is_resident(realm, key));
         assert_eq!(lane.counters().stale_builds, 1);
         // The held count is one chunk: a release empties the realm.
         lane.release(realm, key);
         assert_eq!(lane.resident(realm), vec![]);
+    }
+
+    /// ★ A LATE RECORD BUILDS EVERY STANDING PIECE AGAIN (2026-12-22): the moon's climate record lands after its ground was
+    /// built, under the head the lane holds. The piece standing stays drawn and may be built again; the build in flight on
+    /// the cache before it is refused as it lands; what is built after stands on the record. ★ THE CONTROL: another tile or
+    /// level of the same artifact builds nothing again.
+    ///
+    /// **Example.** A new world: a pilot stands on the home planet while its climate is still computed, on bare ground under a
+    /// clear sky; the record lands, and grass, trees and the sea's waves come piece by piece where she stands.
+    #[test]
+    fn a_late_record_builds_the_standing_pieces_again_and_refuses_a_build_in_flight() {
+        use vd_wire::channels::BulkMsg;
+        let (realm, artifact, mut rx, mut lane, key) = late_moon();
+        let first = rx.book().get(realm).cloned().expect("a cache");
+        lane.state_artifact(realm, &first);
+        lane.request(realm, key, 0);
+        assert_eq!(
+            lane.poll(1)[0].geometry.built_on,
+            Some((artifact.digest(), 0))
+        );
+        // A second piece is still building when the cache moves on. (Each cache of one digest has epochs of its own.)
+        let beside = ChunkKey { x: 1, ..key };
+        lane.request(realm, beside, 0);
+        let mut moved = first.clone();
+        moved.epoch += 1;
+        lane.state_artifact(realm, &moved);
+        assert!(
+            !lane.dry.contains(&(realm, key)),
+            "no late record: nothing owed"
+        );
+        let whole = rx.accept(BulkMsg::ArtifactWind {
+            realm,
+            part: 0,
+            parts: 1,
+            bytes: even_wind(400).to_bytes(),
+        });
+        assert_eq!(
+            whole,
+            crate::artifact_book::ArtifactIngest::ArtifactWhole {
+                realm,
+                digest: artifact.digest()
+            }
+        );
+        let mut late = rx.book().get(realm).cloned().expect("a cache");
+        late.epoch = moved.epoch + 1;
+        lane.state_artifact(realm, &late);
+        assert!(lane.is_resident(realm, key), "drawn as it is until then");
+        assert!(lane.upgradable(realm, key));
+        assert_eq!(lane.poll(1).len(), 0, "the build on the cache before it");
+        assert_eq!(lane.counters().stale_builds, 1);
+        assert!(!lane.is_resident(realm, beside));
+        lane.upgrade(realm, key, 0);
+        assert_eq!(
+            lane.poll(1)[0].geometry.built_on,
+            Some((artifact.digest(), 1))
+        );
+        assert!(
+            !lane.dry.contains(&(realm, key)),
+            "built again: nothing owed"
+        );
+        assert_eq!(lane.counters().artifact_rebuilds, 0, "nothing was dropped");
     }
 
     /// ★ A CHUNK WAITS FOR THE TILES ITS PARENTS READ (2026-10-01, the picture gate on the solved
@@ -7042,7 +7134,7 @@ mod tests {
         // and it holds NO triangle — a hole in the drawn ground, counted and named now.
         assert!(built[0].geometry.triangles.is_empty());
         assert_eq!(built[0].geometry.field_level, 0, "built on the rows");
-        assert_eq!(built[0].geometry.built_on, Some(artifact.digest()));
+        assert_eq!(built[0].geometry.built_on, Some((artifact.digest(), 0)));
         assert_eq!(lane.counters().empty_chunks, 1);
         assert_eq!(lane.take_empty(), vec![(realm, key(0, 4_000, 4_000), 0)]);
         assert!(lane.take_empty().is_empty(), "taken once");

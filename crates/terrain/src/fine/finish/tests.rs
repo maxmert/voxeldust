@@ -315,7 +315,7 @@ fn a_block_that_does_not_fit_the_cube_finishes_nothing() {
 #[test]
 fn the_ring_past_a_tile_is_its_neighbours_finished_ground() {
     use crate::fine::runon::{HALO, square_fold};
-    use crate::fine::tile::{RUNON_FOLD_LO, finish_water, finish_water_runon};
+    use crate::fine::tile::{RUNON_FOLD_LO, finish_round, finish_water};
     let raws = rasters(true);
     let face = Face::PosX;
     let finished: BTreeMap<TileKey, Field> = (0..9)
@@ -357,12 +357,7 @@ fn the_ring_past_a_tile_is_its_neighbours_finished_ground() {
         let keys = block_keys(key, GEOM);
         let levels: [Option<&Field>; 9] = std::array::from_fn(|s| keys[s].map(|k| &dry[&k].0));
         let wets: [Option<&Field>; 9] = std::array::from_fn(|s| keys[s].map(|k| &dry[&k].1));
-        let (square, planes, window) =
-            finished_planes_ring(b, &[levels, wets], GEOM, ring).expect("finishes");
-        assert_eq!(
-            Some((square, planes)),
-            finished_square_planes(b, &[levels, wets], GEOM)
-        );
+        let (window, _) = finished_ring(b, &[levels, wets], GEOM, ring).expect("finishes");
         let (x0, y0) = (
             i64::from(key.tx) * SIDE - ring,
             i64::from(key.ty) * SIDE - ring,
@@ -383,18 +378,116 @@ fn the_ring_past_a_tile_is_its_neighbours_finished_ground() {
                 }
             }
         }
-        let (water, fold) = finish_water_runon(b, levels, wets, GEOM).expect("finishes");
-        assert_eq!(Some(water), finish_water(b, levels, wets, GEOM));
+        let round = finish_round(b, levels, wets, GEOM, ring).expect("finishes");
         assert_eq!(
-            Some(fold),
+            Some(round.levels.clone()),
+            finish_water(b, levels, wets, GEOM)
+        );
+        assert_eq!(
+            Some(round.runon_fold()),
             square_fold(&h, SIDE as usize, HALO, RUNON_FOLD_LO as u8, 5)
         );
         // A plane missing beside a raster, a tile missing: none.
         let mut short = wets;
         short[0] = None;
-        assert_eq!(finished_planes_ring(b, &[levels, short], GEOM, ring), None);
+        assert_eq!(finished_ring(b, &[levels, short], GEOM, ring), None);
         let mut hole = b;
         hole[4] = None;
-        assert_eq!(finish_water_runon(hole, levels, wets, GEOM), None);
+        assert!(finish_round(hole, levels, wets, GEOM, ring).is_none());
     }
+}
+
+/// ★ THE BOOK OF A TILE AND THE GROUND ROUND IT READS AS THE FINISHED TILES THEMSELVES (ruling B399, the words made at the finish):
+/// over the whole ring — inside a face, past a face's edge into a turned one — each finest cell's ground and wet share, and each
+/// coarser cell's with every cell under it in the ring, are what a book of ALL the finished tiles reads; so the run-on's areas and the
+/// slopes a tile's words read are the same from both. Past the ring it holds nothing.
+#[test]
+fn a_finished_tiles_round_reads_as_the_finished_tiles_do() {
+    use crate::fine::read::FineBook;
+    use crate::fine::tile::{WET_FULL, finish_round, finish_water};
+    use crate::plants::far_words::{level_areas, level_slopes, words_ring};
+    let raws = rasters(true);
+    // The water beside each raster: a lake at `LAKE` over its low ground, a river's share of the cells just over it.
+    const LAKE: i32 = 1_024;
+    let waters: BTreeMap<TileKey, (Field, Field)> = raws
+        .iter()
+        .map(|(k, f)| {
+            let plane = |of: &dyn Fn(i32) -> i32| Field {
+                v: f.v.iter().map(|&z| of(z)).collect(),
+                ..f.clone()
+            };
+            let level = plane(&|z| if z < LAKE { LAKE } else { MISSING });
+            let wet = plane(&|z| match z {
+                MISSING => 0,
+                z if z < LAKE => WET_FULL,
+                z if z < LAKE + 40 => 100,
+                _ => 0,
+            });
+            (*k, (level, wet))
+        })
+        .collect();
+    let planes = |key: TileKey| -> ([Option<&Field>; 9], [Option<&Field>; 9]) {
+        let keys = block_keys(key, GEOM);
+        (
+            std::array::from_fn(|s| keys[s].map(|k| &waters[&k].0)),
+            std::array::from_fn(|s| keys[s].map(|k| &waters[&k].1)),
+        )
+    };
+    let mut all = FineBook::with_side(GEOM.level, 24, GEOM.ts, 0).expect("a book");
+    for key in every_tile() {
+        let (levels, wets) = planes(key);
+        let tile = finish_water(block(key, &raws), levels, wets, GEOM).expect("finishes");
+        assert!(all.insert_water_from(key, 0, tile));
+    }
+    let ring = words_ring(1 << SHIFT) as i64;
+    assert_eq!(ring, 64);
+    let (mut across, mut wet_cells, mut dry_cells) = (0usize, 0usize, 0usize);
+    for (tx, ty) in [(1, 1), (2, 1), (1, 0)] {
+        let key = TileKey {
+            face: Face::PosX,
+            tx,
+            ty,
+        };
+        let (levels, wets) = planes(key);
+        let round = finish_round(block(key, &raws), levels, wets, GEOM, ring).expect("finishes");
+        let book = round.book(0).expect("a book");
+        let (x0, y0) = (i64::from(tx) * SIDE - ring, i64::from(ty) * SIDE - ring);
+        let w = SIDE + 2 * ring;
+        for k in 0..=3u32 {
+            for y in y0 >> k..(y0 + w) >> k {
+                for x in x0 >> k..(x0 + w) >> k {
+                    let place = format!("{key:?} level {k} ({x}, {y})");
+                    let (z, wt) = (
+                        book.sample_at(key.face, k, x, y),
+                        book.wet_at(key.face, k, x, y),
+                    );
+                    assert_eq!(z, all.sample_at(key.face, k, x, y), "{place}");
+                    assert_eq!(wt, all.wet_at(key.face, k, x, y), "{place}");
+                    if k == 0 {
+                        across += usize::from((x < 0) | (y < 0) | (x >= i64::from(N)));
+                        wet_cells += usize::from(wt == Some(WET_FULL));
+                        dry_cells += usize::from(wt == Some(0));
+                    }
+                }
+            }
+        }
+        // (Only the finest level's words are made at a finish: a coarser one's windows pass the ring.)
+        let side = SIDE as usize;
+        assert_eq!(
+            level_areas(&book, (key, 0), side, GEOM),
+            level_areas(&all, (key, 0), side, GEOM)
+        );
+        assert_eq!(
+            level_slopes(&book, (key, 0), side),
+            level_slopes(&all, (key, 0), side)
+        );
+        // Past the ring: nothing held.
+        assert_eq!(
+            book.sample_at(key.face, 0, x0 + w, y0 + ring)
+                .filter(|z| *z != MISSING),
+            None
+        );
+    }
+    assert!(across > 0, "a ring past a face's edge");
+    assert!((wet_cells > 0) & (dry_cells > 0), "{wet_cells} {dry_cells}");
 }

@@ -45,7 +45,7 @@ use vd_terrain::fine::level::{FineLevel, LevelGeom};
 use vd_terrain::fine::read::FineBook;
 use vd_terrain::fine::stitch::Field;
 use vd_terrain::fine::tile::{
-    WaterLevels, decode_raw_water, decode_water_levels, finish_water, finish_water_runon,
+    FinishedRound, WaterLevels, decode_raw_water, decode_water_levels, finish_round, finish_water,
     input_word_of, owes_runon_fold, raw_field, water_planes, water_range_cut, water_range_record,
 };
 use vd_terrain::macro_lattice::MacroLattice;
@@ -208,13 +208,14 @@ enum Answer {
     ),
     /// A finished tile: its record and levels (and whether to store it), and the far rows of its nodes under or beside a lake
     /// (ruling B116 part 2), folded on the worker so the tick only keeps them — and its river list, decoded on the worker too
-    /// ([`rivers_of`]; its channels at their first read).
+    /// ([`rivers_of`]; its channels at their first read) — and a 128 m tile's far words' row, made with it ([`far_words_of`]).
     Finished(
         LKey,
         Option<(Vec<u8>, WaterLevels)>,
         bool,
         Vec<FarNode>,
         Option<TileRivers>,
+        Option<Vec<u8>>,
     ),
     /// ★ A 16 m tile's plants record's bytes (B386–B391), none where the tile did not read.
     Plants(TileKey, Option<Vec<u8>>),
@@ -238,6 +239,15 @@ struct Ctx {
     fill: Option<(Arc<Artifact>, Arc<Vec<f32>>)>,
     /// Whether the fill's top is the smooth one ([`crate::lowland_fill::smooth_top`]).
     smooth: bool,
+    /// ★ WHAT THE SOLVES READ FROM THE BODY'S CLIMATE RECORD (found 2026-12-22): set once, when the record is held — or when the body is
+    /// known to have none. Unset while the record is still being computed, and then no tile is solved ([`Ctx::solves_held`]): a channel's
+    /// water comes from the record's seasons, so a tile solved before the record would be stored for good, under the same key, with
+    /// other channels than its neighbours solved after it.
+    climate: std::sync::OnceLock<ClimateLaws>,
+}
+
+/// The laws read from the climate record ([`Ctx::climate`]); each is `None` where the body has no record, or its words leave it out.
+struct ClimateLaws {
     /// ★ THE RIVERS' LAWS' INPUTS (the rivers' bench, B341): the climate record, its wet climate, the node law's words and the year.
     rivers: Option<RiversCtx>,
     /// ★ THE PLANTS' LAWS (rulings B386–B391): their laws read once from the climate record and the charter, and the substance
@@ -265,6 +275,78 @@ impl Ctx {
             FineLevel::L1 => self.geoms[0],
             FineLevel::L2 => self.geoms[1],
         }
+    }
+
+    /// The rivers' laws, once the climate is held (none for a body without one).
+    fn rivers(&self) -> Option<&RiversCtx> {
+        self.climate.get()?.rivers.as_ref()
+    }
+
+    /// The plants' laws, once the climate is held (none for a body without one).
+    fn plants(&self) -> Option<&PlantsCtx> {
+        self.climate.get()?.plants.as_ref()
+    }
+
+    /// ★ WHETHER NO TILE MAY BE SOLVED NOW: the run's control ([`live_solves_held`]), or the body's climate record still owed
+    /// ([`Ctx::climate`]). The stored tiles are read back and served all the same.
+    fn solves_held(&self) -> bool {
+        live_solves_held() || self.climate.get().is_none()
+    }
+}
+
+/// ★ THE DOOR THE BODY'S CLIMATE COMES IN BY (found 2026-12-22): the realm's shard lands its climate record here once — with the other
+/// sources where the store held it, else on the tick a record computed again over a stored world lands.
+///
+/// **Example.** A new build changes the climate record's version. The home planet's shard starts, reads its ground from its store and
+/// serves it at once; a tile nobody solved yet waits. Eight minutes later the record is ready, it lands here, and the waiting tiles are
+/// solved with their rivers — the same tiles every other start gives.
+#[derive(Clone, bevy_ecs::prelude::Resource)]
+pub struct FineClimate(Arc<Ctx>);
+
+impl FineClimate {
+    /// The body's climate record and the words it was solved from, or `None` for a body that has no climate. The first landing stands.
+    pub fn land(
+        &self,
+        climate: Option<(
+            Arc<vd_terrain::sea_wind::SeaWind>,
+            vd_terrain::solve::SolveWords,
+        )>,
+    ) {
+        let started = std::time::Instant::now();
+        let (body, sea_m) = (&self.0.body, self.0.artifact.sea_m);
+        let plants = climate.as_ref().and_then(|(record, words)| {
+            let sub = vd_terrain::substance::SubstanceWords {
+                age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                ..vd_terrain::substance::SubstanceWords::of(words)
+            };
+            vd_terrain::plants::field::FieldLaws::new(body, record, (words, &sub), sea_m).map(
+                |laws| PlantsCtx {
+                    laws: Arc::new(laws),
+                    words: sub,
+                },
+            )
+        });
+        // ★ The rivers' bench (B341): its switches set before the first solve; the record's seasons where the law is asked.
+        let rivers_on =
+            crate::lowland_fill::rivers_bench() & vd_terrain::fine::carve::RIVERS_HYDRAULICS != 0;
+        let rivers = climate.filter(|_| rivers_on).and_then(|(record, words)| {
+            let sub = vd_terrain::substance::SubstanceWords::of(&words);
+            vd_terrain::substance::WetClimate::new(&record, &sub).map(|wet| RiversCtx {
+                record,
+                wet,
+                words: sub,
+                year_s: words.year_s as f64,
+            })
+        });
+        let laws = ClimateLaws { rivers, plants };
+        tracing::info!(
+            rivers = laws.rivers.is_some(),
+            plants = laws.plants.is_some(),
+            millis = started.elapsed().as_secs_f64() * 1000.0,
+            first = self.0.climate.get().is_none(),
+            "the fine tiles' laws are read from the body's climate: their solves begin (B341, B386–B391)"
+        );
+        let _ = self.0.climate.set(laws);
     }
 }
 
@@ -357,8 +439,8 @@ fn solve_game(
         _ => match &ctx.fill {
             // ★ THE WORLD MOVE (ruling B350): the 128 m channels by the rivers' laws, the seasons from the climate record, on the
             // alluvial fill laid back over the bedrock where the world holds one.
-            fill if ctx.rivers.is_some() => {
-                let r = ctx.rivers.as_ref()?;
+            fill if ctx.rivers().is_some() => {
+                let r = ctx.rivers()?;
                 let seasons = vd_terrain::fine::hydraulics::RecordSeasons {
                     wet: &r.wet,
                     record: &r.record,
@@ -477,7 +559,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                     checked = Some((Arc::clone(&levels), t.spills));
                     (t.side, t.quarters, t.water, t.river_share, t.links)
                 }),
-                (FineLevel::L2, Some(book)) => match ctx.rivers.as_ref() {
+                (FineLevel::L2, Some(book)) => match ctx.rivers() {
                     // ★ THE RIVERS' BENCH (B341): the 16 m channels by the rivers' laws, the seasons from the climate record.
                     Some(r) => {
                         let seasons = vd_terrain::fine::hydraulics::RecordSeasons {
@@ -542,14 +624,20 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                 std::array::from_fn(|k| block[k].as_ref().map(|(_, f)| &f[p]))
             };
             // ★ THE RUN-ON FOLD (ruling B377): a 128 m tile's levels 2–5 carry the count of their finest cells in each run-on
-            // class, routed over the finished square and its neighbours' finished ground round it (`finish_water_runon`); the
-            // 16 m level's records keep the older forms.
-            let (levels, fold) = match level {
-                FineLevel::L1 => match finish_water_runon(slots, plane(1), plane(2), geom) {
-                    Some((levels, fold)) => (Some(levels), Some(fold)),
-                    None => (None, None),
-                },
-                FineLevel::L2 => (finish_water(slots, plane(1), plane(2), geom), None),
+            // class, routed over the finished square and its neighbours' finished ground round it ([`FinishedRound`]) — and its FAR
+            // WORDS are made from the same ground (ruling B399); the 16 m level's records keep the older forms.
+            let (levels, fold, words) = match level {
+                FineLevel::L1 => {
+                    let ring = vd_terrain::plants::far_words::words_ring(1usize << geom.shift);
+                    match finish_round(slots, plane(1), plane(2), geom, ring as i64) {
+                        Some(round) => {
+                            let (fold, words) = (round.runon_fold(), far_words_of(ctx, &round));
+                            (Some(round.levels), Some(fold), words)
+                        }
+                        None => (None, None, None),
+                    }
+                }
+                FineLevel::L2 => (finish_water(slots, plane(1), plane(2), geom), None, None),
             };
             // ★ THE FINISHED TILE'S RIVER LIST (B341 step 2): the nine raw lists joined by each cell's raster; none where no raw
             // solve has one (the record then the older form, byte for byte).
@@ -581,7 +669,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             });
             let far = far_rows_of(ctx, lk, out.as_ref().map(|(_, l)| l));
             let rivers = out.as_ref().and_then(|(record, _)| rivers_of(record));
-            Answer::Finished(lk, out, true, far, rivers)
+            Answer::Finished(lk, out, true, far, rivers, words)
         }
         Job::LoadFinished(lk @ (level, _), bytes) => {
             let ts = ctx.geom(level).ts;
@@ -590,7 +678,9 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                 .map(|(_, levels)| levels);
             let far = far_rows_of(ctx, lk, levels.as_ref());
             let rivers = levels.as_ref().and_then(|_| rivers_of(&bytes));
-            Answer::Finished(lk, levels.map(|levels| (bytes, levels)), false, far, rivers)
+            // (A stored tile's words stand in the store beside it.)
+            let levels = levels.map(|levels| (bytes, levels));
+            Answer::Finished(lk, levels, false, far, rivers, None)
         }
     }
 }
@@ -649,10 +739,9 @@ fn refresh_stale(store: &mut dyn Store, at: &FineAt, fresh: &[u8]) -> bool {
     }
 }
 
-/// [`work`], timed into `meter` by the job's kind.
 /// ★ A 16 m TILE'S PLANTS RECORD (B386–B391): its plane and its plants by the law (`vd_terrain::plants::record`), coded.
 fn plants_work(ctx: &Ctx, (key, threads): (TileKey, usize), book: &FineBook) -> Answer {
-    let bytes = ctx.plants.as_ref().and_then(|p| {
+    let bytes = ctx.plants().and_then(|p| {
         let mut field = vd_terrain::plants::field::LawField::new(
             Arc::clone(&p.laws),
             (&ctx.lattice, &*ctx.artifact),
@@ -665,6 +754,29 @@ fn plants_work(ctx: &Ctx, (key, threads): (TileKey, usize), book: &FineBook) -> 
     Answer::Plants(key, bytes)
 }
 
+/// ★ A 128 m TILE'S FAR WORDS AT ITS FINISH (ruling B399: the planet's shard computes them;
+/// `vd_terrain::plants::far_words::words_at_finish`): what a far rung draws at each of its cells, from the ground the finish draws.
+/// `None` for a body without the plants' laws or the rock record, or where the row cannot be made (said once a tile: such a tile
+/// serves its far copies by the older reading).
+fn far_words_of(ctx: &Ctx, round: &FinishedRound) -> Option<Vec<u8>> {
+    let plants = ctx.plants()?;
+    let columns = vd_terrain::structure::LazyRecord::of(&ctx.artifact, &ctx.lattice)?;
+    let outcrop = vd_terrain::structure::OutcropLaws::of(&ctx.body);
+    let mut field = vd_terrain::plants::field::LawField::new(
+        Arc::clone(&plants.laws),
+        (&ctx.lattice, &*ctx.artifact),
+        plants.words,
+        ctx.artifact.sea_m,
+    );
+    let words =
+        vd_terrain::plants::far_words::words_at_finish(&mut field, (&columns, &outcrop), round);
+    if words.is_none() {
+        tracing::warn!(tile = ?round.key, "a finished tile's far words could not be made");
+    }
+    words
+}
+
+/// [`work`], timed into `meter` by the job's kind.
 fn timed_work(ctx: &Ctx, job: Job, meter: &FineMeter) -> Answer {
     let (done, nanos) = match &job {
         Job::Solve(..) | Job::Round(..) | Job::Plain(..) => {
@@ -889,17 +1001,14 @@ impl GroundBook {
 
 impl FineWork {
     /// A provider over `artifact` with `threads` workers (none: the work runs on the tick's thread). `None` where the
-    /// body has no lattice, its rung-7 cells do not nest in its nodes, or the level does not apply to it.
+    /// body has no lattice, its rung-7 cells do not nest in its nodes, or the level does not apply to it. It serves the stored
+    /// tiles at once and solves none until the body's climate lands ([`FineWork::climate`]).
     #[must_use]
     pub fn new(
         realm: RealmId,
         body: BodyDefinition,
         artifact: Arc<Artifact>,
         threads: usize,
-        climate: Option<(
-            Arc<vd_terrain::sea_wind::SeaWind>,
-            vd_terrain::solve::SolveWords,
-        )>,
     ) -> Option<FineWork> {
         let lattice = body.macro_lattice()?;
         let geoms = [
@@ -929,33 +1038,6 @@ impl FineWork {
         let smooth = crate::lowland_fill::smooth_top(fill.is_some() & !bench_fill);
         // ★ The hillslope bench's switches set in the generator before the first solve on this host (B253).
         let _ = crate::lowland_fill::hillslope_bench();
-        // ★ The rivers' bench (B341): its switches set before the first solve; the record's seasons where the law is asked.
-        let rivers_on =
-            crate::lowland_fill::rivers_bench() & vd_terrain::fine::carve::RIVERS_HYDRAULICS != 0;
-        let plants = climate.as_ref().and_then(|(record, words)| {
-            let sub = vd_terrain::substance::SubstanceWords {
-                age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
-                ..vd_terrain::substance::SubstanceWords::of(words)
-            };
-            vd_terrain::plants::field::FieldLaws::new(&body, record, (words, &sub), artifact.sea_m)
-                .map(|laws| PlantsCtx {
-                    laws: Arc::new(laws),
-                    words: sub,
-                })
-        });
-        tracing::info!(
-            plants = plants.is_some(),
-            "the plants' laws: read for the 16 m tiles' records (B386–B391)"
-        );
-        let rivers = climate.filter(|_| rivers_on).and_then(|(record, words)| {
-            let sub = vd_terrain::substance::SubstanceWords::of(&words);
-            vd_terrain::substance::WetClimate::new(&record, &sub).map(|wet| RiversCtx {
-                record,
-                wet,
-                words: sub,
-                year_s: words.year_s as f64,
-            })
-        });
         let ctx = Arc::new(Ctx {
             body,
             lattice,
@@ -965,8 +1047,7 @@ impl FineWork {
             form_shares,
             fill,
             smooth,
-            rivers,
-            plants,
+            climate: std::sync::OnceLock::new(),
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
@@ -1067,6 +1148,12 @@ impl FineWork {
             })),
             meter,
         })
+    }
+
+    /// The door the body's climate lands by ([`FineClimate`]): no tile is solved before it.
+    #[must_use]
+    pub fn climate(&self) -> FineClimate {
+        FineClimate(Arc::clone(&self.ctx))
     }
 
     /// The work's meter, shared (see [`FineMeter`]).
@@ -1680,7 +1767,7 @@ impl FineWork {
                 }
                 continue;
             }
-            if Self::busy(state) >= threads || live_solves_held() {
+            if Self::busy(state) >= threads {
                 continue;
             }
             if n == 0 && others.is_empty() {
@@ -1938,8 +2025,16 @@ impl FineTiles for FineWork {
                         },
                     );
                 }
-                Answer::Finished(key, out, store_it, far, rivers) => {
+                Answer::Finished(key, out, store_it, far, rivers, words) => {
                     state.in_flight.remove(&(key, true));
+                    // ★ ITS FAR WORDS, made with it (ruling B399), stored and served beside it from now on.
+                    if let Some(row) = words.filter(|_| out.is_some()) {
+                        if let Some(store) = store.as_deref_mut() {
+                            write_fine_record(store, &self.words_at(key), &row);
+                            wrote = true;
+                        }
+                        state.far_words.insert(key, Some(Arc::new(row)));
+                    }
                     // ★ AN ADVANCE TILE NO VIEW READS FINER THAN ITS FAR COPIES (B215 step 2): only its far copies are
                     // kept, held for the views that read them.
                     let ahead = key.0 == FineLevel::L1 && state.ahead_all.contains(&key.1);
@@ -2063,7 +2158,7 @@ impl FineTiles for FineWork {
                 .flat_map(|rank| fresh.iter().filter_map(move |list| list.get(rank).copied()))
                 .collect();
         }
-        state.plants_want = if self.ctx.plants.is_some() {
+        state.plants_want = if self.ctx.plants().is_some() {
             let mut once = BTreeSet::new();
             state
                 .plants_near
@@ -2301,6 +2396,11 @@ impl FineTiles for FineWork {
             if Self::busy(state) >= limit {
                 continue;
             }
+            // ★ A 128 m TILE'S FINISH WAITS FOR THE BODY'S CLIMATE as its solve does ([`Ctx::climate`]): its far words are made with it
+            // ([`far_words_of`]), so a tile finished from stored raws before the record would stand without them for good.
+            if key.0 == FineLevel::L1 && self.ctx.climate.get().is_none() {
+                continue;
+            }
             let block = self.block_of(key);
             if block.iter().flatten().all(|b| state.raw.contains_key(b)) {
                 let slots =
@@ -2334,6 +2434,11 @@ impl FineTiles for FineWork {
                     continue;
                 }
                 state.unstored.insert((raw, false));
+                // ★ THE ONE GATE OF EVERY SOLVE ([`Ctx::solves_held`]): a tile the store does not hold waits here, its lakes' rounds not
+                // begun, while the body's climate is owed (or the run holds the solves).
+                if self.ctx.solves_held() {
+                    continue;
+                }
                 // ★ THE LAKES FIRST (ruling B115): a 128 m tile solves once every lake in its domain has its fine level;
                 // meanwhile those lakes' rounds take the free threads.
                 let levels = if raw.0 == FineLevel::L1 {
@@ -2377,9 +2482,6 @@ impl FineTiles for FineWork {
                     state.raw.insert(raw, field);
                     continue;
                 }
-                if live_solves_held() {
-                    continue;
-                }
                 state.in_flight.insert((raw, false));
                 let book = (raw.0 == FineLevel::L2).then(|| Arc::clone(&state.books[0]));
                 Self::submit(
@@ -2393,7 +2495,7 @@ impl FineTiles for FineWork {
         // ★ THE PLANTS (rulings B386–B391; the plants' design §9a step 2): each finished 16 m tile the shard holds, once the 16 m
         // tiles two rings round it are held (its plane and its neighbours' read their own rings), gets its plants record — read
         // back where stored, else made on a thread the ground's own work leaves free.
-        if self.ctx.plants.is_some() {
+        if self.ctx.plants().is_some() {
             let wanted: Vec<TileKey> = state
                 .plants_want
                 .iter()
@@ -2548,7 +2650,7 @@ impl FineTiles for FineWork {
             .collect();
         self.hold(&named);
         // ★ The 16 m tiles within the standing trees' reach of this view, the nearest first (B393: their plants wanted).
-        if self.ctx.plants.is_some() {
+        if self.ctx.plants().is_some() {
             let near: Vec<TileKey> = named
                 .iter()
                 .filter(|((level, ..), _)| *level == FineLevel::L2.id())
@@ -2684,5 +2786,124 @@ impl FineTiles for FineWork {
         let parts = self.wire_parts(key, &range);
         state.wire.insert((key, lo, hi), Arc::clone(&parts));
         Some(parts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vd_sim::io::mem::MemStore;
+    use vd_terrain::artifact::{ARTIFACT_VERSION, Row};
+    use vd_terrain::home::{home_moon, home_moon_solve_words};
+    use vd_terrain::sea_wind::SeaWind;
+
+    /// A stated world over the home moon's lattice (no solve): every node 400 m over a sea at nought, no lake.
+    fn stated() -> (BodyDefinition, Arc<Artifact>) {
+        let body = home_moon().with_sea_m(Some(0));
+        let edge = body.macro_lattice().expect("a lattice").edge;
+        let nodes = 6 * edge as usize * edge as usize;
+        let row = Row {
+            z_m: 400,
+            water_m: vd_terrain::artifact::DRY_M,
+            ..Row::default()
+        };
+        let artifact = Artifact {
+            edge,
+            version: ARTIFACT_VERSION,
+            sea_m: 0,
+            rows: vec![row; nodes],
+            pyramid: Vec::new(),
+            pyramid_water: Vec::new(),
+            coast: vec![0; nodes.div_ceil(4)],
+            lakes: Vec::new(),
+            structure: Vec::new(),
+        };
+        (body, Arc::new(artifact))
+    }
+
+    /// A climate record of one season and one air everywhere, over a grid of `rows` bands.
+    fn even_climate(rows: u32) -> SeaWind {
+        let n = (2 * rows * rows) as usize;
+        SeaWind {
+            rows,
+            east_cms: vec![300; n],
+            north_cms: vec![0; n],
+            speed_cms: vec![300; n],
+            seasons: 1,
+            cover: vec![128; n],
+            season_east_cms: vec![300; n],
+            season_north_cms: vec![0; n],
+            synoptic_m: 1_500_000,
+            season_base_m: vec![800; n],
+            season_spread_m: vec![100; n],
+            season_depth_m: vec![1_000; n],
+            season_top_spread_m: vec![100; n],
+            season_t_k: vec![100; n],
+            season_sun_w_m2: vec![200; n],
+            rh: vec![180; n],
+            season_rain_share: vec![255; n],
+            season_pet_share: vec![255; n],
+            season_adiabatic: vec![128; n],
+        }
+    }
+
+    /// One view 2 m over the stated ground, and the tick that serves it.
+    fn look(work: &FineWork, body: &BodyDefinition, store: &mut MemStore) {
+        assert!(
+            !work
+                .want([0.0, 0.0, 1.0], body.radius_m() + 402.0)
+                .is_empty()
+        );
+        work.tick(Some(store));
+    }
+
+    /// ★ NO TILE IS SOLVED BEFORE THE BODY'S CLIMATE IS HELD (found 2026-12-22): a shard that serves its stored ground while its
+    /// climate record is computed again starts no solve — a tile solved then would be stored with other channels than every later
+    /// one — and the first tick after the record lands starts them, the rivers' and the plants' laws in hand.
+    ///
+    /// **Example.** The home planet's shard starts on a new build: for the ten minutes its climate takes, a player reads the stored
+    /// valley as it is; the 16 m tile nobody visited before is solved after them, with its creek.
+    #[test]
+    fn no_tile_is_solved_before_the_climate_lands() {
+        let (body, artifact) = stated();
+        let work =
+            FineWork::new(RealmId::Planet(41), body, artifact, 1).expect("the level applies");
+        let mut store = MemStore::default();
+        for _ in 0..3 {
+            look(&work, &body, &mut store);
+        }
+        assert!(work.meter().reasons.load(Ordering::Relaxed) > 0);
+        assert_eq!(work.progress(), (0, 0, 0));
+        assert!(work.ctx.rivers().is_none());
+        assert!(work.ctx.plants().is_none());
+        let words = vd_terrain::solve::SolveWords {
+            mu_q8: Some(29 << 8),
+            p_surf_pa: Some(101_325),
+            scale_height_m: Some(8_400),
+            year_s: 365 * 86_400,
+            ..home_moon_solve_words()
+        };
+        work.climate()
+            .land(Some((Arc::new(even_climate(8)), words)));
+        assert!(work.ctx.rivers().is_some());
+        assert!(work.ctx.plants().is_some());
+        // The first landing stands: a later one with nothing takes no law away.
+        work.climate().land(None);
+        assert!(work.ctx.rivers().is_some());
+        look(&work, &body, &mut store);
+        assert_eq!(work.progress().2, 1);
+    }
+
+    /// A body that has no climate at all is told so, and its tiles are solved without the laws a climate feeds.
+    #[test]
+    fn a_body_without_a_climate_solves_at_once() {
+        let (body, artifact) = stated();
+        let work =
+            FineWork::new(RealmId::Planet(41), body, artifact, 1).expect("the level applies");
+        let mut store = MemStore::default();
+        work.climate().land(None);
+        assert!(work.ctx.rivers().is_none());
+        look(&work, &body, &mut store);
+        assert_eq!(work.progress().2, 1);
     }
 }

@@ -98,6 +98,8 @@ fn species_rgb(s: Species) -> [u8; 3] {
         Species::HolmOak => [150, 120, 40],
         Species::TropicalEvergreen => [20, 90, 30],
         Species::TropicalPioneer => [140, 200, 90],
+        Species::DwarfPine => [60, 110, 80],
+        Species::Willow => [170, 180, 110],
     }
 }
 

@@ -5,14 +5,18 @@
 //! 2026-12-14 at 3 000 km: every texel past the 25 row tiles held drew no canopy word, and the row square's straight edges stood
 //! across the land as the far rungs' rectangles (the canopy law off at every rung, they vanish).
 //!
-//! The planet's shard (today the tool `examples/far_ground.rs`) folds what a texel would draw — the canopy law's parts over the
-//! solved ground's samples (each far copy's 512 m cell, its run-on classes, its height and its dry share: [`LawField::class_parts`],
-//! the client's own reading at rung 12) and the facts its nodes give the words ([`LawField::node_canopy`]: the stands by the water,
-//! the shrubs' code, the open ground's form, the green seasons) — into the far shares' cells ([`FIRST_LEVEL`]: 4 × 4 nodes), one
-//! cell a set of bytes ([`PLANES`]). A far texel reads its four cells round its centre at the level its span spans, as the far
-//! shares are read, and draws the words a texel there would draw.
+//! The planet's shard (today the tool `examples/far_ground.rs`) folds what the rungs before draw — each solved tile's own FAR WORDS
+//! ([`crate::plants::far_words`], the plants of rung 12's geometry cells) over their land — and the facts its nodes give the words
+//! ([`LawField::node_canopy`]: the stands by the water, the shrubs' code, the open ground's form, the green seasons) into the far
+//! shares' cells ([`FIRST_LEVEL`]: 4 × 4 nodes), one cell a set of bytes ([`PLANES`]). A far texel reads its four cells round its
+//! centre at the level its span spans, as the far shares are read, and draws the words a texel there would draw.
 //!
-//! **Example.** A 32 km cell of a temperate hill country: 4 096 samples answered of 4 096, the trees 0.62, the open green 0.18, the
+//! ★ ONE SOURCE AT EVERY RUNG (2026-12-22, ruling B419's wave): the parts were the canopy law read again over the copies' run-on
+//! classes with the node's mean rock taken from the trees — another rule than the words' own, which lay each cell's rock and leave
+//! the trees its soil — so the farthest rungs would have stood by another law than rung 12. The words' land-weighted mean is what
+//! rung 12 draws, only coarser (ruling B227).
+//!
+//! **Example.** A 32 km cell of a temperate hill country: 4 096 land cells of 4 096, the trees 0.62, the open green 0.18, the
 //! beeches 70 % of the stems and the firs the rest, the grass the open ground's form on every node, green in seasons 2–5.
 
 #![allow(
@@ -25,13 +29,14 @@ use vd_seed::bend::Face;
 use crate::far_shares::{cells_per_edge, last_level};
 use crate::fine::coder;
 use crate::macro_lattice::MacroLattice;
-use crate::plants::field::{ClassParts, NodeCanopy, SHRUB_H_SCALE_M};
+use crate::plants::far_words::{self, Word};
+use crate::plants::field::{NodeCanopy, SHRUB_H_SCALE_M};
 use crate::substance::LIFE_FORMS;
 
 /// The finest level: the far shares' own (cells of 4 × 4 nodes).
 pub const FIRST_LEVEL: u32 = crate::far_shares::FIRST_LEVEL;
 
-/// The share of the cell's samples the law answered (255ths) — the parts' weight.
+/// The land's share of the cell's samples (255ths) — the parts' weight.
 pub const HELD: usize = 0;
 /// The trees' canopy (the soil the landslides leave).
 pub const TREES: usize = 1;
@@ -111,18 +116,23 @@ pub struct Mix {
 }
 
 impl Mix {
-    /// One sample's parts (weight one); a sample the law did not answer adds nothing.
-    pub fn add_sample(&mut self, p: &ClassParts) {
+    /// One land cell's far word (weight one): its plants as rung 12 draws them.
+    pub fn add_word(&mut self, w: &Word) {
         self.held += 1.0;
-        for (s, v) in self
-            .parts
-            .iter_mut()
-            .zip([p.trees, p.open, p.herbs, p.grass, p.shrubs])
-        {
-            *s += v;
+        for (s, plane) in self.parts.iter_mut().zip([
+            far_words::TREES,
+            far_words::OPEN,
+            far_words::HERBS,
+            far_words::GRASS,
+            far_words::SHRUBS,
+        ]) {
+            *s += share(w[plane]);
         }
-        self.shrub_h += p.shrubs * p.shrub_h;
-        self.wet += f64::from(u8::from(p.wet && p.shrubs > 0.0));
+        let shrubs = share(w[far_words::SHRUBS]);
+        self.shrub_h += shrubs * share(w[far_words::SHRUB_H]) * SHRUB_H_SCALE_M;
+        if shrubs > 0.0 {
+            self.wet += share(w[far_words::WET]);
+        }
     }
 
     /// One node's facts (weight one).
@@ -492,100 +502,51 @@ impl FarCanopy {
     }
 }
 
-/// A tile's level as [`tile_canopy`] reads it: its heights, its wet marks and its run-on counts (none in an older form).
-pub type TilePlanes<'a> = (
-    &'a [i32],
-    &'a [i32],
-    Option<&'a [[u32; crate::fine::runon::CLASSES]]>,
-);
+/// A tile's level as [`tile_canopy`] reads it: its heights, its wet marks and its far words (none where the tile holds no row of
+/// them).
+pub type TilePlanes<'a> = (&'a [i32], &'a [i32], Option<&'a [Word]>);
 
-/// ★ ONE SOLVED 128 m TILE'S SHARE OF THE FAR CANOPY (ruling B398 step 4): at its level `k` (the far copies' first, 512 m cells on
-/// the home planet) each cell's canopy law over its run-on classes ([`crate::plants::field::LawField::class_parts`]: its height,
-/// its dry share, each class at its representative area in 16 m cells — the client's own reading of a far copy at rung 12, B377),
-/// under the four nodes about the cell; and each of the tile's nodes' facts ([`crate::plants::field::LawField::node_canopy`]) —
-/// gathered by the far canopy's finest cell each falls in (a tile covers whole cells: four on the home planet). `heights` in
-/// quarter metres over the sea, `wet` the wet marks, `classes` the cells' run-on counts — or none (a record of an older form): then
-/// each cell is the law at its height alone, one cell of upslope and dry, the client's own reading of such a far copy (B303).
+/// ★ ONE SOLVED 128 m TILE'S SHARE OF THE FAR CANOPY (ruling B398 step 4): the far words of its level `k` (the far copies' first,
+/// 512 m cells on the home planet) over the level's land ([`far_words::mask`]), each land cell one sample; and each of the tile's
+/// nodes' facts ([`crate::plants::field::LawField::node_canopy`]) — gathered by the far canopy's finest cell each falls in (a tile
+/// covers whole cells: four on the home planet). `heights` in quarter metres over the sea, `wet` the wet marks; a tile without words
+/// gives its nodes' facts alone.
 #[must_use]
 pub fn tile_canopy(
     field: &mut crate::plants::field::LawField<'_>,
     key: crate::fine::l1::TileKey,
-    (heights, wet, classes): TilePlanes<'_>,
+    (heights, wet, words): TilePlanes<'_>,
     k: u32,
     geom: crate::fine::level::LevelGeom,
 ) -> Vec<(usize, Mix)> {
-    use crate::fine::level::FineLevel;
-    use crate::fine::stitch::MISSING;
     let lattice = field.lattice();
     let side = (1usize << geom.ts) >> k;
     let per = (1usize << geom.shift) >> k;
     if per == 0
         || heights.len() < side * side
         || wet.len() < side * side
-        || classes.is_some_and(|c| c.len() < side * side)
+        || words.is_some_and(|w| w.len() < side * side)
     {
         return Vec::new();
     }
-    // A class's area in 16 m cells: the level's own cells' 4^(rung − the 16 m rung), as the client's reading counts it.
-    let to_16 =
-        f64::from(1u32 << (2 * u32::from(geom.level.rung().saturating_sub(FineLevel::L2.rung()))));
-    let rung = geom.level.rung() + k as u8;
     let base = (
         key.tx << (geom.ts - geom.shift),
         key.ty << (geom.ts - geom.shift),
     );
-    let full = f64::from(crate::fine::tile::WET_FULL);
     let mut mixes: std::collections::BTreeMap<usize, Mix> = std::collections::BTreeMap::new();
-    for cy in 0..side {
-        for cx in 0..side {
-            let c = cy * side + cx;
-            if heights[c] == MISSING {
+    if let Some(words) = words {
+        for (c, (word, land)) in words.iter().zip(far_words::mask(heights, wet)).enumerate() {
+            if !land {
                 continue;
             }
-            let z = f64::from(heights[c]) / 4.0;
-            let (dry, shares): (f64, Vec<(f64, f64)>) = match classes {
-                Some(classes) => {
-                    let counts = classes[c];
-                    let total: u32 = counts.iter().sum();
-                    if total == 0 {
-                        continue;
-                    }
-                    (
-                        1.0 - (f64::from(wet[c]) / full).clamp(0.0, 1.0),
-                        counts
-                            .iter()
-                            .enumerate()
-                            .map(|(b, n)| {
-                                (
-                                    f64::from(*n) / f64::from(total),
-                                    crate::fine::runon::class_area(b) * to_16,
-                                )
-                            })
-                            .collect(),
-                    )
-                }
-                None => (1.0, vec![(1.0, 1.0)]),
-            };
-            let nodes: Vec<(f64, u32)> = crate::forest::nodes_around(
-                lattice,
-                key.face,
-                rung,
-                (
-                    (key.tx << (geom.ts - k)) + cx as i32,
-                    (key.ty << (geom.ts - k)) + cy as i32,
-                ),
-            )
-            .iter()
-            .map(|&(n, w)| (w.to_f64(), n))
-            .collect();
-            let Some(parts) = field.class_parts((z, dry), &shares, &nodes) else {
-                continue;
-            };
-            let (i, j) = (base.0 + (cx / per) as i32, base.1 + (cy / per) as i32);
+            let (i, j) = (
+                base.0 + (c % side / per) as i32,
+                base.1 + (c / side / per) as i32,
+            );
             mixes
                 .entry(cell_index(lattice.edge, key.face, i as u32, j as u32))
                 .or_default()
-                .add_sample(&parts);
+                .add_word(word);
         }
     }
     let nodes = side / per;
@@ -643,16 +604,17 @@ mod tests {
         crate::home::home_moon().macro_lattice().expect("a lattice")
     }
 
-    fn parts(trees: f64, shrubs: f64, wet: bool) -> ClassParts {
-        ClassParts {
-            trees,
-            open: 0.2,
-            herbs: 0.3,
-            grass: 0.1,
-            shrubs,
-            wet,
-            shrub_h: 1.5,
-        }
+    /// A cell's far word: its trees and shrubs, the shrubs 1.5 m tall and wet or not, the open ground's green 0.2.
+    fn a_word(trees: f64, shrubs: f64, wet: bool) -> Word {
+        let mut w = [0u8; far_words::PLANES];
+        w[far_words::TREES] = byte(trees);
+        w[far_words::OPEN] = byte(0.2);
+        w[far_words::HERBS] = byte(0.3);
+        w[far_words::GRASS] = byte(0.1);
+        w[far_words::SHRUBS] = byte(shrubs);
+        w[far_words::SHRUB_H] = byte(1.5 / SHRUB_H_SCALE_M);
+        w[far_words::WET] = byte(f64::from(u8::from(wet)));
+        w
     }
 
     fn node(code: u8, stems: f64, broad: bool, form: usize, mask: u32) -> NodeCanopy {
@@ -670,8 +632,8 @@ mod tests {
     #[test]
     fn a_cells_mix_reads_back_its_means() {
         let mut mix = Mix::default();
-        mix.add_sample(&parts(0.6, 0.0, false));
-        mix.add_sample(&parts(0.2, 0.4, true));
+        mix.add_word(&a_word(0.6, 0.0, false));
+        mix.add_word(&a_word(0.2, 0.4, true));
         mix.add_node(&node(3, 300.0, true, 3, 0b110));
         mix.add_node(&node(1, 100.0, false, 3, 0b100));
         let cell = mix.cell(2.0, 2.0);
@@ -704,7 +666,7 @@ mod tests {
         let mut cells = vec![[0u8; PLANES]; 6 * n * n];
         let mut mix = Mix::default();
         for _ in 0..4 {
-            mix.add_sample(&parts(0.5, 0.0, false));
+            mix.add_word(&a_word(0.5, 0.0, false));
             mix.add_node(&node(3, 200.0, true, 3, 0b11));
         }
         let at = cell_index(edge, Face::PosZ, 0, 0);

@@ -2485,30 +2485,39 @@ pub struct Terrain {
 
 /// ★ THE SEASON (rulings B155, B157), once a frame after the placements: the sky body's place from its star system's origin
 /// (where the almanac's star stands) and its pole, in the system's own axes (which do not turn), read by the season's reader
-/// (the orbit's normal off that place's motion, then the sun's angle along the orbit from the equinox's node); a bench's held
-/// season stands in for the sky's. The clouds read it (`clouds::publish_cloud_frame`), and the lane's builders read its step
-/// on the sky body's record for the waves' wind.
-pub(crate) fn read_season(terrain: Option<ResMut<Terrain>>) {
+/// (the orbit's normal off that place's motion, then the sun's angle along the orbit from the equinox's node; held through a
+/// gap in the window's rows); a bench's held season stands in for the sky's. The clouds read it
+/// (`clouds::publish_cloud_frame`), and the lane's builders read its step on the sky body's record for the waves' wind.
+pub(crate) fn read_season(terrain: Option<ResMut<Terrain>>, clock: Res<Time<Real>>) {
     let Some(mut terrain) = terrain else {
         return;
     };
     let sky = terrain
-        .sky_placement()
+        .sky_realm
+        .zip(terrain.sky_placement())
         .zip(terrain.system_row)
         .zip(terrain.universe_seconds)
-        .map(|(((centre, facing), (origin, system)), now)| {
-            let to_system = system.inverse();
-            (
-                to_system * (centre - origin),
-                to_system * (facing * DVec3::Z),
-                now,
-            )
-        });
-    let held = sky
-        .and(terrain.config.cloud_season_deg)
-        .map(f64::to_radians);
-    let read = terrain.season_reader.read(sky);
-    terrain.season = held.or(read);
+        .map(
+            |(((body, (centre, facing)), (origin, system)), universe_s)| {
+                let to_system = system.inverse();
+                vd_client::season::SeasonSky {
+                    body,
+                    at: to_system * (centre - origin),
+                    pole: to_system * (facing * DVec3::Z),
+                    universe_s,
+                }
+            },
+        );
+    let seasons = terrain.sky_climate().map_or(1, |r| r.seasons.max(1));
+    let read = terrain
+        .season_reader
+        .read(sky, clock.elapsed_secs_f64(), seasons);
+    terrain.season = terrain
+        .config
+        .cloud_season_deg
+        .filter(|_| sky.is_some() || read.is_some())
+        .map(f64::to_radians)
+        .or(read);
     if let Some(realm) = terrain.sky_realm {
         let step = terrain
             .season

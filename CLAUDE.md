@@ -1608,6 +1608,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B425 (2026-12-21, "Build, marked fits"): THE STEADY TOP-COOLED CAPPED LAYER BUILT — the deck's sunlight by Slingo's droplet
     bands on the body's star spectrum, the vapour above by Lacis–Hansen (per-band filtering an interim), κ 130 and a₂ 60 MARKED;
     a decoupled deck no capped deck (the parcel law; its raised base owed); census, record version, pairs at three heights.
+    ★ B426 (2026-12-22, the owner on three looks from seven stands: "today, cured"): THE CLOUDS' LOOK IS TODAY'S WITH THE FOUR
+    CURES (no switch set) — B416's far/near switch was our own drawing, not the clouds' form (a near cloud could cover no more than
+    37 % of the sea and 42 % of the land; each sample lit as the mean column; the detail's mean lost at one level; a deep cloud's
+    shadow two to three times its water); THE THICKNESS LAW A BENCH SWITCH ONLY (`VD_CLOUDS_FORM=1`), PARKED WITH IT B422's stage 2
+    (the rain-made layers) and B425's raised base.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

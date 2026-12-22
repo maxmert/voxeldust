@@ -7319,6 +7319,16 @@ THE COVER — closed decks where the cover closes, open cumulus below — resear
 60 km and the ground, so a deck stays a deck at every height; CAHALAN'S `χ` STAYS in the far field (the share table's second
 channel, `cover_chi`); the bench views 15/16 and the visible cover's log kept as bench switches.
 
+★ **CORRECTION (2026-12-22, a measurement; no ruling changed).** This ruling's context was wrong in its last sentence. The separate
+cumulus cells were not the near field's FORM but its COVER: since C5 (2026-10-28) the near march could not ask its weather texture
+for more than some 37 % of the sea and 42 % of the land, whatever cover the climate gave, while the far field drew the whole of it.
+With the coverage read from what the columns show, and each near sample lit by its own column, today's clouds draw a closed deck
+where the climate asks for one, and the near field meets the far one: near ÷ far over the decks 0.56 → 1.14 from 1 100 km and 0.49 →
+1.12 from 1 600 km, the two fields' difference there 22.8 and 24.9 → 7.9 and 6.6 grey levels
+(`docs/investigation/2026-12-19/clouds_far_near_switch.md`, its last section). So the switch of ruling B416 is cured without a law
+of the clouds' form. The thickness law stays a bench switch (`VD_CLOUDS_FORM=1`); whether it is still wanted, and with it
+B418–B425's rest, was the owner's word: ruling B426.
+
 ## B418 — THE THICKNESS LAW COMPLETED ON THE BENCH; THE CUMULUS' STRAIGHT CRACKS CURED FIRST (2026-12-20)
 
 **Context** (`docs/investigation/2026-12-19/clouds_far_near_switch.md`, its bench section). Candidate A of the cloud-form
@@ -7420,3 +7430,17 @@ droplet bands on the body's own star spectrum, the vapour above by the climate's
 interim), κ 130 and a₂ 60 MARKED; a deck that decouples is no capped deck (its clouds by the parcel law; the raised base owed);
 then the census, the record's version, pairs at three heights.
 
+## B426 — TODAY'S CLOUDS, CURED, ARE THE CLOUDS' LOOK (2026-12-22; answers B416's cloud switch, amends B417–B418, parks B422's stage 2)
+
+**Context** (three looks from seven stands and the descent filmed before and after, the owner's page; the clouds note
+`docs/investigation/2026-12-19/clouds_far_near_switch.md`, its last section): the far/near switch was not the clouds' form but four
+faults of our own drawing — the near march could show no more than 37 % of the sea's and 42 % of the land's columns as cloud, lit
+each sample as if its column held the mean water, lost the detail's mean at one level of its reader, and counted a deep cloud's
+shadow two to three times. With the four cures a closed deck stays closed from 1 600 km to the ground, no part of the descent's film
+jumps by more than 1.6 of 255 levels, and a picture from 58 km takes the same time (29.1–29.5 ms against 28.6). The thickness law
+takes some 1.7 times as long, draws an even grey sky from the ground and leaves the open sea nearly without clouds until its stage 2.
+
+**Ruling** (the owner: **"today, cured"**): (1) THE DEFAULT CLOUDS ARE TODAY'S WITH THE FOUR CURES — what the client draws with no
+switch set; the climate record's version 15 is judged with them. (2) THE THICKNESS LAW STAYS A BENCH SWITCH (`VD_CLOUDS_FORM=1`),
+not worked on further: B417's and B418's near clouds' form is answered by the cures. (3) PARKED WITH IT: the rain-made layer clouds
+(B421, B422's stage 2), the decoupled deck's raised base and the vapour above a deck per band (B425).

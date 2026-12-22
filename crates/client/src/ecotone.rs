@@ -35,6 +35,7 @@ use vd_terrain::fine::l1::TileKey;
 use vd_terrain::fine::read::FineBook;
 use vd_terrain::fine::runon::{CLASSES, class_area, fold_levels};
 use vd_terrain::macro_lattice::MacroLattice;
+use vd_terrain::plants::sub_areas::{CoarseGround, ground_at, shares_under};
 use vd_terrain::soil::RIVER_WHOLE;
 use vd_terrain::solve::SolveWords;
 use vd_terrain::substance::ecotone::{self as eco, CellAir, PetLaw, Place};
@@ -724,9 +725,12 @@ fn w_col(k: usize) -> f64 {
     }
 }
 
+/// What the store was read on: the realm and its artifact with the late records landed under it.
+type StoreId = (RealmId, crate::artifact_book::ArtifactStamp);
+
 #[derive(Default)]
 struct Store {
-    id: Option<(RealmId, [u64; 2])>,
+    id: Option<StoreId>,
     laws: Option<(Arc<Laws>, Arc<vd_terrain::plants::field::FieldLaws>)>,
     tables: BTreeMap<u32, Arc<NodeShares>>,
     points: BTreeMap<u32, Forms>,
@@ -1112,7 +1116,7 @@ pub(crate) fn note_plane_made() {
 pub fn planes_ready(realm: RealmId, artifact: &ArtifactCache, keys: &[PlaneKey]) -> bool {
     let waiting: Vec<PlaneKey> = {
         let s = store();
-        let ours = s.id == Some((realm, artifact.head.digest));
+        let ours = s.id == Some((realm, artifact.stamp()));
         keys.iter()
             .copied()
             .filter(|key| {
@@ -1486,13 +1490,14 @@ const SRC_FAR_WORDS: usize = SRC_FAR_FOLD;
 #[derive(Clone, Copy, Debug)]
 enum Ground {
     One((f64, f64, Option<f64>, f64)),
-    /// ★ A COARSE CELL's ground (rulings B414–B415, the far design §19): its height, its OUTLET's whole upslope area (16 m cells),
-    /// its topsoil's capacity and its dry share — the law read over its 16 m sub-cells' side rows
-    /// ([`vd_terrain::plants::field::side_rows`]), as the generator's 128 m plane reads it.
-    Coarse((f64, f64, Option<f64>, f64)),
+    /// ★ A COARSE CELL's ground (rulings B414–B415, B419; the far design §19–20): its height, its OUTLET's whole upslope area (16 m
+    /// cells), its topsoil's capacity and its dry share, and its ground's slope with the width of the cells it is read on — the law
+    /// read over its 16 m cells' measured areas ([`shares_under`]), as the generator's 128 m plane reads it.
+    Coarse((f64, f64, Option<f64>, f64), CoarseGround),
     Classes {
         z: f64,
         dry: f64,
+        ground: CoarseGround,
         classes: [(f64, f64); CLASSES],
     },
     /// ★ THE FAR WORDS (ruling B399): the planet's shard's own answer of the canopy law at the far copy's cells round the place —
@@ -1505,8 +1510,8 @@ impl Ground {
     /// (A bench's reading: the height, the upslope area — the classes' weighted mean — and the dry share.)
     fn reading(self) -> (f64, f64, f64) {
         match self {
-            Ground::One((z, upslope, _, dry)) | Ground::Coarse((z, upslope, _, dry)) => (z, upslope, dry),
-            Ground::Classes { z, dry, classes } => {
+            Ground::One((z, upslope, _, dry)) | Ground::Coarse((z, upslope, _, dry), _) => (z, upslope, dry),
+            Ground::Classes { z, dry, classes, .. } => {
                 (z, classes.iter().map(|(w, a)| w * a).sum(), dry)
             }
             Ground::Words(_) => (f64::NAN, f64::NAN, f64::NAN),
@@ -1984,10 +1989,11 @@ impl Field<'_> {
             self.src_alt[1] += nocap;
             self.src_alt[2] += neither;
         }
-        // ★ (B376: the trees stand on the soil the landslides' rock leaves at every level — where no 16 m cell places the rock, the
-        // crowns the place's water holds gathered onto its soil: the rock sheds its rain onto the soil about it (the 16 m level's run-on
-        // counts the bare cells' water on the soil downslope), so the cover is the lesser of the law's `c` and the soil's share — never
-        // `c·(1 − bare)`, which MEASURED the far rungs 12–17 % brighter than the near ones at the glacier stand.)
+        // ★ (B376: the trees stand on the soil the landslides' rock leaves at every level. Where the place's own run-on is read
+        // (ruling B419) that water already counts what the rock sheds onto the soil about it: the crowns on the soil's share, as the
+        // generator's coarse cells lay them ([`vd_terrain::plants::placing::on_soil`]). Where only a height is held, no water is
+        // gathered: the lesser of the law's `c` and the soil's share — `c·(1 − bare)` there MEASURED the far rungs 12–17 % brighter
+        // than the near ones at the glacier stand. The far words stand on their soil already.)
         let bare = crate::substance::landslide_on().then(|| {
             let (mut sum, mut tot) = (0.0, 0.0);
             for &(w, nd) in nodes {
@@ -1996,7 +2002,13 @@ impl Field<'_> {
             }
             (sum / tot.max(1.0e-12)).clamp(0.0, 1.0)
         });
-        let on_soil = |c: f64| bare.map_or(c, |b| c.min(1.0 - b));
+        let on_soil = |c: f64| match (bare, &ground) {
+            (None, _) | (_, Ground::Words(_)) => c,
+            (Some(b), Ground::Coarse(..) | Ground::Classes { .. }) => {
+                c * vd_terrain::plants::placing::on_soil(c, b)
+            }
+            (Some(b), Ground::One(_)) => c.min(1.0 - b),
+        };
         // (A bench's reading, `VD_DEBUG_PLANTS_NONE`, ruling B377 §6.2: the fold's reading at the place against the run-on law's.)
         if bench {
             let last = self.src_last;
@@ -2066,10 +2078,11 @@ impl Field<'_> {
         })?;
         let r16 = vd_terrain::fine::level::FineLevel::L2.rung();
         let per = f64::from(1u32 << (2 * book.level().rung().saturating_sub(r16)));
+        let ground = ground_at(book, face, lo, (x >> lo, y >> lo));
         let mut crowns = 0.0;
         for (b, &n) in counts.iter().enumerate() {
             if n > 0 {
-                for (q, a) in vd_terrain::plants::field::side_rows(class_area(b) * per) {
+                for (q, a) in shares_under(ground, class_area(b) * per) {
                     let c = self.parts_on((z, a, None, dry), nodes).map_or(0.0, |p| p.0);
                     crowns += f64::from(n) / whole * q * c;
                 }
@@ -2084,20 +2097,20 @@ impl Field<'_> {
     fn parts_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, f64, f64, f64)> {
         match ground {
             Ground::One(g) => self.parts_on(g, nodes),
-            Ground::Coarse((z, outlet, cap, dry)) => {
+            Ground::Coarse((z, outlet, cap, dry), ground) => {
                 let mut sum = (0.0, 0.0, 0.0, 0.0);
-                for (w, a) in vd_terrain::plants::field::side_rows(outlet) {
+                for (w, a) in shares_under(ground, outlet) {
                     let p = self.parts_on((z, a, cap, dry), nodes)?;
                     sum = (sum.0 + w * p.0, sum.1 + w * p.1, sum.2 + w * p.2, sum.3 + w * p.3);
                 }
                 Some(sum)
             }
             Ground::Words(p) => Some((p[0], p[1], p[2], p[3])),
-            Ground::Classes { z, dry, classes } => {
+            Ground::Classes { z, dry, ground, classes } => {
                 let mut sum = (0.0, 0.0, 0.0, 0.0);
-                // ★ Each class a 128 m cell's whole area, read over its 16 m sub-cells' side rows.
+                // ★ Each class a 128 m cell's whole area, read over its 16 m cells' measured areas (ruling B419).
                 let classes = classes.iter().filter(|(w, _)| *w > 0.0).flat_map(|&(w, a)| {
-                    vd_terrain::plants::field::side_rows(a).map(move |(q, aq)| (w * q, aq))
+                    shares_under(ground, a).map(move |(q, aq)| (w * q, aq))
                 });
                 for (w, a) in classes {
                     if w > 0.0 {
@@ -2213,9 +2226,9 @@ impl Field<'_> {
     fn shrub_of(&mut self, ground: Ground, nodes: &[(f64, u32)]) -> Option<(f64, bool, f64)> {
         match ground {
             Ground::One(g) => self.shrub_on(g, nodes),
-            Ground::Coarse((z, outlet, cap, dry)) => {
+            Ground::Coarse((z, outlet, cap, dry), ground) => {
                 let (mut share, mut wet, mut height) = (0.0, 0.0, 0.0);
-                for (w, a) in vd_terrain::plants::field::side_rows(outlet) {
+                for (w, a) in shares_under(ground, outlet) {
                     let (s, is_wet, h) = self.shrub_on((z, a, cap, dry), nodes)?;
                     share += w * s;
                     wet += w * f64::from(u8::from(is_wet));
@@ -2224,10 +2237,10 @@ impl Field<'_> {
                 Some((share, wet >= 0.5, height))
             }
             Ground::Words(p) => Some((p[4], p[6] >= 0.5, p[5])),
-            Ground::Classes { z, dry, classes } => {
+            Ground::Classes { z, dry, ground, classes } => {
                 let (mut share, mut wet, mut height) = (0.0, 0.0, 0.0);
                 let classes = classes.iter().filter(|(w, _)| *w > 0.0).flat_map(|&(w, a)| {
-                    vd_terrain::plants::field::side_rows(a).map(move |(q, aq)| (w * q, aq))
+                    shares_under(ground, a).map(move |(q, aq)| (w * q, aq))
                 });
                 for (w, a) in classes {
                     if w > 0.0 {
@@ -2395,8 +2408,8 @@ impl Field<'_> {
         // its plane cannot be made (the tile's level 0 not held), the place's own rain as before (`VD_BENCH_COARSE_RUNON=0` the
         // control).
         let mut fine = None;
-        // ★ Whether the ground came from a coarser level's own run-on: its cells read over their side rows (`Ground::Coarse`).
-        let mut coarse_cell = false;
+        // ★ The ground's slope where the ground came from a coarser level's own run-on (`Ground::Coarse`).
+        let mut coarse_cell = None;
         let r16 = vd_terrain::fine::level::FineLevel::L2.rung();
         for (k, book) in books.into_iter().enumerate() {
             let Some(book) = book else {
@@ -2418,7 +2431,8 @@ impl Field<'_> {
             if let Some((z, upslope)) = got {
                 let cap = self.sample(book, face, u, v).map(|(_, c, _)| c);
                 fine = Some(((z, upslope, cap), dry_share(book, face, u, v)));
-                coarse_cell = k != 0 && upslope > 1.0;
+                coarse_cell = (k != 0 && upslope > 1.0)
+                    .then(|| ground_at(book, face, 0, (u.floor() as i64, v.floor() as i64)));
                 self.src_last = if k == 0 {
                     0
                 } else if upslope > 1.0 {
@@ -2453,7 +2467,8 @@ impl Field<'_> {
                     self.src_last = SRC_FAR_WORDS;
                     return Some(Ground::Words(p));
                 }
-                if let Some(weights) = fold_weights(book, face, u, v, k.max(u32::from(FOLD_LO))) {
+                let fold_k = k.max(u32::from(FOLD_LO));
+                if let Some(weights) = fold_weights(book, face, u, v, fold_k) {
                     let per = f64::from(1u32 << (2 * book.level().rung().saturating_sub(r16)));
                     let mut classes = [(0.0, 0.0); CLASSES];
                     for (b, (c, w)) in classes.iter_mut().zip(weights).enumerate() {
@@ -2463,6 +2478,7 @@ impl Field<'_> {
                     return Some(Ground::Classes {
                         z,
                         dry: level_dry(book, face, u, v, k),
+                        ground: ground_at(book, face, fold_k, ((u.floor() as i64) >> fold_k, (v.floor() as i64) >> fold_k)),
                         classes,
                     });
                 }
@@ -2489,10 +2505,9 @@ impl Field<'_> {
                 (z / w, 1.0, None)
             }
         };
-        Some(if coarse_cell {
-            Ground::Coarse((z, upslope, cap, dry))
-        } else {
-            Ground::One((z, upslope, cap, dry))
+        Some(match coarse_cell {
+            Some(ground) => Ground::Coarse((z, upslope, cap, dry), ground),
+            None => Ground::One((z, upslope, cap, dry)),
         })
     }
 
@@ -3813,16 +3828,16 @@ impl Field<'_> {
     }
 
     /// ★ THE 128 m LEVEL'S PLANE AT A PIECE COLUMN (ruling B399, rungs 7–8): the cell `(x, y)` of `face` at the 128 m book's level
-    /// `k` (0 or 1: the column of a rung-7 or rung-8 piece) — its crowns' cover (the trees and the shrubs) and its bare rock, from
+    /// `k` (0 or 1: the column of a rung-7 or rung-8 piece) — its trees' cover, its shrubs' and its bare rock, from
     /// the tile's canopy plane made ahead from the finished tile (B379's machinery, the generator's law at each 128 m cell); `None`
     /// where the plane is not made (the piece then waits for it), the tile is not held at its finest level, or nothing is held there.
-    pub fn l1_column(&mut self, face: Face, k: u32, (x, y): (i64, i64)) -> Option<(f64, f64)> {
+    pub fn l1_column(&mut self, face: Face, k: u32, (x, y): (i64, i64)) -> Option<[f64; 3]> {
         if !canopy_on() || canopy_coarse() || !far_words_on() || !far_word_cells_on() || k > 1 {
             return None;
         }
         let book: &FineBook = self.artifact.fine()?;
         let (p, held) = self.square(book, face, k, (x, y))?;
-        (held > 0.0).then(|| ((p[0] + p[P_SHRUBS]).min(0.999), p[P_BARE]))
+        (held > 0.0).then(|| [p[0], p[P_SHRUBS], p[P_BARE]])
     }
 
     /// ★ THE CANOPY'S MEAN OVER A SQUARE `span` rung-0 cells wide centred on `(cu, cv)` of `face`: the plane's level whose
@@ -3929,7 +3944,7 @@ impl<'a> Field<'a> {
         if mode == Mode::Off {
             return None;
         }
-        let id = (realm, artifact.head.digest);
+        let id = (realm, artifact.stamp());
         let held = {
             let s = store();
             (s.id == Some(id)).then(|| s.laws.clone()).flatten()

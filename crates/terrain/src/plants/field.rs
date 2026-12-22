@@ -19,6 +19,8 @@ use crate::fine::l1::TileKey;
 use crate::fine::read::FineBook;
 use crate::gf::Gf;
 use crate::macro_lattice::MacroLattice;
+use crate::plants::placing::{Placing, on_soil, support_r};
+use crate::plants::sub_areas::CoarseGround;
 use crate::soil::RIVER_WHOLE;
 use crate::solve::SolveWords;
 use crate::substance::ecotone::{self as eco, CellAir, Place};
@@ -81,16 +83,20 @@ impl Fenced for f64 {
 }
 
 /// ★ HOW A COARSE CELL'S 16 m SUB-CELLS ARE READ (rulings B414–B415; `docs/investigation/2026-12-19/subcell_canopy_sources.md`
-/// §2, §4 B2; the far design §19): the canopy law at each row's upslope area (16 m cells) and topsoil capacity, weighted. THE
-/// GAME'S IS [`SubCell::Rows`] ([`side_rows`]); the others a bench's ([`LawField::set_subcell`]).
+/// §2, §4 B2; the far design §19–20): the canopy law at each row's upslope area (16 m cells) and topsoil capacity, weighted. THE
+/// GAME'S IS [`SubCell::Measured`] (ruling B419); the others a bench's ([`LawField::set_subcell`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SubCell {
-    /// Today's: every point at its cell's outlet's whole area (×64 at 128 m), at the cell's own capacity — variant (a).
+    /// ★ The 16 m areas measured under a 128 m cell on our own solved ground, by the cell's upslope area and its ground's slope
+    /// ([`super::sub_areas::areas_under`]).
+    Measured,
+    /// Every point at its cell's outlet's whole area (×64 at 128 m), at the cell's own capacity — variant (a).
     Outlet,
     /// The network's area law `P(A ≥ a) ∝ a^(−β)` (Rodríguez-Iturbe et al. 1992) truncated at one cell and the outlet — (b).
     Network(f64),
     /// The side-ratio rows (unchannelled flow keeps its area per unit contour: Quinn et al. 1991, Ducharne 2009):
-    /// `A₁₆ = s·(A_c − 1) + k`, k = 1..s, s the side ratio — (c).
+    /// `A₁₆ = s·(A_c − 1) + k`, k = 1..s, s the side ratio — (c), the game's until ruling B419: every row carries the outlet's
+    /// inflow, so a valley's cell stood wet over its whole width.
     Rows,
     /// The rows on the steady hillslope soil `h = h₀·max(0, ln(P₀/e))` (Heimsath's production at steady state) — (d).
     RowsSoil,
@@ -183,12 +189,14 @@ pub fn channel_head(rate: f64, k_bed: f64, rain_m_yr: f64) -> f64 {
 }
 
 /// ★ A COARSE CELL'S SUB-CELL ROWS by `law` ([`SubCell`]): `(weight, area in 16 m cells, capacity mm)`. `outlet` the cell's
-/// whole upslope area in 16 m cells, `ratio` the side ratio (8 at 128 m), `cap` the cell's own capacity, `hill_cap` its
-/// capacity on the steady hillslope soil, `gathered` the gathered soil's, `inputs` the cell's ([`SubCellIn`]).
+/// whole upslope area in 16 m cells, `ratio` the side ratio (8 at 128 m), `ground` the ground it is read on, `cap` the cell's own
+/// capacity, `hill_cap` its capacity on the steady hillslope soil, `gathered` the gathered soil's, `inputs` the cell's
+/// ([`SubCellIn`]).
 #[must_use]
 pub fn subcell_rows(
     law: SubCell,
     (outlet, ratio): (f64, f64),
+    ground: CoarseGround,
     (cap, hill_cap, gathered): (Option<f64>, Option<f64>, f64),
     inputs: Option<SubCellIn>,
 ) -> Vec<(f64, f64, Option<f64>)> {
@@ -203,6 +211,10 @@ pub fn subcell_rows(
             .collect()
     };
     match law {
+        SubCell::Measured => super::sub_areas::shares_under(ground, outlet)
+            .iter()
+            .map(|&(w, a)| (w, a, cap))
+            .collect(),
         SubCell::Outlet => vec![(1.0, outlet, cap)],
         SubCell::Network(beta) => network_quantiles(beta, (1.0, outlet.fmax(1.0)), 8)
             .into_iter()
@@ -250,13 +262,13 @@ pub struct LawField<'a> {
     greens: BTreeMap<(u32, i64, i64), (Gf, Gf, Gf)>,
     phis: BTreeMap<PhiKey, f64>,
     slide_e: BTreeMap<u32, f64>,
-    thresholds: BTreeMap<u32, Option<f32>>,
+    placings: BTreeMap<u32, Placing>,
     runon: BTreeMap<(u8, Face, i32, i32), Raster>,
     planes: BTreeMap<(u8, Face, i32, i32), Raster>,
     ranks: BTreeMap<(Face, i32, i32), Option<Arc<Rank>>>,
     lights: BTreeMap<u32, Vec<(u64, Gf)>>,
     canopy: BTreeMap<(Face, i32, i32), Option<Arc<Plane>>>,
-    /// ★ The coarse cells' sub-cell law ([`SubCell::Rows`] the game's) and a bench's tile's cells' inputs
+    /// ★ The coarse cells' sub-cell law ([`SubCell::Measured`] the game's) and a bench's tile's cells' inputs
     /// ([`LawField::set_subcell`]).
     subcell: (SubCell, Option<Arc<Vec<Option<SubCellIn>>>>),
 }
@@ -308,17 +320,17 @@ impl<'a> LawField<'a> {
             greens: BTreeMap::new(),
             phis: BTreeMap::new(),
             slide_e: BTreeMap::new(),
-            thresholds: BTreeMap::new(),
+            placings: BTreeMap::new(),
             runon: BTreeMap::new(),
             planes: BTreeMap::new(),
             ranks: BTreeMap::new(),
             lights: BTreeMap::new(),
             canopy: BTreeMap::new(),
-            subcell: (SubCell::Rows, None),
+            subcell: (SubCell::Measured, None),
         }
     }
 
-    /// ★ (A bench's, ruling B414) read a COARSE level's cells by the sub-cell `law` ([`SubCell`]; [`SubCell::Rows`] the game's),
+    /// ★ (A bench's, ruling B414) read a COARSE level's cells by the sub-cell `law` ([`SubCell`]; [`SubCell::Measured`] the game's),
     /// `inputs` the next tile's cells' ([`crate::fine::l2::subcell_inputs`], row by row; empty for none).
     pub fn set_subcell(&mut self, law: SubCell, inputs: Vec<Option<SubCellIn>>) {
         self.subcell = (law, (!inputs.is_empty()).then(|| Arc::new(inputs)));
@@ -650,11 +662,12 @@ impl<'a> LawField<'a> {
         e.unwrap_or(0.0)
     }
 
-    /// ★ A NODE'S PLACING THRESHOLD (B376): the soil potential under which its own tile's cells (on its own face: a node across a
-    /// face edge reads its tile there, the plants' design §4) reach its landslides' share; `None` while that tile is not held.
-    fn node_threshold(&mut self, book: &FineBook, node: u32, e: f64) -> Option<f32> {
-        if let Some(t) = self.thresholds.get(&node) {
-            return *t;
+    /// ★ A NODE'S ROCK AT A CELL (B376, [`Placing`]): the bare share of the hillslope of a cell at the soil potential `p`, the node's
+    /// landslides' share `e` laid over its own tile's cells (on its own face: a node across a face edge reads its tile there, the
+    /// plants' design §4) by the level's rule; `None` while that tile is not held.
+    fn node_rock(&mut self, book: &FineBook, node: u32, e: f64, p: f32) -> Option<f64> {
+        if let Some(t) = self.placings.get(&node) {
+            return Some(t.share(p));
         }
         let (face, i, j) = self.lattice.split(node);
         // ★ The node's own cells in its tile (ruling B399: a 128 m tile holds 8 × 8 nodes; a 16 m tile is one node), the tile's
@@ -676,15 +689,11 @@ impl<'a> LawField<'a> {
                 }
             }
         }
-        let t = threshold(cells, e.clamp(0.0, 1.0) * all);
-        // The soil law's own bare cells (a potential at or under nought) are bare whatever the exposure.
-        let t = Some(if t < f32::MIN_POSITIVE {
-            f32::MIN_POSITIVE
-        } else {
-            t
-        });
-        self.thresholds.insert(node, t);
-        t
+        let r = support_r(vd_seed::ladder::cell_m(book.level().rung()).into());
+        let t = Placing::of(cells, e.clamp(0.0, 1.0) * all, r);
+        let share = t.share(p);
+        self.placings.insert(node, t);
+        Some(share)
     }
 
     /// ★ THE HERBS' SHARE OF THE FLOOR at a node's place (B324–B325, [`eco::herb_floor`]): under its woody layer's green `shade`,
@@ -931,6 +940,32 @@ impl LawReach {
     }
 }
 
+/// ★ WHAT A TILE'S CELLS READ OF EACH NODE (ruling B379), gathered cell by cell ([`LawField::reach_cell`],
+/// [`LawField::reach_parts`]) before the tables are made.
+#[derive(Default)]
+pub struct CellReach(BTreeMap<u32, LawReach>);
+
+/// ★ THE NODES' TABLES OVER A TILE'S CELLS (ruling B379): each node's canopy law over the airs and the waters gathered for it — the
+/// law's own values, so a reader has the same bits with them as without ([`LawTables::default`]: the law at every cell).
+///
+/// **Example.** A forested 128 m tile has 262 144 cells, each the law at eight areas under four nodes: some thirty million readings of a
+/// few thousand values.
+#[derive(Default)]
+pub struct LawTables(BTreeMap<u32, Option<LawTable>>);
+
+impl CellReach {
+    /// The tables over what was gathered.
+    #[must_use]
+    pub fn tables(&self) -> LawTables {
+        LawTables(
+            self.0
+                .iter()
+                .map(|(node, r)| (*node, LawTable::new(r)))
+                .collect(),
+        )
+    }
+}
+
 impl LawTable {
     /// The table over a node's reach; `None` for a reach of no cell.
     fn new(reach: &LawReach) -> Option<LawTable> {
@@ -1021,26 +1056,6 @@ fn fine_bare(rank: &Rank, c: usize) -> f64 {
     } else {
         f64::from(rank.hill[c]).clamp(0.0, 1.0)
     }
-}
-
-/// ★ A NODE'S PLACING THRESHOLD: the potential under which its cells' weights `(potential, weight)` reach `want` — the cells
-/// taken lowest potential first (the steep spurs and the sharp crests the law strips first, the hollows last). Bare where
-/// the potential stands under the threshold; minus infinity places nothing, plus infinity every cell.
-///
-/// **Example.** Potentials 3, 1, 2, 4 of weight one each and `want` 2: the cells at 1 and 2 bare, the threshold 3.
-fn threshold(mut cells: Vec<(f32, f32)>, want: f64) -> f32 {
-    if want <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut acc = 0.0;
-    for (p, w) in &cells {
-        if acc >= want {
-            return *p;
-        }
-        acc += f64::from(*w);
-    }
-    f32::INFINITY
 }
 
 /// ★ THE FOUR BUCKETS ROUND A PLACE'S AIR AND WATER (B359): the air in 0.25 K buckets, the water in 5 % of its logarithm, each
@@ -1636,7 +1651,7 @@ impl LawField<'_> {
         book: &FineBook,
         face: Face,
         (tx, ty): (i32, i32),
-    ) -> Vec<Option<[f64; PLANE_PARTS]>> {
+    ) -> Vec<Option<[f64; PLANE_PARTS]>>{
         let side = book.side();
         let n = i64::from(book.edge_cells());
         let rung = book.level().rung();
@@ -1689,7 +1704,19 @@ impl LawField<'_> {
             })
         });
         let basement = f64::from(crate::strata::Province::CrystallineBasement.erodibility_q8()) / 256.0;
-        let rows_of = |c_ix: usize, (_, outlet, cap, _): CellGround| -> Vec<(f64, f64, Option<f64>)> {
+        // ★ Each cell's ground's slope (ruling B419: with its area it says how the 16 m cells under it share its water).
+        let ground_m = i64::from(vd_seed::ladder::cell_m(rung));
+        let slopes: Vec<f32> = if sub.is_some() {
+            let (x0, y0) = (i64::from(tx) * side as i64, i64::from(ty) * side as i64);
+            (0..side as i64)
+                .flat_map(|y| (0..side as i64).map(move |x| (x0 + x, y0 + y)))
+                .map(|at| super::sub_areas::ground_at(book, face, 0, at).slope as f32)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rows_of =
+            |c_ix: usize, (_, outlet, cap, _): CellGround| -> Vec<(f64, f64, Option<f64>)> {
             let Some((law, inputs)) = sub.as_ref() else {
                 return vec![(1.0, outlet, cap)];
             };
@@ -1706,53 +1733,33 @@ impl LawField<'_> {
                 let hill = hill_share.as_ref().and_then(|h| h.get(c_ix).copied()).unwrap_or(1.0);
                 hill * own + (1.0 - hill) * gathered_cap
             });
-            subcell_rows(*law, (outlet, to_16.sqrt()), (cap, hill_cap, gathered_cap), input)
+                let slope = f64::from(slopes[c_ix]);
+                subcell_rows(
+                    *law,
+                    (outlet, to_16.sqrt()),
+                    CoarseGround::own(slope, ground_m),
+                    (cap, hill_cap, gathered_cap),
+                    input,
+                )
         };
         // ★ THE LAW TABULATED (ruling B379): each node's reach over the tile's cells first, then its table.
-        let mut tables: BTreeMap<u32, Option<LawTable>>;
-        {
-            let lapse = self.laws.air.lapse_k_m.to_f64();
-            let mut reach: BTreeMap<u32, LawReach> = BTreeMap::new();
-            for y in 0..side as i64 {
-                for x in 0..side as i64 {
-                    let Some((ground, nodes)) = at_cell(x, y) else {
-                        continue;
-                    };
-                    let (z, upslope, _, _) = ground;
-                    // (A bench's sub-cell rows each read their own water: every row's in the reach.)
-                    let areas: Vec<f64> = if sub.is_some() {
-                        rows_of((y as usize) * side + x as usize, ground).iter().map(|r| r.1).collect()
-                    } else {
-                        vec![upslope]
-                    };
-                    for &(w, nd) in &nodes {
-                        if w <= 0.0 {
-                            continue;
-                        }
-                        let Some((input, sea_air)) = self.node_input(nd) else {
-                            continue;
-                        };
-                        let t = sea_air - lapse * z;
-                        if !reach.contains_key(&nd) {
-                            // (The node's root zone is the law's at the first air it reads — its first cell's lower bucket, as the
-                            // law at the cells reads it first: the same plane either way.)
-                            let _ = self.root_zone(nd, &input, (t * 4.0).floor() / 4.0);
-                        }
-                        for &a in &areas {
-                            let water = point_water(&input, a);
-                            reach.entry(nd).or_default().add(
-                                (t * 4.0).floor() as i64,
-                                (water.fmax(1.0).ln_g() * 20.0).floor() as i64,
-                            );
-                        }
-                    }
+        let mut reach = CellReach::default();
+        for y in 0..side as i64 {
+            for x in 0..side as i64 {
+                let Some((ground, nodes)) = at_cell(x, y) else {
+                    continue;
+                };
+                let (z, upslope, _, _) = ground;
+                // (A coarse cell's sub-cell rows each read their own water: every row's in the reach.)
+                if sub.is_some() {
+                    let rows = rows_of((y as usize) * side + x as usize, ground);
+                    self.reach_cell(&mut reach, z, rows.iter().map(|r| r.1), &nodes);
+                } else {
+                    self.reach_cell(&mut reach, z, core::iter::once(upslope), &nodes);
                 }
             }
-            tables = reach
-                .iter()
-                .map(|(nd, r)| (*nd, LawTable::new(r)))
-                .collect();
         }
+        let mut tables = reach.tables();
         let mut cells = Vec::with_capacity(side * side);
         for y in 0..side as i64 {
             for x in 0..side as i64 {
@@ -1783,11 +1790,7 @@ impl LawField<'_> {
                             let (mut sum, mut tot) = (0.0, 0.0);
                             for &(w, nd) in &nodes {
                                 let e = self.landslide_e(nd);
-                                sum += w * match self.node_threshold(book, nd, e) {
-                                    Some(t) if pot < t => hill,
-                                    Some(_) => 0.0,
-                                    None => e,
-                                };
+                                sum += w * self.node_rock(book, nd, e, pot).map_or(e, |s| s * hill);
                                 tot += w;
                             }
                             (sum / tot.fmax(1.0e-12)).clamp(0.0, 1.0)
@@ -1796,7 +1799,9 @@ impl LawField<'_> {
                     Some(r) => fine_bare(r, c_ix),
                     None => 0.0,
                 };
-                let (c, sh) = (c * (1.0 - bare), sh * (1.0 - bare));
+                // (The crowns on the soil the rock leaves — at the finest level a cell's own soil's share, the product.)
+                let left = if to_16 > 1.0 { on_soil(c + sh, bare) } else { 1.0 - bare };
+                let (c, sh) = (c * left, sh * left);
                 cells.push(Some([
                     c,
                     o,
@@ -1819,12 +1824,46 @@ impl LawField<'_> {
         cells
     }
 
+    /// ★ WHAT ONE CELL READS OF ITS NODES (ruling B379), added to `reach`: the cell `z` m over the sea, its upslope `areas` (16 m
+    /// cells) and its `nodes`.
+    fn reach_cell(
+        &mut self,
+        reach: &mut CellReach,
+        z: f64,
+        areas: impl Iterator<Item = f64> + Clone,
+        nodes: &[(f64, u32)],
+    ) {
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        for &(w, nd) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(nd) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            if !reach.0.contains_key(&nd) {
+                // (The node's root zone is the law's at the first air it reads — its first cell's lower bucket, as the law at the
+                // cells reads it first: the same values either way.)
+                let _ = self.root_zone(nd, &input, (t * 4.0).floor() / 4.0);
+            }
+            let node = reach.0.entry(nd).or_default();
+            for a in areas.clone() {
+                let water = point_water(&input, a);
+                node.add(
+                    (t * 4.0).floor() as i64,
+                    (water.fmax(1.0).ln_g() * 20.0).floor() as i64,
+                );
+            }
+        }
+    }
+
     /// ★ (A bench's, ruling B414) A COARSE CELL'S PARTS OVER ITS SUB-CELL ROWS ([`subcell_rows`]): [`LawField::table_parts`] at
     /// each row's area and capacity, weighted — the willows' wet mark where the rows' weighted share of it is half or more, the
     /// shrubs' height their share's weighted mean; `None` where no row answers.
     fn rows_parts(
         &mut self,
-        tables: &mut BTreeMap<u32, Option<LawTable>>,
+        tables: &mut LawTables,
         (z, _, _, dry): CellGround,
         rows: &[(f64, f64, Option<f64>)],
         nodes: &[(f64, u32)],
@@ -1855,7 +1894,7 @@ impl LawField<'_> {
     /// nearest bucket as the law reads it, the wet mark the cell's own; `None` where no node answers.
     fn table_parts(
         &mut self,
-        tables: &mut BTreeMap<u32, Option<LawTable>>,
+        tables: &mut LawTables,
         (z, upslope, cap, dry): CellGround,
         nodes: &[(f64, u32)],
     ) -> Option<CellParts> {
@@ -1873,7 +1912,7 @@ impl LawField<'_> {
             let t = sea_air - lapse * z;
             let water = point_water(&input, upslope);
             let reading = (t * 4.0, water.fmax(1.0).ln_g() * 20.0);
-            let (v, shrub, light) = match tables.get_mut(&n).and_then(Option::as_mut) {
+            let (v, shrub, light) = match tables.0.get_mut(&n).and_then(Option::as_mut) {
                 Some(table) => {
                     let v = table_read(table, reading, q, &mut |tq, wq, cq| {
                         self.law_point(n, &input, (tq, wq), cq)
@@ -2026,9 +2065,8 @@ pub fn shrub_code_of(crown_m: f64) -> f64 {
 }
 
 /// ★ THE CANOPY LAW'S PARTS OVER A PLACE'S RUN-ON CLASSES (B398 step 4; the client's `Field::canopy_parts` and `shrub_of` on its
-/// `Ground::Classes`, B377): the trees' canopy on the soil the landslides' rock leaves, the open green, the herbs, the grass, the
-/// shrubs, whether the wet classes weigh half or more, and the shrubs' height — each class's law at its representative area,
-/// weighted by its share.
+/// `Ground::Classes`, B377): the trees' canopy, the open green, the herbs, the grass, the shrubs (all before the bare rock), whether
+/// the wet classes weigh half or more, and the shrubs' height — each class's law at its representative area, weighted by its share.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClassParts {
     pub trees: f64,
@@ -2052,58 +2090,60 @@ pub struct NodeCanopy {
 }
 
 impl LawField<'_> {
-    /// ★ THE LAW OVER A PLACE'S RUN-ON CLASSES (B398 step 4): `classes` each `(share, area in 16 m cells)`, the place's height
-    /// over the sea `z` and its dry share, under its nodes — [`ClassParts`]; `None` where a class's law does not answer (as the
-    /// client's `parts_of` and `shrub_of`).
-    pub fn class_parts(
-        &mut self,
-        (z, dry): (f64, f64),
-        classes: &[(f64, f64)],
-        nodes: &[(f64, u32)],
-    ) -> Option<ClassParts> {
-        // ★ Each class is a 128 m cell's whole upslope area (16 m cells): read over its 16 m sub-cells' rows by the sub-cell law
-        // ([`SubCell::Rows`], [`side_rows`]), as the 128 m plane reads its cells.
+    /// The areas a place's classes are read at, by the sub-cell law ([`SubCell::Measured`]): each class a coarse cell's whole upslope
+    /// area, `(share, area in 16 m cells)`, read over the areas of its 16 m cells, as the 128 m plane reads its cells.
+    fn class_rows(&self, ground: CoarseGround, classes: &[(f64, f64)]) -> Vec<(f64, f64)> {
         let law = self.subcell.0;
-        let expanded: Vec<(f64, f64)> = classes
+        classes
             .iter()
             .filter(|(w, _)| *w > 0.0)
             .flat_map(|&(w, a)| {
-                subcell_rows(law, (a, crate::fine::runon::COARSE_BLOCK as f64), (None, None, 0.0), None)
+                subcell_rows(law, (a, crate::fine::runon::COARSE_BLOCK as f64), ground, (None, None, 0.0), None)
                     .into_iter()
                     .map(move |(q, aq, _)| (w * q, aq))
             })
-            .collect();
-        let classes = expanded.as_slice();
+            .filter(|(w, _)| *w > 0.0)
+            .collect()
+    }
+
+    /// What [`LawField::law_parts`] reads of its nodes at a place, added to `reach`.
+    pub fn reach_parts(
+        &mut self,
+        reach: &mut CellReach,
+        z: f64,
+        (ground, classes): (CoarseGround, &[(f64, f64)]),
+        nodes: &[(f64, u32)],
+    ) {
+        let rows = self.class_rows(ground, classes);
+        self.reach_cell(reach, z, rows.iter().map(|r| r.1), nodes);
+    }
+
+    /// ★ THE LAW OVER A PLACE'S RUN-ON CLASSES (B398 step 4): `classes` each `(share, area in 16 m cells)`, the place's height
+    /// over the sea `z`, its dry share and the ground its areas are read on, under its nodes — [`ClassParts`]; `None` where a class's
+    /// law does not answer (as the client's `parts_of` and `shrub_of`). The canopy law's own cover, before the bare rock: the reader lays
+    /// each cell's rock itself (`crate::plants::far_words::tile_words`). `tables` the nodes' over the reader's places
+    /// ([`LawField::reach_parts`]), or none: the same values.
+    pub fn law_parts(
+        &mut self,
+        tables: &mut LawTables,
+        (z, dry): (f64, f64),
+        (ground, classes): (CoarseGround, &[(f64, f64)]),
+        nodes: &[(f64, u32)],
+    ) -> Option<ClassParts> {
         let mut p = ClassParts::default();
         let mut wet = 0.0;
-        for &(w, a) in classes {
-            if w <= 0.0 {
-                continue;
-            }
-            let (t, o, h, g) = self.parts_on((z, a, None, dry), nodes)?;
+        for (w, a) in self.class_rows(ground, classes) {
+            let ((t, o, h, g), (s, is_wet, height)) =
+                self.table_parts(tables, (z, a, None, dry), nodes)?;
             p.trees += w * t;
             p.open += w * o;
             p.herbs += w * h;
             p.grass += w * g;
-        }
-        for &(w, a) in classes {
-            if w <= 0.0 {
-                continue;
-            }
-            let (s, is_wet, h) = self.shrub_on((z, a, None, dry), nodes)?;
             p.shrubs += w * s;
             wet += w * f64::from(u8::from(is_wet));
-            p.shrub_h = h;
+            p.shrub_h = height;
         }
         p.wet = wet >= 0.5;
-        // (B376: the crowns on the soil the landslides' rock leaves — the lesser of the law's and the soil's share.)
-        let (mut sum, mut tot) = (0.0, 0.0);
-        for &(w, nd) in nodes {
-            sum += w * self.landslide_e(nd);
-            tot += w;
-        }
-        let bare = (sum / tot.fmax(1.0e-12)).clamp(0.0, 1.0);
-        p.trees = p.trees.fmin(1.0 - bare);
         Some(p)
     }
 
@@ -2183,8 +2223,9 @@ mod tests {
     #[test]
     fn every_sub_cell_law_reads_shares_that_sum_to_one() {
         let caps = (Some(100.0), Some(80.0), 300.0);
-        let input = Some([1.0e-6, 0.5, 0.4]);
+        let (input, flat) = (Some([1.0e-6, 0.5, 0.4]), CoarseGround::own(0.0, 128));
         for law in [
+            SubCell::Measured,
             SubCell::Outlet,
             SubCell::Network(0.43),
             SubCell::Rows,
@@ -2192,20 +2233,30 @@ mod tests {
             SubCell::TwoRegime(0.43),
         ] {
             for outlet in [1.0, 64.0, 640.0, 64_000.0] {
-                let rows = subcell_rows(law, (outlet, 8.0), caps, input);
+                let rows = subcell_rows(law, (outlet, 8.0), CoarseGround::own(0.1, 128), caps, input);
                 let total: f64 = rows.iter().map(|r| r.0).sum();
                 assert!((total - 1.0).abs() < 1e-9, "{law:?} {outlet}");
                 assert!(rows.iter().all(|r| r.1 >= 1.0), "{law:?} {outlet}");
             }
         }
-        assert_eq!(subcell_rows(SubCell::Outlet, (640.0, 8.0), caps, None), vec![(1.0, 640.0, Some(100.0))]);
-        assert!(subcell_rows(SubCell::RowsSoil, (64.0, 8.0), caps, None).iter().all(|r| r.2 == Some(80.0)));
         assert_eq!(
-            subcell_rows(SubCell::TwoRegime(0.5), (64.0, 8.0), caps, None),
-            subcell_rows(SubCell::RowsSoil, (64.0, 8.0), caps, None)
+            subcell_rows(SubCell::Outlet, (640.0, 8.0), flat, caps, None),
+            vec![(1.0, 640.0, Some(100.0))]
+        );
+        assert!(
+            subcell_rows(SubCell::RowsSoil, (64.0, 8.0), flat, caps, None)
+                .iter()
+                .all(|r| r.2 == Some(80.0))
+        );
+        assert_eq!(
+            subcell_rows(SubCell::TwoRegime(0.5), (64.0, 8.0), flat, caps, None),
+            subcell_rows(SubCell::RowsSoil, (64.0, 8.0), flat, caps, None)
         );
         // Another side ratio reads its own rows.
-        assert_eq!(subcell_rows(SubCell::Rows, (16.0, 4.0), caps, None).len(), 4);
+        assert_eq!(
+            subcell_rows(SubCell::Rows, (16.0, 4.0), flat, caps, None).len(),
+            4
+        );
         let q = network_quantiles(0.43, (1.0, 1_000.0), 8);
         assert!(q.windows(2).all(|p| p[0] < p[1]) && q[0] >= 1.0 && q[7] <= 1_000.0);
         assert_eq!(network_quantiles(0.43, (5.0, 5.0), 3), vec![5.0; 3]);

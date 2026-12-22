@@ -383,6 +383,10 @@ pub(crate) struct Session {
     /// zero is nothing, one is the head, one plus `k` is `k` pyramid parts — the sky's
     /// `sky_parts_sent` per realm. Reset when the realm's artifact changes.
     pub(crate) artifact_parts_sent: std::collections::BTreeMap<vd_core::pose::RealmId, u32>,
+    /// ★ WHICH OF A REALM'S STATEMENTS THIS SESSION IS SERVED (2026-12-22): the realm's climate record and far shares may land
+    /// after the artifact, and what changed goes out behind it; evicted with the realm.
+    pub(crate) artifact_pass:
+        std::collections::BTreeMap<vd_core::pose::RealmId, super::artifact::ArtifactPass>,
     /// ★ THE TILES THIS SESSION WAS SERVED per realm (the one tile path, 2026-09-20): each tile
     /// once, of those within the session's own reach of the realm; evicted with the realm.
     pub(crate) artifact_tiles_sent: std::collections::BTreeMap<

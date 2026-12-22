@@ -62,6 +62,9 @@ struct CloudShadow {
     count: u32,
     // VOXELDUST PATCH (ruling B157): the cloud droplets' asymmetry, the slab law's `g` (the droplets' phase's mean cosine).
     droplet_g: f32,
+    // VOXELDUST PATCH (2026-12-22): how fast the clouds' highest top rises and their lowest base falls along the ground there,
+    // metres a metre: the map's march passes the empty air over the clouds in whole steps this bounds, and ends under them by it.
+    reach_slope: f32,
     // VOXELDUST PATCH (WP5 W5.2, 2026-12-17): THE WET GROUND'S MAP — the clouds' cover map over the eye's cap (its third channel
     // the ground's wetness by the rain that passed), its frame in the planet's axes: its centre, east and north (unit vectors)
     // and its reach (x the cap's angular radius; z one once baked).
@@ -75,4 +78,7 @@ struct CloudShadow {
     weather_z: vec4<u32>,
     // VOXELDUST PATCH (ruling B405): the season's snow line (a radius, m), its depth a metre over it, one where it applies.
     snow_line: vec4<f32>,
+    // VOXELDUST PATCH (2026-12-21): the direction toward THE LIGHT the map shadows, as it stands this frame — a reader knows
+    // the map's light by it; `sun` is the direction the map was marched along, which may lag it by the map's own tolerance.
+    light: vec4<f32>,
 }

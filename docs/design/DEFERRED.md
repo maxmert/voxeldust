@@ -10235,6 +10235,21 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   the penumbra. 🟥 STILL OWED: THE POWDER'S LAW (takram's powder named as the diffuse light's thinning at a free surface; its
   law the optical distance to the boundary); the high layer's ice (its crystals' phase, its extinction law) and the storms'
   own high cloud (the kinds by layer); 🟩 B159 the parent's break by the body's synoptic scale (the climate record's version 5: the deformation radius at 45° of its mean air under its told spin; the break Earth's 1 500 km in its share of Earth's — 4 598 km on the home planet; the drift's turnover on the same break); 🟩 B160 THE CLOUDS ON BY DEFAULT with the climate's cover (`VD_CLOUDS=0` / `VD_CLOUDS_CLIMATE_COVER=0` bench controls), and the black ground from 1 500 km cured (a surface waits for its parent's charter; the screen waits for the eye's body; the sky-view frame read from the CPU's transform, orthonormal at a camera looking straight down); 🟩 B161 the small clouds' flicker in a fast flight cured (the field's drift wind the climate's, one function of the place, never the cover map's bake) and the march's cost cut where the picture holds; 🟩 B161 THE CLOUDS' BASE BY THE LIFTING CONDENSATION LEVEL OVER THE GROUND (SL6 yes: the climate record's version 6 carries each cell's base each season, Romps 2017 on the energy balance's surface humidity — the sea 429 m, the land 1 600 m at the median; the client stands the low and middle layers on its own ground plus that base, the high layer at its height over the sea; `VD_CLOUDS_FLOOR=0` the control); 🟩 2026-11-01 THE CLOUDS' BLINKING FROM ORBIT cured (the scene stops a ray at the farthest of the 3 × 3 render pixels' depths round it: one read, a pixel off the ray under the jitter, stopped whole regions short of their clouds in some phases — blocks 46 → 2.8 levels at 0.67); 🟥 STILL OWED with it: the clouds' water by the adiabatic law at the lifted base (`CloudWater` reads takram's base heights) and the shadow's penumbra from the base over the ground (750 m read); 🟩 2026-11-01 THE SHADOWS' GRID cured (each shadow texel the mean light of four lines over its footprint, each reading the noises at the level its spacing resolves; the volumes' mip chains; MEASURED on held clouds the map's own grid no longer decides the shapes, the depth view's isolated holes gone) and the cascades re-marched by their residual drift (the wind's departure from the eye's over the cascade and the clouds' own reshaping by the turnover law — the fastest wind on the body re-marched the nearest cascade ~11 times a second); 🟥 THE FLAT BASE (the owner, 2026-11-01: "the bottom line is the flat surface, not believable"): each cloud's own base by its parcel (Neggers, Siebesma & Jonker 2002; the surface layer's spread by Wyngaard, Coté & Izumi 1971) MEASURED as 10–30 m — not the cure; the clouds' shadow on the air (built, ≤ 9 levels in the owner's view under a broken deck, ~1.5 ms + the sky light's share — reverted, a priced option for an overcast); what reads flat is owed its cause (the layers' fixed thickness seen edge-on the suspect: the clouds' depth by law, B159's low sheets); RESEARCHED (`docs/investigation/2026-11-01/cloud_heights_by_law.md`): bases spread 50–400 m by the humidity variance at the mixed layer's top (the same moisture that places a cloud lowers its base; Berg & Stull 2004–05), tops by the inversion and the entraining parcel — every law reads THE INVERSION, which the climate (one lapse rate, no boundary layer) does not hold: a bulk mixed-layer model per cell and season owed first (owner's word); BENCHED (`climate_bench chain-bl`, the owner: "Go"): capped layers' bases spread σ 40–130 m and their clouds a few hundred metres deep; the rising air's tops by an entraining parcel 0.5–6 km over the sea, a moister parcel rising higher — three numbers a cell a season (the bases' spread, the top, the tops' spread) owed an SL6 ask before the shard computes them and the client draws each cloud on its own base and top; 🟩 B162 BUILT (SL6 yes: "Agree to send"; the climate record's versions 7–8, the clouds' own spread the moist tail's; the client's parcel deviate as wide as the thermals; the disk cache keeps no climate record); 🟨 THE CLIENT'S INTERIM (the owner in the window: "It's way worse now - clouds became super dark and thin"): takram's 1 450 m depth with the law's bases' spread, until the law's depths stand on complete inputs — the day's height and the ice ADDED (the record's version 9; land's depth median 625 m, sea 375 m against Earth's 1–3 km); 🟥 B163–B164 THE CLIMATE'S BOUNDARY LAYER (the cause of the thin clouds: the climate's evaporation is Priestley–Taylor's, energy alone, and the surface humidity a named 0.8; no crate fits — searched; the humidity split inside the clouds' law and the trade-wind layer REFUTED on the bench, `docs/investigation/2026-11-01/cloud_heights_by_law.md` §5d–5e) — ONE DESIGN with reviews OWED (the radiative cooling per cell, the inversion by the cumulus' tops or the land's day, deep convection's ventilation, the surface wind), then the bench, then a world change on the owner's word; the bench code parked (`vd_terrain::seasons::layer`, bench-only); 🟥 OWED with it: THE VISIBLE COVER WITH THE THINNER COLUMNS (the cover tables measured on takram's 1 450 m column — thinner clouds draw less than the climate's cover: they need a depth axis), the land's day, the ice's heat for the deep tops, the sea's named surface humidity, τ_c's law; THE CLOUDS' SPEED IN THE WINDOW (the march 15 ms at about the window's size from 600 m, 20 ms inside a layer; the window 10–14 fps there) owed without a picture lost;
+  ★ 2026-12-22 (`docs/investigation/2026-12-19/clouds_far_near_switch.md`, its last section): 🟩 THE DRAWN COVER — since C5 the near march
+  could ask its weather texture for some 37 % of the sea and 42 % of the land at most (the far/near switch of B416): its coverage
+  now comes from a table of what the columns show, at each level the march reads; 🟩 each near sample's diffuse light reads its own
+  column, not at least the mean one; 🟩 the detail noise's expected value where a reader drops it (the descent's steps at 371–623 km);
+  🟩 the shadow map's whole line (takram's tail took metres for an optical depth: deep clouds read two to three times their water) and
+  the light the clouds pass to the ground by their own column (`cloud_shadow_ground_light`); 🟩 the shadow map under a low sun (its
+  fifty steps ended above the low clouds); 🟩 THE LOOK CHOSEN (ruling B426, the owner: "today, cured": these clouds, no switch set);
+  🟨 PARKED WITH THE THICKNESS LAW (`VD_CLOUDS_FORM=1`, a bench switch, not worked on further; taken up only on the owner's word): the
+  rain-made layer clouds (B421, B422's stage 2), the decoupled deck's raised base and the vapour above a deck per band (B425), its
+  cost (some 1.7 times a picture's time from 58 km); the climate record's adiabatic fraction (B420, ~0.26 MB once a world) is read by
+  that bench alone — whether it stays is asked at the record's next version; 🟥 THE DRIFT'S
+  SECOND DRAW (B153) swings the drawn cover by up to 0.05 while it turns in (the table is measured on one draw); 🟥 THE FAR FIELD'S ONE
+  COLUMN IS CAHALAN'S `χ` (kept by B417): under a high star it gives 0.7–0.9 of the light of the near columns where the sky is partly
+  covered (near ÷ far 1.37–1.45, two to four grey levels), 0.9–1.0 under a star at 22° or lower — PROPOSED: the effective thickness
+  measured on the near columns' own light at two heights of the star (the model `far ÷ near` 0.98–1.04), the owner's word owed;
   the low flat sheets (EIS) and the cloud layer's humidity (the climate solved again); a moon's second air; a second sun's
   shadow; the cover map's corners (the last cascade's, read directly: slow, correct). 🟥 THE MSAA PATH (found 2026-11-07 by
   B212's captures): the clouds' march binds the depth prepass as `texture_depth_2d` (`clouds_march.wesl` binding 23), so a
@@ -13096,17 +13111,28 @@ generation alone), so a body solves once per generation on a machine, not once p
   spectra); the library `voxeldust-assets/built25` (40 layers) the default. OWED: a moss/lichen scan for the tundra and a
   desert-shrub ground (both read a grass scan at their own law colour today); the season's colour (green in the growing season,
   the litter's out of it); the leaf's hue by the star (B176 Q2); grass blades and trees (the detailed assets' step).
-- 🟥 **FOUND 2026-11-08: A RECORD RECOMPUTED AT BOOT NEVER REACHES THE CLIENTS UNTIL THE NEXT BOOT.** The shard boots,
-  ships its head (the climate record not yet recomputed: `wind_parts` 0), recomputes the record off the tick (15 min on the home
-  planet) and re-arms its ship with the record; the gateway's realm cache takes the second head, same digest and node, as a
-  re-answer (`gateway::artifact::cache_artifact_part`) and keeps `wind_parts` 0, and the client's book does the same — so no
-  client holds the record (no plants, no clouds' cover, no sea's wind) until a later boot reads it from the store. Owed: a head
-  whose announced parts changed is a new transfer on both sides. ★ AND THE PLANTS' WAIT (cured the same day): a piece waits
-  for the record only while its head announces one (`ArtifactCache::wind_held`, the sea's own test) — the first build waited
-  on the record itself and rebuilt every land piece endlessly under such a head (145 711 rebuilds in ten minutes).
+- 🟩 **A RECORD RECOMPUTED AT BOOT REACHES THE CLIENTS (found 2026-11-08, seen again 2026-12-21 as a whole session without clouds,
+  rain and plants; CURED 2026-12-22).** The fault was in three programs: the shard answered a gateway that asked again with nothing
+  new; the gateway kept `wind_parts` 0 from the first head and took the record's parts for strays; the client had no way to build
+  again. The cure crosses no new data and changes no wire arm. Each source the shard builds has its own number
+  (`TileSource::revision`), and a gateway that draws the realm and was answered from an earlier source is answered again. The gateway
+  takes the newer statement whole beside the one it serves and sends each session the groups that changed
+  (`gateway::artifact::PartGroup`); a pass in flight ends on its own statement. The client puts the group in place of the one it
+  holds and builds each standing piece, tree and season step again (`artifact_book::ArtifactStamp`). The far shares that land late
+  take the same road. MEASURED in the game (the record dropped from the store, then computed again): the login that stood on bare
+  ground under a clear sky had its forest, its clouds and its snow five minutes after the record landed.
+- 🟩 **THE SHARD SOLVED TILES BEFORE IT KNEW ITS CLIMATE (found and CURED 2026-12-22).** While the record was computed again the
+  shard also solved the fine tiles the clients asked for, without the rivers' laws (B339, B341) and with no plants' record, and
+  stored them for good under a correct tile's key (53 tiles in eight minutes of one start). Now the solver takes the climate through
+  one door (`fine_source::FineClimate`), no tile is solved before the climate lands, and the same landing arms the air's wind and the
+  live weather (`body_start::arm_climate`); the stored tiles are served meanwhile. MEASURED: no tile solved before the landing.
+  `examples/raw_forms.rs` finds a tile of this fault by its form; the world of 2026-12-21 holds none.
+- 🟩 **THE PLANTS' WAIT (cured 2026-11-08):** a piece waits for the record only while its head announces one
+  (`ArtifactCache::wind_held`, the sea's own test) — the first build waited on the record itself and rebuilt every land piece
+  endlessly under such a head (145 711 rebuilds in ten minutes).
 - 🟥 **SEEN ON THE COVER MAP:** a straight north–south escarpment across the southern continent near 51° W (the row's air falls
   10 K, about 1.5 km, over seven map pixels) — the 8 km world's own relief, not the cover law; registered with the macro world's
-  straight-line defects.
+  straight-line defects. ★ ITS CAUSE FOUND BESIDE IT (2026-12-22): the plates' junction near by, D-TERRAIN-22's last item.
 - 🟦 **FAR LOOK MEASURED 2026-11-09:** from 150 km over the walker's coast the plants change the picture 0.47 levels (3.2 % of
   the pixels past 8 levels): the far colour is the shares' mean (a 0.46 grass share over red soil folds brown, a 0.84 broad-leaved
   share dark olive), lawful; the coast's scrub and rock under a low reddish sun shows no green. A daylight far view over the
@@ -13789,6 +13815,24 @@ Mahadevan's √(Rh) is an arc's LENGTH, not its radius; Brune's 34° ± 24° con
 - 🟥 OWED: renders of
   S2's world under S3 and of the G1–G5 world (orbit, 60 km, 10 km, the usual stands); the staircases read as regular teeth on
   the first land — the owner's look decides; HR5.
+- 🟥 **THE HOME PLANET'S BELT TRIANGLE SEEN FROM ORBIT (found 2026-12-22, at the clouds' stands of 1 100 and 1 600 km; B261's and
+  B264's registered cause):** a straight line some 480 km long, from the junction of plates 1, 5 and 8 to the south-southwest inside
+  plate 5 (32.5° S 51.0° W to 36.7° S 52.1° W). MEASURED on the stored 8 km rows with the game's own bent edges: the nearest edge
+  changes 2–12 km from the drawn line at nine latitudes. On its east side the belt of the edge with plate 8 raised the land (600 m
+  over the sea 60 km from the line, 50–116 m from node to node, cut by rivers); on its west side stands an untouched plain (240–270 m,
+  10 m from node to node), because there the nearest edge is the one with plate 1 and its belt ends some 300 km from it. The soil and
+  the plants change with the relief, so the line shows at every height (B233). OWED: THE JUNCTIONS' LAW — what a point feels
+  where two belts both reach it (a sum of the two uplifts, or each belt's reach by the force it has, never the nearest edge alone;
+  sources first, then the bench) — with the plateau's width (B42, B261), at the next world move.
+- 🟥 **TWO MORE STRAIGHT LINES BESIDE IT (found 2026-12-22, the same two stands):** each over 1 000 km long and PARALLEL TO THE EDGE
+  OF PLATES 1 AND 5. The nearer one follows the belt's foot, 77–120 km from the edge (the ground there some 1 000 m high). The
+  farther one stands at a constant 250–258 km from the edge (lon 51° to 56° W), exactly where the 8 km rows' ROCK PROVINCE changes
+  from the folded belt to the crystalline basement: the brown, barer patches begin on it, while the trees' share by node has no
+  step there. A belt's reach is one distance from its edge, so every word read from the province steps on a line (B233). NOT YET
+  MEASURED: which word carries the step — the likely one is the province's erodibility in the node's weathering degree
+  (`substance::node`), so its soil and its bare share. OWED with the triangle: the belts' width and end by a law, so the province
+  thins out over the ground's own fields; until the world move the node law's step could be read across its margin, as B376's bare
+  rock is (`far_words::blended_bare`) — the reading first.
 
 
 ### D-TERRAIN-23 🟨 BEING IN THE WATER (V3) AND THE SEA'S OWN WATER — built, what is owed (rulings B331–B333, 2026-12-01)
@@ -13799,7 +13843,14 @@ water's visibility; `digest::surface_column_top_floor`, `ChunkGeometry::floor`),
 (`ladder_fade.wesl`'s `water_from_below`), the sea's Case 1 water (`vd_client::ocean_optics`). INTERIMS AND OWED:
 - 🟩 THE EYE'S ADAPTATION (B333–B335): BUILT and on by default (`vd_client::eye_adaptation`, the slice plan §8). OWED from it:
   the rods' minutes-long dark adaptation (Pattanaik et al. 2000; its combination with Crumey's curve unpublished); B27's flight legs
-  read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71). ★ B368 (2026-12-08,
+  read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71). ★ 🟥 THE METER
+  DOES NOT SEE THE CLOUDS (found 2026-12-22; the owner's word owed): its pass runs before the points pass, the clouds' composite after
+  it, so the eye adapts to what lies UNDER the clouds, against B334's "the whole view" and the study's §5. MEASURED from 58 km: over a
+  closed deck the meter reads 1 955 cd/m² (the sea in the deck's shadow), the deck itself is drawn at some 22 700; over broken clouds it
+  reads 2 691 — more cloud makes the picture brighter, and a deck from above stands in the tone curve's shoulder, flatter than its light.
+  The cure is small (the meter reads the picture under the clouds' own march, `picture × clouds.a + clouds.rgb`), but by the letter of
+  the law a view full of cloud is then drawn at 0.138 of the white, a middle grey, as a view full of snow is today. FIRST a
+  published law of a bright scene's key (Reinhard 2003, Krawczyk 2005), read at source; then pairs over a deck, over snow, from the ground. ★ B368 (2026-12-08,
   "Research the recovery"): a snow ridge filling half the view halves the exposure and returns within ~0.3 s (the owner's "sudden
   light up"); no published daylight law recovers slowly (`docs/investigation/2026-12-08/eye_recovery_sources.md`); SNIPPE, POOT &
   VAN HATEREN 2000's TWO LOOPS benched behind `VD_BENCH_EYE_SLOW_S` (half the adaptation at once, half over the slow loop): the
@@ -13924,8 +13975,23 @@ the bare rock placed by the soil law, the rock by the outcrop rule; levels 2–5
 wire minor 49, the floor 49), held by the client's book per level (`FineBook::word_at`), read by the far forest's reading
 (`ecotone::Ground::Words`) and drawn per geometry cell at rungs 9–14 in the fine plants word (`substance::far_word`);
 `VD_FAR_WORDS=0` (shard and client) the "before", `VD_FAR_WORD_CELLS=0` (client) the texels' resolution for a pair in one login.
-- 🟧 **THE WORDS BY A TOOL**: `examples/far_words.rs` folds them from the store (cluster down, ~36 min the home planet on ten cores),
-  as `examples/far_ground.rs` folds the far ground — the shard's own pass at each world version (after the advance) owed.
+- 🟩 **THE SHARD MAKES A TILE'S WORDS AS IT FINISHES IT** (2026-12-22, ruling B399's own words; before it the tool alone made them). FOUND
+  (`examples/raw_forms.rs`): 6 239 of the home planet's 13 382 finished tiles held no words — every one solved by a live view after the
+  tool's last run —, and from rung 9 they drew by the older run-on fold beside neighbours that drew by their words. NOW the worker that
+  finishes a 128 m tile makes its words from the ground the finish itself draws: the tile and 72 cells of its neighbours' own finished
+  ground (`fine::tile::finish_round`, `far_words::words_at_finish`), so the row is the same whatever tiles the shard holds; a tile the
+  advance keeps as far copies alone gets the words of its 128 m cells too. PROVEN on the home planet's stored raw tiles
+  (`far_words --at-finish`): 91 of 91 rows the same bytes as the tool's where every tile round is finished. THE PRICE: the words
+  of a tile that is all land take 1.0 s of one core on average and 1.5 s in a mountain forest, beside 0.07 s for the rest of the
+  finish; a sea tile almost nothing. They read the law through the nodes' own tables (`plants::field::LawTables`, B379's); with
+  the law itself at every cell it was 6.8 s, more than the solve — the same bytes on 1 092 of 1 092 stored rows. IN THE GAME
+  (2026-12-22, a mountain forest nobody had visited, 76.3° S 76.5° E, 17 km up): 515 tiles finished live in the session and every
+  one holds its row — the whole store has no finished tile and no far copy without words (70 950 rows), and the log no refusal;
+  the picture shows no patch and no straight edge. All finishes together took 9 % of the solves' time (the machine at a load of
+  about 200, the view whole 825 s after the login). The finish of a 128 m tile waits for the body's climate record, as its solve
+  does.
+- 🟧 **THE TOOL STAYS FOR A NEW VERSION** of the words over a stored world (`examples/far_words.rs`, the cluster down) and
+  `examples/far_ground.rs` folds the far ground after it — the shard's own far ground owed.
 - 🟨 **RUNGS 7–8**: the 128 m and 256 m words (471 and 128 KB a tile, too large to send) are the client's own planes made ahead from
   the finished tiles it holds (B379's machinery: `canopy_ahead`'s `PlaneKey`, `Field::l1_column`) — BUILT (2026-12-15); no change
   seen at 63 km (0.01 % of pixels), a 9 km pair owed.
@@ -13939,6 +14005,10 @@ wire minor 49, the floor 49), held by the client's book per level (`FineBook::wo
 - 🟨 **THE GRASS'S SEASON PAST THE FINEST LEVEL**: read at the books' finest held coarser height (`ecotone::Field::grass_seasons`,
   `VD_SEASON_FAR_HEIGHT=0` the before) — no change seen at the island (not the squares' cause); the nodes' vote between different
   climates stays (a texel's own `Place::at` its cure if a picture shows the nodes' midlines).
+- 🟨 **THE GRASS'S GREEN SEASON IS A YES OR A NO** (seen 2026-12-22 on a bench's maps of the dry plain at 33° S 68–51° W): in a season whose
+  warmth or topsoil water stands near its threshold (there three of the 16) the green land ends on a line, and along it single nodes
+  alternate with the rows' coarse steps (air 1 K, rain 16 mm a year). No picture has shown it: in the drawn season the whole plain is
+  dormant. The cure proposed: each season's green SHARE by LPJ-GUESS's own ramp (`min(1, GDD5/100)`) in place of the bit; no new data.
 - 🟥 **THE ALL-LAKE TEXELS**: a texel whose four nodes are all lake draws today's paint (`substance::TODAY`, the weathered face's orange
   in zig-zag steps beside small lakes) where the finer ground draws land; the far fold folds the same nodes and cannot fill it — the
   cure proposed: such a texel reads its words from its nearest land nodes.
@@ -13975,23 +14045,81 @@ wire minor 49, the floor 49), held by the client's book per level (`FineBook::wo
 - 🟧 **THE CLOUDS' LIGHTING STEP AT ~109–110 km** (2026-12-16, §16): a cluster's self-shadow shading appears in one frame (the live
   run on `rb47` 34 → 35 and the held run with the fade off 17 → 18, both ~109–110 km over the sea; nothing logged there — the
   reach and shell step stands at 106.4 km); the cause not pinned (a shadow cascade's own extent step, or a bake's march of all six
-  cascades); the two runs with the fade on show none. A film at that height with the fade on is the check.
-- 🟥 **THE RUNG 8/9 WAVE** (2026-12-17, the owner on the descent film: "1:39-1:45 - the rung change still as wave"; rulings B401–B402;
-  the far design §17): on the plains a fine gully network appears at the rung 8/9 edge as it sweeps outward (rung 9's side smooth,
-  even at a still eye). NOT its carrier, each measured on the same descent: the detail map's finer half and the plants' words
-  handed over across the whole territory (`VD_DETAIL_TERRITORY=1`, kept as a switch), the far words as the 128 m law's fold (B401,
-  kept), the finer half never coarser than the piece's own (kept), the mean levels asked a coarser piece farther (kept, B402;
-  its added bytes unmeasured, owed).
-  THE CARRIER FOUND (session 105, the hover at 103 km): with `VD_CANOPY=0` the pale dendritic network is gone at both rungs — it is
-  THE CANOPY LAW'S OPEN LINES ALONG THE CHANNELS (hundreds of metres wide drawn, far wider than their streams), resolved only by the
-  level that holds the lines; a far-copy tile's 512 m law reads closed forest (§17's answer).
-  NEXT (to measure and price): the channel's own share of a cell (its width from the river list) against the open share the words
-  give it, and the far fold of that share at every rung (the lines fading in by the pixel, B227); pairs. ALSO OWED: a version on the far record (a client's disk keeps old
-  far words under the same input word).
+  cascades); the two runs with the fade on show none. A film at that height with the fade on is the check. ★ PROBABLY CURED
+  (2026-12-22, the clouds note's last section): every reader refused the clouds' shadow map once the star had moved 0.256° from the sun
+  it was marched for, and all the clouds' shading came back in one frame when the map marched anew — from over some 40 km, minutes
+  apart. The film is still the check.
+- 🟨 **THE RUNG 8/9 WAVE — CURED, THE ROWS IN THE GAME'S STORE; THE OWNER'S LOOK AT THE FILM OWED** (2026-12-22,
+  ruling B419; the far design §20;
+  first seen 2026-12-17, "1:39-1:45 - the rung change still as wave", rulings B401–B402, B416): on the descent a fine net appears at the
+  rung 8/9 edge as it sweeps outward (rung 9's side smooth, even at a still eye). TWO CARRIERS, both the canopy law's drawn as wide as
+  a whole 128 m cell: the BARE ROCK on a range's crests (a node's share laid on whole cells) and the TREES on the valley lines (each of
+  a cell's eight rows given the outlet's whole inflow). CURED BY LAW: the rock by the change of support (`plants::placing`, its
+  correlation measured on our own ground), the valleys' water by the 16 m areas measured under a coarse cell
+  (`plants::sub_areas`, by its upslope area and its slope: numbers without a unit, one table for every body). On eight tiles with all
+  their 16 m ground the change at the ring now stands under the 16 m ground's own on every one (before: up to 4.6 times over). A third,
+  smaller one under the net: the crowns' kind at rungs 7–8 read at the nearest material texel (blocks of 1 km over the treeline), now
+  one rule at every rung. 🟩 `FAR_WORDS_VERSION` 3's rows stand in the game's store (2026-12-22, the owner: "Yes, now"; 70 086 of 70 825
+  taken from the copy, 739 computed, then `far_ground`; 1 771 of 1 771 sampled rows are the store's own bytes by the committed code). OWED: the owner's look at the film.
+  EARLIER READINGS, still true: the detail map's finer half and the plants' words handed over across the whole territory
+  (`VD_DETAIL_TERRITORY=1`, a switch), the far words as the 128 m law's fold (B401), the finer half never coarser than the piece's own,
+  the mean levels asked a coarser piece farther (B402; its added bytes unmeasured, owed) — none of them carried the wave.
+  GIVEN: the version a client's disk owed — its cache names the words' law and asks the wire again when it changes. A LIMIT, seen once
+  (2026-12-22): the mark names the CLIENT's law, so a newer client on older servers keeps their words under the new mark (the mark removed
+  by hand). OWED: the mark by the law the servers' words were made by, stated with them; until then the servers move first or together.
+- 🟨 **THE STRAIGHT CHANGE OF THE GROUND'S TONE FROM 1 600 km — CURED BY THE SAME PASS** (2026-12-22; the far design §20 item 8, §10's
+  second bullet; plan step 4's line where the client's row square ends): the stored far canopy was folded by an older rule (0.52–0.56 of
+  the ground under crowns against the tiles' own 0.06–0.10), and the far copies' run-on classes were counted at their solve by the routing
+  before B414–B415, whose flats gathered no water (45.7 trees of 255 against 68.2 in the finished tiles beside them). NOW the far canopy
+  folds the tiles' words (one source), and every level routes and reads its own ground: a far copy's 512 m cells, over its neighbours'
+  copies, with a table measured on 1 368 finished tiles. 🟩 The pass and `far_ground` stand in the game's store. OWED: a finished
+  tile's routing cut at unsolved ground (rms 12 of 255 there); the classes in a copy's record, now unread (65 KB a tile, to leave at
+  the next record form).
+- 🟧 **THE 16 m WATER STOPS ON FLAT PLAINS** (2026-12-22; the far design §20 item 12): where a whole 128 m block stands on one step of the
+  heights (0.25 m) the 16 m routing has no way down, so a plain under 1/512 gathers less water the flatter it is, and its trees near the
+  eye stand up to a third too few. The far map now says the same as the near ground (its tables hold the slope's octaves). OWED, the
+  owner's word first (the forests near the eye move): heights finer than 0.25 m for the routing, or a tie surface wider than 128 m
+  (benched: 0.233 → 0.278 and 0.432 → 0.622 of the ground under crowns on two plains).
+- 🟧 **THE STEEPEST MOUNTAINS READ MORE BARE ROCK FROM AFAR THAN FROM NEAR** (2026-12-22): on four tiles of 3–4 km relief the 128 m law draws
+  0.62–0.74 of the ground bare where the 16 m cells hold 0.49–0.57 (NegY 134 15: 0.737 against 0.572, so its trees 0.175 against 0.269;
+  gentler ranges agree within 0.03). Each level reads the landslides' share from its OWN lowering rate (B373–B376), and on the steepest
+  nodes the 128 m rate stands over the 16 m one. A change of tone at rung 6/7 there; no front was seen. OWED: the two levels' rates closed.
+- 🟨 **ONE-SIDED CLIFFS BESIDE MOUNTAIN STREAMS AT 16 m** (seen 2026-12-22 on the range's pictures, the same before and after this change):
+  in the 16 m tile NegY 1076 125 (cells 196 431 and 199 471) the ground falls 10–20 m a cell to a stream and rises 50–90 m within ONE
+  cell on its other side, along some 35 cells. The rock law allows such a wall in strong rock (B212). From 15 km away it reads as a dark
+  slot on the slope. For the owner's look; not followed here.
 - 🟥 **THE CROWNS' KINDS ON THE NODE LATTICE** (2026-12-16, the canopy paint on the descent): broad-leaved against conifer in blocks with
   straight stepped edges — the two heaviest groups by the nodes' bilinear weights (`Field::stand_pair`) switch where those sums cross;
   not seen in the default picture at 75–130 km; a still owed (B233).
 - 🟥 **HR5**: the new code's coverage not run (B74).
+
+### D-TERRAIN-27 🟥 THE FINE TILES ON EVERY BODY — the bodies they cannot serve, counted (ruling B179 Q6, 2026-12-22)
+
+- WHAT: a fine level's tiles are cut in the 8 km nodes, so the level's cells must nest in a node by a power of two (the design
+  `docs/investigation/2026-11-03/fine_level_every_body_design.md` §2.1). B179 Q6 ruled: count the bodies that fail, cure it before
+  the base freezes. The count had not been made.
+- ★ COUNTED over THE world's 3 009 338 planets and moons (`examples/fine_gate_census.rs`: 12 s, no solve). NO SMALL BODY FAILS:
+  the design feared the bodies under 161.7 km, and the world holds none; all 1 758 753 bodies under 10 680 km (1.68 Earth radii)
+  nest at both levels. NEARLY EVERY LARGER ONE FAILS: 1 181 410 of 1 250 585. There the lattice's ceiling of 2 048 nodes an edge
+  (`macro_lattice::MACRO_EDGE_CEILING`) makes the node larger than 8 192 m, and the divisor rule takes the size nearest to it
+  (8 448, 9 728 … 31 744 m), which is no power of two. 18 487 of the largest have no ladder at all (past the address's edge).
+- ★ NOT ONE OF THE LARGE ONES HAS GROUND (the same census with `--all`: every star system's own charters for the 1 232 098 bodies from
+  10 680 km up that have a ladder): 797 159 giants, and 434 939 SUB-NEPTUNES (a rock core under a kept hydrogen envelope; radius
+  18 445 km at the median, 42 702 at most); no rock or ice world. The body's radius is its envelope's top. So every planet and
+  moon with ground to stand on takes both fine levels, and the gate binds on none of them.
+- WHERE: `vd_terrain::macro_lattice::macro_edge`, `fine::l1::cells_per_node_shift`, `fine::level::LevelGeom::of`; such a body
+  keeps its 8 km ground with the noise octaves (`vd_bins::fine_source::FineWork::new`, `vd_client::artifact_book`).
+- WHEN: before the base freezes (B99 step 7, B179 Q6). ★ THE CURE IS THE CHARTER'S, NOT THE TILES': once a sub-Neptune states no solid
+  ground (the next item), every body that states ground nests at both levels. Neither tiles cut in the ladder's own cells (B179 Q6's
+  words) nor a higher lattice ceiling is needed; the census is the check after any change of the world.
+- 🟥 THE DEFECT UNDER IT: `worldgen::charter` states solid ground for every class that is no giant (`PlanetDef::is_giant`), and a
+  sub-Neptune is none by that word, though it keeps its envelope (`retains_h2_envelope`) as an ice giant does, the same body beyond the
+  frost line. So it states ground, a surface pressure and a lithosphere at the top of its gas, and its first solve builds continents
+  there. The home system holds one, `Planet(17313999383825979787)` (25 407 km; the star-locked body of the interim above, whose first
+  solve took 22 978 s on 2026-10-13); its three other large planets are giants and state none. The owner's answer of 2026-09-19 covers
+  it (`slice_8c_design.md` §13: a body with no solid surface gets no solve and states no surface). OWED: the ground words by the kept
+  envelope; the owner's word first, because the charters of all those planets change. They then look as a giant does today, the plain
+  shell, until the gas planets' clouds (the weather design §3.8).
 
 ### D-SOLVE-SPEED 🟥 A VERY FAST WORLD SOLVE (rulings B356–B358, 2026-12-04; `docs/investigation/2026-12-04/world_solve_speed.md`)
 - WHAT: the owner — "we will need to have very fast solve of the world". Today one planet: the 8 km first solve 140 min, the 128 m
@@ -14237,6 +14365,14 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   blocks). CURED: the shard decodes the list on the worker and builds a tile's channels at their first read (`FineBook::insert_rivers`,
   the client's own path) — the shard then held at 14 GB, the session whole. OWED: the 14 GB itself (every tile a view names held whole
   with its levels and water) and the client's 21–22 GB footprint read by kind.
+  ★ MEASURED FROM ORBIT (2026-12-22, `footprint`, the capture sessions at 1 100, 1 600 and 2 507 km): the planet's shard grew from
+  30 to 41 GB in one session and made this 48 GB Mac page. CAUSE READ (`fine_source`, the landing of `Answer::Finished`): a tile whose
+  every view reads only its coarse copies (`far_enough`) is kept as far copies alone only when the advance calculation made it; one solved
+  or read back for a live view lands WHOLE. And a far view asks for tiles the advance never makes (the deep sea beyond the shallow
+  ring): 4 637 of them were solved live in that session, for a few pixels each. PROPOSED, not built (the owner's word owed): a tile no
+  view reads finer than its far copies is held by those copies alone (an estimate from the tiles' own sizes: 34 → ~11 GB), and a
+  far view's ask leaves out the tiles whose ground lies under deep water. Until then a capture session restarts the cluster between
+  groups of far stands.
 - 🟥 THE CARD BUDGET ON A DEVICE WITHOUT TIMESTAMPS (found by B360, 2026-12-05; `vd_client::card_budget`): the card's own time per box is
   read from the submit-to-map wall clock, which counts the frame's whole queue ahead of it — any added GPU drawing is charged to the
   terrain's card builder, whose grant then pays for fewer boxes, and the fine ground never completes (the glacier's far view: 934
@@ -14257,6 +14393,38 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   `OnceLock`) — so the client's network thread, which built them as tiles landed (slow steps to 629 ms), no longer does. AFTER: the
   planet's tick 5.6–20 ms mean, no incomplete picture in a run. OWED: the reasons' churn itself (finished tiles dropped and read
   back every few seconds at a still stand), the rare 49–136 ms ticks left, and the client's remaining slow core steps (22 a run).
+
+### D-FEED-1 🟥 ONE SERVER THAT STANDS STILL TAKES EVERY OTHER REALM OUT OF THE PICTURE (found 2026-12-22; the owner's word owed)
+
+- **SEEN:** captures of the home planet that turned black in the middle of a run: the client's scene held the planet alone, without
+  its star. The planet's shard had stood still for 12.2 s and for 7.0 s (its reads of the store waited for the disk).
+- **THE CAUSE:** `window::ShadowScene::advance_covering` drops a held stratum when `fold.at − held_since` passes the hold. Both
+  are the LEAF's own stamps. While the leaf stands still no fold is made; when it goes on, its stamp jumps by the whole pause, so
+  every parent held at that moment is "older than the hold" at once, though the parents were never silent. The star, the system
+  and the galaxy leave the picture together, and the client draws no sunlight until each comes back.
+- **PROPOSED:** a hop is dead when ITS OWN author has been silent for the hold, counted on the gateway's own clock since that
+  author's last statement, never by the leaf's stamps. The gate: a fixture whose leaf stands still for longer than the hold while its
+  parents go on; no parent's row may leave the picture.
+- **BESIDE IT, THE STALL'S OWN CAUSE:** the planet's shard reads its stored tiles ON ITS STEP (`fine_source`, the artifact's tiles;
+  one `Store` handle for reads and writes). A slow disk therefore stops the whole realm: its tick, its placements, its players. PROPOSED:
+  a read handle of the store (redb serves many readers beside one writer) and the reads as jobs of the workers that decode them.
+- **TWO SMALLER FAULTS OF THE SAME LANE (read in the code, not seen in a picture):** after a realm's shard moves to another node the
+  gateway still sends its views to the node that answered first (`GatewayArtifact::shard`); and a repeated want starts the shard's answer from its
+  first part again, while the gateway forgets a realm's cache the moment nobody draws it, so a short absence costs the whole
+  statement.
+
+### D-DEVTOOLS-1 🟥 THE DEV CLUSTER'S OWN FAULTS (found 2026-12-21 and 2026-12-22; the owner's word owed)
+
+- **THE STOP LEAVES EVERY PLANET'S STORE DIRTY:** `vd_bins::reap_forked` (`vd-devcluster down`, the gates' teardown) sends each
+  demand-spawned shard a KILL at once, so its store repairs itself at the next start: some 14 minutes for the home planet's 56 GB.
+  PROPOSED: a TERM, a stated grace time for the store to close, then the KILL. Until then the capture tools' own stop does it
+  (the clients first, the orchestrator, each shard by TERM, then `down`): 11 s to stop, 1 minute to start again.
+- **A DEV CLIENT'S NUMBER OF 900 AND MORE BREAKS EVERY LOGIN:** agent `n` takes node `100 + n`, and node 1000 is the Universe's shard.
+  Nothing refuses it. PROPOSED: the client and the tool that starts it refuse a number whose node a shard may hold.
+- **A CAPTURE'S SPEED DEPENDS ON ITS DISK CLASS:** a program started from a background job inherits macOS's throttled disk class, and
+  then its reads wait some 100 ms while any other program uses the disk (MEASURED: a 64 KiB random read 0.2 ms at the median when
+  alone; beside another reader one read in ten waits 102 ms or more). The capture tools now start everything with
+  `taskpolicy -d default`; a game started by hand is not touched.
 
 ### D-WEATHER-WP4 🟨 RAIN AND SNOW ON SCREEN (the weather design §18, the owner: "Agree with the plan, please proceed", 2026-12-17)
 - BUILT: W4.1 the rain field (`clouds_media.wesl`'s `rain_at`: the season's rain read back from the record's cover by the convective

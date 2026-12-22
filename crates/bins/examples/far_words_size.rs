@@ -3,8 +3,8 @@
 //! SL6 ask states a measured size. Reads the realm store (the cluster down) and, for every `--every`-th stored 128 m tile, evaluates
 //! at each of its far copies' 512 m cells (level 2, `fine_source::FAR_FIRST_LEVEL`) the laws the shard would run:
 //!
-//! - THE CANOPY: the canopy law over the cell's run-on classes, height and dry share (`LawField::class_parts`, the very call the far
-//!   canopy folds to 32 km today): the trees, the open green, the herbs, the grass, the shrubs, the shrubs' height, the willows' wet;
+//! - THE CANOPY: the canopy law over the cell's run-on classes, height and dry share (`LawField::law_parts`, the crowns before the
+//!   rock): the trees, the open green, the herbs, the grass, the shrubs, the shrubs' height, the willows' wet;
 //! - THE BARE ROCK: each node's landslides' share (`substance::node`) placed over its 512 m cells by the steady soil law's potential
 //!   on the copies' own heights (`soil::ground_plane`, lowest potential first, as the 16 m plane places it);
 //! - THE ROCK: the outcrop rule at the cell's own height (`structure::outcrop` blocks, `drawn_rocks` / `drawn_basement`), as shares
@@ -266,6 +266,8 @@ fn main() {
                                 let full = f64::from(WET_FULL);
                                 // Level 2's planes and weights.
                                 let mut planes = vec![[0.0f64; PLANES]; side * side];
+                                // (No tables: the law at every cell.)
+                                let mut tables = vd_terrain::plants::field::LawTables::default();
                                 let mut weight = vec![0.0f64; side * side];
                                 let mut blocks: BTreeMap<(i64, i64), Option<vd_terrain::structure::outcrop::BlockContacts<'_>>> =
                                     BTreeMap::new();
@@ -308,7 +310,21 @@ fn main() {
                                                 .iter()
                                                 .map(|&(n, w)| (w.to_f64(), n))
                                                 .collect();
-                                        if let Some(p) = field.class_parts((z, dry), &shares, &nodes) {
+                                        let near = |inside: bool, at: usize| (inside && heights[at] != MISSING).then(|| f64::from(heights[at]) / 4.0);
+                                        let four = [
+                                            near(cx > 0, c.wrapping_sub(1)),
+                                            near(cx + 1 < side, (c + 1).min(side * side - 1)),
+                                            near(cy > 0, c.wrapping_sub(side)),
+                                            near(cy + 1 < side, (c + side).min(side * side - 1)),
+                                        ];
+                                        let ground_m = i64::from(vd_seed::ladder::cell_m(rung));
+                                        // (The classes count 128 m cells' areas under the level's ground.)
+                                        let ground = vd_terrain::plants::sub_areas::CoarseGround {
+                                            slope: vd_terrain::plants::sub_areas::slope(z, four, ground_m as f64),
+                                            cell_m: ground_m,
+                                            area_m: i64::from(vd_seed::ladder::cell_m(geom.level.rung())),
+                                        };
+                                        if let Some(p) = field.law_parts(&mut tables, (z, dry), (ground, &shares), &nodes) {
                                             let p_h = p.shrub_h / vd_terrain::plants::field::SHRUB_H_SCALE_M;
                                             planes[c][..CANOPY].copy_from_slice(&[
                                                 p.trees,

@@ -20,8 +20,11 @@ use super::finish::finished_square;
 use super::l1::TileKey;
 use super::level::{FineLevel, LevelGeom};
 use super::points::chart_cell;
+use super::read::FineBook;
 use super::runon::{self, CLASSES};
 use super::stitch::{Field, MISSING, mean_levels};
+use std::collections::BTreeMap;
+use vd_seed::bend::Face;
 
 /// The finished record's form; a change of the form is a new number.
 pub const TILE_FORM: u8 = 1;
@@ -653,6 +656,19 @@ pub struct WaterLevels {
     pub wet: Vec<Vec<i32>>,
 }
 
+impl WaterLevels {
+    /// The levels from `lo` on: what a far copy holds of a finished tile.
+    #[must_use]
+    pub fn from_level(&self, lo: u32) -> WaterLevels {
+        let cut = |planes: &[Vec<i32>]| planes.iter().skip(lo as usize).cloned().collect();
+        WaterLevels {
+            heights: cut(&self.heights),
+            level: cut(&self.level),
+            wet: cut(&self.wet),
+        }
+    }
+}
+
 /// ★ THE WATER'S MEAN LEVELS of a finished square `side` cells wide: level `k` the box of `2^k × 2^k` cells — its share
 /// the cells' mean share (rounded half up), its level the highest level among its full cells ([`MISSING`] where none):
 /// the far map counts the water the near view shows (§3.6), and a far pixel takes the water that holds its cells.
@@ -702,11 +718,6 @@ pub fn water_mean_levels(
 /// stands at −2 800 m, under the water at −2 721 m, and draws wet; with 24 of floor and 40 of land it stands at −2 300 m and
 /// draws dry.
 #[must_use]
-#[allow(
-    clippy::integer_division,
-    reason = "the finish runs on the planet's shard's CPU alone (the client reads the record): an exact integer quotient, \
-              one answer on every host"
-)]
 pub fn class_mean_levels(
     ground: &[i32],
     level: &[i32],
@@ -714,42 +725,58 @@ pub fn class_mean_levels(
     side: usize,
     levels: u32,
 ) -> Option<Vec<Vec<i32>>> {
-    if (side >> levels) << levels != side {
+    if ((side >> levels) << levels != side) | ground.contains(&MISSING) {
         return None;
     }
-    let mut out = Vec::with_capacity(levels as usize);
-    for k in 1..=levels {
-        let n = side >> k;
-        let mut plane = Vec::with_capacity(n * n);
-        for by in 0..n {
-            for bx in 0..n {
-                let (mut wet_sum, mut wet_n, mut dry_sum, mut dry_n) = (0i64, 0i64, 0i64, 0i64);
-                for y in 0..1usize << k {
-                    for x in 0..1usize << k {
-                        let c = ((by << k) + y) * side + (bx << k) + x;
-                        if ground[c] == MISSING {
-                            return None;
-                        }
-                        if wet[c] == WET_FULL && level[c] != MISSING {
-                            wet_sum += i64::from(ground[c]);
-                            wet_n += 1;
-                        } else {
-                            dry_sum += i64::from(ground[c]);
-                            dry_n += 1;
-                        }
-                    }
-                }
-                let (sum, count) = if 2 * wet_n >= wet_n + dry_n {
-                    (wet_sum, wet_n)
-                } else {
-                    (dry_sum, dry_n)
-                };
-                plane.push((2 * sum + count).div_euclid(2 * count) as i32);
+    Some(class_means((ground, level, wet), side, levels))
+}
+
+/// [`class_mean_levels`]'s levels over a square whose cells may miss: a coarser cell with a missing cell under it is [`MISSING`].
+fn class_means(planes: (&[i32], &[i32], &[i32]), side: usize, levels: u32) -> Vec<Vec<i32>> {
+    (1..=levels)
+        .map(|k| {
+            let n = side >> k;
+            (0..n)
+                .flat_map(|by| (0..n).map(move |bx| class_mean(planes, side, k, (bx, by))))
+                .collect()
+        })
+        .collect()
+}
+
+/// One box of `2^k × 2^k` cells of [`class_mean_levels`]: its majority class's mean ground.
+#[allow(
+    clippy::integer_division,
+    reason = "the finish runs on the planet's shard's CPU alone (the client reads the record): an exact integer quotient, \
+              one answer on every host"
+)]
+fn class_mean(
+    (ground, level, wet): (&[i32], &[i32], &[i32]),
+    side: usize,
+    k: u32,
+    (bx, by): (usize, usize),
+) -> i32 {
+    let (mut wet_sum, mut wet_n, mut dry_sum, mut dry_n) = (0i64, 0i64, 0i64, 0i64);
+    for y in 0..1usize << k {
+        for x in 0..1usize << k {
+            let c = ((by << k) + y) * side + (bx << k) + x;
+            if ground[c] == MISSING {
+                return MISSING;
+            }
+            if wet[c] == WET_FULL && level[c] != MISSING {
+                wet_sum += i64::from(ground[c]);
+                wet_n += 1;
+            } else {
+                dry_sum += i64::from(ground[c]);
+                dry_n += 1;
             }
         }
-        out.push(plane);
     }
-    Some(out)
+    let (sum, count) = if 2 * wet_n >= wet_n + dry_n {
+        (wet_sum, wet_n)
+    } else {
+        (dry_sum, dry_n)
+    };
+    (2 * sum + count).div_euclid(2 * count) as i32
 }
 
 /// ★ THE FINISHED TILE WITH ITS WATER (slice W2): [`finish`]'s levels, and the water's — each finished cell takes the
@@ -764,83 +791,190 @@ pub fn finish_water(
     wets: [Option<&Field>; 9],
     geom: LevelGeom,
 ) -> Option<WaterLevels> {
-    let (square, planes) = super::finish::finished_square_planes(block, &[levels, wets], geom)?;
-    water_levels_of(square, planes, geom)
+    let (ground, planes) = super::finish::finished_square_planes(block, &[levels, wets], geom)?;
+    let [mut level, mut wet]: [Field; 2] = planes.try_into().ok()?;
+    dry_over_level(&ground.v, &mut level.v, &mut wet.v);
+    water_levels_of(ground.v, level.v, wet.v, geom)
 }
 
-/// ★ THE FINISHED TILE WITH ITS WATER AND ITS RUN-ON FOLD (ruling B377 §3): [`finish_water`]'s levels, and the run-on fold of its
-/// levels from [`RUNON_FOLD_LO`] to its coarsest — the run-on ([`runon::runon_cells`]) routed over the finished square and
-/// [`runon::HALO`] cells round it of the NEIGHBOURS' OWN FINISHED GROUND ([`super::finish::finished_planes_ring`]: the same cuts
-/// drawn past the square, so each neighbour's finished level 0 there), in metres, nothing past the face's edge — the window the
-/// client's near run-on plane routes over its held tiles' level 0 (`vd_client::ecotone`), so a far copy folds the areas the near
-/// reading reads. `None` as [`finish_water`]; an empty fold where it cannot be made (the record then refuses it).
+/// ★ A FINISHED TILE WITH THE GROUND ROUND IT (rulings B377 §3 and B399): its levels with their water ([`finish_water`]'s), and the
+/// ground, the water's level and its share at the finest cells of its square and of a ring round it — in the ring the NEIGHBOURS'
+/// OWN FINISHED GROUND AND WATER ([`super::finish::finished_ring`]: the same cuts drawn past the square).
+///
+/// **What reads it.** The laws whose window passes a tile's edge, made with the tile: its run-on fold
+/// ([`FinishedRound::runon_fold`]) and its far words ([`FinishedRound::book`],
+/// [`crate::plants::far_words::words_at_finish`]). The nine raw rasters that finish a tile finish the cells round it too, so both
+/// stand on the same ground whatever tiles the planet's shard holds at that moment, and in whatever order it makes them.
+pub struct FinishedRound {
+    /// The tile and its level's numbers.
+    pub key: TileKey,
+    pub geom: LevelGeom,
+    /// The tile's levels with their water.
+    pub levels: WaterLevels,
+    /// The ground, the water's level and its share over the square and the ring.
+    ground: Field,
+    level: Field,
+    wet: Field,
+}
+
+/// ★ FINISHES A TILE WITH `ring` CELLS ROUND IT ([`FinishedRound`]). `None` as [`finish_water`].
 #[must_use]
-pub fn finish_water_runon(
+pub fn finish_round(
     block: [Option<(TileKey, &Field)>; 9],
     levels: [Option<&Field>; 9],
     wets: [Option<&Field>; 9],
     geom: LevelGeom,
-) -> Option<(WaterLevels, Vec<Vec<[u32; CLASSES]>>)> {
-    let ring = runon::HALO as i64;
-    let (square, planes, window) =
-        super::finish::finished_planes_ring(block, &[levels, wets], geom, ring)?;
-    let fold = runon::square_fold(
-        &window_metres(&window, geom.n),
-        square.w,
-        runon::HALO,
-        RUNON_FOLD_LO as u8,
-        geom.level.mean_levels() as u8,
-    )
-    .unwrap_or_default();
-    water_levels_of(square, planes, geom).map(|levels| (levels, fold))
+    ring: i64,
+) -> Option<FinishedRound> {
+    let (ground, planes) = super::finish::finished_ring(block, &[levels, wets], geom, ring)?;
+    let [mut level, mut wet]: [Field; 2] = planes.try_into().ok()?;
+    dry_over_level(&ground.v, &mut level.v, &mut wet.v);
+    let (key, side) = (block[4]?.0, geom.side());
+    let (x0, y0) = (i64::from(key.tx) * side, i64::from(key.ty) * side);
+    let square = |f: &Field| -> Vec<i32> {
+        (y0..y0 + side)
+            .flat_map(|y| (x0..x0 + side).map(move |x| f.at(x, y)))
+            .collect()
+    };
+    Some(FinishedRound {
+        key,
+        geom,
+        levels: water_levels_of(square(&ground), square(&level), square(&wet), geom)?,
+        ground,
+        level,
+        wet,
+    })
 }
 
-/// A finished window's heights for the run-on (ruling B377 §3): metres over the sea (quarter metres over four), NaN where no
-/// raster holds the cell or it lies past the face's edge (`n` cells along it) — as the client's near run-on plane reads its book.
-fn window_metres(window: &Field, n: i32) -> Vec<f64> {
-    let n = i64::from(n);
-    let end = window.gx0 + window.w as i64;
-    let (mut x, mut y) = (window.gx0, window.gy0);
-    let mut out = Vec::with_capacity(window.v.len());
-    for &q in &window.v {
-        let none = (x < 0) | (y < 0) | (x >= n) | (y >= n) | (q == MISSING);
-        out.push(if none { f64::NAN } else { f64::from(q) / 4.0 });
-        x += 1;
-        if x == end {
-            x = window.gx0;
-            y += 1;
-        }
+impl FinishedRound {
+    /// ★ THE TILE'S RUN-ON FOLD (ruling B377 §3) over its levels from [`RUNON_FOLD_LO`] to its coarsest: the run-on
+    /// ([`runon::runon_cells`]) routed over the tile and [`runon::HALO`] cells round it, nothing past the face's edge — the window
+    /// the client's near run-on plane routes over its held tiles' level 0 (`vd_client::ecotone`), so a far copy folds the areas the
+    /// near reading reads. Empty where it cannot be made (the record then refuses it).
+    #[must_use]
+    pub fn runon_fold(&self) -> Vec<Vec<[u32; CLASSES]>> {
+        runon::square_fold(
+            &self.metres(runon::HALO as i64),
+            self.geom.side() as usize,
+            runon::HALO,
+            RUNON_FOLD_LO as u8,
+            self.geom.level.mean_levels() as u8,
+        )
+        .unwrap_or_default()
     }
-    out
+
+    /// The ground for the run-on over the tile and `halo` cells round it: metres over the sea (quarter metres over four), NaN where
+    /// no raster or no ring holds the cell, or it lies past the face's edge — as the client's near run-on plane reads its book.
+    fn metres(&self, halo: i64) -> Vec<f64> {
+        let (side, n) = (self.geom.side(), i64::from(self.geom.n));
+        let (x0, y0) = (i64::from(self.key.tx) * side, i64::from(self.key.ty) * side);
+        let mut out = Vec::with_capacity(((side + 2 * halo) * (side + 2 * halo)) as usize);
+        for y in y0 - halo..y0 + side + halo {
+            for x in x0 - halo..x0 + side + halo {
+                let q = self.ground.at(x, y);
+                let none = (x < 0) | (y < 0) | (x >= n) | (y >= n) | (q == MISSING);
+                out.push(if none { f64::NAN } else { f64::from(q) / 4.0 });
+            }
+        }
+        out
+    }
+
+    /// ★ THE TILE AND THE GROUND ROUND IT AS A BOOK (ruling B399): the tile whole, and of every tile the ring reaches its cells there,
+    /// each in its own face's chart, [`MISSING`] past the ring — a coarser cell where the ring holds every finest cell under it. So a
+    /// law reads round the tile as it reads the finished tiles themselves. `None` where the level's numbers make no book.
+    #[must_use]
+    pub fn book(&self, sea_m: i16) -> Option<FineBook> {
+        let mut book = FineBook::of_geom(self.geom, sea_m)?;
+        let mut whole = book.insert_water_from(self.key, 0, self.levels.clone());
+        let (ts, side) = (self.geom.ts, self.geom.side() as usize);
+        let mask = (1i32 << ts) - 1;
+        // Each tile of the ring: its ground, water level and share, as far as the ring holds them.
+        let mut round: BTreeMap<TileKey, [Vec<i32>; 3]> = BTreeMap::new();
+        for wy in 0..self.ground.h {
+            for wx in 0..self.ground.w {
+                let c = wy * self.ground.w + wx;
+                let (x, y) = (self.ground.gx0 + wx as i64, self.ground.gy0 + wy as i64);
+                let Some(at) = chart_cell(self.key.face, x as i32, y as i32, self.geom.n) else {
+                    continue;
+                };
+                let key = TileKey {
+                    face: Face::ALL[usize::from(at.face)],
+                    tx: at.i >> ts,
+                    ty: at.j >> ts,
+                };
+                if key == self.key {
+                    continue;
+                }
+                let planes = round.entry(key).or_insert_with(|| {
+                    [MISSING, MISSING, 0].map(|nothing| vec![nothing; side * side])
+                });
+                let index = (((at.j & mask) << ts) | (at.i & mask)) as usize;
+                for (plane, of) in planes
+                    .iter_mut()
+                    .zip([&self.ground, &self.level, &self.wet])
+                {
+                    plane[index] = of.v[c];
+                }
+            }
+        }
+        for (key, [ground, level, wet]) in round {
+            let means = class_means((&ground, &level, &wet), side, self.geom.level.mean_levels());
+            whole &=
+                book.insert_water_from(key, 0, levels_with(ground, level, wet, means, self.geom));
+        }
+        whole.then_some(book)
+    }
 }
 
-/// A finished square and its water planes (level, share) as the tile's levels ([`finish_water`]).
-fn water_levels_of(square: Field, planes: Vec<Field>, geom: LevelGeom) -> Option<WaterLevels> {
-    let [mut level, mut wet]: [Vec<i32>; 2] = planes
-        .into_iter()
-        .map(|f| f.v)
-        .collect::<Vec<_>>()
-        .try_into()
-        .ok()?;
-    for c in 0..square.v.len() {
-        if wet[c] == WET_FULL && !(level[c] != MISSING && square.v[c] < level[c]) {
-            wet[c] = 0;
+/// A finished cell stays wet only where the finished ground stands under its water's level (a blend that lifted the ground over the
+/// water dries it); the level plane stands where the share is full.
+fn dry_over_level(ground: &[i32], level: &mut [i32], wet: &mut [i32]) {
+    for ((&z, &l), w) in ground.iter().zip(level.iter()).zip(wet.iter_mut()) {
+        if *w == WET_FULL && !(l != MISSING && z < l) {
+            *w = 0;
         }
     }
-    level_where_full(&mut level, &wet);
-    let n_means = geom.level.mean_levels();
+    level_where_full(level, wet);
+}
+
+/// A finished square and its water planes (level, share, as [`dry_over_level`] leaves them) as the tile's levels
+/// ([`finish_water`]).
+fn water_levels_of(
+    ground: Vec<i32>,
+    level: Vec<i32>,
+    wet: Vec<i32>,
+    geom: LevelGeom,
+) -> Option<WaterLevels> {
     // ★ The coarse copies stand by the majority class (ruling B116 part 1).
-    let means = class_mean_levels(&square.v, &level, &wet, square.w, n_means)?;
-    let (lv, wt) = water_mean_levels(&level, &wet, square.w, n_means);
+    let means = class_mean_levels(
+        &ground,
+        &level,
+        &wet,
+        geom.side() as usize,
+        geom.level.mean_levels(),
+    )?;
+    Some(levels_with(ground, level, wet, means, geom))
+}
+
+/// The finest planes and the ground's coarser `means` as a tile's levels, the water's coarser levels beside them
+/// ([`water_mean_levels`]).
+fn levels_with(
+    ground: Vec<i32>,
+    level: Vec<i32>,
+    wet: Vec<i32>,
+    means: Vec<Vec<i32>>,
+    geom: LevelGeom,
+) -> WaterLevels {
+    let (lv, wt) = water_mean_levels(&level, &wet, geom.side() as usize, geom.level.mean_levels());
     let mut out = WaterLevels {
-        heights: vec![square.v],
+        heights: vec![ground],
         level: vec![level],
         wet: vec![wet],
     };
     out.heights.extend(means);
     out.level.extend(lv);
     out.wet.extend(wt);
-    Some(out)
+    out
 }
 
 /// ★ THE FINISHED RECORD WITH ITS WATER, a tile `2^ts` cells wide: the form, the count, the side's shift, then each
@@ -914,7 +1048,7 @@ fn pop_fold(rest: &mut &[u8], s: usize, k: u32) -> Option<Vec<[u32; CLASSES]>> {
 }
 
 /// ★ THE FINISHED RECORD WITH ITS RUN-ON FOLD ([`RUNON_TILE_FORM`], ruling B377 §4): [`encode_water_levels`]'s levels, each from
-/// [`RUNON_FOLD_LO`] with its fold's planes after its water's (`fold[k − RUNON_FOLD_LO]`, as [`finish_water_runon`] makes it), then
+/// [`RUNON_FOLD_LO`] with its fold's planes after its water's (`fold[k − RUNON_FOLD_LO]`, as [`FinishedRound::runon_fold`] makes it), then
 /// the list slot (the tile's river list, or none). `None` as [`encode_water_levels`], or where the fold does not hold one plane
 /// of its level's size for each level from [`RUNON_FOLD_LO`].
 #[must_use]

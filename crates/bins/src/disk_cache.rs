@@ -37,6 +37,10 @@
 //! receiver holds (`FineBook::insert_water_from`: a record reaching the coarsest level, or the finest held). Each file is
 //! written whole under a temporary name and renamed, so a reader never meets half a file.
 //!
+//! **The far words' law.** A 128 m tile's far records carry its far words (ruling B399), which the shard makes again for a new law
+//! (`vd_terrain::plants::far_words::FAR_WORDS_VERSION`) under the same input word: the directory's mark ([`words_mark`]) names the law
+//! its far records were made by, and at a head under another one they are forgotten and asked of the wire again.
+//!
 //! **The wire's own records come first.** A record the wire is still bringing (some of its parts here, within
 //! [`ASSEMBLY_HOLD_STEPS`]) holds its tile's reads back: a disk record landing between a wire record's parts would start
 //! the receiver's assembly of that tile over and lose the wire's record.
@@ -336,7 +340,7 @@ impl DiskCache {
                 records.entry(tile).or_default().insert(first);
                 continue;
             }
-            if name.starts_with(PLANTS_PREFIX) {
+            if name.starts_with(PLANTS_PREFIX) | name.starts_with(WORDS_MARK) {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(dir.join(name)) {
@@ -350,8 +354,44 @@ impl DiskCache {
         }
         self.records.insert(realm, records);
         self.names.insert(dir.clone(), names);
+        self.keep_words_of_this_law(realm, &dir);
         touch(&dir);
         parts
+    }
+
+    /// ★ THE FAR RECORDS OF ANOTHER FAR WORDS' LAW FORGOTTEN (the far design §20; the module's note): under a directory without this
+    /// build's mark every 128 m tile's far records go and the tile is the wire's for this run, as one owing its words is
+    /// ([`DiskCache::read_tile`]); its near records and the 16 m tiles stay. Then the mark is this build's.
+    fn keep_words_of_this_law(&mut self, realm: RealmId, dir: &Path) {
+        let mark = words_mark();
+        let names = self.names.entry(dir.to_path_buf()).or_default();
+        if names.contains(&mark) {
+            return;
+        }
+        let older: Vec<String> = names
+            .iter()
+            .filter(|n| n.starts_with(WORDS_MARK))
+            .cloned()
+            .collect();
+        for name in older {
+            let _ = std::fs::remove_file(dir.join(&name));
+            names.remove(&name);
+        }
+        let tiles: Vec<FineTile> = self
+            .records
+            .get(&realm)
+            .map(|r| r.keys().filter(|t| t.0 == L1_LEVEL).copied().collect())
+            .unwrap_or_default();
+        for tile in tiles {
+            self.forget_far(realm, dir, tile);
+            self.held.insert((realm, tile), 0);
+        }
+        if std::fs::create_dir_all(dir).is_ok() && std::fs::write(dir.join(&mark), []).is_ok() {
+            self.names
+                .entry(dir.to_path_buf())
+                .or_default()
+                .insert(mark);
+        }
     }
 
     /// ★ Whether a part is a coast part past its mask's own parts — the far shares' record (ruling B247 item 3), never kept.
@@ -872,6 +912,17 @@ fn parse_record_name(name: &str) -> Option<(FineTile, u8)> {
         .then_some(((level, face, tx, ty), first))
 }
 
+/// The first word of a directory's mark of the far words' law.
+const WORDS_MARK: &str = "far-words-";
+
+/// ★ THE MARK OF THE FAR WORDS' LAW a directory's 128 m far records were made by: an empty file of this name.
+fn words_mark() -> String {
+    format!(
+        "{WORDS_MARK}{}.mark",
+        vd_terrain::plants::far_words::FAR_WORDS_VERSION
+    )
+}
+
 /// The plants' files' first word.
 const PLANTS_PREFIX: &str = "plants-";
 
@@ -1057,14 +1108,14 @@ mod tests {
         assert!(cache.pass(&pyramid).is_empty(), "no head yet: not kept");
         assert!(cache.pass(&head(R, [1, 2])).is_empty(), "nothing kept yet");
         assert!(cache.pass(&pyramid).is_empty());
-        assert!(cache.pass(&fine(R, 3, 0, 2, vec![8, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 3, 0, 2, vec![9, 4, 2, 9])).is_empty());
         assert!(cache.pass(&fine(R, 3, 1, 2, vec![7, 7])).is_empty());
         assert!(
             cache
-                .pass(&fine(R, 3, 0, 1, vec![8, 0, 4, 9, 1]))
+                .pass(&fine(R, 3, 0, 1, vec![9, 0, 4, 9, 1]))
                 .is_empty()
         );
-        assert!(cache.pass(&fine(R, 4, 0, 1, vec![8, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 4, 0, 1, vec![9, 4, 2, 9])).is_empty());
         assert!(cache.pass(&[0xFF, 0xFF]).is_empty());
         assert!(cache.pass(&pyramid).is_empty(), "kept once");
         let counts = cache.counts();
@@ -1085,7 +1136,7 @@ mod tests {
             realm: R,
             part: 0,
             parts: 1,
-            bytes: vec![8, 0, 0, 0],
+            bytes: vec![9, 0, 0, 0],
         })
         .expect("encode");
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
@@ -1138,7 +1189,7 @@ mod tests {
         assert!(cache.pass(&head(R, [1, 2])).is_empty(), "read once a run");
         assert!(cache.holds(R, [1, 2]));
         // Tile 4 comes from the wire first: its coarse record is carried, the disk has nothing finer.
-        assert!(cache.pass(&fine(R, 4, 0, 1, vec![8, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 4, 0, 1, vec![9, 4, 2, 9])).is_empty());
         cache.plan(R, vec![(tile(4), 0), (tile(3), 2), (tile(9), 0)]);
         assert_eq!(
             cache.planned_len(),
@@ -1149,8 +1200,8 @@ mod tests {
         assert_eq!(
             back,
             vec![
-                fine(R, 3, 0, 1, vec![8, 4, 2, 9, 7, 7]),
-                fine(R, 3, 0, 1, vec![8, 0, 4, 9, 1])
+                fine(R, 3, 0, 1, vec![9, 4, 2, 9, 7, 7]),
+                fine(R, 3, 0, 1, vec![9, 0, 4, 9, 1])
             ]
         );
         assert_eq!(cache.counts().records_read, 2);
@@ -1173,11 +1224,11 @@ mod tests {
         let _ = first_run(&root);
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
         let _ = cache.pass(&head(R, [1, 2]));
-        assert!(cache.pass(&fine(R, 3, 0, 3, vec![8, 0])).is_empty());
+        assert!(cache.pass(&fine(R, 3, 0, 3, vec![9, 0])).is_empty());
         cache.plan(R, vec![(tile(3), 0), (tile(4), 4)]);
         assert_eq!(
             cache.read_planned(READ_BYTES_A_STEP),
-            vec![fine(R, 4, 0, 1, vec![8, 4, 2, 9])]
+            vec![fine(R, 4, 0, 1, vec![9, 4, 2, 9])]
         );
         assert_eq!(cache.counts().held_back, 1);
         assert_eq!(cache.planned_len(), 1, "tile 3 waits");
@@ -1195,10 +1246,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// ★ A FAR RECORD OWING THE RUN-ON FOLD IS ASKED OF THE WIRE AGAIN (ruling B377 §4): a 128 m far record of an older form the disk
-    /// kept is not read back — the tile's far records forgotten, their files gone, every level of the tile the wire's for the run,
-    /// its near record kept — while a 16 m record of the older form comes back; the wire's run-on record then takes the place of an
-    /// older one of its name, and the next run reads the tile back whole.
+    /// ★ FAR WORDS OF ANOTHER LAW ARE ASKED OF THE WIRE AGAIN (the far design §20): a directory marked by another law of the far words,
+    /// or by none, gives back no 128 m far record — its files gone, the tile the wire's for the run — while the near record and the
+    /// 16 m tile's stay; once marked by this build's law the wire's new records come back at the next run.
+    #[test]
+    fn far_words_of_another_law_are_asked_of_the_wire_again() {
+        let root = temp_root("words-law");
+        let run = |root: &Path| {
+            let mut cache = DiskCache::open(root, 64).expect("a cache");
+            let parts = cache.pass(&head(R, [7, 8]));
+            (cache, parts)
+        };
+        let dir = root.join(dir_name([7, 8]));
+        let far = |tag: u8| fine(R, 1, 0, 1, vec![9, 4, 2, 9, tag]);
+        for older in [Some("far-words-0.mark"), None] {
+            let (mut cache, _) = run(&root);
+            let _ = cache.pass(&far(1));
+            let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 1, 1, 9, 3]));
+            drop(cache);
+            assert!(dir.join(words_mark()).exists());
+            std::fs::remove_file(dir.join(words_mark())).expect("the mark");
+            if let Some(name) = older {
+                std::fs::write(dir.join(name), []).expect("an older mark");
+            }
+            let (mut cache, parts) = run(&root);
+            assert!(parts.is_empty(), "a mark is no part of the artifact");
+            cache.plan(R, vec![(tile(1), 0)]);
+            assert_eq!(cache.planned_len(), 0, "the tile is the wire's");
+            assert!(!dir.join(record_name(tile(1), 4)).exists(), "forgotten");
+            assert!(
+                dir.join(record_name(tile(1), 1)).exists(),
+                "the near record stays"
+            );
+            assert!(!dir.join("far-words-0.mark").exists());
+            // The wire's record by this law is kept, and comes back at the next run.
+            let _ = cache.pass(&far(2));
+            drop(cache);
+            let (mut cache, _) = run(&root);
+            cache.plan(R, vec![(tile(1), 4)]);
+            assert_eq!(cache.read_planned(READ_BYTES_A_STEP), vec![far(2)]);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ★ A FAR RECORD OWING ITS WORDS IS ASKED OF THE WIRE AGAIN (rulings B377 §4 and B399): a 128 m far record of an older form the
+    /// disk kept is not read back — the tile's far records forgotten, their files gone, every level of the tile the wire's for the
+    /// run, its near record kept — while a 16 m record of the older form comes back; the wire's record with the words then takes
+    /// the place of an older one of its name, and the next run reads the tile back whole.
     #[test]
     fn an_older_far_record_is_asked_of_the_wire_again() {
         let root = temp_root("runon");
@@ -1217,14 +1311,15 @@ mod tests {
         };
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
         let _ = cache.pass(&head(R, [5, 6]));
-        // Tile 1: older far records (levels 4–5 and 2–3, the river form) and an older near one (level 1); a 16 m tile's older one.
-        let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 4, 2, 9]));
+        // Tile 1: older far records (levels 4–5 in the run-on form, 2–3 in the river's) and an older near one (level 1); a 16 m
+        // tile's older one.
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![8, 4, 2, 9]));
         let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 2, 2, 9, 5]));
         let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 1, 1, 9, 3]));
         let _ = cache.pass(&finer(1, vec![6, 0, 3, 9]));
-        // The wire brings a run-on far record of a name the disk holds: written again.
+        // The wire brings a far record with its words of a name the disk holds: written again.
         let _ = cache.pass(&fine(R, 2, 0, 1, vec![6, 4, 2, 9]));
-        let _ = cache.pass(&fine(R, 2, 0, 1, vec![8, 4, 2, 9, 1]));
+        let _ = cache.pass(&fine(R, 2, 0, 1, vec![9, 4, 2, 9, 1]));
         drop(cache);
         let dir = root.join(dir_name([5, 6]));
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
@@ -1234,7 +1329,7 @@ mod tests {
             cache.read_planned(READ_BYTES_A_STEP),
             vec![
                 finer(1, vec![6, 0, 3, 9]),
-                fine(R, 2, 0, 1, vec![8, 4, 2, 9, 1])
+                fine(R, 2, 0, 1, vec![9, 4, 2, 9, 1])
             ]
         );
         assert!(!dir.join(record_name(tile(1), 4)).exists(), "forgotten");
@@ -1246,9 +1341,9 @@ mod tests {
         // The tile is the wire's for the run: its near record is not read back.
         cache.plan(R, vec![(tile(1), 0)]);
         assert_eq!(cache.planned_len(), 0);
-        // The wire's run-on far records are kept; the next run reads the tile back, the coarsest first.
-        let _ = cache.pass(&fine(R, 1, 0, 1, vec![8, 4, 2, 9]));
-        let _ = cache.pass(&fine(R, 1, 0, 1, vec![8, 2, 2, 9, 5]));
+        // The wire's far records with their words are kept; the next run reads the tile back, the coarsest first.
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![9, 4, 2, 9]));
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![9, 2, 2, 9, 5]));
         drop(cache);
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
         let _ = cache.pass(&head(R, [5, 6]));
@@ -1256,8 +1351,8 @@ mod tests {
         assert_eq!(
             cache.read_planned(READ_BYTES_A_STEP),
             vec![
-                fine(R, 1, 0, 1, vec![8, 4, 2, 9]),
-                fine(R, 1, 0, 1, vec![8, 2, 2, 9, 5]),
+                fine(R, 1, 0, 1, vec![9, 4, 2, 9]),
+                fine(R, 1, 0, 1, vec![9, 2, 2, 9, 5]),
                 fine(R, 1, 0, 1, vec![6, 1, 1, 9, 3])
             ]
         );

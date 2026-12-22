@@ -4050,8 +4050,8 @@ broad-leaved stand (3297085) in night (the day ~72 h); from 150 km the change is
 the soil's colour; a forest's far look is its canopy, the trees' step). FOUND AND CURED ON THE WAY: pieces built before the
 climate record carried no plants (they now wait for it as the sea does, only while the head announces it — the first form
 rebuilt every land piece endlessly under a head that announced none); the depth prepass's material words (B217's pairs).
-FOUND, REGISTERED (D-TERRAIN-16): a record recomputed at boot never reaches clients until the next boot (the gateway and the
-client take the re-armed head as a re-answer). `VD_PLANTS=0` is the pictures' control. ★ THE OWNER on the first pictures: "I
+FOUND, REGISTERED (D-TERRAIN-16; CURED 2026-12-22): a record recomputed at boot never reached clients until the next boot (the
+gateway and the client took the re-armed head as a re-answer). `VD_PLANTS=0` is the pictures' control. ★ THE OWNER on the first pictures: "I
 don't see the grass or any plants, or even the green textures patches" → "green soil where the grass would be" → "Find proper
 texture": the living cover now draws ambientCG's GREEN photo scans (CC0 `Grass001`–`Grass004`, `Ground037`'s moss for the
 conifers' floor) at the LIVING canopy's law colours (green leaf spectra from splib07a; the first colours were the dry and litter
@@ -6719,11 +6719,69 @@ run without the climate record: `RECORD <run> yes|NO`). STAGE 1 OF THE LAYER CLO
 capped decks are Lilly's layer driven by its top's longwave loss under the free troposphere's own air (the convecting air's moist
 adiabat by the weak temperature gradient, the latitude circle's beyond the cells' edge — a MARKED interim), the deck's sunlight by
 Slingo's bands on the star's spectrum, BW97's coupling (a₂ 60, κ 130 MARKED); on the home planet decks fall 30.1 → 1.2 % of the
-cloudy cell-seasons (inversions ~2–4 K over moist air) — pairs owed (session 185 void: a record recomputed after the gateway
-cached the realm never reaches a client — the gateway reads the same digest's new head as a re-answer; REGISTERED in
-`2026-12-19/clouds_far_near_switch.md`; session 186 again on the stored record). OPEN: stage 2, the rain-made layers' ascent law
-(B422; researched — `2026-12-19/synoptic_layer_sources.md`, the owner's ruling owed: no published ascent law, the Eady-time
-slab its first option, the rain-out length by the rain's accretion; that note's "Where the clouds' work stands" lists the
-next steps); the gateway's late record; the decoupled deck's raised base; the shadow map's reach ending in a straight
-line from 1 600 km (B233); the 60 km deck's flat look (its optical depth at the stand unmeasured — the visible table's τ 60–140 is its reference column's, takram's 1 450 m at the whole adiabatic water, not the stand's); the rung 8/9 wave
-(B419).
+cloudy cell-seasons (inversions ~2–4 K over moist air) — pairs with the cured client (below) to the owner. ★ PARKED WITH THE
+THICKNESS LAW (ruling B426, below): stage 2, the rain-made layers' ascent law (B422; researched —
+`2026-12-19/synoptic_layer_sources.md`: no published ascent law, the Eady-time slab its first option, the rain-out length by the
+rain's accretion), and the decoupled deck's raised base. The rung 8/9 wave (B419) below. (The straight line seen from 1 600 km was read here as the shadow map's end: it is the ground's own, the belt
+triangle at a junction of three plates — B261, D-TERRAIN-22 —, and the 60 km deck's flat white look was a fault in its light, cured on
+2026-12-22, below.)
+
+**What two machines' different clouds led to (2026-12-22, the development's first day on this Mac; the clouds note's last section).** Built
+and committed (the commit of B416, B419 and B426): (1) THE CLOUDS' SHADOWS WENT OUT FOR MINUTES AT A TIME from some 40 km up — every reader refused the shadow map once the
+star had moved 0.256° from the sun it was marched for (318 s), from 1 600 km almost always; each picture showed one of two states by the
+moment of its shot, so every cloud picture taken from such heights before today may show the wrong one. CURED (the map states
+today's light; it holds its sun no further than the star's disc). (2) THE DECK'S STRAIGHT EDGE WITH A CORNER (B233): the cells' noise lost
+its place where their width passes a power of two — CURED, one place a scale; the default clouds stand at other places than before. (3) A
+CLIMATE RECORD COMPUTED AFTER A PLANET WAS FIRST DRAWN reaches the clients that stand there (the server, the gateway, the client;
+D-TERRAIN-16). (4) The planet's server solved tiles before it knew its climate — CURED (no rivers' laws, no plants; the transferred world
+holds none). (5) The season held through a gap in the picture (it reset the clouds 2–11 times a descent). FOUND, NOT CURED: a server
+that stands still takes every other realm out of the picture (D-FEED-1); the dev cluster's own faults (D-DEVTOOLS-1).
+
+**The clouds' far/near switch has another cause than B417 took (2026-12-22, later the same day; the clouds note's last section).**
+THE NEAR CLOUDS COULD NOT COVER MORE THAN A THIRD OF THE SKY (since C5, 2026-10-28): the march could ask its weather texture for
+some 37 % of the sea and 42 % of the land at most, whatever the climate gave, while the far field drew the whole cover. FOUR CURES
+(built and committed): (1) the coverage is read from a table of what the columns show, at each level the march reads; (2) each near
+sample's diffuse light reads its own column, no longer at least the mean one; (3) the clouds' detail noise, dropped whole at one
+level of its reader (steps at 623, 524, 440 and 371 km), has its expected value there; (4) the clouds' shadow map gave each deep
+cloud two to three times its water (takram's guess of a line's rest took metres for an optical depth), so near decks stood a third
+too bright from high up and the ground under a closed deck got as little as 58 % of its light: each line now runs through its whole
+cloud. MEASURED: near ÷ far over the decks 0.56 → 1.14 from 1 100 km and 0.49 → 1.12 from 1 600 km, the two fields' difference there
+22.8 and 24.9 → 7.9 and 6.6 grey levels; the descent's film (899 frames, 2 297 to 75 km) holds no step: no part of the picture jumps
+by more than 1.6 of 255 levels; a frame at the 58 km stand takes 29.3 ms (28.6 today, the thickness law some 45). So today's clouds,
+cured, need no law of the form; the thickness law (`VD_CLOUDS_FORM=1`) had two faults of its own in its light, cured too, and still
+leaves the clouds without thermals undrawn until stage 2. ★ THE OWNER'S CHOICE (ruling B426, 2026-12-22): **"today, cured"** — the
+default, with no switch set; the thickness law a bench switch, not worked on further. Beside it: the clouds' shadow
+map now reaches the low clouds under a low sun; FOUND, not cured: the eye's meter does not see the clouds (D-TERRAIN-23), the
+drift's second draw swings the drawn cover by up to 0.05, and Cahalan's `χ` leaves the far clouds up to a third darker than the near
+ones where the sky is partly covered and the star is high (some two to five grey levels).
+
+**THE RUNG 8/9 WAVE HAS TWO CARRIERS AND A CURE (2026-12-22, ruling B419; the far design §20).** The 128 m canopy law drew two nets
+as wide as whole 128 m cells: the bare rock on a range's crests (a node's share laid on whole cells) and the trees on the valley
+lines (each of a cell's eight rows given the outlet's whole inflow). Rung 8 resolved them and rung 9 averaged them away: a front on
+every descent, and hills with 0.60 crowns against their own 16 m ground's 0.46. CURED BY LAW, measured on our own solved ground and
+without a planet's number in it: the rock by the change of support, the valleys' water by the 16 m areas measured under a coarse
+cell (66 tiles with all their 16 m ground). On eight of them the change at the ring now stands under the finest ground's own on every
+one (0.10–0.15 → 0.02–0.08 on mountains and hills). A third, smaller part stood under the net: the crowns' kind in blocks of 1 km at rungs
+7–8, now one rule at every rung. IN THE GAME, on a copy of the store: the descent's film draws no net (its strength 1.1 → 1.5 levels of
+255 where it grew 1.0 → 3.3).
+
+**TWO MORE FOUND UNDER IT (the far design §20 items 8 and 12).** THE STRAIGHT LINE FROM 1 600 km (plan step 4): the stored far canopy was folded
+by an older rule, and the far copies' water counted by the routing before B414–B415; now one source, and every level routes and reads
+its own ground. THE FLAT PLAINS: the 16 m water stops on the heights' quarter-metre terraces, the sooner the flatter the plain; the law
+now reads how flat a plain is (a dry plain drew 0.80 of its ground under crowns, now 0.25 against its 16 m ground's 0.23). The 16 m
+ground's own share of this (up to a third too few trees on such plains) is registered, the owner's word first.
+The pass over the planet ran on a copy, and its last step was tried on a fresh clone of the game's store (92 s for the rows, 4.8
+min for the far ground; 1 771 of 1 771 sampled rows right). ★ THE ROWS STAND IN THE GAME'S OWN STORE (2026-12-22, the owner: "Yes, now";
+1 771 of 1 771 sampled rows are the store's own bytes by the committed code), and its own pictures show it: from 1 600 km the plain without the line, from 61 km
+the forest hills without the net, and from 58 km the closed deck of B426. OWED: the owner's look at the wave's and the line's pictures (sent
+2026-12-22).
+
+**WHAT THE BASE FREEZE (plan step 5) STILL NEEDS, collected 2026-12-22; none of it is begun.** By ruling: (1) the fine tiles on
+the planets over 1.68 Earth radii (B179 Q6; counted now, D-TERRAIN-27: nearly none of them fits, every smaller body does; and none of
+them has ground: they are giants, or sub-Neptunes whose charter states solid ground at the top of their gas. The cure is that word of
+the charter, the owner's word first); (2) the
+suite and the coverage gate once, on the owner's word (B74, B177); (3) the frozen pictures taken again (B126, B248). Registered
+for it: the tests owed (HR5: the seasons modules, B102; the rest of the sea wind's; the lane's rebuild path; the water top and the
+skirt order; `thin.rs`), the pins of this world, and the older lint errors at which `just gate` stops (six in the tests of
+`fine/runon.rs` and `forest.rs`, two of the float fence in `land/curves.rs`' tests, two in `vd_sim::rlm`'s). Parked by ruling: the
+other planets' fine ground (B269) and the very fast solve (D-SOLVE-SPEED).

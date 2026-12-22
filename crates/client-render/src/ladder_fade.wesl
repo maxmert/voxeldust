@@ -5815,7 +5815,7 @@ fn light_term_flag(p: vec4<f32>, geometric: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.4, 0.4, 0.0);
     }
     @if(ATMOSPHERE)
-    if dot(L, debug_views::cloud_shadow.sun.xyz) > 0.99999 {
+    if dot(L, debug_views::cloud_shadow.light.xyz) > 0.99999 {
         let column = cloud_shadow_optical_depth(
             debug_views::cloud_shadow,
             debug_views::cloud_shadow_texture,

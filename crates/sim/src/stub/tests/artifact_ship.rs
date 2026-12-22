@@ -2,7 +2,9 @@
 //! want is answered with the head and the pyramid's parts, paced, on the realm audience, once; a
 //! stale want is dropped; a want for another realm is refused; the tiles a viewer's view reaches go
 //! four a tick and each once to that gateway's cache; ★ ONE PATH (ruling B88): an occupant is shipped
-//! no tile of its own — its gateway's view of it is; nothing ships with no source or no authority.
+//! no tile of its own — its gateway's view of it is; nothing ships with no source or no authority; ★ a
+//! source that lands later over the same artifact (its climate record, its far shares) is sent again, once,
+//! to each gateway that draws the realm.
 
 use super::*;
 use crate::stub::artifact_ship::{ArtifactSource, ArtifactWants, TILE_BYTES_PER_TICK, TileSource};
@@ -11,9 +13,13 @@ use vd_wire::session_flow::{BulkAudience, ShardToGateway};
 /// A stated source: one head, eleven pyramid parts (more than one tick's pace), six tiles under
 /// any direction off the centre (five the source holds). It counts how often its parts are asked
 /// for: the emitter may ask only on a tick with a want it answers. The count is the source's OWN
-/// (a shared static raced between tests of one binary: 3 against 2 in the coverage run).
+/// (a shared static raced between tests of one binary: 3 against 2 in the coverage run). Its number
+/// is stated too: a later source over the same artifact has another.
 #[derive(Default)]
-struct Stated(std::sync::Arc<std::sync::atomic::AtomicU32>);
+struct Stated {
+    asked: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    revision: u64,
+}
 
 const DIGEST: [u64; 2] = [0xD1, 0xD2];
 
@@ -21,11 +27,14 @@ impl TileSource for Stated {
     fn digest(&self) -> [u64; 2] {
         DIGEST
     }
+    fn revision(&self) -> u64 {
+        self.revision
+    }
     fn head(&self) -> crate::io::Bytes {
         crate::io::bytes(vec![0xA0])
     }
     fn artifact_parts(&self) -> Vec<crate::io::Bytes> {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         (0..11u8).map(|k| crate::io::bytes(vec![0xB0, k])).collect()
     }
     fn tiles_under(&self, dir: [f64; 3], radial_m: f64) -> Vec<(u8, u32, u32)> {
@@ -59,9 +68,22 @@ fn bulks(sent: &[(NodeId, MsgClass, Vec<u8>)], want: &BulkAudience) -> Vec<Vec<u
         .collect()
 }
 
+/// The tiles' own messages among them (their first byte 0xC0 and up): a gateway whose first word to this
+/// shard is a view gets the head and the parts beside its tiles.
+fn tiles_of(sent: &[(NodeId, MsgClass, Vec<u8>)], want: &BulkAudience) -> Vec<Vec<u8>> {
+    let mut out = bulks(sent, want);
+    out.retain(|b| b[0] >= 0xC0);
+    out
+}
+
 fn want_msg(realm: RealmId, digest: [u64; 2]) -> Inbound {
+    want_msg_from(GATEWAY, realm, digest)
+}
+
+/// The head want of the gateway given.
+fn want_msg_from(gateway: NodeId, realm: RealmId, digest: [u64; 2]) -> Inbound {
     wire_msg(
-        GATEWAY,
+        gateway,
         MsgClass::Control,
         &GatewayToShard::ArtifactWant {
             realm,
@@ -104,18 +126,18 @@ fn a_viewers_want_is_answered_with_tiles_on_the_realm_audience_each_once() {
     assert_eq!(rig.world.resource::<ArtifactWants>().1.len(), 1);
     *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Stated::default())));
     // The source names six tiles (five it holds): four this tick, one the next, then nothing.
-    let out = bulks(&rig.tick(vec![]), &audience);
+    let out = tiles_of(&rig.tick(vec![]), &audience);
     assert_eq!(out.len(), 4);
     assert_eq!(out[0], vec![0xC0, 2, 0, 0]);
-    let out = bulks(&rig.tick(vec![]), &audience);
+    let out = tiles_of(&rig.tick(vec![]), &audience);
     assert_eq!(out, vec![vec![0xC0, 2, 4, 0]]);
-    assert!(bulks(&rig.tick(vec![]), &audience).is_empty());
+    assert!(tiles_of(&rig.tick(vec![]), &audience).is_empty());
     // The same view again: every tile is held by that gateway already.
     let _ = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
-    assert!(bulks(&rig.tick(vec![]), &audience).is_empty());
+    assert!(tiles_of(&rig.tick(vec![]), &audience).is_empty());
     assert_eq!(rig.world.resource::<StubStats>().artifact_tiles_sent, 5);
     // A head want starts the record over: the tiles go again after the head and the parts.
-    let out = bulks(
+    let out = tiles_of(
         &rig.tick(vec![
             want_msg(realm, DIGEST),
             view_msg(realm, DIGEST, 1_000.0),
@@ -140,8 +162,10 @@ fn a_gateways_want_is_answered_paced_on_the_realm_audience_once() {
     assert_eq!(rig.world.resource::<StubStats>().artifact_wants_foreign, 1);
     assert_eq!(rig.world.resource::<ArtifactWants>().0.len(), 1);
     let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-    *rig.world.resource_mut::<ArtifactSource>() =
-        ArtifactSource(Some(Box::new(Stated(std::sync::Arc::clone(&counter)))));
+    *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Stated {
+        asked: std::sync::Arc::clone(&counter),
+        ..Stated::default()
+    })));
     let asked = || counter.load(std::sync::atomic::Ordering::SeqCst);
     let asked_before = asked();
     // Tick one: the head and eight parts; tick two: the last three, and the want is done.
@@ -209,7 +233,7 @@ fn an_occupant_is_shipped_no_tile_of_its_own() {
     }
     assert_eq!(rig.world.resource::<StubStats>().artifact_tiles_sent, 0);
     // Her gateway's view of her: the tiles under it go to the cache, four this tick.
-    let out = bulks(
+    let out = tiles_of(
         &rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]),
         &BulkAudience::Realm(realm),
     );
@@ -228,7 +252,7 @@ fn two_views_in_one_tick_queue_each_tile_once() {
     let audience = BulkAudience::Realm(realm);
     *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Stated::default())));
     // Both views name the same six tiles: the first queues them, the second finds them queued.
-    let out = bulks(
+    let out = tiles_of(
         &rig.tick(vec![
             view_msg(realm, DIGEST, 1_000.0),
             view_msg(realm, DIGEST, 2_000.0),
@@ -239,9 +263,9 @@ fn two_views_in_one_tick_queue_each_tile_once() {
     assert_eq!(out[0], vec![0xC0, 2, 0, 0]);
     // The queue held two tiles, never eight: the next tick ships the fifth, and the sixth is past
     // the lattice.
-    let out = bulks(&rig.tick(vec![]), &audience);
+    let out = tiles_of(&rig.tick(vec![]), &audience);
     assert_eq!(out, vec![vec![0xC0, 2, 4, 0]]);
-    assert_eq!(bulks(&rig.tick(vec![]), &audience).len(), 0);
+    assert_eq!(tiles_of(&rig.tick(vec![]), &audience).len(), 0);
     assert_eq!(rig.world.resource::<StubStats>().artifact_tiles_sent, 5);
 }
 
@@ -256,7 +280,7 @@ fn a_tile_record_that_ships_nothing_is_dropped() {
     let realm = config().realm;
     *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Stated::default())));
     let sent = rig.tick(vec![view_msg_dir(realm, DIGEST, [0.0, 0.0, -1.0], 1_000.0)]);
-    assert_eq!(bulks(&sent, &BulkAudience::Realm(realm)).len(), 0);
+    assert_eq!(tiles_of(&sent, &BulkAudience::Realm(realm)).len(), 0);
     assert_eq!(rig.world.resource::<StubStats>().artifact_tiles_sent, 0);
     // The gateway asked, the shard shipped nothing, and the record is gone.
     assert_eq!(rig.world.resource::<StubStats>().artifact_wants_received, 1);
@@ -283,6 +307,9 @@ impl TileSource for Twenty {
     fn digest(&self) -> [u64; 2] {
         DIGEST
     }
+    fn revision(&self) -> u64 {
+        0
+    }
     fn head(&self) -> crate::io::Bytes {
         crate::io::bytes(vec![0xA0])
     }
@@ -303,6 +330,9 @@ struct Deep;
 impl TileSource for Deep {
     fn digest(&self) -> [u64; 2] {
         DIGEST
+    }
+    fn revision(&self) -> u64 {
+        0
     }
     fn head(&self) -> crate::io::Bytes {
         crate::io::bytes(vec![0xA0])
@@ -340,7 +370,7 @@ fn a_deep_basins_tiles_ship_by_the_byte_pace_with_their_parts_in_order() {
     let audience = BulkAudience::Realm(realm);
     let mut all: Vec<Vec<u8>> = Vec::new();
     let mut ticks = 0usize;
-    let mut tick = bulks(&rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]), &audience);
+    let mut tick = tiles_of(&rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]), &audience);
     while !tick.is_empty() {
         let bytes: usize = tick.iter().map(Vec::len).sum();
         let largest = tick.iter().map(Vec::len).max().unwrap_or(0);
@@ -350,7 +380,7 @@ fn a_deep_basins_tiles_ship_by_the_byte_pace_with_their_parts_in_order() {
         );
         all.extend(tick);
         ticks += 1;
-        tick = bulks(&rig.tick(Vec::new()), &audience);
+        tick = tiles_of(&rig.tick(Vec::new()), &audience);
     }
     assert!(ticks >= 4, "the parts spread over ticks: {ticks}");
     let order: Vec<(u8, u8)> = all.iter().map(|b| (b[0], b[2])).collect();
@@ -373,9 +403,9 @@ fn twenty_tiles_under_one_view_ship_four_a_tick_each_once() {
     let realm = config().realm;
     *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Twenty)));
     let audience = BulkAudience::Realm(realm);
-    let first = bulks(&rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]), &audience).len();
+    let first = tiles_of(&rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]), &audience).len();
     let rest: usize = (0..5)
-        .map(|_| bulks(&rig.tick(vec![]), &audience).len())
+        .map(|_| tiles_of(&rig.tick(vec![]), &audience).len())
         .sum();
     assert_eq!(
         (first, first + rest),
@@ -387,4 +417,105 @@ fn twenty_tiles_under_one_view_ship_four_a_tick_each_once() {
         20
     );
     assert_eq!(rig.world.resource::<StubStats>().artifact_tiles_sent, 20);
+}
+
+/// A second gateway, which holds the realm and states no view.
+const OTHER: NodeId = NodeId(21);
+
+/// What the shard sent `to` this tick on the realm's audience: the first byte of each message (0xA0 the head, 0xB0 a part,
+/// 0xC0 a tile).
+fn kinds_to(sent: &[(NodeId, MsgClass, Vec<u8>)], to: NodeId) -> Vec<u8> {
+    let sent: Vec<_> = sent
+        .iter()
+        .filter(|(at, _, _)| *at == to)
+        .map(|(_, class, bytes)| (GATEWAY, *class, bytes.clone()))
+        .collect();
+    bulks(&sent, &BulkAudience::Realm(config().realm))
+        .iter()
+        .map(|b| b[0])
+        .collect()
+}
+
+/// The source with this number, over the same artifact.
+fn source(revision: u64) -> ArtifactSource {
+    ArtifactSource(Some(Box::new(Stated {
+        revision,
+        ..Stated::default()
+    })))
+}
+
+/// ★ A LATE RECORD GOES AGAIN, ONCE, TO EACH GATEWAY THAT DRAWS THE REALM: a source built later over the same artifact is
+/// answered at the gateway's next view — the head, then the parts, its tiles not again — and a gateway that states no view
+/// is sent nothing. Example: a gateway takes the home planet while its climate is still computed; the record lands 40 s
+/// later, and the next view its sessions state brings the record.
+#[test]
+fn a_later_source_goes_again_once_to_each_gateway_that_views() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let realm = config().realm;
+    *rig.world.resource_mut::<ArtifactSource>() = source(1);
+    // Two gateways ask and are answered; the first states a view and gets its tiles.
+    let sent = rig.tick(vec![
+        want_msg(realm, DIGEST),
+        want_msg_from(OTHER, realm, DIGEST),
+    ]);
+    let head_and_eight = [vec![0xA0], vec![0xB0; 8]].concat();
+    assert_eq!(kinds_to(&sent, GATEWAY), head_and_eight);
+    assert_eq!(kinds_to(&sent, OTHER), head_and_eight);
+    let sent = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
+    assert_eq!(
+        kinds_to(&sent, GATEWAY),
+        [vec![0xB0; 3], vec![0xC0; 4]].concat()
+    );
+    assert_eq!(kinds_to(&rig.tick(vec![]), GATEWAY), vec![0xC0]);
+    // The later source lands: with no view stated nothing goes.
+    *rig.world.resource_mut::<ArtifactSource>() = source(2);
+    assert!(kinds_to(&rig.tick(vec![]), GATEWAY).is_empty());
+    // The next view brings the head and the parts again, and no tile the gateway holds.
+    let sent = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
+    assert_eq!(kinds_to(&sent, GATEWAY), head_and_eight);
+    assert!(kinds_to(&sent, OTHER).is_empty());
+    let sent = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
+    assert_eq!(kinds_to(&sent, GATEWAY), vec![0xB0; 3]);
+    // Answered: the views after it bring nothing more.
+    let sent = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
+    assert!(kinds_to(&sent, GATEWAY).is_empty());
+    assert_eq!(rig.world.resource::<StubStats>().artifact_heads_sent, 3);
+}
+
+/// ★ AN ANSWER BEGUN FROM AN EARLIER SOURCE STARTS OVER, so no gateway's copy mixes two sources' parts. Example: eight of
+/// the home planet's parts are out when its climate record lands; the head goes again and every part after it.
+#[test]
+fn an_answer_in_progress_starts_over_from_a_later_source() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let realm = config().realm;
+    *rig.world.resource_mut::<ArtifactSource>() = source(1);
+    let sent = rig.tick(vec![want_msg(realm, DIGEST)]);
+    let head_and_eight = [vec![0xA0], vec![0xB0; 8]].concat();
+    assert_eq!(kinds_to(&sent, GATEWAY), head_and_eight);
+    *rig.world.resource_mut::<ArtifactSource>() = source(2);
+    assert_eq!(kinds_to(&rig.tick(vec![]), GATEWAY), head_and_eight);
+    assert_eq!(kinds_to(&rig.tick(vec![]), GATEWAY), vec![0xB0; 3]);
+    assert!(kinds_to(&rig.tick(vec![]), GATEWAY).is_empty());
+}
+
+/// ★ A GATEWAY THIS PROCESS NEVER ANSWERED IS ANSWERED AT ITS FIRST VIEW: what it holds came from another process. Example:
+/// the planet's shard restarts under a gateway that still draws the planet; the gateway asks for no head, and its next view
+/// brings it.
+#[test]
+fn a_gateway_never_answered_by_this_process_is_answered_at_its_first_view() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let realm = config().realm;
+    *rig.world.resource_mut::<ArtifactSource>() = source(1);
+    let sent = rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]);
+    assert_eq!(
+        kinds_to(&sent, GATEWAY),
+        [vec![0xA0], vec![0xB0; 8], vec![0xC0; 4]].concat()
+    );
+    assert_eq!(
+        kinds_to(&rig.tick(vec![]), GATEWAY),
+        [vec![0xB0; 3], vec![0xC0]].concat()
+    );
 }

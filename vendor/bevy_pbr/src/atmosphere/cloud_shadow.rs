@@ -41,6 +41,9 @@ pub struct CloudShadowUniform {
     /// ★ The cloud droplets' asymmetry (ruling B157): the slab law's `g`, the droplets' phase's mean cosine at the body's
     /// droplets (the clouds' own light and the ground's under them read one value).
     pub droplet_g: f32,
+    /// VOXELDUST PATCH (2026-12-22): how fast the clouds' highest top rises and their lowest base falls along the ground there,
+    /// metres a metre: the map's march passes the empty air over the clouds in whole steps this bounds, and ends under them by it.
+    pub reach_slope: f32,
     /// VOXELDUST PATCH (WP5 W5.2): THE WET GROUND'S MAP — the clouds' cover map's frame in the planet's axes (its centre, east,
     /// north; its reach: x the cap's angular radius, z one once baked); its third channel the ground's wetness.
     pub wet_centre: Vec4,
@@ -56,6 +59,11 @@ pub struct CloudShadowUniform {
     /// VOXELDUST PATCH (ruling B405, Overcast's lying snow): the season's snow line as a radius from the body's centre (m), the
     /// snow's depth a metre over it, one where it applies.
     pub snow_line: Vec4,
+    /// VOXELDUST PATCH (2026-12-21): the direction toward THE LIGHT the map shadows, as it stands this frame (render axes; nought
+    /// with no map). A reader knows the map's light by it, never by `sun`: the map holds the sun it was marched for up to its own
+    /// tolerance, which past some 40 km over the ground is wider than any reader's cone — read by `sun`, every cloud shadow
+    /// went out for minutes at a time (MEASURED at 58 km: 2.2 of every 7.6 minutes; from orbit nearly always).
+    pub light: Vec4,
 }
 
 /// A view's map (a two-dimensional array, a layer a cascade) and its statement's buffer.

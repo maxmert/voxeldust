@@ -82,6 +82,15 @@ pub struct ArtifactTiles {
     /// ★ THE FAR SHARES' record (ruling B247 item 3), the generator's own bytes, shipped as the coast stream's last parts;
     /// empty where none is folded yet.
     far: Vec<u8>,
+    /// ★ THIS SOURCE'S NUMBER (2026-12-22, [`next_revision`]): the sea's wind or the far shares landing alone builds another
+    /// source over the same artifact, and the number is what tells the gateways answered before it.
+    revision: u64,
+}
+
+/// ★ EACH SOURCE BUILT IN THIS PROCESS ITS OWN NUMBER, one after another.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl ArtifactTiles {
@@ -126,6 +135,7 @@ impl ArtifactTiles {
             parts: std::sync::OnceLock::new(),
             wind: wind.map_or_else(Vec::new, vd_terrain::sea_wind::SeaWind::to_bytes),
             far: far.map_or_else(Vec::new, <[u8]>::to_vec),
+            revision: next_revision(),
         }
     }
 
@@ -250,6 +260,10 @@ fn encode(msg: &BulkMsg) -> Bytes {
 impl TileSource for ArtifactTiles {
     fn digest(&self) -> [u64; 2] {
         self.digest
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn head(&self) -> Bytes {
@@ -410,7 +424,8 @@ mod tests {
                 low_m: drawn.0,
                 high_m: drawn.1,
                 wind_parts: 0,
-                records: false,
+                // The moon's tiles each carry their rock record (generator 30, ruling B263).
+                records: true,
             }
         );
         let parts = source.artifact_parts();

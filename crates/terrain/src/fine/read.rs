@@ -219,7 +219,8 @@ impl FineBook {
         FineBook::of_geom(LevelGeom::from_side(level, ts, edge)?, sea_m)
     }
 
-    fn of_geom(geom: LevelGeom, sea_m: i16) -> Option<FineBook> {
+    /// An empty book on the level's numbers `geom`; `None` as [`FineBook::with_side`].
+    pub(super) fn of_geom(geom: LevelGeom, sea_m: i16) -> Option<FineBook> {
         (geom.ts >= geom.level.mean_levels()).then(|| FineBook {
             sea: Gi::new(i64::from(sea_m) * STEPS_PER_M) << LENGTH_BITS,
             geom,

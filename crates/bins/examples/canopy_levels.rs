@@ -8,7 +8,8 @@
 //! the hillslopes); writes PGM pictures of the trees at both levels, their difference (mid-grey nought) and the 128 m run-on.
 //!
 //! `VD_REALM_STORE=<the home planet's store> cargo run --release -p vd-bins --example canopy_levels -- <out dir> [--tile f:tx:ty]
-//! [--count N]` (the 128 m tile; without it the N stored 128 m tiles of least relief whose 16 m tiles are all stored).
+//! [--count N]` (the 128 m tile, or several with commas; without it the N stored 128 m tiles of least relief whose 16 m tiles are
+//! all stored).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -28,6 +29,10 @@ use vd_wire::channels::BulkMsg;
 const UNIVERSE: u64 = vd_bins::DEV.universe_seed;
 /// 16 m tiles along a 128 m tile's side (a 128 m tile holds 8 × 8 nodes, a 16 m tile one).
 const PER: i32 = 8;
+/// The classes of the area table: the law's own (a cell's ground's slope and its area).
+use vd_terrain::plants::sub_areas::{
+    AREAS as AREA_CLASSES, SLOPES, area_class, ground_at, slope_class,
+};
 
 fn main() {
     // (The flats' tie by the coarser surface, the game's since B414–B415: `VD_BENCH_RUNON_TIE=0` the control before it.)
@@ -39,9 +44,17 @@ fn main() {
     std::fs::create_dir_all(&out_dir).expect("the output directory");
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let count: usize = flag("--count").map_or(2, |v| v.parse().expect("a count"));
-    let named: Option<TileKey> = flag("--tile").map(|t| {
-        let p: Vec<i32> = t.split(':').map(|x| x.parse().expect("f:tx:ty")).collect();
-        TileKey { face: Face::from_index(p[0] as u8).expect("a face"), tx: p[1], ty: p[2] }
+    let named: Option<Vec<TileKey>> = flag("--tile").map(|t| {
+        t.split(',')
+            .map(|t| {
+                let p: Vec<i32> = t.split(':').map(|x| x.parse().expect("f:tx:ty")).collect();
+                TileKey {
+                    face: Face::from_index(p[0] as u8).expect("a face"),
+                    tx: p[1],
+                    ty: p[2],
+                }
+            })
+            .collect()
     });
 
     let body = vd_bins::home_body(UNIVERSE).expect("the home planet");
@@ -99,8 +112,51 @@ fn main() {
         }
         f64::from(hi - lo)
     };
+    // (The 16 m tiles whose eight neighbours are all stored: their water is routed over whole ground. `--list` names every 128 m tile
+    // with how many it holds; `--inner` measures over those alone.)
+    let inner: BTreeSet<TileKey> = s2
+        .iter()
+        .filter(|k| {
+            (-1..=1).all(|dy| {
+                (-1..=1).all(|dx| {
+                    s2.contains(&TileKey {
+                        face: k.face,
+                        tx: k.tx + dx,
+                        ty: k.ty + dy,
+                    })
+                })
+            })
+        })
+        .copied()
+        .collect();
+    if args.iter().any(|a| a == "--list") {
+        let mut by: BTreeMap<TileKey, (usize, usize)> = BTreeMap::new();
+        for k in &s2 {
+            let c = by
+                .entry(TileKey {
+                    face: k.face,
+                    tx: k.tx / PER,
+                    ty: k.ty / PER,
+                })
+                .or_default();
+            c.0 += 1;
+            c.1 += usize::from(inner.contains(k));
+        }
+        for (k, (all, whole)) in by {
+            println!(
+                "LIST {}:{}:{} held {all} inner {whole} relief {:.0}",
+                k.face.index(),
+                k.tx,
+                k.ty,
+                relief(&k)
+            );
+        }
+        return;
+    }
+    let inner_only = args.iter().any(|a| a == "--inner");
+    let cells_out = args.iter().any(|a| a == "--cells");
     let picks: Vec<TileKey> = match named {
-        Some(k) => vec![k],
+        Some(k) => k,
         None => {
             let mut r: Vec<(f64, TileKey)> = whole.iter().map(|k| (relief(k), *k)).collect();
             r.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -177,11 +233,14 @@ fn main() {
             age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
             ..SubstanceWords::of(&vd_client::surface::charter_words(&charter))
         };
+        let words_of_place = words;
         let mut field = Field::new(&body, cache, realm, &lattice, words).expect("the laws read");
+        let begun = std::time::Instant::now();
         let Some(coarse) = field.canopy_plane_cells_at(l1, pick.face, (pick.tx, pick.ty), PlaneLaw::Table) else {
             println!("{pick:?}: the 128 m plane is not held");
             continue;
         };
+        println!("the 128 m plane made in {:.2} s", begun.elapsed().as_secs_f64());
         let (runon, dry) = field.runon_and_dry_at(l1, pick.face, (pick.tx, pick.ty)).expect("the 128 m run-on");
         let side = coarse.side;
         // The 16 m planes folded over each 128 m cell (each 128 m cell 8 × 8 16 m cells of one 16 m tile).
@@ -192,7 +251,27 @@ fn main() {
         let mut full_side = 0usize;
         let mut resp = [[(0.0f64, 0.0f64, 0.0f64); 20]; 2];
         let mut sub_hist = [[(0.0f64, 0.0f64); 20]; 3];
+        // (The far design §20: the 16 m areas under a 128 m cell by its own area's octave and its ground's slope — which law spreads a
+        // coarse cell's water over the finer cells in it. Eighths of an octave; the slope as the law reads it.)
+        let steep_at = |k: u32| -> Vec<f32> {
+            let b = cache.fine().expect("the 128 m ground");
+            let s = side as i64 >> k;
+            let (x0, y0) = (i64::from(pick.tx) * s, i64::from(pick.ty) * s);
+            (0..s * s).map(|i| ground_at(b, pick.face, k, (x0 + i % s, y0 + i / s)).slope as f32).collect()
+        };
+        let steep = steep_at(0);
+        let mut areas = vec![[[0.0f64; 2]; 160]; SLOPES * AREA_CLASSES];
+        // (The same by the slope of the 512 m cell round it — the ground a far copy holds.)
+        let steep4 = steep_at(2);
+        let mut areas4 = vec![[[0.0f64; 2]; 160]; SLOPES * AREA_CLASSES];
+        // (The far design §20, the far copies' water: the same by the 512 m cell's OWN area — routed on the 512 m ground over the tile
+        // and its neighbours' far levels, as a far copy can read it — and its ground's slope.)
+        let mut areas5 = vec![[[0.0f64; 2]; 160]; SLOPES * AREA_CLASSES];
+        let own4 = copy_areas(&store, (&body, &lattice, artifact.sea_m), in1, pick);
+        println!("the 512 m ground's own run-on: {}", if own4.is_some() { "routed" } else { "not held" });
         let mut held = vec![0u32; side * side];
+        // (With `--cells`: each 128 m cell's 16 m areas, for a study by any key of its ground.)
+        let mut under: Vec<Vec<f32>> = if cells_out { vec![Vec::new(); side * side] } else { Vec::new() };
         // (With `VD_BENCH_CANOPY_FOLD=1` the game's own builder makes each 16 m plane once and prints B371's three readings of
         // the 128 m law against the fold: no run-on, the outlet's whole area, the power law's expectation.)
         if std::env::var("VD_BENCH_CANOPY_FOLD").is_ok_and(|v| v == "1") {
@@ -204,6 +283,10 @@ fn main() {
         }
         for cy in 0..PER {
             for cx in 0..PER {
+                let k16 = TileKey { face: pick.face, tx: pick.tx * PER + cx, ty: pick.ty * PER + cy };
+                if inner_only && !inner.contains(&k16) {
+                    continue;
+                }
                 let Some(fine) =
                     field.canopy_plane_cells_at(l2, pick.face, (pick.tx * PER + cx, pick.ty * PER + cy), PlaneLaw::Table)
                 else {
@@ -265,9 +348,34 @@ fn main() {
                         let (fx, fy) = (i % fs, i / fs);
                         let (x, y) = (cx as usize * (side / PER as usize) + fx * side / (PER as usize * fs), cy as usize * (side / PER as usize) + fy * side / (PER as usize * fs));
                         let a128 = runon[y * side + x];
+                        if let Some(u) = under.get_mut(y * side + x) {
+                            u.push(ra[i]);
+                        }
                         let class = if a128 <= 1.5 { 0 } else if a128 <= 16.0 { 1 } else { 2 };
                         sub_hist[class][oct].0 += c[0];
                         sub_hist[class][oct].1 += 1.0;
+                        let s = steep[y * side + x];
+                        if s.is_finite() {
+                            let sc = slope_class(f64::from(s));
+                            let oc = area_class(f64::from(a128));
+                            let bin = ((f64::from(ra[i].max(1.0)).log2() * 8.0).floor() as usize).min(159);
+                            // (The crowns on the cell's soil: a cell its rock covers says nothing of them.)
+                            if c[8] < 0.5 {
+                                areas[sc * AREA_CLASSES + oc][bin][0] += c[0] / (1.0 - c[8]);
+                                areas[sc * AREA_CLASSES + oc][bin][1] += 1.0;
+                                let s4 = steep4[(y / 4) * (side / 4) + x / 4];
+                                if s4.is_finite() {
+                                    let sc4 = slope_class(f64::from(s4));
+                                    areas4[sc4 * AREA_CLASSES + oc][bin][0] += c[0] / (1.0 - c[8]);
+                                    areas4[sc4 * AREA_CLASSES + oc][bin][1] += 1.0;
+                                    if let Some(own) = &own4 {
+                                        let o5 = area_class(own[(y / 4) * (side / 4) + x / 4]);
+                                        areas5[sc4 * AREA_CLASSES + o5][bin][0] += c[0] / (1.0 - c[8]);
+                                        areas5[sc4 * AREA_CLASSES + o5][bin][1] += 1.0;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 for (i, c) in fine.cells.iter().enumerate() {
@@ -436,6 +544,180 @@ fn main() {
                 }
             }
         }
+        if std::env::var("VD_BENCH_ROCK_SUBCELL").is_ok_and(|v| v == "1") {
+            let key = TileKey { face: pick.face, tx: pick.tx, ty: pick.ty };
+            let ground = cache.fine().and_then(|b| vd_terrain::soil::tile_ground(b, key)).expect("the 128 m ground's soil");
+            let whole = f64::from(vd_terrain::soil::RIVER_WHOLE);
+            let cells: Vec<Option<RockCell>> = (0..side * side)
+                .map(|at| {
+                    let (g, c) = (ground[at].as_ref()?, coarse.cells[at]?);
+                    let potential = g.soil.map(|s| s.potential.to_f64()).filter(|p| !p.is_nan())?;
+                    (held[at] > 0).then(|| RockCell {
+                        potential,
+                        hill: f64::from(vd_terrain::soil::RIVER_WHOLE - g.river) / whole,
+                        today: [c[8], c[0]],
+                        fold: [fold_bare[at] / f64::from(held[at]), fold[at][0] / f64::from(held[at])],
+                    })
+                })
+                .collect();
+            let name = format!("{}_{}_{}", pick.face.index(), pick.tx, pick.ty);
+            let r_128 = rock_subcell(&out_dir, &name, side, 128, &cells);
+            // ★ THE FAR COPIES' FIRST LEVEL (512 m, `plants::far_words::WORDS_LO`): the same tile's ground folded to it, its own soil law
+            // over its own heights, as the far words of a tile the advance keeps as a copy read it — against the same 16 m fold.
+            let f = 1usize << vd_terrain::plants::far_words::WORDS_LO;
+            let (w, n) = (side / f + 2, side / f);
+            let book = cache.fine().expect("the 128 m ground");
+            let (mut heights, mut wet) = (Vec::with_capacity(w * w), Vec::with_capacity(w * w));
+            for y in 0..w as i64 {
+                for x in 0..w as i64 {
+                    let (mut sum, mut land, mut marks, mut got) = (0i64, 0i64, 0i64, 0i64);
+                    for q in 0..(f * f) as i64 {
+                        let f = f as i64;
+                        let gx = i64::from(pick.tx) * side as i64 + (x - 1) * f + q % f;
+                        let gy = i64::from(pick.ty) * side as i64 + (y - 1) * f + q / f;
+                        if let Some(h) = book.sample0(pick.face, gx, gy).filter(|&h| h != vd_terrain::fine::stitch::MISSING) {
+                            sum += i64::from(h);
+                            land += 1;
+                        }
+                        if let Some(m) = book.wet0(pick.face, gx, gy) {
+                            marks += i64::from(m.max(0));
+                            got += 1;
+                        }
+                    }
+                    heights.push(if land > 0 { (sum as f64 / land as f64).round() as i32 } else { vd_terrain::fine::stitch::MISSING });
+                    wet.push(if got > 0 { (marks as f64 / got as f64).round() as i32 } else { -1 });
+                }
+            }
+            let cell_m = vd_terrain::gf::Gf::from_i64(128 * f as i64);
+            let ground = vd_terrain::soil::ground_plane(&heights, &wet, w, cell_m);
+            let folds: Vec<Option<RockCell>> = (0..n * n)
+                .map(|at| {
+                    let g = ground[(at / n + 1) * w + at % n + 1].as_ref()?;
+                    let potential = g.soil.map(|s| s.potential.to_f64()).filter(|p| !p.is_nan())?;
+                    let (mut fold, mut got) = ([0.0f64; 2], 0.0f64);
+                    for q in 0..f * f {
+                        if let Some(c) = &cells[((at / n) * f + q / f) * side + (at % n) * f + q % f] {
+                            fold[0] += c.fold[0];
+                            fold[1] += c.fold[1];
+                            got += 1.0;
+                        }
+                    }
+                    (got > 0.0).then(|| RockCell {
+                        potential,
+                        hill: f64::from(vd_terrain::soil::RIVER_WHOLE - g.river) / whole,
+                        today: [f64::NAN; 2],
+                        fold: fold.map(|v| v / got),
+                    })
+                })
+                .collect();
+            let r_512 = rock_subcell(&out_dir, &format!("{name}_copy"), n, 128 * f, &folds);
+            // ★ THE FAR WORDS AS STORED (what rung 9 and coarser draw) against the same ground's two planes folded to their cells.
+            let at = FineAt {
+                form: FineForm::FarWords,
+                input: in1,
+                level: l1.id(),
+                face: key.face.index(),
+                tx: key.tx as u32,
+                ty: key.ty as u32,
+            };
+            let words = read_fine_record(&store, &at).ok().flatten().and_then(|row| {
+                use vd_terrain::plants::far_words::{WORDS_LO, decode_level, mask, tile_blocks};
+                let (_, blocks) = tile_blocks(&row)?;
+                let (mut h, mut m) = (Vec::with_capacity(n * n), Vec::with_capacity(n * n));
+                for q in 0..(n * n) as i64 {
+                    let gx = i64::from(key.tx) * n as i64 + q % n as i64;
+                    let gy = i64::from(key.ty) * n as i64 + q / n as i64;
+                    h.push(book.sample_at(key.face, WORDS_LO, gx, gy).unwrap_or(vd_terrain::fine::stitch::MISSING));
+                    m.push(book.wet_at(key.face, WORDS_LO, gx, gy).unwrap_or(0));
+                }
+                decode_level(blocks.first()?, &mask(&h, &m), n)
+            });
+            // ★ EVERY RULE MADE AGAIN over the same tile, against the 16 m fold: the 128 m plane rungs 7–8 draw, and the far words from
+            // rung 9 up — as stored, from the tile's own 128 m cells (a finished tile's), and from its far copy (what most of the
+            // planet holds). The rules: whole cells of rock (today's), the change of support at this tile's own correlation; the
+            // crowns by the soil's share (the product) or by the lesser of the two.
+            use vd_terrain::plants::far_words::{BARE, TREES, WORDS_LO, Word, copy_words, finished_words};
+            use vd_terrain::plants::placing::{set_lesser_bench, set_support_r_bench};
+            let of_words = |w: &[Word]| -> Vec<Option<[f64; 2]>> {
+                w.iter()
+                    .map(|w| w.iter().any(|b| *b != 0).then(|| [f64::from(w[TREES]) / 255.0, f64::from(w[BARE]) / 255.0]))
+                    .collect()
+            };
+            let of_plane = |c: &[Option<[f64; 9]>]| -> Vec<Option<[f64; 2]>> { c.iter().map(|c| c.map(|c| [c[0], c[8]])).collect() };
+            let truth: Vec<Option<[f64; 2]>> = cells.iter().map(|c| c.as_ref().map(|c| [c.fold[1], c.fold[0]])).collect();
+            let geom = vd_terrain::fine::level::LevelGeom::of(l1, &body, &lattice).expect("the 128 m level applies");
+            let solve_words = vd_bins::solve_words_of(&charter);
+            let laws = std::sync::Arc::new(
+                vd_terrain::plants::field::FieldLaws::new(&body, &wind, (&solve_words, &words_of_place), artifact.sea_m)
+                    .expect("the canopy's laws"),
+            );
+            let outcrop = vd_terrain::structure::OutcropLaws::of(&body);
+            let columns = vd_terrain::structure::LazyRecord::of(&artifact, &lattice).expect("the rock record");
+            let levels = read_fine_record(&store, &FineAt { form: FineForm::Finished, ..at })
+                .ok()
+                .flatten()
+                .and_then(|b| vd_terrain::fine::tile::decode_water_levels_runon(&b, l1));
+            println!("\n  THE RULES AGAINST THE 16 m FOLD ({name}); the correlations measured here: {r_128:.2} at 128 m, {r_512:.2} at 512 m");
+            rule_line("today's plane (rungs 7-8)", side, &of_plane(&coarse.cells), &truth, side);
+            if let Some(words) = &words {
+                rule_line("the words as stored (rung 9 up)", n, &of_words(words), &truth, side);
+                passing("as the game draws it now", (&of_plane(&coarse.cells), side), (&of_words(words), n), &truth);
+            }
+            if let Some((_, whole, _)) = levels {
+                let cut = WORDS_LO as usize;
+                let copies = vd_terrain::fine::tile::WaterLevels {
+                    heights: whole.heights[cut..].to_vec(),
+                    level: whole.level[cut..].to_vec(),
+                    wet: whole.wet[cut..].to_vec(),
+                };
+                for (what, r, lesser) in [
+                    ("whole cells, the lesser", [1.0, 1.0], true),
+                    ("whole cells, the product", [1.0, 1.0], false),
+                    ("the support's law, the lesser", [r_128, r_512], true),
+                    ("the support's law, the product", [r_128, r_512], false),
+                ] {
+                    set_lesser_bench(lesser);
+                    set_support_r_bench(Some(r[0]));
+                    let plane = field
+                        .canopy_plane_cells_at(l1, pick.face, (pick.tx, pick.ty), PlaneLaw::Table)
+                        .map(|p| of_plane(&p.cells))
+                        .expect("the 128 m plane");
+                    let law = || {
+                        vd_terrain::plants::field::LawField::new(
+                            std::sync::Arc::clone(&laws),
+                            (&lattice, &artifact),
+                            words_of_place,
+                            artifact.sea_m,
+                        )
+                    };
+                    let own = finished_words(&mut law(), (&columns, &outcrop), (book, key), geom, &whole, &copies);
+                    set_support_r_bench(Some(r[1]));
+                    let copy = copy_words(&mut law(), (&columns, &outcrop), (book, key), geom, &copies);
+                    set_support_r_bench(None);
+                    set_lesser_bench(false);
+                    println!("   {what} (r {:.2} / {:.2}):", r[0], r[1]);
+                    rule_line("  the plane", side, &plane, &truth, side);
+                    for (who, levels) in [("  the finished tile's words", &own), ("  the far copy's words", &copy)] {
+                        let Some(first) = levels.as_ref().and_then(|l| l.first()) else {
+                            println!("    {who}: none");
+                            continue;
+                        };
+                        rule_line(who, n, &of_words(first), &truth, side);
+                        passing(who, (&plane, side), (&of_words(first), n), &truth);
+                    }
+                    let tag: String = what.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                    for (who, v, w) in [("plane", Some(plane), side), ("own", own.map(|l| of_words(&l[0])), n), ("copy", copy.map(|l| of_words(&l[0])), n)] {
+                        let Some(v) = v else { continue };
+                        for (k, part) in [(0usize, "trees"), (1, "rock")] {
+                            let px: Vec<u8> = v.iter().map(|c| c.map_or(0, |c| (c[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+                            let mut file = std::fs::File::create(out_dir.join(format!("{name}_{tag}_{who}_{part}.pgm"))).expect("a picture");
+                            write!(file, "P5\n{w} {w}\n255\n").expect("its head");
+                            file.write_all(&px).expect("its cells");
+                        }
+                    }
+                }
+            }
+        }
         // (The tile edges' step: the mean |Δ trees| of neighbouring 16 m cells across a 16 m tile's edge, against the pairs one
         // to four cells inside the tiles.)
         if full_side > 0 {
@@ -484,6 +766,39 @@ fn main() {
             }
             println!("{line}");
         }
+        if cells_out {
+            // Each cell's row: its height (m), its area (its own cells), its slope, the 16 m trees' mean, the law's, and its 16 m
+            // areas at the middles of eight equal shares.
+            let b = cache.fine().expect("the 128 m ground");
+            let mut bytes: Vec<u8> = Vec::with_capacity(side * side * 52);
+            for at in 0..side * side {
+                let z = b.sample0(
+                    pick.face,
+                    i64::from(pick.tx) * side as i64 + (at % side) as i64,
+                    i64::from(pick.ty) * side as i64 + (at / side) as i64,
+                );
+                let z = z.filter(|&h| h != vd_terrain::fine::stitch::MISSING).map_or(f32::NAN, |h| h as f32 / 4.0);
+                let trees = if held[at] > 0 { (fold[at][0] / f64::from(held[at])) as f32 } else { f32::NAN };
+                let law = coarse.cells[at].map_or(f32::NAN, |c| c[0] as f32);
+                let mut a = std::mem::take(&mut under[at]);
+                a.sort_by(f32::total_cmp);
+                let share = |k: usize| if a.is_empty() { f32::NAN } else { a[(2 * k + 1) * a.len() / 16] };
+                for v in [z, runon[at] as f32, steep[at], trees, law].into_iter().chain((0..8).map(share)) {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            std::fs::write(out_dir.join(format!("{}_{}_{}_cells.f32", pick.face.index(), pick.tx, pick.ty)), bytes).expect("the cells");
+        }
+        for (areas, name) in [(&areas, "areas"), (&areas4, "areas4"), (&areas5, "areas5")] {
+            let path = out_dir.join(format!("{}_{}_{}_{name}.csv", pick.face.index(), pick.tx, pick.ty));
+            let mut f = std::fs::File::create(&path).expect("the area table's file");
+            writeln!(f, "slope,area,bin,cells,crowns").expect("its head");
+            for (at, h) in areas.iter().enumerate() {
+                for (bin, v) in h.iter().enumerate().filter(|(_, v)| v[1] > 0.0) {
+                    writeln!(f, "{},{},{bin},{},{:.3}", at / AREA_CLASSES, at % AREA_CLASSES, v[1], v[0]).expect("a line");
+                }
+            }
+        }
         {
             let (mut nb, mut b128, mut b16, mut sq) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             for at in 0..side * side {
@@ -515,6 +830,78 @@ fn main() {
         }
         println!("  pictures: {}/{name}_*.pgm", out_dir.display());
     }
+}
+
+/// ★ A 128 m TILE'S 512 m GROUND'S OWN RUN-ON (the far design §20): each 512 m cell's upslope area in 512 m cells, routed over the tile
+/// and its neighbours' far levels (finished tiles' and far copies' alike), as a far copy's words can read it. `None` where the tile
+/// is not stored.
+fn copy_areas(
+    store: &vd_io_prod::store::RedbStore,
+    (body, lattice, sea_m): (
+        &vd_terrain::body::BodyDefinition,
+        &vd_terrain::macro_lattice::MacroLattice,
+        i16,
+    ),
+    input: u64,
+    key: TileKey,
+) -> Option<Vec<f64>> {
+    use vd_terrain::fine::runon::{HALO, inner_areas};
+    use vd_terrain::plants::far_words::WORDS_LO;
+    let l1 = FineLevel::L1;
+    let geom = vd_terrain::fine::level::LevelGeom::of(l1, body, lattice)?;
+    let side = (1usize << geom.ts) >> WORDS_LO;
+    let mut book = vd_terrain::fine::read::FineBook::new(l1, body, lattice, sea_m)?;
+    let (x0, y0, s) = (
+        i64::from(key.tx) * side as i64,
+        i64::from(key.ty) * side as i64,
+        side as i64,
+    );
+    let mut near: BTreeSet<TileKey> = BTreeSet::from([key]);
+    for dy in [-1, s / 2, s] {
+        for dx in [-1, s / 2, s] {
+            near.insert(book.key_at(key.face, WORDS_LO, x0 + dx, y0 + dy));
+        }
+    }
+    for k in near {
+        let at = |form| FineAt {
+            form,
+            input,
+            level: l1.id(),
+            face: k.face.index(),
+            tx: k.tx as u32,
+            ty: k.ty as u32,
+        };
+        let whole = read_fine_record(store, &at(FineForm::Finished))
+            .ok()
+            .flatten();
+        let far = || read_fine_record(store, &at(FineForm::Far)).ok().flatten();
+        let got = match whole {
+            Some(b) => {
+                vd_terrain::fine::tile::decode_water_levels_runon(&b, l1).map(|(_, l, _)| (0, l))
+            }
+            None => far().and_then(|b| {
+                vd_terrain::fine::tile::decode_water_range_runon(&b, l1)
+                    .map(|(_, lo, l, _)| (lo, l))
+            }),
+        };
+        if let Some((lo, levels)) = got {
+            book.insert_water_from(k, lo, levels);
+        }
+    }
+    let wn = (side + 2 * HALO) as i64;
+    let win: Vec<f64> = (0..wn * wn)
+        .map(|q| {
+            book.sample_at(
+                key.face,
+                WORDS_LO,
+                x0 - HALO as i64 + q % wn,
+                y0 - HALO as i64 + q / wn,
+            )
+            .filter(|z| *z != vd_terrain::fine::stitch::MISSING)
+            .map_or(f64::NAN, |z| f64::from(z) / 4.0)
+        })
+        .collect();
+    inner_areas(&win, side, HALO)
 }
 
 fn stored_tiles(store: &vd_io_prod::store::RedbStore, input: u64, level: FineLevel) -> Vec<TileKey> {
@@ -569,4 +956,390 @@ fn load(
         parts: 1,
         bytes: range,
     });
+}
+
+/// One 128 m cell of the rock's sub-cell bench: its own soil potential and hillslope share, then its bare rock and its trees as the
+/// 128 m plane draws them today and as the 16 m planes fold to it.
+struct RockCell {
+    potential: f64,
+    hill: f64,
+    today: [f64; 2],
+    fold: [f64; 2],
+}
+
+/// The normal distribution's share under `x` (Abramowitz & Stegun 7.1.26's error function, 1.5e-7).
+fn normal_share(x: f64) -> f64 {
+    let z = x.abs() / std::f64::consts::SQRT_2;
+    let t = 1.0 / (1.0 + 0.327_591_1 * z);
+    let poly = t
+        * (0.254_829_592
+            + t * (-0.284_496_736
+                + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+    let tail = 0.5 * poly * (-z * z).exp();
+    if x > 0.0 { 1.0 - tail } else { tail }
+}
+
+/// The value whose share under it is `q` (halving on [`normal_share`]).
+fn normal_at(q: f64) -> f64 {
+    let (mut lo, mut hi) = (-8.0f64, 8.0f64);
+    for _ in 0..48 {
+        let mid = 0.5 * (lo + hi);
+        if normal_share(mid) < q {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// ★ THE ROCK'S SUB-CELL LAW MEASURED (the far design §19 item 7, ruling B419's wave; `VD_BENCH_ROCK_SUBCELL=1`). The 128 m level
+/// lays each node's landslide share on WHOLE cells, the lowest soil potentials first: whole crest cells of rock, a bright network
+/// that rung 8 draws and rung 9's 512 m cells average away. Printed: (1) how much of a 128 m cell the 16 m level draws bare, by the
+/// rank of the cell's own potential in its node and the node's share; (2) one law's fit — the cell's rank `q` and its 16 m cells'
+/// ranks two normals of one correlation `r`, so a cell's share is `Φ((Φ⁻¹(e) − r·Φ⁻¹(q)) / √(1 − r²))`, whose mean over a node is
+/// the node's share `e` at every `r` (`r = 1` today's whole cells, `r = 0` one flat share) — against the fold at 128, 256 and 512 m;
+/// (3) the pattern's strength inside the nodes (the scatter about each node's mean) at the three sizes, today, by the law and in
+/// the fold: what the 8/9 edge loses is the 256 m scatter less the 512 m one.
+fn rock_subcell(
+    out_dir: &std::path::Path,
+    name: &str,
+    side: usize,
+    cell_m: usize,
+    cells: &[Option<RockCell>],
+) -> f64 {
+    let per = side / PER as usize;
+    let nodes = PER as usize;
+    // (The far copies' level has no plane of its own to read: today's rule is the law at `r = 1`.)
+    let known = cells.iter().flatten().any(|c| c.today[0].is_finite());
+    // Each cell's rank in its node (its weight's middle, lowest potential first) and its node's share by the fold.
+    let mut rank = vec![f64::NAN; side * side];
+    let mut share = vec![f64::NAN; side * side];
+    for n in 0..nodes * nodes {
+        let (x0, y0) = ((n % nodes) * per, (n / nodes) * per);
+        let mut at: Vec<usize> = (0..per * per)
+            .map(|q| (y0 + q / per) * side + x0 + q % per)
+            .filter(|&a| cells[a].as_ref().is_some_and(|c| c.hill > 0.0))
+            .collect();
+        at.sort_by(|&a, &b| {
+            let p = |i: usize| cells[i].as_ref().map_or(0.0, |c| c.potential);
+            p(a).total_cmp(&p(b))
+        });
+        let of = |a: usize| cells[a].as_ref().expect("a cell kept above");
+        let total: f64 = at.iter().map(|&a| of(a).hill).sum();
+        if total <= 0.0 {
+            continue;
+        }
+        let e = at.iter().map(|&a| of(a).fold[0]).sum::<f64>() / total;
+        let mut acc = 0.0;
+        for &a in &at {
+            rank[a] = (acc + 0.5 * of(a).hill) / total;
+            share[a] = e.clamp(0.0, 1.0);
+            acc += of(a).hill;
+        }
+    }
+    println!(
+        "\n  THE ROCK UNDER A {cell_m} m CELL ({name}): the 16 m fold's bare share over the node's, by the cell's rank (tenths, the lowest potential first)"
+    );
+    for (lo, hi) in [(0.0, 0.1), (0.1, 0.3), (0.3, 0.6), (0.6, 0.9), (0.9, 1.01)] {
+        let mut sum = [[0.0f64; 3]; 10];
+        for at in 0..side * side {
+            let (Some(c), true) = (
+                &cells[at],
+                rank[at].is_finite() && share[at] >= lo && share[at] < hi && share[at] > 0.0,
+            ) else {
+                continue;
+            };
+            let d = ((rank[at] * 10.0) as usize).min(9);
+            sum[d][0] += c.fold[0] / share[at];
+            sum[d][1] += c.today[0] / share[at];
+            sum[d][2] += 1.0;
+        }
+        let n: f64 = sum.iter().map(|s| s[2]).sum();
+        if n < 100.0 {
+            continue;
+        }
+        let row = |k: usize| {
+            sum.iter()
+                .map(|s| format!("{:5.2}", s[k] / s[2].max(1.0)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        println!(
+            "    node share {lo:.1}–{:.1} ({:>6} cells)\n      the fold {}",
+            hi.min(1.0),
+            n as u64,
+            row(0)
+        );
+        if known {
+            println!("      today    {}", row(1));
+        }
+    }
+    // The law at a correlation: each cell's share from its rank and its node's share.
+    let law = |r: f64| -> Vec<f64> {
+        (0..side * side)
+            .map(|at| {
+                let (Some(c), true) = (&cells[at], rank[at].is_finite()) else {
+                    return f64::NAN;
+                };
+                let e = share[at];
+                if e <= 0.0 {
+                    return 0.0;
+                }
+                if e >= 1.0 {
+                    return c.hill;
+                }
+                if r >= 1.0 {
+                    return if rank[at] < e { c.hill } else { 0.0 };
+                }
+                c.hill
+                    * normal_share((normal_at(e) - r * normal_at(rank[at])) / (1.0 - r * r).sqrt())
+            })
+            .collect()
+    };
+    let field = |k: usize, fold: bool| -> Vec<f64> {
+        cells
+            .iter()
+            .map(|c| {
+                c.as_ref()
+                    .map_or(f64::NAN, |c| if fold { c.fold[k] } else { c.today[k] })
+            })
+            .collect()
+    };
+    // A field's means over squares of `f` cells; not a number where a square holds none.
+    let folded = |v: &[f64], f: usize| -> Vec<f64> {
+        let w = side / f;
+        (0..w * w)
+            .map(|q| {
+                let (x0, y0) = ((q % w) * f, (q / w) * f);
+                let (mut s, mut n) = (0.0f64, 0.0f64);
+                for y in y0..y0 + f {
+                    for x in x0..x0 + f {
+                        let a = v[y * side + x];
+                        if a.is_finite() {
+                            s += a;
+                            n += 1.0;
+                        }
+                    }
+                }
+                if n > 0.0 { s / n } else { f64::NAN }
+            })
+            .collect()
+    };
+    let rms = |a: &[f64], b: &[f64]| {
+        let (mut s, mut n) = (0.0f64, 0.0f64);
+        for (x, y) in a.iter().zip(b) {
+            if x.is_finite() && y.is_finite() {
+                s += (x - y) * (x - y);
+                n += 1.0;
+            }
+        }
+        (s / n.max(1.0)).sqrt()
+    };
+    // The scatter about each node's mean at squares of `f` cells.
+    let scatter = |v: &[f64], f: usize| {
+        let (w, p) = (side / f, per / f);
+        let g = folded(v, f);
+        let (mut s, mut n) = (0.0f64, 0.0f64);
+        for q in 0..nodes * nodes {
+            let (x0, y0) = ((q % nodes) * p, (q / nodes) * p);
+            let xs: Vec<f64> = (0..p * p)
+                .map(|i| g[(y0 + i / p) * w + x0 + i % p])
+                .filter(|a| a.is_finite())
+                .collect();
+            let m = xs.iter().sum::<f64>() / xs.len().max(1) as f64;
+            s += xs.iter().map(|a| (a - m) * (a - m)).sum::<f64>();
+            n += xs.len() as f64;
+        }
+        (s / n.max(1.0)).sqrt()
+    };
+    let truth = field(0, true);
+    let line = |what: &str, v: &[f64]| {
+        let (a, b): (Vec<String>, Vec<String>) = [1usize, 2, 4]
+            .iter()
+            .map(|&f| {
+                (
+                    format!("{:.3}", rms(&folded(v, f), &folded(&truth, f))),
+                    format!("{:.3}", scatter(v, f)),
+                )
+            })
+            .unzip();
+        println!(
+            "    {what:<24} RMS to the fold {} | scatter in a node {}",
+            a.join(" / "),
+            b.join(" / ")
+        );
+    };
+    println!(
+        "  BARE ROCK at {cell_m} / {} / {} m:",
+        2 * cell_m,
+        4 * cell_m
+    );
+    line("the 16 m fold", &truth);
+    if known {
+        line("today", &field(0, false));
+    }
+    let mut best = (f64::INFINITY, 0.0);
+    for k in 0..=20 {
+        let r = f64::from(k) / 20.0;
+        let v = law(r);
+        let e = rms(&v, &truth);
+        if e < best.0 {
+            best = (e, r);
+        }
+        if k % 4 == 0 {
+            line(&format!("the law, r = {r:.2}"), &v);
+        }
+    }
+    line(&format!("the law's best, r = {:.2}", best.1), &law(best.1));
+    println!(
+        "  TREES, the scatter in a node at {cell_m} / {} / {} m:",
+        2 * cell_m,
+        4 * cell_m
+    );
+    for (what, fold) in [("the 16 m fold", true), ("today", false)] {
+        if !(fold || known) {
+            continue;
+        }
+        let v = field(1, fold);
+        println!(
+            "    {what:<24} {:.3} / {:.3} / {:.3}",
+            scatter(&v, 1),
+            scatter(&v, 2),
+            scatter(&v, 4)
+        );
+    }
+    for (what, v) in [
+        ("rock_today", field(0, false)),
+        ("rock_fold", truth.clone()),
+        ("rock_law", law(best.1)),
+        ("trees_today", field(1, false)),
+        ("trees_fold", field(1, true)),
+    ] {
+        let g = folded(&v, 2);
+        let w = side / 2;
+        let px: Vec<u8> = g
+            .iter()
+            .map(|a| {
+                if a.is_finite() {
+                    (a.clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let mut f =
+            std::fs::File::create(out_dir.join(format!("{name}_{what}_{}m.pgm", 2 * cell_m)))
+                .expect("a picture");
+        write!(f, "P5\n{w} {w}\n255\n").expect("its head");
+        f.write_all(&px).expect("its cells");
+    }
+    best.1
+}
+
+/// A field of `[trees, bare rock]` over `side` cells a side folded over squares of `f` cells; `None` where a square holds none.
+fn folded_pairs(v: &[Option<[f64; 2]>], side: usize, f: usize) -> Vec<Option<[f64; 2]>> {
+    let w = side / f;
+    (0..w * w)
+        .map(|q| {
+            let (mut s, mut n) = ([0.0f64; 2], 0.0f64);
+            for k in 0..f * f {
+                if let Some(c) = v[((q / w) * f + k / f) * side + (q % w) * f + k % f] {
+                    s = [s[0] + c[0], s[1] + c[1]];
+                    n += 1.0;
+                }
+            }
+            (n > 0.0).then(|| s.map(|a| a / n))
+        })
+        .collect()
+}
+
+/// ★ ONE RULE'S CELLS (`w` a side) against the 16 m fold (`truth`, `side` 128 m cells a side), both folded to 512 m: the trees' and
+/// the bare rock's mean, the RMS to the fold, the scatter inside a node; then the trees standing on cells more than half rock.
+fn rule_line(who: &str, w: usize, v: &[Option<[f64; 2]>], truth: &[Option<[f64; 2]>], side: usize) {
+    let n = side / 4;
+    let (v, truth) = (folded_pairs(v, w, w / n), folded_pairs(truth, side, 4));
+    let per = n / PER as usize;
+    let mut line = format!("    {who:<32}");
+    for (what, k) in [("trees", 0usize), ("rock", 1)] {
+        let (mut m, mut t, mut sq, mut c) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let (mut s, mut sn) = (0.0f64, 0.0f64);
+        for node in 0..(PER * PER) as usize {
+            let (x0, y0) = ((node % PER as usize) * per, (node / PER as usize) * per);
+            let xs: Vec<(f64, f64)> = (0..per * per)
+                .filter_map(|q| {
+                    let at = (y0 + q / per) * n + x0 + q % per;
+                    v[at].zip(truth[at]).map(|(a, b)| (a[k], b[k]))
+                })
+                .collect();
+            let mid = xs.iter().map(|x| x.0).sum::<f64>() / xs.len().max(1) as f64;
+            for (a, b) in &xs {
+                m += a;
+                t += b;
+                sq += (a - b) * (a - b);
+                s += (a - mid) * (a - mid);
+            }
+            c += xs.len() as f64;
+            sn += xs.len() as f64;
+        }
+        let c = c.max(1.0);
+        line += &format!(
+            " {what} {:.3} (fold {:.3}) RMS {:.3} scatter {:.3} |",
+            m / c,
+            t / c,
+            (sq / c).sqrt(),
+            (s / sn.max(1.0)).sqrt()
+        );
+    }
+    let rocky: Vec<([f64; 2], [f64; 2])> = v
+        .iter()
+        .zip(&truth)
+        .filter_map(|(a, b)| a.zip(*b))
+        .filter(|(a, _)| a[1] > 0.5)
+        .collect();
+    let mean = |k: usize| {
+        rocky
+            .iter()
+            .map(|(a, b)| if k == 0 { a[0] } else { b[0] })
+            .sum::<f64>()
+            / rocky.len().max(1) as f64
+    };
+    println!(
+        "{line} on {} rocky cells trees {:.3} (fold {:.3})",
+        rocky.len(),
+        mean(0),
+        mean(1)
+    );
+}
+
+/// ★ WHAT A PLACE SEES WHEN THE RING PASSES (ruling B419's wave): each 256 m column of the plane (rung 8) less the 512 m word that
+/// takes its place (rung 9) — the trees' and the rock's mean change and its RMS — beside the change the finest ground itself makes
+/// between the two sizes (what a coarser cell must lose).
+fn passing(
+    who: &str,
+    (plane, side): (&[Option<[f64; 2]>], usize),
+    (words, n): (&[Option<[f64; 2]>], usize),
+    truth: &[Option<[f64; 2]>],
+) {
+    let near = folded_pairs(plane, side, 2);
+    let (t256, t512) = (folded_pairs(truth, side, 2), folded_pairs(truth, side, 4));
+    let w = side / 2;
+    let change = |a: &[Option<[f64; 2]>], b: &[Option<[f64; 2]>], k: usize| {
+        let (mut d, mut sq, mut c) = (0.0f64, 0.0f64, 0.0f64);
+        for (at, a) in a.iter().enumerate() {
+            if let (Some(a), Some(b)) = (a, &b[(at / w / 2) * n + at % w / 2]) {
+                d += b[k] - a[k];
+                sq += (b[k] - a[k]) * (b[k] - a[k]);
+                c += 1.0;
+            }
+        }
+        format!("{:+.3} rms {:.3}", d / c.max(1.0), (sq / c.max(1.0)).sqrt())
+    };
+    println!(
+        "    THE RING'S CHANGE, {who}: trees {} | rock {} | the finest ground's own: trees {} | rock {}",
+        change(&near, words, 0),
+        change(&near, words, 1),
+        change(&t256, &t512, 0),
+        change(&t256, &t512, 1)
+    );
 }

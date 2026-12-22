@@ -4,6 +4,7 @@
 //! it, linearly, in steps of 1/256 of a season. One rule for the clouds' cover and wind and (ruling B157) the waves' wind.
 
 use vd_core::glam::DVec3;
+use vd_core::pose::RealmId;
 
 /// ★ THE SEASON'S STEPS (ruling B155): a season's cover is drawn again each 1/256 of a season (about two hours of the home
 /// planet's year) — the blend between two seasons changes by under half a percent of the cover between two draws.
@@ -245,38 +246,86 @@ pub fn season_angle(at: DVec3, pole: DVec3, normal: DVec3) -> Option<f64> {
     Some(sun.dot(quarter).atan2(sun.dot(node)))
 }
 
+/// ★ ONE FRAME'S SKY for the season's reader: the body the sky is over, its place from its star system's origin and its pole
+/// (both in the system's own axes, which do not turn), and the universe's second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeasonSky {
+    pub body: RealmId,
+    pub at: DVec3,
+    pub pole: DVec3,
+    pub universe_s: f64,
+}
+
 /// ★ THE SEASON READ OFF THE DRAWN SKY (ruling B155; one reading for the clouds and, ruling B157, the waves): each frame the
 /// sky body's place from its star system's origin and its pole (in the system's own axes, which do not turn), the orbit's
 /// normal off that place's motion over [`SEASON_PROBE_S`], then the season's angle.
+///
+/// ★ HELD THROUGH A GAP (2026-12-22): a frame whose window lacks the star's or the body's row reads nothing (its server stood
+/// still for some seconds), and the last season stands while the orbit, at the rate this reader measured, cannot have carried
+/// it one of the record's steps ([`season_step`]); past that the reader forgets all and says none. Without the hold one lost row
+/// drew every cloud again from the year's mean cover, and again from the season's a moment later. Another body's sky starts the
+/// reader anew.
+///
+/// **Example.** The home planet's server stands still for 12 s while a pilot watches the sea of clouds: the season moves one
+/// step in some two hours, so her clouds stay as they are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SeasonReader {
+    /// The body whose sky this reader reads.
+    body: Option<RealmId>,
     /// The universe's second and the body's place at the probe's last reading.
     probe: Option<(f64, DVec3)>,
-    /// The orbit's normal last read (unit).
-    normal: Option<DVec3>,
+    /// The orbit's normal last read (unit), and the rate the body goes round its star, radians a second.
+    normal: Option<(DVec3, f64)>,
+    /// The client's own second and the season of the last reading.
+    last: Option<(f64, f64)>,
 }
 
 impl SeasonReader {
-    /// The season this frame: `sky` the body's place and pole in its system's axes and the universe's second; `None` (no sky
-    /// body, no system, no clock) forgets the probe.
-    pub fn read(&mut self, sky: Option<(DVec3, DVec3, f64)>) -> Option<f64> {
-        let Some((at, pole, now)) = sky else {
-            *self = SeasonReader::default();
-            return None;
+    /// The season this frame: `sky` the frame's sky (`None`: no body, no system or no clock in this frame's window), `now_s`
+    /// the client's own second, `seasons` the record's seasons (the step the hold may not pass).
+    pub fn read(&mut self, sky: Option<SeasonSky>, now_s: f64, seasons: u32) -> Option<f64> {
+        let Some(sky) = sky else {
+            return self.held(now_s, seasons);
         };
-        match self.probe {
-            Some((then, before)) if now - then >= SEASON_PROBE_S => {
-                let normal = before.cross(at);
-                if normal.length_squared() > 0.0 {
-                    self.normal = Some(normal.normalize());
-                }
-                self.probe = Some((now, at));
-            }
-            Some((then, _)) if now >= then => {}
-            _ => self.probe = Some((now, at)),
+        if self.body != Some(sky.body) {
+            *self = SeasonReader {
+                body: Some(sky.body),
+                ..SeasonReader::default()
+            };
         }
-        self.normal
-            .and_then(|normal| season_angle(at, pole, normal))
+        match self.probe {
+            Some((then, before)) if sky.universe_s - then >= SEASON_PROBE_S => {
+                let turned = before.cross(sky.at);
+                if turned.length_squared() > 0.0 {
+                    let radians = (turned.length() / (before.length() * sky.at.length()))
+                        .min(1.0)
+                        .asin();
+                    self.normal = Some((turned.normalize(), radians / (sky.universe_s - then)));
+                }
+                self.probe = Some((sky.universe_s, sky.at));
+            }
+            Some((then, _)) if sky.universe_s >= then => {}
+            _ => self.probe = Some((sky.universe_s, sky.at)),
+        }
+        let season = self
+            .normal
+            .and_then(|(normal, _)| season_angle(sky.at, sky.pole, normal));
+        self.last = season.map(|season| (now_s, season));
+        season
+    }
+
+    /// The last season while the orbit cannot have moved it one step of a record of `seasons` seasons; past that, nothing.
+    fn held(&mut self, now_s: f64, seasons: u32) -> Option<f64> {
+        let step = std::f64::consts::TAU / (SEASON_STEPS * f64::from(seasons));
+        let held = self
+            .normal
+            .zip(self.last)
+            .filter(|((_, rate), (at_s, _))| (now_s - at_s) * rate < step)
+            .map(|(_, (_, season))| season);
+        if held.is_none() {
+            *self = SeasonReader::default();
+        }
+        held
     }
 }
 
@@ -332,6 +381,7 @@ mod tests {
             rh: Vec::new(),
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: vec![255, 0, 255, 51, 204, 102, 255, 0],
         };
         let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
         let step = season_step(centre_of_second, 4);
@@ -358,6 +408,20 @@ mod tests {
         );
         assert!((equinox[0] - (204.0 + 0.0) / 2.0 / 255.0).abs() < 1.0e-6);
         assert!((equinox[1] - (0.0 + 255.0) / 2.0 / 255.0).abs() < 1.0e-6);
+        // ★ The clouds' adiabatic fraction (ruling B420) and the capped share (ruling B418): the first cell's clouds are capped
+        // (no spread of the tops, the water whole) in every season but the third, so half way from the second season to the
+        // third half of them are; the second cell's never are.
+        let half_way = season_step(std::f64::consts::TAU / 2.0, 4);
+        assert_eq!(season_adiabatic(&record, step), Some(vec![1.0, 0.2]));
+        assert_eq!(season_adiabatic(&record, half_way), Some(vec![0.9, 0.3]));
+        assert_eq!(season_capped(&record, step), Some(vec![1.0, 0.0]));
+        assert_eq!(season_capped(&record, half_way), Some(vec![0.5, 0.0]));
+        let no_fraction = vd_terrain::sea_wind::SeaWind {
+            season_adiabatic: Vec::new(),
+            ..record
+        };
+        assert_eq!(season_adiabatic(&no_fraction, step), None);
+        assert_eq!(season_capped(&no_fraction, step), None);
     }
 
     /// ★ THE SEASON'S ANGLE agrees with the almanac's law round a whole orbit: a body orbiting in the XY plane with its pole
@@ -386,24 +450,47 @@ mod tests {
         assert!(season_angle(DVec3::X, DVec3::Z, DVec3::Z).is_none());
     }
 
-    /// ★ THE READER waits a probe's span for the orbit's normal, then reads the season every frame; a lost sky forgets it.
+    /// ★ THE READER waits a probe's span for the orbit's normal, then reads the season every frame; a lost sky keeps the last
+    /// season while the orbit cannot have moved it one step (the body here goes round a millionth of a radian a second: a step
+    /// of four seasons takes 6 136 s), and forgets it past that; another body's sky starts the reader anew.
     #[test]
     fn the_reader_reads_the_orbit_off_the_motion() {
         let pole = vd_core::glam::DQuat::from_axis_angle(DVec3::Y, 55f64.to_radians()) * DVec3::Z;
-        let place = |s: f64| {
+        let sky = |body: u64, s: f64| {
             let a = s * 1.0e-6;
-            DVec3::new(a.cos(), a.sin(), 0.0) * 1.5e11
+            Some(SeasonSky {
+                body: RealmId::Planet(body),
+                at: DVec3::new(a.cos(), a.sin(), 0.0) * 1.5e11,
+                pole,
+                universe_s: s,
+            })
         };
+        let place = |s: f64| sky(7, s).expect("a sky").at;
         let mut reader = SeasonReader::default();
-        assert_eq!(reader.read(Some((place(0.0), pole, 0.0))), None);
-        assert_eq!(reader.read(Some((place(0.5), pole, 0.5))), None);
-        let season = reader
-            .read(Some((place(1.0), pole, 1.0)))
-            .expect("the normal read");
+        assert_eq!(reader.read(sky(7, 0.0), 100.0, 4), None);
+        assert_eq!(reader.read(None, 100.2, 4), None, "nothing read yet");
+        assert_eq!(reader.read(sky(7, 0.0), 100.3, 4), None);
+        assert_eq!(reader.read(sky(7, 0.5), 100.5, 4), None);
+        let season = reader.read(sky(7, 1.0), 101.0, 4).expect("the normal read");
         assert_eq!(Some(season), season_angle(place(1.0), pole, DVec3::Z));
+        // The sky gone: the last season stands, on this same reading, until a step's time has passed.
+        assert_eq!(reader.read(None, 113.0, 4), Some(season));
+        assert_eq!(reader.read(None, 101.0 + 6_100.0, 4), Some(season));
+        // The sky back: read again at once, on the normal held; a body that stood still for a probe's span states no new one.
+        assert_eq!(reader.read(sky(7, 1.0), 6_202.0, 4), Some(season));
+        let stood = sky(7, 1.0).map(|s| SeasonSky {
+            universe_s: 1.0 + SEASON_PROBE_S,
+            ..s
+        });
+        assert_eq!(reader.read(stood, 6_202.5, 4), Some(season));
+        assert!(reader.read(sky(7, 3.0), 6_203.0, 4) > Some(season));
         // A clock that runs back starts the probe again, the normal kept.
-        assert!(reader.read(Some((place(0.2), pole, 0.2))).is_some());
-        assert_eq!(reader.read(None), None);
+        assert!(reader.read(sky(7, 0.2), 6_204.0, 4).is_some());
+        // Another body: nothing of the first one's season.
+        assert_eq!(reader.read(sky(8, 0.3), 6_205.0, 4), None);
+        assert!(reader.read(sky(8, 1.3), 6_206.0, 4).is_some());
+        // Past a step's time the hold ends, and the reader is as new.
+        assert_eq!(reader.read(None, 6_206.0 + 6_200.0, 4), None);
         assert_eq!(reader, SeasonReader::default());
     }
 
@@ -429,11 +516,13 @@ mod tests {
             rh: Vec::new(),
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: Vec::new(),
         };
         let step = season_step(0.0, 4);
         let all = season_wind(&record, step).expect("winds held");
         assert_eq!(season_cell_wind(&record, 1, step), Some(all[1]));
         assert_eq!(season_cell_wind(&record, 2, step), None);
+        assert_eq!(season_capped(&record, step), None);
         let bare = vd_terrain::sea_wind::SeaWind {
             seasons: 0,
             season_east_cms: Vec::new(),
@@ -445,5 +534,7 @@ mod tests {
         assert_eq!(season_cover(&bare, step), None);
         assert_eq!(season_base(&bare, step), None);
         assert_eq!(season_column(&bare, step), None);
+        assert_eq!(season_adiabatic(&bare, step), None);
+        assert_eq!(season_capped(&bare, step), None);
     }
 }

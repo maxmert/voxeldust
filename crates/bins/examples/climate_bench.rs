@@ -2286,7 +2286,7 @@ fn chain_bl(world: &str, out: &Path, threads: usize) {
         println!("{name}, rising seasons: {}", lines.join("; "));
     }
     // ★ THE SHIPPED LAW (ruling B162, `vd_terrain::seasons::cloud_heights::columns`, the record's version 9) at the stands.
-    let [spread, depth, top_spread] =
+    let ([spread, depth, top_spread], _) =
         vd_terrain::seasons::cloud_heights::columns(&body, &words, &fine, &state, threads);
     // The shipped columns' quantiles over every season, where the climate holds cloud (its cover over a tenth), by surface.
     for (name, surface) in [("sea", true), ("land", false)] {
