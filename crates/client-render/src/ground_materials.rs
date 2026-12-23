@@ -61,6 +61,13 @@ const PARTS_ENV: &str = "VD_SURFACE_PARTS_OFF";
 /// the rock (`vd_client::ecotone::slope_rock_off`), so the shader draws no rock by the pixel's own slope.
 const NO_SLOPE_ROCK: u32 = 1_048_576;
 
+/// ★ THE SNOW'S PATCHY STAGES (the weather's CGAxis scans, 2026-12-18; the weather design §19.3): the ground draws a thin snow
+/// by its photographed stages and by Niu & Yang's share at a point, and the light pass leaves the season's snow it drew alone;
+/// `VD_SNOW_STAGES=0` the before (the snow scan over the cover, the light pass's dusting over it), a bench's control.
+pub(crate) fn snow_stages() -> bool {
+    std::env::var("VD_SNOW_STAGES").map_or(true, |v| v != "0")
+}
+
 /// The surface word's parts: the bench's parts left out, with option (a)'s bit while the soil law places the rock.
 pub(crate) fn surface_parts() -> u32 {
     surface_parts_off()

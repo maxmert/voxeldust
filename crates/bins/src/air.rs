@@ -190,6 +190,7 @@ mod tests {
             rh: Vec::new(),
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: Vec::new(),
         }
     }
 

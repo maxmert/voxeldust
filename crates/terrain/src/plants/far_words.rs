@@ -4,11 +4,12 @@
 //! where the material texel's 3.875 cells and the 8–32 km sources behind it drew the far view 4–14 pixels wide (MEASURED, §12).
 //!
 //! **WHAT A WORD HOLDS** (a byte a plane, 255ths unless named):
-//! - THE CANOPY ([`TREES`] … [`WET`]): the canopy law over the cell's run-on classes, height and dry share
-//!   ([`super::field::LawField::class_parts`], the call the far canopy folds to 32 km) — the trees (on the soil the landslides
-//!   leave), the open green, the herbs, the grass, the shrubs, the shrubs' height (of [`SHRUB_H_SCALE_M`]) and the willows' wet;
+//! - THE CANOPY ([`TREES`] … [`WET`]): the canopy law over the cell's own routed run-on ([`level_areas`]), its ground's slope, its
+//!   height and dry share ([`super::field::LawField::law_parts`]) — the trees and the shrubs (on the soil the cell's own rock leaves,
+//!   [`super::placing::on_soil`], as the planes of rungs 7–8 lay them), the open green, the herbs, the grass, the shrubs' height
+//!   (of [`SHRUB_H_SCALE_M`]) and the willows' wet;
 //! - THE BARE ROCK ([`BARE`]): each node's landslides' share (the node law, rulings B375–B376) placed over its cells by the steady
-//!   soil law's potential on the copy's own heights, lowest first — the 16 m plane's own placing, at the copy's cells;
+//!   soil law's potential on the copy's own heights, lowest first — [`super::placing::Placing`], the one rule of every level;
 //! - THE ROCK ([`ROCK`], [`ROCK_SECOND`], [`ROCK_SPLIT`]): the outcrop rule at the cell's own height
 //!   ([`crate::structure::outcrop`]: a formation's coarse and fine members, the basement), its two strongest materials (one more
 //!   than their index; nought for none) and the first's share of the two — gravel, salt and regolith among them (§11).
@@ -33,16 +34,22 @@
 use crate::fine::coder;
 use crate::fine::l1::TileKey;
 use crate::fine::level::{FineLevel, LevelGeom};
-use crate::fine::runon::CLASSES;
+use crate::fine::read::FineBook;
+use crate::fine::runon::{COARSE_BLOCK, HALO, inner_areas};
 use crate::fine::stitch::MISSING;
-use crate::fine::tile::{WET_FULL, WaterLevels};
-use crate::plants::field::{LawField, SHRUB_H_SCALE_M};
+use crate::fine::tile::{FinishedRound, WET_FULL, WaterLevels};
+use crate::plants::field::{CellReach, LawField, SHRUB_H_SCALE_M};
+use crate::plants::placing::{Placing, on_soil, support_r};
+use crate::plants::sub_areas::CoarseGround;
 use crate::structure::outcrop::{BlockContacts, ColumnField, drawn_basement, drawn_rocks};
 use crate::structure::{OutcropLaws, PointRock};
 use crate::substance::MATERIALS;
 
-/// ★ THE ROW'S VERSION: bumped when a law the words read or their form changes (the store's words are made again).
-pub const FAR_WORDS_VERSION: u8 = 1;
+/// ★ THE ROW'S VERSION: bumped when a law the words read or their form changes (the store's words are made again; 2: a coarse
+/// cell's sub-cells by the side rows and the flats' run-on by the coarser surface, rulings B414–B415; 3: a coarse cell's bare rock
+/// spread by the change of support and its areas by the shares measured under it, the rung 8/9 wave's two carriers, B419, a far
+/// copy's run-on routed on its own cells).
+pub const FAR_WORDS_VERSION: u8 = 3;
 /// The store row's first byte.
 pub const FAR_WORDS_FORM: u8 = 0xD1;
 /// The first level a tile's words are computed at: the run-on fold's (512 m cells on the home planet).
@@ -88,34 +95,13 @@ pub fn mask(heights: &[i32], wet: &[i32]) -> Vec<bool> {
         .collect()
 }
 
-/// The potential under which the cells `(potential, weight)` reach `want`, lowest first (the 16 m plane's placing threshold).
-fn threshold(mut cells: Vec<(f32, f32)>, want: f64) -> f32 {
-    if want <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut acc = 0.0;
-    for (p, w) in &cells {
-        if acc >= want {
-            return *p;
-        }
-        acc += f64::from(*w);
-    }
-    f32::INFINITY
-}
-
-/// ★ A CELL'S BARE SHARE FROM THE NODES ROUND IT (B376's blend, as the client's planes read it): each node's verdict at the cell's
-/// potential `p` — its hillslope share `hill` where `p` is under the node's threshold, nought over it, the node's own share `e`
-/// where it has no threshold — blended by the nodes' weights `(weight, threshold, e)`.
-fn blended_bare(p: f32, hill: f32, nodes: &[(f64, Option<f32>, f64)]) -> f64 {
+/// ★ A CELL'S BARE SHARE FROM THE NODES ROUND IT (B376's blend, as the client's planes read it): each node's rock at the cell's
+/// potential `p` ([`Placing::share`]) on its hillslope share `hill`, the node's own share `e` where it has no placing — blended by
+/// the nodes' weights `(weight, placing, e)`.
+fn blended_bare(p: f32, hill: f32, nodes: &[(f64, Option<&Placing>, f64)]) -> f64 {
     let (mut sum, mut tot) = (0.0f64, 0.0f64);
     for &(wt, t, e) in nodes {
-        let verdict = match t {
-            Some(t) if p < t => f64::from(hill),
-            Some(_) => 0.0,
-            None => e,
-        };
-        sum += wt * verdict;
+        sum += wt * t.map_or(e, |t| t.share(p) * f64::from(hill));
         tot += wt;
     }
     // (The comparison written out: SL10 clause 4 refuses `f64::max`, undefined on +0.0 against −0.0.)
@@ -129,17 +115,29 @@ fn byte(v: f64) -> u8 {
 }
 
 /// ★ THE SOIL WINDOW'S MARGIN in first-level cells round a tile: one node and one cell — the ring of nodes round the tile whole,
-/// each with the one cell its soil law reads past it, so every node a cell blends (the four round it) has its own threshold over
+/// each with the one cell its soil law reads past it, so every node a cell blends (the four round it) has its own placing over
 /// its own square, as its own tile reads it (the soil law reads a cell's 3 × 3 window alone). `per` a node's cells at the level.
 #[must_use]
 pub const fn soil_margin(per: usize) -> usize {
     per + 1
 }
 
-/// ★ THE INPUTS AT THE FIRST LEVEL: the level they stand at, its heights (quarter metres over the sea) and wet shares, its run-on —
-/// a far copy's fold's class counts or a finished level's own routed areas (both `None`: the law at the height alone) — and the
-/// heights and wet shares over a margin of [`soil_margin`] cells round it (`(side + 2·margin)²`, the neighbours' cells where held)
-/// for the soil law's window.
+/// ★ THE RING ROUND A TILE ITS FINISH DRAWS FOR ITS WORDS ([`words_at_finish`]), in its finest cells, `per` of them to a node: as far
+/// as the laws read past its edge — the run-on's window ([`HALO`]), the soil law's ([`soil_margin`]) and the two coarser cells a flat
+/// cell's slope is read on (`sub_areas::ground_at`) —, in whole blocks of [`COARSE_BLOCK`] cells, so each coarser cell there has every
+/// cell under it.
+///
+/// **Example.** The home planet's 128 m tile, 64 cells to a node: the soil law reads 65 cells past its edge, the ring is 72.
+#[must_use]
+pub const fn words_ring(per: usize) -> usize {
+    let soil = soil_margin(per);
+    let (far, coarser) = (if soil > HALO { soil } else { HALO }, 2 * COARSE_BLOCK);
+    (if far > coarser { far } else { coarser }).next_multiple_of(COARSE_BLOCK)
+}
+
+/// ★ THE INPUTS AT THE FIRST LEVEL: the level they stand at, its heights (quarter metres over the sea) and wet shares, its own routed
+/// run-on ([`level_areas`]) and the heights and wet shares over a margin of [`soil_margin`] cells round it (`(side + 2·margin)²`,
+/// the neighbours' cells where held) for the soil law's window.
 pub struct FirstLevel<'a> {
     /// ★ THE LEVEL THE LAWS ARE READ AT (2026-12-17, the descent film's wave at the rung 8/9 switch): [`WORDS_LO`] for a far copy;
     /// nought for a FINISHED tile's own 128 m cells — the law the near rungs draw (the client's 128 m planes), folded up to the far
@@ -148,11 +146,9 @@ pub struct FirstLevel<'a> {
     pub level: u32,
     pub heights: &'a [i32],
     pub wet: &'a [i32],
-    pub classes: Option<&'a [[u32; CLASSES]]>,
-    /// ★ A FINISHED LEVEL'S OWN RUN-ON: each cell's upslope area in 16 m cells, routed over the tile and its neighbours' cells
-    /// where held ([`crate::fine::runon::inner_areas`], [`crate::fine::runon::HALO`] — the client's planes route the same window);
-    /// read in place of `classes`.
-    pub areas: Option<&'a [f64]>,
+    /// Each cell's upslope area in 16 m cells ([`level_areas`]) and its ground's slope ([`level_slopes`]).
+    pub areas: &'a [f64],
+    pub slopes: &'a [f32],
     pub margin: (&'a [i32], &'a [i32]),
 }
 
@@ -181,17 +177,14 @@ pub fn tile_words(
     let w = side + 2 * m;
     if (first.heights.len() != side * side)
         | (first.wet.len() != side * side)
-        | first.classes.is_some_and(|c| c.len() != side * side)
-        | first.areas.is_some_and(|a| a.len() != side * side)
+        | (first.areas.len() != side * side)
+        | (first.slopes.len() != side * side)
         | (first.margin.0.len() != w * w)
         | (first.margin.1.len() != w * w)
     {
         return None;
     }
     let rung = geom.level.rung() + k0 as u8;
-    // A class's area in 16 m cells, as the client's reading counts it.
-    let to_16 =
-        f64::from(1u32 << (2 * u32::from(geom.level.rung().saturating_sub(FineLevel::L2.rung()))));
     let cell_m = crate::gf::Gf::from_i64(i64::from(vd_seed::ladder::cell_m(rung)));
     let base = (key.tx << (geom.ts - k0), key.ty << (geom.ts - k0));
     let full = f64::from(WET_FULL);
@@ -200,47 +193,47 @@ pub fn tile_words(
     let mut weight = vec![0.0f64; side * side];
     let mut blocks: std::collections::BTreeMap<(i64, i64), Option<BlockContacts<'_>>> =
         std::collections::BTreeMap::new();
+    // ★ A land cell as the canopy law reads it: its height (m), its dry share, its own routed run-on on the ground it is routed on, and
+    // its nodes; `None` for a cell with no height or wholly under water.
+    let canopy_at = |cx: usize, cy: usize| {
+        let c = cy * side + cx;
+        let dry = 1.0 - (f64::from(first.wet[c]) / full).clamp(0.0, 1.0);
+        ((first.heights[c] != MISSING) & (dry > 0.0)).then(|| {
+            let ground = CoarseGround::own(
+                f64::from(first.slopes[c]),
+                i64::from(vd_seed::ladder::cell_m(rung)),
+            );
+            let at = (base.0 + cx as i32, base.1 + cy as i32);
+            let nodes = crate::forest::nodes_around(lattice, key.face, rung, at)
+                .map(|(n, wt)| (wt.to_f64(), n));
+            (
+                f64::from(first.heights[c]) / 4.0,
+                dry,
+                (ground, [(1.0, first.areas[c])]),
+                nodes,
+            )
+        })
+    };
+    // ★ THE LAW TABULATED (ruling B379): what every cell reads of its nodes first, then each node's table — the law's own values.
+    let mut reach = CellReach::default();
+    for cy in 0..side {
+        for cx in 0..side {
+            if let Some((z, _, (ground, classes), nodes)) = canopy_at(cx, cy) {
+                field.reach_parts(&mut reach, z, (ground, &classes), &nodes);
+            }
+        }
+    }
+    let mut tables = reach.tables();
     for cy in 0..side {
         for cx in 0..side {
             let c = cy * side + cx;
-            if first.heights[c] == MISSING {
+            let Some((z, dry, (ground, classes), nodes)) = canopy_at(cx, cy) else {
                 continue;
-            }
-            let dry = 1.0 - (f64::from(first.wet[c]) / full).clamp(0.0, 1.0);
-            if dry <= 0.0 {
-                continue;
-            }
+            };
             weight[c] = 1.0;
             let (i, j) = (base.0 + cx as i32, base.1 + cy as i32);
-            // ★ The canopy law over the cell's own routed run-on (a finished level), else its run-on classes (as
-            // `far_canopy::tile_canopy` reads them).
-            let classes: Vec<(f64, f64)> = match first.classes.map(|cl| cl[c]) {
-                _ if first.areas.is_some() => {
-                    let area = first.areas.map_or(1.0, |a| a[c]);
-                    vec![(1.0, if area > 1.0 { area } else { 1.0 })]
-                }
-                Some(counts) if counts.iter().sum::<u32>() > 0 => {
-                    let total = f64::from(counts.iter().sum::<u32>());
-                    counts
-                        .iter()
-                        .enumerate()
-                        .map(|(b, n)| {
-                            (
-                                f64::from(*n) / total,
-                                crate::fine::runon::class_area(b) * to_16,
-                            )
-                        })
-                        .collect()
-                }
-                _ => vec![(1.0, 1.0)],
-            };
-            let nodes: Vec<(f64, u32)> =
-                crate::forest::nodes_around(lattice, key.face, rung, (i, j))
-                    .iter()
-                    .map(|&(n, wt)| (wt.to_f64(), n))
-                    .collect();
-            let z = f64::from(first.heights[c]) / 4.0;
-            if let Some(p) = field.class_parts((z, dry), &classes, &nodes) {
+            // ★ The canopy law over the 16 m areas measured under the cell's own routed run-on, on the ground it is routed on.
+            if let Some(p) = field.law_parts(&mut tables, (z, dry), (ground, &classes), &nodes) {
                 sums[c][..BARE].copy_from_slice(&[
                     p.trees,
                     p.open,
@@ -293,8 +286,9 @@ pub fn tile_words(
         key.tx << (geom.ts - geom.shift),
         key.ty << (geom.ts - geom.shift),
     );
-    // Every node of the tile and of the ring round it: its threshold over its own square.
-    let mut thresholds: std::collections::BTreeMap<u32, f32> = std::collections::BTreeMap::new();
+    // Every node of the tile and of the ring round it: its placing over its own square.
+    let r = support_r(vd_seed::ladder::cell_m(rung).into());
+    let mut placings: std::collections::BTreeMap<u32, Placing> = std::collections::BTreeMap::new();
     for nb in -1..=nodes {
         for na in -1..=nodes {
             let node = crate::artifact::node_at(
@@ -303,7 +297,7 @@ pub fn tile_words(
                 i64::from(node0.0 + na),
                 i64::from(node0.1 + nb),
             );
-            if thresholds.contains_key(&node) {
+            if placings.contains_key(&node) {
                 continue;
             }
             let e = field.landslide_share(node).clamp(0.0, 1.0);
@@ -315,16 +309,7 @@ pub fn tile_words(
             let cells: Vec<(f32, f32)> = (0..per * per)
                 .filter_map(|q| at_w(x0 + q % per, y0 + q / per))
                 .collect();
-            let t = threshold(cells, e * (per * per) as f64);
-            // (The soil law's own bare cells — a potential at or under nought — are bare whatever the share.)
-            thresholds.insert(
-                node,
-                if t < f32::MIN_POSITIVE {
-                    f32::MIN_POSITIVE
-                } else {
-                    t
-                },
-            );
+            placings.insert(node, Placing::of(cells, e * (per * per) as f64, r));
         }
     }
     for cy in 0..side {
@@ -339,7 +324,7 @@ pub fn tile_words(
             let (i, j) = (base.0 + cx as i32, base.1 + cy as i32);
             let four =
                 crate::forest::nodes_around(lattice, key.face, rung, (i, j)).map(|(n, wt)| {
-                    let t = thresholds.get(&n).copied();
+                    let t = placings.get(&n);
                     let e = if t.is_some() {
                         0.0
                     } else {
@@ -347,7 +332,13 @@ pub fn tile_words(
                     };
                     (wt.to_f64(), t, e)
                 });
-            sums[c][BARE] = blended_bare(p, hill, &four);
+            let bare = blended_bare(p, hill, &four);
+            sums[c][BARE] = bare;
+            // ★ THE CROWNS ON THE SOIL THIS CELL'S ROCK LEAVES, as the planes of rungs 7–8 lay them ([`on_soil`]): before, the words'
+            // trees took the node's mean rock and stood on the crests' rock too, so rung 9 hid the lines rung 8 drew bare.
+            let left = on_soil(sums[c][TREES] + sums[c][SHRUBS], bare);
+            sums[c][TREES] *= left;
+            sums[c][SHRUBS] *= left;
         }
     }
     // ★ THE LEVELS: the first as computed, each coarser the land-weighted mean of its four (the levels under [`WORDS_LO`] folded
@@ -376,6 +367,176 @@ pub fn tile_words(
         );
     }
     Some(out)
+}
+
+/// ★ A LEVEL'S OWN RUN-ON (rulings B377, B414–B415, B419: every level reads the water of its own ground): each cell's upslope area in
+/// 16 m cells, routed over the level-`k` heights of the tile `key` and of its neighbours within [`HALO`] cells where `book` holds
+/// them (gaps where it does not, as the client's planes route), its flats by the coarser surface. `side` the level's tile's cells.
+///
+/// **Why a far copy routes its own cells.** Its record's run-on classes were counted once, when the tile was solved, by the routing
+/// of that day; a tile solved before the flats gathered water (B414–B415) says so for ever, and a tile finished later stood beside
+/// it on another count — a straight edge along the solved tiles on every plain (MEASURED, 2026-12-22, 60 tiles of one plain: the copy's
+/// trees 46 of 255 against the finished tile's 68).
+#[must_use]
+pub fn level_areas(
+    book: &FineBook,
+    (key, k): (TileKey, u32),
+    side: usize,
+    geom: LevelGeom,
+) -> Option<Vec<f64>> {
+    let (x0, y0) = (
+        i64::from(key.tx) * side as i64 - HALO as i64,
+        i64::from(key.ty) * side as i64 - HALO as i64,
+    );
+    let wn = (side + 2 * HALO) as i64;
+    let mut win = Vec::with_capacity((wn * wn) as usize);
+    for y in 0..wn {
+        for x in 0..wn {
+            let z = book.sample_at(key.face, k, x0 + x, y0 + y);
+            win.push(
+                z.filter(|z| *z != MISSING)
+                    .map_or(f64::NAN, |z| f64::from(z) / 4.0),
+            );
+        }
+    }
+    // The areas in 16 m cells, as the client's reading counts them (a 128 m cell holds 64).
+    let rung = geom.level.rung() + k as u8;
+    let to_16 = f64::from(1u32 << (2 * u32::from(rung.saturating_sub(FineLevel::L2.rung()))));
+    let areas = inner_areas(&win, side, HALO)?;
+    Some(areas.iter().map(|a| a * to_16).collect())
+}
+
+/// ★ A LEVEL'S GROUND'S SLOPES (ruling B419: how the 16 m cells under a cell share its water): each cell's of the tile `key`'s level
+/// `k`, as the client's planes read them ([`super::sub_areas::ground_at`]). `side` the level's tile's cells.
+#[must_use]
+pub fn level_slopes(book: &FineBook, (key, k): (TileKey, u32), side: usize) -> Vec<f32> {
+    let s = side as i64;
+    let (x0, y0) = (i64::from(key.tx) * s, i64::from(key.ty) * s);
+    let slope = |x: i64, y: i64| {
+        super::sub_areas::ground_at(book, key.face, k, (x0 + x, y0 + y)).slope as f32
+    };
+    (0..s)
+        .flat_map(|y| (0..s).map(move |x| (x, y)))
+        .map(|(x, y)| slope(x, y))
+        .collect()
+}
+
+/// The soil law's window at the level `k` of the tile `key`: its heights `h` and wet shares over [`soil_margin`] cells round it —
+/// the neighbours' cells where `book` holds them, the tile's own edge past them (`side` and `per` the level's tile's and node's
+/// cells).
+fn soil_window(
+    book: &FineBook,
+    (key, k): (TileKey, u32),
+    (side, per): (usize, usize),
+    (h, wet): (&[i32], &[i32]),
+) -> (Vec<i32>, Vec<i32>) {
+    let m = soil_margin(per);
+    let w = side + 2 * m;
+    let s = side as i64;
+    let (x0, y0) = (i64::from(key.tx) * s, i64::from(key.ty) * s);
+    let (mut mh, mut mw) = (Vec::with_capacity(w * w), Vec::with_capacity(w * w));
+    for y in 0..w {
+        for x in 0..w {
+            let (dx, dy) = (x as i64 - m as i64, y as i64 - m as i64);
+            let own = (dx.clamp(0, s - 1) + dy.clamp(0, s - 1) * s) as usize;
+            let inside = (0..s).contains(&dx) & (0..s).contains(&dy);
+            let near = (!inside)
+                .then(|| {
+                    let z = book.sample_at(key.face, k, x0 + dx, y0 + dy)?;
+                    let wt = book.wet_at(key.face, k, x0 + dx, y0 + dy)?;
+                    (z != MISSING).then_some((z, wt))
+                })
+                .flatten();
+            let (z, wt) = near.unwrap_or((h[own], wet[own]));
+            mh.push(if z == MISSING { 0 } else { z });
+            mw.push(wt);
+        }
+    }
+    (mh, mw)
+}
+
+/// ★ A FINISHED TILE'S WORDS FROM ITS OWN CELLS (`whole` its levels from nought): the run-on routed over the tile and its
+/// neighbours' cells where `book` holds them (gaps where it does not, as the client's planes route), the soil window over the same
+/// cells, the law at every cell, folded up to the copies' levels — the near rungs' own field, only coarser (ruling B401).
+#[must_use]
+pub fn finished_words(
+    field: &mut LawField<'_>,
+    rules: (&dyn ColumnField, &OutcropLaws),
+    (book, key): (&FineBook, TileKey),
+    geom: LevelGeom,
+    whole: &WaterLevels,
+    copies: &WaterLevels,
+) -> Option<Vec<Vec<Word>>> {
+    let side = 1usize << geom.ts;
+    let (h, wet) = (whole.heights.first()?, whole.wet.first()?);
+    let areas = level_areas(book, (key, 0), side, geom)?;
+    let slopes = level_slopes(book, (key, 0), side);
+    let (mh, mw) = soil_window(book, (key, 0), (side, 1usize << geom.shift), (h, wet));
+    let first = FirstLevel {
+        level: 0,
+        heights: h,
+        wet,
+        areas: &areas,
+        slopes: &slopes,
+        margin: (&mh, &mw),
+    };
+    tile_words(field, rules, key, geom, &first, copies)
+}
+
+/// ★ A TILE'S WORDS ROW AT ITS FINISH (ruling B399: the planet's shard computes the far words): [`finished_words`] over the ground the
+/// finish itself draws — the tile and [`words_ring`] cells of its neighbours' own finished ground —, coded for the store
+/// ([`encode_tile`]). `None` as those, or where the ground makes no book.
+///
+/// **Why at the finish.** The words were first made by an offline pass over a store (`examples/far_words.rs`), so a tile solved after
+/// the pass had none: FOUND 2026-12-22, 6 239 of the home planet's 13 382 finished tiles, every one solved live near a player, drew
+/// their far view by the older reading beside tiles that drew it by the words. Made here, a tile has its words from the moment it
+/// stands, always from the ground of the same nine raw tiles, whatever tiles the shard holds beside it.
+#[must_use]
+pub fn words_at_finish(
+    field: &mut LawField<'_>,
+    rules: (&dyn ColumnField, &OutcropLaws),
+    round: &FinishedRound,
+) -> Option<Vec<u8>> {
+    let book = round.book(field.sea_m())?;
+    let copies = round.levels.from_level(WORDS_LO);
+    let words = finished_words(
+        field,
+        rules,
+        (&book, round.key),
+        round.geom,
+        &round.levels,
+        &copies,
+    )?;
+    encode_tile(&words, &copies)
+}
+
+/// ★ A FAR COPY'S WORDS (a tile kept from [`WORDS_LO`] up): the law at its first level's cells, over the run-on routed on them
+/// ([`level_areas`]) and the soil window of the same level, both over the neighbours' cells where `book` holds them.
+#[must_use]
+pub fn copy_words(
+    field: &mut LawField<'_>,
+    rules: (&dyn ColumnField, &OutcropLaws),
+    (book, key): (&FineBook, TileKey),
+    geom: LevelGeom,
+    copies: &WaterLevels,
+) -> Option<Vec<Vec<Word>>> {
+    let (h, wet) = (copies.heights.first()?, copies.wet.first()?);
+    let (side, per) = (
+        (1usize << geom.ts) >> WORDS_LO,
+        (1usize << geom.shift) >> WORDS_LO,
+    );
+    let areas = level_areas(book, (key, WORDS_LO), side, geom)?;
+    let slopes = level_slopes(book, (key, WORDS_LO), side);
+    let (mh, mw) = soil_window(book, (key, WORDS_LO), (side, per), (h, wet));
+    let first = FirstLevel {
+        level: WORDS_LO,
+        heights: h,
+        wet,
+        areas: &areas,
+        slopes: &slopes,
+        margin: (&mh, &mw),
+    };
+    tile_words(field, rules, key, geom, &first, copies)
 }
 
 /// A level's sums folded to the next coarser: each cell the land-weighted mean of its four (`s` the level's side).
@@ -564,16 +725,14 @@ mod tests {
         out
     }
 
-    /// ★ A LEVEL'S LAND is where the copies hold a height not wholly under water; its words code over that land alone and read back,
-    /// nought off it; a plane nought everywhere costs only its length; cut bytes or a wrong land refuse.
     /// ★ THE BARE ROCK HAS NO NODE EDGE (2026-12-15, the 2 500 km island's squares): a cell reads the four nodes round it, so
     /// walking from a node that places it to one that does not, its share falls by the nodes' weights — half at the node edge's
-    /// middle, never a step; a node with no threshold gives its own share; every node placing it gives its hillslope share.
+    /// middle, never a step; a node with no placing gives its own share; every node placing it gives its hillslope share.
     #[test]
     fn a_cells_bare_share_blends_its_nodes_verdicts() {
         let (p, hill) = (0.5f32, 0.8f32);
-        let placing = Some(1.0f32);
-        let not = Some(0.25f32);
+        let (on, off) = (Placing::Whole(1.0), Placing::Whole(0.25));
+        let (placing, not) = (Some(&on), Some(&off));
         assert_eq!(
             blended_bare(p, hill, &[(1.0, placing, 0.0)]),
             f64::from(hill)
@@ -594,6 +753,21 @@ mod tests {
         assert_eq!(blended_bare(p, hill, &[]), 0.0);
     }
 
+    /// ★ THE RING A FINISH DRAWS holds every window the words read past the tile's edge, in whole blocks: the soil law's where a node is
+    /// as wide as the run-on's halo (the home planet, 72 cells), the halo alone where nodes are narrower, never under it.
+    #[test]
+    fn the_finishs_ring_holds_the_words_windows() {
+        assert_eq!([64, 32, 16, 1].map(words_ring), [72, 64, 64, 64]);
+        for per in [1usize, 16, 63, 64, 128] {
+            let ring = words_ring(per);
+            assert!(ring >= HALO, "{per}");
+            assert!(ring >= soil_margin(per), "{per}");
+            assert_eq!(ring.next_multiple_of(COARSE_BLOCK), ring, "{per}");
+        }
+    }
+
+    /// ★ A LEVEL'S LAND is where the copies hold a height not wholly under water; its words code over that land alone and read back,
+    /// nought off it; a plane nought everywhere costs only its length; cut bytes or a wrong land refuse.
     #[test]
     fn a_levels_words_code_over_its_land_and_read_back() {
         let copies = levels(8, 1);
@@ -676,11 +850,5 @@ mod tests {
             (10, 0, 255)
         );
         assert_eq!(word(&[0.0; SUMS])[ROCK], 0);
-        assert_eq!(
-            threshold(vec![(3.0, 1.0), (1.0, 1.0), (2.0, 1.0), (4.0, 1.0)], 2.0),
-            3.0
-        );
-        assert_eq!(threshold(vec![(1.0, 1.0)], 0.0), f32::NEG_INFINITY);
-        assert_eq!(threshold(vec![(1.0, 1.0)], 5.0), f32::INFINITY);
     }
 }

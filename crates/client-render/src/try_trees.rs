@@ -3215,11 +3215,12 @@ fn workers() -> &'static Workers {
     })
 }
 
-/// ★ A TILE'S INPUTS' FINGERPRINT: the ground's digest, whether the climate record is here, and which 16 m and 128 m tiles are
-/// held round the tile's centre `d` (the 3 × 3 the run-on's halo and the drawn ground read) — a finer tile's arrival there
-/// changes it, and the tile's trees are made again.
+/// ★ A TILE'S INPUTS' FINGERPRINT: the ground's digest, whether the climate record is here and how many late ones landed, and
+/// which 16 m and 128 m tiles are held round the tile's centre `d` (the 3 × 3 the run-on's halo and the drawn ground read) — a
+/// finer tile's arrival there changes it, and the tile's trees are made again.
 pub(crate) fn tile_sig(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
-    let mut h = cache.head.digest[0] ^ u64::from(cache.wind().is_some());
+    let mut h =
+        cache.head.digest[0] ^ u64::from(cache.wind().is_some()) ^ (u64::from(cache.late) << 32);
     let d = d.normalize().to_array();
     let face = vd_seed::bend::face_of(d);
     let (t, s) = vd_seed::bend::face_coords(face, d);

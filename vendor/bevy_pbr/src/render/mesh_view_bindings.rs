@@ -474,6 +474,13 @@ fn layout_entries(
                 41,
                 texture_2d(TextureSampleType::Float { filterable: true }),
             ),
+            // VOXELDUST PATCH (ruling B405): the fresh snow's map.
+            (
+                42,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            // VOXELDUST PATCH (ruling B407): the snow's floor round the eye.
+            (43, storage_buffer_read_only_sized(false, None)),
         ));
     }
 
@@ -852,13 +859,15 @@ pub fn prepare_mesh_view_bind_groups(
             {
                 layout_key |= MeshPipelineViewLayoutKey::ATMOSPHERE;
                 // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the view's map, or the fallback's none.
-                let (cloud_shadow_texture, cloud_shadow_uniform, cloud_wet) = cloud_shadow.map_or(
+                let (cloud_shadow_texture, cloud_shadow_uniform, cloud_wet, cloud_fresh, cloud_drift) = cloud_shadow.map_or(
                     (
                         &cloud_shadow_fallback.texture,
                         &cloud_shadow_fallback.uniform,
                         &cloud_shadow_fallback.wet,
+                        &cloud_shadow_fallback.fresh,
+                        &cloud_shadow_fallback.drift,
                     ),
-                    |s| (&s.texture, &s.uniform, &s.wet),
+                    |s| (&s.texture, &s.uniform, &s.wet, &s.fresh, &s.drift),
                 );
                 entries = entries.extend_with_indices((
                     (31, &atmosphere_textures.transmittance_lut.default_view),
@@ -867,6 +876,8 @@ pub fn prepare_mesh_view_bind_groups(
                     (39, cloud_shadow_texture),
                     (40, cloud_shadow_uniform.as_entire_binding()),
                     (41, cloud_wet),
+                    (42, cloud_fresh),
+                    (43, cloud_drift.as_entire_binding()),
                 ));
             }
 

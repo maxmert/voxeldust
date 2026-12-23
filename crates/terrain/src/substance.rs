@@ -1700,6 +1700,7 @@ mod tests {
                 .flat_map(|&v| vec![v; 16_200])
                 .collect(),
             season_pet_share: vec![64; 4 * 16_200],
+            season_adiabatic: Vec::new(),
         };
         let words = SubstanceWords {
             has_air: true,

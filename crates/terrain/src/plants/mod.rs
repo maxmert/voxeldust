@@ -5,6 +5,8 @@ pub mod facts;
 pub mod far_canopy;
 pub mod far_words;
 pub mod field;
+pub mod placing;
 pub mod record;
 pub mod rocks;
+pub mod sub_areas;
 pub mod trees;

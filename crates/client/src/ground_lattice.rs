@@ -89,6 +89,9 @@ pub struct Layer {
     /// ★ ITS HEIGHTS' DISTRIBUTION at every mip (ruling B217, `vd_surface_import::height`): the share of its texels at or under
     /// each of [`HEIGHT_CDF_POINTS`] even heights, mip 0 first; none in an older sidecar (its height reads as its quantile).
     pub height_cdf: Vec<Vec<f32>>,
+    /// ★ A SNOW-OVER SCAN'S OWN SNOW SHARE (the weather's scans, 2026-12-18; `vd_surface_import::manifest::Material::snow_share`):
+    /// the stage of a thin snow it photographs; nought on every other layer.
+    pub snow_share: f64,
 }
 
 /// The even heights a layer's distribution is stated at (`vd_surface_import::height::CDF_POINTS`).
@@ -124,6 +127,8 @@ struct SidecarMaterial {
     kind: String,
     real_size_m: f64,
     target_albedo: [f64; 3],
+    #[serde(default)]
+    snow_share: Option<f64>,
 }
 
 /// The sidecar's entry: the layer's material and, BESIDE it at the entry's own level, the import's measurements (its
@@ -159,6 +164,7 @@ pub fn sidecar_layers(json: &str) -> Result<Vec<Layer>, String> {
                     normal_mip_slope: e.normal_mip_slope,
                     relief: e.relief,
                     height_cdf: e.height_cdf,
+                    snow_share: e.material.snow_share.unwrap_or(0.0),
                 })
                 .collect()
         })
@@ -189,8 +195,9 @@ pub const KINDS: usize = MUD_KIND + EXTRA_WORDS.len();
 /// (the soil a season's water table stands in), the wet swash sand, the wet ground's plants (the mosses a saturated soil
 /// holds), the carbonate sand (shell and limestone grains), the dark sand (basalt's grains), the shingle (a beach of
 /// pebbles), and (ruling B232) the forest floor's two litters, the broad leaves' and the needles' — each its layers' kind
-/// word.
-pub const EXTRA_WORDS: [&str; 11] = [
+/// word; then the sea floor's three; then (the weather's scans, 2026-12-18) the four stages of a thin snow over the ground
+/// ([`SNOW_GRASS_THIN_KIND`] …), which no texel names: the shader reaches them by the kind they lie on.
+pub const EXTRA_WORDS: [&str; 15] = [
     MUD_WORD,
     SAND_WET_WORD,
     "plant_wet",
@@ -202,6 +209,10 @@ pub const EXTRA_WORDS: [&str; 11] = [
     "sea_sand",
     "sea_mud",
     "sea_carbonate",
+    "snow_grass_thin",
+    "snow_grass_deep",
+    "snow_litter",
+    "snow_rock",
 ];
 
 /// ★ THE MUD'S KIND (ruling B221): the soil a season's water table stands in, after the plants.
@@ -235,6 +246,13 @@ pub const LITTER_NEEDLE_KIND: usize = MUD_KIND + 7;
 pub const SEA_SAND_KIND: usize = MUD_KIND + 8;
 pub const SEA_MUD_KIND: usize = MUD_KIND + 9;
 pub const SEA_CARBONATE_KIND: usize = MUD_KIND + 10;
+/// ★ THE SNOW'S PATCHY STAGES (the weather's CGAxis scans, 2026-12-18; the weather design §19.3): grass with a little snow,
+/// snow over grass and dirt, snow over a forest's litter, a dark rock's own snowy twin — each a layer's photograph of a thin
+/// snow, its own snow share in the sidecar, drawn between the kind it lies on and the snow whole.
+pub const SNOW_GRASS_THIN_KIND: usize = MUD_KIND + 11;
+pub const SNOW_GRASS_DEEP_KIND: usize = MUD_KIND + 12;
+pub const SNOW_LITTER_KIND: usize = MUD_KIND + 13;
+pub const SNOW_ROCK_KIND: usize = MUD_KIND + 14;
 
 /// The kind id of a life form's plants (after the materials).
 #[must_use]
@@ -356,6 +374,7 @@ mod tests {
             normal_mip_slope: Vec::new(),
             relief: None,
             height_cdf: Vec::new(),
+            snow_share: 0.0,
         };
         let layers = [layer("granite"), layer("macro_soil"), layer("macro_rock")];
         let macros = macro_layers(&layers);
@@ -386,6 +405,7 @@ mod tests {
             normal_mip_slope: Vec::new(),
             relief: None,
             height_cdf: Vec::new(),
+            snow_share: 0.0,
         };
         assert_eq!(plant_kind(LifeForm::Bare), MATERIALS);
         assert_eq!(kind_word(Material::Sand as usize), "sand");
@@ -401,9 +421,13 @@ mod tests {
         assert_eq!(kind_word(SEA_SAND_KIND), "sea_sand");
         assert_eq!(kind_word(SEA_MUD_KIND), "sea_mud");
         assert_eq!(kind_word(SEA_CARBONATE_KIND), "sea_carbonate");
+        assert_eq!(kind_word(SNOW_GRASS_THIN_KIND), "snow_grass_thin");
+        assert_eq!(kind_word(SNOW_GRASS_DEEP_KIND), "snow_grass_deep");
+        assert_eq!(kind_word(SNOW_LITTER_KIND), "snow_litter");
+        assert_eq!(kind_word(SNOW_ROCK_KIND), "snow_rock");
         // Past the last kind, the last's word.
-        assert_eq!(kind_word(KINDS + 3), "sea_carbonate");
-        assert_eq!(KINDS, 35);
+        assert_eq!(kind_word(KINDS + 3), "snow_rock");
+        assert_eq!(KINDS, 39);
         assert_eq!(macro_layers(&[layer("macro_soil")])[MUD_KIND], Some(0));
         let layers = [
             layer("plant_grass"),

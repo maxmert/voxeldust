@@ -39,6 +39,17 @@ fn rgba8(img: &Img, transfer: Transfer) -> (Vec<u8>, usize) {
 
 /// One mip's BC7 blocks (`alpha`: the fourth channel carries data, e.g. the height).
 pub fn bc7(img: &Img, transfer: Transfer, alpha: bool) -> Vec<u8> {
+    bc7_at(img, transfer, alpha, false)
+}
+
+/// ★ THE SLOWER PROFILE (2026-12-18, the weather's scans): a mip whose decoded mean misses [`crate::manifest::MEAN_TOLERANCE`]
+/// at the basic profile is encoded again at the slow one — MEASURED: Snow With Forest Litter's (bright snow over dark litter)
+/// missed by 0.0118. A mip that passes keeps the basic profile's bytes.
+pub fn bc7_slow(img: &Img, transfer: Transfer, alpha: bool) -> Vec<u8> {
+    bc7_at(img, transfer, alpha, true)
+}
+
+fn bc7_at(img: &Img, transfer: Transfer, alpha: bool, slow: bool) -> Vec<u8> {
     let (texels, side) = rgba8(img, transfer);
     let surface = intel_tex_2::RgbaSurface {
         width: side as u32,
@@ -46,10 +57,11 @@ pub fn bc7(img: &Img, transfer: Transfer, alpha: bool) -> Vec<u8> {
         stride: (side * 4) as u32,
         data: &texels,
     };
-    let settings = if alpha {
-        intel_tex_2::bc7::alpha_basic_settings()
-    } else {
-        intel_tex_2::bc7::opaque_basic_settings()
+    let settings = match (alpha, slow) {
+        (true, false) => intel_tex_2::bc7::alpha_basic_settings(),
+        (true, true) => intel_tex_2::bc7::alpha_slow_settings(),
+        (false, false) => intel_tex_2::bc7::opaque_basic_settings(),
+        (false, true) => intel_tex_2::bc7::opaque_slow_settings(),
     };
     intel_tex_2::bc7::compress_blocks(&settings, &surface)
 }

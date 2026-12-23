@@ -1336,7 +1336,9 @@ mod render_picture;
 /// This repo has no `assets/` directory and no asset path of any kind. Loading the WGSL from disk
 /// would make a headless capture — and a deployed client — depend on finding a file beside the
 /// binary. Embedding it removes that failure mode entirely: the shader ships inside the executable.
+mod lightning;
 mod sky;
+mod snow_floor;
 // ★ THE STORM'S CLOUD BY ITS PUBLISHED COMPOSITE (WP3): Field & Wood 2007's cyclone cover, the clouds' storm table.
 mod storm_composite;
 pub mod terrain;
@@ -1612,6 +1614,10 @@ pub(crate) struct LadderFade {
     /// slot's column grid and base map — read by the relief's nodes and by rung 0's sink under them.
     #[storage(113, read_only, buffer)]
     relief: Buffer,
+    /// ★ THE SNOW'S FLOOR (ruling B407, `snow_floor`): its header and each cell's rise and share — the ground near the eye
+    /// rises by the drifted snow in every pass.
+    #[storage(126, read_only, buffer)]
+    drift: Buffer,
     /// ★ A RELIEF NODE'S MATERIAL (the `RELIEF` word): its meshes are the nodes' shared grid, placed from the buffer.
     relief_node: bool,
 }
@@ -1646,11 +1652,11 @@ impl LadderFade {
         cell_m: f64,
         table: Buffer,
         arrays: detail::DetailArrays,
-        ((lattice, crowns), words, air, relief): (
+        ((lattice, crowns), words, air, (relief, drift)): (
             (Buffer, Buffer),
             detail::LayerWords,
             [Vec4; vd_client::sky::HAZE_VEC4S],
-            Buffer,
+            (Buffer, Buffer),
         ),
     ) -> LadderFade {
         let [
@@ -1664,6 +1670,7 @@ impl LadderFade {
         let [structure_h, structure_k] = arrays.structure;
         LadderFade {
             relief,
+            drift,
             relief_node: false,
             light_caster: false,
             foam: false,
@@ -1682,7 +1689,8 @@ impl LadderFade {
                 } else {
                     0.0
                 },
-                0.0,
+                // ★ THE SNOW'S PATCHY STAGES (`ladder_fade.wesl`'s `kinds_blend_staged`): on unless `VD_SNOW_STAGES=0`.
+                if ground_materials::snow_stages() { 1.0 } else { 0.0 },
             ),
             surface: Vec4::new(
                 ground_materials::surface_bench_reads() as f32,
@@ -2093,6 +2101,8 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                         try_trees::place_trees,
                         try_grass::place_grass,
                         try_rocks::place_rocks,
+                        snow_floor::snow_floor,
+                        lightning::lightning,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
@@ -4096,6 +4106,8 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                         try_trees::place_trees,
                         try_grass::place_grass,
                         try_rocks::place_rocks,
+                        snow_floor::snow_floor,
+                        lightning::lightning,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )

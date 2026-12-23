@@ -5207,3 +5207,36 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   or field, no commit or push without the owner's word, B74, PH-Q14.
 - Example (item 4): a pilot has a client that was built before this commit. The new gateway does not take its greeting,
   so the pilot cannot log in with it. With the new client the pilot logs in and flies in System 7 as before.
+
+## PH85. MERGE THE NEW `perf` NOW; DELETE THE OLD BUILD FOLDERS (2026-12-23)
+
+- The track's first question, after the commit of PH84: "The six parts are committed and pushed (c816025b). The remote
+  perf branch has nine newer commits, the last one 555872a9 (clouds, forests, the straight line from orbit). It changes
+  the same files of the ground's delivery that my next part changes (F8-15d, the ground for a crowd). May I merge the
+  remote perf into my branch mc/native-6073641305012099-1797002629876 now, and commit and push that merge to the same
+  branch when its checks pass? Nothing goes into perf." The owner: *"Merge now (Recommended)"*
+  1. ★ THE MERGE, ITS COMMIT AND ITS PUSH: the remote `perf` at `555872a9` is merged into the track's branch over
+     `c816025b`, in one merge commit, pushed to the track's own branch. It is a merge, not a rebase. Nothing merges into
+     `perf` (PH7).
+  2. ★ THREE FILES IN CONFLICT, each cured by the track's decision under PH30 (the step 1 plan's §3.121): the body's
+     start keeps both sides; the gateway takes `perf`'s statements and keeps the room of the client's line; one test
+     keeps the track's side.
+  3. ★ ONE CURE TAKEN OVER, not built a second time: a climate record that lands after a player is logged in reaches
+     that player's client (`perf`'s, at the shard, the gateway and the client).
+  4. ★ THE RUNS (§3.121 item 4): every check PASSES as predicted, but for one prediction that FAILED AS WRITTEN on the
+     good side: `perf` cured the client's one red test, and the three red tests of the disk cache with it (D-PHYS-1
+     (lllll)).
+- The track's second question, in the same call: "Disk space: another session says that you asked for a clean-up. My old
+  build folders take about 190 GB (plain size; the real gain is smaller, because copies share blocks). Their code is in
+  the pushed commit, and each folder can be built again. May I delete them?" It named eight folders: the debug build of
+  the track's worktree and seven build folders of the track's temporary folder. The owner: *"Delete all of them
+  (Recommended)"*
+  5. ★ THE EIGHT FOLDERS ARE DELETED, and nothing else: the disk has about 200 GB free after it (47 GB before).
+- What the words do not answer (the track's reading, NOT RULED): the commit and the push of F8-15d and of each later
+  part, a merge INTO `perf`, HR5's coverage, the cluster gates, and each SL6 question. PH83's PROCEED stands: F8-15d
+  goes on, first its port onto the merged text (§3.122).
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55, PH61 and PH83, SL6 for each new message
+  or field, no commit or push without the owner's word, B74, PH-Q14.
+- Example (item 3): the home planet's shard starts and computes the climate again for some minutes. A pilot who logs in
+  at that time stands on bare ground first. When the climate lands, the forest and the clouds come to the pilot's
+  window, and the pilot does nothing for it.

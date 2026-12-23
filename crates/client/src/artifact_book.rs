@@ -116,6 +116,9 @@ fn first_epoch() -> u64 {
     NEXT.fetch_add(EPOCHS_A_CACHE, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// An artifact's digest and the number of late records landed under it ([`ArtifactCache::stamp`]).
+pub type ArtifactStamp = ([u64; 2], u32);
+
 /// One realm's artifact as the client holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactCache {
@@ -168,6 +171,10 @@ pub struct ArtifactCache {
     plants: Option<Arc<PlantsBook>>,
     /// Bumped on every accepted change, so a reader tells a changed cache from the one it read.
     pub epoch: u64,
+    /// ★ HOW MANY LATE RECORDS LANDED under this head (2026-12-22, [`ArtifactReceiver::accept_wind`]): the realm's climate
+    /// record or its far shares, computed after this client took the artifact. What was read on another number — a piece of
+    /// ground, the plants' laws, a tile's trees — was read without them and is read again.
+    pub late: u32,
 }
 
 impl ArtifactCache {
@@ -379,7 +386,14 @@ impl ArtifactCache {
             far_shares: None,
             plants: None,
             epoch: first_epoch(),
+            late: 0,
         }
+    }
+
+    /// ★ WHAT A PIECE OF GROUND WAS BUILT ON: the artifact's digest and how many late records had landed ([`Self::late`]).
+    #[must_use]
+    pub fn stamp(&self) -> ArtifactStamp {
+        (self.head.digest, self.late)
     }
 
     /// Whether every pyramid level AND the coast mask are here: the far view is whole, and the
@@ -705,6 +719,42 @@ pub struct ArtifactCounters {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CoastParts {
     parts: Vec<Option<Vec<u8>>>,
+}
+
+/// What a part laid in its realm's slot did ([`lay_part`]).
+enum Laid {
+    /// It is kept; others are owed.
+    Part,
+    /// It is here already.
+    Duplicate,
+    /// Every part is here: the group's bytes, in order.
+    Whole(Vec<u8>),
+}
+
+/// ★ ONE PART LAID IN ITS REALM'S SLOT, `(part, parts)` its index and its count (a count of one or more, the index under
+/// it). A first transfer's parts wait for one another in any order; a LATE group's start over at its first part, because
+/// what the gateway holds may change again while they come ([`ArtifactReceiver::accept_wind`]).
+fn lay_part(
+    slots: &mut BTreeMap<RealmId, CoastParts>,
+    realm: RealmId,
+    late: bool,
+    (part, parts): (u32, u32),
+    bytes: Vec<u8>,
+) -> Laid {
+    let slot = slots.entry(realm).or_default();
+    if (slot.parts.len() != parts as usize) | (late & (part == 0)) {
+        slot.parts = vec![None; parts as usize];
+    }
+    if slot.parts[part as usize].is_some() {
+        return Laid::Duplicate;
+    }
+    slot.parts[part as usize] = Some(bytes);
+    if !slot.parts.iter().all(Option::is_some) {
+        return Laid::Part;
+    }
+    let whole = slot.parts.iter().flatten().flatten().copied().collect();
+    slots.remove(&realm);
+    Laid::Whole(whole)
 }
 
 /// One level's parts, assembling.
@@ -1159,7 +1209,10 @@ impl ArtifactReceiver {
             .realms
             .insert(realm, ArtifactCache::new(head));
         self.assembling.retain(|(r, _), _| *r != realm);
+        // The parts still assembling were the old head's: every group starts over under the new one.
         self.coasts.remove(&realm);
+        self.winds.remove(&realm);
+        self.lakes.remove(&realm);
         // The tiles that waited for this head land now, through the same checks.
         for (face, tx, ty, rows) in self.parked.remove(&realm).unwrap_or_default() {
             let landed = self.accept_tile(realm, face, tx, ty, &rows);
@@ -1270,6 +1323,10 @@ impl ArtifactReceiver {
     /// cache. A part for a realm with no head is refused; a part of a count the head did not
     /// announce, or a whole mask that is not the lattice's size, is refused by shape.
     ///
+    /// ★ A LATE STREAM (2026-12-22): the realm's far shares may be folded after this client took the artifact, and the
+    /// gateway then sends the whole stream again — once the coast is held, or under a head that announced none, its parts
+    /// come in any count; whole, it replaces what is held, and one that says the same is a duplicate.
+    ///
     /// **Example.** A pilot in orbit holds the home planet's six levels and its mask arrives last.
     /// Every level takes the mask at once, the epoch bumps, and the chunks rebuilt after it draw
     /// the same shoreline the tiles under her boots will draw.
@@ -1284,30 +1341,15 @@ impl ArtifactReceiver {
             return ArtifactIngest::NoHead;
         };
         let head = cache.head;
-        if parts == 0 || parts != head.coast_parts || part >= parts {
+        let late = cache.coast.is_some() | (head.coast_parts == 0);
+        if (part >= parts) | (!late & (parts != head.coast_parts)) {
             return ArtifactIngest::Shape;
         }
-        if cache.coast.is_some() {
-            return ArtifactIngest::Duplicate;
-        }
-        let slot = self.coasts.entry(realm).or_default();
-        if slot.parts.is_empty() {
-            slot.parts = vec![None; parts as usize];
-        }
-        if slot.parts[part as usize].is_some() {
-            return ArtifactIngest::Duplicate;
-        }
-        slot.parts[part as usize] = Some(bits);
-        if !slot.parts.iter().all(Option::is_some) {
-            return ArtifactIngest::CoastPart;
-        }
-        let mask: Vec<u8> = slot
-            .parts
-            .iter()
-            .flatten()
-            .flat_map(|b| b.iter().copied())
-            .collect();
-        self.coasts.remove(&realm);
+        let mask = match lay_part(&mut self.coasts, realm, late, (part, parts), bits) {
+            Laid::Part => return ArtifactIngest::CoastPart,
+            Laid::Duplicate => return ArtifactIngest::Duplicate,
+            Laid::Whole(mask) => mask,
+        };
         // ★ THE WHOLE MASK is a SIDE WORD per node of the body's own lattice, rounded up to bytes —
         // the generator's own `coast_bytes`, never a count this crate spells for itself. MEASURED
         // before it (2026-09-23, ruling W16 fault B): this line read `nodes.div_ceil(8)`, the mask
@@ -1326,28 +1368,36 @@ impl ArtifactReceiver {
             .flatten()
             .filter(|f| (f.digest == head.digest) & (f.edge == head.edge))
             .map(Arc::new);
-        self.counters.far_shares += u64::from(far.is_some());
-        self.counters.far_refused += u64::from(far.is_none() & (mask.len() > mask_len));
+        let far_refused = far.is_none() & (mask.len() > mask_len);
         let mut mask = mask;
         mask.truncate(mask_len);
-        let mask: Arc<[u8]> = mask.into();
+        let same_mask = cache.coast.as_deref() == Some(&mask[..]);
+        if same_mask & (cache.far_shares == far) {
+            return ArtifactIngest::Duplicate;
+        }
+        self.counters.far_shares += u64::from(far.is_some());
+        self.counters.far_refused += u64::from(far_refused);
         let book = Arc::make_mut(&mut self.book);
         let cache = book
             .realms
             .get_mut(&realm)
             .expect("the head was read above");
-        // ★ THE COUNTS ARE FOLDED HERE, ONCE (2026-09-22, ruling W15): the client folds the wet
-        // fractions from the very mask the server folded its own from, so a cell at rung 18 reads
-        // one side on both hosts and no count crosses the wire.
-        let counts = Arc::new(CoastCounts::of(&mask, head.edge));
-        cache.coast = Some(Arc::clone(&mask));
-        cache.counts = Some(Arc::clone(&counts));
         cache.far_shares = far;
-        for level in cache.pyramid.iter_mut().flatten() {
-            let mut rebuilt = PyramidField::clone(level);
-            rebuilt.coast = Some(Arc::clone(&mask));
-            rebuilt.counts = Some(Arc::clone(&counts));
-            *level = Arc::new(rebuilt);
+        cache.late += u32::from(late);
+        if !same_mask {
+            // ★ THE COUNTS ARE FOLDED HERE, ONCE (2026-09-22, ruling W15): the client folds the wet
+            // fractions from the very mask the server folded its own from, so a cell at rung 18 reads
+            // one side on both hosts and no count crosses the wire.
+            let mask: Arc<[u8]> = mask.into();
+            let counts = Arc::new(CoastCounts::of(&mask, head.edge));
+            cache.coast = Some(Arc::clone(&mask));
+            cache.counts = Some(Arc::clone(&counts));
+            for level in cache.pyramid.iter_mut().flatten() {
+                let mut rebuilt = PyramidField::clone(level);
+                rebuilt.coast = Some(Arc::clone(&mask));
+                rebuilt.counts = Some(Arc::clone(&counts));
+                *level = Arc::new(rebuilt);
+            }
         }
         cache.epoch += 1;
         if cache.whole() {
@@ -1365,6 +1415,10 @@ impl ArtifactReceiver {
     /// announce, or a whole record the generator does not read is refused. When the wind lands the cache's epoch bumps,
     /// so the sea's pieces built before it are built again with it.
     ///
+    /// ★ A LATE RECORD (2026-12-22) replaces what is held, by the coast's own rule ([`ArtifactReceiver::accept_coast`]): a
+    /// planet first drawn while its climate is still computed gets its clouds, its wind and its seasons the moment the
+    /// record lands, with no new login.
+    ///
     /// **Example.** The home planet's three parts land after its coast mask; the glint off the coast stand reads 1.9 m/s.
     fn accept_wind(
         &mut self,
@@ -1377,39 +1431,28 @@ impl ArtifactReceiver {
             return ArtifactIngest::NoHead;
         };
         let head = cache.head;
-        if parts == 0 || parts != head.wind_parts || part >= parts {
+        let late = cache.wind.is_some() | (head.wind_parts == 0);
+        if (part >= parts) | (!late & (parts != head.wind_parts)) {
             return ArtifactIngest::Shape;
         }
-        if cache.wind.is_some() {
-            return ArtifactIngest::Duplicate;
-        }
-        let slot = self.winds.entry(realm).or_default();
-        if slot.parts.is_empty() {
-            slot.parts = vec![None; parts as usize];
-        }
-        if slot.parts[part as usize].is_some() {
-            return ArtifactIngest::Duplicate;
-        }
-        slot.parts[part as usize] = Some(bytes);
-        if !slot.parts.iter().all(Option::is_some) {
-            return ArtifactIngest::WindPart;
-        }
-        let record: Vec<u8> = slot
-            .parts
-            .iter()
-            .flatten()
-            .flat_map(|b| b.iter().copied())
-            .collect();
-        self.winds.remove(&realm);
+        let record = match lay_part(&mut self.winds, realm, late, (part, parts), bytes) {
+            Laid::Part => return ArtifactIngest::WindPart,
+            Laid::Duplicate => return ArtifactIngest::Duplicate,
+            Laid::Whole(record) => record,
+        };
         let Some(wind) = vd_terrain::sea_wind::SeaWind::from_bytes(&record) else {
             return ArtifactIngest::Shape;
         };
+        if cache.wind.as_deref() == Some(&wind) {
+            return ArtifactIngest::Duplicate;
+        }
         let book = Arc::make_mut(&mut self.book);
         let cache = book
             .realms
             .get_mut(&realm)
             .expect("the head was read above");
         cache.wind = Some(Arc::new(wind));
+        cache.late += u32::from(late);
         cache.epoch += 1;
         if cache.whole() {
             ArtifactIngest::ArtifactWhole {
@@ -1439,30 +1482,17 @@ impl ArtifactReceiver {
         let Some(cache) = self.book.realms.get(&realm) else {
             return ArtifactIngest::NoHead;
         };
-        if parts == 0 || part >= parts {
+        if part >= parts {
             return ArtifactIngest::Shape;
         }
         if cache.far.is_some() {
             return ArtifactIngest::Duplicate;
         }
-        let slot = self.lakes.entry(realm).or_default();
-        if slot.parts.len() != parts as usize {
-            slot.parts = vec![None; parts as usize];
-        }
-        if slot.parts[part as usize].is_some() {
-            return ArtifactIngest::Duplicate;
-        }
-        slot.parts[part as usize] = Some(bytes);
-        if !slot.parts.iter().all(Option::is_some) {
-            return ArtifactIngest::LakesPart;
-        }
-        let record: Vec<u8> = slot
-            .parts
-            .iter()
-            .flatten()
-            .flat_map(|b| b.iter().copied())
-            .collect();
-        self.lakes.remove(&realm);
+        let record = match lay_part(&mut self.lakes, realm, false, (part, parts), bytes) {
+            Laid::Part => return ArtifactIngest::LakesPart,
+            Laid::Duplicate => return ArtifactIngest::Duplicate,
+            Laid::Whole(record) => record,
+        };
         // ★ Either record (ruling B398): the far lakes' list, or the far ground — every solved node and the solved tiles.
         let edge = cache.head.edge;
         let Some((rows, solved, canopy)) = vd_terrain::fine::far::decode_far_all(&record, edge)
@@ -2065,6 +2095,7 @@ pub(crate) mod tests {
         assert_eq!(held.held(), (0, 0));
     }
     use super::*;
+    use crate::chunks::tests::even_wind;
 
     /// The drawn ground's range of a home-moon artifact, as its head states it (ruling B55).
     fn drawn_of(artifact: &vd_terrain::artifact::Artifact) -> (i32, i32) {
@@ -2872,6 +2903,11 @@ pub(crate) mod tests {
 
     /// The moon's head, announcing its mask in `coast_parts` parts.
     fn head_with_coast_parts(artifact: &Artifact, coast_parts: u32) -> BulkMsg {
+        head_with_parts(artifact, coast_parts, 0)
+    }
+
+    /// The moon's head, announcing its mask in `coast_parts` parts and its climate record in `wind_parts`.
+    fn head_with_parts(artifact: &Artifact, coast_parts: u32, wind_parts: u32) -> BulkMsg {
         BulkMsg::ArtifactHead {
             realm: realm(),
             world_tag: 9,
@@ -2884,7 +2920,7 @@ pub(crate) mod tests {
             coast_parts,
             low_m: drawn_of(artifact).0,
             high_m: drawn_of(artifact).1,
-            wind_parts: 0,
+            wind_parts,
             records: false,
         }
     }
@@ -3173,6 +3209,223 @@ pub(crate) mod tests {
             }),
             ArtifactIngest::Shape
         );
+    }
+
+    /// The moon's far shares, every node of one exposure: another exposure is another record.
+    fn far_shares_of(artifact: &Artifact, lattice: &MacroLattice, exposure: u16) -> Vec<u8> {
+        let draw = |_n: u32| {
+            Some(vd_terrain::far_shares::NodeShares {
+                land: true,
+                exposure,
+                ..Default::default()
+            })
+        };
+        vd_terrain::far_shares::FarShares::make(artifact.digest(), 3, lattice, &draw, 1)
+            .to_bytes()
+            .expect("codes")
+    }
+
+    /// Part `part` of `parts` of a coast stream, cut into equal lengths (the last one shorter).
+    fn coast_part(stream: &[u8], part: u32, parts: u32) -> BulkMsg {
+        let cut = stream.len().div_ceil(parts as usize);
+        BulkMsg::ArtifactCoast {
+            realm: realm(),
+            part,
+            parts,
+            bits: stream[part as usize * cut..((part as usize + 1) * cut).min(stream.len())]
+                .to_vec(),
+        }
+    }
+
+    /// ★ THE FAR SHARES LAND LATE (2026-12-22): the coast's stream comes again under the head held, longer by the far shares,
+    /// in a count the head did not announce. The mask is the same, so the levels stay as they stand; the shares are taken
+    /// and the late number counts them; a stream started over begins at its first part; the same stream again, whole, is a
+    /// duplicate that moves nothing. A stream whose mask is another replaces the mask in every level.
+    ///
+    /// **Example.** A pilot takes a planet the minute its artifact is solved; the shard folds its far shares half a minute
+    /// later, and the far country shows its forests without a new login.
+    #[test]
+    fn a_late_coast_stream_brings_the_far_shares_and_leaves_the_levels() {
+        let (_moon, lattice, artifact) = moon();
+        let mut rx = ArtifactReceiver::default();
+        rx.accept(head_with_coast(&artifact));
+        rx.accept(part_of(1, 0, 1, artifact.pyramid[0].clone()));
+        rx.accept(part_of(2, 0, 1, artifact.pyramid[1].clone()));
+        rx.accept(coast_of(&artifact));
+        let whole = ArtifactIngest::ArtifactWhole {
+            realm: realm(),
+            digest: artifact.digest(),
+        };
+        let before = rx.book().get(realm()).cloned().expect("a cache");
+        assert!(before.whole());
+        assert_eq!(before.stamp(), (artifact.digest(), 0));
+        let stream = [
+            artifact.coast.clone(),
+            far_shares_of(&artifact, &lattice, 1_024),
+        ]
+        .concat();
+        // The second part, then the first: a late stream starts over at its first part, so the second goes again.
+        for (part, answer) in [
+            (1, ArtifactIngest::CoastPart),
+            (1, ArtifactIngest::Duplicate),
+            (0, ArtifactIngest::CoastPart),
+            (1, whole),
+        ] {
+            assert_eq!(rx.accept(coast_part(&stream, part, 2)), answer);
+        }
+        let after = rx.book().get(realm()).cloned().expect("a cache");
+        assert_eq!(after.stamp(), (artifact.digest(), 1));
+        assert_eq!(after.epoch, before.epoch + 1);
+        assert!(before.far_shares().is_none() & after.far_shares().is_some());
+        assert!(
+            Arc::ptr_eq(
+                before.level(1).expect("level 1"),
+                after.level(1).expect("level 1")
+            ),
+            "the same mask: the level stands"
+        );
+        // The same stream again, whole: nothing moves.
+        assert_eq!(
+            rx.accept(coast_part(&stream, 0, 1)),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(rx.book().get(realm()), Some(&after));
+        // Another mask: every level takes it.
+        let mut turned = artifact.coast.clone();
+        turned[0] ^= 1;
+        assert_eq!(rx.accept(coast_part(&turned, 0, 1)), whole);
+        let book = rx.book();
+        let cache = book.get(realm()).expect("a cache");
+        assert_eq!(cache.late, 2);
+        assert!(cache.far_shares().is_none(), "the stream held no shares");
+        assert_eq!(
+            cache.level(2).expect("level 2").coast.as_deref(),
+            Some(&turned[..])
+        );
+    }
+
+    /// Part `part` of `parts` of a climate record, cut into equal lengths (the last one shorter).
+    fn wind_part(record: &[u8], part: u32, parts: u32) -> BulkMsg {
+        let cut = record.len().div_ceil(parts as usize);
+        BulkMsg::ArtifactWind {
+            realm: realm(),
+            part,
+            parts,
+            bytes: record[part as usize * cut..((part as usize + 1) * cut).min(record.len())]
+                .to_vec(),
+        }
+    }
+
+    /// ★ THE CLIMATE RECORD, AT FIRST AND LATE (ruling B109; 2026-12-22): a head that announces the record's parts is whole
+    /// only with them, and its record counts as no late one; under a head that announced none, or once a record is held, a
+    /// record comes in any count, starts over at its first part, replaces what is held and is counted; the record held is a
+    /// duplicate; a part for no head, past its count or of a count not announced is refused, and so is a record the
+    /// generator does not read.
+    ///
+    /// **Example.** The home planet's artifact reaches a pilot 40 s before its climate is computed: she sees no cloud; the
+    /// record's parts land under the same head, and her sky fills.
+    #[test]
+    fn the_climate_record_lands_with_the_artifact_or_after_it() {
+        let (_moon, _lattice, artifact) = moon();
+        let whole = ArtifactIngest::ArtifactWhole {
+            realm: realm(),
+            digest: artifact.digest(),
+        };
+        let record = even_wind(400).to_bytes();
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(wind_part(&record, 0, 1)), ArtifactIngest::NoHead);
+        // Announced in two parts: refused in another count, whole with both, and no late one.
+        rx.accept(head_with_parts(&artifact, 0, 2));
+        assert_eq!(rx.accept(wind_part(&record, 0, 1)), ArtifactIngest::Shape);
+        assert_eq!(
+            rx.accept(BulkMsg::ArtifactWind {
+                realm: realm(),
+                part: 2,
+                parts: 2,
+                bytes: vec![1],
+            }),
+            ArtifactIngest::Shape
+        );
+        assert_eq!(
+            rx.accept(wind_part(&record, 0, 2)),
+            ArtifactIngest::WindPart
+        );
+        assert_eq!(
+            rx.accept(wind_part(&record, 0, 2)),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(
+            rx.accept(wind_part(&record, 1, 2)),
+            ArtifactIngest::WindWhole,
+            "the levels are still owed"
+        );
+        assert_eq!(rx.book().get(realm()).expect("a cache").late, 0);
+        // A head that announced none: the record lands late, in three parts, started over once.
+        let mut rx = ArtifactReceiver::default();
+        rx.accept(head_of(&artifact));
+        rx.accept(part_of(1, 0, 1, artifact.pyramid[0].clone()));
+        rx.accept(part_of(2, 0, 1, artifact.pyramid[1].clone()));
+        assert!(rx.book().get(realm()).expect("a cache").whole());
+        for (part, answer) in [
+            (2, ArtifactIngest::WindPart),
+            (0, ArtifactIngest::WindPart),
+            (1, ArtifactIngest::WindPart),
+            (2, whole),
+        ] {
+            assert_eq!(rx.accept(wind_part(&record, part, 3)), answer);
+        }
+        let held = rx.book().get(realm()).cloned().expect("a cache");
+        assert_eq!(held.stamp(), (artifact.digest(), 1));
+        assert_eq!(held.wind().map(|w| w.speed_cms[0]), Some(400));
+        // The record held, and bytes the generator does not read: nothing moves.
+        assert_eq!(
+            rx.accept(wind_part(&record, 0, 1)),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(rx.accept(wind_part(&[9; 3], 0, 1)), ArtifactIngest::Shape);
+        assert_eq!(rx.book().get(realm()), Some(&held));
+        // Another record replaces it.
+        assert_eq!(
+            rx.accept(wind_part(&even_wind(500).to_bytes(), 0, 1)),
+            whole
+        );
+        let book = rx.book();
+        let cache = book.get(realm()).expect("a cache");
+        assert_eq!((cache.late, cache.epoch), (2, held.epoch + 1));
+        assert_eq!(cache.wind().map(|w| w.speed_cms[0]), Some(500));
+    }
+
+    /// ★ A NEW HEAD DROPS THE PARTS STILL ASSEMBLING, of every group: a coast, a climate record or a far lake list never
+    /// mixes two artifacts' parts. Example: the home planet is solved again while half its climate record is at a client;
+    /// the new head's record starts from nothing.
+    #[test]
+    fn a_new_head_drops_the_parts_of_the_old_ones_records() {
+        let (_moon, _lattice, artifact) = moon();
+        let mut moved = artifact.clone();
+        moved.sea_m += 1;
+        let lakes = |part: u32| BulkMsg::ArtifactLakes {
+            realm: realm(),
+            part,
+            parts: 2,
+            bytes: vec![part as u8],
+        };
+        let halves = |part: u32| {
+            [
+                coast_part(&artifact.coast, part, 2),
+                wind_part(&even_wind(400).to_bytes(), part, 2),
+                lakes(part),
+            ]
+        };
+        let waits = [
+            ArtifactIngest::CoastPart,
+            ArtifactIngest::WindPart,
+            ArtifactIngest::LakesPart,
+        ];
+        let mut rx = ArtifactReceiver::default();
+        rx.accept(head_of(&artifact));
+        assert_eq!(halves(0).map(|m| rx.accept(m)), waits);
+        rx.accept(head_of(&moved));
+        assert_eq!(halves(1).map(|m| rx.accept(m)), waits);
     }
 
     /// ★ THE WATER WORDS' SHAPE (2026-09-21): a part whose water words are neither none nor one

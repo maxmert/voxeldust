@@ -39,7 +39,16 @@
 //! ground; B178 Q3's season record, "the wetness by season"): the record also carries EACH SEASON'S SHARE OF ITS CELL'S YEAR
 //! of rain and of potential evaporation, in 255ths (one byte each a cell a season, 0.52 MB on the home planet) — each node
 //! spreads its own year's rain and PET (its row's) over the seasons by its cell's shares for its bucket
-//! (`crate::substance::WetClimate`); a version-11 record recomputes through the wind job.
+//! (`crate::substance::WetClimate`); a version-11 record recomputes through the wind job. ★ VERSION 13 (ruling B420): each season's
+//! clouds' adiabatic fraction per cell, in 255ths (one byte a cell a season, 0.26 MB on the home planet) — the climate's entraining
+//! parcel against its undiluted twin (`crate::seasons::cloud_heights`); a version-12 record recomputes through the wind job.
+//! ★ VERSION 14 (the same ruling, 2026-12-21): the fraction is the clouds' OWN parcels' (the cover's share at its mean excess —
+//! the mean parcel mixed dry in its first step and kept nothing over most of the sea) and no parcel rises past the tropopause
+//! (a deep parcel ran to not-a-number); the bytes' layout unchanged, a version-13 record recomputes through the wind job.
+//! ★ VERSION 15 (rulings B422–B425, 2026-12-21): the capped decks are Lilly's layer driven by its top's longwave loss under the
+//! free troposphere's own air (the convecting air's moist adiabat by the weak temperature gradient, the latitude circle's beyond
+//! the cells' edge) — a stable surface under sinking air stands its deck, a decoupled layer none; the bytes' layout unchanged,
+//! a version-14 record recomputes through the wind job.
 //!
 //! **Example.** The home planet's shard loads its stored world, runs the chain once (about twelve calls of spin-up on 14
 //! cores), and ships 16 200 cells of six bytes, sixteen seasons' covers of a byte, sixteen seasons' winds of four, sixteen
@@ -54,7 +63,7 @@ use crate::seasons::chain::{CLIMATE_ROWS, SeasonState, seasonal_climate};
 use crate::solve::{FACIES_SEA, SolveWords, WORD_FLAG_TIDALLY_LOCKED, Z_STEPS_PER_M};
 
 /// The surface wind's version word: a reader refuses any other.
-pub const SEA_WIND_VERSION: u32 = 12;
+pub const SEA_WIND_VERSION: u32 = 15;
 
 /// The kelvin a season's surface-air byte counts from (ruling B220): 173 K to 428 K in whole kelvin, every climate a plant
 /// or an ice sheet reads inside it.
@@ -104,6 +113,9 @@ pub struct SeaWind {
     /// (`seasons · cells` bytes each; ruling B221) — a reader takes each season's share of the bytes' own sum.
     pub season_rain_share: Vec<u8>,
     pub season_pet_share: Vec<u8>,
+    /// ★ EACH SEASON'S CLOUDS' ADIABATIC FRACTION per cell, in 255ths, season after season (`seasons · cells` bytes; ruling
+    /// B420): the water the clouds keep over the adiabatic (`crate::seasons::cloud_heights::CloudColumn::adiabatic`).
+    pub season_adiabatic: Vec<u8>,
 }
 
 impl SeaWind {
@@ -226,11 +238,12 @@ pub fn climate_of(
     );
     wind.season_base_m = cloud_bases(body, words, &state);
     // ★ B162: each season's cloud column by the boundary layer's laws.
-    let [spread, depth, top_spread] =
+    let ([spread, depth, top_spread], adiabatic) =
         crate::seasons::cloud_heights::columns(body, words, lattice, &state, threads);
     wind.season_spread_m = spread;
     wind.season_depth_m = depth;
     wind.season_top_spread_m = top_spread;
+    wind.season_adiabatic = adiabatic;
     // ★ B220: each season's surface air at the sea's level, the plants' climate's one input from the chain.
     wind.season_t_k = state
         .last_season_air
@@ -481,6 +494,7 @@ fn quantised(rows: u32, wind: &[[Gf; 3]]) -> SeaWind {
         rh: Vec::new(),
         season_rain_share: Vec::new(),
         season_pet_share: Vec::new(),
+        season_adiabatic: Vec::new(),
     }
 }
 
@@ -489,7 +503,7 @@ impl SeaWind {
     /// wind columns, little-endian, the seasons' covers, the seasons' winds east then north, the synoptic scale, the
     /// seasons' cloud bases and their cloud columns (the bases' spread, the depth, the tops' spread), the seasons' surface
     /// air, the seasons' sunlight at the surface, the cells' humidity, the seasons' shares of the rain and of the potential
-    /// evaporation.
+    /// evaporation, the seasons' clouds' adiabatic fractions.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.east_cms.len();
@@ -528,6 +542,7 @@ impl SeaWind {
         b.extend_from_slice(&self.rh);
         b.extend_from_slice(&self.season_rain_share);
         b.extend_from_slice(&self.season_pet_share);
+        b.extend_from_slice(&self.season_adiabatic);
         b
     }
 
@@ -542,7 +557,7 @@ impl SeaWind {
         let n = word(2)? as usize;
         let seasons = word(3)?;
         let m = seasons as usize * n;
-        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 20 + 7 * n + 18 * m) {
+        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 20 + 7 * n + 19 * m) {
             return None;
         }
         let words = |from: usize| -> Vec<i16> {
@@ -584,6 +599,7 @@ impl SeaWind {
             rh: b[20 + 6 * n + 16 * m..20 + 7 * n + 16 * m].to_vec(),
             season_rain_share: b[20 + 7 * n + 16 * m..20 + 7 * n + 17 * m].to_vec(),
             season_pet_share: b[20 + 7 * n + 17 * m..20 + 7 * n + 18 * m].to_vec(),
+            season_adiabatic: b[20 + 7 * n + 18 * m..20 + 7 * n + 19 * m].to_vec(),
         })
     }
 }
@@ -616,9 +632,10 @@ mod tests {
             rh: vec![204, 60, 0],
             season_rain_share: vec![200, 128, 0, 55, 127, 0],
             season_pet_share: vec![100, 120, 255, 155, 135, 0],
+            season_adiabatic: vec![255, 200, 128, 255, 90, 0],
         };
         let b = w.to_bytes();
-        assert_eq!(b.len(), 16 + 18 + 6 + 24 + 4 + 12 + 36 + 6 + 12 + 3 + 12);
+        assert_eq!(b.len(), 16 + 18 + 6 + 24 + 4 + 12 + 36 + 6 + 12 + 3 + 12 + 6);
         assert_eq!(SeaWind::from_bytes(&b), Some(w));
         assert_eq!(SeaWind::from_bytes(&b[..b.len() - 1]), None);
         let mut other = b.clone();
@@ -677,6 +694,7 @@ mod tests {
             rh: Vec::new(),
             season_rain_share: Vec::new(),
             season_pet_share: Vec::new(),
+            season_adiabatic: Vec::new(),
         };
         assert_eq!(w.year_cover(), Some(vec![0.5, 1.0]));
         w.cover.pop();

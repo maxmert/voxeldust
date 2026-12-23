@@ -1393,6 +1393,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     THE FETCH: the remote `perf` is at `555872a9` (B416, B419, B426); it changes the same files of the ground's delivery
     as F8-15c and F8-15d, and it cures a climate record that lands after a player is logged in, so the next move onto
     `perf` needs a merge by hand there, and the track takes that cure over.
+    ★ PH85 (2026-12-23, two answers: "Merge now (Recommended)" / "Delete all of them (Recommended)"): THE SECOND MOVE
+    ONTO THE NEW `perf` (the step 1 plan's §3.121): the remote `perf` at `555872a9` merged over `c816025b` in one merge
+    commit, COMMITTED AND PUSHED to the track's own branch; nothing merges into `perf`; three files in conflict cured by
+    the track's decisions under PH30 (the gateway takes `perf`'s statements of a ground and keeps the room of the
+    client's line; the body's start keeps both sides; one test the track's side); no wire arm, field or minor; ONE CURE
+    TAKEN OVER: a climate record that lands after a player is logged in reaches the client; the checks as predicted
+    (vd-sim 1 037, vd-connection-plane 359, vd-node 363, vd-harness 132, vd-io-prod 210, vd-core 428 and vd-wire 114
+    PASS; vd-tests whole 248 PASS with M4 (f) and the 2 frame reds as registered; clippy clean; the process programs
+    PASS), but one prediction FAILED AS WRITTEN on the good side: vd-client's 596 all PASS, and (lllll) is CURED BY
+    `perf`; ★ while a planet computes its climate again it solves no fine tile, so a body that waits for its final
+    ground waits for that too (PH22; about eight minutes in one start); THE EIGHT OLD BUILD FOLDERS DELETED (about 200
+    GB free); NO WORD for F8-15d's commit; owed: HR5's coverage, the cluster gates; NEXT: F8-15d's port onto this text
+    (§3.122).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to
@@ -2924,6 +2937,75 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     passes in WGSL — its rain, snow, wet ground, puddles, ripples and shelter; our sky, clouds and air stay; the laws the inputs.
     ★ B406 (2026-12-18, "Measured law (Recommended)"): THE RAIN'S HAZE IS THE MEASURED LAW (W4.3's far medium), not Overcast's
     0.04 m⁻¹ × storm² (~25× thicker); `VD_RAIN_HAZE=overcast` a bench switch only.
+    ★ B407 (2026-12-18, "Snow drifts, then lightning (Recommended)" / "Commit and push"): the visible gaps (level puddles, the
+    liquid share wetting, ice, fresh snow settling) COMMITTED AND PUSHED; NEXT OVERCAST'S SNOW FIELD AND WIND DRIFTS on the law's
+    snowfall, melt and wind, THEN LIGHTNING by Price & Rind 1992 on the convective tops; WP6's films after both; dust last.
+    ★ B408 (2026-12-18, "Commit all and push all"): THE DRIFTS, LIGHTNING AND THE WEATHER'S CGAxis SCANS COMMITTED AND PUSHED —
+    the import tool reads CGAxis's older layout; `built33` (wet muds, Ice 4, Snow 6633, the patchy-snow stages); the ground's thin
+    snow by Niu & Yang 2007's point share through the photographed stages (`VD_SNOW_STAGES=0` the before); the pairs owed.
+    ★ B409 (2026-12-18, "Finish lightning"): THE SKY'S AND THE DROPS' FLASH by the stroke's own light (the storm cloud a
+    diffusing sphere of its half depth, the rain's single scattering, the drops lit by its illuminance); the coarse joints
+    MEASURED 31° (Hill 16°) and kept; a night stand by the sun's fitted direction; day and night films for the look.
+    ★ B410 (2026-12-18, "WP6 weather films (Recommended)"): WP6 NEXT — one on-foot film set at the weather stands, each beside
+    its before, for the owner's look at the whole weather step (home planet only, B269; a night where a stand allows).
+    ★ B411 (2026-12-19, "March it in the clouds" / "Delete local snapshots"): THE NIGHT FLASH LIT IN THE CLOUDS' OWN MARCH (a point
+    source's ballistic and diffused fluence at each lit sample, the factor stored per unit light, the composite's light by frame);
+    the rain's glow by the drops' forward phase (g 0.87); the local Time Machine snapshots deleted (32 GB free).
+    ★ B412 (2026-12-19, "Accept, then dust" / "On by default" / "Keep no-clipping" / "Commit and push all"): THE WEATHER STEP'S
+    LOOK GIVEN after WP6's three cures (the eye's rain only from the drawn cloud along its fall, `1 − e^(−τ)`; the puddles' and the
+    ice's reflectance by Fresnel's law at n 1.333 and 1.31; the glaze clear, its frost the law's snow colour); the snow's stages on by
+    default; the importer's no-clipping rule kept; committed and pushed; NEXT DUST (B407's last weather item).
+    ★ B413 (2026-12-19, "Wait for a grain law" / "Law's flux, gale = full" / "After D1's look"): DUST WAITS FOR THE SOIL STEP'S
+    GRAIN LAW (WQ16 (b); the design §20, `examples/dust_census.rs`: dust would lift by law on 85 % of the dry land in its windy
+    seasons); when built, the motes' amount the law's flux at Overcast's gale = full, the far haze after the near dust's look.
+    ★ B414 (2026-12-19, "Research sub-cell law first"): the descent checked at every level (the far design §18): the far canopy's
+    128 m law disagrees with the 16 m fold (a plain 0.753 crowns against 0.445; the rung 8/9 wave); a lawful sub-cell soil and flow
+    law researched and benched first, adopted with the drainage expectation in one change and one far-words pass.
+    ★ B415 (2026-12-19, "Yes, bench then adopt" / "Solve the ring"): FLAT ROUTING in the one run-on (Barnes et al. 2014; the plain's
+    16 m flats gathered no water), benched then adopted with the 16 m plants again; THE ADVANCE SOLVES THE COAST'S RING (5 849 km of
+    coast lay on solved tiles' edges facing the rows' sea).
+    ★ B416 (2026-12-19, "1:51-1:54 still a wave change instead of blending through" / "Cloud switch" / "Commit and push"): the cure
+    (the flats by the coarser surface, the 16 m halo 256, the side rows, far words v2) NOT YET APPROVED — the rung 8/9 front over the
+    dissected uplands still seen (§17: the channel lines drawn open over whole 128 m cells; a channel opens only its width's share,
+    folded alike at every rung, owed); THE CLOUDS' FAR/NEAR SWITCH NEXT (measured, cured by law, films); committed and pushed.
+    ★ B417 (2026-12-20, "Near draws sheets" / "Keep it"): the switch MEASURED — over overcast regions the far field's closed decks
+    1.6–2 × brighter than the near field's cumulus cells (sparse resolved clouds agree within a level); THE NEAR CLOUDS' FORM BY A
+    LAW OF THE COVER (decks where it closes, cumulus below; research, bench, pairs from orbit/60 km/ground); Cahalan's `χ` KEPT
+    in the far field (`cover_chi`); views 15/16 and `VD_CLOUDS_VISIBLE_LOG` bench switches.
+    ★ B418 (2026-12-20, "Complete the law" / "Now, before more"): the thickness law (`VD_CLOUDS_FORM=1`) matches near and far over
+    the decks but draws featureless sheets near — COMPLETED ON THE BENCH (entrainment-diluted water from the climate's parcel, the
+    cells' scale, the tops'/bases' undulation, a weather histogram table), pairs again; FIRST the default cumulus' straight cracks
+    at 60 km (B233) measured and cured.
+    ★ B419 (2026-12-20, "Approve, wave separate"): THE FAR CANOPY'S CURE APPROVED (amends B416 item 1: it fixed the far canopy's
+    mean, 0.83 → 0.78 against the near 0.73); THE RUNG 8/9 WAVE at 1:51–1:54 (a detail front: the canopy law's valley lines
+    resolved by rung 8, averaged by rung 9) its own open defect — the lines at their true width's share at every level.
+    ★ B420 (2026-12-20, "Yes, send it"): SL6 YES — the clouds' ADIABATIC FRACTION per climate cell and season (the climate's
+    entraining parcel against its undiluted twin; capped layers adiabatic) on the climate record (~0.26 MB, the wind's arm,
+    the record's version +1); the near clouds' water by it.
+    ★ B421 (2026-12-21, "Layer clouds by law"): where the surface lifts NO THERMALS (a fifth of the climate's cell-seasons, the
+    far seas mostly: the entraining parcel keeps under 1 % of its water) the clouds are the large-scale ascent's LAYER CLOUDS by
+    their own law — researched at source, benched with pairs (water near the adiabatic, depth from the saturated column); the
+    record's next version; not the capped law as an interim, not left clear.
+    ★ B422 (2026-12-21, "Both, staged"): B421's census (15 % of the cloudy cell-seasons; 40 % of them a stable surface under
+    sinking air, ~60 % rain-made frontal layers whose rain the mean ascent makes a seventeenth of) — FIRST LILLY'S CAPPED LAYER
+    WITH ITS TOP'S LONGWAVE COOLING (read at source, the cell's inputs; the capped decks' depth checked: the 60 km deck τ ≥ 50),
+    THEN a synoptic ascent law for the rain-made layers (the climate's wind, the deformation radius), Korolev's rain-out water;
+    bench and pairs after each; one record version.
+    ★ B423 (2026-12-21, "Free troposphere by law"): Lilly's top-cooled capped layer read (Bretherton & Wyant 1997) but its Earth
+    check fails on the inversion (the cell's air over its layer only its surface air at the lapse: ~3 K at 1 km against 10–20 K;
+    Earth's decks 2–3 km deep) — THE FREE TROPOSPHERE'S OWN TEMPERATURE BY LAW (the convecting tropics' moist adiabat carried
+    flat by the weak temperature gradient), computed by the planet's shard, Earth-checked, then the home planet's pairs.
+    ★ B424 (2026-12-21, "Zonal mean, marked"): the free troposphere's law checks on Earth (14–15 K at 1 km over a 290 K sea,
+    measured 10–20 K); BEYOND THE HADLEY EDGE no law — the latitude circle's mean surface air at the lapse, a MARKED interim,
+    joined over one deformation radius; then built on the bench, the Earth check, the home planet's pairs.
+    ★ B425 (2026-12-21, "Build, marked fits"): THE STEADY TOP-COOLED CAPPED LAYER BUILT — the deck's sunlight by Slingo's droplet
+    bands on the body's star spectrum, the vapour above by Lacis–Hansen (per-band filtering an interim), κ 130 and a₂ 60 MARKED;
+    a decoupled deck no capped deck (the parcel law; its raised base owed); census, record version, pairs at three heights.
+    ★ B426 (2026-12-22, the owner on three looks from seven stands: "today, cured"): THE CLOUDS' LOOK IS TODAY'S WITH THE FOUR
+    CURES (no switch set) — B416's far/near switch was our own drawing, not the clouds' form (a near cloud could cover no more than
+    37 % of the sea and 42 % of the land; each sample lit as the mean column; the detail's mean lost at one level; a deep cloud's
+    shadow two to three times its water); THE THICKNESS LAW A BENCH SWITCH ONLY (`VD_CLOUDS_FORM=1`), PARKED WITH IT B422's stage 2
+    (the rain-made layers) and B425's raised base.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

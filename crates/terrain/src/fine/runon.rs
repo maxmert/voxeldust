@@ -149,6 +149,166 @@ pub fn fold_levels(area: &[f64], side: usize, lo: u8, top: u8) -> Option<Vec<Vec
 /// both route the same window.
 pub const HALO: usize = 64;
 
+/// ★ THE FLATS' WATER WITHOUT SEAMS (2026-12-19, rulings B414–B415; the far design §19): a window's run-on breaks its height
+/// ties by the coarser surface ([`runon_cells_tied`] on [`coarse_surface`]) — a quarter-metre tie is a slope under the
+/// heights' quantum, and the coarser level's mean surface is that slope. MEASURED (`examples/canopy_levels.rs`, the plain's
+/// 128 m tile): the 16 m flats (30–76 % of a plain tile's cells) gathered no water, so the plain's 16 m crowns read 0.504 where
+/// the 128 m law read 0.832; Barnes et al. 2014's flat routing, read per window, gave every 16 m tile its own outlets on a flat
+/// wider than the window (the tiles' squares and radial fans: REFUSED); the tie by the coarser surface is the same on every
+/// window (the 16 m fold 0.730, no fan). The bench's control: off, the routing before it byte for byte.
+static TIE_BY_COARSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Set the tie rule ([`TIE_BY_COARSE`]; off a bench's control).
+pub fn set_tie_by_coarse(on: bool) {
+    TIE_BY_COARSE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// (A bench's) the halo a field's run-on window takes in place of [`halo_of`]'s (nought: the level's own) — the window edge's
+/// step on a routed plain measured against the halo.
+static HALO_BENCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Set the bench's halo ([`HALO_BENCH`]; nought the game's [`HALO`]).
+pub fn set_halo_bench(cells: usize) {
+    HALO_BENCH.store(cells, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// ★ THE 16 m LEVEL'S RUN-ON HALO (2026-12-19, the far design §19): 256 cells (4 km) — the upslope area at which the canopy
+/// law's crowns stand at their plateau (MEASURED on the plain: 0.832 at 2⁷ cells, 0.836 at 2⁸, 0.840 at 2¹⁰), so a path cut at
+/// the window's edge no longer changes a crown. With the flats routed ([`TIE_BY_COARSE`]) the plain's paths run kilometres:
+/// MEASURED the 16 m tiles' edge step (the mean |Δ crowns| of neighbours across an edge over the pairs beside it) 1.04 before,
+/// 1.17 at [`HALO`]'s 64, 1.05 at 256. The 128 m level keeps [`HALO`] (its rows saturate within 32 cells).
+pub const HALO_FINE: usize = 256;
+
+/// The halo a level's run-on window takes ([`HALO`] at 128 m, [`HALO_FINE`] at 16 m), or the bench's.
+#[must_use]
+pub fn halo_of(level: super::level::FineLevel) -> usize {
+    match HALO_BENCH.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => match level {
+            super::level::FineLevel::L1 => HALO,
+            super::level::FineLevel::L2 => HALO_FINE,
+        },
+        n => n,
+    }
+}
+
+/// ★ THE COARSER LEVEL'S BLOCK: the fine levels' ratio (16 m in 128 m; 128 m in the 1 024 m cells), the cells a coarser cell
+/// holds along a side.
+pub const COARSE_BLOCK: usize = 8;
+
+/// ★ THE COARSER SURFACE UNDER A WINDOW (bench, [`TIE_BY_COARSE`]): each [`COARSE_BLOCK`]² block's mean height (the blocks on
+/// the level's own grid where the window's halo is a multiple of the block), read bilinearly at every cell's centre — the
+/// ground's mean slope below a quantum's resolution; NaN where no block near holds a height.
+#[must_use]
+pub fn coarse_surface(h: &[f64], w: usize) -> Vec<f64> {
+    let b = COARSE_BLOCK;
+    let nb = w.div_ceil(b);
+    let mut mean = vec![f64::NAN; nb * nb];
+    for by in 0..nb {
+        for bx in 0..nb {
+            let (mut sum, mut n) = (0.0f64, 0.0f64);
+            for y in by * b..((by + 1) * b).min(w) {
+                for x in bx * b..((bx + 1) * b).min(w) {
+                    let z = h[y * w + x];
+                    if z.is_finite() {
+                        sum += z;
+                        n += 1.0;
+                    }
+                }
+            }
+            if n > 0.0 {
+                mean[by * nb + bx] = sum / n;
+            }
+        }
+    }
+    let bf = b as f64;
+    let at = |c: usize| -> (usize, usize, f64) {
+        let u = ((c as f64 + 0.5) / bf - 0.5).max(0.0);
+        let i0 = (u.floor() as usize).min(nb - 1);
+        let i1 = (i0 + 1).min(nb - 1);
+        (i0, i1, u - i0 as f64)
+    };
+    let mut out = Vec::with_capacity(w * w);
+    for y in 0..w {
+        let (j0, j1, fy) = at(y);
+        for x in 0..w {
+            let (i0, i1, fx) = at(x);
+            let (mut sum, mut wt) = (0.0f64, 0.0f64);
+            for (j, wy) in [(j0, 1.0 - fy), (j1, fy)] {
+                for (i, wx) in [(i0, 1.0 - fx), (i1, fx)] {
+                    let m = mean[j * nb + i];
+                    if m.is_finite() && wx * wy > 0.0 {
+                        sum += m * wx * wy;
+                        wt += wx * wy;
+                    }
+                }
+            }
+            out.push(if wt > 0.0 { sum / wt } else { f64::NAN });
+        }
+    }
+    out
+}
+
+/// ★ [`runon_cells`] WITH ITS HEIGHT TIES BROKEN BY `tie` (bench, [`TIE_BY_COARSE`]): a neighbour at the same height passes
+/// water where the coarser surface `tie` stands lower there, by that surface's drop — the cells walked by height, then by
+/// `tie`, then in index order, so the routing stays acyclic; a tie in both passes nothing (a level flat gathers its own rain).
+#[must_use]
+pub fn runon_cells_tied(h: &[f64], tie: &[f64], w: usize) -> Vec<f64> {
+    let wi = w as i64;
+    let mut order: Vec<(usize, i64, i64)> = Vec::with_capacity(h.len());
+    let (mut x, mut y) = (0i64, 0i64);
+    for (i, z) in h.iter().enumerate() {
+        if z.is_finite() {
+            order.push((i, x, y));
+        }
+        x += 1;
+        if x == wi {
+            x = 0;
+            y += 1;
+        }
+    }
+    let t = |i: usize| if tie[i].is_finite() { tie[i] } else { f64::NEG_INFINITY };
+    order.sort_by(|a, b| h[b.0].total_cmp(&h[a.0]).then(t(b.0).total_cmp(&t(a.0))));
+    let mut area: Vec<f64> = h
+        .iter()
+        .map(|z| if z.is_finite() { 1.0 } else { 0.0 })
+        .collect();
+    for (i, x, y) in order {
+        let mut weights = [(0usize, 0.0f64); 8];
+        let mut total = 0.0;
+        for (k, (dx, dy, d, l)) in STEPS.iter().enumerate() {
+            let (xx, yy) = (x + dx, y + dy);
+            if xx < 0 || yy < 0 || xx >= wi || yy >= wi {
+                continue;
+            }
+            let j = (yy * wi + xx) as usize;
+            if !h[j].is_finite() {
+                continue;
+            }
+            let drop = if h[i] > h[j] {
+                h[i] - h[j]
+            } else if h[i] == h[j] && t(i) > t(j) {
+                t(i) - t(j)
+            } else {
+                0.0
+            };
+            if drop > 0.0 {
+                let wgt = drop / d * l;
+                weights[k] = (j, wgt);
+                total += wgt;
+            }
+        }
+        if total > 0.0 {
+            let give = area[i];
+            for (j, wgt) in weights {
+                if wgt > 0.0 {
+                    area[j] += give * wgt / total;
+                }
+            }
+        }
+    }
+    area
+}
+
 /// ★ A SQUARE'S RUN-ON (ruling B377 §3): over a `w × w` window of heights (metres; NaN for none), `w = side + 2·halo`, the
 /// run-on routed over the whole window ([`runon_cells`]) and the inner `side × side` square's areas, row by row — so the
 /// square's edge cells see the slopes beyond them. `None` where the window is not that size.
@@ -158,7 +318,11 @@ pub fn inner_areas(h: &[f64], side: usize, halo: usize) -> Option<Vec<f64>> {
     if h.len() != w * w {
         return None;
     }
-    let area = runon_cells(h, w);
+    let area = if TIE_BY_COARSE.load(std::sync::atomic::Ordering::Relaxed) {
+        runon_cells_tied(h, &coarse_surface(h, w), w)
+    } else {
+        runon_cells(h, w)
+    };
     let mut out = Vec::with_capacity(side * side);
     for row in area.chunks_exact(w).skip(halo).take(side) {
         out.extend_from_slice(&row[halo..halo + side]);
@@ -322,5 +486,67 @@ mod tests {
         assert_eq!(fold_levels(&[1.0; 16], 4, 2, 1), None);
         assert_eq!(fold_levels(&[1.0; 16], 4, 0, 3), None);
         assert_eq!(fold_levels(&[], 0, 0, 0), None);
+    }
+
+    /// ★ A quantised flat on a tilted coarser surface (B414–B415): the heights all tie, the coarser surface falls along the rows
+    /// — the tied routing passes the water down the tilt as a slope would (the last column gathers every row's cells), where the
+    /// routing by the heights alone leaves each cell its own.
+    #[test]
+    fn a_tied_flat_drains_down_its_coarser_surface() {
+        let w = 16;
+        let h = vec![10.0; w * w];
+        let tilt: Vec<f64> = (0..w * w).map(|i| -((i % w) as f64) * 0.01).collect();
+        assert!(runon_cells(&h, w).iter().all(|&a| a == 1.0));
+        let area = runon_cells_tied(&h, &tilt, w);
+        // Every cell's water ends in the last column; the first column holds only itself.
+        let last: f64 = (0..w).map(|y| area[y * w + w - 1]).sum();
+        assert!((last - (w * w) as f64).abs() < 1e-6, "{last}");
+        assert!((0..w).all(|y| area[y * w] == 1.0));
+    }
+
+    /// ★ A level flat on a level coarser surface gathers nothing (each cell its own rain), and a real drop still wins over the
+    /// coarser surface's tie: a step down the rows sends the water across them whatever the tilt along them.
+    #[test]
+    fn a_level_flat_keeps_its_rain_and_a_real_drop_comes_first() {
+        let w = 8;
+        let level = vec![5.0; w * w];
+        assert!(runon_cells_tied(&level, &level, w).iter().all(|&a| a == 1.0));
+        // Each row a quarter metre under the one above; the coarser surface tilts along the rows.
+        let h: Vec<f64> = (0..w * w).map(|i| 10.0 - 0.25 * (i / w) as f64).collect();
+        let tilt: Vec<f64> = (0..w * w).map(|i| -((i % w) as f64) * 0.001).collect();
+        let area = runon_cells_tied(&h, &tilt, w);
+        // Every cell's water reaches the lowest corner (down the rows by the drops, then along the bottom row by the tilt); a
+        // cell of the second row from the bottom holds at least its column's cells above it, never the rows' whole.
+        let corner = area[w * w - 1];
+        assert!((corner - (w * w) as f64).abs() < 1e-6, "{corner}");
+        let above = area[(w - 2) * w + 3];
+        assert!(above >= (w - 1) as f64 - 1e-9 && above < (2 * w) as f64, "{above}");
+    }
+
+    /// ★ The coarser surface is each block's mean read bilinearly: a plane's own heights come back between the block centres,
+    /// and a window's blocks on the level's grid give the same surface on every window holding them.
+    #[test]
+    fn the_coarser_surface_is_the_blocks_means_read_between_them() {
+        let w = 32;
+        let plane: Vec<f64> = (0..w * w).map(|i| 0.5 * (i % w) as f64 + 0.25 * (i / w) as f64).collect();
+        let c = coarse_surface(&plane, w);
+        // Between the first and last block centres (cells 4..=27 along each axis) a plane is read exactly.
+        for y in 4..28 {
+            for x in 4..28 {
+                assert!((c[y * w + x] - plane[y * w + x]).abs() < 1e-9, "{x} {y}");
+            }
+        }
+        // Two windows offset by a block read the same surface where both hold the blocks round a cell.
+        let big = 48;
+        let field: Vec<f64> = (0..big * big).map(|i| (((i % big) * 7 + (i / big) * 3) % 11) as f64).collect();
+        let win = |ox: usize| -> Vec<f64> {
+            (0..w * w).map(|i| field[(i / w) * big + ox + i % w]).collect()
+        };
+        let (a, b) = (coarse_surface(&win(0), w), coarse_surface(&win(COARSE_BLOCK), w));
+        for y in 4..28 {
+            for x in 12..28 {
+                assert!((a[y * w + x] - b[y * w + x - COARSE_BLOCK]).abs() < 1e-9, "{x} {y}");
+            }
+        }
     }
 }

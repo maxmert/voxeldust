@@ -2275,8 +2275,8 @@ its snow on the northwest range, fell short of what the owner asks for:
 - the falling snow only a white veil;
 - the rain's scene greyer and flatter.
 
-The owner chose the best proven technique for each effect, ported into our passes. The survey (the session's
-`weather_fx_survey_notes.md`) verified every licence.
+The owner chose the best proven technique for each effect, ported into our passes. The survey
+(`docs/investigation/2026-10-08/weather_fx_survey_notes.md`) verified every licence.
 
 ### 19.1 The ports
 
@@ -2337,8 +2337,236 @@ projects' own published pictures side by side. It is ported into our passes in W
   built; wet blades at its roughness turned the meadow blue-grey.
 - **The haze** is the measured law's (ruling B406); Overcast's density stays a bench switch, `VD_RAIN_HAZE=overcast`.
 
+- **The visible gaps** (2026-12-18, the owner: "Visible gaps first"):
+  - **A puddle's water is level** (Lagarde 2013's lerp to the water's normal by the water held). MEASURED before: the scan's
+    own normals under a mirror at roughness 0.02 read as glittering grain, while the ripple field drawn alone is distinct rings.
+  - **Only the rain's liquid share wets** (Jennings at each sample's ground; the snow lies instead).
+  - **Overcast's ice** where the wet ground's air freezes. The air is the season's surface air at the ground by the body's
+    lapse, over a 1 K band round 0 °C (an interim band). The wet map's fourth channel carries it as a negative share (a frozen
+    puddle holds no water). It is drawn paler with frost blotches, glossy and unrippled. The bench's wet hold freezes too.
+- **Shelter waits for roofs** (the owner's word). Under tree crowns most rain still reaches the floor (free throughfall and
+  drips); a ship's cabin already gets none, since rain is drawn only in the body's own realm.
+
+- **O5's snow field and drifts** (2026-12-18, ruling B407; `vd_client::snow_drift`, `snow_floor.rs`): Overcast's drift bake
+  ported whole (its lee and windward sweeps on a grid turned to the wind, its fills, slopes, deepest and rounding; every
+  constant its own). It runs on a floor of half-metre cells, 128 m a side round the eye: the drawn ground (`drawn_between_m`,
+  the rung-0 field read once a bake), the rocks on it, and the climate's wind at the eye (`snow_drift::drifting`, Overcast's
+  2–8 m/s). Each cell holds Overcast's settled target at the law's snow: the season's pack at the cell's height and the fresh
+  snow read back from the card at the eye (`clouds_march.wesl`'s rain here, a 13th word). Changed where our rules force it:
+  - **a slope is no wall:** a step counts as another surface only past the faces snow lies on (Overcast's `LIES_ON`, as its
+    own `lay`);
+  - **the turned grid stands in the world:** the floor steps by whole cells on the tangent plane of the rung-12 cell under the
+    eye, so a moved window bakes the same drifts (a test);
+  - **the depth stands at the law's snow**, not Overcast's 90-second clock (`snow_drift::depth_m`);
+  - **the ground itself rises** by the drift past the even layer, in every pass the ground draws (`ladder_fade.wesl`, its
+    prepass, the relief's nodes; the motion's last place too), in place of Overcast's separate mesh: one ground, no edge;
+  - **the rocks' shape** is a dome over each rock's mesh box (a MARKED stand-in for colliders).
+
+  The lighting (vendored binding 43) paints the floor's share in place of the even layer's, faded over a 12 m margin, and leans
+  the snow's normal with the drift's slope (Overcast's `overcast_drift_slope`).
+
+  - **a lee slope tapers the drift out:** on ground that keeps falling on one surface the drift's depth falls Overcast's own
+    fall a step, so it ends within Overcast's level-ground run-out. MEASURED first (session 137): Overcast's step re-anchors the
+    drift at its deepest over every lower cell, so a lee slope steeper than its fall of a seventh carried 1.5 m down its whole
+    length — 47 % of the floor at the snowy range, the slope all one drift. On level ground, over a wall or a drop, the step is
+    Overcast's exactly (its tests).
+
+  MEASURED at the snowy range (session 138, `VD_WEATHER_LOG=1`): wind 8.8 m/s, so the drifting share is 1. A bake takes
+  90–115 ms on its own thread. Drifts reach 1.5 m on 10 % of the floor. The law's snow there fills a tenth of the layer (fresh
+  snow at 3–4.5 km, the season's line 6.5 km over the ladder), so the drifts hold 0.15 m and no cell rises past the layer: the
+  drifts show in the paint, not yet in the ground's shape. The floor's mean share is 0.06 against the law's 0.10: Overcast's
+  scour and drifts do not keep the snow's mass (registered). On foot, the upper slope is scoured and a lee drift lies white
+  lower down, where without the floor it was an even thin dusting. `VD_SNOW_DRIFT=0` keeps the even layer; `VD_FRESH_DEBUG=2`
+  paints the floor's share against the law's (red drifted, blue scoured).
+- **Overcast's lightning** (2026-12-18, ruling B407; `lightning.rs`, `rain_particles.wesl`'s `bolt_*`): Overcast's strike
+  ported whole — the landing in the disc round the eye, the bolt from the ground into the cloud (16 segments, the damped walk,
+  one or two branches), its two strokes (0.11 s apart, the second at 0.75), each drawn for 0.25 s fading, the flash dying by
+  e^(−t/0.07 s) and ending at 0.6 s, the strip turned to the eye with a white core in a blue glow, never under two pixels. The
+  laws are its inputs:
+  - **when:** a Poisson process at the rain's own rate, the rain at the eye over a 10 km disc divided by Petersen & Rutledge
+    1998's rain yield (10⁸ kg a flash over mid-latitude land, 4·10⁸ over tropical land, 10¹⁰ over the sea; blended by the
+    place's land share; NAMED Earth calibrations). 10 mm/h over land: one strike every ~2 minutes within 10 km. Overcast's
+    own gaps (4–45 s) are its look, unused.
+  - **how bright:** Krider, Dawson & Uman 1968's ~870 J a metre of channel radiated in 0.4–1.1 µm, at sunlight's 93 lm/W (a
+    NAMED interim), seen over the eye's critical duration (Bloch's law, the rain's 25 ms). The bolt's line takes it a metre;
+    the flash is a point light at Overcast's flash point (0.6 of the bolt's height), no shadow.
+  - **through the rain:** the bolt dims by the far medium's `0.365·R^0.63` km⁻¹ at the eye's rain, and hides behind the scene.
+
+  MEASURED on the way (sessions 139–142): in a 10 mm/h downpour every bolt 7–13 km off is gone (visibility ~2.7 km, as
+  measured); with Quick & Krider's 20 kJ for a whole triggered stroke, or the energy spread over Overcast's 0.25 s fade, the
+  bolt drew ~40 cd/m², unseen against a day's cloud (a ×50 bench gain proved the strip draws). The bench's `VD_LIGHTNING_EVERY_S`
+  holds a gap, `VD_LIGHTNING_REACH_M` a reach, `VD_LIGHTNING_GAIN` a gain on the drawn line (a check only), `VD_LIGHTNING=0` none.
+  OWED: Overcast's sky flash (the clouds lit from within toward the bolt) and the drops' flash; thunder (no sound system); the
+  storm's own darkening of the cloud base where it rains. THE FINER TORTUOSITY (built 2026-12-18, `lightning.rs`'s
+  `tortuous`): each of Overcast's segments walked in eight steps turned by Hill 1968's measured joint angles (16° mean,
+  normal with σ = 16°·√(π/2)), drawn 0.35 back toward Overcast's course a step and bridged onto its next point; MEASURED
+  (session 144, `cmp105/l144_top4.jpg`, and a simulation of the walk) it wiggles 5–6 % of a coarse segment, ~5 px at 2–3 km
+  — lawful but under the eye there: the bolts still read as a few long strokes. The visible jaggedness lies in the coarse
+  joints (Overcast's damped walk), the owner's look owed. MEASURED (a simulation of the walk, 2026-12-18): those joints turn
+  31° on average, twice Hill's 16°; the bolt reads straight because the damped walk leans successive turns the same way. Left
+  as Overcast's: sharper joints would go against the law.
+- **The sky's and the drops' flash** (2026-12-18, the owner: "Finish lightning"; `rain_particles.wesl`'s `flash_fragment`
+  and `fall_light`, `lightning.rs`'s `BoltsNow::flash`): Overcast's form (the sky lit toward the strike, a glow; the drops lit),
+  the light the stroke's own (Krider over the eye's time, lm), drawn as a full-screen pass in the drops' group while a flash
+  lives:
+  - the storm cloud is lit in the clouds' own march (ruling B411, replacing a first form — a diffusing sphere of the storm's
+    half depth, MEASURED in session 149 to draw a smooth disc and white night frames): at each lit sample the fluence a point
+    source of unit light makes in a scattering medium, `(1 + 3σ′r)/(4πr²)` (ballistic, then Fick's diffusion past a transport
+    length; σ′ = σ(1 − g) the sample's reduced extinction; an unbounded medium, an upper bound near a cloud's edge), seen as the
+    isotropic radiance `φ/(4π)` it scatters by its own extinction — the glow follows the cloud's density. The march stores the
+    factor per unit light (times the exposure and 10⁹, a half float's range) in its own texture, each texel's whole 2 × 2 block
+    under the checkerboard; the composite multiplies it by the frame's light, so the strokes' timing is exact at the display's
+    rate;
+  - the rain scatters it singly along each ray: `σΦ/(4πb)·∫ p(−sin α) dα` (16 midpoints), σ the far medium's `0.365·R^0.63`
+    km⁻¹, the drops' phase Henyey–Greenstein's at g 0.87 (large water spheres' geometric optics, Hansen & Travis 1974, NAMED as
+    cited), to the scene or twice the flash's distance;
+  - the drops, the flakes, the splashes and the far rain take its illuminance at the eye over π, `Φ/(4π²d²)`, beside the
+    ground's light they already take (Overcast's opacity lift is not ported: the light alone makes them seen).
+  Overcast's day share (0.3) is not used: by day the sky's own light hides the flash (~30 cd/m² on a cloud of a few thousand),
+  at night it lights the cloud whole.
+- **The snow's patchy stages** (2026-12-18, the CGAxis scans the owner bought for the weather; `ladder_fade.wesl`'s
+  `kinds_blend_staged`, `snow_point_share`): today the ground went from its own texture straight to the snow scan by the snow
+  texture's height, and the light pass dusted Overcast's noise patches over the same season's pack (a double drawing). Now:
+  - **two scales, two laws:** Helbig's share of the slope (today's) decides WHERE the snow lies, the snow over the cover by its
+    own height as before; inside it, Niu & Yang 2007's (JGR 112 D21101, eq. 4) share at a point decides how much of the
+    ground a thin snow hides: `tanh(d / (2.5·z0g·(ρ/ρ_new)^m))` for a snow `d` deep (the deeper of the line's and the season's
+    held depths), z0g 0.01 m, ρ_new 100 kg/m³ and m 1.0 as they state, ρ the pack's Sturm et al. 2010 seasonal starting
+    density (217–258 kg/m³, their mean 240, a NAMED Earth calibration): 1 cm hides 17 %, 5 cm 68 %, 15 cm 99 %. The pixel's
+    mean snow is their product; the untextured paint takes the same, so the far rungs agree. MEASURED first (session 145): the
+    first build walked the stages by the PRODUCT as one share — Helbig's 0.9 on a deep pack's slopes drew mostly the snow
+    over grass and dirt scan, the deep snowfields grey and streaked, and up to eight layers read a pixel (the frame 62–73 →
+    260–317 ms); corrected so, the stages draw only inside the snow, a deep pack reads as today.
+  - **the look** is the photographed stages of a thin snow, each a layer with its OWN SNOW SHARE measured at import (texels
+    bright, sRGB luma over 0.62, and grey, chroma under 0.12, on a 512² copy; the scratch tool `snow_share.py`): Grass With
+    Little Snow 2 (0.25) and Frozen Grass With Snow (0.20) as `snow_grass_thin`, Snow Covering Grass And Dirt (0.84) as
+    `snow_grass_deep`, Snow With Forest Litter (0.81) as `snow_litter`, Dark Grey Rock With Snow 6110 (0.30; the bought
+    shale's own snowy twin) as `snow_rock`. Inside the snow the cover kind's chain — the kind bare, its stages thinner first,
+    the snow — shows, between the two stages round the point's share `s`, the upper where its own texture stands highest, at
+    the mean weight `u` that keeps `(1 − u)·f_lo + u·f_hi = s`: the mean snow and colour are the law's exactly. The grass's
+    two over the plants' grounds, the dirt's over the bare ground, soils, alluvium and mud, the litter's over the forest
+    floors, the rock's over the gravel, regolith, shingle and any rock the cover names; the sands, salt, ice and the sea
+    floor's kinds as before. The rock's own region keeps no snow, as before.
+  - **one drawing:** the ground flags its pixels (vendored `STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT`, the G-buffer's bit 5)
+    and the light pass leaves the season's pack out there; its fresh snow and the drifts' floor stay Overcast's dusting until
+    the material reads the fresh map (the deferred G-buffer pass has no view bindings for it).
+  - `VD_SNOW_STAGES=0` is the before (a bench's control). The scans' real sizes: the newer sets' declared; the 2019 sets state
+    none, so MEASURED by what they show (grass blades ~3–4 mm, needles ~5 cm): 3.0, 2.5, 2.0 and 1.2 m, ±40 %; Ice 4 has no
+    feature and takes the bought glacier ice's 2 m (named).
+  - The import tool reads CGAxis's older layout (JPEG, DirectX normals — MEASURED on all seven against their own heights —,
+    glossiness as `1 − roughness`, MEASURED equal on a set shipping both, no occlusion map read as one) and halves an 8K scan
+    to the library's 4K with the dropped level's normal spread kept as roughness (LEAN). A mip whose decoded mean misses the
+    0.01 tolerance at the basic BC7 profile is encoded at the slow one, and a mip of one block that still misses (MEASURED: Snow
+    With Forest Litter's last mip, one texel near white, 0.0118 off at every profile — the block's endpoint precision) is fitted
+    by stepping each channel's input by whole 8-bit levels (0.0040 after); a layer kept at 0.9999 of its contrast is reused (thirty
+    of built32's were encoded again on every build). The bright scans give up contrast by the no-clipping rule (one factor, the
+    hottest texel deciding): Snow 6633 keeps 0.058, Snow Covering Grass And Dirt 0.361, Snow With Forest Litter 0.330, as built32's
+    snow keeps 0.132 — the owner's look decides whether the brightest texels may clip instead.
+  - Beside it, by the manifest alone: THE MUD's two scans the wet CGAxis muds (Brown Wet Mud 80 12, Mud With Water 88 76) in
+    place of Poly Haven's dry ones; Mud With Grass And Water 71 83 the wet ground's plants' second scan (a wet meadow beside the
+    moss); Ice 4 the glacier ice's second; Snow 6633 (B284) the snow's second. NOT YET: Rough Rock 83 32 and Dark Grey Rock With
+    Moss 6109 (B284's lichen rocks wait for the lichen's wet-day law), Brown Rough Rock With Snow (a frost, ~3 % snow) and Rock
+    Slates With Snow (snow in the joints of flags), Frozen Lake With Snow (for the lakes' ice), Wet Ground Soil 8092 (its
+    archive held no textures).
+  - **WP6's films (B410, 2026-12-19):** six on-foot stands, each filmed with the weather off and on (session 150,
+    `cmp106/w6_*.jpg`): the meadow in rain, the plain wet after rain, the snow falling, the deep season (125), the ice (135),
+    a high view at 1.3 km. Two faults were found and cured by law:
+    - **The rain fell from a clear sky.** The eye's drops and the far streaks read the cover map's raining share and the
+      layer's MEAN top, so an eye in a gap between cumulus, or over a lower one, stood in rain under blue sky. Now the eye's
+      water is weighted by `1 − e^(−τ)`, where τ is the drawn clouds' optical depth along the line the drops fall from,
+      upstream of their motion, from the lowest base to the highest top any parcel there takes. It reads the same media the
+      march draws, low and middle layers only. A gap reads nought, a cloud's core one, and its thin edge in between, so
+      nothing steps under its rim (`clouds_march.wesl`'s `cloud_over_eye`, 24 steps, once a frame). The bench's held rate
+      stays unweighted.
+      MEASURED (session 151–152, the same stand and clouds): lighter rain remains at the high view. The wind at the eye is
+      8.5 m/s (`VD_WEATHER_LOG=1`) and light rain falls at ~4 m/s, so the drops slant ~60° and their cloud stands ~3 km
+      upwind, past the blue overhead. Lawful. The meadow's rain and the snow stand's flakes stay under their clouds.
+    - **Puddles and ice reflected seven to eight times too much.** Overcast's reflectance words, 1.0 for a puddle and 0.9
+      for ice (F0 0.16 and 0.13), give way to Fresnel's law at normal incidence, `((n − 1)/(n + 1))²`: water n = 1.333
+      (F0 0.020373, the coat's own) and ice n = 1.31 (Warren & Brandt 2008, F0 0.018009), carried as Filament's
+      `√(F0/0.16)` (vendored `PUDDLE_REFLECTANCE`, `ICE_REFLECTANCE`). The glazed slope had turned blue under a clear
+      sky; MEASURED after it alone the near slope's mean moved only (92, 95, 99) → (88, 92, 96): the blue was Overcast's ice TINT
+      and frost (0.86, 0.93, 1.0 and 0.75, 0.82, 0.9). A glaze is millimetres of clear ice (its visible absorption under
+      0.1 m⁻¹), so the wet ground shows through it in its own colour, and its frost is ice crystals at the ground's law snow
+      colour (0.949, 0.979, 0.981). MEASURED after both: (88, 91, 95). The blue that stays is the clear sky's mirror in the
+      glaze (F ≈ 0.14 at 70°) over the wet ground's darkened diffuse light, as an icy road shows under a blue sky. At a graze a puddle still mirrors the sky as Fresnel's law gives (0.64 at 85°): the meadow forest floor's pale
+      sheets under the overcast are that.
 **OWED:**
-- **O5's snow field and drifts:** Overcast's per-cell depth held over the rain floor and its wind drifts.
+- **Fresh snow settling while it snows** (BUILT 2026-12-18): a second bake texture beside the cover map
+  (`clouds_media.wesl`'s `fresh_snow_over`). Each upwind sample's snowfall in mm of water an hour is summed over the time the
+  wind took it, kept by its melt: none where the ground's air freezes (it lies as far as the synoptic reach), the degree-day
+  law above freezing (5 mm °C⁻¹ day⁻¹, Hock 2003, named). It is measured against Overcast's 0.3 m layer at fresh snow's
+  100 kg/m³ (30 mm of water). The lighting takes the larger of it and the season's pack (vendored binding 42).
+
+  Corrected twice while measuring:
+  - the past is walked in log-spaced steps from the place's own snowfall over ten minutes (the first form's evenly spaced
+    samples started 125 km upwind and missed the place itself);
+  - it is baked at four heights over the sea's level, 0, 1.5, 3 and 4.5 km, read at each point's own height (a texel's mean
+    ground is no mountain's: the phase and the melt there came out as rain).
+
+  MEASURED (`VD_FRESH_DEBUG=1`, its share ×10 in red): at today's law snowfall only the northwest range's crests hold
+  ≥ 10 % of the layer (≥ 3 mm of water). Overcast's dusting shows patches only from ~30–40 % of it, so the fresh snow there is
+  sparse, as its model draws a few centimetres.
+- **The splash's own ring on standing water:** the puddles' ripples draw the rings where drops land.
 - **O6, the shelter** (the rain floor: no drops, splashes or wet ground under cover), ice, dust, lightning and sound.
-- **The splash's ring on standing water.** The puddles' ripples stand in for it.
 - **The plane switch's band** for the far grid, which stands on the eye's tangent axes.
+
+## 20. Dust (WQ16; B412's next, 2026-12-19)
+
+### 20.1 What Overcast draws, ported whole
+`overcast_weather.gd`'s dust and `dust.gdshader` (MIT), on the drops' path (`rain_particles.wesl`'s box):
+- **Motes:** grit about 2 cm drawn, streaked along the wind by their speed, eddying about their line. Up to 10 000 in a
+  24 × 10 × 24 m box round the eye.
+- **Wisps:** 15 % of the motes are soft puffs 1.5–4 m across, low to the ground.
+- **Profile:** both thin with height above the ground, an e-fold of 2.5 m (half that for wisps).
+- **Amount and suppression:** `dustiness()` sets the amount, 0 under 4 m/s and 1 at 16 m/s (a gale), gusts and all. Wet,
+  snowed or frozen ground, or falling rain, holds it down.
+- **Colour:** a fixed tan (0.6, 0.53, 0.43).
+
+Overcast draws no dust haze. Its dust cone is a scripted jet for game objects, not weather.
+
+### 20.2 The laws as its inputs
+- **Where:** bare, dry, loose ground — the drawn ground's kind (`substance::Material`), its open share (the canopy law's
+  Walter layers: what no plant covers), and none on rock, gravel, salt crust, snow, ice or water. The wet ground's share and
+  the falling rain hold it, as Overcast holds it.
+- **When it lifts:** the threshold friction velocity of the ground's grain, Shao & Lu 2000,
+  `u*t = √(A_N (σ_p g d + γ/(ρ_a d)))`: A_N 0.0123, γ 3·10⁻⁴ kg/s² (the design's row 12, named Earth wind-tunnel values),
+  the body's own g and air density. The wind is the season's surface wind at the place. Its turbulence `σ_u = 2.5 u*`
+  (row 7) and the grass's honami gust field (B316) lift it gust by gust, so wisps rise where a gust passes, not evenly.
+- **How much:** Overcast's amount becomes the law's saltation flux, White 1979's
+  `Q ∝ u*³ (1 − u*t/u*)(1 + u*t/u*)²`, as a share of its value at Overcast's own gale (16 m/s on the same bed).
+- **Its height:** the suspended grains' Rouse profile, `c ∝ z^(−w_s/(κ u*))` with the grain's settling speed `w_s`, in
+  place of the fixed 2.5 m.
+- **Its colour:** the source ground's law colour (the drawn kind's).
+
+### 20.3 MEASURED (`examples/dust_census.rs`, the stored home planet, read only)
+- **The threshold at 10 m** on a bare bed (its grain roughness d/30): 9.4 m/s for 75 µm, 9.8 m/s for 250 µm dune sand,
+  10.8 m/s for the 340 µm beach grain.
+- **The land's season winds:** p50 2.3, p90 6.0, p99 9.5, max 11.7 m/s.
+- **Dry land** (rain under 250 mm/yr): 5.8 % of the land. On 85 % of it a season's wind is past the 75–250 µm threshold
+  for more than 1 % of the season's time, and on 78–81 % for more than 10 %; the year's mean is 3.6–4.3 % of the time.
+- **So dust lifts by law in the home planet's dry country in its windy seasons.** This is a lower bound: the census holds
+  only the seasons' mean winds and the boundary layer's turbulence, without the storms' own winds.
+
+### 20.4 No new data
+The client holds every input: the climate record's season winds, the drawn kinds, the open share, the wet share and the
+rain. No SL6 crossing.
+
+### 20.5 The slices and prices (ESTIMATE)
+- **D1, the near dust:** Overcast's motes and wisps under the laws, ~0.1–0.3 ms at most. Before and after films at the
+  dry stands, chosen from the census map.
+- **D2, the far dust haze:** a medium beside the far rain (W4.3), its extinction by the dust's concentration. It needs a
+  law for the concentration from the flux and the boundary layer's mixing over the upwind fetch. Researched and priced
+  after D1.
+
+### 20.6 The questions
+- **D-Q1, the grain of each ground kind (WQ16).** The terrain holds kinds, not a grain law.
+  - (a) Each kind's grain as a named Earth calibration: dune sand's median for Sand; for the soils, alluvium and regolith,
+    the dry aggregates' most erodible size. Gravel, salt crust and rock lift nothing.
+  - (b) Wait for a grain law in the soil step.
+  - **Recommendation: (a).**
+- **D-Q2, the amount.** (a) The law's flux as a share of its value at Overcast's gale, recommended. (b) The law's flux
+  alone, its motes Overcast's at the law's own scale.
+- **D-Q3, the far haze.** D2 after D1's look (recommended), or with it.
+
+**RULED (B413, 2026-12-19):** D-Q1 (b), dust waits for the soil step's grain law. D-Q2 (a), the law's flux with Overcast's gale
+as full. D-Q3, D2 after D1's look.

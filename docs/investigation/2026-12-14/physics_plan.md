@@ -657,7 +657,9 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   a tick, where a tick of the beat cost 0.3 s before). An older seam at a boarding is cured ((mmmmmmmmmm)). NEXT:
   F8-15d, the ground for a crowd, (nnnnnnnnnn). ★ PH84 (2026-12-23, "Commit and push all at once"): F8-9b, F8-13,
   F8-14a, F8-14b with F8-14c, F8-15a with F8-15b, and F8-15c COMMITTED in one commit and PUSHED; the whole list goes on
-  (PH83); NEXT: F8-15d (the step 1 plan's §3.121).
+  (PH83); NEXT: F8-15d (the step 1 plan's §3.122). ★ PH85 (2026-12-23, "Merge now (Recommended)"): THE SECOND MOVE ONTO
+  THE NEW `perf` (`555872a9`), one merge with three conflicts, COMMITTED AND PUSHED on PH85's word (§3.121); F8-15d
+  ports onto it first.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -921,6 +923,7 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH83's BUILD, F8-15c (the step 1 plan's §3.120; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the gateway's
    passes ((mmmmmmmmmm) and (bbbbbbbb); (bbbbbbb) amended; (nnnnnnnnnn) to (ssssssssss) registered). NEXT: F8-15d.
    ★ PH84 ("Commit and push all at once"): the six parts F8-9b to F8-15c COMMITTED and PUSHED.
+   ★ PH85 ("Merge now (Recommended)"): the new `perf` merged into the track's branch, COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

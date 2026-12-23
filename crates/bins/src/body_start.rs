@@ -247,8 +247,8 @@ pub fn start_body(
             tracing::info!(%own_realm, "the body started from its told charter; it has no solid surface to solve")
         }
     }
-    // Armed whenever the world is in hand — also while only its sea's wind and season rows are computed (a world kept
-    // before them): the fine tiles and the ground need no wind, and the ship and the weather are armed again when it lands.
+    // Armed whenever the world is in hand — also while only its climate or its far shares are computed (a world kept before
+    // them): the ground is served as it is stored, and what reads the record is armed when it lands ([`arm_late`]).
     if let Some((boot, body)) = boot.as_ref().zip(body.as_ref())
         && boot.artifact().is_some()
     {
@@ -265,9 +265,9 @@ pub fn start_body(
     Ok(BodyStart { body, boot })
 }
 
-/// ★ ARM THE SOURCES THE WORLD FEEDS (slice 8c stage C4c; B2; ruling B81 Q6): the artifact ship (with the sea's wind when
-/// it is held — the ship waits for its parts otherwise), the fine tiles where the 128 m level applies, and the ground the
-/// realm's parked children stand on. Called once the world is in hand — read from the store, or landed from the solve.
+/// ★ ARM THE SOURCES THE WORLD FEEDS (slice 8c stage C4c; B2; ruling B81 Q6): the artifact ship, the fine tiles where the
+/// 128 m level applies, the ground the realm's parked children stand on, and what reads the climate ([`arm_climate`]).
+/// Called once the world is in hand — read from the store, or landed from the solve.
 #[allow(clippy::too_many_arguments)]
 pub fn arm_sources(
     world: &mut World,
@@ -281,39 +281,17 @@ pub fn arm_sources(
     let Some(artifact) = boot.artifact() else {
         return;
     };
-    // ★ THE BODY'S AIR TAKES ITS CLIMATE'S WIND once it is held (W4.4; ruling B403).
-    if let (Some(air), Some(wind)) = (
-        world.get_resource::<crate::air::AirFacts>().copied(),
-        boot.wind(),
-    ) {
-        world.resource_mut::<vd_sim::stub::drive::RealmMedium>().0 =
-            Some(crate::air::medium_of(air, Some(Arc::clone(wind))));
-    }
     // ★ THE SHIP WAITS FOR THE FAR SHARES' FOLD (ruling B247 item 3) when it is the one thing owed: armed when it lands.
-    if !boot.far_owed()
-        && let Some(source) = crate::artifact_source::artifact_source_of(
-            own_realm,
-            vd_terrain::artifact_world_tag(universe_seed),
-            body,
-            artifact,
-            boot.wind().map(AsRef::as_ref),
-            boot.far().map(|f| f.as_slice()),
-        )
-    {
-        *world.resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
-            vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
-        tracing::info!(sea_m = ?artifact.sea(), "the artifact ship is armed");
+    if !boot.far_owed() {
+        arm_ship(world, own_realm, universe_seed, body, boot);
     }
     let mut ground_book = None;
-    if let Some(work) = crate::fine_source::FineWork::new(
-        own_realm,
-        *body,
-        Arc::clone(artifact),
-        solve_cores.0,
-        boot.wind().map(|w| (Arc::clone(w), boot.solve_words())),
-    ) {
+    if let Some(work) =
+        crate::fine_source::FineWork::new(own_realm, *body, Arc::clone(artifact), solve_cores.0)
+    {
         *fine_meter = Some(work.meter());
         ground_book = Some(work.ground_book());
+        world.insert_resource(work.climate());
         *world.resource_mut::<vd_sim::stub::fine_ship::FineSource>() =
             vd_sim::stub::fine_ship::FineSource(Some(Box::new(work)));
         tracing::info!(threads = solve_cores.0, "the fine tiles are armed");
@@ -327,14 +305,87 @@ pub fn arm_sources(
     // The ground is here: it no longer comes.
     world.resource_mut::<vd_sim::stub::stand::GroundComing>().0 = false;
     tracing::info!(%own_realm, "the realm's ground is here: it no longer comes");
+    arm_climate(world, body, boot);
+}
+
+/// ★ ARM THE ARTIFACT SHIP over what the boot holds now: the artifact with its climate record and its far shares, each once it is
+/// here. A ship armed again over a landing is a newer source, and the gateways take it (`TileSource::revision`).
+fn arm_ship(
+    world: &mut World,
+    own_realm: RealmId,
+    universe_seed: u64,
+    body: &vd_terrain::BodyDefinition,
+    boot: &ArtifactBoot,
+) {
+    let Some(source) = boot.artifact().and_then(|artifact| {
+        crate::artifact_source::artifact_source_of(
+            own_realm,
+            vd_terrain::artifact_world_tag(universe_seed),
+            body,
+            artifact,
+            boot.wind().map(AsRef::as_ref),
+            boot.far().map(|f| f.as_slice()),
+        )
+    }) else {
+        return;
+    };
+    *world.resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
+        vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
+    tracing::info!(
+        sea_m = ?boot.artifact().and_then(|a| a.sea()),
+        climate = boot.wind().is_some(),
+        far_shares = boot.far().is_some(),
+        "the artifact ship is armed"
+    );
+}
+
+/// ★ ARM WHAT READS THE BODY'S CLIMATE (found 2026-12-22): the air its occupants feel takes its wind (W4.4; ruling B403), the fine
+/// tiles' solves begin (`crate::fine_source::FineClimate`: their channels carry each season's water, their plants read its warmth
+/// and rain), and the live weather is armed. Nothing here is armed while the record is still being computed; a body with no
+/// climate begins its solves at once.
+fn arm_climate(world: &mut World, body: &vd_terrain::BodyDefinition, boot: &ArtifactBoot) {
+    if boot.climate_owed() {
+        tracing::info!(
+            "the body's climate is still being computed: the stored ground is served, and no fine tile is solved before it lands"
+        );
+        return;
+    }
+    if let (Some(air), Some(wind)) = (
+        world.get_resource::<crate::air::AirFacts>().copied(),
+        boot.wind(),
+    ) {
+        world.resource_mut::<vd_sim::stub::drive::RealmMedium>().0 =
+            Some(crate::air::medium_of(air, Some(Arc::clone(wind))));
+    }
+    if let Some(door) = world
+        .get_resource::<crate::fine_source::FineClimate>()
+        .cloned()
+    {
+        door.land(boot.wind().map(|w| (Arc::clone(w), boot.solve_words())));
+    }
     arm_weather(world, body, boot);
+}
+
+/// ★ WHAT LANDED OVER A WORLD ALREADY IN HAND (rulings B109, B247 item 3): the ship is armed again with it, and a climate computed
+/// again reaches everything that reads it on this shard, the same tick.
+pub fn arm_late(
+    world: &mut World,
+    own_realm: RealmId,
+    universe_seed: u64,
+    body: &vd_terrain::BodyDefinition,
+    boot: &ArtifactBoot,
+    landed: crate::artifact_boot::Landed,
+) {
+    arm_ship(world, own_realm, universe_seed, body, boot);
+    if landed.climate {
+        arm_climate(world, body, boot);
+    }
 }
 
 /// ★ ARM THE LIVE WEATHER (ruling B147): where the told charter has air and the chain's season rows are in hand — the
 /// epoch read from the realm store or drawn once from the OS's entropy and kept there, the store's edited storms with it.
-/// Called with the other sources, and again when the season rows land with the sea's wind. A body with no air, or rows
-/// still owed, arms nothing.
-pub fn arm_weather(world: &mut World, body: &vd_terrain::BodyDefinition, boot: &ArtifactBoot) {
+/// Called once the climate is held ([`arm_climate`]). A body with no air, or rows still owed, arms nothing.
+fn arm_weather(world: &mut World, body: &vd_terrain::BodyDefinition, boot: &ArtifactBoot) {
     let Some(rows) = boot.season_rows() else {
         return;
     };

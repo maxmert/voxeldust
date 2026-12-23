@@ -266,11 +266,13 @@ impl DetailAtlas {
             let [r, g, b] = l.target_albedo.map(|c| (c as f32).to_bits());
             [r, g, b, (l.real_size_m as f32).to_bits()]
         });
+        // The shown mips, then (the weather's scans) a snow-over scan's own snow share (`ladder_fade.wesl`'s
+        // `layer_snow_share`; nought on every other layer).
         let shown = layers.iter().flat_map(|l| {
             [
                 last(&l.colour_mip_levels, COLOUR_ONE_LEVEL),
                 last(&l.normal_mip_slope, SLOPE_ONE_LEVEL),
-                0,
+                (l.snow_share as f32).to_bits(),
                 0,
             ]
         });
@@ -786,7 +788,7 @@ mod tests {
         assert_eq!(FINE_PAGE, 1024);
         assert_eq!(OWN_PAGE, 512);
         assert_eq!(MATERIAL_PAGE, 144);
-        assert_eq!(KIND_VEC4S, 9);
+        assert_eq!(KIND_VEC4S, 10);
     }
 
     /// ★ THE RELIEF'S BLOCK IS ONE (R2): `ladder_fade_prepass.wesl` (the shadow pass) holds the relief's shared block word
@@ -843,6 +845,22 @@ mod tests {
             format!(
                 "const KIND_LITTER_NEEDLE: i32 = {};",
                 vd_client::ground_lattice::LITTER_NEEDLE_KIND
+            ),
+            format!(
+                "const KIND_SNOW_GRASS_THIN: u32 = {}u;",
+                vd_client::ground_lattice::SNOW_GRASS_THIN_KIND
+            ),
+            format!(
+                "const KIND_SNOW_GRASS_DEEP: u32 = {}u;",
+                vd_client::ground_lattice::SNOW_GRASS_DEEP_KIND
+            ),
+            format!(
+                "const KIND_SNOW_LITTER: u32 = {}u;",
+                vd_client::ground_lattice::SNOW_LITTER_KIND
+            ),
+            format!(
+                "const KIND_SNOW_ROCK: u32 = {}u;",
+                vd_client::ground_lattice::SNOW_ROCK_KIND
             ),
             format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
             format!("const RELIEF_VEC4S: u32 = {RELIEF_VEC4S}u;"),
@@ -986,6 +1004,7 @@ mod tests {
                 normal_mip_slope: Vec::new(),
                 relief: None,
                 height_cdf: Vec::new(),
+                snow_share: 0.0,
             },
             Layer {
                 kind: "soil".into(),
@@ -995,6 +1014,7 @@ mod tests {
                 normal_mip_slope: Vec::new(),
                 relief: None,
                 height_cdf: Vec::new(),
+                snow_share: 0.0,
             },
         ]);
         assert_eq!(atlas.layers(), 2);

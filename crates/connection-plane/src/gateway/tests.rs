@@ -4660,6 +4660,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             lakes_sent: std::collections::BTreeMap::new(),
             plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
+            artifact_pass: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
@@ -4761,6 +4762,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             lakes_sent: std::collections::BTreeMap::new(),
             plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
+            artifact_pass: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
@@ -5027,6 +5029,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             lakes_sent: std::collections::BTreeMap::new(),
             plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
+            artifact_pass: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
@@ -6145,6 +6148,7 @@ fn active_session() -> Session {
         lakes_sent: std::collections::BTreeMap::new(),
         plants_sent: std::collections::BTreeMap::new(),
         artifact_parts_sent: std::collections::BTreeMap::new(),
+        artifact_pass: std::collections::BTreeMap::new(),
         artifact_tiles_sent: std::collections::BTreeMap::new(),
         artifact_tile_parts: std::collections::BTreeMap::new(),
         fine_sent: std::collections::BTreeMap::new(),
@@ -11818,6 +11822,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             lakes_sent: std::collections::BTreeMap::new(),
             plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
+            artifact_pass: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
@@ -14981,6 +14986,243 @@ fn a_coast_part_before_its_head_is_a_stray_and_a_missing_part_keeps_a_cache_shor
         &mut stats,
     );
     assert!(sessions.artifacts[&realm].whole());
+}
+
+/// One whole statement of `realm`'s artifact as its shard answers it: a head of one level, the level's `level_parts` parts of
+/// about `part_bytes` bytes each, then a coast part for each byte of `coast` and a sea-wind part for each byte of `wind`,
+/// which carries that byte.
+fn statement(
+    realm: RealmId,
+    (level_parts, part_bytes): (u32, usize),
+    coast: &[u8],
+    wind: &[u8],
+) -> Vec<Vec<u8>> {
+    use vd_wire::channels::BulkMsg;
+    let head = BulkMsg::ArtifactHead {
+        realm,
+        world_tag: 9,
+        version: 2,
+        edge: 16,
+        digest: [1, 2],
+        tiles_per_edge: 1,
+        levels: 1,
+        sea_m: 0,
+        coast_parts: coast.len() as u32,
+        low_m: 0,
+        high_m: 0,
+        wind_parts: wind.len() as u32,
+        records: false,
+    };
+    let level = (0..level_parts).map(|part| BulkMsg::ArtifactPyramid {
+        realm,
+        level: 1,
+        part,
+        parts: level_parts,
+        z_m: vec![0; part_bytes],
+        water_m: vec![],
+    });
+    let coasts = (0u32..)
+        .zip(coast)
+        .map(|(part, byte)| BulkMsg::ArtifactCoast {
+            realm,
+            part,
+            parts: coast.len() as u32,
+            bits: vec![*byte],
+        });
+    let winds = (0u32..)
+        .zip(wind)
+        .map(|(part, byte)| BulkMsg::ArtifactWind {
+            realm,
+            part,
+            parts: wind.len() as u32,
+            bytes: vec![*byte; part_bytes],
+        });
+    std::iter::once(head)
+        .chain(level)
+        .chain(coasts)
+        .chain(winds)
+        .map(|msg| postcard::to_allocvec(&msg).expect("encode"))
+        .collect()
+}
+
+/// The messages land in the gateway's cache from the realm's shard at `tick`.
+fn land(sessions: &mut GatewaySessions, realm: RealmId, messages: &[Vec<u8>], tick: u64) {
+    let mut stats = GatewayStats::default();
+    for bytes in messages {
+        super::artifact::cache_artifact_part(
+            DEST,
+            realm,
+            bytes.clone(),
+            TickId(tick),
+            sessions,
+            &mut stats,
+        );
+    }
+    assert_eq!(stats.artifact_parts_stray, 0);
+}
+
+/// The client of session `sid` states it holds the artifact.
+fn state_held(sessions: &mut GatewaySessions, sid: u128, realm: RealmId) {
+    sessions
+        .by_session
+        .get_mut(&SessionId(sid))
+        .expect("the session")
+        .artifact_held
+        .insert(realm, [1, 2]);
+}
+
+/// The numbers of the statements the gateway holds for `realm`.
+fn statements_held(sessions: &GatewaySessions, realm: RealmId) -> Vec<u32> {
+    sessions.artifacts[&realm]
+        .statements
+        .keys()
+        .copied()
+        .collect()
+}
+
+/// ★ A LATE RECORD REACHES THE CLIENTS THAT HOLD THE ARTIFACT (2026-12-22): a newer statement under the same digest goes to a
+/// session whose client holds an older one as the groups it changed and nothing else, once; a session that comes after it
+/// is served the newest alone; the same statement again changes nothing; ★ THE CONTROL: before the cure the head landed in
+/// a whole cache and nobody was sent the record. Example: a pilot draws the home planet from the year's rain cover; its
+/// climate record lands, and the two parts of it reach her; her wingman logs in after and gets the whole statement.
+#[test]
+fn a_newer_statement_goes_to_the_holders_as_what_it_changed() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    sessions
+        .by_session
+        .insert(SessionId(1), session_drawing(realm, &[]));
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let first = statement(realm, (1, 10), &[1], &[]);
+    land(&mut sessions, realm, &first, 20);
+    assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25), first);
+    state_held(&mut sessions, 1, realm);
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 50).is_empty());
+    // The climate record lands: its two parts go to the client, the levels and the coast do not.
+    let second = statement(realm, (1, 10), &[1], &[7, 8]);
+    land(&mut sessions, realm, &second, 60);
+    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 75),
+        second[3..].to_vec()
+    );
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 100).is_empty());
+    // The older statement served its last session: it went.
+    assert_eq!(statements_held(&sessions, realm), vec![2]);
+    // A second session is served the newest statement, whole.
+    sessions
+        .by_session
+        .insert(SessionId(2), session_drawing(realm, &[]));
+    assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 125), second);
+    state_held(&mut sessions, 2, realm);
+    // The same statement again: dropped, and nobody is sent a byte.
+    land(&mut sessions, realm, &second, 130);
+    assert_eq!(statements_held(&sessions, realm), vec![2]);
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 150).is_empty());
+    // The far shares change: the coast's stream goes to both, the wind to neither.
+    let third = statement(realm, (1, 10), &[2], &[7, 8]);
+    land(&mut sessions, realm, &third, 160);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 175),
+        vec![third[2].clone(), third[2].clone()]
+    );
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 200).is_empty());
+}
+
+/// ★ A PASS ENDS ON THE STATEMENT THAT OPENED IT, and what changed since goes out behind it: the client never meets another
+/// head under the digest it is taking. The older statement is held until then. Example: a pilot is two thirds into the
+/// home planet's levels when its climate record lands; she gets the last third, states the planet held, and then the
+/// record.
+#[test]
+fn a_pass_in_flight_ends_on_its_own_statement() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    sessions
+        .by_session
+        .insert(SessionId(1), session_drawing(realm, &[]));
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let first = statement(realm, (5, two_fifths_of_a_beat()), &[1], &[]);
+    land(&mut sessions, realm, &first, 20);
+    // The head and three parts of two fifths of the beat's budget.
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 25),
+        first[..4].to_vec()
+    );
+    let second = statement(realm, (5, two_fifths_of_a_beat()), &[2], &[7]);
+    land(&mut sessions, realm, &second, 30);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 50),
+        first[4..].to_vec(),
+        "the rest of the statement the pass began on"
+    );
+    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    // Until the client states it held, nothing more goes, and the older statement stays.
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
+    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    state_held(&mut sessions, 1, realm);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 100),
+        second[6..].to_vec(),
+        "both groups the newer statement changed"
+    );
+    assert_eq!(statements_held(&sessions, realm), vec![2]);
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 125).is_empty());
+}
+
+/// ★ THE LATE GROUPS KEEP TO THE ROOM OF THE SESSION'S LINE. ★ A CLIENT THAT HELD THE ARTIFACT BEFORE THIS CACHE is sent both
+/// late groups: what it holds of them this gateway cannot know, and it drops the ones it has. Example: the home planet
+/// moves to another shard; the gateway caches it anew, and each pilot gets the coast's stream and the climate record
+/// again, never the levels. (The second half of this gate, a shed that started the groups over, went with the re-drive at
+/// the merge of 2026-12-23: a client's lane loses no part while its connection stands, F8-15a.)
+#[test]
+fn a_client_whose_statement_is_unknown_gets_both_late_groups() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    let mut session = session_drawing(realm, &[]);
+    session.artifact_held.insert(realm, [1, 2]);
+    sessions.by_session.insert(SessionId(1), session);
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let whole = statement(realm, (1, two_fifths_of_a_beat()), &[1], &[5, 6, 7, 8]);
+    land(&mut sessions, realm, &whole, 20);
+    // The coast's part and three of the wind's four: the third is begun inside the budget.
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 25),
+        whole[2..6].to_vec()
+    );
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 50),
+        whole[6..].to_vec()
+    );
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
+}
+
+/// ★ A NEWER STATEMENT THAT STALLS IS ASKED FOR AGAIN, as a first one is, and the one held serves meanwhile. Example: the home
+/// planet's shard restarts with the new head out and its parts not; a beat later the gateway asks for the artifact again.
+#[test]
+fn a_newer_statement_that_stalls_is_asked_for_again() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    sessions
+        .by_session
+        .insert(SessionId(1), session_drawing(realm, &[]));
+    sessions.realm_heads.insert(realm, DEST);
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let first = statement(realm, (1, 10), &[], &[]);
+    land(&mut sessions, realm, &first, 20);
+    let second = statement(realm, (1, 10), &[], &[7]);
+    land(&mut sessions, realm, &second[..2], 20);
+    assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25), first);
+    assert_eq!(stats.artifact_wants_sent, 0, "the answer is still landing");
+    let _ = serve_beat(&mut sessions, &mut stats, &drawn, 50);
+    assert_eq!(stats.artifact_wants_sent, 1, "nothing landed for a beat");
+    land(&mut sessions, realm, &second, 60);
+    let _ = serve_beat(&mut sessions, &mut stats, &drawn, 100);
+    assert_eq!(stats.artifact_wants_sent, 1, "whole: asked no more");
+    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
 }
 
 /// ★ WHAT THE CLIENT FORGETS, THE SESSION FORGETS (2026-09-27, the solved-ground walk: a far planet

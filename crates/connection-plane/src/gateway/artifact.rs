@@ -16,7 +16,10 @@
 //! 3. SERVES them to each session that draws the realm and has not stated it holds them
 //!    (`ClientControlMsg::ArtifactHeld`), the head first, each part once, as far as the session's line
 //!    has room for them ([`OutboundBox::bulk_room`]);
-//! 4. FORGETS a realm's artifact when no session draws the realm any more.
+//! 4. FORGETS a realm's artifact when no session draws the realm any more;
+//! 5. ★ TAKES A NEWER STATEMENT (2026-12-22, [`Statement`]): the realm's climate record and its far shares may land after
+//!    this gateway took the artifact, under the same digest. The shard then answers again; the newer statement is taken
+//!    whole beside the one held, and each session gets the groups it changed ([`GatewayArtifact::serve_late`]).
 //!
 //! The gateway never decodes a tile; the head and the pyramid parts are read only for their realm,
 //! digest and part indices, so the cache knows when it is whole.
@@ -137,6 +140,7 @@ pub(crate) fn merge_needs(needs: impl Iterator<Item = (FineTile, u8)>) -> Vec<(F
 pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
     session.artifact_held.remove(&realm);
     session.artifact_parts_sent.remove(&realm);
+    session.artifact_pass.remove(&realm);
     session.artifact_tiles_sent.remove(&realm);
     session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
     session.fine_sent.remove(&realm);
@@ -149,31 +153,127 @@ pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
 /// One tile's rock record as the wire's own messages by part, `None` for a part not here (ruling B263).
 pub(crate) type RecordParts = Vec<Option<Vec<u8>>>;
 
+/// ★ A GROUP OF A STATEMENT'S PARTS, what a newer statement replaces whole, in the order the parts are served: the
+/// pyramid's levels, the coarsest first; the coast's stream (the mask, then the far shares); the sea's wind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PartGroup {
+    Level(std::cmp::Reverse<u32>),
+    Coast,
+    Wind,
+}
+
+/// ★ THE GROUPS THAT MAY CHANGE UNDER ONE DIGEST: the coast's stream (the far shares are folded after the artifact is built)
+/// and the sea's wind (the climate record is computed after it). A level derives from the artifact alone, so a client that
+/// holds the digest holds its levels.
+const LATE_GROUPS: [PartGroup; 2] = [PartGroup::Coast, PartGroup::Wind];
+
+/// ★ ONE STATEMENT OF A REALM'S ARTIFACT: its head and the parts the head announces, as the wire's own messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Statement {
+    /// The head's bytes: a statement exists only from its head on.
+    head: Vec<u8>,
+    levels: u32,
+    /// ★ HOW MANY COAST PARTS THE HEAD ANNOUNCED (2026-09-22, ruling W10): the statement is whole only
+    /// when every one of them is here, so a session is never served a shoreline with a hole in it.
+    coast_parts: u32,
+    /// ★ HOW MANY SEA-WIND PARTS THE HEAD ANNOUNCED (ruling B109): a client states its artifact held only with them, and the
+    /// gateway stops serving parts the moment it does.
+    wind_parts: u32,
+    /// Each level's part count, as its parts state it.
+    level_parts: BTreeMap<u32, u32>,
+    /// The parts held, by group and index.
+    parts: BTreeMap<(PartGroup, u32), Vec<u8>>,
+}
+
+impl Statement {
+    /// A statement with its head alone.
+    fn opened(head: Vec<u8>, levels: u32, coast_parts: u32, wind_parts: u32) -> Statement {
+        Statement {
+            head,
+            levels,
+            coast_parts,
+            wind_parts,
+            level_parts: BTreeMap::new(),
+            parts: BTreeMap::new(),
+        }
+    }
+
+    /// A part of `group`, the `part`-th of `parts`, taken: `false` for a shape the head did not announce and for a part
+    /// already held.
+    fn take(&mut self, group: PartGroup, part: u32, parts: u32, bytes: Vec<u8>) -> bool {
+        let announced = match group {
+            PartGroup::Level(std::cmp::Reverse(level)) => {
+                if level == 0 || level > self.levels {
+                    return false;
+                }
+                self.level_parts.get(&level).copied().unwrap_or(parts)
+            }
+            PartGroup::Coast => self.coast_parts,
+            PartGroup::Wind => self.wind_parts,
+        };
+        if part >= parts || parts != announced || self.parts.contains_key(&(group, part)) {
+            return false;
+        }
+        if let PartGroup::Level(std::cmp::Reverse(level)) = group {
+            self.level_parts.insert(level, parts);
+        }
+        self.parts.insert((group, part), bytes);
+        true
+    }
+
+    /// Whether the head, every part of every level, every coast part and every wind part are here.
+    fn whole(&self) -> bool {
+        let expected: u32 = (1..=self.levels)
+            .map(|l| self.level_parts.get(&l).copied().unwrap_or(u32::MAX))
+            .fold(0u32, u32::saturating_add)
+            .saturating_add(self.coast_parts)
+            .saturating_add(self.wind_parts);
+        // A head of no levels announces nothing and is never whole.
+        self.levels > 0 && expected != u32::MAX && self.parts.len() as u32 == expected
+    }
+
+    /// The messages a session is served, in order: the head, then each group's parts.
+    fn messages(&self) -> impl Iterator<Item = &Vec<u8>> {
+        std::iter::once(&self.head).chain(self.parts.values())
+    }
+
+    /// One group's parts, by index.
+    fn group(&self, group: PartGroup) -> impl Iterator<Item = &Vec<u8>> {
+        self.parts
+            .range((group, 0)..=(group, u32::MAX))
+            .map(|(_, bytes)| bytes)
+    }
+}
+
+/// ★ A SESSION'S PLACE IN A REALM'S STATEMENTS: the number of the statement its pass serves — its client's own once it holds
+/// it, nought for a client that held the artifact before this gateway served it any; for each of [`LATE_GROUPS`], the number
+/// of the newer one it went out whole from behind that pass; and the number of the one going out now, with the next part of
+/// the group being sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ArtifactPass {
+    pub(crate) on: u32,
+    went: [u32; LATE_GROUPS.len()],
+    late: u32,
+    late_next: usize,
+}
+
 /// ★ AN ARTIFACT THE GATEWAY HOLDS for the realms its sessions draw: the shard it came from, the
-/// digest, the head's bytes and the pyramid parts' bytes in arrival order, and what makes it whole.
+/// digest, its statements, and the tiles and records the shard answered over it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GatewayArtifact {
     pub(crate) shard: NodeId,
     pub(crate) digest: [u64; 2],
     pub(crate) levels: u32,
-    /// ★ HOW MANY COAST PARTS THE HEAD ANNOUNCED (2026-09-22, ruling W10): the cache is whole only
-    /// when every one of them is here, so a session is never served a shoreline with a hole in it.
-    pub(crate) coast_parts: u32,
-    /// ★ HOW MANY SEA-WIND PARTS THE HEAD ANNOUNCED (ruling B109): the cache is whole only when every one is here.
-    pub(crate) wind_parts: u32,
-    /// The head's bytes: an entry exists only once a head arrived.
-    pub(crate) head: Vec<u8>,
-    pub(crate) parts: Vec<Vec<u8>>,
+    /// ★ THE WHOLE STATEMENTS BY THEIR NUMBER, counted from one: the newest, and each older one a session is still being
+    /// served ([`GatewayArtifact::prune`]) — a pass ends on the statement whose head opened it, so no client meets another
+    /// head under the digest it holds.
+    pub(crate) statements: BTreeMap<u32, Statement>,
+    /// The statement arriving, from its head until it is whole.
+    arriving: Option<Statement>,
+    /// For each of [`LATE_GROUPS`], the number of the statement that last changed it; the first states both.
+    changed: [u32; LATE_GROUPS.len()],
     /// When the last head or part landed: a transfer that stalls a beat is asked for again.
     pub(crate) last_part_at: TickId,
-    /// Each level's part count, as its parts state it.
-    level_parts: BTreeMap<u32, u32>,
-    /// The `(level, part)` pairs held.
-    seen: BTreeSet<(u32, u32)>,
-    /// The coast parts held, by index.
-    coast_seen: BTreeSet<u32>,
-    /// The sea-wind parts held, by index (ruling B109).
-    wind_seen: BTreeSet<u32>,
     /// ★ THE TILES HELD (the one tile path): the shard's answers to the viewers' wants, by tile,
     /// shared by every session that draws the realm.
     pub(crate) tiles: BTreeMap<(u8, u32, u32), Vec<u8>>,
@@ -276,22 +376,130 @@ impl GatewayArtifact {
             .then(|| self.lakes.iter().flatten().collect())
     }
 
-    /// Whether the head, every part of every level AND every coast part are here.
+    /// Whether a whole statement is held: what a session is served from.
     #[must_use]
     pub(crate) fn whole(&self) -> bool {
-        let expected: u32 = (1..=self.levels)
-            .map(|l| self.level_parts.get(&l).copied().unwrap_or(u32::MAX))
-            .fold(0u32, u32::saturating_add);
-        // A head of no levels announces nothing and is never whole.
-        self.levels > 0
-            && expected != u32::MAX
-            && self.seen.len() as u32 == expected
-            // ★ THE COAST MASK too (2026-09-22, ruling W10): a client that draws a far rung with
-            // half a mask draws half a shoreline, so the cache is not whole until every part is in.
-            && self.coast_seen.len() as u32 == self.coast_parts
-            // ★ THE SEA'S WIND too (ruling B109): a client states its artifact held only with it, and the gateway stops
-            // serving parts the moment it does.
-            && self.wind_seen.len() as u32 == self.wind_parts
+        !self.statements.is_empty()
+    }
+
+    /// The newest whole statement and its number.
+    fn newest(&self) -> Option<(u32, &Statement)> {
+        self.statements.last_key_value().map(|(n, s)| (*n, s))
+    }
+
+    /// ★ THE ARRIVING STATEMENT, ONCE WHOLE, IS THE NEWEST: it takes the next number, and the late groups it changed are
+    /// marked with it. One equal to the newest — the same answer sent twice — is dropped. Returns the number taken.
+    fn settle(&mut self) -> Option<u32> {
+        let arrived = self.arriving.take_if(|s| s.whole())?;
+        let before = self.statements.last_key_value();
+        if before.is_some_and(|(_, held)| *held == arrived) {
+            return None;
+        }
+        let number = before.map_or(0, |(n, _)| *n) + 1;
+        for (group, changed) in LATE_GROUPS.into_iter().zip(&mut self.changed) {
+            if before.is_none_or(|(_, held)| !held.group(group).eq(arrived.group(group))) {
+                *changed = number;
+            }
+        }
+        self.statements.insert(number, arrived);
+        Some(number)
+    }
+
+    /// ★ WHAT NEWER STATEMENTS CHANGED, for a session whose client holds the artifact at its pass's statement: every late
+    /// group a newer one than it changed, whole, off the newest ([`GatewayArtifact::newest`]), once, part by part in the
+    /// room of the session's line — nothing where none did. A statement newer still starts the group going out over: the
+    /// client starts a group over at its first part, and drops one it holds. Nothing goes out twice: the client's lane
+    /// loses no part while its connection stands (F8-15a), and a new connection is a new session. Returns the budget left.
+    ///
+    /// **Example.** Forty pilots hold the home planet when its climate record lands: each gets the record's 44 parts and
+    /// nothing else; a pilot who logs in after them is served the newest statement alone.
+    fn serve_late(
+        &self,
+        (number, newest): (u32, &Statement),
+        pass: &mut ArtifactPass,
+        mut budget: usize,
+        send: &mut dyn FnMut(&Vec<u8>),
+    ) -> usize {
+        if pass.late != number {
+            (pass.late, pass.late_next) = (number, 0);
+        }
+        let on = pass.on;
+        for ((group, changed), went) in LATE_GROUPS
+            .into_iter()
+            .zip(self.changed)
+            .zip(&mut pass.went)
+        {
+            if changed <= on.max(*went) {
+                continue;
+            }
+            for bytes in newest.group(group).skip(pass.late_next) {
+                if budget == 0 {
+                    return 0;
+                }
+                send(bytes);
+                budget = budget.saturating_sub(bulk_weight(bytes.len()));
+                pass.late_next += 1;
+            }
+            (*went, pass.late_next) = (number, 0);
+        }
+        budget
+    }
+
+    /// ★ THE STATEMENTS KEPT: the newest, and each older one a session whose client has not stated the artifact held is
+    /// still served from.
+    fn prune(&mut self, realm: RealmId, sessions: &BTreeMap<vd_core::SessionId, Session>) {
+        if self.statements.len() < 2 {
+            return;
+        }
+        let digest = self.digest;
+        let served: BTreeSet<u32> = sessions
+            .values()
+            .filter(|s| s.artifact_held.get(&realm) != Some(&digest))
+            .filter_map(|s| s.artifact_pass.get(&realm).map(|p| p.on))
+            .collect();
+        let newest = self.newest().map(|(n, _)| n);
+        self.statements
+            .retain(|n, _| (Some(*n) == newest) | served.contains(n));
+    }
+}
+
+/// ★ A STATEMENT'S PART LANDS in the one arriving: `place` its group, its index and its count. A part for a realm with no
+/// cache, from a node that is not the cache's, with no statement arriving, or of a shape its head did not announce is a
+/// stray. The last part makes the statement the newest.
+fn land_part(
+    from: NodeId,
+    realm: RealmId,
+    place: (PartGroup, u32, u32),
+    bytes: Vec<u8>,
+    now: TickId,
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+) {
+    let (group, part, parts) = place;
+    let landed = sessions
+        .artifacts
+        .get_mut(&realm)
+        .filter(|cache| cache.shard == from)
+        .and_then(|cache| {
+            let arriving = cache.arriving.as_mut()?;
+            arriving
+                .take(group, part, parts, bytes)
+                .then(|| cache.last_part_at = now)?;
+            Some(cache)
+        });
+    let Some(cache) = landed else {
+        stats.artifact_parts_stray += 1;
+        return;
+    };
+    stats.artifact_parts_cached += 1;
+    if let Some(number) = cache.settle() {
+        tracing::info!(
+            realm = %realm,
+            from = from.0,
+            number,
+            changed = ?cache.changed,
+            "a statement of the realm's artifact is whole: it serves the sessions; what it changed goes to those that hold an older one"
+        );
     }
 }
 
@@ -321,8 +529,10 @@ pub(crate) fn cache_artifact_part(
             ..
         }) if named == realm => {
             match sessions.artifacts.get_mut(&realm) {
-                // The same head again (a re-answer): the transfer is alive, nothing restarts.
+                // The artifact's head again: another answer, taken whole beside what is held.
                 Some(cache) if cache.digest == digest && cache.shard == from => {
+                    cache.arriving =
+                        Some(Statement::opened(bytes, levels, coast_parts, wind_parts));
                     cache.last_part_at = now;
                 }
                 // A new artifact, or the same one from another node: a new transfer for every
@@ -340,15 +550,15 @@ pub(crate) fn cache_artifact_part(
                             shard: from,
                             digest,
                             levels,
-                            coast_parts,
-                            wind_parts,
-                            head: bytes,
-                            parts: Vec::new(),
+                            statements: BTreeMap::new(),
+                            arriving: Some(Statement::opened(
+                                bytes,
+                                levels,
+                                coast_parts,
+                                wind_parts,
+                            )),
+                            changed: [0; LATE_GROUPS.len()],
                             last_part_at: now,
-                            level_parts: BTreeMap::new(),
-                            seen: BTreeSet::new(),
-                            coast_seen: BTreeSet::new(),
-                            wind_seen: BTreeSet::new(),
                             tiles: BTreeMap::new(),
                             records,
                             record_parts: BTreeMap::new(),
@@ -365,6 +575,7 @@ pub(crate) fn cache_artifact_part(
                     for session in sessions.by_session.values_mut() {
                         session.lakes_sent.remove(&realm);
                         session.artifact_parts_sent.remove(&realm);
+                        session.artifact_pass.remove(&realm);
                         session.artifact_tiles_sent.remove(&realm);
                         session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
                         session.fine_sent.remove(&realm);
@@ -381,75 +592,30 @@ pub(crate) fn cache_artifact_part(
             parts,
             ..
         }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from
-                || level == 0
-                || level > cache.levels
-                || parts == 0
-                || part >= parts
-                || cache.level_parts.get(&level).is_some_and(|&p| p != parts)
-                || !cache.seen.insert((level, part))
-            {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            cache.level_parts.insert(level, parts);
-            cache.parts.push(bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
+            let place = (PartGroup::Level(std::cmp::Reverse(level)), part, parts);
+            land_part(from, realm, place, bytes, now, sessions, stats);
         }
-        // ★ A COAST PART (2026-09-22, ruling W10): the realm's sea bits, held with the head and
-        // served to every session that draws the realm, like a pyramid part. A part for a realm
-        // with no head, from another node, or of a shape the head did not announce is a stray.
+        // ★ A COAST PART (2026-09-22, ruling W10): the realm's sea bits, then its far shares, held with the head and
+        // served to every session that draws the realm, like a pyramid part.
         Ok(BulkMsg::ArtifactCoast {
             realm: named,
             part,
             parts,
             ..
         }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from
-                || parts != cache.coast_parts
-                || part >= parts
-                || !cache.coast_seen.insert(part)
-            {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            cache.parts.push(bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
+            let place = (PartGroup::Coast, part, parts);
+            land_part(from, realm, place, bytes, now, sessions, stats);
         }
         // ★ A SEA-WIND PART (ruling B109): held with the head and served to every session that draws the realm, like a
-        // coast part. A part for a realm with no head, from another node, or of a shape the head did not announce is a
-        // stray.
+        // coast part.
         Ok(BulkMsg::ArtifactWind {
             realm: named,
             part,
             parts,
             ..
         }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from
-                || parts != cache.wind_parts
-                || part >= parts
-                || !cache.wind_seen.insert(part)
-            {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            cache.parts.push(bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
+            let place = (PartGroup::Wind, part, parts);
+            land_part(from, realm, place, bytes, now, sessions, stats);
         }
         // ★ A FAR LAKES PART (ruling B116 part 2): late and unannounced by the head, held beside the realm's cache by its
         // index; a cut of another count starts the list over. A part for a realm with no head, from another node, or past
@@ -952,9 +1118,16 @@ pub(crate) fn serve_artifacts(
     sessions
         .artifact_wants
         .retain(|realm, _| drawn.contains_key(realm));
+    // The older statements nobody is served from any more go.
+    for (realm, cache) in &mut sessions.artifacts {
+        cache.prune(*realm, &sessions.by_session);
+    }
     for session in sessions.by_session.values_mut() {
         session
             .artifact_parts_sent
+            .retain(|realm, _| drawn.contains_key(realm));
+        session
+            .artifact_pass
             .retain(|realm, _| drawn.contains_key(realm));
         session
             .artifact_tiles_sent
@@ -967,15 +1140,16 @@ pub(crate) fn serve_artifacts(
             session.eye.wanted = true;
         }
     }
-    // The wants: a realm whose artifact is not held at the stated digest — or held in part with
-    // nothing landing for a beat (a stalled answer) — is asked for, once a beat at most, from the
-    // shard the directory names for it; a realm without a resolved head waits for the head poll
-    // on this same beat.
+    // The wants: a realm whose artifact is not held at the stated digest — or whose statement is
+    // arriving with nothing landing for a beat (a stalled answer) — is asked for, once a beat at
+    // most, from the shard the directory names for it; a realm without a resolved head waits for the
+    // head poll on this same beat.
     let cadence = super::config::window_keepalive_cadence(config);
     for (realm, digest) in drawn {
         let held = sessions.artifacts.get(realm).is_some_and(|a| {
             a.digest == *digest
-                && (a.whole() || clock.local_tick.0.saturating_sub(a.last_part_at.0) < cadence)
+                && (a.arriving.is_none()
+                    || clock.local_tick.0.saturating_sub(a.last_part_at.0) < cadence)
         });
         if held {
             continue;
@@ -1153,7 +1327,10 @@ pub(crate) fn serve_artifacts(
         let grounds: Vec<Ground> = session.scene.grounds().to_vec();
         for ground in &grounds {
             let realm = ground.realm;
-            let Some(cache) = artifacts.get(&realm).filter(|a| a.whole()) else {
+            let Some((cache, newest)) = artifacts
+                .get(&realm)
+                .and_then(|cache| Some((cache, cache.newest()?)))
+            else {
                 continue;
             };
             // ★ THE TILES WITHIN THIS SESSION'S REACH (the one tile path), each once, in the
@@ -1203,11 +1380,38 @@ pub(crate) fn serve_artifacts(
                     }
                 }
             }
+            let client = session.client;
+            let pass = session.artifact_pass.entry(realm);
             if session.artifact_held.get(&realm) == Some(&cache.digest) {
                 stats.artifact_parts_skipped += 1;
+                // ★ What a newer statement changed goes out behind the artifact held.
+                budget = cache.serve_late(newest, pass.or_default(), budget, &mut |bytes| {
+                    push_bulk(
+                        outbox,
+                        client,
+                        &ServerControlMsg::ArtifactPart {
+                            bytes: bytes.clone(),
+                        },
+                    );
+                    stats.artifact_parts_served += 1;
+                });
                 continue;
             }
-            let total = 1 + cache.parts.len() as u32;
+            // ★ A PASS SERVES ONE STATEMENT, the newest as it begins, to its end: the client takes the parts its head
+            // announced, and what changed since goes out behind them.
+            let on = pass
+                .or_insert(ArtifactPass {
+                    on: newest.0,
+                    ..ArtifactPass::default()
+                })
+                .on;
+            let messages: Vec<&Vec<u8>> = cache
+                .statements
+                .get(&on)
+                .into_iter()
+                .flat_map(Statement::messages)
+                .collect();
+            let total = messages.len() as u32;
             let mut next = session
                 .artifact_parts_sent
                 .get(&realm)
@@ -1219,15 +1423,12 @@ pub(crate) fn serve_artifacts(
                     realm = %realm,
                     client = ?session.client,
                     total,
+                    statement = on,
                     "the artifact is served to a session that draws the realm"
                 );
             }
             while next < total && budget > 0 {
-                let bytes = if next == 0 {
-                    &cache.head
-                } else {
-                    &cache.parts[(next - 1) as usize]
-                };
+                let bytes = messages[next as usize];
                 push_bulk(
                     outbox,
                     session.client,

@@ -20719,6 +20719,85 @@ players, and the picture pass reads the same sessions.
 - NOT RUN: HR5's coverage; the cluster gates (B74). Of the demand login's tests only the first ran with this build; the
   others fail with the older builds too (§3.118 item 7 (f)).
 
+### 3.121 PH85: the second move onto the new `perf` — one merge, three conflicts (2026-12-23; ruling PH85; the track's decisions under PH30; NOT A RULING; COMMITTED AND PUSHED on PH85's word)
+
+NOT A RULING. COMMITTED AND PUSHED on PH85's word. The owner's word (PH85) covers the merge, its checks, its commit and
+its push. Each fact here is RUN, unless it says otherwise. The commit of PH84 is `c816025b`.
+
+**1. What the merge brings.**
+- `perf` at `555872a9` is nine commits past the merge base `e2e78889`: rulings B407 to B426 (the weather's look, the
+  dust's design, the far canopy's cure, the clouds' far and near form with the climate record's version 15, the forests'
+  wave and the straight line from orbit). It changed 110 files, and the track changed 308 since the same base. 16 files
+  changed on both sides: 13 merged with no conflict, and 3 conflicted (item 2). A comparison of the merged text with
+  both sides shows that each of the 13 holds exactly both changes.
+- It changes no wire arm, no field and no minor: `PROTO_MINOR` 54 and the floor 50 stay. It changes no file of the
+  crossing, of the law, of the wire, of the node or of the network.
+- ★ THE GROUND'S DELIVERY CHANGED ON BOTH SIDES. `perf` cures a climate record that lands after a player is logged in.
+  At the planet's shard each source of the ground has its own number, and a gateway that was answered from an earlier
+  source is answered again. The gateway holds each statement of a ground whole, by its number, and sends a client only
+  the groups that changed. The client puts a changed group in place of the one that it holds. The shard solves no fine
+  tile before it knows its climate, and it makes a tile's far words as it finishes the tile.
+
+Example: a pilot logs in on the home planet while the planet's shard still computes the climate. Before, the pilot stood
+on bare ground under a clear sky until a later login. Now the forest, the clouds and the snow come some minutes later,
+with no new login (`perf`'s own reading in the game; NOT RUN again here).
+
+**2. The three conflicts and their cures** (the track's decisions under PH30).
+- `crates/bins/src/body_start.rs`: both sides kept. First the track's record that no ground comes any more (PH24), then
+  `perf`'s one door for the climate (`arm_climate`).
+- `crates/connection-plane/src/gateway/artifact.rs`: `perf`'s statements take the place of the one stream, and each of
+  their two serves asks for the room of the client's line, as F8-15a's part (n) and F8-15c wrote it. `perf`'s second
+  serve of a group after a lost part is left out: F8-15a took that loss away, because a client's lane loses no part
+  while its connection stands, and a new connection is a new session.
+- `crates/connection-plane/src/gateway/tests.rs`: the track's side. The text of a refusal names the floor that the wire
+  crate states, not a number that the test holds.
+
+**3. The tests.**
+- One test of `perf` lost its second half, the group that starts over after a lost part, because that path is gone. Its
+  name follows: `a_client_whose_statement_is_unknown_gets_both_late_groups`. No other test changed, and no tolerance
+  changed.
+- ★ CURED BY `perf`: the three tests of the client's disk cache that FAILED since B399 (D-PHYS-1 (lllll)), and the
+  client's one red test of the water sheet (the terrain track's). All of them PASS on the merged text.
+
+**4. The predictions, written before the runs, and the runs** (PH-Q14; B74's targeted runs, the debug build).
+- Prediction 1, the text compiles with the three conflicts and small edits: PASS. The nine crates, the client's crates,
+  the programs with their test features and every example compile.
+- Prediction 2, vd-connection-plane, 359 tests: PASS (355, and `perf`'s 4; 3 readings ignored).
+- Prediction 3, vd-sim, 1 037 tests: PASS (1 034, and `perf`'s 3; the four slow ones with them).
+- Prediction 4, the crates that `perf` did not touch: PASS (vd-core 428, vd-wire 114, vd-node 363, vd-harness 132,
+  vd-io-prod 210).
+- Prediction 5, vd-client, 595 tests PASS and the sheet's one FAILS as registered: FAILED AS WRITTEN, on the good side.
+  All 596 PASS (item 3).
+- Prediction 6, vd-tests whole: PASS as predicted. 248 tests pass. The matrix has 70 passes and M4 (f) as registered,
+  `frame_conversion_e2e` its 2 registered reds, the fences 12 and the sweep's program 40. The crossing programs run
+  again with the lanes' order of the shipped network: 149 pass, and M4 (f) alone FAILS.
+- Prediction 7, vd-bins' library (the launcher, the addresses, the body's start, the ground's boot, the disk cache):
+  PASS, 81 tests, the disk cache's nine among them. Left out: the one test that solves a whole moon in the debug build.
+- Prediction 8, clippy with warnings as errors on the nine crates: clean.
+- Prediction 9, the process programs PASS as on `c816025b`: PASS. 15 programs pass whole, 46 tests: process_parity,
+  login_after_kill, orchestrator_crash, client_load, outbox_sigkill_restart, shard_outbox_replay, boot_mesh_and_replay,
+  boot_guard, peer_resolver_wiring, probe_endpoints, sigterm_drain, boot_counter_crashloop, dev_cluster_smoke,
+  rlm_proc_spawn_smoke and rlm_kill9_spawn. `cloud_preflight_process` has 5 passes and the 2 reds that its build folder
+  makes: the folder stood under the temporary folder, and the program refuses a store there, as it must. The demand
+  login (`rlm_demand_login`): another cluster on this Mac held its ports, so it ran in a copy whose two port numbers
+  name another band. Six of its twelve tests ran there, and all six PASS: the login on an empty cluster, the gateway's
+  restart, the hung computer, the live planets, the moving planets and the parked ship. The six others are red since
+  S1.6 (§3.118 item 7 (f)) and did not run.
+- The format: 37 files need a change (the client's, the terrain's, the examples and two of Bevy's), and `perf`'s own
+  copies of them need it too. No other file does.
+
+**5. What the merge changes for a body on the ground** (read in the code; NOT RUN in a cluster).
+- While a planet's shard computes its climate again over a stored world, it solves no fine tile. `perf` measured about
+  eight minutes of that in one start. The stored tiles are served meanwhile. A body waits for its final ground (PH22),
+  so a walker at a login or a parked hull over a tile that is not stored waits until the climate lands. It happens once
+  for each version of the climate record.
+
+**6. What stays open.**
+- F8-15d, the ground for a crowd, changes the same three files (the gateway's, the ship's and the provider's). Its first
+  step is the port onto this text, so its section is §3.122 and not §3.121.
+- NOT RUN: HR5's coverage of the merged code, the cluster gates (B74), a window session, the demand login's six tests
+  that are red since S1.6, and the tests that solve a whole world in the debug build.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

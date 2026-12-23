@@ -55,6 +55,9 @@ const STANDARD_MATERIAL_FLAGS_SPECULAR_TINT_TEXTURE_BIT: u32         = 1u << 19u
 const STANDARD_MATERIAL_FLAGS_METALLIC_ROUGHNESS_RG_BIT: u32         = 1u << 20u;
 // VOXELDUST PATCH (ruling B405, Overcast's wet ground): a surface the rain's wet look leaves as it is — the foliage's cards
 // (Overcast wets only the materials that include its `wet.gdshaderinc`: the ground and what is built; leaves and blades are none).
+// VOXELDUST PATCH (the snow's patchy stages, 2026-12-18): the ground drew the season's snow itself (its photographed stages),
+// so the lying snow's light pass leaves the season's pack out there (`pbr_functions::wet_by_rain`).
+const STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT: u32                   = 1u << 27u;
 const STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT: u32                      = 1u << 28u;
 const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS: u32          = 7u << 29u; // (0b111u << 29u)
 const STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE: u32                 = 0u << 29u;

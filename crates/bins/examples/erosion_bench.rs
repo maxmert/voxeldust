@@ -2074,9 +2074,9 @@ fn main() {
             body,
             artifact.clone(),
             threads,
-            None,
         )
         .expect("the level applies");
+        work.climate().land(None);
         let node = lattice.index(face, k[1] * 8 + 4, k[2] * 8 + 4);
         let d = lattice.direction(node);
         let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;

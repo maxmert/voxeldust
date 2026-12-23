@@ -24,6 +24,10 @@
 //! ([`OutboundBox::bulk_room`]); what has no room waits here, in its order, and nothing is lost. Nothing crosses UPWARD
 //! and no pose leaves this realm (SL2, SL7).
 //!
+//! ★ A LATE RECORD IS ANSWERED AGAIN (2026-12-22): the climate record and the far shares may land after a gateway took
+//! the artifact, under the same digest, and a gateway whose copy is whole asks no more. So each source states its number
+//! ([`TileSource::revision`]), and a gateway that draws the realm and was answered from an earlier source is answered again.
+//!
 //! **Example.** A pilot in a hull in orbit sees the home planet. Her gateway reads the planet's
 //! artifact digest off the planet's look bag (relayed through the star system's window), asks the
 //! planet's shard once, receives the head and the six pyramid levels over a few ticks, and serves
@@ -55,6 +59,9 @@ pub const PYRAMID_PARTS_PER_TICK: usize = 8;
 pub trait TileSource: Send + Sync {
     /// The artifact's digest — what the realm states under `TAG_ARTIFACT`, what a want names.
     fn digest(&self) -> [u64; 2];
+    /// ★ THE SOURCE'S NUMBER: another for every source a provider builds, so a gateway answered from an earlier one — before
+    /// this realm's climate record or its far shares landed — is known and answered again.
+    fn revision(&self) -> u64;
     /// The head, encoded as the wire's `BulkMsg::ArtifactHead`.
     fn head(&self) -> Bytes;
     /// ★ THE REALM'S PARTS in order, ONE LIST the sim pages through (2026-09-22, the coast mask):
@@ -111,14 +118,55 @@ pub struct TileWant {
 }
 
 /// The wants by asking gateway — ONE head want per gateway (a newer want replaces an older,
-/// unfinished one), one tile record per gateway, and ★ one FINE record per gateway (ruling B87: the
-/// views its sessions stated in their last beat, the fine tiles they read, what went to its cache).
+/// unfinished one), one tile record per gateway, ★ one FINE record per gateway (ruling B87: the
+/// views its sessions stated in their last beat, the fine tiles they read, what went to its cache),
+/// and ★ the source each gateway was last answered from ([`TileSource::revision`]).
 #[derive(Resource, Debug, Default)]
 pub struct ArtifactWants(
     pub BTreeMap<NodeId, Want>,
     pub BTreeMap<NodeId, TileWant>,
     pub BTreeMap<NodeId, super::fine_ship::FineGateway>,
+    pub BTreeMap<NodeId, u64>,
 );
+
+impl Want {
+    /// An answer not begun, at `digest`.
+    fn at(digest: [u64; 2]) -> Want {
+        Want {
+            digest,
+            head_sent: false,
+            parts_sent: 0,
+        }
+    }
+}
+
+/// ★ THE GATEWAYS OWED AN ANSWER AGAIN: one that stated a view since the last tick and was not answered from this source
+/// gets a want of its own, and an answer begun from an earlier source starts over from the head. A gateway this shard has
+/// not answered at all (the shard restarted under a gateway that holds the artifact) counts so too: what it holds came from
+/// another process.
+///
+/// **Example.** The gateway takes the home planet while its climate is still computed; the record lands 40 s later, and the
+/// next view the gateway states brings it the head and the parts again, the record's 44 among them.
+fn answer_again(
+    source: &dyn TileSource,
+    heads: &mut BTreeMap<NodeId, Want>,
+    tiles: &BTreeMap<NodeId, TileWant>,
+    answered: &BTreeMap<NodeId, u64>,
+) {
+    let revision = source.revision();
+    for (gateway, want) in tiles {
+        if !want.views.is_empty() & (answered.get(gateway) != Some(&revision)) {
+            heads
+                .entry(*gateway)
+                .or_insert_with(|| Want::at(source.digest()));
+        }
+    }
+    for (gateway, want) in heads {
+        if want.head_sent & (answered.get(gateway) != Some(&revision)) {
+            *want = Want::at(want.digest);
+        }
+    }
+}
 
 /// ★ THE WANT ARRIVES (`GatewayToShard::ArtifactWant`): recorded for this realm, refused for any
 /// other (the gateway asked the wrong shard — counted, never guessed at).
@@ -148,14 +196,7 @@ pub(crate) fn on_artifact_want(
     // A head want starts the gateway's tile records over: its cache is new.
     wants.1.remove(&from);
     wants.2.remove(&from);
-    wants.0.insert(
-        from,
-        Want {
-            digest,
-            head_sent: false,
-            parts_sent: 0,
-        },
-    );
+    wants.0.insert(from, Want::at(digest));
     stats.artifact_wants_received += 1;
 }
 
@@ -183,9 +224,11 @@ pub(crate) fn emit_artifact(
     // 96 ms a tick — five times its budget — from the tick its artifact landed, with no want at
     // all; the source's parts are the wire's own bytes, and the bins source now holds them once.
     let digest = source.digest();
+    let ArtifactWants(heads, tiles, _, answered) = &mut *wants;
+    answer_again(source, heads, tiles, answered);
     let mut parts: Option<Vec<Bytes>> = None;
     let mut done: Vec<NodeId> = Vec::new();
-    for (gateway, want) in &mut wants.0 {
+    for (gateway, want) in heads.iter_mut() {
         if want.digest != digest {
             stats.artifact_wants_stale += 1;
             done.push(*gateway);
@@ -202,6 +245,7 @@ pub(crate) fn emit_artifact(
                 source.head(),
             );
             want.head_sent = true;
+            answered.insert(*gateway, source.revision());
             stats.artifact_heads_sent += 1;
         }
         let mut next = want.parts_sent.min(parts.len());
@@ -223,13 +267,13 @@ pub(crate) fn emit_artifact(
         }
     }
     for gateway in done {
-        wants.0.remove(&gateway);
+        heads.remove(&gateway);
     }
     // ★ THE VIEWERS' TILES (the one tile path): every view a gateway stated reaches the tiles
     // the source's own rule names; the ones not yet sent to that gateway queue, nearest first,
     // and go out four a tick on the realm audience, each once per gateway.
     let mut stale_views: Vec<NodeId> = Vec::new();
-    for (gateway, want) in &mut wants.1 {
+    for (gateway, want) in tiles.iter_mut() {
         let views = std::mem::take(&mut want.views);
         for view in views {
             for tile in source.tiles_under(view.dir, view.radial_m) {
@@ -274,7 +318,7 @@ pub(crate) fn emit_artifact(
         }
     }
     for gateway in stale_views {
-        wants.1.remove(&gateway);
+        tiles.remove(&gateway);
     }
 }
 

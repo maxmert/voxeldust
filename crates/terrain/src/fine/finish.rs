@@ -508,50 +508,37 @@ pub fn finished_square_planes(
     planes: &[[Option<&Field>; 9]],
     geom: LevelGeom,
 ) -> Option<(Field, Vec<Field>)> {
-    let p = prepare(block, geom)?;
-    drawn_planes(&p, block, planes, geom)
+    finished_ring(block, planes, geom, 0)
 }
 
-/// ★ THE FINISHED GROUND ROUND THE SQUARE (ruling B377 §3, the run-on fold's halo): [`finished_square_planes`]'s heights and
-/// planes, and the heights the same cuts draw over the square and `ring` cells past each of its sides
-/// ([`super::stitch::draw_over`]) — past the square the neighbours' own finished ground, since their finish draws the same cuts
-/// there (this module's decisive test: every side read across into its neighbour draws the neighbour's finished heights).
-/// `None` as [`finished_square_planes`].
+/// ★ THE FINISHED GROUND ROUND THE SQUARE (ruling B377 §3, the run-on fold's halo; ruling B399, the far words' windows):
+/// [`finished_square_planes`]'s heights and planes over the square AND `ring` cells past each of its sides, as the same cuts draw
+/// them ([`super::stitch::draw_over`], [`super::stitch::draw_pick`]) — past the square the neighbours' own finished ground and
+/// planes, since their finish draws the same cuts there (this module's decisive test: every side read across into its neighbour
+/// draws the neighbour's finished heights; within two nodes of a corner where only three tiles meet, each of the three by its own
+/// rule). `None` as [`finished_square_planes`].
 #[must_use]
-pub fn finished_planes_ring(
+pub fn finished_ring(
     block: [Option<(TileKey, &Field)>; 9],
     planes: &[[Option<&Field>; 9]],
     geom: LevelGeom,
     ring: i64,
-) -> Option<(Field, Vec<Field>, Field)> {
-    let p = prepare(block, geom)?;
-    let (heights, drawn) = drawn_planes(&p, block, planes, geom)?;
-    let [x0, y0, ..] = p.square;
-    let rect = [x0 - ring, y0 - ring, x0 + p.side + ring, y0 + p.side + ring];
-    let window = draw_over(p.refs(), &p.cuts, p.square, rect, p.meets);
-    Some((heights, drawn, window))
-}
-
-/// The heights and the planes of a prepared tile ([`finished_square_planes`]).
-fn drawn_planes(
-    p: &Prepared<'_>,
-    block: [Option<(TileKey, &Field)>; 9],
-    planes: &[[Option<&Field>; 9]],
-    geom: LevelGeom,
 ) -> Option<(Field, Vec<Field>)> {
+    let p = prepare(block, geom)?;
     let (key, _) = block[4]?;
     let lv = Level {
         side: geom.side(),
         band: geom.band(),
         n: geom.n,
     };
+    let [x0, y0, ..] = p.square;
     let rect = [
-        p.square[0],
-        p.square[1],
-        p.square[0] + p.side,
-        p.square[1] + p.side,
+        x0 - ring,
+        y0 - ring,
+        x0 + p.side + ring,
+        y0 + p.side + ring,
     ];
-    let heights = draw(p.refs(), &p.cuts, p.square, p.side, p.meets);
+    let heights = draw_over(p.refs(), &p.cuts, p.square, rect, p.meets);
     let mut drawn = Vec::with_capacity(planes.len());
     for plane in planes {
         let mut slots: [Option<(TileKey, &Field)>; 9] = [None; 9];

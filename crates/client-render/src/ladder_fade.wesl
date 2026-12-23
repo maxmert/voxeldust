@@ -45,6 +45,7 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT;
 
 // ★ THE ONE GEOMETRY PASS (the temporal path's T3, route G2; `crate::measure::RenderMeasure::deferred`): the engine runs
 // this shader's stages in its DEFERRED PREPASS too (the material's deferred stages), where the vertex stage also places
@@ -115,9 +116,9 @@ const CDF_POINTS: u32 = 65u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
-// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the eleven kinds
-// the wet ground, the shores, the forest floor and the sea floor add, four a `vec4`).
-const MATERIAL_KIND_VEC4S: u32 = 9u;
+// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants, the eleven kinds the
+// wet ground, the shores, the forest floor and the sea floor add, and the snow's four patchy stages, four a `vec4`).
+const MATERIAL_KIND_VEC4S: u32 = 10u;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
 
@@ -2337,6 +2338,53 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -
 // ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief.rs`): a header (the CPU's render pixel, the deepest hollow, the
 // drawn reach, the star's angular diameter — B187), the frame's node records, each slot's column grid and base map.
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<storage, read> relief: array<vec4<f32>>;
+
+// ★ THE SNOW'S DRIFTS (ruling B407; `snow_floor.rs`, Overcast's `drift.gdshaderinc`): the floor of half-metre cells round the
+// eye — its header (the corner, the plane's two axes with each cell's metres, its up with the cells a side, the margin), then
+// each cell's rise and share — and the ground raised by the drifted snow past Overcast's even layer, in every pass the ground
+// draws, so a drift is the ground's own snow with no edge to float. Faded to nought over the floor's margin.
+@group(constants::MATERIAL_BIND_GROUP) @binding(126) var<storage, read> drift: array<vec4<f32>>;
+
+fn drift_cell(i: u32, j: u32) -> vec2<f32> {
+    let k = j * u32(drift[3].w) + i;
+    let v = drift[8u + k / 2u];
+    return select(v.xy, v.zw, (k & 1u) == 1u);
+}
+
+// The drifted snow's rise at a render-space point (m): the four cells round it blended, faded over the margin; nought off it.
+fn drift_rise(p: vec3<f32>) -> f32 {
+    let corner = drift[0];
+    if corner.w < 0.5 {
+        return 0.0;
+    }
+    let n = drift[3].w;
+    let q = p - corner.xyz;
+    let x = dot(q, drift[1].xyz) / drift[1].w - 0.5;
+    let y = dot(q, drift[2].xyz) / drift[2].w - 0.5;
+    if x < 0.0 || y < 0.0 || x >= n - 1.0 || y >= n - 1.0 {
+        return 0.0;
+    }
+    let i = u32(x);
+    let j = u32(y);
+    let f = vec2<f32>(x - f32(i), y - f32(j));
+    let r = mix(
+        mix(drift_cell(i, j).x, drift_cell(i + 1u, j).x, f.x),
+        mix(drift_cell(i, j + 1u).x, drift_cell(i + 1u, j + 1u).x, f.x),
+        f.y,
+    );
+    let edge = min(min(x, y), min(n - 1.0 - x, n - 1.0 - y));
+    return r * clamp(edge / max(drift[4].x, 1.0), 0.0, 1.0);
+}
+
+// The rise a ground vertex takes (nought on water and on splats, which the drifts never reach).
+@if((GROUND_SURFACE || LIGHT_CASTER || RELIEF) && !WATER_SURFACE && !SPLAT)
+fn ground_drift(p: vec3<f32>) -> f32 {
+    return drift_rise(p);
+}
+@if(!((GROUND_SURFACE || LIGHT_CASTER || RELIEF) && !WATER_SURFACE && !SPLAT))
+fn ground_drift(p: vec3<f32>) -> f32 {
+    return 0.0;
+}
 const RELIEF_SLOTS: u32 = 16u;
 const RELIEF_MAX_NODES: u32 = 4096u;
 const RELIEF_SIDE: u32 = 497u;
@@ -2835,6 +2883,34 @@ fn snow_held_share(tan2: f32, above_m: f32, gain: f32) -> f32 {
     }
     let spread = pow(held, SNOW_COVER_DEPTH_POW) * pow(mu, SNOW_COVER_SLOPE_POW);
     return tanh(min(SNOW_COVER_K * held / spread, 20.0));
+}
+
+// The depth (m) of the snow a slope holds `above_m` over its line ([`snow_held_share`]'s `held`).
+fn snow_held_depth(tan2: f32, above_m: f32, gain: f32) -> f32 {
+    if above_m <= 0.0 {
+        return 0.0;
+    }
+    let hold = max(SNOW_HOLD_M * exp(-SNOW_HOLD_PER_DEG * degrees(atan(sqrt(max(tan2, 0.0))))), SNOW_HOLD_FLOOR_M);
+    return select(hold, min(hold, gain * above_m), gain > 0.0);
+}
+
+// ★ THE SNOW'S COVER AT A POINT (the weather's patchy stages, 2026-12-18; the weather design §19.3): Niu & Yang 2007 (JGR 112,
+// D21101, eq. 4), the share of a flat ground a snow `d` metres deep hides, `tanh(d / (2.5·z0g·(ρ/ρ_new)^m))` — z0g the ground's
+// roughness length, 0.01 m, ρ_new 100 kg/m³ and m 1.0 their stated values; ρ the pack's bulk density, Sturm et al. 2010's
+// seasonal starting densities (J. Hydrometeorol. 11, 1380: 217–258 kg/m³ over their six classes) at their mean, 240 kg/m³, a
+// named Earth calibration. Beside Helbig's share of a slope ([`snow_held_share`]), which knows no ground finer than the slope:
+// a snow of 1 cm hides 17 % of the ground, 5 cm 68 %, 15 cm 99 %.
+const SNOW_POINT_Z0_M: f32 = 0.01;
+const SNOW_POINT_NEW_KG_M3: f32 = 100.0;
+const SNOW_POINT_POWER: f32 = 1.0;
+const SNOW_PACK_KG_M3: f32 = 240.0;
+
+fn snow_point_share(depth_m: f32) -> f32 {
+    if depth_m <= 0.0 {
+        return 0.0;
+    }
+    let scale = 2.5 * SNOW_POINT_Z0_M * pow(SNOW_PACK_KG_M3 / SNOW_POINT_NEW_KG_M3, SNOW_POINT_POWER);
+    return tanh(min(depth_m / scale, 20.0));
 }
 
 // This material's row of the table.
@@ -3931,8 +4007,12 @@ struct KindsBlend {
 // threshold its share sets, the snow over the cover where its own quantile passes its share of the rest. The bench's switch
 // 262144 shows the kinds in ZONES by the class's second-scale scan instead (`zones`: the rock's and the cover's
 // second-scale quantile and nearness; the owner's other choice of B218's pairs). Five layers at most a pixel.
+// ★ AND THE SNOW'S PATCHY STAGES (the weather's CGAxis scans, 2026-12-18): where the slope holds snow (the snow over the cover by
+// its own height, Helbig's share — today's), a thin snow hides only `s_point` of the ground at a point (Niu & Yang's,
+// [`snow_point_share`]), drawn through the cover kind's photographed stages ([`snow_chain`]); the region's mean is the law's
+// exactly. `s_point` one: today's snow whole (`VD_SNOW_STAGES=0`, a deep pack).
 fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>,
-               dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>) -> KindsBlend {
+               dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>, s_point: f32) -> KindsBlend {
     let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
     let lr1 = kind_layer(u32(max(words.rock_pair.k1, 0)));
     let lr2 = kind_layer(u32(max(words.rock_pair.k2, 0)));
@@ -3941,7 +4021,9 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let ls = i32(fade.layers.w);
     let has_r = lr1 >= 0 && rock >= SHARE_FLOOR;
     let two_r = has_r && lr2 >= 0 && lr2 != lr1 && words.rock_pair.split < 1.0;
-    let has_c = lc1 >= 0 && cover >= SHARE_FLOOR;
+    // The stages over the cover's kind at the point's share (no reads yet); the cover seen through a thin snow too.
+    let ch = snow_chain(u32(max(words.cover_pair.k1, 0)), s_point);
+    let has_c = lc1 >= 0 && (cover >= SHARE_FLOOR || (snow >= SHARE_FLOOR && ch.lo == 0u && ch.u < 1.0));
     let two_c = has_c && lc2 >= 0 && lc2 != lc1 && words.cover_pair.split < 1.0;
     let has_s = ls >= 0 && snow >= SHARE_FLOOR;
     var r1 = none;
@@ -3997,7 +4079,12 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let rest = cover + snow;
     let t = select(0.0, snow / rest, rest > 1.0e-6);
     let sel_s = select(t, share_pick(t, sn.quantile, sn.near), has_s);
-    let w = vec3<f32>(w_r, (1.0 - w_r) * (1.0 - sel_s), (1.0 - w_r) * sel_s);
+    // Inside the snow: the chain's weights (the cover bare, its stages, the snow), the stages read where they show.
+    let in_snow = (1.0 - w_r) * sel_s;
+    let st = stage_reads(ch, in_snow, zc, slot, at, dp, dq, up, haze);
+    let cw = chain_weights(ch, upper_pick(ch, st, sn));
+    let bare_c = (1.0 - w_r) * (1.0 - sel_s) + in_snow * cw.x;
+    let w = vec3<f32>(w_r, bare_c + in_snow * (cw.y + cw.z), in_snow * cw.w);
     // Each kind at its own law colour, the pair shifted so the class's mean is its law-colour mean.
     let law_r1 = layer_law(lr1, words.rock);
     let law_r2 = select(law_r1, layer_law(lr2, words.rock), two_r);
@@ -4005,21 +4092,155 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     let law_c2 = select(law_c1, layer_law(lc2, words.cover), two_c);
     let rock_colour = mix(law_r2, law_r1, sel_r) + words.rock - mix(law_r2, law_r1, rs);
     let cover_colour = mix(law_c2, law_c1, sel_c) + words.cover - mix(law_c2, law_c1, cs);
+    // The cover's slot shows the layer it shows most (its kinds, or a stage where the stage outweighs them).
+    let s1 = in_snow * cw.y;
+    let s2 = in_snow * cw.z;
+    let shown_c = select(select(select(ec2, ec1, sel_c >= 0.5), st.lb, s2 > max(bare_c, s1) && st.lb >= 0), st.la,
+                         s1 > max(bare_c, s2) && st.la >= 0);
     var out = KindsBlend(w, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0,
-                         vec3<i32>(select(er2, er1, sel_r >= 0.5), select(ec2, ec1, sel_c >= 0.5), ls));
-    out.tex = vec3<f32>(select(0.0, w.x, has_r), select(0.0, w.y, has_c), select(0.0, w.z, has_s));
+                         vec3<i32>(select(er2, er1, sel_r >= 0.5), shown_c, ls));
+    let t0 = select(0.0, bare_c, has_c);
+    let t1 = select(0.0, s1, st.la >= 0);
+    let t2 = select(0.0, s2, st.lb >= 0);
+    out.tex = vec3<f32>(select(0.0, w.x, has_r), t0 + t1 + t2, select(0.0, w.z, has_s));
     let rd = mix(r2.deviation, r1.deviation, sel_r);
     let cd = mix(c2.deviation, c1.deviation, sel_c);
     out.rock_c = w.x * rock_colour + out.tex.x * rd;
-    out.cover_c = w.y * cover_colour + out.tex.y * cd;
+    // Each stage at the cover's law colour toward the snow's by its own share, its texture's deviation over it.
+    out.cover_c = bare_c * cover_colour + t0 * cd
+        + s1 * mix(cover_colour, SNOW_ALBEDO, ch.share.x) + t1 * st.a.deviation
+        + s2 * mix(cover_colour, SNOW_ALBEDO, ch.share.y) + t2 * st.b.deviation;
     out.snow_c = w.z * SNOW_ALBEDO + out.tex.z * sn.deviation;
-    out.slope = out.tex.x * mix(r2.slope, r1.slope, sel_r) + out.tex.y * mix(c2.slope, c1.slope, sel_c)
-        + out.tex.z * sn.slope;
-    out.rough = out.tex.x * mix(r2.rough, r1.rough, sel_r) + out.tex.y * mix(c2.rough, c1.rough, sel_c)
-        + out.tex.z * sn.rough;
-    out.occlusion = out.tex.x * mix(r2.occlusion, r1.occlusion, sel_r)
-        + out.tex.y * mix(c2.occlusion, c1.occlusion, sel_c) + out.tex.z * sn.occlusion;
+    out.slope = out.tex.x * mix(r2.slope, r1.slope, sel_r) + t0 * mix(c2.slope, c1.slope, sel_c) + t1 * st.a.slope
+        + t2 * st.b.slope + out.tex.z * sn.slope;
+    out.rough = out.tex.x * mix(r2.rough, r1.rough, sel_r) + t0 * mix(c2.rough, c1.rough, sel_c) + t1 * st.a.rough
+        + t2 * st.b.rough + out.tex.z * sn.rough;
+    out.occlusion = out.tex.x * mix(r2.occlusion, r1.occlusion, sel_r) + t0 * mix(c2.occlusion, c1.occlusion, sel_c)
+        + t1 * st.a.occlusion + t2 * st.b.occlusion + out.tex.z * sn.occlusion;
     return out;
+}
+
+// ★ THE SNOW'S PATCHY STAGES (the weather's CGAxis scans, 2026-12-18; the weather design §19.3): the photographed stages of a
+// thin snow — grass with a little snow (and frozen grass), snow over grass and dirt, snow over a forest's litter, a dark rock's
+// own snowy twin — each its layer's own snow share ([`layer_snow_share`], measured at import), between the kind it lies on
+// (nought) and the snow whole (one). `vd_client::ground_lattice`'s kinds after the sea floor's.
+const KIND_SNOW_GRASS_THIN: u32 = 35u;
+const KIND_SNOW_GRASS_DEEP: u32 = 36u;
+const KIND_SNOW_LITTER: u32 = 37u;
+const KIND_SNOW_ROCK: u32 = 38u;
+const NO_KIND: u32 = 0xffffffffu;
+
+// A layer's own snow share (its header's shown word `z`, `detail::DetailAtlas::set_layers`; nought: no stage).
+fn layer_snow_share(layer: i32) -> f32 {
+    return select(0.0, bitcast<f32>(ground_lattice[u32(fade.layers.x) + u32(max(layer, 0))].z), layer >= 0);
+}
+
+// The stages over a kind, thinner first (`NO_KIND` none): the grass's two over the plants' grounds (the desert's, the tundra's,
+// the grass's, the scrub's, the wet ground's); the dirt's over the bare ground, the soils, the alluvium and the mud; the litter's
+// over the forest floors; the rock's over the rocks, the gravel, the regolith and the shingle. The sands, the salt, the ice and
+// the sea floor's kinds take none (the snow over them by its own height, as before).
+fn snow_stage_kinds(kind: u32) -> vec2<u32> {
+    switch kind {
+        case 18u, 19u, 20u, 21u, 26u: {
+            return vec2<u32>(KIND_SNOW_GRASS_THIN, KIND_SNOW_GRASS_DEEP);
+        }
+        case 6u, 7u, 8u, 9u, 11u, 17u, 24u: {
+            return vec2<u32>(KIND_SNOW_GRASS_DEEP, NO_KIND);
+        }
+        case 22u, 23u, 30u, 31u: {
+            return vec2<u32>(KIND_SNOW_LITTER, NO_KIND);
+        }
+        case 0u, 1u, 2u, 3u, 4u, 5u, 10u, 15u, 29u: {
+            return vec2<u32>(KIND_SNOW_ROCK, NO_KIND);
+        }
+        default: {
+            return vec2<u32>(NO_KIND, NO_KIND);
+        }
+    }
+}
+
+// A region's chain: its stages' kinds and layers (−1 none) and their own snow shares, thinner first; and the segment round the
+// snow's share `s` — its lower and upper stage (0 the bare kind, 1 and 2 the stages, 3 the snow) and the upper one's mean weight
+// `u` in it, so `(1 − u)·f_lo + u·f_hi = s`: the region's mean snow is the law's share exactly.
+struct SnowChain {
+    kind: vec2<u32>,
+    layer: vec2<i32>,
+    share: vec2<f32>,
+    lo: u32,
+    hi: u32,
+    u: f32,
+}
+
+fn snow_chain(kind: u32, s: f32) -> SnowChain {
+    let k = snow_stage_kinds(kind);
+    let l = vec2<i32>(select(-1, kind_layer(k.x), k.x != NO_KIND), select(-1, kind_layer(k.y), k.y != NO_KIND));
+    let f = vec2<f32>(layer_snow_share(l.x), layer_snow_share(l.y));
+    var c = SnowChain(k, l, f, 0u, 3u, s);
+    let has1 = l.x >= 0 && f.x > 0.0 && f.x < 1.0;
+    let has2 = has1 && l.y >= 0 && f.y > f.x && f.y < 1.0;
+    if !has1 {
+        return c;
+    }
+    if s <= f.x {
+        c.hi = 1u;
+        c.u = s / f.x;
+    } else if has2 && s <= f.y {
+        c.lo = 1u;
+        c.hi = 2u;
+        c.u = (s - f.x) / (f.y - f.x);
+    } else {
+        let top = select(f.x, f.y, has2);
+        c.lo = select(1u, 2u, has2);
+        c.u = (s - top) / (1.0 - top);
+    }
+    return c;
+}
+
+// The chain's weights — the bare kind, the first stage, the second, the snow — where the upper stage shows `sel` of the segment.
+fn chain_weights(c: SnowChain, sel: f32) -> vec4<f32> {
+    var w = vec4<f32>(0.0);
+    w[c.lo] = 1.0 - sel;
+    w[c.hi] = w[c.hi] + sel;
+    return w;
+}
+
+// A region's stage reads (where its weight passes the floor): the lower stage read while the segment is not wholly the upper,
+// the upper while it is not wholly the lower; `la`, `lb` the layers shown most (−1 none read).
+struct StageReads {
+    a: LayerRead,
+    b: LayerRead,
+    la: i32,
+    lb: i32,
+}
+
+fn stage_reads(c: SnowChain, region: f32, zone: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>,
+               haze: f32) -> StageReads {
+    let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
+    var r = StageReads(none, none, -1, -1);
+    if region < SHARE_FLOOR {
+        return r;
+    }
+    let one = (c.lo == 1u && c.u < 1.0) || (c.hi == 1u && c.u > 0.0);
+    let two = (c.lo == 2u && c.u < 1.0) || (c.hi == 2u && c.u > 0.0);
+    if one && c.layer.x >= 0 {
+        let k = kind_read(c.layer.x, kind_variant(c.kind.x), zone, slot, at, dp, dq, up, haze);
+        r.a = k.read;
+        r.la = k.layer;
+    }
+    if two && c.layer.y >= 0 {
+        let k = kind_read(c.layer.y, kind_variant(c.kind.y), zone, slot, at, dp, dq, up, haze);
+        r.b = k.read;
+        r.lb = k.layer;
+    }
+    return r;
+}
+
+// The upper stage's share of its segment, shown where its own texture stands highest ([`share_pick`]; the snow's read for the
+// snow).
+fn upper_pick(c: SnowChain, st: StageReads, sn: LayerRead) -> f32 {
+    let q = select(select(sn.quantile, st.b.quantile, c.hi == 2u), st.a.quantile, c.hi == 1u);
+    let near = select(select(sn.near, st.b.near, c.hi == 2u), st.a.near, c.hi == 1u);
+    return share_pick(c.u, q, near);
 }
 
 fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsAt) -> DetailShade {
@@ -4113,10 +4334,17 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
     @if(DETAIL_MAP)
     let season_depth = select(0.0, season_snow_depth(over_ladder, sin_lat), over_ladder > -1.0e29);
     @if(DETAIL_MAP)
-    let snow = max(
-        snow_held_share(tan2, above_line + deposit / max(band_gain, 1e-6), band_gain),
-        snow_held_share(tan2, season_depth, 1.0),
-    );
+    let line_above = above_line + deposit / max(band_gain, 1e-6);
+    // ★ AND EACH AT A POINT BY ITS DEPTH ([`snow_point_share`], the snow's patchy stages; `VD_SNOW_STAGES=0` the before).
+    @if(DETAIL_MAP)
+    let staged = fade.splat.w > 0.5;
+    @if(DETAIL_MAP)
+    let snow = max(snow_held_share(tan2, line_above, band_gain), snow_held_share(tan2, season_depth, 1.0));
+    // The point's share under the deeper of the two held snows (Helbig decides where it lies, Niu & Yang how much of the ground
+    // it hides there); one before (`VD_SNOW_STAGES=0`).
+    @if(DETAIL_MAP)
+    let s_point = select(1.0, snow_point_share(max(snow_held_depth(tan2, line_above, band_gain),
+                                                   snow_held_depth(tan2, season_depth, 1.0))), staged);
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
@@ -4124,7 +4352,7 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
     @if(DETAIL_MAP)
     let rock = (slope_part + (1.0 - slope_part) * words.exposure) * (1.0 - snow);
     @if(DETAIL_MAP)
-    var ground = words.rock * rock + SNOW_ALBEDO * snow + words.cover * (1.0 - rock - snow);
+    var ground = words.rock * rock + SNOW_ALBEDO * snow * s_point + words.cover * (1.0 - rock - snow * s_point);
     // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
@@ -4202,7 +4430,7 @@ fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsA
             occlusion = tex.x * read_r.occlusion + tex.y * read_c.occlusion + tex.z * read_s.occlusion;
         } else {
             let b = kinds_blend(words, rock, cover, snow, slot, at, at_dx, at_dy, up, haze,
-                                vec4<f32>(m_rock.quantile, m_rock.near, m_cover.quantile, m_cover.near));
+                                vec4<f32>(m_rock.quantile, m_rock.near, m_cover.quantile, m_cover.near), s_point);
             w = b.w;
             tex = b.tex;
             rock_c = b.rock_c;
@@ -4867,7 +5095,9 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     var out: VertexOutput;
     let p = relief_node_point(vertex.instance_index, vertex.position);
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-    let world = (world_from_local * vec4<f32>(p.local, 1.0)).xyz;
+    let lying = (world_from_local * vec4<f32>(p.local, 1.0)).xyz;
+    // ★ The drifted snow's rise (B407), along the point's radial.
+    let world = lying + normalize(lying - table.centre.xyz) * ground_drift(lying);
     out.world_position = vec4<f32>(world, 1.0);
     out.position = position_world_to_clip(world);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(p.normal, vertex.instance_index);
@@ -4952,6 +5182,10 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     out.world_position = vec4<f32>(out.world_position.xyz - out.world_normal * give, 1.0);
     @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT)
     out.position = position_world_to_clip(out.world_position.xyz);
+    // ★ THE SNOW'S DRIFTS (ruling B407): the ground raised along its radial by the drifted snow past the even layer.
+    let drift_up = ground_drift(out.world_position.xyz);
+    out.world_position = vec4<f32>(out.world_position.xyz + radial * drift_up, 1.0);
+    out.position = select(out.position, position_world_to_clip(out.world_position.xyz), drift_up != 0.0);
     // ★ THE SURFACE HANDS OVER WITH THE SHAPE (ruling B75 item 4): the rock by the same blend as the shade, the height
     // by the same blend as the position, and the snow over the realm's line at that height — on the latitude's sine,
     // the radial's part along the body's spin axis (`vd_terrain::surface::POLE_AXIS`, carried by the band table). The
@@ -5082,6 +5316,9 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     // still eye).
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS && GROUND_SURFACE && DETAIL_MAP && !SPLAT)
     out.previous_world_position = vec4<f32>(out.previous_world_position.xyz - step_turn(out.world_normal * give), 1.0);
+    // The drifts' rise in last frame too (the floor stands in the world).
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4<f32>(out.previous_world_position.xyz + step_turn(radial * drift_up), 1.0);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
     var handed = ground_output(out);
@@ -5297,6 +5534,11 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     @if(DETAIL_MAP)
     let detail = detail_shade(in, bench_dp, bench_dq);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // ★ THE GROUND DRAWS THE SEASON'S SNOW ITSELF (the snow's patchy stages): the light pass's lying snow leaves the pack out.
+    @if(DETAIL_MAP)
+    if fade.splat.w > 0.5 {
+        pbr_input.material.flags |= STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT;
+    }
     // ★ THE PAINT IS THE COLOUR (ruling B75 item 4): the engine multiplied it by the material's own colour, which stays
     // the look of a mesh with no surface.
     @if(GROUND_SURFACE && !DETAIL_MAP)
@@ -5573,7 +5815,7 @@ fn light_term_flag(p: vec4<f32>, geometric: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(0.4, 0.4, 0.0);
     }
     @if(ATMOSPHERE)
-    if dot(L, debug_views::cloud_shadow.sun.xyz) > 0.99999 {
+    if dot(L, debug_views::cloud_shadow.light.xyz) > 0.99999 {
         let column = cloud_shadow_optical_depth(
             debug_views::cloud_shadow,
             debug_views::cloud_shadow_texture,

@@ -1,7 +1,7 @@
 //! ★ THE RUN-ON FOLD'S SIZE (ruling B377 §6.3, SL6's honest size): the coded bytes the run-on fold adds to a 128 m tile's far
 //! copies (levels 2–5) and to its whole record, level by level, on REAL solved ground — the 128 m tiles' finished level 0 a
 //! client's disk cache keeps (`vd_bins::disk_cache`, one record a level; never a realm store): every tile whose eight neighbours'
-//! level 0 the cache holds on the same face, its window routed as the planet's shard routes it (`finish_water_runon`: the tile's
+//! level 0 the cache holds on the same face, its window routed as the planet's shard routes it (`FinishedRound::runon_fold`: the tile's
 //! finished square and [`HALO`] cells of its neighbours' finished ground round it, `square_fold`), its levels' water as the shard
 //! folds it (`class_mean_levels`, `water_mean_levels`). With no cache, a deterministic synthetic tile (fractal relief with its pits
 //! filled, so it drains) — said so on the output.

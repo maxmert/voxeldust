@@ -1,6 +1,7 @@
 import package::render::{
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    pbr_types::{STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT},
+    pbr_types::{STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT, STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT,
+                STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT},
 };
 
 // Maximum of 8 bits available
@@ -12,6 +13,8 @@ const DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT: u32  = 1u << 2u;
 const DEFERRED_FLAGS_WATER_COAT_BIT: u32            = 1u << 3u;
 // VOXELDUST PATCH (ruling B405): the rain's wet look leaves the pixel as it is (`STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT`).
 const DEFERRED_FLAGS_RAIN_DRY_BIT: u32              = 1u << 4u;
+// VOXELDUST PATCH (the snow's patchy stages): the ground drew the season's snow itself (`STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT`).
+const DEFERRED_FLAGS_GROUND_SNOW_BIT: u32           = 1u << 5u;
 
 fn deferred_flags_from_mesh_material_flags(mesh_flags: u32, mat_flags: u32) -> u32 {
     var flags = 0u;
@@ -19,6 +22,7 @@ fn deferred_flags_from_mesh_material_flags(mesh_flags: u32, mat_flags: u32) -> u
     flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) * DEFERRED_FLAGS_FOG_ENABLED_BIT;
     flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) * DEFERRED_FLAGS_UNLIT_BIT;
     flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT) != 0u) * DEFERRED_FLAGS_RAIN_DRY_BIT;
+    flags |= u32((mat_flags & STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT) != 0u) * DEFERRED_FLAGS_GROUND_SNOW_BIT;
     return flags;
 }
 
@@ -29,6 +33,7 @@ fn mesh_material_flags_from_deferred_flags(deferred_flags: u32) -> vec2<u32> {
     mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_FOG_ENABLED_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_UNLIT_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
     mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_RAIN_DRY_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_RAIN_DRY_BIT;
+    mat_flags |= u32((deferred_flags & DEFERRED_FLAGS_GROUND_SNOW_BIT) != 0u) * STANDARD_MATERIAL_FLAGS_GROUND_SNOW_BIT;
     return vec2(mesh_flags, mat_flags);
 }
 

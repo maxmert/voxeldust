@@ -51,12 +51,13 @@ pub enum SolveReason {
     FarShares,
 }
 
-/// ★ WHAT A JOB LANDED (ruling B109): its wall time, and whether a new world landed with it (a solve) or only the wind
-/// of the world the store already held.
+/// ★ WHAT A JOB LANDED (ruling B109): its wall time, whether a new world landed with it (a solve) or only facts of the world
+/// the store already held, and whether the world's climate came with it — every job's does but the far shares' fold's alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Landed {
     pub millis: u64,
     pub new_artifact: bool,
+    pub climate: bool,
 }
 
 /// The artifact's state on this shard.
@@ -263,7 +264,8 @@ impl ArtifactBoot {
             store.commit();
         }
         // A fold alone leaves the climate it read as it is held.
-        if !std::mem::take(&mut self.far_only) {
+        let climate = !std::mem::take(&mut self.far_only);
+        if climate {
             self.wind = done.wind.map(Arc::new);
             self.rows = done.rows.map(Arc::new);
         }
@@ -271,6 +273,7 @@ impl ArtifactBoot {
         Some(Landed {
             millis: done.millis,
             new_artifact,
+            climate,
         })
     }
 
@@ -311,11 +314,19 @@ impl ArtifactBoot {
     }
 
     /// ★ Whether the worker folds the far shares alone (ruling B247 item 3): the artifact ship waits the few seconds the
-    /// fold takes, so every gateway's first head already counts the far record's parts — a head served before them is
-    /// held by the gateway until it forgets the realm.
+    /// fold takes, so every gateway's first head already counts the far record's parts, and the coast's stream goes out
+    /// once — a head served before them brings the whole stream a second time (`TileSource::revision`).
     #[must_use]
     pub fn far_owed(&self) -> bool {
         self.solving == Some(SolveReason::FarShares)
+    }
+
+    /// ★ Whether the world is held and its climate is still being computed (a store kept before this build's record): the
+    /// ground is served as it is stored, and what reads the climate waits for it — the fine tiles' solves above all, whose
+    /// channels carry each season's water (`crate::body_start::arm_climate`).
+    #[must_use]
+    pub fn climate_owed(&self) -> bool {
+        self.solving == Some(SolveReason::SeaWind)
     }
 }
 
@@ -355,7 +366,8 @@ mod tests {
             landed,
             Landed {
                 millis: 0,
-                new_artifact: true
+                new_artifact: true,
+                climate: true
             }
         );
         assert!(!boot.solving());
@@ -391,12 +403,14 @@ mod tests {
         .expect("begins");
         assert_eq!(lost.solving, Some(SolveReason::FarShares));
         assert!(lost.far_owed());
+        assert!(!lost.climate_owed());
         assert!(lost.far().is_none());
         assert_eq!(
             lost.poll(Some(&mut store)),
             Some(Landed {
                 millis: 0,
-                new_artifact: false
+                new_artifact: false,
+                climate: false
             })
         );
         assert_eq!(lost.far().map(|f| f.as_slice()), Some(far.as_slice()));
@@ -495,7 +509,10 @@ mod tests {
             &words,
             Box::new(InlineWorker::default()),
         );
-        assert!(refused.err().expect("refused").contains("missing the tile"));
+        assert_eq!(
+            refused.err().expect("refused"),
+            "the stored artifact holds the rock record of 23 tiles of 24"
+        );
         // 5. No store: solved, nothing written.
         let mut none =
             ArtifactBoot::begin(None, 7, &moon, &words, Box::new(InlineWorker::default()))

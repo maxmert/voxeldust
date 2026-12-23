@@ -1,10 +1,10 @@
 //! ★ THE FAR WORDS FROM THE STORED TILES (ruling B399, SL6: "Yes, replace run-on (Recommended)"): reads a body's realm store (the
 //! cluster down) and, for every stored 128 m tile — finished or far copies, under this build's input word — computes its far words at
-//! its far copies' levels (`vd_terrain::plants::far_words::tile_words`: the canopy law over each cell's run-on classes, the bare rock
-//! placed by the soil law, the rock by the outcrop rule) and keeps them as the tile's `FineForm::FarWords` row, which the planet's
-//! shard sends in place of the run-on fold. The soil law's window reads each tile's neighbours' cells (across a face's edge in the
-//! face they fall on) from a bounded book of the tiles round the batch. On every core: the main thread reads and writes the store,
-//! the workers compute.
+//! its far copies' levels (`vd_terrain::plants::far_words::tile_words`: the canopy law over each cell's own routed run-on, the bare
+//! rock placed by the soil law, the rock by the outcrop rule) and keeps them as the tile's `FineForm::FarWords` row, which the
+//! planet's shard sends in place of the run-on fold. The routing and the soil law's window read each tile's neighbours' cells (across
+//! a face's edge in the face they fall on) from a bounded book of the tiles round the batch. On every core: the main thread reads and
+//! writes the store, the workers compute.
 //!
 //! The body is the home planet unless `--planet <seed>` names another planet of the home system (the same code for every body).
 //!
@@ -14,7 +14,15 @@
 //! same cells — folded up to the far levels, so rung 9 draws the fold of what rungs 7–8 draw (B227); a tile with only far copies
 //! keeps its copy's 512 m law. (`--copies`: every tile from its copy, as before; `--finished-only`: the finished tiles alone.)
 //!
-//! (`--window face,tx0,ty0,tx1,ty1` one face's tiles alone.)
+//! (`--window face,tx0,ty0,tx1,ty1` one face's tiles alone. A pass of hours: `--stop-file PATH` ends it after the batch under way
+//! when that file stands, `--from N` goes on from the list's Nth tile, `--resume` leaves the tiles that hold this version.)
+//! (`--take PATH`: a copy of this store on which the pass has run while the game went on with this one: every tile whose record and
+//! whose neighbours' records stand in the same forms in both takes its row from there, the others are computed — minutes, not hours.)
+//! (`--compare`: each finished tile's words by both laws; `--areas PATH`: the counts the far copies' area table is made of.)
+//! (`--at-finish`: ★ THE PLANET'S SHARD MAKES A TILE'S WORDS AS IT FINISHES IT (2026-12-22), so this pass is for the tiles of older
+//! stores and for a new version of the words; the mode checks the two against each other — each finished tile whose nine raw tiles are
+//! stored, finished again as the shard finishes it, its row against this tool's from the finished tiles round it; nothing kept.)
+//! (`--same`: with `--dry`, each row against the store's own: a store made by another build of the same version holds this build's bytes.)
 //! `VD_REALM_STORE=<store> cargo run --release -p vd-bins --example far_words [-- --planet <seed>] [-- --limit N] [-- --dry]`
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,13 +31,19 @@ use std::time::Instant;
 use vd_core::pose::RealmId;
 use vd_seed::bend::Face;
 use vd_sim::io::Store as _;
-use vd_sim::stub::built_store::{FineAt, FineForm, fine_word_range, read_fine_record, write_fine_record};
+use vd_sim::stub::built_store::{
+    FineAt, FineForm, fine_word_range, read_fine_record, write_fine_record,
+};
 use vd_terrain::fine::l1::TileKey;
 use vd_terrain::fine::level::{FineLevel, LevelGeom};
 use vd_terrain::fine::read::FineBook;
-use vd_terrain::fine::stitch::MISSING;
-use vd_terrain::fine::tile::{WaterLevels, decode_water_levels_runon, decode_water_range_runon, input_word_of};
-use vd_terrain::plants::far_words::{FirstLevel, WORDS_LO, encode_tile, soil_margin, tile_words};
+use vd_terrain::fine::tile::{
+    WaterLevels, decode_raw_water, decode_water_levels, decode_water_range, finish_round,
+    input_word_of,
+};
+use vd_terrain::plants::far_words::{
+    WORDS_LO, copy_words, encode_tile, finished_words, words_at_finish, words_ring,
+};
 
 const UNIVERSE: u64 = vd_bins::DEV.universe_seed;
 
@@ -60,40 +74,200 @@ fn stored(store: &vd_io_prod::store::RedbStore, form: FineForm, input: u64) -> B
     out
 }
 
-/// A tile's far levels (from [`WORDS_LO`]), its first level's run-on classes, and a finished tile's whole levels (from nought).
+/// A tile's far levels (from [`WORDS_LO`]) and a finished tile's whole levels (from nought).
 struct Far {
     copies: WaterLevels,
-    classes: Option<Vec<[u32; vd_terrain::fine::runon::CLASSES]>>,
     whole: Option<WaterLevels>,
 }
 
 /// A stored record's far levels: a finished record's from [`WORDS_LO`] (and all of them), a range record's from it.
 fn far_levels(bytes: &[u8], finished: bool) -> Option<Far> {
-    let (lo, mut levels, mut fold) = if finished {
-        let (_, levels, fold) = decode_water_levels_runon(bytes, FineLevel::L1)?;
-        (0u32, levels, fold)
+    let (lo, mut levels) = if finished {
+        let (_, levels) = decode_water_levels(bytes, FineLevel::L1)?;
+        (0u32, levels)
     } else {
-        let (_, lo, levels, fold) = decode_water_range_runon(bytes, FineLevel::L1)?;
-        (lo, levels, fold)
+        let (_, lo, levels) = decode_water_range(bytes, FineLevel::L1)?;
+        (lo, levels)
     };
     let whole = finished.then(|| levels.clone());
     let cut = WORDS_LO.checked_sub(lo)? as usize;
     levels.heights.drain(..cut);
     levels.level.drain(..cut);
     levels.wet.drain(..cut);
-    fold.drain(..cut.min(fold.len()));
-    let classes = fold.into_iter().next().flatten();
     (!levels.heights.is_empty()).then_some(Far {
         copies: levels,
-        classes,
         whole,
     })
 }
 
-/// `--compare`: a finished tile's level-2 words from its 128 m cells (`fine`) against its copy's, over the land.
+/// How many of a tile's eight neighbours the book holds from their 128 m cells.
+fn whole_neighbours(book: &FineBook, key: TileKey, geom: LevelGeom) -> usize {
+    let whole = 1i64 << geom.ts;
+    let (x0, y0) = (i64::from(key.tx) * whole, i64::from(key.ty) * whole);
+    let edges = [-1, whole / 2, whole];
+    edges
+        .iter()
+        .flat_map(|dy| edges.iter().map(move |dx| (*dx, *dy)))
+        .filter(|&(dx, dy)| {
+            (dx, dy) != (whole / 2, whole / 2)
+                && book.sample_at(key.face, 0, x0 + dx, y0 + dy).is_some()
+        })
+        .count()
+}
+
+/// What `--at-finish` reads: the store's tiles and the laws of its world.
+struct AtFinish<'a> {
+    store: &'a vd_io_prod::store::RedbStore,
+    at_of: &'a dyn Fn(FineForm, &TileKey) -> FineAt,
+    finished: &'a BTreeSet<TileKey>,
+    geom: LevelGeom,
+    /// The body's empty 128 m book.
+    book: &'a FineBook,
+    field: &'a (dyn Fn() -> vd_terrain::plants::field::LawField<'a> + Sync),
+    rules: (
+        &'a (dyn vd_terrain::structure::outcrop::ColumnField + Sync),
+        &'a vd_terrain::structure::OutcropLaws,
+    ),
+}
+
+/// `--at-finish`: each of `tiles` whose nine raw tiles are stored, finished again as the planet's shard finishes it, its words' row
+/// against this tool's own, made from the finished tiles round it. Said apart for the tiles whose neighbours are all finished: there
+/// both read the same ground, so the rows are the same bytes; elsewhere the tool's window has gaps the finish does not.
+fn check_at_finish(of: &AtFinish<'_>, tiles: &[TileKey], threads: usize) {
+    let (geom, field, (columns, outcrop)) = (of.geom, of.field, of.rules);
+    let bytes = |form, key: &TileKey| {
+        read_fine_record(of.store, &(of.at_of)(form, key))
+            .ok()
+            .flatten()
+    };
+    let (mut whole, mut parted, mut other_ground) = ((0usize, 0usize), (0usize, 0usize), 0usize);
+    let (mut finish_s, mut fold_s, mut words_s) = (0.0f64, 0.0f64, 0.0f64);
+    for batch in tiles.chunks(threads) {
+        // The tiles' raw blocks and the finished tiles round them, read here; the rows made on the workers.
+        let read: Vec<_> = batch
+            .iter()
+            .filter_map(|key| {
+                let around = vd_terrain::fine::finish::block_keys(*key, geom);
+                let raws: Vec<Option<_>> = around
+                    .iter()
+                    .map(|k| {
+                        k.and_then(|k| {
+                            Some((k, decode_raw_water(&bytes(FineForm::Raw, &k)?, k, geom)?))
+                        })
+                    })
+                    .collect();
+                if around
+                    .iter()
+                    .zip(&raws)
+                    .any(|(k, r)| k.is_some() & r.is_none())
+                {
+                    return None;
+                }
+                let mut book = of.book.clone();
+                for k in around.iter().flatten().filter(|k| of.finished.contains(k)) {
+                    let (_, levels) =
+                        decode_water_levels(&bytes(FineForm::Finished, k)?, FineLevel::L1)?;
+                    book.insert_water_from(*k, 0, levels);
+                }
+                let all = around.iter().flatten().all(|k| book.holds(*k));
+                Some((*key, raws, book, all))
+            })
+            .collect();
+        let rows: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = read
+                .iter()
+                .map(|(key, raws, book, all)| {
+                    s.spawn(move || {
+                        let slots =
+                            std::array::from_fn(|k| raws[k].as_ref().map(|(t, f)| (*t, &f[0])));
+                        let plane = |p: usize| {
+                            std::array::from_fn(|k| raws[k].as_ref().map(|(_, f)| &f[p]))
+                        };
+                        let ring = words_ring(1usize << geom.shift) as i64;
+                        let t = Instant::now();
+                        let round = finish_round(slots, plane(1), plane(2), geom, ring)?;
+                        let finish_s = t.elapsed().as_secs_f64();
+                        let t = Instant::now();
+                        std::hint::black_box(round.runon_fold());
+                        let fold_s = t.elapsed().as_secs_f64();
+                        let t = Instant::now();
+                        let mut law = field();
+                        let row = words_at_finish(&mut law, (columns, outcrop), &round)?;
+                        let words_s = t.elapsed().as_secs_f64();
+                        // The stored tile, finished on its day: the same ground, or the raw tiles were solved again since.
+                        let same = (0..geom.side() * geom.side()).all(|c| {
+                            let (x, y) = (
+                                i64::from(key.tx) * geom.side() + (c & (geom.side() - 1)),
+                                i64::from(key.ty) * geom.side() + (c >> geom.ts),
+                            );
+                            book.sample0(key.face, x, y)
+                                == Some(round.levels.heights[0][c as usize])
+                        });
+                        let copies = round.levels.from_level(WORDS_LO);
+                        let tools = finished_words(
+                            &mut law,
+                            (columns, outcrop),
+                            (book, *key),
+                            geom,
+                            &round.levels,
+                            &copies,
+                        )?;
+                        Some((
+                            *key,
+                            *all,
+                            same,
+                            encode_tile(&tools, &copies)? == row,
+                            finish_s,
+                            fold_s,
+                            words_s,
+                        ))
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("a worker"))
+                .collect()
+        });
+        for (key, all, same, equal, f, r, w) in rows.into_iter().flatten() {
+            finish_s += f;
+            fold_s += r;
+            words_s += w;
+            if !same {
+                other_ground += 1;
+                continue;
+            }
+            let count = if all { &mut whole } else { &mut parted };
+            count.0 += 1;
+            count.1 += usize::from(equal);
+            if all & !equal {
+                println!("  {key:?}: ANOTHER ROW from the same ground");
+            }
+        }
+    }
+    let n = (whole.0 + parted.0 + other_ground).max(1) as f64;
+    println!(
+        "AT THE FINISH: {} of {} rows the same bytes as this tool's where all the tiles round are finished; {} of {} elsewhere; {} tiles' \
+         raw tiles solved again since. A finish {:.3} s with its ring, its run-on fold {:.3} s, its words {:.3} s",
+        whole.1,
+        whole.0,
+        parted.1,
+        parted.0,
+        other_ground,
+        finish_s / n,
+        fold_s / n,
+        words_s / n
+    );
+}
+
+/// `--compare`: a finished tile's level-2 words from its 128 m cells (`fine`) against its copy's, over the land — with the tile's mean
+/// 512 m slope and how many of its eight neighbours are held whole (a finished tile's routing is cut where they are not).
 fn print_compare(
     field: &mut vd_terrain::plants::field::LawField<'_>,
-    rules: (&dyn vd_terrain::structure::outcrop::ColumnField, &vd_terrain::structure::OutcropLaws),
+    rules: (
+        &dyn vd_terrain::structure::outcrop::ColumnField,
+        &vd_terrain::structure::OutcropLaws,
+    ),
     book: &FineBook,
     key: TileKey,
     geom: LevelGeom,
@@ -101,35 +275,10 @@ fn print_compare(
     fine: &[vd_terrain::plants::far_words::Word],
 ) {
     use vd_terrain::plants::far_words::{BARE, GRASS, TREES};
-    let side = (1usize << geom.ts) >> WORDS_LO;
-    let per = (1usize << geom.shift) >> WORDS_LO;
-    let m = soil_margin(per);
-    let w = side + 2 * m;
-    let (h, wet) = (&f.copies.heights[0], &f.copies.wet[0]);
-    let (x0, y0) = (i64::from(key.tx) * side as i64, i64::from(key.ty) * side as i64);
-    let (mut mh, mut mw) = (vec![0i32; w * w], vec![0i32; w * w]);
-    for y in 0..w {
-        for x in 0..w {
-            let (dx, dy) = (x as i64 - m as i64, y as i64 - m as i64);
-            let own = (dx.clamp(0, side as i64 - 1) + dy.clamp(0, side as i64 - 1) * side as i64) as usize;
-            let z = book.sample_at(key.face, WORDS_LO, x0 + dx, y0 + dy).filter(|z| *z != MISSING);
-            let wt = book.wet_at(key.face, WORDS_LO, x0 + dx, y0 + dy);
-            let (z, wt) = z.zip(wt).unwrap_or((h[own], wet[own]));
-            mh[y * w + x] = if z == MISSING { 0 } else { z };
-            mw[y * w + x] = wt;
-        }
-    }
-    let first = FirstLevel {
-        level: WORDS_LO,
-        heights: h,
-        wet,
-        classes: f.classes.as_deref(),
-        areas: None,
-        margin: (&mh, &mw),
-    };
-    let Some(copy) = tile_words(field, rules, key, geom, &first, &f.copies) else {
+    let Some(copy) = copy_words(field, rules, (book, key), geom, &f.copies) else {
         return;
     };
+    let (h, wet) = (&f.copies.heights[0], &f.copies.wet[0]);
     let land = vd_terrain::plants::far_words::mask(h, wet);
     let (mut n, mut d, mut sums) = (0usize, [0.0f64; 3], [[0.0f64; 3]; 2]);
     for ((a, b), on) in fine.iter().zip(&copy[0]).zip(&land) {
@@ -145,70 +294,71 @@ fn print_compare(
     }
     if n > 0 {
         let k = n as f64;
+        let side = h.len().isqrt();
+        let (mut slope, mut m) = (0.0f64, 0.0f64);
+        for y in 1..side - 1 {
+            for x in 1..side - 1 {
+                let z = |x: usize, y: usize| (h[y * side + x] != vd_terrain::fine::stitch::MISSING).then(|| f64::from(h[y * side + x]) / 4.0);
+                if let (true, Some(z0)) = (land[y * side + x], z(x, y)) {
+                    slope += vd_terrain::plants::sub_areas::slope(z0, [z(x - 1, y), z(x + 1, y), z(x, y - 1), z(x, y + 1)], 512.0);
+                    m += 1.0;
+                }
+            }
+        }
+        let near = whole_neighbours(book, key, geom);
         println!(
-            "COMPARE {:?} {},{} land {n}: trees fine {:.1} copy {:.1} |d| {:.1}; grass {:.1} {:.1} |d| {:.1}; bare {:.1} {:.1} |d| {:.1}",
-            key.face, key.tx, key.ty,
+            "COMPARE {:?} {},{} land {n} slope {:.4} near {near}: trees fine {:.1} copy {:.1} |d| {:.1}; grass {:.1} {:.1} |d| {:.1}; bare {:.1} {:.1} |d| {:.1}",
+            key.face, key.tx, key.ty, slope / m.max(1.0),
             sums[0][0] / k, sums[1][0] / k, d[0] / k, sums[0][1] / k, sums[1][1] / k, d[1] / k, sums[0][2] / k, sums[1][2] / k, d[2] / k
         );
     }
 }
 
-/// ★ A FINISHED TILE'S WORDS FROM ITS OWN 128 m CELLS: the run-on routed over the tile and its neighbours' 128 m cells where the
-/// book holds them (gaps where it does not, as the client's planes route), the soil window over the same cells (the tile's own edge
-/// where nothing is held), the law at every cell, folded up to the copies' levels.
-fn finished_words(
-    field: &mut vd_terrain::plants::field::LawField<'_>,
-    rules: (&dyn vd_terrain::structure::outcrop::ColumnField, &vd_terrain::structure::OutcropLaws),
-    book: &FineBook,
-    key: TileKey,
-    geom: LevelGeom,
-    whole: &WaterLevels,
-    copies: &WaterLevels,
-) -> Option<Vec<Vec<vd_terrain::plants::far_words::Word>>> {
-    use vd_terrain::fine::runon::{HALO, inner_areas};
+/// The area table's classes: the law's own.
+use vd_terrain::plants::sub_areas::{AREAS as AREA_CLASSES, SLOPES};
+/// The areas' bins: eighths of an octave.
+const BINS: usize = 160;
+
+/// ★ `--areas`: one finished tile's 16 m areas under its 512 m cells, counted by the 512 m cell's own routed area and slope — each of
+/// its sixteen 128 m cells read as the finished law reads it (`sub_areas::shares_under` on its own area and slope). The table a far
+/// copy reads is these counts' quantiles over many tiles, so a copy says on average what the finished tile would.
+fn areas_under_copies(book: &FineBook, key: TileKey, geom: LevelGeom, f: &Far) -> Option<Vec<f64>> {
+    use vd_terrain::plants::far_words::level_areas;
+    use vd_terrain::plants::sub_areas::{area_class, ground_at, shares_under, slope_class};
+    let whole = f.whole.as_ref()?;
+    // (A tile at the solved ground's edge routes a cut window: it says nothing of the areas.)
+    if whole_neighbours(book, key, geom) < 8 {
+        return None;
+    }
     let side = 1usize << geom.ts;
-    let (h, wet) = (whole.heights.first()?, whole.wet.first()?);
+    let n = side >> WORDS_LO;
+    let own = level_areas(book, (key, 0), side, geom)?;
+    let far = level_areas(book, (key, WORDS_LO), n, geom)?;
+    let land = vd_terrain::plants::far_words::mask(&whole.heights[0], &whole.wet[0]);
+    let to_16 = 64.0 * f64::from(1u32 << (2 * WORDS_LO));
+    let mut out = vec![0.0f64; SLOPES * AREA_CLASSES * BINS];
     let (x0, y0) = (i64::from(key.tx) * side as i64, i64::from(key.ty) * side as i64);
-    let wn = side + 2 * HALO;
-    let mut win = Vec::with_capacity(wn * wn);
-    for y in 0..wn {
-        for x in 0..wn {
-            let z = book.sample_at(key.face, 0, x0 + x as i64 - HALO as i64, y0 + y as i64 - HALO as i64);
-            win.push(z.filter(|z| *z != MISSING).map_or(f64::NAN, |z| f64::from(z) / 4.0));
+    for (c, on) in land.iter().enumerate() {
+        if !on {
+            continue;
+        }
+        let (x, y) = (c % side, c / side);
+        let (fx, fy) = (x >> WORDS_LO, y >> WORDS_LO);
+        let coarse = ground_at(
+            book,
+            key.face,
+            WORDS_LO,
+            ((x0 >> WORDS_LO) + fx as i64, (y0 >> WORDS_LO) + fy as i64),
+        );
+        let sc = slope_class(coarse.slope);
+        let ac = area_class(far[fy * n + fx] / to_16);
+        let ground = ground_at(book, key.face, 0, (x0 + x as i64, y0 + y as i64));
+        for (w, area) in shares_under(ground, own[c]) {
+            let bin = ((area.max(1.0).log2() * 8.0).floor() as usize).min(BINS - 1);
+            out[(sc * AREA_CLASSES + ac) * BINS + bin] += w;
         }
     }
-    // The areas in 16 m cells, as the client's reading counts them (a 128 m cell holds 64).
-    let to_16 = f64::from(1u32 << (2 * u32::from(geom.level.rung().saturating_sub(FineLevel::L2.rung()))));
-    let areas: Vec<f64> = inner_areas(&win, side, HALO)?.iter().map(|a| a * to_16).collect();
-    let m = soil_margin(1usize << geom.shift);
-    let w = side + 2 * m;
-    let (mut mh, mut mw) = (vec![0i32; w * w], vec![0i32; w * w]);
-    for y in 0..w {
-        for x in 0..w {
-            let (dx, dy) = (x as i64 - m as i64, y as i64 - m as i64);
-            let own = (dx.clamp(0, side as i64 - 1) + dy.clamp(0, side as i64 - 1) * side as i64) as usize;
-            let inside = (0..side as i64).contains(&dx) & (0..side as i64).contains(&dy);
-            let near = (!inside)
-                .then(|| {
-                    let z = book.sample_at(key.face, 0, x0 + dx, y0 + dy)?;
-                    let wt = book.wet_at(key.face, 0, x0 + dx, y0 + dy)?;
-                    (z != MISSING).then_some((z, wt))
-                })
-                .flatten();
-            let (z, wt) = near.unwrap_or((h[own], wet[own]));
-            mh[y * w + x] = if z == MISSING { 0 } else { z };
-            mw[y * w + x] = wt;
-        }
-    }
-    let first = FirstLevel {
-        level: 0,
-        heights: h,
-        wet,
-        classes: None,
-        areas: Some(&areas),
-        margin: (&mh, &mw),
-    };
-    tile_words(field, rules, key, geom, &first, copies)
+    Some(out)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -220,6 +370,13 @@ fn main() {
     // (`--compare`: for each finished tile, its level-2 words by both paths against each other — the trees, grass and bare bytes'
     // mean difference over the land, printed; nothing kept.)
     let compare = args.iter().any(|a| a == "--compare");
+    // (`--areas PATH`: the 16 m areas under the finished tiles' 512 m cells, counted for the far copies' table; nothing kept.)
+    let areas_out = args
+        .iter()
+        .position(|a| a == "--areas")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
+    let areas_sum = std::sync::Mutex::new((vec![0.0f64; SLOPES * AREA_CLASSES * BINS], 0usize));
     let limit = args
         .iter()
         .position(|a| a == "--limit")
@@ -291,6 +448,110 @@ fn main() {
         .filter(|k| !finished_only || finished.contains(k))
         .step_by(every)
         .collect();
+    let at_of = |form: FineForm, key: &TileKey| FineAt {
+        form,
+        input,
+        level: FineLevel::L1.id(),
+        face: key.face.index(),
+        tx: key.tx as u32,
+        ty: key.ty as u32,
+    };
+    // A tile's words row under this build's version, where `store` holds one.
+    let words_row = |store: &vd_io_prod::store::RedbStore, key: &TileKey| -> Option<Vec<u8>> {
+        let row = read_fine_record(store, &at_of(FineForm::FarWords, key))
+            .ok()
+            .flatten()?;
+        (row.get(1) == Some(&vd_terrain::plants::far_words::FAR_WORDS_VERSION)).then_some(row)
+    };
+    // (`--resume`: a tile whose stored words row already holds this build's version is left as it is — a stopped pass goes on.)
+    if args.iter().any(|a| a == "--resume") {
+        let before = tiles.len();
+        tiles.retain(|key| words_row(&store, key).is_none());
+        println!("--resume: {} tiles already hold version {}", before - tiles.len(), vd_terrain::plants::far_words::FAR_WORDS_VERSION);
+    }
+    // The book of the tiles round the batch (their far levels from WORDS_LO).
+    let side = (1usize << geom.ts) >> WORDS_LO;
+    let mut book =
+        FineBook::new(FineLevel::L1, &body, &lattice, artifact.sea_m).expect("the 128 m book");
+    // The tiles whose cells a tile's words read: its eight neighbours, across a face's edge in the face they stand on.
+    let round = |book: &FineBook, key: &TileKey| -> [TileKey; 8] {
+        let (x0, y0) = (
+            i64::from(key.tx) * side as i64,
+            i64::from(key.ty) * side as i64,
+        );
+        let (a, m, b) = (-1i64, side as i64 / 2, side as i64);
+        [
+            (a, a),
+            (m, a),
+            (b, a),
+            (a, m),
+            (b, m),
+            (a, b),
+            (m, b),
+            (b, b),
+        ]
+        .map(|(dx, dy)| book.key_at(key.face, WORDS_LO, x0 + dx, y0 + dy))
+    };
+    // (`--take PATH`: the rows a copy of this store already holds, where the tile and its neighbours stand there in the same forms.)
+    if let Some(path) = args
+        .iter()
+        .position(|a| a == "--take")
+        .and_then(|i| args.get(i + 1))
+    {
+        let env = vd_io_prod::runtime::EnvConfig::new(BTreeMap::from([(
+            "VD_REALM_STORE".to_owned(),
+            path.clone(),
+        )]));
+        let other = vd_bins::open_realm_store(&env, RealmId::Planet(body.seed()))
+            .expect("the copy opens")
+            .expect("the copy's path");
+        let theirs = (
+            stored(&other, FineForm::Finished, input),
+            stored(&other, FineForm::Far, input),
+        );
+        let alike = |k: &TileKey| {
+            (finished.contains(k) == theirs.0.contains(k))
+                & (far.contains(k) == theirs.1.contains(k))
+        };
+        let (before, mut taken) = (tiles.len(), 0usize);
+        tiles.retain(|key| {
+            let same = alike(key) && round(&book, key).iter().all(alike);
+            let Some(row) = same.then(|| words_row(&other, key)).flatten() else {
+                return true;
+            };
+            taken += 1;
+            if !dry {
+                write_fine_record(&mut store, &at_of(FineForm::FarWords, key), &row);
+                if taken % 1024 == 0 {
+                    store.commit();
+                }
+            }
+            false
+        });
+        if !dry {
+            store.commit();
+        }
+        println!(
+            "--take: {taken} of {before} tiles' rows from the copy, {:.0} s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    // (`--from N`: the list's tiles from the Nth, a stopped pass's rest; `--stop-file PATH`: the pass ends after the batch under way
+    // when that file stands, its rows kept and the store closed.)
+    let from = args
+        .iter()
+        .position(|a| a == "--from")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(tiles.len());
+    let whole_list = tiles.len();
+    tiles.drain(..from);
+    let stop_file = args
+        .iter()
+        .position(|a| a == "--stop-file")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from);
     if let Some(n) = limit {
         tiles.truncate(n);
     }
@@ -302,42 +563,50 @@ fn main() {
         t0.elapsed().as_secs_f64()
     );
     let read = |store: &vd_io_prod::store::RedbStore, key: TileKey| -> Option<Far> {
-        let at = |form| FineAt {
-            form,
-            input,
-            level: FineLevel::L1.id(),
-            face: key.face.index(),
-            tx: key.tx as u32,
-            ty: key.ty as u32,
-        };
         if finished.contains(&key) {
-            let bytes = read_fine_record(store, &at(FineForm::Finished)).ok().flatten()?;
+            let bytes = read_fine_record(store, &at_of(FineForm::Finished, &key)).ok().flatten()?;
             far_levels(&bytes, true)
         } else if far.contains(&key) {
-            let bytes = read_fine_record(store, &at(FineForm::Far)).ok().flatten()?;
+            let bytes = read_fine_record(store, &at_of(FineForm::Far, &key)).ok().flatten()?;
             far_levels(&bytes, false)
         } else {
             None
         }
     };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let side = (1usize << geom.ts) >> WORDS_LO;
-    // A node's cells at the words' first level.
-    let per = (1usize << geom.shift) >> WORDS_LO;
-    // The book of the tiles round the batch (their far levels from WORDS_LO), and each one's first level's classes.
-    let mut book = FineBook::new(FineLevel::L1, &body, &lattice, artifact.sea_m).expect("the 128 m book");
+    if args.iter().any(|a| a == "--at-finish") {
+        let field = || {
+            vd_terrain::plants::field::LawField::new(
+                std::sync::Arc::clone(&laws),
+                (&lattice, &artifact),
+                sub,
+                artifact.sea_m,
+            )
+        };
+        let of = AtFinish {
+            store: &store,
+            at_of: &at_of,
+            finished: &finished,
+            geom,
+            book: &book,
+            field: &field,
+            rules: (&columns, &outcrop),
+        };
+        check_at_finish(&of, &tiles, threads);
+        return;
+    }
     let mut held: BTreeMap<TileKey, Option<std::sync::Arc<Far>>> = BTreeMap::new();
     let (mut written, mut bytes_out, mut unread, mut refused) = (0usize, 0usize, 0usize, 0usize);
-    for batch in tiles.chunks(threads * 16) {
+    let mut seen = 0usize;
+    let same = args.iter().any(|a| a == "--same");
+    let mut others = 0usize;
+    // (A sample's tiles stand apart, each with its own eight neighbours to hold: a smaller batch for the same memory.)
+    for batch in tiles.chunks(threads * if every > 1 { 2 } else { 16 }) {
         // The tiles the batch's windows read: each tile and the tiles holding its margin's cells.
         let mut needed: BTreeSet<TileKey> = BTreeSet::new();
         for key in batch {
             needed.insert(*key);
-            let (x0, y0) = (i64::from(key.tx) * side as i64, i64::from(key.ty) * side as i64);
-            let (a, m, b) = (-1i64, side as i64 / 2, side as i64);
-            for (dx, dy) in [(a, a), (m, a), (b, a), (a, m), (b, m), (a, b), (m, b), (b, b)] {
-                needed.insert(book.key_at(key.face, WORDS_LO, x0 + dx, y0 + dy));
-            }
+            needed.extend(round(&book, key));
         }
         held.retain(|k, _| needed.contains(k));
         for k in book.keys().collect::<Vec<_>>() {
@@ -359,13 +628,15 @@ fn main() {
             }
             held.insert(*key, got);
         }
+        // (Each worker takes the batch's next tile — a finished tile's 128 m cells cost tens of a copy's, so fixed parts left the
+        // other workers idle behind one; each tile's words are the same whichever worker makes them.)
+        let next = std::sync::atomic::AtomicUsize::new(0);
         let rows: Vec<(TileKey, Option<Vec<u8>>)> = std::thread::scope(|s| {
-            let chunk = batch.len().div_ceil(threads).max(1);
-            let handles: Vec<_> = batch
-                .chunks(chunk)
-                .map(|part| {
-                    let (lattice, artifact, laws, outcrop, columns, book, held) =
-                        (&lattice, &artifact, &laws, &outcrop, &columns, &book, &held);
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let (lattice, artifact, laws, outcrop, columns, book, held, next) =
+                        (&lattice, &artifact, &laws, &outcrop, &columns, &book, &held, &next);
+                    let (areas_out, areas_sum) = (&areas_out, &areas_sum);
                     s.spawn(move || {
                         let mut field = vd_terrain::plants::field::LawField::new(
                             std::sync::Arc::clone(laws),
@@ -373,52 +644,27 @@ fn main() {
                             sub,
                             artifact.sea_m,
                         );
-                        part.iter()
+                        std::iter::from_fn(|| batch.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
                             .map(|key| {
                                 let row = held.get(key).cloned().flatten().and_then(|f| {
-                                    let (copies, classes) = (&f.copies, f.classes.as_deref());
+                                    if areas_out.is_some() {
+                                        if let Some(one) = areas_under_copies(book, *key, geom, &f) {
+                                            let mut sum = areas_sum.lock().expect("the counts");
+                                            sum.0.iter_mut().zip(&one).for_each(|(s, v)| *s += v);
+                                            sum.1 += 1;
+                                        }
+                                        return None;
+                                    }
+                                    let copies = &f.copies;
                                     if let Some(whole) = f.whole.as_ref().filter(|_| !copies_only) {
-                                        let levels = finished_words(&mut field, (columns, outcrop), book, *key, geom, whole, copies)?;
+                                        let levels = finished_words(&mut field, (columns, outcrop), (book, *key), geom, whole, copies)?;
                                         if compare {
                                             print_compare(&mut field, (columns, outcrop), book, *key, geom, &f, &levels[0]);
                                             return None;
                                         }
                                         return encode_tile(&levels, copies);
                                     }
-                                    let (h, wet) = (&copies.heights[0], &copies.wet[0]);
-                                    // The soil window: the tile and its margin round it (a node and a cell: `soil_margin`), its
-                                    // neighbours' where held, else its own edge.
-                                    let m = soil_margin(per);
-                                    let w = side + 2 * m;
-                                    let (x0, y0) = (i64::from(key.tx) * side as i64, i64::from(key.ty) * side as i64);
-                                    let (mut mh, mut mw) = (vec![0i32; w * w], vec![0i32; w * w]);
-                                    for y in 0..w {
-                                        for x in 0..w {
-                                            let (dx, dy) = (x as i64 - m as i64, y as i64 - m as i64);
-                                            let own = (dx.clamp(0, side as i64 - 1) + dy.clamp(0, side as i64 - 1) * side as i64)
-                                                as usize;
-                                            let inside = (0..side as i64).contains(&dx) & (0..side as i64).contains(&dy);
-                                            let near = (!inside)
-                                                .then(|| {
-                                                    let z = book.sample_at(key.face, WORDS_LO, x0 + dx, y0 + dy)?;
-                                                    let wt = book.wet_at(key.face, WORDS_LO, x0 + dx, y0 + dy)?;
-                                                    (z != MISSING).then_some((z, wt))
-                                                })
-                                                .flatten();
-                                            let (z, wt) = near.unwrap_or((h[own], wet[own]));
-                                            mh[y * w + x] = if z == MISSING { 0 } else { z };
-                                            mw[y * w + x] = wt;
-                                        }
-                                    }
-                                    let first = FirstLevel {
-                                        level: WORDS_LO,
-                                        heights: h,
-                                        wet,
-                                        classes,
-                                        areas: None,
-                                        margin: (&mh, &mw),
-                                    };
-                                    let levels = tile_words(&mut field, (columns, outcrop), *key, geom, &first, copies)?;
+                                    let levels = copy_words(&mut field, (columns, outcrop), (book, *key), geom, copies)?;
                                     encode_tile(&levels, copies)
                                 });
                                 (*key, row)
@@ -434,16 +680,12 @@ fn main() {
                 Some(row) => {
                     bytes_out += row.len();
                     written += 1;
+                    if same && words_row(&store, &key).as_ref() != Some(&row) {
+                        others += 1;
+                        println!("NOT THE STORED ROW: {key:?}");
+                    }
                     if !dry {
-                        let at = FineAt {
-                            form: FineForm::FarWords,
-                            input,
-                            level: FineLevel::L1.id(),
-                            face: key.face.index(),
-                            tx: key.tx as u32,
-                            ty: key.ty as u32,
-                        };
-                        write_fine_record(&mut store, &at, &row);
+                        write_fine_record(&mut store, &at_of(FineForm::FarWords, &key), &row);
                     }
                 }
                 None if held.get(&key).is_none_or(Option::is_none) => unread += 1,
@@ -453,10 +695,36 @@ fn main() {
         if !dry {
             store.commit();
         }
+        seen += batch.len();
         eprintln!(
-            "  {written} tiles' words, {:.0} MB, {unread} unread, {refused} refused, {:.0} s",
+            "  {written} tiles' words, {:.0} MB, {unread} unread, {refused} refused, {:.0} s; the list at {} of {whole_list}",
             bytes_out as f64 / 1e6,
-            t0.elapsed().as_secs_f64()
+            t0.elapsed().as_secs_f64(),
+            from + seen
+        );
+        if stop_file.as_ref().is_some_and(|f| f.exists()) {
+            println!("STOPPED by its file: go on with --from {}", from + seen);
+            break;
+        }
+    }
+    if let Some(path) = &areas_out {
+        let (sum, n) = &*areas_sum.lock().expect("the counts");
+        let mut text = String::from("slope,area,bin,cells,crowns\n");
+        for (at, v) in sum.iter().enumerate().filter(|(_, v)| **v > 0.0) {
+            text += &format!(
+                "{},{},{},{v:.3},0\n",
+                at / BINS / AREA_CLASSES,
+                at / BINS % AREA_CLASSES,
+                at % BINS
+            );
+        }
+        std::fs::write(path, text).expect("the counts' file");
+        println!("the areas under the 512 m cells of {n} finished tiles -> {path}");
+    }
+    if same {
+        println!(
+            "{} of {written} rows are the store's own bytes",
+            written - others
         );
     }
     println!(

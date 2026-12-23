@@ -1877,28 +1877,33 @@ pub fn material_map_at(
                         .get(t(b + first) * MATERIAL_TEXELS + t(a + first))
                         .map_or(0, |e| e[2])
                 };
+                // ★ The crowns' kind at the column by its own nodes (`Field::column_code`), ONE RULE AT RUNG 7 AND EVERY RUNG OVER IT,
+                // the material texel's code only where no node names a stand (`VD_FAR_COLUMN_KIND=0`, a bench's control: the
+                // texel's code everywhere). (2026-12-22: rungs 7–8 still read it at the nearest texel, 3.875 columns wide, so the
+                // shrubs' zone over the treeline stood in blocks of a kilometre between two rungs that draw its own outline.)
+                let kind = |f: &mut crate::ecotone::Field, trees: f64, shrubs: f64| {
+                    far_column_kind()
+                        .then(|| f.column_code(&nodes, trees, shrubs))
+                        .flatten()
+                        .map_or_else(texel_code, |c| {
+                            c.round().clamp(0.0, f64::from(crate::ecotone::FINE_LINE_FLAG - 1)) as u8
+                        })
+                };
                 let word = f
                     .fine_word(face, rung, at, scale, &nodes)
                     // ★ RUNGS 7–8 (ruling B399): the 128 m level's own plane at the column, made ahead from the finished tile.
                     .or_else(|| {
                         let k = rung.checked_sub(l1.rung())?;
-                        let (crowns, bare) =
+                        let [trees, shrubs, bare] =
                             f.l1_column(face, u32::from(k), (i64::from(ci), i64::from(cj)))?;
                         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                        let code = texel_code() & (crate::ecotone::FINE_LINE_FLAG - 1);
-                        Some([byte(crowns), byte(bare), code, 255])
+                        let code = kind(f, trees, shrubs) & (crate::ecotone::FINE_LINE_FLAG - 1);
+                        Some([byte((trees + shrubs).min(0.999)), byte(bare), code, 255])
                     })
                     .or_else(|| {
                         let (book, base) = far_words.as_ref()?;
-                        // ★ The crowns' kind at the column by its own nodes (`Field::column_code`), the material texel's code only
-                        // where no node names a stand (`VD_FAR_COLUMN_KIND=0`, a bench's control: the texel's code everywhere).
                         far_word(book, (face, rung.checked_sub(*base)?), (ci, cj), |trees, shrubs| {
-                            far_column_kind()
-                                .then(|| f.column_code(&nodes, trees, shrubs))
-                                .flatten()
-                                .map_or_else(texel_code, |c| {
-                                    c.round().clamp(0.0, f64::from(crate::ecotone::FINE_LINE_FLAG - 1)) as u8
-                                })
+                            kind(f, trees, shrubs)
                         })
                     });
                 any |= word.is_some();
@@ -2067,6 +2072,12 @@ mod tests {
         for entry in materials {
             let kind = entry["kind"].as_str().expect("a kind");
             if kind.starts_with("macro_") {
+                continue;
+            }
+            // The snow's photographed stages (ruling B408) hold snow over another ground: their colour is the photograph's own at its
+            // measured share of snow, no kind's law colour.
+            if let Some(share) = entry["snow_share"].as_f64() {
+                assert!((0.01..1.0).contains(&share), "{kind}");
                 continue;
             }
             let law = Material::of_kind_word(kind).map_or_else(

@@ -137,6 +137,8 @@ fn words_at(
     let base = (key.tx << (geom.ts - k), key.ty << (geom.ts - k));
     let full = f64::from(WET_FULL);
     let mut planes = vec![[0.0f64; PLANES]; side * side];
+    // (No tables: the law at every cell.)
+    let mut tables = vd_terrain::plants::field::LawTables::default();
     let mut weight = vec![0.0f64; side * side];
     let mut blocks: BTreeMap<(i64, i64), Option<vd_terrain::structure::outcrop::BlockContacts<'_>>> = BTreeMap::new();
     for cy in 0..side {
@@ -156,7 +158,15 @@ fn words_at(
                 .iter()
                 .map(|&(n, w)| (w.to_f64(), n))
                 .collect();
-            if let Some(p) = field.class_parts((z, dry), &classes(c), &nodes) {
+            let near = |x: usize, y: usize| Some(f64::from(margin_h[y * (side + 2) + x]) / 4.0);
+            let four = [near(cx, cy + 1), near(cx + 2, cy + 1), near(cx + 1, cy), near(cx + 1, cy + 2)];
+            // (The classes count 128 m cells' areas under the level's ground.)
+            let ground = vd_terrain::plants::sub_areas::CoarseGround {
+                slope: vd_terrain::plants::sub_areas::slope(z, four, cell_m.to_f64()),
+                cell_m: i64::from(vd_seed::ladder::cell_m(rung)),
+                area_m: i64::from(vd_seed::ladder::cell_m(geom.level.rung())),
+            };
+            if let Some(p) = field.law_parts(&mut tables, (z, dry), (ground, &classes(c)), &nodes) {
                 planes[c][..CANOPY].copy_from_slice(&[
                     p.trees,
                     p.open,

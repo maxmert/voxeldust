@@ -38,11 +38,12 @@ import package::{
     atmosphere::functions::{calculate_visible_sun_ratio, clamp_to_surface, below_transmittance},
     atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv,
     // VOXELDUST PATCH (the clouds' shadow, 2026-10-26; the light they pass, ruling B153).
-    atmosphere::cloud_shadow::{cloud_shadow_optical_depth, cloud_diffuse_transmittance},
+    atmosphere::cloud_shadow::cloud_shadow_ground_light,
 };
 import bevy_render::maths::{PI, orthonormalize, quat_rotate};
 
-// VOXELDUST PATCH (the clouds' shadow, 2026-10-26): a directional light this near the clouds' map's own light is that light.
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26; the light as it stands this frame, 2026-12-21): a directional light this near
+// the clouds' map's own light (`CloudShadow::light`) is that light.
 const CLOUD_SHADOW_SAME_LIGHT: f32 = 0.99999;
 
 const LAYER_BASE: u32 = 0;
@@ -960,24 +961,19 @@ color *= (*light).color.rgb * texture_sample;
     // whole transmission less the beam the shadow keeps — on the ground's diffuse colour, from the sky's half over the
     // surface (a horizontal one takes it all), with the beam's own air and sun. Before it, a shaded ground had the sky
     // alone: dark and blue under a cloud that passes a quarter of the sun.
-    if dot(L, view_bindings::cloud_shadow.sun.xyz) > CLOUD_SHADOW_SAME_LIGHT {
-        let column = cloud_shadow_optical_depth(
+    if dot(L, view_bindings::cloud_shadow.light.xyz) > CLOUD_SHADOW_SAME_LIGHT {
+        let mu0 = max(mu_light, 0.0);
+        let passed = cloud_shadow_ground_light(
             view_bindings::cloud_shadow,
             view_bindings::cloud_shadow_texture,
             view_bindings::atmosphere_transmittance_sampler,
             P_as,
-            0.0,
+            max(mu0, 1.0e-3),
         );
-        color *= exp(-column);
-        if enable_diffuse && column > 0.0 {
-            let mu0 = max(mu_light, 0.0);
-            let through = cloud_diffuse_transmittance(
-                column,
-                max(mu0, 1.0e-3),
-                view_bindings::cloud_shadow.droplet_g,
-            );
+        color *= passed.x;
+        if enable_diffuse && passed.y > 0.0 {
             let hemisphere = 0.5 * (1.0 + dot(N, local_up));
-            color += diffuse_color * (1.0 / PI) * (*light).color.rgb * transmittance * sun_visibility * mu0 * through
+            color += diffuse_color * (1.0 / PI) * (*light).color.rgb * transmittance * sun_visibility * mu0 * passed.y
                 * hemisphere;
         }
     }

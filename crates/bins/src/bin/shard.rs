@@ -784,34 +784,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                      start solves again"
                 );
             }
-            // ★ THE SEA'S WIND ALONE LANDED (ruling B109) over the world the store already held — or THE FAR SHARES alone
-            // (ruling B247 item 3): the ship is armed now.
+            // ★ THE CLIMATE ALONE LANDED (ruling B109) over the world the store already held — or THE FAR SHARES alone
+            // (ruling B247 item 3): everything that reads them is armed now.
             if let Some(landed) = landed.filter(|l| !l.new_artifact) {
                 tracing::info!(
                     millis = landed.millis,
+                    climate = landed.climate,
                     held = boot.wind().is_some(),
                     far_bytes = boot.far().map_or(0, |f| f.len()),
-                    "the sea's wind or the far shares landed and were written to this realm's store"
+                    "the climate or the far shares landed and were written to this realm's store"
                 );
-                if let Some((artifact, body)) = boot.artifact().zip(own_body.as_ref())
-                    && let Some(source) = vd_bins::artifact_source::artifact_source_of(
-                        own_realm,
-                        vd_terrain::artifact_world_tag(universe_seed),
-                        body,
-                        artifact,
-                        boot.wind().map(AsRef::as_ref),
-                        boot.far().map(|f| f.as_slice()),
-                    )
-                {
-                    *node
-                        .world_mut()
-                        .resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
-                        vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
-                    tracing::info!("the artifact ship is armed with its sea's wind");
-                }
-                // ★ B147 — the season rows came with the wind: the live weather is armed now.
                 if let Some(body) = own_body.as_ref() {
-                    vd_bins::body_start::arm_weather(node.world_mut(), body, boot);
+                    vd_bins::body_start::arm_late(
+                        node.world_mut(),
+                        own_realm,
+                        universe_seed,
+                        body,
+                        boot,
+                        landed,
+                    );
                 }
             }
             if let Some(millis) = landed.filter(|l| l.new_artifact).map(|l| l.millis) {

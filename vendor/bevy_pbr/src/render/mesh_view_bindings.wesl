@@ -103,6 +103,11 @@ const VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE: u32 = 64u;
 @group(0) @binding(40) var<uniform> cloud_shadow: atmosphere_types::CloudShadow;
 // VOXELDUST PATCH (WP5 W5.2, 2026-12-17): the wet ground's map (the clouds' cover map; its third channel the wetness).
 @group(0) @binding(41) var cloud_wet_texture: texture_2d<f32>;
+// VOXELDUST PATCH (ruling B405): the fresh snow's map (the cover map's frame; its first channel the fresh snow lying).
+@group(0) @binding(42) var cloud_fresh_texture: texture_2d<f32>;
+// VOXELDUST PATCH (ruling B407): the snow's floor round the eye (the game's `snow_floor.rs`: a header, then each cell's rise and
+// share of the even layer).
+@group(0) @binding(43) var<storage, read> cloud_drift: array<vec4<f32>>;
 }
 
 @if(BLUE_NOISE_TEXTURE)
