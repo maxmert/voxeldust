@@ -24,7 +24,8 @@
 //! `config` the dials · `stats` the honesty counters · `session` the session table and its records ·
 //! `routing` the write plane, the read plane and the egress primitives · `client` the client's own
 //! two directions · `shard` what a shard says back · `transfer` the seven-phase transfer-control
-//! consumer · `window_lane` the window derivation, admission and composer · `home` the dynamic-home
+//! consumer · `window_book` the open windows and the index of their places · `window_lane` the window
+//! derivation, admission and composer · `home` the dynamic-home
 //! derivation · `directory` the directory replies · `liveness` the self-fence, the retries and the
 //! bounded bootstrap · `register` the world build and the inbound dispatch.
 //!
@@ -44,6 +45,7 @@ mod shard;
 mod stats;
 mod transfer;
 mod weather;
+mod window_book;
 mod window_lane;
 
 #[cfg(test)]
@@ -60,4 +62,5 @@ pub use session::*;
 pub(crate) use shard::*;
 pub use stats::*;
 pub(crate) use transfer::*;
+pub(crate) use window_book::*;
 pub(crate) use window_lane::*;

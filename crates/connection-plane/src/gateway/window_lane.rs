@@ -12,20 +12,23 @@
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, GatewayWindow, SessionPhase, SubState,
-    push_control, push_directory, push_to_shard, session_target, window_keepalive_cadence,
-    window_tuning,
+    WindowBook, child_of, push_bulk, push_control, push_directory, push_to_shard, session_target,
+    window_keepalive_cadence, window_tuning,
 };
+use crate::look::LookTable;
+use crate::scene::Picture;
 use crate::window;
 use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use vd_core::UniverseTick;
 use vd_core::pose::{FrameRef, RealmId};
 use vd_core::{Fence, NodeId};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_wire::channels::{
-    CONSERVATIVE_DATAGRAM_BUDGET, RealmSnap, RealmSnapshotDatagram, SceneRow, ServerControlMsg,
-    SubId, partition_realms,
+    CONSERVATIVE_DATAGRAM_BUDGET, RealmDatagramHead, RealmSnap, ServerControlMsg, SubId,
+    realm_datagram_tails,
 };
 use vd_wire::intershard::InteriorRelay;
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
@@ -42,6 +45,26 @@ struct DesiredWindow {
     author_realm: RealmId,
 }
 
+/// Every window that the sessions want open: each place once, in the order that the sessions name them.
+#[derive(Debug, Default)]
+struct Wanted {
+    windows: Vec<DesiredWindow>,
+    places: BTreeSet<(NodeId, Option<RealmId>)>,
+}
+
+impl Wanted {
+    /// Windows are SHARED per (shard, scope) across sessions (§2.6.2): the first session that names a place opens it.
+    fn want(&mut self, shard: NodeId, scope: WindowScope, author_realm: RealmId) {
+        if self.places.insert((shard, child_of(scope))) {
+            self.windows.push(DesiredWindow {
+                shard,
+                scope,
+                author_realm,
+            });
+        }
+    }
+}
+
 /// THE WINDOW DERIVATION, Slice B's session/stream-only FULL chain (`docs/design/window_lane.md`
 /// §2.6.2 — the Slice-A seed-forest parent lookup is DELETED): per Active session,
 /// - an [`WindowScope::Occupants`] window on every ACTIVE subscription's shard (the realm the
@@ -53,10 +76,12 @@ struct DesiredWindow {
 ///   `Realm` heads say WHERE. A parent whose node is not resolved yet simply gets no window (the
 ///   head poll in [`drive_windows`] keeps asking); nothing is guessed.
 ///
-/// Windows are SHARED per (shard, scope) across sessions (§2.6.2), which the caller's diff gives
-/// for free; zero Active sessions derive the empty set — zero window state, structurally.
-fn desired_windows(sessions: &GatewaySessions) -> Vec<DesiredWindow> {
-    let mut out: Vec<DesiredWindow> = Vec::new();
+/// Zero Active sessions derive the empty set — zero window state, structurally. ★ Its cost follows the sessions and
+/// what they stand in, never the windows (the physics track's F8-15c, ruling PH83; the step 1 plan's §3.120 item 3
+/// (a)): before, each wanted place searched all the places before it, 1 000 sessions some millions of compares at each
+/// tick.
+fn desired_windows(sessions: &GatewaySessions) -> Wanted {
+    let mut out = Wanted::default();
     for session in sessions.by_session.values() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
@@ -66,52 +91,62 @@ fn desired_windows(sessions: &GatewaySessions) -> Vec<DesiredWindow> {
                 continue; // a draining sub is on its way out — never a fresh window
             }
             // A frame always names its realm since S9 — the skip this used to need could not fire.
-            let realm = record.frame.realm();
-            push_unique_window(
-                &mut out,
-                DesiredWindow {
-                    shard: *node,
-                    scope: WindowScope::Occupants,
-                    author_realm: realm,
-                },
-            );
+            out.want(*node, WindowScope::Occupants, record.frame.realm());
         }
         for pair in session.lineage.windows(2) {
             let (parent, child) = (pair[0], pair[1]);
             let Some(parent_node) = sessions.realm_heads.get(&parent) else {
                 continue; // no resolved head yet — the cadence poll keeps asking
             };
-            push_unique_window(
-                &mut out,
-                DesiredWindow {
-                    shard: *parent_node,
-                    scope: WindowScope::Child(child),
-                    author_realm: parent,
-                },
-            );
+            out.want(*parent_node, WindowScope::Child(child), parent);
         }
     }
     out
 }
 
-/// Dedup helper for the derivation (windows are shared per (shard, scope)): linear over a set
-/// bounded by sessions × 2 — monomorphic, no `Ord` demanded of the wire scope type.
-fn push_unique_window(out: &mut Vec<DesiredWindow>, wanted: DesiredWindow) {
-    if !out
-        .iter()
-        .any(|w| w.shard == wanted.shard && w.scope == wanted.scope)
-    {
-        out.push(wanted);
+/// Each live realm-head answer that the gateway's OWN routing state gives: every Active sub's (node, frame) IS one (the
+/// shard serving that realm is the node the sub rides). The directory's `Realm` heads fill the ancestors that no
+/// session subscribed to (`directory::on_directory_reply`, asked again at each beat).
+fn refresh_realm_heads(sessions: &mut GatewaySessions) {
+    let GatewaySessions {
+        by_session,
+        realm_heads,
+        ..
+    } = sessions;
+    for session in by_session.values() {
+        if !matches!(session.phase, SessionPhase::Active { .. }) {
+            continue;
+        }
+        let active = session.subs.iter();
+        let active = active.filter(|(_, record)| record.state == SubState::Active);
+        // A frame always names its realm since S9 — the skip this used to need could not fire.
+        realm_heads.extend(active.map(|(node, record)| (record.frame.realm(), *node)));
     }
 }
 
-/// THE WINDOW LANE's gateway driver (Slice A — `docs/design/window_lane.md` §2.3/§4): derive the
-/// wanted window set from the Active sessions' own routing state, DIFF it against the held set
-/// (close what stopped being derivable — a session ended, crossed away, or its parent sub
-/// drained; open what appeared), and re-assert every held window on the derived keep-alive
-/// cadence. Zero sessions ⇒ zero desired ⇒ every window closed and the map empty — the teardown
-/// gate's structural half. The composer is Slice B: nothing here reads a row, and no client sees
-/// anything.
+/// Let go of each realm head that no session names any more: by its lineage, by its subs, or by a ground that its
+/// picture names (★ THE FAR-VIEW SHIP: a planet seen from orbit is nobody's lineage ancestor, and a want must still be
+/// addressed). Zero sessions ⇒ an empty map, the structural teardown truth.
+///
+/// At the keep-alive beat (the physics track's F8-15c): a head that nobody names is read by nobody, so it may stand one
+/// beat longer. Before, this ran at each tick, and to find the grounds it searched each window for each realm that each
+/// session draws.
+fn prune_realm_heads(sessions: &mut GatewaySessions, grounds: &BTreeMap<RealmId, [u64; 2]>) {
+    let mut named: BTreeSet<RealmId> = grounds.keys().copied().collect();
+    for session in sessions.by_session.values() {
+        if !matches!(session.phase, SessionPhase::Active { .. }) {
+            continue;
+        }
+        named.extend(session.lineage.iter().copied());
+        let active = session.subs.values();
+        let active = active.filter(|record| record.state == SubState::Active);
+        named.extend(active.map(|record| record.frame.realm()));
+    }
+    sessions
+        .realm_heads
+        .retain(|realm, _| named.contains(realm));
+}
+
 /// STATE THE GALAXY to every client that does not hold it (S11).
 ///
 /// ★ ONE SKY, ONE AUTHOR. The gateway folded this at boot from the whole world; no shard states a sky
@@ -176,8 +211,8 @@ fn emit_sky(
         // stop. A part the client already holds costs nothing to skip; a part it lacks arrives on a
         // later beat. The transfer still completes — it simply does not shout the whole sky at a
         // socket that cannot drink it.
-        let first = session.sky_parts_sent.min(total);
-        let last = (first + SKY_PARTS_PER_BEAT).min(total);
+        let mut next = session.sky_parts_sent.min(total);
+        let last = (next + SKY_PARTS_PER_BEAT).min(total);
         // ★ EACH PART IS SENT ONCE. NO WRAP (2026-08-29).
         //
         // This used to restart at part 0 after a full pass, as insurance against a lost part. That
@@ -191,25 +226,24 @@ fn emit_sky(
         //
         // A client that holds the sky says so and is skipped by the check above. A client that does
         // not is still receiving its first pass. Either way there is no reason to say it twice.
-        session.sky_parts_sent = last;
-        for (i, rows) in parts
-            .iter()
-            .enumerate()
-            .skip(first as usize)
-            .take((last - first) as usize)
-        {
-            push_control(
+        //
+        // ★ AND ONLY WHILE THE LINE HAS ROOM (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the stars go
+        // on the ground's own lane, before the ground's tiles of this beat.
+        while (next < last) & (outbox.bulk_room(session.client) > 0) {
+            push_bulk(
                 outbox,
                 session.client,
                 &ServerControlMsg::StarCatalogue {
                     generation: config.sky_generation,
-                    part: i as u32,
+                    part: next,
                     parts: total,
-                    rows: rows.clone(),
+                    rows: parts[next as usize].clone(),
                 },
             );
             stats.star_catalogue_parts_sent += 1;
+            next += 1;
         }
+        session.sky_parts_sent = next;
     }
 }
 
@@ -218,11 +252,19 @@ const SKY_PART_BUDGET_BYTES: usize = 8 * 1024;
 
 /// How many catalogue parts one beat may carry to one client.
 ///
-/// ★ A PACE, NOT A CAP — the whole sky still arrives, over as many beats as it takes. At 8 KB a part
-/// this is 256 KB per beat per client, which a reliable link carries without starving the login
-/// handshake that shares it. The unpaced version sent 10.72 MB per beat and starved exactly that.
+/// ★ A PACE, NOT A CAP — the whole sky still arrives, over as many beats as it takes. At 8 KB a part this is 256 KB per
+/// beat per client, a tenth of what the ground's lane takes, so the stars leave the ground its share. The unpaced
+/// version sent 10.72 MB per beat and starved the login handshake.
 const SKY_PARTS_PER_BEAT: u32 = 32;
 
+/// THE WINDOW LANE's gateway driver (Slice A — `docs/design/window_lane.md` §2.3/§4): derive the
+/// wanted window set from the Active sessions' own routing state, DIFF it against the held set
+/// (close what stopped being derivable — a session ended, crossed away, or its parent sub
+/// drained; open what appeared), and re-assert every held window on the derived keep-alive
+/// cadence. Zero sessions ⇒ zero desired ⇒ every window closed and the map empty — the teardown
+/// gate's structural half. On the same beat it states the sky, asks for and serves the grounds and
+/// the weather, and lets go of the heads and the looks that no picture names. It draws nothing: the
+/// pictures are [`compose_scenes`]'s.
 pub(crate) fn drive_windows(
     config: Res<GatewayConfig>,
     clock: Res<ClockSample>,
@@ -230,70 +272,34 @@ pub(crate) fn drive_windows(
     mut stats: ResMut<GatewayStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    // ---- Slice B: refresh + prune the realm→node map from the gateway's OWN routing state ----
-    // Every Active sub's (node, frame) IS a live realm-head answer (the shard serving that realm
-    // is the node the sub rides); the directory's `Realm` heads fill the ancestors the session
-    // never subscribed to (fed in `on_directory_reply`, re-polled below). Pruned to the realms
-    // the Active sessions' lineages + subs actually name — zero sessions ⇒ an empty map, the
-    // structural teardown truth.
-    let mut named: BTreeSet<RealmId> = BTreeSet::new();
-    let mut resolves: Vec<(RealmId, NodeId)> = Vec::new();
-    for session in sessions.by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
-            continue;
-        }
-        named.extend(session.lineage.iter().copied());
-        for (node, record) in &session.subs {
-            if record.state != SubState::Active {
-                continue;
-            }
-            // A frame always names its realm since S9 — the skip this used to need could not fire.
-            let realm = record.frame.realm();
-            named.insert(realm);
-            resolves.push((realm, *node));
-        }
-    }
-    for (realm, node) in resolves {
-        sessions.realm_heads.insert(realm, node);
-    }
-    // ★ THE FAR-VIEW SHIP: the realms whose artifact a picture names keep their heads resolved
-    // too, so a want can be addressed — a planet seen from orbit is nobody's lineage ancestor.
-    let drawn_artifacts = super::artifact::drawn_artifacts(&sessions);
-    named.extend(drawn_artifacts.keys().copied());
-    sessions
-        .realm_heads
-        .retain(|realm, _| named.contains(realm));
-
-    let desired = desired_windows(&sessions);
+    let sessions = &mut *sessions;
+    refresh_realm_heads(sessions);
+    let desired = desired_windows(sessions);
     let stale: Vec<WindowId> = sessions
         .windows
-        .iter()
+        .all()
         .filter(|(_, held)| {
             !desired
-                .iter()
-                .any(|d| d.shard == held.shard && d.scope == held.scope)
+                .places
+                .contains(&(held.shard(), child_of(held.scope())))
         })
-        .map(|(id, _)| *id)
+        .map(|(id, _)| id)
         .collect();
     for id in stale {
         let held = sessions
             .windows
-            .remove(&id)
-            .expect("listed from this same map one expression above");
+            .close(id)
+            .expect("listed from this same book one expression above");
         push_to_shard(
             &mut outbox,
-            held.shard,
+            held.shard(),
             MsgClass::Control,
             &GatewayToShard::WindowClose { window: id },
         );
         stats.window_close_sent += 1;
     }
-    for wanted in desired {
-        if sessions
-            .windows
-            .values()
-            .any(|held| held.shard == wanted.shard && held.scope == wanted.scope)
-        {
+    for wanted in desired.windows {
+        if sessions.windows.holds(wanted.shard, wanted.scope) {
             continue;
         }
         let id = WindowId(sessions.next_window + 1); // ids start at 1 — 0 is never issued
@@ -312,17 +318,8 @@ pub(crate) fn drive_windows(
         // (No runtime-roster claim: an open window is ITSELF a dispatch source — see the window
         // arm of `is_routable_shard` — so the session-role refcounts stay exactly the three
         // documented roles and a window cannot unbalance them.)
-        sessions.windows.insert(
-            id,
-            GatewayWindow {
-                shard: wanted.shard,
-                scope: wanted.scope,
-                author_realm: wanted.author_realm,
-                ingest: window::WindowIngest::default(),
-                parked_bodies: BTreeMap::new(),
-                parked_relays: BTreeMap::new(),
-            },
-        );
+        let window = GatewayWindow::new(wanted.shard, wanted.scope, wanted.author_realm);
+        sessions.windows.open(id, window);
         stats.window_open_sent += 1;
     }
     // ★ THE GALAXY CROSSES ONCE (S11; owner ruling 2026-08-27). The gateway holds the whole sky and
@@ -333,17 +330,19 @@ pub(crate) fn drive_windows(
     // confirmed this generation is skipped, and a session that crosses to another star system is still
     // holding the same sky, so nothing crosses again. That is the whole saving.
     if vd_sim::directory::due_this_tick(window_keepalive_cadence(&config), clock.local_tick.0) {
-        emit_sky(&config, &mut sessions, &mut stats, &mut outbox);
-    }
-    if vd_sim::directory::due_this_tick(window_keepalive_cadence(&config), clock.local_tick.0) {
-        for (id, held) in &sessions.windows {
+        emit_sky(&config, sessions, &mut stats, &mut outbox);
+        // The digest of each ground that a picture names, for the prune of the heads and for the serve below.
+        let drawn_artifacts = super::artifact::drawn_artifacts(sessions);
+        prune_realm_heads(sessions, &drawn_artifacts);
+        sessions.looks.sweep();
+        for (id, held) in sessions.windows.all() {
             push_to_shard(
                 &mut outbox,
-                held.shard,
+                held.shard(),
                 MsgClass::Control,
                 &GatewayToShard::WindowOpen {
-                    window: *id,
-                    scope: held.scope,
+                    window: id,
+                    scope: held.scope(),
                     // ★ THE COUNTER THE KEEP-ALIVE COMPARES (S11). Stating what we hold is what stops
                     // the shard re-sending the whole static roster twice a second, for ever — 28.4 MB/s
                     // per window at the S12 census, on the reliable lane.
@@ -377,12 +376,12 @@ pub(crate) fn drive_windows(
             &config,
             &clock,
             &drawn_artifacts,
-            &mut sessions,
+            sessions,
             &mut stats,
             &mut outbox,
         );
         // ★ THE WEATHER (ruling B147 WA1): asked each beat, kept once, relayed per session (`weather.rs`).
-        super::weather::serve_weather(&mut sessions, &mut stats, &mut outbox);
+        super::weather::serve_weather(sessions, &mut stats, &mut outbox);
         for parent in parents {
             push_directory(
                 &mut outbox,
@@ -427,11 +426,10 @@ pub(crate) fn compose_scenes_pass(
     // THE ROSTER-DRIVEN PRUNE (`docs/design/window_lane.md` §2.8's departure mirror, Slice D),
     // before anything is composed from these stores: a realm that stopped stating its own look —
     // it tore down, or its parent's relay holder TTL-expired it — loses that look after the
-    // derived roster-loss window, and the presence gate falls through to its parent's ever-present
-    // marker. Markers never expire (the floor: never zero drawn). The prune clock is each
+    // derived roster-loss window, and is drawn no more. The prune clock is each
     // window's OWN ring head (look_horizon.md §3.5 C6) — the same head the ring trims on —
     // never this gateway's clock, so a gateway a few ticks adrift cannot evict a stamp early.
-    for held in sessions.windows.values_mut() {
+    for held in sessions.windows.all_mut() {
         let (looks, relays) = held.ingest.prune_stale(&tuning);
         stats.window_looks_pruned += looks;
         stats.window_relay_levels_pruned += relays;
@@ -444,28 +442,27 @@ pub(crate) fn compose_scenes_pass(
     // Field-split borrows: the window map is read-only here; the sessions are rolled.
     let GatewaySessions {
         windows,
+        looks,
         by_session,
         ..
     } = sessions;
     let windows = &*windows;
-    let catalog: Vec<window::CatalogRow> = windows
-        .iter()
+    let rows: Vec<window::CatalogRow> = windows
+        .all()
         .map(|(id, w)| window::CatalogRow {
-            window: *id,
-            scope: w.scope,
-            author: w.author_realm,
+            window: id,
+            scope: w.scope(),
+            author: w.author(),
             confirmed: w.ingest.confirmed(),
         })
         .collect();
+    let catalog = window::Catalog::of(&rows);
     // The §2.14 shared-fold memo: ONE fold per (origin, tick) per gateway tick, shared across
     // every session standing in that origin. Local to the pass — nothing global accumulates.
-    // The bool is the divergence instrument's once-latch: the FIRST memo hit recomputes the
-    // fold per-session and compares bit-level (§2.14's exactness measurement); later hits just
-    // share — so the instrument costs at most ONE extra fold per (origin, tick), never O(sessions).
-    let mut memo: BTreeMap<(RealmId, u64), (window::Composed, bool)> = BTreeMap::new();
+    let mut memo: BTreeMap<(RealmId, u64), SharedFold> = BTreeMap::new();
+    let mut standings: BTreeMap<RealmId, Standing<'_>> = BTreeMap::new();
     let mut chains_held = 0u64;
     let mut sky_anchored = 0u64;
-    let mut stamp_gap_max = 0u64;
     let restate_due =
         vd_sim::directory::due_this_tick(window_keepalive_cadence(config), clock.local_tick.0);
     for session in by_session.values_mut() {
@@ -485,58 +482,24 @@ pub(crate) fn compose_scenes_pass(
             stats.window_unresolved_standing += 1;
             continue;
         };
-        let chain = window::derive_chain(origin, &catalog);
-        stats.window_chain_cycle += u64::from(chain.cycled);
-        if chain.hops.is_empty() {
+        let standing = standings
+            .entry(origin)
+            .or_insert_with(|| Standing::of(origin, &catalog, windows, restate_due));
+        stats.window_chain_cycle += u64::from(standing.cycled);
+        let Standing {
+            authors,
+            windows: hops,
+            ingests,
+            prefix,
+            newest: t,
+            ..
+        } = standing;
+        let (prefix, t) = (*prefix, *t);
+        if authors.is_empty() {
             stats.window_unresolved_standing += 1;
             continue;
         }
         chains_held += 1;
-        let authors: Vec<RealmId> = chain.hops.iter().map(|h| h.author).collect();
-        let ingests: Vec<&window::WindowIngest> = chain
-            .hops
-            .iter()
-            .map(|h| &windows[&h.window].ingest)
-            .collect();
-        // THE STAMP GAP, measured: how far each hop's newest level sits from the origin's.
-        if let Some(origin_newest) = ingests.first().and_then(|i| i.newest()) {
-            for hop in &ingests[1..] {
-                let gap = hop
-                    .newest()
-                    .map_or(u64::MAX, |h| origin_newest.0.abs_diff(h.0));
-                stamp_gap_max = stamp_gap_max.max(gap);
-            }
-        }
-        let (prefix, t) = window::fresh_prefix(&ingests);
-        // ★ SAY WHERE THE CHAIN STOPS (2026-09-02), once per keep-alive beat: a chain whose fresh
-        // prefix is shorter than its length folds no sky, and every refusal counter reads zero.
-        if prefix < ingests.len()
-            && clock
-                .local_tick
-                .0
-                .is_multiple_of(window_keepalive_cadence(config))
-        {
-            let stamps: Vec<(RealmId, Option<u64>, Option<u64>, usize)> = chain
-                .hops
-                .iter()
-                .zip(ingests.iter())
-                .map(|(h, i)| {
-                    let ticks: Vec<u64> = i.ticks().map(|t| t.0).collect();
-                    (
-                        h.author,
-                        ticks.first().copied(),
-                        ticks.last().copied(),
-                        ticks.len(),
-                    )
-                })
-                .collect();
-            tracing::warn!(
-                prefix,
-                hops = ingests.len(),
-                ?stamps,
-                "the chain's fresh prefix stops short — per hop: (author, oldest, newest, count)"
-            );
-        }
         // §2.7's same-T swap: a CROSSING's first level in the new origin is composed at the SAME
         // universe tick as the last old-epoch emission whenever the new chain's rings still
         // retain that stamp (they hold a derived span, so at the realm-lane cadence they do) —
@@ -560,37 +523,37 @@ pub(crate) fn compose_scenes_pass(
         // stall; the ring already carries this tick).
         let already_current = (t == session.shadow.last_t)
             & (session.shadow.origin == Some(origin))
-            & (session.shadow.chain_authors == authors)
+            & (session.shadow.chain_authors == *authors)
             & t.is_some();
         let mut level_shipped = false;
         if !already_current {
             let fold = t.map(|t| {
-                if let Some((shared, verified)) = memo.get_mut(&(origin, t.0)) {
+                if let Some(shared) = memo.get_mut(&(origin, t.0)) {
                     stats.window_fold_hits += 1;
-                    if !*verified {
+                    if !shared.verified {
                         // §2.14's exactness proof, MEASURED once per shared fold: it must equal
                         // a per-session recompute bit-for-bit (asserted 0 by the parity gate).
                         let per_session = compose_fresh(
                             origin,
                             origin_frame,
                             t,
-                            &authors,
-                            &ingests,
+                            authors,
+                            ingests,
                             prefix,
                             config.sky_frame,
                             config.tick_hz,
                         );
-                        stats.window_fold_divergence += fold_divergence(shared, &per_session);
-                        *verified = true;
+                        stats.window_fold_divergence += fold_divergence(&shared.fold, &per_session);
+                        shared.verified = true;
                     }
-                    shared.clone()
+                    Arc::clone(&shared.fold)
                 } else {
                     let fold = compose_fresh(
                         origin,
                         origin_frame,
                         t,
-                        &authors,
-                        &ingests,
+                        authors,
+                        ingests,
                         prefix,
                         config.sky_frame,
                         config.tick_hz,
@@ -620,17 +583,18 @@ pub(crate) fn compose_scenes_pass(
                         .max(fold.dedup_max_dev_cells);
                     stats.window_full_chain_folds +=
                         u64::from((fold.fresh_levels == authors.len()) & (authors.len() >= 2));
-                    memo.insert((origin, t.0), (fold.clone(), false));
+                    let fold = Arc::new(fold);
+                    memo.insert((origin, t.0), SharedFold::of(Arc::clone(&fold)));
                     fold
                 }
             });
             let prev_t = session.shadow.last_t;
             let covers_lineage =
-                !session.lineage.is_empty() & (chain.hops.len() == session.lineage.len());
-            let hop_pending = window::hop_pending(&session.lineage, chain.hops.len(), &catalog);
+                !session.lineage.is_empty() & (authors.len() == session.lineage.len());
+            let hop_pending = window::hop_pending(&session.lineage, authors.len(), &catalog);
             let report = session.shadow.advance_covering(
                 origin,
-                &authors,
+                authors,
                 fold,
                 &tuning,
                 covers_lineage,
@@ -661,66 +625,48 @@ pub(crate) fn compose_scenes_pass(
             } else {
                 session.shadow.last_t
             };
+            let picture = Picture {
+                origin,
+                authors,
+                windows: hops,
+                ingests,
+                shadow: &session.shadow,
+            };
             if report.epoch_bumped {
                 // THE SWAP LEVEL: one full composed level in the new origin — the atomic-swap
                 // signal the client replaces its scene on. Ordered AFTER any AuthorityChanged the
                 // inbound pass pushed this tick, on the same reliable control stream (§2.7).
                 let t_level = session.shadow.last_t.unwrap_or(vd_core::UniverseTick(0));
-                let mut rows = window::scene_level_rows(
-                    origin,
-                    origin_frame,
-                    t_level,
-                    &authors,
-                    &ingests,
-                    &session.shadow,
-                );
-                stats.window_looks_carried +=
-                    session
-                        .look_shelf
-                        .carry(&mut rows, t_level, tuning.hold_ttl_ticks);
-                session.scene_sent = rows.iter().map(|r| (r.realm, r.bag.clone())).collect();
+                let change = session
+                    .scene
+                    .follow(&picture, t_level, tuning.hold_ttl_ticks, looks);
+                stats.window_looks_carried += change.carried;
                 push_control(
                     outbox,
                     session.client,
                     &ServerControlMsg::RealmRegistry {
                         origin,
                         origin_epoch: epoch,
-                        rows,
+                        rows: session.scene.rows(&picture, origin_frame, t_level, None),
                     },
                 );
                 stats.scene_levels_sent += 1;
                 level_shipped = true;
             } else if let Some(t_now) = t_advanced {
                 // The reliable DELTA on membership/body change at a stable epoch (§2.6.5 step 8):
-                // diff the drawn (realm → bag) content against the send-on-change baseline. Pose
+                // each realm that joined, left or looks another way than the client was told. Pose
                 // motion never rides here — it is the datagram's cargo below.
-                let mut rows = window::scene_level_rows(
-                    origin,
-                    origin_frame,
-                    t_now,
-                    &authors,
-                    &ingests,
-                    &session.shadow,
-                );
+                //
                 // THE LOOK SHELF (2026-09-04): a drawn row whose chain windows state no look yet
                 // (the hand-over churn) keeps the last look this session emitted, for one hold.
-                stats.window_looks_carried +=
-                    session
-                        .look_shelf
-                        .carry(&mut rows, t_now, tuning.hold_ttl_ticks);
-                let current: BTreeMap<RealmId, Vec<u8>> =
-                    rows.iter().map(|r| (r.realm, r.bag.clone())).collect();
-                if current != session.scene_sent {
-                    let added: Vec<SceneRow> = rows
-                        .into_iter()
-                        .filter(|r| session.scene_sent.get(&r.realm) != Some(&r.bag))
-                        .collect();
-                    let removed: Vec<RealmId> = session
-                        .scene_sent
-                        .keys()
-                        .filter(|r| !current.contains_key(r))
-                        .copied()
-                        .collect();
+                let change = session
+                    .scene
+                    .follow(&picture, t_now, tuning.hold_ttl_ticks, looks);
+                stats.window_looks_carried += change.carried;
+                if !change.is_empty() {
+                    let told = Some(&change.told);
+                    let added = session.scene.rows(&picture, origin_frame, t_now, told);
+                    let removed = change.gone;
                     // ★ WHAT THE CLIENT FORGETS, THE SESSION FORGETS (2026-09-27): a realm that
                     // leaves the drawn set takes its artifact with it at the client, so this
                     // session's record of what it holds and was sent for that realm ends too —
@@ -730,7 +676,6 @@ pub(crate) fn compose_scenes_pass(
                     for realm in &removed {
                         super::artifact::forget_for_session(session, *realm);
                     }
-                    session.scene_sent = current;
                     push_control(
                         outbox,
                         session.client,
@@ -750,52 +695,51 @@ pub(crate) fn compose_scenes_pass(
             // a composed row is a NEW row this plane authors from attested inputs). The ORIGIN
             // never rides a datagram row (its own frame is the tail — the head≠tail law).
             if let Some(t_now) = t_advanced {
-                let realms: Vec<RealmSnap> = session
-                    .shadow
-                    .drawn_rows()
-                    .map(|r| RealmSnap {
-                        realm: r.realm,
-                        frame: r.frame,
-                        pose: r.pose,
-                    })
-                    .collect();
                 // ★ THE SKY ANCHOR RIDES EVERY CHUNK OF THE TICK (owner ruling 2026-09-02 R1), and
                 // a tick with an anchor and NO drawn row still ships one datagram: a pilot alone in
                 // a hull with nothing else in range must still be told where the galaxy is.
-                let sky_anchor = session.shadow.sky_anchor();
-                sky_anchored += u64::from(sky_anchor.is_some());
-                let chunks = if realms.is_empty() {
-                    sky_anchor.map(|_| Vec::new()).into_iter().collect()
-                } else {
-                    partition_realms(&realms, CONSERVATIVE_DATAGRAM_BUDGET)
-                };
-                if !chunks.is_empty() {
-                    session.realm_feed_frame_id += 1;
-                    let frame_id = session.realm_feed_frame_id;
-                    for chunk in chunks {
-                        let datagram = RealmSnapshotDatagram {
-                            sub: SubId(0),
-                            frame_id,
-                            source_tick: clock.local_tick,
-                            universe_tick: t_now,
-                            origin_epoch: epoch,
-                            sky_anchor,
-                            realms: chunk,
-                        };
-                        let bytes = postcard::to_allocvec(&datagram)
-                            .expect("closed wire enums serialize infallibly");
-                        outbox.0.push((
-                            session.client,
-                            MsgClass::RealmSnapshot,
-                            vd_sim::io::bytes(bytes),
-                            vd_sim::io::Durability::Ephemeral,
-                        ));
-                        stats.scene_datagrams_sent += 1;
+                sky_anchored += u64::from(session.shadow.sky_anchor().is_some());
+                // The rows are encoded once for all the sessions that see this fold and nothing beside it.
+                let shared = memo
+                    .get_mut(&(origin, t_now.0))
+                    .filter(|shared| session.shadow.draws_only(&shared.fold));
+                let own: Vec<Vec<u8>>;
+                let tails: &[Vec<u8>] = match shared {
+                    Some(shared) => shared
+                        .tails
+                        .get_or_insert_with(|| datagram_tails(&session.shadow)),
+                    None => {
+                        own = datagram_tails(&session.shadow);
+                        &own
                     }
+                };
+                session.realm_feed_frame_id += u64::from(!tails.is_empty());
+                let head = RealmDatagramHead {
+                    sub: SubId(0),
+                    frame_id: session.realm_feed_frame_id,
+                    source_tick: clock.local_tick,
+                    universe_tick: t_now,
+                    origin_epoch: epoch,
+                };
+                for tail in tails {
+                    outbox.0.push((
+                        session.client,
+                        MsgClass::RealmSnapshot,
+                        vd_sim::io::bytes(head.with_tail(tail)),
+                        vd_sim::io::Durability::Ephemeral,
+                    ));
+                    stats.scene_datagrams_sent += 1;
                 }
             }
         }
-        if restate_due && !level_shipped && session.shadow.last_t.is_some() {
+        // ★ NOT WHILE A SWAP WAITS (F8-15c, the step 1 plan's §3.120 item 3 (g)): until the new chain is whole, the
+        // scene is still the picture of the realm that the player left, and its rows stand in that realm's frame. A
+        // level that names the new realm with those rows throws the whole picture to another place. The client keeps
+        // what it has, and the swap's own level comes within one hold. Example: a walker on the third planet steps
+        // aboard a hull on the beat; before, the planet's rows were stated as if they stood round the hull, for some
+        // ticks.
+        let swapped = session.shadow.origin == Some(origin);
+        if restate_due & !level_shipped & swapped & session.shadow.last_t.is_some() {
             // ★ THE LEVEL IS RESTATED ON THE KEEP-ALIVE BEAT (2026-09-04, the sixteenth
             // flight's lesson): a client that refused one level (it was malformed, or its
             // decode failed) stays at its old epoch and holds every later datagram until the
@@ -807,36 +751,145 @@ pub(crate) fn compose_scenes_pass(
             // at the hand-over into the star realm; half a second later the beat restates it,
             // and the pilot sees at most a short hold, never a frozen sky.
             let t_level = session.shadow.last_t.unwrap_or(vd_core::UniverseTick(0));
-            let mut rows = window::scene_level_rows(
+            let picture = Picture {
                 origin,
-                origin_frame,
-                t_level,
-                &authors,
-                &ingests,
-                &session.shadow,
-            );
-            stats.window_looks_carried +=
-                session
-                    .look_shelf
-                    .carry(&mut rows, t_level, tuning.hold_ttl_ticks);
-            session.scene_sent = rows.iter().map(|r| (r.realm, r.bag.clone())).collect();
+                authors,
+                windows: hops,
+                ingests,
+                shadow: &session.shadow,
+            };
+            let change = session
+                .scene
+                .follow(&picture, t_level, tuning.hold_ttl_ticks, looks);
+            stats.window_looks_carried += change.carried;
             push_control(
                 outbox,
                 session.client,
                 &ServerControlMsg::RealmRegistry {
                     origin,
                     origin_epoch: session.shadow.origin_epoch,
-                    rows,
+                    rows: session.scene.rows(&picture, origin_frame, t_level, None),
                 },
             );
             stats.scene_levels_restated += 1;
         }
         session.shadow.chain_covers_lineage =
-            !session.lineage.is_empty() & (chain.hops.len() == session.lineage.len());
+            !session.lineage.is_empty() & (authors.len() == session.lineage.len());
     }
+    let gaps = standings.values().map(Standing::stamp_gap);
     stats.window_chains_held = chains_held;
     stats.window_sky_anchored = sky_anchored;
-    stats.window_chain_stamp_gap_max = stamp_gap_max;
+    stats.window_chain_stamp_gap_max = gaps.max().unwrap_or(0);
+}
+
+/// ★ WHAT EVERY SESSION THAT STANDS IN ONE REALM READS ALIKE in one tick (F8-15c, the step 1 plan's §3.120 item 3 (a)):
+/// the chain of the windows up from that realm, and the tick that the chain folds at. It follows from the realm and the
+/// windows alone, so a pass makes it once for each realm.
+///
+/// **Example.** A thousand players stand on the home planet: the chain planet, star system, galaxy, universe and the
+/// newest tick that the four windows share are found once, and not a thousand times.
+struct Standing<'a> {
+    /// The authors of the chain, leaf first. None where no window is open on the realm itself.
+    authors: Vec<RealmId>,
+    /// The window of each author, and what it heard.
+    windows: Vec<WindowId>,
+    ingests: Vec<&'a window::WindowIngest>,
+    /// Whether the chain was cut where it came to one realm twice ([`window::Chain::cycled`]).
+    cycled: bool,
+    /// How many windows of the chain, leaf first, share a tick, and the newest tick that they share.
+    prefix: usize,
+    newest: Option<vd_core::UniverseTick>,
+}
+
+impl<'a> Standing<'a> {
+    /// What the sessions in `origin` read. With `says`, it says in the log where a chain stops short.
+    fn of(
+        origin: RealmId,
+        catalog: &window::Catalog,
+        windows: &'a WindowBook,
+        says: bool,
+    ) -> Standing<'a> {
+        let chain = window::derive_chain(origin, catalog);
+        let ingests = chain.hops.iter().map(|hop| &windows[&hop.window].ingest);
+        let ingests: Vec<&window::WindowIngest> = ingests.collect();
+        let (prefix, newest) = window::fresh_prefix(&ingests);
+        let standing = Standing {
+            authors: chain.hops.iter().map(|hop| hop.author).collect(),
+            windows: chain.hops.iter().map(|hop| hop.window).collect(),
+            ingests,
+            cycled: chain.cycled,
+            prefix,
+            newest,
+        };
+        if says & (prefix < standing.ingests.len()) {
+            standing.say_where_it_stops();
+        }
+        standing
+    }
+
+    /// ★ SAY WHERE THE CHAIN STOPS (2026-09-02), once a beat: a chain whose fresh prefix is shorter than its length
+    /// folds no sky, and every refusal counter reads zero.
+    fn say_where_it_stops(&self) {
+        let hops = self.authors.iter().zip(&self.ingests);
+        let stamps: Vec<(RealmId, Option<u64>, Option<u64>, usize)> = hops
+            .map(|(author, ingest)| {
+                let ticks: Vec<u64> = ingest.ticks().map(|t| t.0).collect();
+                let (first, last) = (ticks.first().copied(), ticks.last().copied());
+                (*author, first, last, ticks.len())
+            })
+            .collect();
+        tracing::warn!(
+            prefix = self.prefix,
+            hops = self.ingests.len(),
+            ?stamps,
+            "the chain's fresh prefix stops short — per hop: (author, oldest, newest, count)"
+        );
+    }
+
+    /// How far the newest level of a hop stands from the origin's, at most: [`u64::MAX`] for a hop with none.
+    fn stamp_gap(&self) -> u64 {
+        let newest = |ingest: &&window::WindowIngest| ingest.newest().map(|t| t.0);
+        let mut hops = self.ingests.iter().map(newest);
+        let Some(own) = hops.next().flatten() else {
+            return 0;
+        };
+        let gaps = hops.map(|hop| hop.map_or(u64::MAX, |hop| own.abs_diff(hop)));
+        gaps.max().unwrap_or(0)
+    }
+}
+
+/// One fold of a pass and what its sessions share of it.
+struct SharedFold {
+    fold: Arc<window::Composed>,
+    /// The divergence instrument's once-latch: the FIRST session that shares the fold recomputes it per-session and
+    /// compares bit-level (§2.14's exactness measurement); later ones just share — so the instrument costs at most ONE
+    /// extra fold per (origin, tick), never O(sessions).
+    verified: bool,
+    /// The fold's rows as the datagrams carry them, made for the first session that sees the fold and nothing beside
+    /// it.
+    tails: Option<Vec<Vec<u8>>>,
+}
+
+impl SharedFold {
+    fn of(fold: Arc<window::Composed>) -> SharedFold {
+        SharedFold {
+            fold,
+            verified: false,
+            tails: None,
+        }
+    }
+}
+
+/// The drawn rows of a scene and its sky anchor, cut into the tails of the tick's datagrams.
+fn datagram_tails(scene: &window::ShadowScene) -> Vec<Vec<u8>> {
+    crate::tally::made("the encoded rows of a picture");
+    let mut rows = scene.drawn_rows().map(|r| RealmSnap {
+        realm: r.realm,
+        frame: r.frame,
+        pose: r.pose,
+    });
+    let sky_anchor = scene.sky_anchor();
+    realm_datagram_tails(sky_anchor.as_ref(), &mut rows, CONSERVATIVE_DATAGRAM_BUDGET)
 }
 
 /// ★ THE PER-TICK TRACE (2026-09-05): one log line per drawn row of `kind` for this session, at
@@ -865,8 +918,8 @@ pub(crate) fn trace_drawn_rows(
             continue;
         }
         let fresh = scene
-            .ring
-            .back()
+            .fold
+            .as_ref()
             .is_some_and(|c| c.rows.iter().any(|r| r.realm == row.realm));
         let source = if fresh { "fresh" } else { "held" };
         let pos = row
@@ -915,10 +968,10 @@ fn compose_fresh(
     sky_frame: Option<FrameRef>,
     tick_hz: u32,
 ) -> window::Composed {
-    let levels: Vec<&window::WindowLevel> = ingests[..prefix]
+    let rosters: Vec<window::Roster<'_>> = ingests[..prefix]
         .iter()
         .map(|i| {
-            i.level_at(t)
+            i.roster_at(t)
                 .expect("fresh_prefix only names ticks every prefix level retains")
         })
         .collect();
@@ -927,7 +980,7 @@ fn compose_fresh(
         origin_frame,
         t,
         authors,
-        &levels,
+        &rosters,
         prefix,
         ingests,
         sky_frame,
@@ -964,15 +1017,16 @@ pub(crate) fn on_window_relayed(
     sessions: &mut GatewaySessions,
     stats: &mut GatewayStats,
 ) {
-    let Some(held) = sessions.windows.get_mut(&window_id) else {
+    let GatewaySessions { windows, looks, .. } = sessions;
+    let Some(held) = windows.get_mut(window_id) else {
         stats.window_unknown_row += 1;
         return;
     };
-    if !window_sender_is_head(from, Some(held.shard)) {
+    if !window_sender_is_head(from, Some(held.shard())) {
         stats.window_sender_mismatch += 1;
         tracing::warn!(
             sender = from.0,
-            head = held.shard.0,
+            head = held.shard().0,
             window = window_id.0,
             "forged-sender window relay dropped (fail-closed attestation)"
         );
@@ -996,6 +1050,7 @@ pub(crate) fn on_window_relayed(
     }
     admit_relay(
         held,
+        looks,
         child,
         child_fence,
         statements,
@@ -1015,6 +1070,7 @@ pub(crate) fn on_window_relayed(
 #[allow(clippy::too_many_arguments)]
 fn admit_relay(
     held: &mut GatewayWindow,
+    looks: &mut LookTable,
     child: RealmId,
     child_fence: Fence,
     statements: &[u8],
@@ -1030,9 +1086,13 @@ fn admit_relay(
         stats.window_relay_undecodable += 1;
         return;
     };
+    // The child's own roster, read once for the statements that follow its newest level: a batch states a body for each
+    // of the child's own children.
+    let mut children = None;
     for statement in opened {
         match statement {
             RelayedStatement::Level { at, rows } => {
+                children = None;
                 if held.ingest.ingest_relay_level(child, at, rows, tuning) {
                     stats.window_relays_ingested += 1;
                 } else {
@@ -1044,8 +1104,9 @@ fn admit_relay(
                 stmt,
                 authored_at,
             } => {
-                let children = held.ingest.relay_child_roster(child);
-                if !window_body_admissible(&stmt, subject, child, &children) {
+                let children =
+                    children.get_or_insert_with(|| held.ingest.relay_child_roster(child));
+                if !window_body_admissible(&stmt, subject, child, children) {
                     stats.window_misauthored_body += 1;
                     tracing::warn!(
                         %subject,
@@ -1054,7 +1115,7 @@ fn admit_relay(
                     );
                     continue;
                 }
-                if held.ingest.ingest_body(subject, &stmt, authored_at) {
+                if held.ingest.ingest_look(looks, subject, &stmt, authored_at) {
                     stats.window_relays_ingested += 1;
                 } else {
                     stats.window_body_stale += 1;
@@ -1064,8 +1125,9 @@ fn admit_relay(
     }
     // THE SEALED INTERIOR FORWARD's admission (look_horizon.md §3.2, AFTER the child's own
     // batch: its freshly ingested Level IS the roster the grandchildren are vouched against).
+    let children = children.unwrap_or_else(|| held.ingest.relay_child_roster(child));
     for entry in interior {
-        admit_interior_relay(held, child, entry, stats);
+        admit_interior_relay(held, looks, (child, &children), entry, stats);
     }
 }
 
@@ -1089,11 +1151,12 @@ fn admit_relay(
 /// so arrival IS the verdict).
 fn admit_interior_relay(
     held: &mut GatewayWindow,
-    child: RealmId,
+    looks: &mut LookTable,
+    (child, children): (RealmId, &BTreeSet<RealmId>),
     entry: &InteriorRelay,
     stats: &mut GatewayStats,
 ) {
-    if !held.ingest.relay_child_roster(child).contains(&entry.child) {
+    if !children.contains(&entry.child) {
         stats.window_relay_interior_unvouched += 1;
         tracing::warn!(
             grandchild = %entry.child,
@@ -1120,7 +1183,7 @@ fn admit_interior_relay(
                 stmt: stmt @ BodyStmt::SelfLook { .. },
                 authored_at,
             } if subject == entry.child => {
-                if held.ingest.ingest_body(subject, &stmt, authored_at) {
+                if held.ingest.ingest_look(looks, subject, &stmt, authored_at) {
                     held.ingest.admit_interior(subject, authored_at);
                     stats.window_relays_ingested += 1;
                 } else {
@@ -1162,7 +1225,10 @@ pub(crate) enum WindowRow {
     },
     /// The author's STATIC roster (slice S10) — its direct children that do not move, stated once on
     /// the reliable lane instead of riding every tick's frame.
-    StaticRows(Vec<vd_wire::channels::RealmSnap>),
+    StaticRows {
+        rows: Vec<vd_wire::channels::RealmSnap>,
+        authored_at: UniverseTick,
+    },
 }
 
 impl WindowRow {
@@ -1194,10 +1260,10 @@ impl WindowRow {
 ///    when it derived the window (the directory-head answer `home_shard`/the session subs/the
 ///    realm-head poll named) — [`window_sender_is_head`] driven with that head in hand;
 /// 3. a body statement's authorship must be admissible ([`window_body_admissible`]): a look only
-///    about the author itself (SL3), a marker only about the author's DIRECT children (R4) — the
-///    child set read from the author's OWN attested full-roster rows (§2.6.2: the seed-forest
-///    second source is DELETED; the stream is the only vouching knowledge). A marker arriving
-///    before the author's first level finds no roster to vouch for it and is refused apart
+///    about the author itself (SL3), a marker or a charter only about the author's DIRECT children
+///    (R4, B140) — the child set read from the author's OWN attested full-roster rows (§2.6.2: the
+///    seed-forest second source is DELETED; the stream is the only vouching knowledge). A statement
+///    about a child that comes before the roster that names the child waits for that roster
 ///    (`window_body_preroster`), fail-closed, never served on faith.
 ///
 /// A row that passes is INGESTED into the window's composer state (`window_rows_ingested` —
@@ -1211,15 +1277,16 @@ pub(crate) fn on_window_row(
     sessions: &mut GatewaySessions,
     stats: &mut GatewayStats,
 ) {
-    let Some(held) = sessions.windows.get_mut(&window_id) else {
+    let GatewaySessions { windows, looks, .. } = sessions;
+    let Some(held) = windows.get_mut(window_id) else {
         stats.window_unknown_row += 1;
         return;
     };
-    if !window_sender_is_head(from, Some(held.shard)) {
+    if !window_sender_is_head(from, Some(held.shard())) {
         stats.window_sender_mismatch += 1;
         tracing::warn!(
             sender = from.0,
-            head = held.shard.0,
+            head = held.shard().0,
             window = window_id.0,
             "forged-sender window row dropped (fail-closed attestation)"
         );
@@ -1236,7 +1303,7 @@ pub(crate) fn on_window_row(
             {
                 window::Ingested::Applied => {
                     stats.window_rows_ingested += 1;
-                    drain_parked(held, &window_tuning(config), stats);
+                    drain_parked(held, looks, &window_tuning(config), stats);
                 }
                 window::Ingested::Partial => stats.window_parts_held += 1,
                 window::Ingested::BehindRing => stats.window_level_refused += 1,
@@ -1256,11 +1323,16 @@ pub(crate) fn on_window_row(
             stmt,
             authored_at,
         } => {
-            if matches!(stmt, BodyStmt::Marker { .. }) && !held.ingest.rosters(subject) {
-                // PARKED, not dropped (Slice C1): the send-on-change lane sends a body ONCE, so
-                // a marker racing the author's first roster would otherwise stay invisible
-                // forever. Counted as before; re-admitted through the SAME predicate the moment
-                // either door lands (fail-closed meanwhile — nothing composes it while parked).
+            // ★ A STATEMENT ABOUT A CHILD WAITS FOR THE ROSTER THAT NAMES THE CHILD, whatever it states (the physics
+            // track's F8-15a, ruling PH83; the step 1 plan's §3.118, G-CHARTER-FIRST). Only a marker waited before. A
+            // charter (B140) rides the reliable `Control` class and the level a datagram, and the transport keeps no
+            // order across classes: MEASURED at a login on the real programs, 23 charters of the home system came
+            // before its first level, each one was dropped as mis-authored, and each planet had no charter until the
+            // next keep-alive, up to one beat later.
+            if !matches!(stmt, BodyStmt::SelfLook { .. }) && !held.ingest.rosters(subject) {
+                // PARKED, not dropped (Slice C1). Counted as before; re-admitted through the SAME
+                // predicate the moment either door lands (fail-closed meanwhile — nothing composes
+                // it while parked).
                 //
                 // ★ THE QUESTION IS "DOES THE ROSTER NAME THIS ONE", NOT "HAS ANY ROSTER ARRIVED"
                 // (fixed 2026-08-28). This read `!held.ingest.confirmed()`, and `confirmed()` is
@@ -1283,104 +1355,126 @@ pub(crate) fn on_window_row(
                 // child's marker as unvouched — silently, and only at real scale." It was written
                 // for the admission and never wired to the park gate.
                 //
-                // THE TRADE, STATED: a marker whose subject is genuinely NOT a child now parks in
-                // one slot instead of being dropped and counted. The park map is bounded at one
-                // slot per subject, which is the same bound the pre-roster case has always had,
-                // and nothing composes a parked statement.
+                // THE TRADE, STATED: a statement whose subject is genuinely NOT a child now parks
+                // instead of being dropped and counted. The park map is bounded at one slot for each
+                // kind of statement about a subject, and nothing composes a parked statement.
                 stats.window_body_preroster += 1;
-                held.parked_bodies.insert(subject, (stmt, authored_at));
+                park_body(
+                    held.parked_bodies.entry(subject).or_default(),
+                    stmt,
+                    authored_at,
+                );
                 return;
             }
-            admit_body(held, window_id, subject, stmt, authored_at, stats);
+            admit_body(held, looks, window_id, subject, stmt, authored_at, stats);
         }
         WindowRow::Membership { added, removed } => {
             held.ingest.ingest_membership(&added, &removed);
             stats.window_rows_ingested += 1;
         }
-        WindowRow::StaticRows(rows) => {
-            held.ingest.ingest_static_rows(rows);
+        WindowRow::StaticRows { rows, authored_at } => {
+            held.ingest.ingest_static_rows(rows, authored_at);
             stats.window_rows_ingested += 1;
-            // A roster landing can un-park a marker that was waiting for one: the static lane is the
+            // A roster landing can un-park a statement that was waiting for one: the static lane is the
             // only roster a realm with no moving children ever states.
-            drain_parked(held, &window_tuning(config), stats);
+            drain_parked(held, looks, &window_tuning(config), stats);
         }
     }
 }
 
-/// The ONE body admission (direct + drained-parked): the subject rule against the author's OWN
-/// attested roster, then newest-wins ingest — counted per outcome, never patched.
+/// Keep a statement about a child until a roster names the child: the last one of each kind, so a charter and a marker
+/// of one child wait side by side and neither replaces the other. A child's list is as long as the kinds that wait.
+fn park_body(
+    waiting: &mut Vec<(BodyStmt, UniverseTick)>,
+    stmt: BodyStmt,
+    authored_at: UniverseTick,
+) {
+    let kind = std::mem::discriminant(&stmt);
+    waiting.retain(|(held, _)| std::mem::discriminant(held) != kind);
+    waiting.push((stmt, authored_at));
+}
+
+/// The ONE body admission: the subject rule against the author's OWN attested roster (both of its doors, as the park
+/// gate reads it), then newest-wins ingest — counted per outcome, never patched.
 fn admit_body(
     held: &mut GatewayWindow,
+    looks: &mut LookTable,
     window_id: WindowId,
     subject: RealmId,
     stmt: BodyStmt,
     authored_at: vd_core::UniverseTick,
     stats: &mut GatewayStats,
 ) {
-    let children = held.ingest.roster_set();
-    if !window_body_admissible(&stmt, subject, held.author_realm, &children) {
+    let vouched = held.ingest.rosters(subject).then_some(subject);
+    let children: BTreeSet<RealmId> = vouched.into_iter().collect();
+    if !window_body_admissible(&stmt, subject, held.author(), &children) {
         stats.window_misauthored_body += 1;
         tracing::warn!(
             %subject,
-            author = %held.author_realm,
+            author = %held.author(),
             window = window_id.0,
             "mis-authored window body dropped (fail-closed admission)"
         );
         return;
     }
-    if held.ingest.ingest_body(subject, &stmt, authored_at) {
+    take_body(held, looks, subject, &stmt, authored_at, stats);
+}
+
+/// Hand an admitted statement to the composer: the newest one stays, and either outcome is counted.
+fn take_body(
+    held: &mut GatewayWindow,
+    looks: &mut LookTable,
+    subject: RealmId,
+    stmt: &BodyStmt,
+    authored_at: UniverseTick,
+    stats: &mut GatewayStats,
+) {
+    if held.ingest.ingest_look(looks, subject, stmt, authored_at) {
         stats.window_rows_ingested += 1;
     } else {
         stats.window_body_stale += 1;
     }
 }
 
-/// Drain the statements that raced the author's first roster (Slice C1): every parked body and
+/// Drain the statements that came before the roster that names their child (Slice C1): every parked body and
 /// relay whose subject the NOW-attested roster vouches re-runs the same admission it would have
-/// met in order; the rest stay parked (bounded — one slot per subject/child) for the next level.
+/// met in order; the rest stay parked for the next roster.
+///
+/// Each whole level passes here, so with nothing that waits it reads no row (the physics track's F8-15a: it built the
+/// set of the whole roster at each level of each window). **Example.** 10 000 ships stand parked round a player's
+/// planet: a quiet level costs the drain two reads of an empty map.
 pub(crate) fn drain_parked(
     held: &mut GatewayWindow,
+    looks: &mut LookTable,
     tuning: &window::WindowTuning,
     stats: &mut GatewayStats,
 ) {
-    let roster = held.ingest.roster_set();
-    let ready: Vec<RealmId> = held
-        .parked_bodies
-        .keys()
-        .filter(|subject| roster.contains(subject))
-        .copied()
-        .collect();
-    for subject in ready {
-        let (stmt, authored_at) = held
-            .parked_bodies
-            .remove(&subject)
-            .expect("keyed by the loop above");
-        if held.ingest.ingest_body(subject, &stmt, authored_at) {
-            stats.window_rows_ingested += 1;
-        } else {
-            stats.window_body_stale += 1;
-        }
+    if held.parked_bodies.is_empty() & held.parked_relays.is_empty() {
+        return;
     }
-    let ready: Vec<RealmId> = held
-        .parked_relays
-        .keys()
-        .filter(|child| roster.contains(child))
-        .copied()
+    let ready: BTreeSet<RealmId> = held
+        .ingest
+        .rostered()
+        .filter(|child| {
+            held.parked_bodies.contains_key(child) | held.parked_relays.contains_key(child)
+        })
         .collect();
     for child in ready {
-        let (child_fence, statements, interior) = held
-            .parked_relays
-            .remove(&child)
-            .expect("keyed by the loop above");
-        admit_relay(
-            held,
-            child,
-            child_fence,
-            &statements,
-            &interior,
-            tuning,
-            stats,
-        );
+        for (stmt, authored_at) in held.parked_bodies.remove(&child).unwrap_or_default() {
+            take_body(held, looks, child, &stmt, authored_at, stats);
+        }
+        if let Some((child_fence, statements, interior)) = held.parked_relays.remove(&child) {
+            admit_relay(
+                held,
+                looks,
+                child,
+                child_fence,
+                &statements,
+                &interior,
+                tuning,
+                stats,
+            );
+        }
     }
 }
 

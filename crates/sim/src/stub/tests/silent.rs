@@ -383,8 +383,9 @@ fn wall_ms(run: impl FnOnce()) -> f64 {
 }
 
 /// ★ THE COST OF THE SILENT WALK, A READING (F7-6; §3.101 item 5 (a); NOT A GATE; a release build on this Mac; its
-/// prediction written before its run): one renewal beat's walk ([`silent_session_reads`]) over 10 000 copies, the median
-/// of five runs, in nanoseconds a copy and milliseconds a beat:
+/// prediction written before its run): one renewal beat's question to each copy ([`ask_at_beat`]) over 10 000 copies,
+/// the median of five runs, in nanoseconds a copy and milliseconds a beat. ★ F8-13 (ruling PH83; the step 1 plan's
+/// §3.114 part (c)): the beat's one pass asks it now; this reading asks it alone over the book:
 /// - EVERY INPUT LIVE (each stick held at the beat): no ask. PREDICTED: 2 to 20 ns a copy, so 0.02 to 0.2 ms a beat.
 /// - EVERY COPY SILENT AND DUE (the first beat after a gateway's death): 10 000 asks. PREDICTED: 5 to 50 ns a copy, so
 ///   0.05 to 0.5 ms for that one beat.
@@ -392,7 +393,7 @@ fn wall_ms(run: impl FnOnce()) -> f64 {
 /// **Example.** A planet's shard holds 10 000 players; the walk runs at each renewal beat (each 10 ticks at 20 Hz).
 /// `cargo test --release -p vd-sim --lib reading_the_cost_of_the_silent_walk -- --ignored --nocapture`
 ///
-/// [`silent_session_reads`]: crate::stub::silent_copy::silent_session_reads
+/// [`ask_at_beat`]: crate::stub::silent_copy::ask_at_beat
 #[test]
 #[ignore = "a timing reading: run in a release build on the owner's word"]
 #[allow(clippy::cast_precision_loss)]
@@ -400,6 +401,7 @@ fn reading_the_cost_of_the_silent_walk() {
     const COPIES: u64 = 10_000;
     const NOW: u64 = 1_000;
     let cfg = silent_config();
+    let life = crate::stub::stick_life_ticks(&cfg);
     let rig = silent_rig(cfg.clone(), system_kind());
     let template = rig.world.resource::<Dots>().0[&SESSION];
     let copies = |stick_at: u64| -> crate::stub::CopyBook {
@@ -427,16 +429,21 @@ fn reading_the_cost_of_the_silent_walk() {
         let runs: Vec<f64> = (0..5)
             .map(|_| {
                 let mut dots = copies(stick_at);
-                let mut stats = StubStats::default();
-                let mut reads = Vec::new();
+                let mut reads: Vec<DirectoryOp> = Vec::new();
                 let took = wall_ms(|| {
-                    reads = crate::stub::silent_copy::silent_session_reads(
-                        &mut dots,
-                        &in_flight,
-                        &cfg,
-                        TickId(NOW),
-                        &mut stats,
-                    );
+                    reads = dots
+                        .iter_mut()
+                        .filter_map(|(session, dot)| {
+                            crate::stub::silent_copy::ask_at_beat(
+                                *session,
+                                dot,
+                                &in_flight,
+                                TickId(NOW),
+                                life,
+                                cfg.orchestrator,
+                            )
+                        })
+                        .collect();
                 });
                 assert_eq!(reads.len(), asks, "{case}: the asks");
                 took

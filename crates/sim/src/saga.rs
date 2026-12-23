@@ -311,7 +311,7 @@ impl LivenessTuning {
     }
 }
 
-/// R-4c: sum interval indices `[lo, hi)` (1-based, half-open) of the io-prod peer_writer redial series
+/// R-4c: sum interval indices `[lo, hi)` (1-based, half-open) of the io-prod link's redial series
 /// `interval(i) = min(backoff_min * 2^(i-1), backoff_max)` — the WALL-CLOCK spacing between successive redial
 /// attempts (traced against mesh.rs: the initial write-error arms the timer at the UN-doubled `backoff_min`
 /// = interval(1), and each subsequent failed replay doubles, capped at `backoff_max`). Pure, monomorphic,

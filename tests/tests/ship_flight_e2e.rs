@@ -51,7 +51,7 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
     );
     {
         let (world, schedule) = system.parts_mut();
-        register_clock_follower(world, schedule);
+        register_clock_follower(world, schedule, vd_tests::ORCH);
         register_stub_shard(world, schedule, system_config(), vd_sim::io::LifeDraw(1));
     }
     topo.add_node(Box::new(system));
@@ -66,7 +66,7 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
     );
     {
         let (world, schedule) = ship.parts_mut();
-        register_clock_follower(world, schedule);
+        register_clock_follower(world, schedule, vd_tests::ORCH);
         register_stub_shard(world, schedule, ship_config(), vd_sim::io::LifeDraw(2));
     }
     topo.add_node(Box::new(ship));

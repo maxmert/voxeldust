@@ -59,7 +59,6 @@ use std::time::{Duration, Instant};
 
 use vd_bins::flight::cross_leg;
 use vd_bins::pixel::{Author, Presence, Subject, own_pose};
-use vd_bins::proc_launch::EARLY_DEATH_WINDOW;
 use vd_bins::{
     Cluster, ClusterAddrs, ClusterShape, DEV, DevClusterParams, admin_get_body, common_env,
     dev_auth_pubkey_hex, dev_auth_signing_key_hex, dev_roundtrip, gateway_env, launch_rows,
@@ -132,12 +131,13 @@ fn aoi_cadence_ticks() -> u64 {
     (u64::from(DEV.tick_hz) / 2).max(1)
 }
 
-/// The reconciler LAUNCHES serially: each fork is watched for [`EARLY_DEATH_WINDOW`] on the
-/// reconcile thread before the next child forks, so a wake that spins `n` children up in one
-/// sweep pays `(n − 1)` windows before the LAST child even exists.
+/// The time from the order of a wake's children to the start of the LAST one. ★ F8-14b (ruling PH83; the step 1 plan's
+/// §3.116 item 3): a start leaves the tick after its order, when the disk has its record, and the launcher's own thread
+/// starts one process after another. One start is the making of one process, far less than a tick (the reading of
+/// `rlm_proc_spawn_smoke`'s gate 10), so each further child costs at most one tick. Before, each fork was watched for a
+/// quarter of a second on the thread of the tick, and a wake of `n` children paid `(n − 1)` of these.
 fn spawn_serialization_ticks(n_children: u64) -> u64 {
-    let window_ticks = (EARLY_DEATH_WINDOW.as_secs_f64() / DEV.tick_dt).ceil() as u64;
-    n_children.saturating_sub(1) * window_ticks
+    1 + n_children.saturating_sub(1)
 }
 
 /// THE WAKE BUDGET for a DEPTH-2 subject, in ticks: the observer-realm's AoI beat + the interest
@@ -157,11 +157,12 @@ fn wake_budget_ticks(boot_ticks: u64, n_children: u64) -> u64 {
         + DRAW_TICKS
 }
 
-/// The gateway's roster-loss window in ticks (`WindowTuning::look_ttl_ticks` — two keep-alive
-/// beats plus one), derived off the gateway's own beat exactly as the composer derives it: the
-/// window past which a departed realm's stored look is GONE, not merely un-drawn.
+/// The gateway's roster-loss window in ticks (`WindowTuning::look_ttl_ticks` — three keep-alive
+/// beats plus one; ★ two before the physics track's F8-13, §3.114 item 9 (d)), derived off the
+/// gateway's own beat exactly as the composer derives it: the window past which a departed realm's
+/// stored look is GONE, not merely un-drawn.
 fn look_ttl_ticks() -> u64 {
-    2 * aoi_cadence_ticks() + 1
+    3 * aoi_cadence_ticks() + 1
 }
 
 /// THE TEAR-DOWN SETTLE, in ticks — everything a tear-down watch waits for that is NOT flight:

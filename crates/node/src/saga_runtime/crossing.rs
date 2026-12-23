@@ -191,6 +191,7 @@ pub(crate) fn handle_crossing_request(
     dir: &DirectoryCore,
     _outbox: &mut OutboundBox,
     req: CrossingRequest,
+    retired: &dyn Fn(NodeId) -> bool,
 ) {
     // The id the source latched — derived from the WIRE fence (`req.subject_fence`) + the source's
     // per-attempt counter (`req.attempt`), NOT the head fence, so a terminal carrying it matches the source
@@ -211,12 +212,13 @@ pub(crate) fn handle_crossing_request(
         (Some(subj), _, _) if req.subject_fence.is_stale_against(subj.fence) => {
             runtime.crossing_request_late += 1;
         }
-        // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4): the destination realm's owner is
-        // latched dead (a failed delivery set the latch; its next message clears it). Counted only, no reply and no log
-        // line a request (many things can stand at a dead realm's edge, PH35): the source re-drives the same request as
-        // for a destination with no head, and the thing stays whole at its source.
+        // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4): the destination realm's owner
+        // is latched dead (a failed delivery set the latch; its next message clears it) ★ or gone for good by the
+        // launcher's word (F8-14c). Counted only, no reply and no log line a request (many things can stand at a dead
+        // realm's edge, PH35): the source re-drives the same request as for a destination with no head, and the thing
+        // stays whole at its source.
         (Some(_subj), Some(dest_rec), Some(_sess_rec))
-            if runtime.liveness.is_latched_dead(dest_rec.authority.node()) =>
+            if runtime.reads_gone(dest_rec.authority.node(), retired) =>
         {
             runtime.crossing_dest_dead += 1;
         }
@@ -323,6 +325,7 @@ pub(crate) fn handle_transient_crossing_request(
     runtime: &mut SagaRuntimeRes,
     req: TransientCrossingRequest,
     from: NodeId,
+    retired: &dyn Fn(NodeId) -> bool,
 ) {
     // ★ One id for each hand-over: minted from the stay that the request carries (PH46). This is the one product site
     // of a loose thing's batch id; the source derives the same id to tell its own stay's grant from another's.
@@ -340,7 +343,7 @@ pub(crate) fn handle_transient_crossing_request(
         return;
     };
     // ★ No loose hand-over toward a dead shard (the doc above).
-    if runtime.liveness.is_latched_dead(ctx.dest) {
+    if runtime.reads_gone(ctx.dest, retired) {
         runtime.crossing_dest_dead += 1;
         return;
     }
@@ -429,6 +432,7 @@ pub(crate) fn handle_exterior_crossing_request(
     outbox: &mut OutboundBox,
     req: ExteriorCrossingRequest,
     from: NodeId,
+    retired: &dyn Fn(NodeId) -> bool,
 ) {
     let transfer = crossing_transfer_id(req.subject, req.subject_fence, req.attempt);
     match (
@@ -454,9 +458,7 @@ pub(crate) fn handle_exterior_crossing_request(
         }
         // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4), as for an occupant: the hull
         // keeps flying in its old parent, which re-drives the request until the destination's realm has a live owner.
-        (Some(_), Some(dest_rec))
-            if runtime.liveness.is_latched_dead(dest_rec.authority.node()) =>
-        {
+        (Some(_), Some(dest_rec)) if runtime.reads_gone(dest_rec.authority.node(), retired) => {
             runtime.crossing_dest_dead += 1;
         }
         (Some(subj), Some(dest_rec)) => {

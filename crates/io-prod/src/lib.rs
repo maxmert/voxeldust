@@ -62,27 +62,21 @@ use crate::trust::{ClusterTrust, TrustError};
 /// R2' (the redelivering-transport at-least-once layer): this RELIABLE frame carries the redelivery
 /// metadata BELOW the frozen `Transport` seam (sim/node never see it). `incarnation` is the SENDER's
 /// process-epoch (a higher value = the sender restarted ⇒ the receiver resets its dedup state); `epoch`
-/// is a per-(peer,class) REDIAL counter (bumped on a write error + stream re-dial — the cross-stream-race
+/// counts the links that the `(peer,class)` lane outlived (the cross-stream-race
 /// cure: a straggler on an OLD stream carries the OLD epoch and is dropped BEFORE it can touch the
 /// high-water); `seq` is the per-(peer,class) monotone sequence. The bare unreliable hot path uses
-/// [`DatagramFrame`] and carries NONE of this (zero PvP-hot-path cost — R1'). The receiver's contiguity
-/// verdict (the dedup/replay state machine) lands in R3'; through R2' the receiver decodes the grown
-/// frame and DELIVERS as before (the new fields are inert), so the wire grows behaviour-identically.
+/// [`DatagramFrame`] and carries NONE of this (zero PvP-hot-path cost — R1').
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct ReliableFrame {
     from: NodeId,
     class: MsgClass,
     /// Sender process-epoch (a higher value ⇒ the sender restarted ⇒ the receiver resets its dedup
-    /// state — the sender-restart seq-reset cure). **Stamped a literal `0` through R-2a (inert — no
-    /// receiver reads it).** R-2b seeds it from a per-process incarnation source (a `MeshConfig`
-    /// process-epoch field, threaded through the sender lane FSM); the durable monotone boot-counter
-    /// that survives a clock rewind is R-6 (P6/P7).
+    /// state — the sender-restart seq-reset cure): `MeshConfig::process_incarnation`.
     incarnation: u64,
-    /// Per-(peer,class) redial counter — the R-2'/R-3' cross-stream-race cure. **Stamped `0` through
-    /// R-2a; bumped on a write-error re-dial once the sender lane FSM lands (R-2b).**
+    /// How many links the lane of this frame outlived when it was written.
     epoch: u32,
-    /// Per-(peer,class) monotone sequence. Through R-2a a simple per-stream counter (reset on a fresh
-    /// stream); R-2b replaces it with the buffer-first lane assignment (assign + retain THEN write).
+    /// The number of this frame in its lane. The lane gives it once and keeps the frame until the peer said that it has
+    /// it.
     seq: u64,
     /// The on-wire payload is a plain `Vec<u8>` (the seam's `Bytes = Arc<[u8]>` is
     /// an in-process sharing optimization; it converts at the serialize boundary).
@@ -143,8 +137,8 @@ pub(crate) struct OutFrame {
     pub(crate) class: MsgClass,
     pub(crate) bytes: Bytes,
     pub(crate) msg_id: MsgId,
-    /// R-6d producer-intent: the mesh writer (`stage_reliable_batch`) lowers `Retained` to the reliable lane's durable
-    /// write-through; the loopback bridge (ProdTransport) carries it for struct-completeness but ignores it.
+    /// R-6d producer-intent: a lane of the mesh gives a `Retained` frame a row on the disk before it goes out; the
+    /// loopback bridge (ProdTransport) carries it for struct-completeness but ignores it.
     pub(crate) durability: vd_sim::io::Durability,
 }
 
@@ -156,9 +150,9 @@ pub enum ProdIoError {
     Connect(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
-    /// A `MeshReliabilityTuning` field is out of range — rejected at `spawn_mesh` boot BEFORE the
-    /// endpoint binds or any task spawns (a mis-tuned redelivery layer must fail loud, R-2b).
-    #[error("reliability tuning: {0}")]
+    /// A field of the mesh's configuration is out of its range — rejected at `spawn_mesh` boot BEFORE the
+    /// endpoint binds or any task spawns (a mis-tuned mesh must fail loud, R-2b).
+    #[error("mesh tuning: {0}")]
     Tuning(String),
 }
 

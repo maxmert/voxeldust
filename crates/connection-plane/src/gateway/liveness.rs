@@ -2,8 +2,8 @@
 //!
 //! Owns: the PROACTIVE session self-fence (a gateway that has lost contact with the directory stops
 //! believing its own leases before anybody else may be given them), the heartbeat and re-check
-//! cadences, the bounded pre-Active home bootstrap with its LOUD expiry, and the per-tick re-send of
-//! everything still unanswered.
+//! cadences, the bounded pre-Active home bootstrap with its LOUD expiry, and the re-send of
+//! everything still unanswered, each session at its own turn in the recheck cadence.
 //!
 //! Does NOT own: the answers it waits for. Every retry here is idempotent because the transport is
 //! at-least-once and the reply may already be in flight; nothing in this module may have an effect
@@ -89,10 +89,18 @@ pub(crate) fn home_bootstrap_expired(now: TickId, deadline: TickId) -> bool {
     now.0 > deadline.0
 }
 
+/// Whether the local tick `now` is `session`'s own one in a `cadence`: each session has one, by its id, so the sessions
+/// of a crowd do not all speak in one tick. A cadence of 0 is each tick (a profile with no lease cadences).
+#[must_use]
+pub(crate) fn session_turn(session: SessionId, now: TickId, cadence: u64) -> bool {
+    let turn = session.0.wrapping_add(u128::from(now.0));
+    turn.is_multiple_of(u128::from(cadence.max(1)))
+}
+
 /// RLM 5f-3d — is a session's `AwaitingAttach` retry due at gateway local tick `now`? ONE predicate for both
 /// modes (HR3), fed the anchor by [`GatewaySessions::attach_anchor`]:
-/// - `None` (a STATIC session — no home bootstrap) ⇒ EVERY tick, byte-identical to the pre-5f-3d retry
-///   driver.
+/// - `None` (a STATIC session — no home bootstrap) ⇒ at its own `turn` ([`session_turn`]; F8-15c), and no more at
+///   every tick.
 /// - `Some(since)` (a DYNAMIC member of a [`HomeWait`]) ⇒ the SAME backed-off cadence that realm's re-drive
 ///   rides. A mass login must not re-`AttachSession` every waiting session at a just-booted shard every
 ///   tick; the inline attach at the head resolve already went out, and the bounded bootstrap TTL spans many
@@ -100,9 +108,14 @@ pub(crate) fn home_bootstrap_expired(now: TickId, deadline: TickId) -> bool {
 ///
 /// PURE, and `home_redrive_due`'s `elapsed != 0` guard keeps the retry off the tick the wait opened.
 #[must_use]
-pub(crate) fn attach_retry_due(anchor: Option<TickId>, now: TickId, cadence: u64) -> bool {
+pub(crate) fn attach_retry_due(
+    anchor: Option<TickId>,
+    turn: bool,
+    now: TickId,
+    cadence: u64,
+) -> bool {
     match anchor {
-        None => true,
+        None => turn,
         Some(since) => home_redrive_due(now, since, cadence),
     }
 }
@@ -265,11 +278,16 @@ pub(crate) fn renew_and_recheck_sessions(
     }
 }
 
-/// Per-tick retry driver: pending directory grants and shard attaches are
-/// re-sent until answered (all idempotent — at-least-once over a lossy fabric).
+/// The retry driver: pending directory grants and shard attaches are re-sent until answered (all idempotent —
+/// at-least-once over a lossy fabric).
 ///
-/// RLM 5f-3d adds the DYNAMIC-HOME re-drive — the only producer here that is neither per-tick nor
-/// per-session: it iterates the per-REALM [`GatewaySessions::home_bootstraps`] index on a BACKED-OFF cadence.
+/// ★ A LOGIN THAT WAITS ASKS AT A CADENCE (F8-15c, ruling PH83; the step 1 plan's §3.120 item 3 (h); as F7-9 did for
+/// the copies of a shard): its first ask goes out where the login comes, and after it one at each recheck interval, on
+/// the login's own tick ([`session_turn`]). Before, each waiting login asked at each tick. **Example.** The link to the
+/// orchestrator is cut for five seconds while 1 000 players log in: 10 000 asks wait for the link, and not 100 000.
+///
+/// RLM 5f-3d adds the DYNAMIC-HOME re-drive — the only producer here that is not per-session: it iterates the
+/// per-REALM [`GatewaySessions::home_bootstraps`] index on a BACKED-OFF cadence.
 pub(crate) fn drive_pending_sessions(
     config: Res<GatewayConfig>,
     identity: Res<NodeIdentity>,
@@ -278,6 +296,9 @@ pub(crate) fn drive_pending_sessions(
     mut outbox: ResMut<OutboundBox>,
 ) {
     let cadence = config.seed_injector.redrive_interval_ticks();
+    let asks = |session: SessionId| {
+        session_turn(session, clock.local_tick, config.session_recheck_interval)
+    };
     // ---- RLM 5f-3d — THE HOME-BOOTSTRAP RE-DRIVE, and it is a CORRECTNESS INVARIANT, not idempotent
     // politeness (CRITIQUE-3). While ANY session is booting into a realm the gateway must periodically:
     //   (a) RE-SEED the `SpinUp` demand — keeping the reconciler's arm-A `demanded_recently` FRESH through
@@ -326,6 +347,7 @@ pub(crate) fn drive_pending_sessions(
     }
     for (session_id, session) in &sessions.by_session {
         match &session.phase {
+            SessionPhase::AwaitingDirectory if !asks(*session_id) => {}
             SessionPhase::AwaitingDirectory => {
                 push_directory(
                     &mut outbox,
@@ -342,11 +364,12 @@ pub(crate) fn drive_pending_sessions(
             // member of that home), so there is nothing to emit here.
             SessionPhase::AwaitingHomeRealm { .. } => {}
             SessionPhase::AwaitingAttach => {
-                // 5f-3d: a STATIC attach retries EVERY tick (byte-identical); a DYNAMIC one rides the same
+                // 5f-3d: a STATIC attach retries at its session's own tick; a DYNAMIC one rides the same
                 // backed-off cadence as its realm's re-drive (a mass login must not re-attach every session
                 // at a just-booted shard every tick). ONE predicate, ONE anchor source — HR3.
                 if attach_retry_due(
                     sessions.attach_anchor(session.home_rid),
+                    asks(*session_id),
                     clock.local_tick,
                     cadence,
                 ) {

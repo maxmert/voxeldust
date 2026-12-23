@@ -1,8 +1,8 @@
 //! R-5 (the D-6 #1 producer-less-flow CAPSTONE). A `GhostFlow::Despawn` is emitted exactly ONCE on
 //! band-exit and has NO saga, NO `scan_deadlines` re-driver — a genuinely PRODUCER-LESS reliable one-shot
 //! (unlike a transfer saga, nothing at the application layer will re-emit it). If it is lost to a
-//! connection blip and the lane then goes IDLE, the ONLY path to its delivery is the transport's own R-4a
-//! retransmit timer (off the sender's clock, no application re-drive). This test proves the transport
+//! connection blip and the lane then goes IDLE, the ONLY path to its delivery is the transport itself: what the
+//! lane owes makes the link's own task dial (no application re-drive). This test proves the transport
 //! delivers such a flow AT-LEAST-ONCE across a blip for a source that STAYS UP — retiring the D-6 #1
 //! argument at the transport layer — and that a real `InterShardFlow::Ghost` envelope round-trips exactly.
 //!
@@ -54,11 +54,9 @@ fn node(
     id: NodeId,
     addr: SocketAddr,
     book: &BTreeMap<NodeId, SocketAddr>,
-    ack_flush: Duration,
     outbox: Option<SharedOutbox>,
 ) -> (MeshTransport, MeshControl) {
-    let mut cfg = MeshConfig::new(id, addr, book.clone(), 256, 1, 0);
-    cfg.reliability.ack_idle_flush_interval = ack_flush;
+    let cfg = MeshConfig::new(id, addr, book.clone(), 256, 1, 0);
     spawn_mesh(handle, trust, &cfg, outbox).expect("mesh node")
 }
 
@@ -92,29 +90,13 @@ fn wait_until(mut predicate: impl FnMut() -> bool, msg: &str) {
 }
 
 #[test]
-fn a_producer_less_ghost_despawn_survives_an_idle_after_blip_via_the_timer() {
+fn a_producer_less_ghost_despawn_survives_an_idle_after_blip() {
     let rt = runtime();
     let trust = ClusterTrust::generate("vd-mesh-under-loss").expect("trust");
     let (addr_a, addr_b) = (reserve(), reserve());
     let book: BTreeMap<_, _> = [(A, addr_a), (B, addr_b)].into();
-    let (mut a, ctl_a) = node(
-        rt.handle(),
-        &trust,
-        A,
-        addr_a,
-        &book,
-        Duration::from_millis(20),
-        None,
-    );
-    let (mut b, ctl_b) = node(
-        rt.handle(),
-        &trust,
-        B,
-        addr_b,
-        &book,
-        Duration::from_millis(20),
-        None,
-    );
+    let (mut a, ctl_a) = node(rt.handle(), &trust, A, addr_a, &book, None);
+    let (mut b, ctl_b) = node(rt.handle(), &trust, B, addr_b, &book, None);
 
     // Establish the GhostReliable lane with a SPAWN marker (delivered) so `drop_connections` has a live
     // connection to blip. Semantically: the ghost was spawned; the Despawn below is the band-exit one-shot.
@@ -129,13 +111,12 @@ fn a_producer_less_ghost_despawn_survives_an_idle_after_blip_via_the_timer() {
         "the spawn marker never established the ghost lane",
     );
 
-    // BLIP; let the CONNECTION_CLOSE land (so the lone Despawn's initial write PROVABLY hits the dead
-    // connection ⇒ WriteFail::Down ⇒ the R-4a timer is armed).
+    // BLIP; let the CONNECTION_CLOSE land, so there is no link when the lone Despawn comes.
     ctl_a.drop_connections();
     std::thread::sleep(Duration::from_millis(150));
 
     // The LONE producer-less Despawn — a REAL InterShardFlow::Ghost envelope — then IDLE (no follow-up
-    // sends). The ONLY path to its delivery is the R-4a retransmit timer off A's own clock.
+    // sends). The ONLY path to its delivery is A's own link task.
     let despawn = InterShardFlow::Ghost(GhostFlow::Despawn {
         entity: EntityId::pack(EntityKind::Ship, 1, 42, 7),
         source_fence: Fence(9),
@@ -143,21 +124,21 @@ fn a_producer_less_ghost_despawn_survives_an_idle_after_blip_via_the_timer() {
     let despawn_bytes = postcard::to_allocvec(&despawn).expect("encode the Despawn envelope");
     send_on(&mut a, B, MsgClass::GhostReliable, despawn_bytes.clone());
 
-    // B receives the Despawn — delivered PURELY by the retransmit timer (no application re-drive exists
+    // B receives the Despawn — delivered PURELY by the transport (no application re-drive exists
     // for a band-exit ghost Despawn).
     wait_until(
         || {
             drain_ghost(&mut b, &mut got);
             got.contains(&despawn_bytes)
         },
-        "the producer-less Despawn was never re-driven by the timer (D-6 #1 not cured)",
+        "the producer-less Despawn never went (D-6 #1 not cured)",
     );
     // The full at-least-once CYCLE: the Despawn's ack round-trips B→A only AFTER B receives it, so wait for
     // both frames to RETIRE (delivered AND acked) — a bare post-delivery sample of reliable_acked would race
     // the in-flight ack and flake under load.
     wait_until(
         || ctl_a.stats().reliable_acked >= 2,
-        "the spawn marker + timer-re-driven Despawn never both retired (acked)",
+        "the spawn marker + the Despawn never both retired (acked)",
     );
 
     // Exactly once: the Despawn payload appears in B's delivered GhostReliable stream exactly one time.
@@ -191,7 +172,7 @@ fn a_producer_less_ghost_despawn_survives_an_idle_after_blip_via_the_timer() {
         !a_inbound
             .iter()
             .any(|m| matches!(m, Inbound::NodeUnreachable { .. })),
-        "a recovering blip is NOT a death — the timer re-drove before the confirm threshold"
+        "a recovering blip is NOT a death — the link came back before the first notice was due"
     );
     assert!(ctl_a.local_addr().is_ok(), "A's endpoint survived the blip");
     let _ = &mut b;
@@ -225,12 +206,12 @@ fn shared_outbox(tag: &str) -> (SharedOutbox, std::path::PathBuf) {
 
 /// T-DBS-1: a `Durability::Retained` producer-less one-shot (a band-exit `Despawn` rides `GhostReliable`)
 /// wired through a REAL `NodeOutbox` on the sender. This EXERCISES the new R-6d3a regions end-to-end over real
-/// QUIC — `stage_reliable_batch` (lock + retain + one `submit_barrier`), `write_batch` phase 3 (the durable wait), and the
-/// peer_writer `on_ack` release-through — and proves the durable write-through reaches real redb + is released
+/// QUIC — a lane's stage (lock + retain + one `submit_barrier`), its wait for the disk, and its
+/// `on_ack` release-through — and proves the durable write-through reaches real redb + is released
 /// on ack through the SAME shared `Arc` (LOW-4). It does NOT deterministically pin the durable-BEFORE-wire
 /// ORDERING: the off-tick writer fsyncs concurrently, so `scan_all()` usually observes the row via the writer
-/// racing ahead, independent of block B (a block-B deletion is caught only ~1-in-8 runs). The DETERMINISTIC
-/// ordering pin (a `pause_on_key_prefix` park proving the row is NOT durable until block B waits) is R-6d4's
+/// racing ahead, independent of the wait (a deleted wait is caught only ~1-in-8 runs). The DETERMINISTIC
+/// ordering pin (a `pause_on_key_prefix` park proving the row is NOT durable until the lane waits) is R-6d4's
 /// `store-test-hooks` SIGKILL-window proof — see DEFERRED.md (post-impl F1).
 #[test]
 fn a_retained_frame_is_durable_through_the_shared_sink_and_released_on_ack() {
@@ -245,18 +226,9 @@ fn a_retained_frame_is_durable_through_the_shared_sink_and_released_on_ack() {
         A,
         addr_a,
         &book,
-        Duration::from_millis(20),
         Some(Arc::clone(&sink)),
     );
-    let (mut b, _ctl_b) = node(
-        rt.handle(),
-        &trust,
-        B,
-        addr_b,
-        &book,
-        Duration::from_millis(20),
-        None,
-    );
+    let (mut b, _ctl_b) = node(rt.handle(), &trust, B, addr_b, &book, None);
 
     a.send_durable(
         B,
@@ -276,7 +248,7 @@ fn a_retained_frame_is_durable_through_the_shared_sink_and_released_on_ack() {
     );
     assert_eq!(got, vec![vec![7]]);
 
-    // Delivery implies block B completed ⇒ the retain is COMMITTED to disk. Exactly one durable row exists
+    // Delivery implies that the lane's wait ended ⇒ the retain is COMMITTED to disk. Exactly one durable row exists
     // (its exact key — peer=DEST, class, incarnation, seq — is pinned at the unit level by R-6d2c T1/T8; this
     // e2e proves the write-through reached the REAL redb store through the shared sink).
     let scanned = sink.lock().expect("lock").scan_all();
@@ -303,8 +275,7 @@ fn a_retained_frame_is_durable_through_the_shared_sink_and_released_on_ack() {
 }
 
 /// T-DBS-2: an `Ephemeral` reliable send (the DEFAULT — every re-driven flow) takes the byte-identical fast
-/// path even with a real sink wired: the gate is skipped (`durable == false` ⇒ no lock, `gate == None` ⇒ no
-/// durable wait), NOTHING is mirrored. Exercises the Ephemeral skip of the new regions.
+/// path even with a real sink wired: no lock and no wait for the disk, and NOTHING is mirrored.
 #[test]
 fn an_ephemeral_frame_takes_the_fast_path_leaving_the_outbox_empty() {
     let rt = runtime();
@@ -318,18 +289,9 @@ fn an_ephemeral_frame_takes_the_fast_path_leaving_the_outbox_empty() {
         A,
         addr_a,
         &book,
-        Duration::from_millis(20),
         Some(Arc::clone(&sink)),
     );
-    let (mut b, _ctl_b) = node(
-        rt.handle(),
-        &trust,
-        B,
-        addr_b,
-        &book,
-        Duration::from_millis(20),
-        None,
-    );
+    let (mut b, _ctl_b) = node(rt.handle(), &trust, B, addr_b, &book, None);
 
     a.send(B, MsgClass::GhostReliable, vec![9].into())
         .expect("enqueued");

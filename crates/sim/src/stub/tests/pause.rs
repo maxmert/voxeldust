@@ -14,20 +14,20 @@ use crate::stub::pause::{PauseMark, RealmPause};
 /// The grace of the gates' realm: its lease lapses at the sixth tick after its last confirmation.
 const GRACE: u64 = 5;
 /// The recheck of the gates' realm: it reads its own head, and each paused copy its own, at each second tick.
-const RECHECK: u64 = 2;
+pub(super) const RECHECK: u64 = 2;
 /// The universe tick at the rig's local tick 0: the realm's clock moves one tick a local tick, unless a gate jumps it.
 const UNIVERSE_AT_0: u64 = 100;
 /// The local tick of the realm's grant: its last confirmation before the lapse.
-const GRANT_AT: u64 = 1;
+pub(super) const GRANT_AT: u64 = 1;
 /// The local tick of the lapse: the first past the grace.
-const LAPSE_AT: u64 = GRANT_AT + GRACE + 1;
+pub(super) const LAPSE_AT: u64 = GRANT_AT + GRACE + 1;
 /// The ticks that the realm stays paused in G-PAUSE-KEEPS.
 const PAUSED_TICKS: u64 = 100;
 /// The jump of the universe's clock in G-PAUSE-FREEZE.
 const JUMP: u64 = 300;
 /// The hull's berth in the realm's frame, and its velocity: it flies along x.
-const BERTH: DVec3 = DVec3::new(0.0, -500.0, 0.0);
-const HULL_VEL: DVec3 = DVec3::new(1.0, 0.0, 0.0);
+pub(super) const BERTH: DVec3 = DVec3::new(0.0, -500.0, 0.0);
+pub(super) const HULL_VEL: DVec3 = DVec3::new(1.0, 0.0, 0.0);
 /// The crate that floats along y, and its place.
 const FLOATS_AT: DVec3 = DVec3::new(100.0, 0.0, 0.0);
 const FLOAT_VEL: DVec3 = DVec3::new(0.0, 1.0, 0.0);
@@ -39,7 +39,7 @@ const STICK: [f32; 3] = [1.0, 0.0, 0.0];
 /// One micrometre: the grid of a place on the record, the tolerance of a step's length.
 const MICROMETRE: f64 = 1.0e-6;
 
-fn walker() -> EntityId {
+pub(super) fn walker() -> EntityId {
     EntityId::pack(EntityKind::Player, 10, 1, 62)
 }
 
@@ -51,11 +51,11 @@ fn resting() -> EntityId {
     EntityId::pack(EntityKind::Debris, 1, 62, 2)
 }
 
-fn ship() -> EntityId {
+pub(super) fn ship() -> EntityId {
     EntityId::pack(EntityKind::Ship, 1, 62, 0)
 }
 
-fn hull() -> RealmId {
+pub(super) fn hull() -> RealmId {
     RealmId::Ship(ship())
 }
 
@@ -78,12 +78,16 @@ fn tick_jumped(
 }
 
 /// One tick of the rig at the local tick `t`.
-fn tick_at(rig: &mut Rig, t: u64, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+pub(super) fn tick_at(
+    rig: &mut Rig,
+    t: u64,
+    inbound: Vec<Inbound>,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
     tick_jumped(rig, t, 0, inbound)
 }
 
 /// The ticks of the rig from the local tick `from` to the local tick `to`, both included, with no inbound.
-fn ticks(rig: &mut Rig, from: u64, to: u64) {
+pub(super) fn ticks(rig: &mut Rig, from: u64, to: u64) {
     for t in from..=to {
         let _ = tick_at(rig, t, vec![]);
     }
@@ -91,7 +95,7 @@ fn ticks(rig: &mut Rig, from: u64, to: u64) {
 
 /// A gate's realm: a shard of the kind `kind` that holds [`OWN_REALM`] (a shell of 1 000 m in its parent) from its
 /// grant at [`GRANT_AT`], with a recheck each [`RECHECK`] ticks and a grace of [`GRACE`] ticks.
-fn holding_rig(kind: NodeKind) -> Rig {
+pub(super) fn holding_rig(kind: NodeKind) -> Rig {
     let mut rig = Rig::with_config_and_kind(
         StubConfig {
             realm_recheck_interval: RECHECK,
@@ -211,7 +215,7 @@ fn realm_grant() -> InterShardFlow {
     })
 }
 
-/// The hull's own lease request, which a paused hull sends at each tick after the realm's resume.
+/// The hull's own lease request, which a paused hull sends at once after the realm's resume, and then at its interval.
 fn hull_grant() -> InterShardFlow {
     InterShardFlow::Directory(DirectoryOp::LeaseGrant {
         key: DirectoryKey::Ship(ship()),
@@ -228,7 +232,7 @@ fn walker_read() -> InterShardFlow {
 }
 
 /// The realm's head, with the record that names `node` at `fence`.
-fn realm_head(node: NodeId, fence: Fence) -> Inbound {
+pub(super) fn realm_head(node: NodeId, fence: Fence) -> Inbound {
     head(DirectoryKey::Realm(OWN_REALM), node, fence)
 }
 
@@ -333,10 +337,13 @@ fn keeps_run(kind: NodeKind, name: &str) {
             stopped,
             "{name} at tick {t}: each thing stays where the pause stopped it"
         );
+        // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): the realm asks once in each retry interval, from
+        // the tick after the lapse; before F8-13 it asked at each tick.
+        let asks = usize::from((t - LAPSE_AT - 1).is_multiple_of(RECHECK));
         assert_eq!(
             to_orch(&sent),
-            [realm_grant()],
-            "{name} at tick {t}: the realm asks for its own lease, and for nothing else"
+            vec![realm_grant(); asks],
+            "{name} at tick {t}: the realm asks for its own lease at its interval, and for nothing else"
         );
         assert!(
             sent.iter().all(|(to, ..)| *to != GATEWAY),
@@ -386,7 +393,8 @@ fn keeps_run(kind: NodeKind, name: &str) {
 /// ★ G-PAUSE-KEEPS (the step 1 plan's §3.92 item 4; HR4 on two shard kinds): a realm holds a walker, a crate that
 /// floats, a crate at rest and a hull that flies, and its lease goes unconfirmed past the grace. Nothing is removed, the
 /// walker's copy is `Paused`, the hull is in the paused set, each place stays bit for bit for 100 ticks, a flush and a
-/// stick get no answer, and the realm sends only its own lease request. Predicted on `6a90fd74`: FAILS (both crates
+/// stick get no answer, and the realm sends only its own lease request, once in each retry interval (★ F8-13: before it
+/// one at each tick, and this gate stated that). Predicted on `6a90fd74`: FAILS (both crates
 /// dropped; the walker and the hull step on). Example: the orchestrator stops for 5 s, and System 7 keeps its walker, its
 /// two crates and its ship where they stopped.
 #[test]
@@ -586,7 +594,8 @@ fn head_reading(rig: &Rig) -> HeadReading {
 }
 
 /// One run of G-PAUSE-RELEASE or G-PAUSE-NONE: the realm's head comes `twice` at a realm that `lapsed` (or that holds
-/// its lease) with the record `record`. The reading after the heads, and the flows to the orchestrator at the tick after.
+/// its lease) with the record `record`. The reading after the heads, and the flows to the orchestrator in the two ticks
+/// after the first head (one retry interval, [`RECHECK`]).
 fn head_run(lapsed: bool, record: Option<(NodeId, Fence)>) -> (HeadReading, Vec<InterShardFlow>) {
     let mut rig = pause_rig(system_kind());
     let comes_at = if lapsed {
@@ -602,8 +611,8 @@ fn head_run(lapsed: bool, record: Option<(NodeId, Fence)>) -> (HeadReading, Vec<
         None => no_record(DirectoryKey::Realm(OWN_REALM)),
     };
     let _ = tick_at(&mut rig, comes_at, vec![answer()]);
-    let _ = tick_at(&mut rig, comes_at + 1, vec![answer()]);
-    let sent = tick_at(&mut rig, comes_at + 2, vec![]);
+    let mut sent = tick_at(&mut rig, comes_at + 1, vec![answer()]);
+    sent.extend(tick_at(&mut rig, comes_at + 2, vec![]));
     (head_reading(&rig), to_orch(&sent))
 }
 
@@ -634,10 +643,11 @@ fn g_pause_release_another_holder_drops_the_loose_things_once_and_keeps_the_rest
     );
 }
 
-/// ★ G-PAUSE-NONE (the step 1 plan's §3.92 item 4): the realm's head has no record, twice, at a realm that lapsed and at a
-/// realm that holds its lease. The realm pauses (if it held its lease), drops nothing, stays paused, and asks for its own
-/// lease at the next tick, and for nothing else. Example: the orchestrator's record of System 7 was revoked during an
-/// outage; System 7 keeps everything and makes its record again with its next grant.
+/// ★ G-PAUSE-NONE (the step 1 plan's §3.92 item 4): the realm's head has no record, twice, at a realm that lapsed and
+/// at a realm that holds its lease. The realm pauses (if it held its lease), drops nothing, stays paused, and asks for
+/// its own lease once in the next retry interval, and for nothing else (★ F8-13: before it the realm asked at each
+/// tick). Example: the orchestrator's record of System 7 was revoked during an outage; System 7 keeps everything and
+/// makes its record again with its next grant.
 #[test]
 fn g_pause_none_no_record_keeps_everything_and_asks_for_the_lease() {
     let kept: HeadReading = (
@@ -651,8 +661,8 @@ fn g_pause_none_no_record_keeps_everything_and_asks_for_the_lease() {
     assert_eq!(
         readings,
         [(kept, vec![realm_grant()]), (kept, vec![realm_grant()])],
-        "(a) after the lapse and (b) at a realm that holds its lease: the reading, and the flows to the orchestrator at \
-         the next tick"
+        "(a) after the lapse and (b) at a realm that holds its lease: the reading, and the flows to the orchestrator \
+         in the next retry interval"
     );
 }
 

@@ -561,6 +561,9 @@ pub const MESH_CONFIRM_RETRIES: u32 = 3;
 pub const MESH_BACKOFF_MIN: std::time::Duration = std::time::Duration::from_millis(50);
 /// The mesh's largest re-dial interval ([`MESH_CONFIRM_RETRIES`]).
 pub const MESH_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+/// ★ H32: how long a silent link lives where no lease is renewed (`vd_io_prod::mesh`'s idle time, the profile of the
+/// tests and of a cluster on one machine).
+pub const MESH_LINK_IDLE_WITHOUT_LEASES: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The rigs' tick rate: 20 ticks a second (`stub_config().tick_dt_s` is 0.05 s, and the gateway's `tick_hz` is 20).
 pub const RIG_TICK_HZ: u32 = 20;
@@ -568,12 +571,44 @@ pub const RIG_TICK_HZ: u32 = 20;
 /// ★ S0's H20: THE SHIPPED MESH'S RE-DIALS AT `tick_hz` (`vd_io_prod::mesh`): the k-th re-dial falls at the sum of the
 /// first k intervals, the first [`MESH_BACKOFF_MIN`] and each next one twice the one before, up to
 /// [`MESH_BACKOFF_MAX`], rounded up to whole ticks; after the first interval at the cap, one re-dial each cap; the
-/// notices from the re-dial [`MESH_CONFIRM_RETRIES`] on.
+/// notices from the re-dial [`MESH_CONFIRM_RETRIES`] on. ★ H32 (F8-15a; the step 1 plan's §3.118 item 3 (c) and (d)):
+/// one notice for the peer, and a link that stood outlives its peer's silence by the lease's life and the self-fence's
+/// grace of the cloud D-3 set (`vd_io_prod::boot`'s `ResolvedD3::link_idle`).
 ///
-/// **Example.** At 20 ticks a second: re-dials at 1, 3, 7, 15, 31, 63, 127 and 227 ticks, then every 100 ticks; the
-/// notices from the third re-dial (7 ticks) on.
+/// **Example.** At 20 ticks a second a silent link lives 100 ticks. Then: re-dials at 1, 3, 7, 15, 31, 63, 127 and 227
+/// ticks, then every 100 ticks; the notices from the third re-dial (7 ticks) on.
 #[must_use]
 pub fn mesh_redial(tick_hz: u32) -> vd_harness::fabric::Redial {
+    let cloud = DirectoryTuning::cloud(tick_hz);
+    mesh_redial_on_links_of(
+        tick_hz,
+        cloud.lease_ttl_ticks + cloud.self_fence_grace_ticks,
+    )
+}
+
+/// ★ H32: [`mesh_redial`] where no lease is renewed: a silent link lives [`MESH_LINK_IDLE_WITHOUT_LEASES`].
+#[must_use]
+pub fn mesh_redial_without_leases(tick_hz: u32) -> vd_harness::fabric::Redial {
+    mesh_redial_on_links_of(
+        tick_hz,
+        MESH_LINK_IDLE_WITHOUT_LEASES.as_secs() * u64::from(tick_hz),
+    )
+}
+
+/// ★ H32: THE RE-DIALS AS THE RIGS HAD THEM BEFORE F8-15a: a cut is known at the first held message, and each reliable
+/// lane that holds one gives its own notices. The sweep's pinned tapes keep them: each tape shows its defect on the
+/// network of its day. A rule of the game must hold there too, because toward a peer without a link the shipped mesh
+/// also gives its notices from the first message on.
+#[must_use]
+pub fn mesh_redial_before_f8_15(tick_hz: u32) -> vd_harness::fabric::Redial {
+    vd_harness::fabric::Redial {
+        each_lane: true,
+        ..mesh_redial_on_links_of(tick_hz, 0)
+    }
+}
+
+/// The mesh's series of re-dials at `tick_hz`, over links that live `link_lives` ticks in a silence.
+fn mesh_redial_on_links_of(tick_hz: u32, link_lives: u64) -> vd_harness::fabric::Redial {
     let ticks = |d: std::time::Duration| (d.as_micros() * u128::from(tick_hz)).div_ceil(1_000_000);
     let mut fires = Vec::new();
     let mut step = MESH_BACKOFF_MIN.min(MESH_BACKOFF_MAX);
@@ -589,6 +624,8 @@ pub fn mesh_redial(tick_hz: u32) -> vd_harness::fabric::Redial {
         fires,
         then_every: u64::try_from(ticks(MESH_BACKOFF_MAX)).expect("the cap's ticks fit a u64"),
         first_notice: usize::try_from(MESH_CONFIRM_RETRIES).expect("the retries fit a usize"),
+        link_lives,
+        each_lane: false,
     }
 }
 
@@ -921,7 +958,7 @@ fn rig_gateway(
         transport,
     );
     let (world, schedule) = gateway.parts_mut();
-    register_clock_follower(world, schedule);
+    register_clock_follower(world, schedule, ORCH);
     register_gateway(
         world,
         schedule,
@@ -1054,7 +1091,7 @@ fn rig_shard(
 ) -> Box<ShardNode<FabricTransport>> {
     let mut shard = build_app(NodeConfig { node_id, kind }, transport);
     let (world, schedule) = shard.parts_mut();
-    register_clock_follower(world, schedule);
+    register_clock_follower(world, schedule, cfg.orchestrator);
     register_stub_shard(world, schedule, cfg, vd_sim::io::LifeDraw(life));
     Box::new(shard)
 }

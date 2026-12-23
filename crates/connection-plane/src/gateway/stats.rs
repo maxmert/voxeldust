@@ -133,10 +133,9 @@ pub struct GatewayStats {
     /// on the happy path. Example: the gateway's process starts again, and the directory sends the head of a row of
     /// its earlier life; the new life releases it.
     pub sessions_released_unheld: u64,
-    /// RLM 5f RG-3 — reactive-greeting `ShardPresence` frames received from demand-spawned shards. Pure
-    /// OBSERVABILITY: the connection-learning that makes the shard reachable already happened below the app
-    /// seam (the mesh records the return connection on this same reliable frame), so the gateway does NOTHING
-    /// with it but count + debug-log — never a `dynamic_shards` claim (a presence has no session role or
+    /// RLM 5f RG-3 — reactive-greeting `ShardPresence` frames received from demand-spawned shards. A greeting
+    /// admits the sender's words (`announced_shards`) and gives nothing else: no address (since F8-15a the gateway
+    /// asks the orchestrator for it) and never a `dynamic_shards` claim (a presence has no session role or
     /// lifetime, and the roster is authority-refcounted). `0` on a static gateway (no shard ever greets). Its
     /// existence keeps a greeting from being miscounted `undecodable` (the honesty floor).
     pub presence_announces: u64,
@@ -202,14 +201,11 @@ pub struct GatewayStats {
     pub artifact_parts_skipped: u64,
     /// THE FAR-VIEW SHIP: artifacts forgotten because no session draws their realm any more.
     pub artifact_caches_evicted: u64,
-    /// ★ THE RE-DRIVE (2026-09-27): reliable sends the transport SHED toward a client that holds a
-    /// session (its retry buffer was full). Each one arms that session's re-drive.
-    pub client_sends_shed: u64,
-    /// THE RE-DRIVE: beats a session's artifact serve was held after a shed, so its buffer drains.
+    /// ★ THE LINE'S ROOM (F8-15a): beats in which a session's line had no room for the ground, so its serve waited.
     pub artifact_serves_held: u64,
-    /// THE RE-DRIVE: re-drives run — a session's unheld realms given one more pass and its tiles
-    /// sent again.
-    pub artifact_redrives: u64,
+    /// ★ F8-15a: statements of what a client holds of a realm whose ground this session was not served, or was served
+    /// and forgot since. Each one is a word that a realm's departure overtook, and it counts nothing.
+    pub held_stated_late: u64,
     /// CATALOGUE PARTS NOT SENT because the client already held that sky (S11). This is the saving,
     /// counted: every skipped part is bytes that did not cross for a galaxy that did not move.
     pub sky_parts_skipped: u64,
@@ -229,8 +225,8 @@ pub struct GatewayStats {
     /// deposed sender's row is dropped + counted, never served on faith. `0` healthy.
     pub window_sender_mismatch: u64,
     /// THE WINDOW LANE, fail-closed: a `WindowBody` whose authorship the admission rule refuses
-    /// ([`window_body_admissible`] — a look about anything but the author itself, a marker about
-    /// a non-child). Dropped + counted, never patched (§2.2). `0` healthy.
+    /// ([`window_body_admissible`] — a look about anything but the author itself; in a relayed batch
+    /// also a statement about a non-child). Dropped + counted, never patched (§2.2). `0` healthy.
     pub window_misauthored_body: u64,
     /// THE WINDOW LANE, fail-closed: a window row naming an id this gateway holds no window for —
     /// a straggler from a closed window (dropped by id mismatch, exactly the `WindowId` contract)
@@ -268,9 +264,9 @@ pub struct GatewayStats {
     /// Slice B — a `WindowBody` older (by `authored_at`) than the statement already held for its
     /// subject: refused (newest wins on a re-driven lane), counted.
     pub window_body_stale: u64,
-    /// Slice B — a `Marker` arriving before its author's FIRST placement level, so the
-    /// stream-only child roster (the author's own attested full-roster rows — §2.6.2 deleted the
-    /// seed-forest source) cannot vouch for the subject yet: refused fail-closed, counted apart
+    /// Slice B — a statement about a child (a charter, a marker) that comes before the roster that names the child, so
+    /// the stream-only child roster (the author's own attested full-roster rows — §2.6.2 deleted the
+    /// seed-forest source) cannot vouch for the subject yet: it waits, fail-closed, counted apart
     /// from `window_misauthored_body` (a well-ordered peer racing its own lanes is not a forger).
     pub window_body_preroster: u64,
     /// Slice B — SHARED folds actually computed: one per (origin, common tick) per gateway tick,
@@ -436,8 +432,7 @@ pub struct GatewayStats {
     /// shipping) or a relayed level older than the held one. Never normal past a re-home window.
     pub window_relay_stale: u64,
     /// Slice D (§2.8 departure mirror): SELF-LOOKs dropped by the derived roster-loss window — the
-    /// realm behind them stopped speaking, so its parent's marker resumes and the body it drew
-    /// shrinks to a point of light.
+    /// realm behind them stopped speaking, so it is drawn no more.
     pub window_looks_pruned: u64,
     /// Slice D: relayed interior LEVELS dropped by the same window — a dead live-child's interior
     /// cannot keep composing rows after its statements stop.

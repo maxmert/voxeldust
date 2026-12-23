@@ -29,11 +29,11 @@ use crate::mesh::ReplayTransport;
 use crate::store::{DurabilityHandle, RedbStore, StoreError, StoreTuning};
 use vd_core::store_stamp::StoreStamp;
 
-/// R-6d3b: the ONE durable outbox sink per node, shared (cloned `Arc`) by every mesh per-peer writer task AND
-/// by the boot-replay path. The `Mutex` is held ONLY across brief `await`-free/fsync-free store ops (a stage
-/// plus a non-blocking submit in the writer's block A; a snapshot or gc in [`replay_outbox`]) — NEVER across
-/// a durability WAIT (that parks/awaits on a cloned [`DurabilityHandle`] outside the lock), so no thread holds
-/// the lock while waiting on the peer-writers. `None` (bins pre-R-6d3b-2b) = the inert byte-identical path.
+/// R-6d3b: the ONE durable outbox sink per node, shared (cloned `Arc`) by every lane of the mesh AND by the boot-replay
+/// path. The `Mutex` is held ONLY across brief `await`-free/fsync-free store ops (one stage of a lane plus its
+/// non-blocking submit; a snapshot or gc in [`replay_outbox`]) — NEVER across a durability WAIT (that parks/awaits on a
+/// cloned [`DurabilityHandle`] outside the lock), so no thread holds the lock while waiting on a lane. `None`: the
+/// program keeps no message on a disk.
 pub type SharedOutbox = Arc<Mutex<Box<dyn OutboxSink + Send>>>;
 
 /// The FIRST key byte of every outbox row — a private key-family tag so an outbox scan (`scan(&[OUTBOX_TAG])`)
@@ -49,16 +49,15 @@ pub(crate) const OUTBOX_KEY_LEN: usize = 1 + 8 + 1 + 8 + 8;
 /// mis-framing it. Bump on ANY change to the stored value layout.
 pub(crate) const OUTBOX_FORMAT_VERSION: u8 = 1;
 
-/// R-6d3a (MF-3): the outbox store's off-tick-writer hand-off channel depth. Unlike the orchestrator's
-/// depth-2 store (which block-on-priors under its SINGLE sim-thread caller to bound crash-loss to ≤1 batch),
-/// the outbox is fed by N CONCURRENT mesh peer-writer tasks sharing ONE store. Each submits at most one
-/// un-durable batch before parking on the durable-before-send gate, so the peak in-flight is bounded by the
-/// live peer count; a depth far above any realistic node's peer fan-out makes the writer channel FULL an
-/// impossible-capacity tripwire (`submit_nonblocking` panics rather than block under the shared sink lock —
-/// the MF-1 cross-peer-serialization hazard) instead of a load-reachable path. The outbox needs NO depth-1
-/// crash-loss bound: an un-fsynced in-channel batch is an un-SENT frame (the gate withholds the wire send
-/// until durable), re-emitted by the restarted source — so a deeper channel never widens loss, only the
-/// harmless un-sent set. ONE home for the value (HR "no magic numbers").
+/// R-6d3a (MF-3): the outbox store's off-tick-writer hand-off channel depth. Unlike the orchestrator's depth-2 store
+/// (which block-on-priors under its SINGLE sim-thread caller to bound crash-loss to ≤1 batch), the outbox is fed by all
+/// lanes of the mesh at one time, and they share ONE store. ★ The mesh lets half of this depth of disk rounds run at
+/// one time and not more (F8-15a), so no count of peers fills the writer channel. A FULL one is an impossible-capacity
+/// tripwire (`submit_nonblocking` panics rather than block under the shared sink lock — the MF-1
+/// cross-peer-serialization hazard) instead of a load-reachable path. The outbox needs NO depth-1 crash-loss bound: an
+/// un-fsynced in-channel batch is an un-SENT frame (the gate withholds the wire send until durable), re-emitted by the
+/// restarted source — so a deeper channel never widens loss, only the harmless un-sent set. ONE home for the value (HR
+/// "no magic numbers").
 pub const OUTBOX_WRITER_CHANNEL_DEPTH: usize = 256;
 
 /// The STABLE durable byte for a `MsgClass` — deliberately NOT the implicit enum discriminant (a variant
@@ -213,7 +212,7 @@ pub trait OutboxSink: Send {
     /// disk BEFORE its frame hits the wire. Returns `None` if nothing was staged (an idle / release-only
     /// span — the caller must NOT then treat the send as durable-gated; on the durable path a `retain` always
     /// precedes ⇒ `Some`). Non-blocking under the lock is the whole point: `commit` block-on-priors and would
-    /// serialize every other peer-writer sharing this sink. Waiting on `seq` alone suffices — durability is
+    /// serialize every other lane sharing this sink. Waiting on `seq` alone suffices — durability is
     /// monotone (the writer drains in seq order), so it subsumes every prior batch.
     fn submit_barrier(&mut self) -> Option<(u64, DurabilityHandle)>;
 
@@ -406,19 +405,19 @@ impl OutboxSink for NodeOutbox {
 }
 
 /// R-6d3b-2: a momentarily-FULL live lane during boot replay retries this many times before it is declared
-/// wedged. Boot replay out-paces the async peer-writer drain on a small `outbound_capacity`; a bounded retry
+/// wedged. Boot replay out-paces the lane's drain on a small `outbound_capacity`; a bounded retry
 /// absorbs that, and exhausting it is a real fault (the drain is stuck) ⇒ fail loud. ONE home (HR no-magic-#).
 const REPLAY_SEND_MAX_RETRIES: u32 = 10_000;
 /// The backoff between replay-send retries AND the count-fence poll — the bin is on its own thread pre-`build_app`,
 /// so a `std::thread::sleep` here parks only that thread (never a tokio worker).
 const REPLAY_POLL_BACKOFF: Duration = Duration::from_millis(1);
 /// The total boot-replay fence deadline: if the fresh re-mirrored rows are not all SUBMITTED within this, a
-/// peer-writer is stuck (never scheduled) ⇒ fail LOUD (leaving the prior window un-gc'd = SAFE), never hang.
+/// lane is stuck (never scheduled) ⇒ fail LOUD (leaving the prior window un-gc'd = SAFE), never hang.
 const REPLAY_FENCE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// R-6d4-C: the replay retry/deadline bounds, made INJECTABLE so the `LaneStuck`/`FenceTimeout` error arms
 /// fire FAST in unit tests (the release values are ~10s retry-cap / 30s fence — a real wedged drain / stuck
-/// peer-writer, far too slow for a unit test). [`ReplayLimits::release`] IS the module consts, so the prod
+/// lane, far too slow for a unit test). [`ReplayLimits::release`] IS the module consts, so the prod
 /// path is byte-identical (`replay_outbox` delegates with it); this is a pure test-speed seam, NOT a prod
 /// knob (no env/config surface). The BRANCH structure is unchanged — only the loop bound + deadline differ —
 /// so Tier coverage of the arms is preserved.
@@ -447,10 +446,10 @@ impl ReplayLimits {
 pub enum ReplayError {
     /// A live lane stayed full past [`REPLAY_SEND_MAX_RETRIES`] — the drain is wedged.
     LaneStuck { peer: NodeId },
-    /// The peer's send lane is DEAD (its `peer_writer` task exited ⇒ the mpsc is closed) while the peer is
+    /// The peer's send lane is DEAD (its task ended ⇒ the mpsc is closed) while the peer is
     /// still in the roster — an infra pathology (R-6d3b-2b RC-2b), fast-failed rather than a ~10s corpse-spin.
     LaneDead { peer: NodeId },
-    /// The fresh re-mirrored rows did not all submit within [`REPLAY_FENCE_DEADLINE`] — a peer-writer is stuck.
+    /// The fresh re-mirrored rows did not all submit within [`REPLAY_FENCE_DEADLINE`] — a lane is stuck.
     FenceTimeout { submitted: u64, expected: u64 },
 }
 
@@ -467,7 +466,7 @@ impl std::fmt::Display for ReplayError {
             ReplayError::LaneDead { peer } => {
                 write!(
                     f,
-                    "boot replay: the lane to peer {} is dead (its writer task exited)",
+                    "boot replay: the lane to peer {} is dead (its task ended)",
                     peer.0
                 )
             }
@@ -476,7 +475,8 @@ impl std::fmt::Display for ReplayError {
                 expected,
             } => write!(
                 f,
-                "boot replay: the durability fence timed out ({submitted}/{expected} fresh rows submitted) — a peer-writer is stuck"
+                "boot replay: the durability fence timed out ({submitted}/{expected} fresh rows submitted) — a lane is \
+                 stuck"
             ),
         }
     }
@@ -520,7 +520,7 @@ fn send_durable_with_retry(
             // drain by waiting — it is the dead-lane case, said by its own name.
             Err(SendError::UnknownPeer(_)) => return Err(ReplayError::LaneDead { peer }),
             Err(SendError::QueueFull(returned)) => {
-                // RC-2b: distinguish a DEAD lane (the peer_writer task exited ⇒ the mpsc is closed) from a
+                // RC-2b: distinguish a DEAD lane (its task ended ⇒ the mpsc is closed) from a
                 // transiently-full one. A dead lane can NEVER drain ⇒ fail FAST (LaneDead) rather than spin
                 // ~max_send_retries×backoff (~10s) on a corpse before LaneStuck. `send_durable`'s
                 // frozen-seam contract is unchanged — the disambiguation is an out-of-band `lane_alive` probe.
@@ -537,30 +537,30 @@ fn send_durable_with_retry(
 
 /// R-6d3b-2 BOOT REPLAY (the ONE home): re-drive every retained outbox row through `transport.send_durable`
 /// (so a producer-less one-shot lost to a source crash is redelivered), then GC the prior incarnation's
-/// window. Called by shard/gateway `main` at boot BEFORE `build_app` consumes the transport; the peer-writer
-/// tasks are already live (spawned by `spawn_mesh`), so the enqueued sends are drained + re-mirrored at the
+/// window. Called by shard/gateway `main` at boot BEFORE `build_app` consumes the transport; each lane of the mesh
+/// comes to life at its first frame, so the enqueued sends are drained + re-mirrored at the
 /// FRESH `new_incarnation` (ascending scan order ⇒ the fresh lane assigns seq 0,1,2.. ⇒ `classify_reliable`
 /// Reset-then-Accept, no gap). Returns the number of rows re-driven.
 ///
 /// LOCK DISCIPLINE (deadlock-free, R-6d3b-2 correction): the shared `Mutex` is held ONLY for the brief snapshot
 /// (scan + handle + base) and the brief atomic gc — NEVER across the sends or the fence. If replay held the
-/// lock across the sends, a replayed `send_durable` would enqueue to a peer-writer whose block A re-`.lock()`s
+/// lock across the sends, a replayed `send_durable` would enqueue to a lane whose stage re-`.lock()`s
 /// the SAME mutex to re-mirror ⇒ it blocks its tokio worker, and the fence would wait forever for a durability
-/// bump only that blocked writer can make (a certain deadlock). Here the peer-writers re-mirror FREELY.
+/// bump only that blocked lane can make (a certain deadlock). Here the lanes re-mirror FREELY.
 ///
 /// FENCE (no premature-gc, R-6d3b-2 correction): the fence is COUNT-anchored, not high-water-anchored — it
-/// waits `last_submitted >= base + N` (each replay send = exactly one submit; a previously-retained row
-/// re-frames IDENTICALLY so it never sheds `Unframable` ⇒ N is exact) THEN `wait_durable_through(base + N)`.
-/// Waiting on the high-water alone would let the fence pass with only k<N fresh rows submitted (the peer-
-/// writers are async), and the subsequent `gc_below` would then sweep the OLD rows whose fresh copy never
-/// landed = D-6 #1 loss. (The ONE way a fresh row could fail to submit is a `BufferFull` shed — a >retry_cap
-/// single-(peer,class) backlog, unreachable at real peer counts; that is fail-SAFE: no submit ⇒ the fence
-/// never reaches `base + N` ⇒ `FenceTimeout` ⇒ the `?` skips gc ⇒ the old rows survive for the next boot,
+/// waits until N more retained ROWS were submitted (a previously-retained row
+/// re-frames IDENTICALLY so it never sheds `Unframable` ⇒ N is exact) THEN it waits until the disk has them.
+/// Waiting on the high-water alone would let the fence pass with only k<N fresh rows submitted (the lanes
+/// are async), and the subsequent gc would then sweep the OLD rows whose fresh copy never
+/// landed = D-6 #1 loss. (The ONE way a fresh row could fail to submit is a full window — more bytes toward one
+/// `(peer,class)` than one lane may hold, and a peer that takes none of them; that is fail-SAFE: no submit ⇒ the fence
+/// never reaches its count ⇒ `FenceTimeout` ⇒ the `?` skips gc ⇒ the old rows survive for the next boot,
 /// NO loss.)
 ///
 /// DISPOSITION (RC-2a, R-6d3b-2b): a poison/roster-gone row is QUARANTINED — RETAINED on disk + loud-counted,
 /// the boot PROCEEDS (a single bad row never wedges the node). ONLY a transient infra pathology (a wedged or
-/// dead lane, a stuck peer-writer) refuses-to-boot LOUD (gc SKIPPED ⇒ every row survives). gc sweeps ONLY the
+/// dead lane) refuses-to-boot LOUD (gc SKIPPED ⇒ every row survives). gc sweeps ONLY the
 /// re-driven keys ([`OutboxSink::gc_replayed`]) — a NOT-re-driven row (quarantined, or version-mismatch-filtered
 /// by `scan_all`) is RETAINED (the D-6 #1 no-loss invariant; a durable row is never swept because it could not
 /// be re-driven). The fence counts the RE-DRIVEN rows only, not `rows.len()` — a quarantined row never submits.
@@ -577,7 +577,7 @@ fn send_durable_with_retry(
 ///
 /// # Errors
 /// [`ReplayError::LaneStuck`] (a live lane wedged full past the retry cap), [`ReplayError::LaneDead`] (a peer's
-/// writer task died while still in the roster), or [`ReplayError::FenceTimeout`] (a peer-writer never submitted
+/// lane died while still in the roster), or [`ReplayError::FenceTimeout`] (a lane never submitted
 /// within [`REPLAY_FENCE_DEADLINE`]). On any error the gc is SKIPPED (the `?` bails first). A roster-gone peer
 /// or an undecodable frame is NOT an error — it is quarantined (see [`ReplayCounts::quarantined`]).
 pub fn replay_outbox(
@@ -617,7 +617,7 @@ fn replay_outbox_with_limits(
         return Ok(ReplayCounts::default());
     }
 
-    // (2) NO LOCK: decode payload + pre-send route-membership check + send each. The peer-writers acquire the
+    // (2) NO LOCK: decode payload + pre-send route-membership check + send each. The lanes acquire the
     // shared lock FREELY to re-mirror (no deadlock — this thread holds none). A roster-gone peer or an
     // undecodable row is QUARANTINED (RETAINED + loud-counted, continue) — the boot PROCEEDS; only a wedged/
     // dead lane `?`-bails before the fence/gc (so a not-yet-redelivered row's data is never swept). The exact
@@ -666,7 +666,7 @@ fn replay_outbox_with_limits(
     // re-mirrored, so fencing on `rows.len()` would time out on any boot that quarantined a row).
     //
     // ★ IT COUNTS ROWS, NOT SUBMITS (2026-09-06). The old fence counted disk barriers on the rule "one send,
-    // one submit". The group commit ended that rule: a peer writer drains its whole queue into ONE batch and
+    // one submit". The group commit ended that rule: a lane drains its whole queue into ONE batch and
     // asks the disk ONCE, so two replayed rows toward one shard produce ONE barrier and a barrier-counting
     // fence would wait for a second that never comes. Rows are exact however the writer grouped them, and a
     // row is counted only AFTER the submit that carries it — so once the count arrives, the disk already has
@@ -1090,7 +1090,7 @@ mod tests {
 
     #[test]
     fn send_durable_with_retry_fast_fails_on_a_dead_lane() {
-        // RC-2b: a DEAD lane (peer_writer gone ⇒ lane_alive=false) fast-fails LaneDead on the FIRST QueueFull
+        // RC-2b: a DEAD lane (its task gone ⇒ lane_alive=false) fast-fails LaneDead on the FIRST QueueFull
         // — no ~10s corpse-spin. Wall-clock is a single poll; assert it is far below the retry-cap duration.
         let mut t = FlakyTransport::new(u32::MAX);
         t.lane_alive = false;
@@ -1377,11 +1377,11 @@ mod tests {
         );
         assert_eq!(
             dead.to_string(),
-            "boot replay: the lane to peer 7 is dead (its writer task exited)"
+            "boot replay: the lane to peer 7 is dead (its task ended)"
         );
         assert_eq!(
             timeout.to_string(),
-            "boot replay: the durability fence timed out (3/5 fresh rows submitted) — a peer-writer is stuck"
+            "boot replay: the durability fence timed out (3/5 fresh rows submitted) — a lane is stuck"
         );
         // Coerce each to the trait object the bin boot path relies on.
         for e in [stuck, dead, timeout] {
@@ -1539,7 +1539,7 @@ mod tests {
     fn gc_never_runs_before_the_replayed_rows_are_durable_mutation_proof() {
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        /// Models the real peer-writer re-mirror: each `send_durable` bumps the shared `submitted` watermark
+        /// Models a real lane's re-mirror: each `send_durable` bumps the shared `submitted` watermark
         /// (block A), NEVER `durable` (block B's fsync is what the test controls) — so the replay's count-
         /// fence passes but `wait_durable_through` parks: the no-premature-gc window.
         struct RemirrorTransport {

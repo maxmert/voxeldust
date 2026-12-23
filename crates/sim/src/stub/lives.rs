@@ -59,6 +59,12 @@ impl<K: Copy + Ord> Lives<K> {
     pub(crate) fn since(&self, key: K) -> Option<u64> {
         self.since.get(&key).copied()
     }
+
+    /// ★ F8-13: how many lives run (a gate's reading).
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.since.len()
+    }
 }
 
 /// ★ WHETHER A LIFE IS OVER: an entry that started at `since` leaves at the end of the drain of the local tick

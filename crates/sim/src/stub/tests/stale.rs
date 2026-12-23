@@ -329,12 +329,16 @@ fn stale_hull_run(kind: NodeKind, latched: bool, heads: &[(NodeId, Fence)]) -> H
 /// Predicted on `e99c7fdc`: (a) FAILS (carried, the lease dropped), (b) FAILS by its counter only, (c) PASS. The
 /// controls: (3), no exception for a crossing in flight: (b) fails; (5), the rule off: (a) fails.
 ///
+/// ★ CORRECTED by F8-13 (ruling PH83; the step 1 plan's §3.114 item 9 (h)): in (c) and (d) the realm KEEPS the lease (at
+/// fence 7 and at fence 9). A late head of another node took it before, for one round trip; a fence that is not newer
+/// than the held lease takes nothing now.
+///
 /// ★ RENAMED at the build: F1b's gates carry the name G-STALE-HULL (rows 1 to 18), so this gate is G-STALE-LEASE.
 ///
 /// ★ (d) ADDED at the build, after the cure's first run and before its own run: THE LATE HEADS IN REVERSE ORDER. The
 /// hull's head names this shard at fence 9; then a late head of this shard at fence 6 and a late head of another node
-/// at fence 8 come, each in a tick of its own (a network that reorders one link). Required: carried, the lease as
-/// today's rule leaves it (none: a head of another node drops it, and the hull asks again), the three counters 0.
+/// at fence 8 come, each in a tick of its own (a network that reorders one link). Required: carried, the lease at fence
+/// 9 (★ F8-13; none before, because a head of another node dropped it and the hull asked again), the three counters 0.
 /// Predicted: PASS on `e99c7fdc` (no rule releases a hull with a lease); FAILS on the cure's first form (the late head
 /// of this shard lowers the lease to fence 6, so the late head of another node at fence 8 releases a hull that the
 /// directory names here); PASS once a head that names this shard never lowers a held lease (the guard, §3.96 item 8).
@@ -355,15 +359,15 @@ fn g_stale_lease_a_head_of_another_node_at_a_newer_fence_releases_the_hull() {
     let required = [
         (false, None, 1, 1, 0),
         (true, None, 0, 0, 1),
-        (true, None, 0, 0, 0),
-        (true, None, 0, 0, 0),
+        (true, Some(Fence(7)), 0, 0, 0),
+        (true, Some(Fence(9)), 0, 0, 0),
     ];
     assert_eq!(
         readings,
         [required, required],
         "(a star system's shard kind, a planet's shard kind) x (a) another node at a newer fence releases the hull; \
-         (b) a crossing in flight here keeps it for its own order; (c) a fence that is not newer keeps it; (d) late \
-         heads in reverse order never lower the lease, so they release nothing"
+         (b) a crossing in flight here keeps it for its own order; (c) a fence that is not newer keeps it and its \
+         lease; (d) late heads in reverse order never lower the lease and never take it, so they release nothing"
     );
 }
 

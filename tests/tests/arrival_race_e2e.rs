@@ -108,20 +108,57 @@ struct Rig {
     /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gates 5 and 6): the orchestrator's store, kept so that a
     /// restart builds a new orchestrator on it (the D-6 rebuild).
     store: MemStore,
-    /// ★ F8-12: the saga budget that the orchestrator is built with (a restart uses the same).
-    saga: SagaTuning,
+    /// ★ F8-12: the budgets that the orchestrator is built with (a restart uses the same).
+    deployment: Deployment,
     /// ★ F8-12: a handle on the running orchestrator's spawner (each node that it minted, with its profile).
     spawner: MemSpawner,
 }
 
-fn orch_cfg(saga: SagaTuning) -> OrchestratorConfig {
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 4, gate 5): the budgets of an orchestrator's deployment.
+#[derive(Clone, Copy)]
+struct Deployment {
+    saga: SagaTuning,
+    directory: DirectoryTuning,
+    liveness: LivenessTuning,
+    /// The number of the first shard that its launcher starts.
+    first_node: NodeId,
+}
+
+impl Deployment {
+    /// The renewals off (a reassign horizon of 0) and one notice a death; the shards of the cast are anchors.
+    fn plain(saga: SagaTuning) -> Deployment {
+        Deployment {
+            saga,
+            directory: DirectoryTuning::default(),
+            liveness: LivenessTuning::default(),
+            first_node: NodeId(1_000_000),
+        }
+    }
+
+    /// ★ F8-14c: D-3's shipped cloud set at 20 ticks a second (a horizon of 140 ticks); the launcher starts the planet's
+    /// shard, [`DEST`], itself.
+    fn cloud() -> Deployment {
+        Deployment {
+            saga: SagaTuning::default(),
+            directory: DirectoryTuning::cloud(20),
+            liveness: LivenessTuning {
+                n_consecutive_unreachable: 3,
+                unreachable_window_ticks: 30,
+                retry_delay_ticks_hint: 10,
+            },
+            first_node: DEST,
+        }
+    }
+}
+
+fn orch_cfg(deployment: Deployment) -> OrchestratorConfig {
     OrchestratorConfig {
         epoch: EpochId(1),
         reserve_chunk: 1024,
         clock_peers: vec![],
-        directory: DirectoryTuning::default(),
-        saga,
-        liveness: LivenessTuning::default(),
+        directory: deployment.directory,
+        saga: deployment.saga,
+        liveness: deployment.liveness,
         roster: std::collections::BTreeMap::new(),
         // ARMED: the cloud budget at 20 Hz — the same tuning a `--demand` orchestrator boots with.
         rlm: RlmTuning::cloud(20),
@@ -133,30 +170,35 @@ impl Rig {
     /// bound is DERIVED from it at boot — so shrinking it is a production-legal way to give the shield
     /// a budget too small to cover the reclaim window, which is exactly the mutation control.
     fn with_saga(saga: SagaTuning) -> Rig {
+        Rig::deployed(Deployment::plain(saga))
+    }
+
+    /// ★ F8-14c: a new orchestrator with the budgets of `deployment`.
+    fn deployed(deployment: Deployment) -> Rig {
         let store = MemStore::new();
-        let (world, schedule, spawner) = Rig::orchestrator_on(saga, &store);
+        let (world, schedule, spawner) = Rig::orchestrator_on(deployment, &store);
         Rig {
             world,
             schedule,
             store,
-            saga,
+            deployment,
             spawner,
         }
     }
 
     /// A new orchestrator on `store`, with a new in-process spawner: a genesis on an empty store, a recovery (D-6) on a
     /// store that holds a committed write.
-    fn orchestrator_on(saga: SagaTuning, store: &MemStore) -> (World, Schedule, MemSpawner) {
+    fn orchestrator_on(deployment: Deployment, store: &MemStore) -> (World, Schedule, MemSpawner) {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(OutboundBox::default());
         world.insert_resource(ClockSample::default());
         let mut schedule = vd_sim::schedule::tick_schedule();
-        let spawner = MemSpawner::new(MemHub::new(), NodeId(1_000_000), 8);
+        let spawner = MemSpawner::new(MemHub::new(), deployment.first_node, 8);
         register_orchestrator_with_store(
             &mut world,
             &mut schedule,
-            &orch_cfg(saga),
+            &orch_cfg(deployment),
             Box::new(store.clone()),
             Box::new(spawner.clone()),
             vd_node::rlm_runtime::LaunchSeed::new(),
@@ -170,7 +212,7 @@ impl Rig {
     /// place, and the clock at its ceiling. The end-of-tick barrier committed each earlier tick, so nothing staged is
     /// lost.
     fn restart(&mut self) {
-        let (world, schedule, spawner) = Rig::orchestrator_on(self.saga, &self.store);
+        let (world, schedule, spawner) = Rig::orchestrator_on(self.deployment, &self.store);
         self.world = world;
         self.schedule = schedule;
         self.spawner = spawner;
@@ -357,7 +399,11 @@ enum Cover {
 fn crossing_parked(saga: SagaTuning, cover: Cover, flush: Inbound) -> Rig {
     let mut rig = Rig::with_saga(saga);
     rig.tick(vec![]); // tick 1 — the clock starts
+    crossing_on(rig, cover, flush)
+}
 
+/// [`crossing_parked`] on an orchestrator that runs already.
+fn crossing_on(mut rig: Rig, cover: Cover, flush: Inbound) -> Rig {
     // The shards register what they own: the source holds the player, and both realms have live heads.
     rig.grant(subject(), SOURCE, Fence(1));
     rig.grant(DirectoryKey::Realm(FROM_REALM), SOURCE, Fence(1));
@@ -494,7 +540,7 @@ fn the_arrival_shield_is_armed_exactly_when_the_reconciler_is() {
         &mut schedule,
         &OrchestratorConfig {
             rlm: RlmTuning::default(), // the reconciler never sweeps
-            ..orch_cfg(SagaTuning::default())
+            ..orch_cfg(Deployment::plain(SagaTuning::default()))
         },
         Box::new(MemStore::new()),
         Box::new(MemSpawner::new(MemHub::new(), NodeId(2_000_000), 8)),
@@ -713,7 +759,8 @@ const SPIN_MOST_TICKS: u64 = 3;
 /// The longest wait, in ticks after the latch, for the hand-over to re-home the player to the planet's new shard.
 const REHOME_MOST_TICKS: u64 = 48;
 
-/// What the planet's death leads to: the tick of the spin-up and the tick of the re-home, each counted from the latch.
+/// What the planet's death leads to: the tick of the spin-up and the tick of the re-home, each counted from the latch, or
+/// from the last tick before the word that its process ended (F8-14c).
 #[derive(Debug, PartialEq, Eq)]
 struct AfterTheDeath {
     spin: Option<u64>,
@@ -728,22 +775,26 @@ struct AfterTheDeath {
 fn the_planet_dies(rig: &mut Rig) -> AfterTheDeath {
     let spins = rig.rlm().spins_requested;
     rig.tick(vec![dest_unreachable()]);
-    let latch = rig.now().0;
+    after_the_death(rig, spins, REHOME_MOST_TICKS)
+}
+
+/// The `ticks` ticks after the planet's death, with no frame: `spins` spin-ups were asked for before it.
+fn after_the_death(rig: &mut Rig, spins: u64, ticks: u64) -> AfterTheDeath {
+    let since = rig.now().0;
     let mut after = AfterTheDeath {
         spin: None,
         rehome: None,
     };
     let mut minted = None;
-    for _ in 0..REHOME_MOST_TICKS {
+    for _ in 0..ticks {
         rig.tick(vec![]);
-        let at = rig.now().0 - latch;
+        let at = rig.now().0 - since;
         if (after.spin.is_none()) & (rig.rlm().spins_requested > spins) {
             after.spin = Some(at);
-            let node = rig
+            let node = *rig
                 .rlm()
-                .live_nodes()
-                .into_iter()
-                .next()
+                .live_nodes_seen()
+                .first()
                 .expect("the spawner minted a node for the planet");
             rig.grant(DirectoryKey::Realm(TO_REALM), node, Fence(2));
             minted = Some(node);
@@ -847,6 +898,54 @@ fn g_dest_dies_early_the_shield_starts_the_dead_realm_again() {
     );
 }
 
+/// The longest wait, in ticks after the end of the planet's process, for the re-home to its next shard: the hand-over's
+/// deadline falls each 8 ticks, its abort budget is 24 ticks from the first deadline that reads the end, and the first tick
+/// after the end hears the word.
+const REHOME_AFTER_AN_END_MOST_TICKS: u64 = 8 + 24 + 1;
+
+/// ★ F8-14c, GATE 5, G-ENDED-DEST (ruling PH83; the step 1 plan's §3.117 item 4; written before its run): the orchestrator
+/// runs D-3's shipped cloud set, its launcher started the planet's shard itself, and that shard's process ends right after
+/// the hand-over parks past its commit. No message to it fails first. Required: (i) within [`SPIN_MOST_TICKS`] of the end
+/// the planet starts again; (ii) within [`REHOME_AFTER_AN_END_MOST_TICKS`] of the end the hand-over re-homes the player to
+/// the planet's next shard. PREDICTED before its run: the start in the first tick and the re-home in tick 32 (the deadlines
+/// fall 8, 16, 24 and 32 ticks after the end). PREDICTED on the code before F8-14c: (i) PASSES; (ii) FAILS, in tick 152
+/// (the word of the end latched the shard in tick 8, and the re-home waited for D-3's horizon of 140 ticks).
+///
+/// **Example.** A player walks from the star system into its planet, and the planet's computer crashes in that second. The
+/// planet starts again at once, and the player stands on it after a second and a half. Before, it was after 7.6 seconds.
+#[test]
+fn g_ended_dest_a_crash_of_a_started_shard_is_no_wait_for_a_cut_link() {
+    let mut rig = Rig::deployed(Deployment::cloud());
+    rig.tick(vec![]);
+    rig.grant(DirectoryKey::Realm(FROM_REALM), SOURCE, Fence(1));
+    let wanted = demand(&planet_coord(), DemandVerb::KeepAlive, rig.now());
+    rig.tick(vec![wanted]);
+    let place = FrameRef::PlanetCentered {
+        planet_seed: PLANET_SEED,
+    };
+    let mut rig = crossing_on(rig, Cover::Once, source_flush_in(place));
+    let started: Vec<NodeId> = rig.rlm().live_nodes_seen().iter().copied().collect();
+    assert_eq!(
+        (started, rig.rlm().spins_requested),
+        (vec![DEST], 1),
+        "the fixture: the launcher started the planet's shard, and the hand-over waits for it"
+    );
+    rig.spawner.crash(DEST);
+    let after = after_the_death(&mut rig, 1, 200);
+    println!("  reading [G-ENDED-DEST]: {after:?}");
+    let spin_ok = after.spin.is_some_and(|t| t <= SPIN_MOST_TICKS);
+    let rehome_ok = after
+        .rehome
+        .is_some_and(|t| t <= REHOME_AFTER_AN_END_MOST_TICKS);
+    assert_eq!(
+        (spin_ok, rehome_ok),
+        (true, true),
+        "[G-ENDED-DEST] (i) the planet's next start and (ii) the re-home to it, each in its bound: {after:?}; the \
+         hand-overs {:?}",
+        rig.saga_states()
+    );
+}
+
 // ---- ★ F7-8: the force-reap of a dead holder's realm takes each other key of that holder with it -------------------
 
 /// The key of a hull that is parked on the planet.
@@ -916,11 +1015,10 @@ fn g_kk_remint_the_dead_anchors_hull_goes_with_its_realm() {
         let frames = keep_the_planet(&rig);
         rig.tick(frames);
         if rig.rlm().spins_requested > spins {
-            let node = rig
+            let node = *rig
                 .rlm()
-                .live_nodes()
-                .into_iter()
-                .next()
+                .live_nodes_seen()
+                .first()
                 .expect("the spawner minted a node for the planet");
             spin = Some((rig.now().0 - latch, node, head_of(&rig, parked_hull())));
         }

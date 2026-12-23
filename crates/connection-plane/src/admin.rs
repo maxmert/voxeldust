@@ -83,11 +83,9 @@ pub fn gateway_view(
         artifact_parts_served,
         artifact_parts_skipped,
         artifact_caches_evicted,
-        // The re-drive's four counters (2026-09-27) are read on the stats resource; each re-drive
-        // also logs its client and what it sends again.
-        client_sends_shed: _,
+        // The line's room and the late statements (F8-15a) are read on the stats resource.
         artifact_serves_held: _,
-        artifact_redrives: _,
+        held_stated_late: _,
         window_sender_mismatch,
         window_misauthored_body,
         window_unknown_row,
@@ -456,9 +454,8 @@ mod tests {
             artifact_parts_served: 74,
             artifact_parts_skipped: 75,
             artifact_caches_evicted: 76,
-            client_sends_shed: 0,
             artifact_serves_held: 0,
-            artifact_redrives: 0,
+            held_stated_late: 0,
             window_parts_held: 99,
             window_part_ticks_expired: 100,
             window_parts_malformed: 101,

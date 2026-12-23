@@ -321,17 +321,17 @@ pub const PROTO_MAJOR: u16 = 1;
 /// stating `WorldAction` or `HelloWorld` to a minor-30 gateway) has no gate in this build because the
 /// client tracks no negotiated minor yet — slice 5 lands that with the first client sender. TODAY a
 /// variant a peer predates lands on that peer's `undecodable` counter, and nothing else happens.
-/// **32** — THE ARTIFACT SHIP (the landform arc, slice 8c stage C4c; owner-approved 2026-09-19:
-/// the solve runs once on the server, its artifact is saved in the shard's db and shipped to every
-/// client — the ONE SL6 row of `slice_8c_design.md` §8, approved): `BulkMsg::ArtifactHead` (disc 3),
-/// `ArtifactPyramid` (disc 4) and `ArtifactTile` (disc 5), the three shapes a shard's `BulkFor` carries;
-/// `ServerControlMsg::ArtifactPart` (disc 19), the gateway's relay of those bytes to one session on the
-/// Control class with the sky's pacing; `ClientControlMsg::ArtifactHeld` (disc 8), the client's word
-/// that it holds a realm's head and pyramid at a digest. Every one is APPENDED, so the floor does not
-/// move. The parts ride Control until the diff lane (slice 10) builds the client's bulk receiver.
-/// `ArtifactHead` gained `sea_m` (slice 8c stage C5, the solved sea) INSIDE minor 32, before any
-/// peer shipped it: the head is one shape from the minor's first day out. THE FAR-VIEW SHIP (the
-/// same day, SL3 — a realm draws itself, whoever looks): `GatewayToShard::ArtifactWant` (disc 8) and
+/// **32** — THE ARTIFACT SHIP (the landform arc, slice 8c stage C4c; owner-approved 2026-09-19: the solve runs once on
+/// the server, its artifact is saved in the shard's db and shipped to every client — the ONE SL6 row of
+/// `slice_8c_design.md` §8, approved): `BulkMsg::ArtifactHead` (disc 3), `ArtifactPyramid` (disc 4) and `ArtifactTile`
+/// (disc 5), the three shapes a shard's `BulkFor` carries; `ServerControlMsg::ArtifactPart` (disc 19), the gateway's
+/// relay of those bytes to one session on the Control class with the sky's pacing; `ClientControlMsg::ArtifactHeld`
+/// (disc 8), the client's word that it holds a realm's head and pyramid at a digest. Every one is APPENDED, so the
+/// floor does not move. ★ The parts went to the Bulk class with F8-15a (2026-12-22, ruling PH83). The class names the
+/// lane alone, so no shape moved and no minor; and the same change gave each door of the mesh a new tag, so no program
+/// built before it can dial one built after it. `ArtifactHead` gained `sea_m` (slice 8c stage C5, the solved sea)
+/// INSIDE minor 32, before any peer shipped it: the head is one shape from the minor's first day out. THE FAR-VIEW SHIP
+/// (the same day, SL3 — a realm draws itself, whoever looks): `GatewayToShard::ArtifactWant` (disc 8) and
 /// `BulkAudience::Realm` (disc 2), both inside minor 32 for the same reason.
 /// **33** — THE PYRAMID'S WATER WORD (owner-approved 2026-09-21, the owner's order after the coast flight): a
 /// `BulkMsg::ArtifactPyramid` part carries `water_m` beside `z_m`, one word per height, so a

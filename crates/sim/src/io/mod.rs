@@ -17,8 +17,12 @@
 
 pub mod mem;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
+use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
+use vd_core::realm_path::RealmPath;
 use vd_core::{MsgId, NodeId, UniverseTick};
 
 /// Opaque wire payload. Always produced by a `vd-wire` encoder — never hand-rolled
@@ -28,6 +32,9 @@ use vd_core::{MsgId, NodeId, UniverseTick};
 /// cloned to N mesh peers, is a refcount bump — never an O(payload) copy. The
 /// gateway holds ONE body and shares it across every subscriber (SCALE-1).
 pub type Bytes = std::sync::Arc<[u8]>;
+
+/// One row for a store's commit: its key, and its value, or `None` for a delete.
+pub type StoreRow = (Vec<u8>, Option<Bytes>);
 
 /// Build [`Bytes`] from any byte container (a `vd-wire` encoder's `Vec<u8>`).
 #[must_use]
@@ -84,16 +91,22 @@ pub enum MsgClass {
     /// each tick by the same rule. A dedicated lane, sent shard→shard directly (never to a gateway).
     /// APPEND-ONLY (see the header).
     SignalDelta,
-    /// ★ THE BULK LANE (the voxel foundation, slice 4; SL6 row R-3, owner YES, ruling V6): the
-    /// GATEWAY→CLIENT class of the diff lane's chunk rows and manifests
-    /// (`vd_wire::channels::BulkMsg::ChunkRows`). The owning realm states its rows to the gateway as
-    /// `ShardToGateway::BulkFor` on the Control class; the gateway re-emits the bytes to the named
-    /// sessions on THIS class. A shard never sends or receives on it.
-    /// RELIABLE and PACED — an edit must never be lost (a dropped row is a vanished placement), and a
-    /// city's catch-up must never head-of-line-block the 20 Hz pose datagrams, which ride their own
-    /// classes. The carrier class is the decoder's discriminator (postcard is non-self-describing), so
-    /// the bulk family needs its own. UNROUTED until slice 9 turns the first producer on. APPENDED
-    /// (wire byte 9; outbox key byte 9 pinned separately in io-prod).
+    /// ★ THE BULK LANE (the voxel foundation, slice 4; SL6 row R-3, owner YES, ruling V6): what a player's program
+    /// draws and can wait for. ★ Since F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)) it carries the ground:
+    /// the gateway sends a client the ground's tiles, the stars and the weather on it
+    /// (`vd_wire::channels::ServerControlMsg::{ArtifactPart, StarCatalogue}`), and a shard answers a gateway's wants on
+    /// it (`vd_wire::session_flow::ShardToGateway::BulkFor`). A shard never receives on it. Slice 9's rows of placed
+    /// blocks come to it too.
+    ///
+    /// RELIABLE, and each producer asks for room first ([`crate::runtime::OutboundBox::bulk_room`]). So a tile waits
+    /// for the line, and no pose and no word of the game waits for a tile. A message on this class and a message on
+    /// [`Control`](MsgClass::Control) keep no order between them. The class names the lane alone: both lanes toward a
+    /// client carry the same message type.
+    ///
+    /// **Example.** A player lands over a slow line, and two megabytes of the ground wait. A ship arrives, and the word
+    /// that names it is there in the next packets.
+    ///
+    /// APPENDED (wire byte 9; outbox key byte 9 pinned separately in io-prod).
     Bulk,
 }
 
@@ -192,16 +205,14 @@ pub enum Inbound {
     /// DISTINCT from [`Inbound::NodeUnreachable`] precisely so a liveness tracker never
     /// counts a local shed as evidence a peer is dead (R-4d M3: the false-confirm cure — a
     /// shed routed to `record_unreachable` would trip a destructive re-home of a
-    /// live-but-ack-stalled peer). Both causes come from the io-prod mesh's bounded retry
-    /// buffer (R-4b). Reliable feedback, like `NodeUnreachable` — never dropped to make
+    /// live-but-ack-stalled peer). Reliable feedback, like `NodeUnreachable` — never dropped to make
     /// inbox room. `undelivered` obeys the same FIFO-correlation contract as
     /// `NodeUnreachable.undelivered`.
     SendShed {
         to: NodeId,
         class: MsgClass,
         undelivered: MsgId,
-        /// Why it was shed — lets a consumer/metric tell a permanent oversize reject from
-        /// transient dead-ack-path backpressure without peeking at opaque payloads.
+        /// Why it was shed.
         reason: ShedReason,
     },
     /// THE TRANSPORT'S RELATIONSHIP WITH A PEER ENDED (2026-09-05, the vanished-client wedge). Two
@@ -212,14 +223,26 @@ pub enum Inbound {
     /// Only the io-prod mesh produces this. The in-memory fabrics route by id, never restart a peer's
     /// process, and never emit it; consumers are proven on a synthesised notice.
     PeerReset { node: NodeId, cause: PeerResetCause },
+    /// ★ A NOTICE IS TAKEN BACK (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (o)): a link with `node` stands
+    /// again after at least one [`NodeUnreachable`](Inbound::NodeUnreachable) named it. So what a liveness tracker
+    /// counted against the node counts no more. It says nothing about what the node does. The io-prod mesh says it once
+    /// for each such link, and so does the harness's fabric.
+    ///
+    /// **Example.** Nobody plays, and the gateway's cable is out for 6 s. The orchestrator hears twice that the gateway
+    /// is not reached. Then the cable is back, and the gateway has nothing to say. Before this word the orchestrator
+    /// kept the two notices until the next login.
+    NodeReachable { node: NodeId },
 }
 
 /// Why the transport's relationship with a peer ended (the [`Inbound::PeerReset`] cause). A CLOSED
 /// taxonomy, kept in `sim::io` like [`ShedReason`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeerResetCause {
-    /// The peer dialed in, its accepted connection died, and it cannot be re-dialed (it has no
-    /// booked address). Nothing more will ever reach that process.
+    /// The link between a client and its gateway ended (F8-15a). That link is the session, so both ends hear this word:
+    /// the gateway of its client and the client of its gateway. It comes behind the last frame of the session, and no
+    /// word of the session comes after it. A link between two computers of the cluster never says it: it comes back,
+    /// and each class goes on where it stopped. What waits for it in the game has a bound
+    /// ([`crate::runtime::OutboundStagingCap`]).
     ConnectionLost,
     /// The peer's frames now carry a STRICTLY HIGHER process incarnation: a new process speaks for
     /// the same node id. Everything held for the previous process belongs to nobody.
@@ -227,17 +250,15 @@ pub enum PeerResetCause {
 }
 
 /// Why the transport shed a local send (the [`Inbound::SendShed`] cause). A CLOSED taxonomy.
-/// Kept in `sim::io` (the seam owns its taxonomy): the io-prod mesh maps its private
-/// `AssignReject` onto it, so `AssignReject` never leaks across the crate boundary. Never
-/// serialized (`Inbound` is a local runtime enum), so it belongs here, not in `vd-wire`.
+/// Kept in `sim::io` (the seam owns its taxonomy). Never serialized (`Inbound` is a local
+/// runtime enum), so it belongs here, not in `vd-wire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShedReason {
-    /// The framed frame exceeds the stream frame cap — a PERMANENT reject (a partitioner/
-    /// budget defect). Retrying is futile; the send can NEVER be delivered as framed.
+    /// The framed frame exceeds the stream frame cap — a PERMANENT reject (a partitioner/ budget defect). Retrying is
+    /// futile; the send can NEVER be delivered as framed. ★ It is the only cause (F8-15a): where a peer takes its
+    /// frames slowly, the transport refuses the next one and hands it back ([`SendError::QueueFull`]), and it sheds
+    /// nothing.
     Unframable,
-    /// The per-lane retry buffer hit its byte ceiling — the ack drain stalled (a dead ack
-    /// path; the peer MAY be alive). Producer backpressure, never a retained-frame drop.
-    RetryBufferFull,
 }
 
 impl Inbound {
@@ -256,6 +277,8 @@ impl Inbound {
             // A peer reset is the fact a session consumer closes on; dropping it would leave a
             // dead session open until the cluster restarts (the measured wedge).
             Inbound::PeerReset { .. } => Reliability::Reliable,
+            // A notice that is taken back is as reliable as the notice: without it a healthy node stays suspect.
+            Inbound::NodeReachable { .. } => Reliability::Reliable,
         }
     }
 }
@@ -270,10 +293,8 @@ pub enum InboxDrop {
     ///
     /// ★ THE CLAIM THAT USED TO BE HERE WAS FALSE, AND IT COST A DAY (corrected 2026-08-29). It read
     /// "the sender's at-least-once redelivery (fabric) or QUIC stream flow-control (mesh) is the
-    /// recovery path". On the MESH there is NO recovery path, and the code says so two files away:
-    /// `MeshTransport`'s sender replays a lane only when `owes_redelivery()` is true, and that reads
-    /// `self.stream.is_none() && !self.retry.is_empty()`. An inbox drop leaves the stream perfectly
-    /// HEALTHY, so nothing is owed, the retransmit timer disarms, and the frame is never sent again.
+    /// recovery path". On the MESH there is NO recovery path: a lane sends its frames again only where its
+    /// LINK ended. An inbox drop leaves the link perfectly HEALTHY, so the frame is never sent again.
     ///
     /// MEASURED on a live cluster: ONE reliable drop during the gateway's boot, then a contiguity-gap
     /// warning about four hundred times every eight seconds, forever. The receiver correctly refuses
@@ -360,6 +381,14 @@ impl BoundedInbox {
         n
     }
 
+    /// Drop each message of `node` that nobody drained yet, and say how many they were. A session with that node ended,
+    /// and nothing of an ended session may come behind the word of its end (F8-15a).
+    pub fn forget(&mut self, node: NodeId) -> usize {
+        let before = self.queue.len();
+        self.queue.retain(|event| !is_from(event, node));
+        before - self.queue.len()
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.queue.len()
@@ -376,6 +405,11 @@ impl BoundedInbox {
     pub fn dropped_reliable(&self) -> u64 {
         self.dropped_reliable
     }
+}
+
+/// Whether this is a message that `node` sent.
+fn is_from(event: &Inbound, node: NodeId) -> bool {
+    matches!(event, Inbound::Wire { from, .. } if *from == node)
 }
 
 /// The time half of `ShardIo`: simulation code NEVER reads wall clocks (clippy-
@@ -416,20 +450,35 @@ pub trait Entropy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LifeDraw(pub u64);
 
+/// ★ HOW A TRANSPORT STANDS TO ANOTHER NODE (F8-15b, ruling PH83; the step 1 plan's §3.119 item 3 (a)): what the node
+/// runtime reads before it asks the orchestrator about a computer that it lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerLink {
+    /// A link with it stands, whichever of the two dialed it, and this node waits for no other one.
+    Up,
+    /// This node has something for it and no link of its own to it. Or no link with it stands, and the transport still
+    /// holds something of it: where it listens, or the memory of what it said.
+    ///
+    /// **Example.** The planet's computer started again at another port and spoke to the star system first, so one link
+    /// stands. The star system's own message for the planet still waits for the old port.
+    Down,
+    /// The transport holds nothing of it.
+    Unknown,
+}
+
 /// The message-I/O half of `ShardIo`.
 ///
 /// Contract (enforced by the SPIKE-0a tests against BOTH implementations):
 /// 1. `send` never blocks and never performs network I/O on the calling thread.
 /// 2. `send` returns `Err(QueueFull)` exactly when the bounded outbound queue is
 ///    saturated; an accepted send is assigned the next FIFO [`MsgId`].
-/// 3. Messages accepted toward one peer WITHIN a single `MsgClass` (a `(peer,class)` lane) are
-///    delivered in FIFO order (or surface as `NodeUnreachable`, also in order). **ACROSS classes there
-///    is NO ordering guarantee** — the io-prod mesh rides one QUIC stream per `(peer,class)` so a stalled
-///    class never head-of-line-blocks another, so every reliable consumer MUST be order-INDEPENDENT
-///    across classes (a cross-class ordering dependence must ride the SAME class). CAVEAT: the mem
-///    `FaultFabric` still drains one node-wide FIFO across all classes, so a cross-class-order-dependent
-///    consumer passes in-process yet reorders on the real mesh — R-5' pins this with a parity test
-///    (audit `wf_d0a91a43` H1).
+/// 3. Messages accepted toward one peer WITHIN a single `MsgClass` (a `(peer,class)` lane) are delivered in FIFO
+///    order (or surface as `NodeUnreachable`, also in order). **ACROSS classes there is NO ordering guarantee**: the
+///    io-prod mesh gives each `(peer,class)` its own queue, its own task and its own QUIC stream (F8-15a), so a slow
+///    class never blocks another. So every reliable consumer MUST be order-INDEPENDENT across classes; an order that
+///    two messages need rides ONE class. The harness's `FaultFabric` delivers more than that by default (one order for
+///    all classes of a node), so a consumer that breaks this rule can pass there. A run with `VD_FABRIC_LANES=1` gives
+///    each scenario the contract alone, and the consumer fails (audit `wf_d0a91a43` H1, closed by F8-15a).
 /// 4. `drain_inbound` returns everything delivered since the previous drain, in
 ///    delivery order, without blocking.
 /// 5. A LOCAL send the transport refuses at THIS node's sender (never reached the wire)
@@ -438,23 +487,21 @@ pub struct LifeDraw(pub u64);
 ///    `NodeUnreachable`; a consumer that tracks peer liveness MUST route the two
 ///    differently (a shed to a metric, an unreachability to the liveness tracker).
 ///
-/// ⚠️ DELIVERY SEMANTICS (R-3' UPDATE, DEFERRED.md D-6): the io-prod `MeshTransport` is now AT-LEAST-ONCE
-/// across a connection blip FOR A `(peer,class)` LANE THAT KEEPS CARRYING TRAFFIC (per-lane seq +
-/// retry-buffer replay + a receiver contiguity ledger). Two residuals keep the
-/// saga-must-not-depend-on-transport-redelivery rule BINDING until R-4'/R-5': (a) an IDLE-after-blip lane's
-/// un-acked tail is RETAINED but not re-driven without the R-4' retransmit timer; (b) the receiver dedup
-/// ledger is RAM-only, so a receiver restart wipes it. So transport dedup is BEST-EFFORT WITHIN A RECEIVER
-/// INCARNATION — durable cross-restart exactly-once is the APPLICATION's job (the redb-persisted
+/// ⚠️ DELIVERY SEMANTICS (F8-15a; DEFERRED.md D-6). Between two COMPUTERS the io-prod `MeshTransport` delivers each
+/// reliable message at least once while both processes live, however often and however long the link between them is
+/// cut, and the receiver drops each copy. Between a CLIENT and its GATEWAY it delivers in order while their link
+/// stands; the end of that link is the end of the session, and both sides hear it ([`PeerResetCause::ConnectionLost`]).
+/// One residual keeps the saga-must-not-depend-on-transport-redelivery rule BINDING: what a receiver took is remembered
+/// in RAM alone, so a receiver restart wipes it, and a message that its last life took but did not apply does not come
+/// again. So durable cross-restart exactly-once is the APPLICATION's job (the redb-persisted
 /// `(correlation_id, step_id)` `applied_steps`; the HR2 decode-to-Default ban). The harness `FaultFabric` is
-/// unconditionally at-least-once (redelivery-until-acked, surviving a receiver crash) — the STRICTER oracle.
-/// Saga forward progress must therefore NOT depend on this trait redelivering a message lost to a peer
-/// restart or an idle-after-blip lane — `scan_deadlines` re-drives every saga phase that HAS orchestrator
-/// egress. The D-37 re-home ADOPT
-/// gained that egress in Slice 2d (a re-homed `Promoting` carries `rehome_target`, so its Timeout
-/// re-drives `A::ReHomeAdopt → target` — not `Promote → ctx.dest`), leaving `BatchHandoff::AwaitAdopt`
-/// (the dest adopts off the source's envelope) as the ONE remaining producer-less phase (DEFERRED.md
-/// D-6 precondition 1), whose owed cure (the same re-solicit-egress pattern, or a sender-side durable
-/// outbox) is owed before the redb backend / a real rolling deploy.
+/// unconditionally at-least-once (redelivery-until-acked, surviving a receiver crash) — the STRICTER oracle. Saga
+/// forward progress must therefore NOT depend on this trait redelivering a message lost to a peer restart —
+/// `scan_deadlines` re-drives every saga phase that HAS orchestrator egress. The D-37 re-home ADOPT gained that egress
+/// in Slice 2d (a re-homed `Promoting` carries `rehome_target`, so its Timeout re-drives `A::ReHomeAdopt → target` —
+/// not `Promote → ctx.dest`), leaving `BatchHandoff::AwaitAdopt` (the dest adopts off the source's envelope) as the ONE
+/// remaining producer-less phase (DEFERRED.md D-6 precondition 1), whose owed cure (the same re-solicit-egress pattern,
+/// or a sender-side durable outbox) is owed before the redb backend / a real rolling deploy.
 pub trait Transport {
     /// Enqueue an outbound message toward `to` with its per-send [`Durability`] (R-6d). `durability` is a
     /// producer-intent hint consumed ONLY by the io-prod mesh reliable lane (a `Retained` producer-less
@@ -489,6 +536,42 @@ pub trait Transport {
     /// address book and dials lazily on the next send.
     fn book_peer(&mut self, node: NodeId, ip: [u8; 16], port: u16) {
         let _ = (node, ip, port);
+    }
+
+    /// ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (a)): how this transport stands to `node` now. The
+    /// default is that of a transport with no links: nobody is ever lost.
+    fn peer_link(&self, node: NodeId) -> PeerLink {
+        let _ = node;
+        PeerLink::Up
+    }
+
+    /// ★ F8-15b: each computer with which a link ended since the last call, once, whichever of the two dialed it. It
+    /// says nothing about the computer: it can live, and another link with it can stand
+    /// ([`peer_link`](Transport::peer_link)). A client's link is its session, so its end comes as
+    /// [`Inbound::PeerReset`].
+    fn take_lost_links(&mut self) -> Vec<NodeId> {
+        Vec::new()
+    }
+
+    /// ★ F8-15b (the step 1 plan's §3.119 item 3 (c)): the process of `node` ended for good, by the certain word of the
+    /// one that started it. The transport drops what it holds of the node: where it listens, what it is owed, and the
+    /// memory of what it said. A connection over which the node spoke is not cut, so its last words still come.
+    ///
+    /// **Example.** A ship's computer ended. The gateway forgets its address, the words that it never took and their
+    /// rows on the disk, and it dials that computer no more.
+    fn forget_peer(&mut self, node: NodeId) {
+        let _ = node;
+    }
+
+    /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)): how many bytes this transport holds for `to` on
+    /// `class`, taken from the game and not acknowledged yet. The node runtime reads it for the
+    /// [`Bulk`](MsgClass::Bulk) lane at each flush. The default is that of a transport that delivers at once.
+    ///
+    /// **Example.** A player lands over a line of 10 Mbit a second. Two megabytes of tiles wait in the lane, so the
+    /// gateway adds half a megabyte at this beat and no more.
+    fn waiting(&self, to: NodeId, class: MsgClass) -> usize {
+        let _ = (to, class);
+        0
     }
 }
 
@@ -537,22 +620,21 @@ pub trait Store {
     fn commit(&mut self);
     /// BLOCK until every already-`commit`ted write is durable on disk (fsync'd), not merely submitted.
     /// `commit` is block-on-PRIOR (it stages the current batch to an off-tick writer and returns before
-    /// THAT batch's own fsync), so a caller that must not proceed until its LAST commit is durable — RLM
-    /// Step 5e's write-ahead-BEFORE-fork (`spawn_realm` must not fork a child until the launch intent is on
-    /// disk, else a crash orphans a child with no recoverable record) — calls `flush` after `commit`. The
+    /// THAT batch's own fsync), so a caller that must not proceed until its LAST commit is durable (a realm's
+    /// boot, before it reads its rows) calls `flush` after `commit`. The
     /// synchronous MemStore is durable at `commit`, so `flush` is a no-op there; the redb backend parks
-    /// until its last submitted batch fsyncs.
+    /// until its last submitted batch fsyncs. ★ F8-14b: the realm launcher does not call it: it starts a process at the
+    /// tick at which the disk has the process's record, and it never waits.
     fn flush(&mut self);
 }
 
 /// Closed spawn/kill failure taxonomy (thiserror), mirroring [`SendError`]. NO `BadProfile` arm:
 /// `profile_for` is infallible for every kind `RealmCoord::profile_kind` produces, so profile selection
 /// cannot fail. `UnknownNode`/`AlreadyKilled` are `kill_realm` outcomes; `LaunchFailed`
-/// is a REAL `spawn_realm` failure — a process fork/exec or (future) k8s admission that actually failed
-/// (RLM Step 5, decision OQ-1). It carries an operator-facing reason and drives the reconciler's
-/// exponential backoff (`exec_spinup`, `BACKOFF_CAP`); the in-process `MemSpawner` never produces it (its
-/// spawn is infallible), only the real `SpawnCore`/`ProcLaunchBackend` do. Each variant is independently
-/// reachable — no dead region (HR5).
+/// is an ORDER that the launcher cannot take (its band of ports is exhausted). It carries an operator-facing reason and
+/// drives the reconciler's exponential backoff (`exec_spinup`, `BACKOFF_CAP`); the in-process `MemSpawner` never
+/// produces it. ★ F8-14b: a start whose process does not come up is no error of the order: it is the word of the node's
+/// end ([`RealmSpawner::take_ended`]). Each variant is independently reachable — no dead region (HR5).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SpawnError {
     /// `kill_realm` named an id this spawner never minted.
@@ -561,10 +643,19 @@ pub enum SpawnError {
     /// `kill_realm` named an id already torn down (F2: never resurrected under the same id).
     #[error("realm node already killed: {0}")]
     AlreadyKilled(NodeId),
-    /// `spawn_realm` could not launch the shard (fork/exec / admission failure). The reconciler backs off
-    /// and retries; the reserved id/port are NOT reclaimed (F2 monotonicity beats port thrift at dev scale).
+    /// `spawn_realm` could not take the order (no port is left in the band). The reconciler backs off and retries.
     #[error("realm launch failed: {reason}")]
     LaunchFailed { reason: String },
+}
+
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a)): THE WORD OF AN END: a node whose process ended, or never
+/// started. Certain: the node never runs again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedNode {
+    /// The node.
+    pub node: NodeId,
+    /// Why, for the log line.
+    pub reason: String,
 }
 
 /// The sealed spawn/kill port (RLM Step 1). Lives OUTSIDE the sealed shard (HR1): a shard cannot
@@ -572,27 +663,46 @@ pub enum SpawnError {
 /// `RealmSpawner`. OBJECT-SAFE (used as `&dyn RealmSpawner`), so there is NO per-monomorphization
 /// region gotcha (HR5) — like [`Store`]. The real-process impl (Step 5) launches a `vd-shard` and
 /// registers a `MeshTransport`; the [`crate::io::mem::MemSpawner`] twin plants a `MemHub` node.
+///
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a)): THE TICK GIVES ORDERS AND READS WORDS. A start and a stop
+/// are orders: the calls return at once and hold nothing. A node lives here from its order until its process ENDED, and
+/// [`take_ended`](RealmSpawner::take_ended) names each end once. So a caller never asks "does it still live", and no
+/// late or missing answer is taken for an end.
+///
+/// **Example.** The planet's computer needs 11 seconds to close its store. The realm manager orders its stop and goes on
+/// at once; 11 seconds later the word comes, and only then a new computer of the planet can start.
 pub trait RealmSpawner {
-    /// Spin up `coord` as a sealed shard at `at_tick`, returning its FRESH `NodeId` (F2: monotone,
+    /// AN ORDER: spin up `coord` as a sealed shard at `at_tick`. Returns its FRESH `NodeId` at once (F2: monotone,
     /// NEVER reused — a torn-down realm's id is retired forever, so a dead-node latch can never
     /// shadow a new incarnation). The profile is derived from `coord.profile_kind()` (HR3: a
-    /// capability config, never a feature match-on-kind).
+    /// capability config, never a feature match-on-kind). A start that fails is a word of its end.
     fn spawn_realm(&self, coord: &RealmCoord, at_tick: UniverseTick) -> Result<NodeId, SpawnError>;
 
-    /// Tear down a running realm shard by its minted id.
+    /// AN ORDER: end a launched shard by its minted id. The node leaves [`live_nodes`](RealmSpawner::live_nodes) at
+    /// once, and it retires with the word of its end.
     fn kill_realm(&self, node: NodeId) -> Result<(), SpawnError>;
 
-    /// The nodes this spawner currently believes are LIVE (minted, not yet torn down) — the RLM Step-3
-    /// launch-reconcile bridge. The reconciler reads it to distinguish "spawned but not yet leased" (still
-    /// live) from "silently died" (fell out of the set), so it neither double-spawns nor leaks; and a
-    /// rebuilt orchestrator recognizes its pre-crash pods through it. The mem twin returns its in-process
-    /// set; the real k8s launcher lists pods by label (Step 5).
+    /// The nodes of this launcher that run or start: each one from its order until its stop is ordered or the word of
+    /// its end is taken. It reads the launcher's memory alone and asks no process. A rebuilt orchestrator recognizes its
+    /// pre-crash shards through it.
     fn live_nodes(&self) -> std::collections::BTreeSet<NodeId>;
 
-    /// ★ A LIVE REALM MOVED HOUSE (the ruler switch, slice 4): its coordinate is now `coord`, and the
-    /// launch record that would re-adopt it under its OLD parent on a restart must say so. The
-    /// default is a no-op for a spawner that keeps no launch record (the memory spawner of every
-    /// test rig); the process launcher rewrites its persisted intent and its path index.
+    /// ★ F8-14b: THE WORDS: each node whose process ended since the last call, once. This call, and nothing else, makes
+    /// [`retired`](RealmSpawner::retired) true for them. Empty for a launcher that launches nothing.
+    fn take_ended(&self) -> Vec<EndedNode> {
+        Vec::new()
+    }
+
+    /// ★ F8-14b: the end of the tick's orders: the launcher gives its work of this tick to what runs beside the tick (its
+    /// store's writer, its processes). Called once at each tick. Nothing for a launcher whose orders act at once.
+    ///
+    /// ★ It returns the rows of the launcher's own records that this tick changed (the step 1 plan's §3.116 item 8). The
+    /// caller puts them into the tick's one commit of the orchestrator's own store, so the records stand on two disks,
+    /// and a lost one gives up no shard. Empty for a launcher that keeps no record.
+    fn send_orders(&self) -> Vec<StoreRow> {
+        Vec::new()
+    }
+
     /// ★ THE PEER BOOK'S SOURCE OF TRUTH: where a node this spawner launched listens, as sixteen octets
     /// and a port. `None` for a node it never launched, and always `None` for a spawner that keeps no
     /// addresses (the memory spawner of every test rig).
@@ -601,14 +711,38 @@ pub trait RealmSpawner {
         None
     }
 
-    fn reparent_realm(&self, node: NodeId, coord: &RealmCoord) -> Result<(), SpawnError> {
-        let _ = (node, coord);
-        Ok(())
+    /// ★ THE PATH THAT A NODE'S LAUNCH RECORD NAMES (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (a)): the
+    /// lineage of the one realm that this launcher started the node for. It is exact by node, and a move of the realm
+    /// writes it again ([`RealmSpawner::move_realms`]). A node whose stop is ordered keeps its record until the word of
+    /// its end (F8-14b). `None` for a node with no record here (an anchor, a static peer,
+    /// a node that ended), and always `None` for a launcher that keeps no record.
+    fn path_of(&self, node: NodeId) -> Option<RealmPath> {
+        let _ = node;
+        None
     }
 
-    /// ★ A NODE THIS LAUNCHER MINTED THAT IS NO LONGER LIVE — RETIRED FOR GOOD (foundation slice 5,
-    /// 2026-09-06). Ids are monotone and never reused, so a minted node that is not in the live set
-    /// has been torn down, has crashed, or died with the launcher itself; it can never come back.
+    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (c)): each path of `realm` that a launch record names: the part of a
+    /// live node's path that ends at `realm`. The caller asks only about a realm that can move (a realm with an exterior
+    /// key). Empty for a launcher that keeps no record.
+    fn paths_of(&self, realm: RealmId) -> BTreeSet<RealmPath> {
+        let _ = realm;
+        BTreeSet::new()
+    }
+
+    /// ★ REALMS MOVED (F8-14a; the step 1 plan's §3.115 item 3 (c)): each launch record whose path runs through a realm of
+    /// `landed` names the new place from now on ([`RealmPath::moved`]), so a new orchestrator adopts each shard under its
+    /// true parent. Nothing for a launcher that keeps no record.
+    ///
+    /// **Example.** A carrier flew from System 7 to System 8 with a small ship in its bay. The records of the carrier's
+    /// shard and of the small ship's shard name System 8.
+    fn move_realms(&self, landed: &BTreeMap<RealmId, RealmPath>) {
+        let _ = landed;
+    }
+
+    /// ★ A NODE THIS LAUNCHER MINTED AND WHOSE PROCESS ENDED — RETIRED FOR GOOD (foundation slice 5,
+    /// 2026-09-06). Ids are monotone and never reused, so a minted node with no process
+    /// has been torn down, has crashed, or died with the launcher itself; it can never come back. ★ F8-14b: certain, and
+    /// changed by [`take_ended`](RealmSpawner::take_ended) alone; a node whose stop still runs is not retired.
     ///
     /// This is the launcher's OWN truth about a shard, and the reconcile reads it beside the wire
     /// liveness latch. MEASURED in k3d: a pod restart takes the orchestrator and every shard it
@@ -671,6 +805,13 @@ mod tests {
         assert!(SilentLauncher.spawn_realm(&coord, UniverseTick(1)).is_err());
         assert!(SilentLauncher.kill_realm(NodeId(1)).is_ok());
         assert!(SilentLauncher.live_nodes().is_empty());
+        // ★ F8-14a: it keeps no launch record, so it names no path, and a move changes nothing.
+        SilentLauncher.move_realms(&BTreeMap::from([(coord.lowered(), coord.path().clone())]));
+        assert_eq!(SilentLauncher.path_of(NodeId(1)), None);
+        // ★ F8-14b: nothing of it ends, and it has no work and no row at the end of a tick.
+        assert_eq!(SilentLauncher.send_orders(), Vec::new());
+        assert_eq!(SilentLauncher.take_ended(), Vec::new());
+        assert_eq!(SilentLauncher.paths_of(coord.lowered()), BTreeSet::new());
     }
 
     #[test]
@@ -761,7 +902,7 @@ mod tests {
                 to: NodeId(2),
                 class: MsgClass::Saga,
                 undelivered: MsgId(0),
-                reason: ShedReason::RetryBufferFull,
+                reason: ShedReason::Unframable,
             }
             .reliability(),
             Reliability::Reliable
@@ -782,6 +923,11 @@ mod tests {
                 cause: PeerResetCause::Reincarnated,
             }
             .reliability(),
+            Reliability::Reliable
+        );
+        // A notice that is taken back is reliable, as the notice was.
+        assert_eq!(
+            Inbound::NodeReachable { node: NodeId(2) }.reliability(),
             Reliability::Reliable
         );
         assert_eq!(
@@ -867,6 +1013,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn forget_drops_the_messages_of_one_node_and_nothing_else() {
+        // The session of the client 7 ended. Its last input goes, and the word of the client 8 stays in its place, with
+        // this node's own notice about 7: a notice is not a message of 7.
+        let of = |node: u64, byte: u8| Inbound::Wire {
+            from: NodeId(node),
+            class: MsgClass::Input,
+            bytes: vec![byte].into(),
+        };
+        let gone = Inbound::NodeUnreachable {
+            to: NodeId(7),
+            class: MsgClass::Control,
+            undelivered: MsgId(3),
+        };
+        let mut inbox = BoundedInbox::new(8);
+        for event in [of(7, 1), of(8, 2), gone.clone(), of(7, 3)] {
+            assert_eq!(inbox.push(event), None);
+        }
+        assert_eq!(inbox.forget(NodeId(7)), 2);
+        assert_eq!(inbox.forget(NodeId(7)), 0);
+        assert_eq!(inbox.drain(), vec![of(8, 2), gone]);
+    }
+
     /// A carrier that routes by node id takes a peer's address and does nothing with it.
     ///
     /// Example: the orchestrator tells a star system's shard where a freshly launched hull listens.
@@ -885,6 +1054,8 @@ mod tests {
         carrier
             .send(NodeId(2), MsgClass::Control, vec![7].into())
             .expect("accepted");
+        // ★ F8-15a: it delivers at once, so nothing waits in it for the line.
+        assert_eq!(carrier.waiting(NodeId(2), MsgClass::Bulk), 0);
         hub.pump();
         assert_eq!(peer.drain_inbound().len(), 1);
     }

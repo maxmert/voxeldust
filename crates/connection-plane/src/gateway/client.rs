@@ -19,6 +19,7 @@ use arc_swap::ArcSwap;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use vd_core::pose::RealmId;
 use vd_core::{EntityId, Fence, NodeId, SessionId, TickId};
 use vd_sim::io::MsgClass;
 use vd_sim::io::PeerResetCause;
@@ -148,9 +149,7 @@ pub(crate) fn on_client_control(
                     artifact_tiles_sent: std::collections::BTreeMap::new(),
                     artifact_tile_parts: std::collections::BTreeMap::new(),
                     fine_sent: std::collections::BTreeMap::new(),
-                    fine_acked: std::collections::BTreeMap::new(),
                     eye: Default::default(),
-                    artifact_redrive: Default::default(),
                     held_bulk: Vec::new(),
                     client,
                     account: login.account,
@@ -168,8 +167,7 @@ pub(crate) fn on_client_control(
                     // The composed feed starts cold: the first fold bumps the epoch 0→1 and ships
                     // the first level; the counter and the baseline fill with it.
                     realm_feed_frame_id: 0,
-                    scene_sent: BTreeMap::new(),
-                    look_shelf: crate::window::LookShelf::default(),
+                    scene: crate::scene::SentScene::default(),
                     // No home resolved yet ⇒ nowhere to measure a spawn from. Filled in the same place
                     // (and by the same descent) as the home lineage, strictly after the committed lease.
                     spawn: None,
@@ -274,30 +272,22 @@ pub(crate) fn on_client_control(
             }
         }
         // ★ THE ARTIFACT HELD (slice 8c stage C4c): the client states it holds a realm's head and
-        // pyramid at a digest; recorded on the session for the window-holder pacing that is owed.
+        // pyramid at a digest, so the serve passes over the realm.
         ClientControlMsg::ArtifactHeld { realm, digest } => {
-            let session_id = sessions.by_client.get(&client).copied();
-            if let Some(session) = session_id.and_then(|id| sessions.by_session.get_mut(&id)) {
+            if let Some(session) = served(client, realm, sessions, stats) {
                 session.artifact_held.insert(realm, digest);
                 stats.artifact_held_stated += 1;
             }
         }
-        // ★ THE FINE TILES HELD (ruling B81 Q3): the finest level of each tile the client holds, kept on the session
-        // so a re-drive re-sends only what the client lacks. The message names 128 m tiles (its shape carries no fine
-        // level; the 16 m tiles' acknowledgement is owed a wire step, SL6), so a 16 m tile is never acknowledged and a
-        // re-drive sends it again.
-        // ★ A TILE THE CLIENT HOLDS IS NEVER SENT (ruling B86 item 7: "the shard never sends a piece the client holds";
-        // the client's disk cache names its tiles the moment it reads them): a stated level counts as served too, so the
-        // serve passes over it.
+        // ★ A TILE THE CLIENT HOLDS IS NEVER SENT (rulings B81 Q3 and B86 item 7: "the shard never sends a piece the
+        // client holds"; the client's disk cache names its tiles the moment it reads them): the finest level of each
+        // tile that the client states counts as served, so the serve passes over it. The message names 128 m tiles (its
+        // shape carries no fine level; a statement of the 16 m tiles is owed a wire step, SL6).
         ClientControlMsg::FineHeld { realm, tiles } => {
-            let session_id = sessions.by_client.get(&client).copied();
-            if let Some(session) = session_id.and_then(|id| sessions.by_session.get_mut(&id)) {
-                let acked = session.fine_acked.entry(realm).or_default();
+            if let Some(session) = served(client, realm, sessions, stats) {
                 let sent = session.fine_sent.entry(realm).or_default();
                 let l1 = vd_terrain::fine::level::FineLevel::L1.id();
                 for (face, tx, ty, level) in tiles {
-                    let held = acked.entry((l1, face, tx, ty)).or_insert(level);
-                    *held = (*held).min(level);
                     let served = sent.entry((l1, face, tx, ty)).or_insert(level);
                     *served = (*served).min(level);
                     stats.fine_held_stated += 1;
@@ -305,6 +295,33 @@ pub(crate) fn on_client_control(
             }
         }
     }
+}
+
+/// ★ WHOSE STATEMENT OF A REALM'S GROUND COUNTS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the session
+/// of `client`, where it was served the realm's head, or stated the artifact that this gateway holds, and did not
+/// forget the realm since ([`super::artifact::forget_for_session`]). Any other statement is late: it would stand for
+/// ever, and the realm's return would bring no ground. It is counted, and nothing is lost with it: the client says it
+/// again at the realm's next head.
+///
+/// **Example.** A pilot flies out of a system, and in the same moment the pilot's client says that it holds the
+/// planet's ground. An hour later the pilot comes back. The planet is served from its head again.
+fn served<'a>(
+    client: NodeId,
+    realm: RealmId,
+    sessions: &'a mut GatewaySessions,
+    stats: &mut GatewayStats,
+) -> Option<&'a mut Session> {
+    let id = sessions.by_client.get(&client)?;
+    let session = sessions.by_session.get_mut(id)?;
+    let sent = session.artifact_parts_sent.get(&realm);
+    let sent = sent.is_some_and(|parts| *parts > 0);
+    let cached = sessions.artifacts.get(&realm).map(|a| a.digest);
+    let stated = cached.is_some() & (session.artifact_held.get(&realm).copied() == cached);
+    if !(sent | stated) {
+        stats.held_stated_late += 1;
+        return None;
+    }
+    Some(session)
 }
 
 /// The transport says a peer is gone: its dialed-in connection died, a new process now speaks for

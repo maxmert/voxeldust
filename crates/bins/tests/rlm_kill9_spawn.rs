@@ -5,23 +5,29 @@
 //! Because the reconciler is INERT in the bin (`RlmTuning::default()`), a store-test-hooks boot-spawn hook
 //! (`VD_RLM_TEST_SPAWN_COORD`) drives exactly ONE real spawn so there is something to crash.
 //!
-//! THREE arms (each on a DISJOINT, bounded F2 port band via `VD_RLM_FIRST_PORT`/`VD_RLM_PORT_LIMIT`,
+//! FIVE arms (each on a DISJOINT, bounded F2 port band via `VD_RLM_FIRST_PORT`/`VD_RLM_PORT_LIMIT`,
 //! `--test-threads=1`):
 //!  - **D1 (mid-fsync, pre-fork):** `VD_RLM_TEST_LAUNCH_PAUSE` parks the launch.redb writer just before it
-//!    fsyncs the v1 write-ahead batch. `spawn_realm` blocks in `flush()` — STRICTLY before `backend.launch()`
-//!    — so a SIGKILL here forks NO child (proven DIRECTLY: the child probe port never answers `/whoami`) and
-//!    leaves launch.redb EMPTY (the un-fsynced batch is lost). boot-2 rehydrates clean and re-drives the
-//!    spawn EXACTLY ONCE at the genesis id — no double-spawn, no F2 id-reuse-of-a-live-child, no orphan.
+//!    fsyncs the write-ahead record. A start leaves only when the disk has its record (F8-14b), so a SIGKILL here forks NO
+//!    child (proven DIRECTLY: the child has no file of its own and its probe port never answers `/whoami`) and
+//!    leaves launch.redb EMPTY (the un-fsynced batch is lost). The parked disk holds no tick: the orchestrator serves its
+//!    admin page all the time. ★ The orchestrator's own store holds the second copy of the record (the step 1 plan's §3.116
+//!    item 8), so boot-2 judges it ("its start never left"), takes it away and re-drives the spawn EXACTLY ONCE under the
+//!    next id — no double-spawn, no F2 id-reuse, no orphan.
 //!  - **ADOPT (full-anchor survivor):** boot-1 spawns a survivor that boots + serves `/whoami`; the
-//!    orchestrator is killed but the child survives; boot-2 rehydrates + ADOPTS it (the `/whoami` cookie
-//!    probe), so the boot-spawn idempotency guard sees it already launched ⇒ NO relaunch (one ledger row).
+//!    orchestrator is killed but the child survives; boot-2 rehydrates + ADOPTS it (the lock of its own file, F8-14b),
+//!    so the boot-spawn idempotency guard sees it already launched ⇒ NO relaunch (one ledger row).
+//!  - ★ **LOST-LEDGER (the step 1 plan's §3.116 item 8):** the same, and `launch.redb` is deleted between the two boots. The
+//!    orchestrator's own store holds the copy of the record, so the survivor is adopted all the same.
+//!  - ★ **REFUSED (item 8):** boot-2 is the orchestrator of another world. It refuses the store, deletes nothing and leaves the
+//!    survivor; with `VD_STORE_ALLOW_GENESIS=1` it ends the survivor before its new world begins.
 //!  - **D6 (anti-vacuity CONTROL):** the SAME survivor, but boot-2 rebuilds via `water_only`
-//!    (`VD_RLM_TEST_REHYDRATE_DISABLE`) ⇒ no adopt ⇒ the guard re-spawns ⇒ TWO rows / two shards for one
+//!    (`VD_RLM_TEST_REHYDRATE_DISABLE`) ⇒ no adopt ⇒ the guard re-spawns ⇒ a SECOND shard starts for one
 //!    realm — the double-spawn the recovery seed prevents (proving rehydrate/adopt is load-bearing).
 //!
-//! The forked-before-v2 ORPHAN window (v1 fsynced, child forked, crash before the v2 commit) is DELIBERATELY
-//! NOT exercised here — D1 sits in the pre-fork window on purpose, so NO orphan is produced. Reaping that
-//! residual orphan needs an orphan-head sweep against the armed reconciler; it is ledgered to 5f (D-RLM-5).
+//! The window between a start and the record of its number (D-RLM-5) is held elsewhere: `launch_gates` gate 6 stops the
+//! orchestrator at each step of a start, and `rlm_proc_spawn_smoke` gate 9 (c) takes the number of a real shard from the
+//! shard's own file.
 //!
 //! Gated on `store-test-hooks`: only that build of `vd-orchestrator` carries the boot-spawn + pause hooks.
 #![cfg(feature = "store-test-hooks")]
@@ -30,9 +36,11 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
+use vd_bins::launched::{SHARD_PROGRAM, Said, held, own_file_path};
+use vd_bins::proc_launch::{StopTimes, realm_log_path, stop_every_shard};
 use vd_bins::{
-    Cluster, ClusterAddrs, ClusterShape, DEV, admin_get_body, common_env, launch_rows,
-    orchestrator_env, reap_forked, shard_spawn_anchor_env, spawn_node,
+    Cluster, ClusterAddrs, ClusterShape, DEV, admin_get_body, common_env, launch_records,
+    launch_rows, orchestrator_env, realm_workdir, reap_forked, shard_spawn_anchor_env, spawn_node,
 };
 use vd_core::NodeId;
 use vd_core::realm_coord::RealmCoord;
@@ -41,9 +49,12 @@ use vd_io_prod::trust::ClusterTrust;
 use vd_wire::admin::AdminSnapshot;
 
 const DEADLINE: Duration = Duration::from_secs(30);
-/// Let the idle launch.redb writer fsync the v2 (pid:Some) confirm before a kill (v2 is block-on-prior, NOT
-/// flushed — only v1 is). Generous vs the ms an idle writer actually needs, well under `DEADLINE`.
-const V2_FSYNC_SETTLE: Duration = Duration::from_secs(2);
+/// ★ How long a forked debug-build shard may take to serve its page (F8-14b; the same number and reason as
+/// `rlm_proc_spawn_smoke`'s: it folds the star-system layer of 233 220 systems first).
+const BOOT_DEADLINE: Duration = Duration::from_secs(180);
+/// Let the idle launch.redb writer fsync the record with the number before a kill (the ticks after the word stage it and
+/// commit it). Generous vs the ms an idle writer actually needs, well under `DEADLINE`.
+const NUMBER_SETTLE: Duration = Duration::from_secs(2);
 
 /// A Planet lineage `[Universe, Galaxy(g), System(s), Planet(p)]`.
 fn planet(g: u64, s: u64, p: u64) -> RealmCoord {
@@ -69,11 +80,9 @@ fn planet(g: u64, s: u64, p: u64) -> RealmCoord {
 /// `rlm_proc_spawn_smoke` was fixed for it; this file was not. Same derivation as that file's.
 fn the_worlds_inner_planet() -> RealmCoord {
     let roster = vd_bins::world_roster(&DEV);
-    let vd_core::pose::RealmId::System(galaxy_seed) = roster.galaxy else {
-        panic!(
-            "the galaxy realm is the System(1) stand-in, got {}",
-            roster.galaxy
-        );
+    // ★ CORRECTED (F8-14b): this still named the `System(1)` stand-in that slice S9 took away, so all three arms stopped here.
+    let vd_core::pose::RealmId::Galaxy(galaxy_seed) = roster.galaxy else {
+        panic!("the galaxy realm is a Galaxy, got {}", roster.galaxy);
     };
     let vd_core::pose::RealmId::System(home_seed) = roster.home else {
         panic!("the home realm is a System, got {}", roster.home);
@@ -112,7 +121,7 @@ fn wait_for_marker(marker: &std::path::Path) {
     while !marker.exists() {
         assert!(
             start.elapsed() < DEADLINE,
-            "the launch.redb writer never parked on the v1 batch (marker absent) — pause not wired?"
+            "the launch.redb writer never parked on the write-ahead record (marker absent) — pause not wired?"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -129,15 +138,49 @@ fn wait_for_admin(addr: SocketAddr) {
     }
 }
 
+/// Wait until the shard `node` has written its number into its own file: its process runs.
+fn wait_for_number(f: &Fixture, node: u64) {
+    let file = own_file_path(&realm_workdir(&f.launch_path), NodeId(node));
+    let number = || Said::read(&std::fs::File::open(&file).ok()?).ok()?.pid;
+    let start = Instant::now();
+    while number().is_none() {
+        assert!(
+            start.elapsed() < DEADLINE,
+            "the boot spawn never started the shard of node {node}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn wait_for_whoami(probe: SocketAddr) {
     let start = Instant::now();
     while admin_get_body(probe, "/whoami", Some(Duration::from_millis(300))).is_none() {
         assert!(
-            start.elapsed() < DEADLINE,
+            start.elapsed() < BOOT_DEADLINE,
             "the forked shard never served /whoami (did not boot?)"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Wait until the orchestrator at `addr` has run ten ticks more. A wrong start leaves in the first ones.
+fn wait_ten_ticks(addr: SocketAddr) {
+    let tick = || admin(addr).map(|snapshot| snapshot.universe_tick);
+    let start = Instant::now();
+    let mut first = None;
+    while tick().is_none_or(|now| now < *first.get_or_insert(now) + 10) {
+        assert!(
+            start.elapsed() < DEADLINE,
+            "the orchestrator ran no ten ticks"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The open own file of the shard `node`: its lock says for ever whether the shard runs, also where the name goes.
+fn own_file(f: &Fixture, node: u64) -> std::fs::File {
+    let path = own_file_path(&realm_workdir(&f.launch_path), NodeId(node));
+    std::fs::File::open(path).expect("the shard's own file")
 }
 
 /// One test's private trust dir + store paths (the store survives across boots — it IS the crash subject).
@@ -146,14 +189,18 @@ struct Fixture {
     common: Vec<(&'static str, String)>,
     store_str: String,
     launch_path: std::path::PathBuf,
-    store: std::path::PathBuf,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.trust_dir);
-        let _ = std::fs::remove_file(&self.store);
-        let _ = std::fs::remove_file(&self.launch_path);
-        let _ = std::fs::remove_file(self.launch_path.with_extension("paused"));
+        // ★ Each shard of this arm ends with it, also where the arm fails: a shard that ran on held the ports of the arm's next
+        // run, and the shard of that run could not start.
+        let workdir = realm_workdir(&self.launch_path);
+        let times = StopTimes::default();
+        let _ = stop_every_shard(&workdir, Ipv4Addr::LOCALHOST, SHARD_PROGRAM, &[], times);
+        // This test's own folder (the trust, the stores, the shards' logs), and the folder beside it with their realm stores.
+        let base = self.trust_dir.parent().expect("the test's own folder");
+        let _ = std::fs::remove_dir_all(vd_bins::realm_store_dir(base));
+        let _ = std::fs::remove_dir_all(base);
     }
 }
 
@@ -174,7 +221,6 @@ fn fixture(tag: &str) -> Fixture {
         trust_dir,
         common,
         launch_path,
-        store,
     }
 }
 
@@ -199,7 +245,7 @@ fn d1_sigkill_mid_fsync_forks_no_child_and_rehydrates_clean() {
     let hex = the_worlds_inner_planet().path().to_env_string();
     let child_probe: SocketAddr = (Ipv4Addr::LOCALHOST, 42_001).into(); // FIRST_PORT 42000 ⇒ probe 42001
 
-    // ---- boot-1: spawn-coord + PAUSE + first-port. The boot-spawn parks in flush() before the fork. ----
+    // ---- boot-1: spawn-coord + PAUSE + first-port. The record's write parks, so the start does not leave. ----
     let a1 = addrs();
     let env1 = orch_env(
         &f,
@@ -215,16 +261,20 @@ fn d1_sigkill_mid_fsync_forks_no_child_and_rehydrates_clean() {
         spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env1).expect("spawn orch1"),
     ));
 
-    // The writer parked on the v1 batch (the honest pre-fsync signal); admin is NEVER served (the main
-    // thread is stuck in flush() during setup), so we poll the marker, not admin.
+    // The writer parked on the write-ahead record (the honest pre-fsync signal). ★ F8-14b: the parked disk holds no tick,
+    // so the orchestrator serves its admin page (before: its main thread stood in the wait for the disk).
     let marker = f.launch_path.with_extension("paused");
     wait_for_marker(&marker);
+    wait_ten_ticks(a1.admin); // its own store has written the commit of the start's tick
 
-    // DIRECT no-fork witness: the child probe port never binds (flush() sits strictly before backend.launch,
-    // so no vd-shard was forked). A pgid scan would be vacuous — a forked shard leads its OWN group.
-    assert!(
-        admin_get_body(child_probe, "/whoami", Some(Duration::from_millis(300))).is_none(),
-        "a vd-shard forked in the pre-fork mid-fsync window (child probe answered /whoami)"
+    // DIRECT no-fork witness: a start makes the child's own file first, and the child probe port never binds. A pgid scan
+    // would be vacuous — a forked shard leads its OWN group.
+    let own_file = own_file_path(&realm_workdir(&f.launch_path), NodeId(1_000));
+    let page = admin_get_body(child_probe, "/whoami", Some(Duration::from_millis(300)));
+    assert_eq!(
+        (own_file.exists(), page),
+        (false, None),
+        "a vd-shard forked in the pre-fork mid-fsync window (its own file; its page)"
     );
 
     // SIGKILL + reap the parked orchestrator (releases the launch.redb lock + ports).
@@ -233,15 +283,20 @@ fn d1_sigkill_mid_fsync_forks_no_child_and_rehydrates_clean() {
     victim.wait().expect("reap orch1");
     drop(orch1); // disarmed
 
-    // The un-fsynced v1 batch was LOST — launch.redb has NO row, so rehydrate is clean (no orphan, water
-    // stays genesis). This is the D1 durability guarantee (flush parks before the fork).
-    assert!(
-        launch_rows(&f.launch_path).is_empty(),
-        "the un-fsynced v1 write-ahead survived the kill — flush did not park pre-fsync?"
+    // The un-fsynced batch was LOST — launch.redb has NO row, so no start left. This is the D1 durability guarantee (no
+    // process without its record on the disk). ★ The orchestrator's own store holds the record, with no number.
+    assert_eq!(
+        (launch_rows(&f.launch_path), second_copy(&f)),
+        (
+            vec![],
+            vec![(NodeId(1_000), the_worlds_inner_planet(), None)]
+        ),
+        "the launch ledger's rows (one there: the writer did not park before its fsync); the orchestrator's own copy"
     );
     let _ = std::fs::remove_file(&marker);
 
-    // ---- boot-2: SAME store, NO pause ⇒ the boot-spawn re-drives spawn_realm EXACTLY ONCE at genesis. ----
+    // ---- boot-2: SAME store, NO pause ⇒ the record of the start that never left goes, and the boot-spawn re-drives
+    // spawn_realm EXACTLY ONCE under the next id (a number never comes twice, F2). ----
     let a2 = addrs();
     let env2 = orch_env(
         &f,
@@ -257,30 +312,97 @@ fn d1_sigkill_mid_fsync_forks_no_child_and_rehydrates_clean() {
         "vd-orchestrator-boot2",
         spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env2).expect("spawn orch2"),
     );
-    wait_for_admin(a2.admin); // proves the boot-spawn completed (the re-drive forked its shard)
-    std::thread::sleep(V2_FSYNC_SETTLE); // let the idle writer fsync the v2 (pid:Some) confirm
+    wait_for_admin(a2.admin);
+    wait_for_number(&f, 1_001); // the re-drive forked its shard
+    std::thread::sleep(NUMBER_SETTLE); // let the idle writer fsync the record with the number
     drop(cluster); // reap boot-2 orchestrator (the forked shard survives — reaped below)
 
-    // EXACTLY ONE row, minted at the GENESIS id (no F2 id-reuse-of-a-live-child: id 1000 never held a live
-    // child, since flush parked before the boot-1 fork), for the requested coord. NO double-spawn.
+    // EXACTLY ONE row, for the requested coord, and no process of the id 1000 ever ran (a start makes the shard's log).
+    // NO double-spawn.
+    let recorded: Vec<_> = launch_records(&f.launch_path)
+        .into_iter()
+        .map(|record| (record.node, record.coord, record.pid.is_some()))
+        .collect();
+    reap_forked(&launch_rows(&f.launch_path));
+    let never_ran = realm_log_path(&realm_workdir(&f.launch_path), NodeId(1_000));
+    assert_eq!(
+        (recorded, never_ran.exists()),
+        (
+            vec![(NodeId(1_001), the_worlds_inner_planet(), true)],
+            false
+        ),
+        "boot-2 re-drove the spawn exactly once: (the next id, the requested coord, the record names its number); whether a \
+         process of the id 1000 ran"
+    );
+}
+
+/// The launch records in the orchestrator's own store: the second copy of them (the step 1 plan's §3.116 item 8).
+fn second_copy(f: &Fixture) -> Vec<(NodeId, RealmCoord, Option<u32>)> {
+    let store = std::path::Path::new(&f.store_str);
+    let rows = vd_bins::launch_rows_of_any_world(store).expect("the orchestrator's own store");
+    rows.iter()
+        .map(|(_, row)| {
+            let record: vd_node::rlm_spawn::LaunchIntent =
+                postcard::from_bytes(row).expect("a launch record");
+            (record.node, record.coord, record.pid)
+        })
+        .collect()
+}
+
+/// Boot-1 of the arms with a survivor: a NORMAL boot whose boot-spawn starts the inner planet's shard on the port band from
+/// `first_port`. The shard serves its page and its record names its number; then the ORCHESTRATOR ALONE is killed (the
+/// shard leads its own process group, so it lives on). Returns the hooks of the boot, for the boots after it, and the
+/// address of the shard's page.
+fn a_survivor(f: &Fixture, first_port: u16) -> (Vec<(&'static str, String)>, SocketAddr) {
+    let hex = the_worlds_inner_planet().path().to_env_string();
+    let hooks = vec![
+        ("VD_RLM_TEST_SPAWN_COORD", hex),
+        ("VD_RLM_FIRST_PORT", first_port.to_string()),
+        ("VD_RLM_PORT_LIMIT", (first_port + 1_000).to_string()),
+    ];
+    let env = orch_env(f, &addrs(), &hooks);
+    let mut orch = KillOnDrop(Some(
+        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env).expect("spawn orch1"),
+    ));
+    let page: SocketAddr = (Ipv4Addr::LOCALHOST, first_port + 1).into(); // the second port of the first pair
+    wait_for_whoami(page);
+    std::thread::sleep(NUMBER_SETTLE);
+    let mut victim = orch.0.take().expect("orch1 present");
+    victim.kill().expect("SIGKILL orch1");
+    victim.wait().expect("reap orch1");
+    (hooks, page)
+}
+
+/// Boot-2 of the arms that adopt: the same stores and the same boot-spawn, for ten ticks. Required: the ledger's one row
+/// names the survivor (no shard was started beside it, also none that ended at once), and the survivor serves its page.
+fn boot_2_adopts_the_survivor(f: &Fixture, hooks: &[(&'static str, String)], page: SocketAddr) {
+    let own = own_file(f, 1_000);
+    let number = Said::read(&own).expect("its own file").pid;
+    let a2 = addrs();
+    let env = orch_env(f, &a2, hooks);
+    let mut cluster = Cluster::new();
+    cluster.push(
+        "vd-orchestrator-boot2",
+        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env).expect("spawn orch2"),
+    );
+    wait_ten_ticks(a2.admin);
+    drop(cluster); // reap boot-2 orchestrator
+
     let rows = launch_rows(&f.launch_path);
+    let alive = held(&own);
+    let answers = admin_get_body(page, "/whoami", Some(Duration::from_millis(300))).is_some();
+    let second = realm_log_path(&realm_workdir(&f.launch_path), NodeId(1_001));
+    reap_forked(&[(NodeId(1_000), the_worlds_inner_planet(), number)]);
     assert_eq!(
-        rows.len(),
-        1,
-        "boot-2 re-drove the spawn exactly once: {rows:?}"
+        (rows, alive, answers, second.exists()),
+        (
+            vec![(NodeId(1_000), the_worlds_inner_planet(), number)],
+            true,
+            true,
+            false
+        ),
+        "the ledger's rows; whether the survivor runs; whether its page answers; whether a second shard was started"
     );
-    assert_eq!(
-        rows[0].0,
-        NodeId(1_000),
-        "the re-drive minted the genesis id"
-    );
-    assert_eq!(
-        rows[0].1,
-        the_worlds_inner_planet(),
-        "the re-drive spawned the requested coord"
-    );
-    assert!(rows[0].2.is_some(), "the completed spawn recorded its pid");
-    reap_forked(&rows);
 }
 
 #[test]
@@ -289,71 +411,88 @@ fn adopt_a_survivor_is_recovered_without_relaunch() {
     // that frees the ports. See `vd_bins::cluster_tier`.
     let _tier = vd_bins::cluster_tier();
     let f = fixture("adopt");
-    let hex = the_worlds_inner_planet().path().to_env_string();
-    let child_probe: SocketAddr = (Ipv4Addr::LOCALHOST, 43_001).into(); // FIRST_PORT 43000 ⇒ probe 43001
+    let (hooks, page) = a_survivor(&f, 43_000);
+    boot_2_adopts_the_survivor(&f, &hooks, page);
+}
 
-    // ---- boot-1: NORMAL. The boot-spawn forks a survivor that boots + serves /whoami. ----
-    let a1 = addrs();
-    let env1 = orch_env(
-        &f,
-        &a1,
-        &[
-            ("VD_RLM_TEST_SPAWN_COORD", hex.clone()),
-            ("VD_RLM_FIRST_PORT", "43000".to_string()),
-            ("VD_RLM_PORT_LIMIT", "44000".to_string()),
-        ],
+/// ★ LOST-LEDGER (the step 1 plan's §3.116 item 8). Predicted on the text before the cure: FAILS (the ids start again at
+/// 1000, the ledger names nobody, and nobody can stop the survivor).
+///
+/// **Example.** A cleaner of old files deletes `launch.redb` while the home planet's computer runs. The orchestrator starts
+/// again, and the planet goes on with its players.
+#[test]
+fn a_lost_launch_ledger_gives_up_no_running_shard() {
+    let _tier = vd_bins::cluster_tier();
+    let f = fixture("lost");
+    let (hooks, page) = a_survivor(&f, 46_000);
+    std::fs::remove_file(&f.launch_path).expect("the launch ledger goes");
+    boot_2_adopts_the_survivor(&f, &hooks, page);
+}
+
+/// ★ REFUSED (item 8). Required: (a) an orchestrator of another world refuses the store, deletes nothing, and the shard runs
+/// on; (b) where the operator allows a new world, the shard has ended before the first tick of it. Predicted on the text
+/// before the cure: (a) holds; (b) FAILS (the wiped ledger forgets the shard, and it runs on).
+///
+/// **Example.** The operator starts yesterday's build by mistake. The players of the home planet wait, and today's build
+/// finds their planet's computer again. When the operator asks for a new world, the old planet's computer ends first.
+#[test]
+fn a_refused_store_leaves_the_shards_and_a_new_world_ends_them_first() {
+    let _tier = vd_bins::cluster_tier();
+    let f = fixture("refused");
+    let (mut hooks, page) = a_survivor(&f, 47_000);
+    let own = own_file(&f, 1_000);
+    let number = Said::read(&own).expect("its own file").pid;
+    let _reap = OnDrop(move || reap_forked(&[(NodeId(1_000), the_worlds_inner_planet(), number)]));
+    let stores = || [&f.launch_path, &std::path::PathBuf::from(&f.store_str)].map(|p| p.exists());
+
+    // (a) No boot-spawn from here on: the old world's planet is no realm of the other world.
+    hooks.retain(|(key, _)| *key != "VD_RLM_TEST_SPAWN_COORD");
+    hooks.push(("VD_UNIVERSE_SEED", (DEV.universe_seed + 1).to_string()));
+    let env = orch_env(&f, &addrs(), &hooks);
+    let mut refuses =
+        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env).expect("spawn orch2");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = refuses.try_wait().expect("the orchestrator's end") {
+            break status;
+        }
+        assert!(
+            start.elapsed() < DEADLINE,
+            "the other world's orchestrator did not refuse"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let answers = admin_get_body(page, "/whoami", Some(Duration::from_millis(300))).is_some();
+    assert_eq!(
+        (status.success(), stores(), held(&own), answers),
+        (false, [true, true], true, true),
+        "(a) whether it served; the two stores; whether the shard runs; whether its page answers"
     );
-    let mut orch1 = KillOnDrop(Some(
-        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env1).expect("spawn orch1"),
-    ));
-    wait_for_whoami(child_probe); // the survivor booted
-    std::thread::sleep(V2_FSYNC_SETTLE); // its v2 (pid:Some) row is durable before we kill the orchestrator
 
-    // Kill the ORCHESTRATOR ONLY (the survivor shard is a separate process group ⇒ it lives on).
-    let mut victim = orch1.0.take().expect("orch1 present");
-    victim.kill().expect("SIGKILL orch1");
-    victim.wait().expect("reap orch1");
-    drop(orch1);
-
-    // ---- boot-2: NORMAL, same store/coord ⇒ rehydrate ADOPTS the survivor (the /whoami cookie probe), so
-    //      the boot-spawn idempotency guard sees it already launched ⇒ NO relaunch. ----
-    let a2 = addrs();
-    let env2 = orch_env(
-        &f,
-        &a2,
-        &[
-            ("VD_RLM_TEST_SPAWN_COORD", hex.clone()),
-            ("VD_RLM_FIRST_PORT", "43000".to_string()),
-            ("VD_RLM_PORT_LIMIT", "44000".to_string()),
-        ],
-    );
+    // (b)
+    hooks.push(("VD_STORE_ALLOW_GENESIS", "1".to_string()));
+    let a3 = addrs();
+    let env = orch_env(&f, &a3, &hooks);
     let mut cluster = Cluster::new();
     cluster.push(
-        "vd-orchestrator-boot2",
-        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env2).expect("spawn orch2"),
+        "vd-orchestrator-boot3",
+        spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env).expect("spawn orch3"),
     );
-    wait_for_admin(a2.admin);
-    drop(cluster); // reap boot-2 orchestrator
-
-    // EXACTLY ONE row (the adopted survivor — no relaunch), at the SAME genesis id boot-1 minted.
-    let rows = launch_rows(&f.launch_path);
-    assert_eq!(
-        rows.len(),
-        1,
-        "the survivor was adopted, not relaunched (one ledger row): {rows:?}"
-    );
-    assert_eq!(
-        rows[0].0,
-        NodeId(1_000),
-        "same node id — adopted, not re-minted"
-    );
-    assert_eq!(rows[0].1, the_worlds_inner_planet());
-    // The survivor is still the same live incarnation (its /whoami still answers).
+    wait_for_admin(a3.admin);
+    let runs_in_the_new_world = held(&own);
+    drop(cluster);
     assert!(
-        admin_get_body(child_probe, "/whoami", Some(Duration::from_millis(300))).is_some(),
-        "the adopted survivor is still alive"
+        !runs_in_the_new_world,
+        "(b) the old world's shard has ended when the new world serves its first page"
     );
-    reap_forked(&rows);
+}
+
+/// Run `F` at the end of a test, also after a failed assertion.
+struct OnDrop<F: Fn()>(F);
+impl<F: Fn()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 #[test]
@@ -380,7 +519,7 @@ fn d6_control_an_unseeded_rebuild_double_spawns_a_survivor() {
         spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env1).expect("spawn orch1"),
     ));
     wait_for_whoami(child_probe);
-    std::thread::sleep(V2_FSYNC_SETTLE);
+    std::thread::sleep(NUMBER_SETTLE);
     let mut victim = orch1.0.take().expect("orch1 present");
     victim.kill().expect("SIGKILL orch1");
     victim.wait().expect("reap orch1");
@@ -404,28 +543,36 @@ fn d6_control_an_unseeded_rebuild_double_spawns_a_survivor() {
         spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env2).expect("spawn orch2"),
     );
     wait_for_admin(a2.admin);
-    std::thread::sleep(V2_FSYNC_SETTLE); // the SECOND spawn's v2 row becomes durable
+    // ★ CORRECTED (F8-14b), before its run: a SECOND shard starts for the one realm, under a new id. The log that its start
+    // makes is the witness. Its record is none: the survivor holds the realm's store, so the second shard ends at that lock,
+    // and the word of its end takes its record away (before F8-14b nobody heard that end, and two records stayed).
+    let second_log = realm_log_path(&realm_workdir(&f.launch_path), NodeId(1_001));
+    let start = Instant::now();
+    while !second_log.exists() {
+        assert!(
+            start.elapsed() < DEADLINE,
+            "an unseeded rebuild started no second shard"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(NUMBER_SETTLE);
     drop(cluster);
 
-    // TWO rows, DISTINCT node ids, BOTH for the one coord — the double-spawn a `water_only` (unseeded)
-    // rebuild produces. This is the falsifiable twin of the ADOPT arm: rehydrate/adopt is load-bearing.
+    // The falsifiable twin of the ADOPT arm: rehydrate/adopt is load-bearing. The survivor still runs, and the ledger names
+    // it with its genesis id.
     let rows = launch_rows(&f.launch_path);
-    assert_eq!(
-        rows.len(),
-        2,
-        "an unseeded rebuild double-spawned the survivor (two ledger rows): {rows:?}"
-    );
-    let ids: std::collections::BTreeSet<NodeId> = rows.iter().map(|r| r.0).collect();
-    assert_eq!(
-        ids.len(),
-        2,
-        "the two spawns took DISTINCT F2 ids (no id-reuse): {rows:?}"
-    );
-    assert!(
-        rows.iter().all(|r| r.1 == the_worlds_inner_planet()),
-        "both rows serve the same coord: {rows:?}"
-    );
+    let survivor: Vec<_> = rows
+        .iter()
+        .filter(|row| row.0 == NodeId(1_000))
+        .map(|row| row.1.clone())
+        .collect();
+    let page = admin_get_body(child_probe, "/whoami", Some(Duration::from_millis(300)));
     reap_forked(&rows);
+    assert_eq!(
+        (survivor, page.is_some()),
+        (vec![the_worlds_inner_planet()], true),
+        "the survivor's record and its page, beside the second start: {rows:?}"
+    );
 }
 
 #[test]

@@ -25,9 +25,10 @@
 
 use std::error::Error;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::mesh::{
-    DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES, DEFAULT_REDIAL_BACKOFF_MAX,
+    DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES, DEFAULT_IDLE_TIMEOUT, DEFAULT_REDIAL_BACKOFF_MAX,
     DEFAULT_REDIAL_BACKOFF_MIN,
 };
 use crate::runtime::EnvConfig;
@@ -228,6 +229,25 @@ pub struct ResolvedD3 {
     pub liveness: LivenessTuning,
     pub node_self_fence_grace: u64,
     pub node_recheck: u64,
+    /// How long a silent link to another computer of the cluster lives ([`link_idle`]).
+    pub link_idle: Duration,
+}
+
+/// ★ HOW LONG A SILENT LINK LIVES between two computers of the cluster (F8-15a, ruling PH83; the step 1 plan's §3.118
+/// item 3 (d)): the life of a lease and then the grace after which a shard pauses its realm. So the realm of a cut-off
+/// shard stands still before anybody says that the shard is gone. Where no lease is renewed, no silence takes a lease
+/// away, and the link lives for the mesh's own default.
+///
+/// **Example.** The cable of the planet's computer is cut. The planet pauses with its players 3 s later. The star
+/// system's link to it ends at 5 s, and only then the first word goes out that the planet cannot be reached.
+fn link_idle(directory: &DirectoryTuning, tick_hz: u32) -> Duration {
+    if directory.lease_renew_interval_ticks == 0 {
+        return DEFAULT_IDLE_TIMEOUT;
+    }
+    let ticks = directory
+        .lease_ttl_ticks
+        .saturating_add(directory.self_fence_grace_ticks);
+    Duration::from_millis(ticks.saturating_mul(1000) / u64::from(tick_hz.max(1)))
 }
 
 /// A cloud-profile violation — fail-loud at boot (the `Refusing to boot` posture).
@@ -374,11 +394,21 @@ pub fn resolve_d3(
         retry_delay_ticks_hint: env
             .parse_or("VD_LIVENESS_RETRY_HINT", base_live.retry_delay_ticks_hint)?,
     };
-    let node_self_fence_grace = env.parse_or("VD_SELF_FENCE_GRACE", base_node_grace)?;
-    let node_recheck = match role {
-        NodeRole::Shard => env.parse_or("VD_REALM_RECHECK", base_recheck)?,
-        NodeRole::Gateway => env.parse_or("VD_SESSION_RECHECK", base_recheck)?,
-        NodeRole::Orchestrator => base_recheck,
+    // ★ AN ORCHESTRATOR HOLDS NO LEASE, SO IT HAS NO SELF-FENCE (F8-15a, ruling PH83; the step 1 plan's §3.118). The
+    // grace key is the directory's for every role, and the node's own one for a shard and a gateway only. Before, a
+    // cluster that launches its own shards could not arm D-3 at all: the cloud profile refuses it, and with the single
+    // keys the orchestrator took the directory's grace for its own and refused to start, because it has no recheck.
+    let own_cadence = match role {
+        NodeRole::Shard => Some("VD_REALM_RECHECK"),
+        NodeRole::Gateway => Some("VD_SESSION_RECHECK"),
+        NodeRole::Orchestrator => None,
+    };
+    let (node_self_fence_grace, node_recheck) = match own_cadence {
+        Some(recheck) => (
+            env.parse_or("VD_SELF_FENCE_GRACE", base_node_grace)?,
+            env.parse_or(recheck, base_recheck)?,
+        ),
+        None => (0, 0),
     };
 
     // Coherence — runs in BOTH profiles (dev inert passes vacuously; a cloud/override incoherence fails loud).
@@ -414,6 +444,7 @@ pub fn resolve_d3(
         liveness,
         node_self_fence_grace,
         node_recheck,
+        link_idle: link_idle(&directory, tick_hz),
     })
 }
 
@@ -1067,6 +1098,60 @@ mod tests {
         // Finding 5: the DevTest orchestrator keeps the PROD-SAFE n=3 confirm-dead default (NOT
         // LivenessTuning::default()'s kill-equivalent n=1) — byte-identical to the pre-slice orchestrator bin.
         assert_eq!(dev.liveness.n_consecutive_unreachable, 3);
+        // ★ F8-15a: a silent link lives for a lease and the grace of a pause (2 s and 3 s), whatever the tick rate is,
+        // and for the mesh's own 20 s where no lease is renewed.
+        let slow = resolve_d3(&e, Profile::Cloud, NodeRole::Gateway, 20).expect("gateway d3");
+        assert_eq!(
+            [orch, shard, slow, dev].map(|d3| d3.link_idle.as_millis()),
+            [5_000, 5_000, 5_000, 20_000]
+        );
+    }
+
+    /// ★ G-LEASES-BY-KEYS (F8-15a, ruling PH83; the step 1 plan's §3.118): a cluster that launches its own shards arms
+    /// D-3 with single keys, since the cloud profile refuses it. Each role then runs the cloud set: the orchestrator
+    /// the directory's part, a shard and a gateway their own grace and recheck too.
+    ///
+    /// **Example.** The game's own cluster starts a planet's shard on demand. With these keys the shard pauses its
+    /// realm 3 s after its last word from the orchestrator, and its key goes to a new shard 7 s after the first notice.
+    #[test]
+    fn g_leases_by_keys_a_cluster_that_launches_its_own_shards_can_arm_the_lease_set() {
+        let set = DirectoryTuning::cloud(50);
+        let keys = [
+            ("VD_LEASE_TTL", set.lease_ttl_ticks),
+            ("VD_LEASE_RENEW_INTERVAL", set.lease_renew_interval_ticks),
+            (
+                "VD_MIN_RENEWS_BEFORE_LAPSE",
+                u64::from(set.min_renews_before_lapse),
+            ),
+            ("VD_SELF_FENCE_GRACE", set.self_fence_grace_ticks),
+            ("VD_MAX_SELF_FENCE_GRACE", set.max_self_fence_grace_ticks),
+            ("VD_REAPER_INTERVAL", set.reaper_interval_ticks),
+            ("VD_RECOVERY_GRACE", set.recovery_grace_ticks),
+            ("VD_REALM_RECHECK", 25),
+            ("VD_SESSION_RECHECK", 25),
+        ]
+        .map(|(key, value)| (key, value.to_string()));
+        let env = env_of(&keys.each_ref().map(|(key, value)| (*key, value.as_str())));
+        let read = [NodeRole::Orchestrator, NodeRole::Shard, NodeRole::Gateway].map(|role| {
+            resolve_d3(&env, Profile::DevTest, role, 50)
+                .map(|d3| {
+                    (
+                        d3.directory == set,
+                        d3.node_self_fence_grace,
+                        d3.node_recheck,
+                        d3.link_idle.as_millis(),
+                    )
+                })
+                .map_err(|refused| refused.to_string())
+        });
+        assert_eq!(
+            read,
+            [
+                Ok((true, 0, 0, 5_000)),
+                Ok((true, 150, 25, 5_000)),
+                Ok((true, 150, 25, 5_000)),
+            ]
+        );
     }
 
     #[test]

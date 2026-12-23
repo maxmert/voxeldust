@@ -48,6 +48,11 @@ pub(crate) enum StoreKey {
     /// key, like `Clock` and `RlmWater`): the largest fence that a revoke took. Written in the same commit as the
     /// revoke that raised it, and never derived from the records that stay (a revoked key leaves no record).
     DirectoryWater,
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d)): one record for each launched shard whose stop the
+    /// realm manager decided and whose process has not ended by the launcher's word. Written in the same commit as the
+    /// directory's revoke that goes with the stop, and deleted at the word, so a restart sees both or neither. The
+    /// self-describing value is the `NodeId`.
+    RlmStop(NodeId),
 }
 
 impl StoreKey {
@@ -58,13 +63,16 @@ impl StoreKey {
     /// Slice 3f-D: the crossing-abort-reply family tag (5 — the next free tag after CLOCK=4).
     const ABORT_REPLY: u8 = 5;
     /// RLM Step 5b: the launch-intent family tag (6). D-RLM-2 (the deferred demand-ledger snapshot) will
-    /// take the NEXT free tag when/if it lands (9: ★ F7-3's water took 8) — the tag space is append-only.
+    /// take the NEXT free tag when/if it lands (10: ★ F7-3's water took 8 and F8-14b's stops 9) — the tag space is
+    /// append-only.
     const RLM_LAUNCH: u8 = 6;
     /// RLM Step 5b: the allocator-high-water family tag (7).
     const RLM_WATER: u8 = 7;
     /// ★ F7-3: the directory's water family tag (8). The water belongs to the directory, so a directory in parts (D-32)
     /// keeps one water in each part, written in the part's own commit with its revokes.
     pub(crate) const DIRECTORY_WATER: u8 = 8;
+    /// ★ F8-14b: the family tag of the stops (9).
+    const RLM_STOP: u8 = 9;
 
     /// The store key bytes: family tag + postcard(id). postcard encoding of these small fixed-shape
     /// types is infallible (no I/O); `.expect` is straight-line at this monomorphic site (the panic body
@@ -95,6 +103,10 @@ impl StoreKey {
             }
             StoreKey::RlmWater => k.push(Self::RLM_WATER),
             StoreKey::DirectoryWater => k.push(Self::DIRECTORY_WATER),
+            StoreKey::RlmStop(n) => {
+                k.push(Self::RLM_STOP);
+                k.extend(postcard::to_allocvec(&n).expect("encode NodeId store key"));
+            }
         }
         k
     }
@@ -109,6 +121,14 @@ pub fn rlm_launch_store_key(node: NodeId) -> Vec<u8> {
     StoreKey::RlmLaunch(node).bytes()
 }
 
+/// The node that the key of a launch record names: [`rlm_launch_store_key`] read back, for a reader of a store whose
+/// records may not decode. `None` for a key of another family, and for one that names no node.
+#[must_use]
+pub fn rlm_launch_node(key: &[u8]) -> Option<NodeId> {
+    let id = key.strip_prefix(&[StoreKey::RLM_LAUNCH])?;
+    postcard::from_bytes(id).ok()
+}
+
 /// The family prefix that `scan`s exactly the launch-intent records (RLM Step 5b rehydrate). Public so the
 /// 5e crash gate can compute the SAME prefix the launch.redb writer pauses on (the mid-fsync crash window)
 /// and that the gate scans the recovered ledger by — one encoder, [`StoreKey::bytes`], no drift.
@@ -121,6 +141,21 @@ pub fn rlm_launch_prefix() -> Vec<u8> {
 #[must_use]
 pub(crate) fn rlm_water_store_key() -> Vec<u8> {
     StoreKey::RlmWater.bytes()
+}
+
+/// ★ F8-14b (the step 1 plan's §3.116 item 3 (d)): the durable key of the stop of `node`.
+#[must_use]
+pub(crate) fn rlm_stop_store_key(node: NodeId) -> Vec<u8> {
+    StoreKey::RlmStop(node).bytes()
+}
+
+/// ★ F8-14b: each node whose stop an earlier life of this orchestrator decided and whose word it did not hear.
+#[must_use]
+pub fn written_stops(store: &dyn Store) -> Vec<NodeId> {
+    let rows = store.scan(&[StoreKey::RLM_STOP]);
+    rows.iter()
+        .map(|(_key, node)| postcard::from_bytes(node).expect("decode persisted stop"))
+        .collect()
 }
 
 /// The EXACT durable store-key bytes the group-commit barrier stages for a directory row

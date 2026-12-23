@@ -58,8 +58,9 @@ use vd_tests::{
     DEST, GALAXY, GATEWAY, HULL_NODE, HandOverSets, ORCH, RIG_TICK_HZ, RigD3, SHARD, SPARE,
     armed_crossing_redrive_budget, armed_request_ttl_ticks, armed_rows_life_ticks,
     dest_unreachable_resolutions, hand_over_census, hand_over_sets, hull_crossing_cluster_d3,
-    hull_entity, hull_realm, live_sagas, mesh_redial, p1_client, p2_cluster_planet_in_system_d3,
-    plant_regions, rebuild_orchestrator_as_d3, saga_states, start_shard,
+    hull_entity, hull_realm, live_sagas, mesh_redial, mesh_redial_before_f8_15,
+    mesh_redial_without_leases, p1_client, p2_cluster_planet_in_system_d3, plant_regions,
+    rebuild_orchestrator_as_d3, saga_states, start_shard,
 };
 use vd_wire::seams::directory::DirectoryKey;
 
@@ -70,6 +71,10 @@ const MOTION_TICKS: u64 = 1_200;
 
 /// The longest wait for the things to be still after the motion and the tape.
 const SETTLE_MAX_TICKS: u64 = 400;
+
+/// ★ H31 (F8-14a; the step 1 plan's §3.115 item 7; found by hull seed 0x5eed00032 of run 45; its second form, stated before
+/// run 47): the longest wait of L4's count for the last hand-over, in ticks after T + B_end: four times W + 16.
+const CENSUS_WAIT_MAX_TICKS: u64 = 1_088;
 
 /// G-FORMER-HOLDER's bound: two live shards may simulate one thing for at most this many ticks in a row (a late promote
 /// and its order on two lanes). It is never widened.
@@ -136,30 +141,50 @@ fn rig_d3() -> RigD3 {
     RigD3::cloud_without_reaper(RIG_TICK_HZ)
 }
 
-/// ★ S0's H21: the tick, after the first held attempt toward a dead node, of the notice that confirms its death: the n-th
-/// notice of one held lane (with more held lanes it comes earlier). At 20 ticks a second: 31 ticks.
+/// ★ H32 (F8-15a; the step 1 plan's §3.118): the network of a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Net {
+    /// The shipped link: a silent link lives 100 ticks, and one notice goes out for the peer. The sweep's seeds and the
+    /// cells that aim their own fault run on it.
+    Shipped,
+    /// The network of a pinned tape's day: a cut is known at the first held message, with a notice for each lane.
+    OfThePins,
+}
+
+impl Net {
+    fn redial(self) -> vd_harness::fabric::Redial {
+        match self {
+            Net::Shipped => mesh_redial(RIG_TICK_HZ),
+            Net::OfThePins => mesh_redial_before_f8_15(RIG_TICK_HZ),
+        }
+    }
+}
+
+/// ★ S0's H21: the tick, after a dead node fell silent, of the notice that confirms its death: the n-th notice of the
+/// re-dials after the link's end. At 20 ticks a second: 100 + 31 = 131 ticks (H32; 31 before F8-15a).
 fn death_confirmed_after() -> u64 {
     let redial = mesh_redial(RIG_TICK_HZ);
     let n = usize::try_from(rig_d3().liveness.n_consecutive_unreachable).expect("n fits a usize");
-    redial.fires[redial.first_notice - 1 + n - 1]
+    redial.link_lives + redial.fires[redial.first_notice - 1 + n - 1]
 }
 
-/// ★ F8-1 (§3.89): the tick, after the first held attempt toward a dead node, of its first notice — the mesh's
-/// `first_notice`-th re-dial. The latch of the death keeps this tick as its anchor, and D-3's reassign horizon counts
-/// from it. At 20 ticks a second: 7 ticks.
+/// ★ F8-1 (§3.89): the tick, after a dead node fell silent, of its first notice — the mesh's `first_notice`-th re-dial
+/// after the link's end. The latch of the death keeps this tick as its anchor, and D-3's reassign horizon counts from
+/// it. At 20 ticks a second: 100 + 7 = 107 ticks (H32; 7 before F8-15a).
 fn death_first_notice_after() -> u64 {
     let redial = mesh_redial(RIG_TICK_HZ);
-    redial.fires[redial.first_notice - 1]
+    redial.link_lives + redial.fires[redial.first_notice - 1]
 }
 
 /// ★ B_end: the sum of the armed deadlines that bound a hand-over's end after the last fault — the later of the two
 /// terms of a dead-shard rule, the request's lifetime over each re-drive, and the rows' life W. Computed from the shipped
 /// derivations; nobody tunes it to pass (§3.87 section 5). ★ H21: the death's confirmation is the shipped one
-/// ([`death_confirmed_after`], 31 ticks; before H21 the kill-only stand-in's window, 64 ticks). ★ F8-1 (§3.89): a rule
+/// ([`death_confirmed_after`], 131 ticks; before H21 the kill-only stand-in's window, 64 ticks). ★ F8-1 (§3.89): a rule
 /// acts at the first deadline where both its terms hold — the horizon's (the first notice, D-3's reassign horizon, one
-/// cadence of the deadlines: 7 + 140 + 8 = 155 ticks) and the budget's (the latch, one cadence, the abort budget:
-/// 31 + 8 + 24 = 63 ticks). ★ H23, A CORRECTION OF THE TOOL: S0's sum (31 + 24) left out the cadence between the latch
-/// and the first deadline that sees it. So B_end is 155 + 228 + 256 = 639 ticks (539 before F8-1).
+/// cadence of the deadlines: 107 + 140 + 8 = 255 ticks) and the budget's (the latch, one cadence, the abort budget:
+/// 131 + 8 + 24 = 163 ticks). ★ H23, A CORRECTION OF THE TOOL: S0's sum left out the cadence between the latch and the
+/// first deadline that sees it. ★ H32: the shipped link's life of 100 ticks comes before the first notice. So B_end is
+/// 255 + 228 + 256 = 739 ticks (639 before F8-15a, 539 before F8-1).
 fn b_end() -> u64 {
     let saga = vd_sim::saga::SagaTuning::default();
     let by_horizon = death_first_notice_after()
@@ -857,6 +882,8 @@ struct Sweep {
     /// The orchestrator's two counts of the loose rules that drop a thing, as last read: its abandons at a down
     /// destination (D-7d, (oooo)) and its losses at a source that died before the adopt (R-6d3c).
     orch_counts: (u64, u64),
+    /// ★ H31: the last tick at which a hand-over was open.
+    open_at: u64,
     /// ★ H18 (found by the eighth run's lost crate, planet seed 0x4eed00115; stated before the ninth run; §3.88): each
     /// live shard's own counts of the two loose rules' drops, as last read — the source's drop at D-7d's abandon
     /// (`transients_departure_cancelled`, (oooo)) and the destination's discard at R-6d3c
@@ -925,7 +952,12 @@ impl Sweep {
     /// The hull rig with its pilot aboard the berthed hull, its walker live 6 m inside System 7's shell, and a file for
     /// each shard (the hull's berth row in System 7's, its body row in its own node's).
     fn boot_hull(seed: u64) -> Sweep {
-        let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+        Sweep::boot_hull_on(Net::Shipped, seed)
+    }
+
+    /// [`boot_hull`](Self::boot_hull) on the network `net` (H32).
+    fn boot_hull_on(net: Net, seed: u64) -> Sweep {
+        let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, net.redial());
         let (cluster, store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(rig_d3()));
         let pilot_stick = Stick::default();
         let (topo, _session, pilot) =
@@ -1055,7 +1087,12 @@ impl Sweep {
 
     /// The planet rig with its walker live 6 m inside the planet's shell, and a file for each shard.
     fn boot_planet(seed: u64) -> Sweep {
-        let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+        Sweep::boot_planet_on(Net::Shipped, seed)
+    }
+
+    /// [`boot_planet`](Self::boot_planet) on the network `net` (H32).
+    fn boot_planet_on(net: Net, seed: u64) -> Sweep {
+        let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, net.redial());
         let (cluster, store) = p2_cluster_planet_in_system_d3(&fabric, 8, &[SPARE], Some(rig_d3()));
         let stick = Stick::default();
         let (topo, session, walker) = boot_planet_rig(cluster, &fabric, &stick, PLANET_AT_M);
@@ -1173,6 +1210,7 @@ impl Sweep {
             hull_last: BERTH_M,
             paused_places: BTreeMap::new(),
             orch_counts: (0, 0),
+            open_at: 0,
             shard_counts: BTreeMap::new(),
             went_down: BTreeMap::new(),
             fired: Vec::new(),
@@ -2741,8 +2779,8 @@ impl Sweep {
 
     /// ★ H9 (the track's decision under PH30, stated before the fifth run; the step 1 plan's §3.88): the realm that holds
     /// the hull now — the realm of the shard that the directory's exterior head names. Each crossing's commit moves that
-    /// head, and at the same commit the orchestrator rewrites the hull realm's launch record (`RlmRuntime::reparent`, the
-    /// ruler switch's slice 4). `None` with no head.
+    /// head, and at the same commit the orchestrator rewrites the hull realm's launch record (the ruler switch's slice 4;
+    /// since F8-14a `RlmReconcilerRes::settle_moves`). `None` with no head.
     fn hull_parent(&mut self) -> Option<RealmId> {
         let head = vd_tests::rigs::head_of(&mut self.topo, DirectoryKey::Ship(hull_entity()))?;
         self.shards
@@ -2752,8 +2790,8 @@ impl Sweep {
 
     /// ★ H9: the config with which the shard of `node`'s realm boots again (a restart, or the spare). A hull realm boots
     /// under its current parent, as the process launcher's rewritten launch record gives it in production
-    /// (`rlm_spawn.rs`'s `reparent_realm`): its own coord is its parent's coord and its own level. The memory spawner of
-    /// the rigs keeps no launch record, so before H9 a hull realm booted under System 7 for ever, and its crossings out
+    /// (`rlm_spawn.rs`'s `move_realms`): its own coord is its parent's coord and its own level. The rigs' shards were not
+    /// started by a launcher, so before H9 a hull realm booted under System 7 for ever, and its crossings out
     /// went to a realm that did not hold it. Every other realm boots with its first config.
     fn boot_config(&mut self, node: NodeId) -> StubConfig {
         let mut config = self.shards[&node].config.clone();
@@ -2846,6 +2884,9 @@ impl Sweep {
     /// ★ L1 AND L2 at this tick, for every thing that has not ended; and the readings of its crossings and its drawn step.
     fn check_tick(&mut self) {
         self.read_resolutions();
+        if live_sagas(&mut self.topo) > 0 {
+            self.open_at = self.t;
+        }
         for i in 0..self.things.len() {
             if self.things[i].ended.is_some() | self.things[i].n1 {
                 continue;
@@ -3278,8 +3319,9 @@ impl Sweep {
         }
     }
 
-    /// ★ L4: nothing is left at T + B_end + W + 16 — the census of the hand-overs is nought; no copy, record or session of
-    /// an ended player; one settled holder of each live thing; and no copy of a live player far from every seam.
+    /// ★ L4: nothing is left at T + B_end + W + 16 (★ H31: W + 16 ticks after the last hand-over, where one opened later) —
+    /// the census of the hand-overs is nought; no copy, record or session of an ended player; one settled holder of each
+    /// live thing; and no copy of a live player far from every seam.
     fn l4(&mut self) {
         let live = self.live_shards();
         let census = hand_over_census(&mut self.topo, &live, &self.store);
@@ -3624,22 +3666,22 @@ fn tape_shards(rig: Rig) -> Vec<NodeId> {
     }
 }
 
-/// Run one seed of `rig` with `tape` (the seed's own tape where `None`).
-fn run_seed(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
-    run_sweep(rig, seed, tape).0
+/// Run one seed of `rig` with `tape` (the seed's own tape where `None`) on the network `net` (H32).
+fn run_seed(net: Net, rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
+    run_sweep(net, rig, seed, tape).0
 }
 
 /// ★ H28 (F8-5; the step 1 plan's §3.99 item 6): [`run_seed`], with the sweep after its run, so that a cell reads a
 /// shard's own counters. The run is the same, step for step.
-fn run_sweep(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> (Outcome, Sweep) {
+fn run_sweep(net: Net, rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> (Outcome, Sweep) {
     let slots = match rig {
         Rig::Hull => 2,
         Rig::Planet => 1,
     };
     let tape = tape.unwrap_or_else(|| draw_tape(seed, &tape_shards(rig), slots, &classes()));
     let mut sweep = match rig {
-        Rig::Hull => Sweep::boot_hull(seed),
-        Rig::Planet => Sweep::boot_planet(seed),
+        Rig::Hull => Sweep::boot_hull_on(net, seed),
+        Rig::Planet => Sweep::boot_planet_on(net, seed),
     };
     sweep.seed_crate();
     let tape_end = tape.iter().map(Fault::end).max().unwrap_or(0);
@@ -3670,7 +3712,12 @@ fn run_sweep(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> (Outcome, Sweep) 
     }
     sweep.l3();
     sweep.l5();
-    while sweep.t < big_t + b_end + w + 16 {
+    // ★ H31, A CORRECTION OF THE TOOL: the count comes W + 16 ticks after the last tick at which a hand-over was OPEN, not
+    // after T + B_end alone. A thing that the settle did not bring to rest coasts on, and it can cross in the last W ticks:
+    // the rows of that hand-over are young and lawful. Where no hand-over opens after T + B_end, the count comes at the same
+    // tick as before H31. At the bound the count is read all the same, so a hand-over that never ends stays red.
+    let settled = big_t + b_end;
+    while sweep.t < (settled.max(sweep.open_at) + w + 16).min(settled + CENSUS_WAIT_MAX_TICKS) {
         sweep.tick(&tape, true);
     }
     sweep.l4();
@@ -3828,7 +3875,7 @@ fn g_dd_player(aimed: impl Fn((u64, u64)) -> u64, gate: &str) {
     let at = aimed(ticks) + 1;
     let tape = vec![Fault::Death { node: DEST, at }];
     let landed = walker_lands_at_the_spare(seed, &tape, at);
-    let (outcome, _) = run_sweep(Rig::Planet, seed, Some(tape));
+    let (outcome, _) = run_sweep(Net::Shipped, Rig::Planet, seed, Some(tape));
     println!("{}", report(&outcome));
     println!(
         "  reading [{gate}]: seed {seed:#x}, the commit and the promote at {ticks:?}, the death at {at}, the re-home's \
@@ -3845,7 +3892,7 @@ fn g_dd_player(aimed: impl Fn((u64, u64)) -> u64, gate: &str) {
 }
 
 /// Run one seed and catch a panic of the harness or of a node as a red.
-fn run_caught(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
+fn run_caught(net: Net, rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
     let tape_seen = tape.clone().unwrap_or_else(|| {
         draw_tape(
             seed,
@@ -3854,7 +3901,7 @@ fn run_caught(rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> Outcome {
             &classes(),
         )
     });
-    match catch_unwind(AssertUnwindSafe(|| run_seed(rig, seed, tape))) {
+    match catch_unwind(AssertUnwindSafe(|| run_seed(net, rig, seed, tape))) {
         Ok(outcome) => outcome,
         Err(payload) => {
             let text = payload
@@ -3915,7 +3962,7 @@ fn minimize(rig: Rig, seed: u64, tape: Vec<Fault>, item: &str) -> Vec<Fault> {
     while i < tape.len() {
         let mut shorter = tape.clone();
         shorter.remove(i);
-        let outcome = run_caught(rig, seed, Some(shorter.clone()));
+        let outcome = run_caught(Net::Shipped, rig, seed, Some(shorter.clone()));
         if outcome.reds.iter().any(|red| item_of(red) == item) {
             tape = shorter;
         } else {
@@ -3973,7 +4020,7 @@ fn sweep(rig: Rig, part: u64) {
     let mut red_seeds = Vec::new();
     for seed in seeds_of(rig, part) {
         let started = std::time::Instant::now();
-        let outcome = run_caught(rig, seed, None);
+        let outcome = run_caught(Net::Shipped, rig, seed, None);
         println!(
             "{}\n  reading: the seed took {:.1} s",
             report(&outcome),
@@ -4030,19 +4077,42 @@ fn g_sweep_the_planet_rig_part_3() {
 /// ★ S0's H20 and H21 (§3.88): THE RIGS' RE-DIALS AND D-3 SET ARE THE SHIPPED CLOUD'S AT 20 TICKS A SECOND, the reaper
 /// off: the mesh's re-dials at 1, 3, 7, 15, 31, 63, 127 and 227 ticks, then every 100, the notices from the third; a
 /// lease of 40 ticks renewed each 10 ticks, a re-check each 10, a self-fence after 60, a death confirmed by 3 notices
-/// within 30 ticks; each validator of the shipped boot passes. ★ F8-1 (§3.89): the first notice 7 ticks after the first
-/// held attempt, D-3's reassign horizon 140 ticks, B_end 639 ticks (H23; 539 before F8-1).
+/// within 30 ticks; each validator of the shipped boot passes. ★ H32 (F8-15a, §3.118 item 3 (c) and (d)): one notice
+/// for the peer, and a silent link lives 100 ticks (400 where no lease is renewed). ★ F8-1 (§3.89): so the first notice
+/// comes 107 ticks after a node fell silent, D-3's reassign horizon is 140 ticks, and B_end 739 ticks (639 before
+/// F8-15a, 539 before F8-1). The pins' network differs in the two things of H32 alone.
 ///
-/// **Example.** A cut hides the galaxy's shard from the orchestrator: the orchestrator confirms the galaxy's death 31
-/// ticks after its first held message to it, and the galaxy fences its realm 60 ticks after its last confirmation. A
-/// hand-over toward the galaxy waits until 147 ticks after the first held message, then its rule acts at the next
-/// deadline.
+/// **Example.** A cut hides the galaxy's shard from the orchestrator. The galaxy pauses its realm 60 ticks after its
+/// last confirmation, the orchestrator confirms the galaxy's death 131 ticks after the cut, and a hand-over toward the
+/// galaxy waits until 247 ticks after the cut, then its rule acts at the next deadline.
 #[test]
 fn g_sweep_the_rigs_run_the_shipped_redials_and_d3() {
     let redial = mesh_redial(RIG_TICK_HZ);
     assert_eq!(
         (redial.fires.clone(), redial.then_every, redial.first_notice),
         (vec![1, 3, 7, 15, 31, 63, 127, 227], 100, 3)
+    );
+    assert_eq!(
+        (redial.link_lives, redial.each_lane),
+        (100, false),
+        "the link's life, one notice for the peer"
+    );
+    assert_eq!(
+        Net::OfThePins.redial(),
+        vd_harness::fabric::Redial {
+            link_lives: 0,
+            each_lane: true,
+            ..redial.clone()
+        },
+        "the network of the pinned tapes"
+    );
+    assert_eq!(
+        mesh_redial_without_leases(RIG_TICK_HZ),
+        vd_harness::fabric::Redial {
+            link_lives: 400,
+            ..redial
+        },
+        "the link's life where no lease is renewed"
     );
     let d3 = rig_d3();
     let directory = d3.directory;
@@ -4097,7 +4167,7 @@ fn g_sweep_the_rigs_run_the_shipped_redials_and_d3() {
             directory.reassign_horizon_ticks(),
             b_end()
         ),
-        (7, 31, 140, 639)
+        (107, 131, 140, 739)
     );
 }
 
@@ -4189,9 +4259,10 @@ fn g_sweep_aaaa_the_anchor_after_a_new_life() {
 // Each is a seed of the sixth run with its smallest tape (the minimizer keeps the red's item, H14). Each is red today
 // and passes when its item's cure lands (the close's (c)); vd-tests never deletes a scenario.
 
-/// ★ A PINNED RED SEED: run `seed` of `rig` with its smallest `tape`, print the report, and pass only with no red.
+/// ★ A PINNED RED SEED: run `seed` of `rig` with its smallest `tape`, print the report, and pass only with no red. ★
+/// H32: a tape shows its defect on the network of its day, so it runs there ([`Net::OfThePins`]).
 fn pinned(rig: Rig, seed: u64, tape: Vec<Fault>) {
-    let outcome = run_caught(rig, seed, Some(tape));
+    let outcome = run_caught(Net::OfThePins, rig, seed, Some(tape));
     println!("{}", report(&outcome));
     let items: Vec<String> = outcome.reds.iter().map(item_of).collect();
     assert!(
@@ -4521,7 +4592,7 @@ fn g_sweep_pin_n7_a_stick_stranded_by_a_new_life() {
 #[test]
 fn g_n7_stick_a_new_life_tells_the_hull_where_it_is_and_the_stick_moves_it() {
     let seed = 0x5_eed0_00c5;
-    let (outcome, mut sweep) = run_sweep(Rig::Hull, seed, Some(n7_tape(seed)));
+    let (outcome, mut sweep) = run_sweep(Net::Shipped, Rig::Hull, seed, Some(n7_tape(seed)));
     println!("{}", report(&outcome));
     let stats = world_of(&mut sweep.topo, SHARD)
         .resource::<vd_sim::stub::StubStats>()

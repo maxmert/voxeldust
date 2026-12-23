@@ -9,7 +9,7 @@
 //! by a missing arm here.
 
 use super::{
-    NoCopyRun, PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for,
+    Deaths, NoCopyRun, PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for,
     select_rehome_target,
 };
 use vd_core::{EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
@@ -235,13 +235,17 @@ pub(crate) fn scan_deadlines(
     epoch: EpochId,
     now: UniverseTick,
 ) {
-    scan_deadlines_with(runtime, dir, outbox, epoch, now, &|_node| false);
+    let nobody = |_node: NodeId| false;
+    scan_deadlines_with(runtime, dir, outbox, epoch, now, &nobody, &nobody);
 }
 
-/// [`scan_deadlines`] with the launcher's word: `retired` states each node that the launcher minted and that runs no
-/// more. ★ F8-2 PART (c) (ruling PH61; the step 1 plan's §3.91 item 3 (c)): at each due deadline of a hand-over, each
-/// of its parties that the launcher states retired is latched dead with its anchor at that deadline
-/// ([`LivenessTracker::latch_retired`](super::LivenessTracker::latch_retired)). The parties are its source, its
+/// [`scan_deadlines`] with the launcher's words: `retired` states each node that the launcher minted and that is gone for
+/// good (its process ended, or its stop is ordered), `ended` each one of them whose process ended. ★ F8-2 PART (c)
+/// (ruling PH61; the step 1 plan's §3.91 item 3 (c)), ★ AMENDED by F8-14c (ruling PH83; the step 1 plan's §3.117 item 3
+/// (d)): at each due deadline of a hand-over, each of its parties whose stop is ordered and whose process still closes
+/// is latched dead with its anchor at that deadline
+/// ([`LivenessTracker::latch_retired`](super::LivenessTracker::latch_retired)); a party whose process ended is read by the
+/// word itself ([`Deaths`]), with no latch and no horizon. The parties are its source, its
 /// destination, the holder of its thing (where its record names one: ★ F7-7, a missing record reads as no owner) and
 /// the owner of the lower realm of its crossing (the realm of the flushed place). So F8-1's dead-shard rules read one
 /// death, whether a run of notices or the launcher's word gave it, and a retired node is never a re-home's target.
@@ -256,6 +260,7 @@ pub(crate) fn scan_deadlines_with(
     epoch: EpochId,
     now: UniverseTick,
     retired: &dyn Fn(NodeId) -> bool,
+    ended: &dyn Fn(NodeId) -> bool,
 ) {
     let tuning = runtime.tuning;
     // ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): D-3's reassign horizon, read once a scan (0 where the
@@ -289,17 +294,24 @@ pub(crate) fn scan_deadlines_with(
                 .map(|p| p.frame.realm())
                 .and_then(|realm| dir.head(DirectoryKey::Realm(realm)))
                 .map(|r| r.authority.node());
-            // ★ F8-2 PART (c) (ruling PH61; §3.91 item 3 (c)): the launcher's word latches each retired party, before
-            // any rule below reads the latch. `liveness` is a field of `runtime` disjoint from `sagas` (a sound partial
-            // borrow, as `roster`'s).
+            // ★ F8-2 PART (c) (ruling PH61; §3.91 item 3 (c)): the launcher's order of a stop latches each party that
+            // still closes, before any rule below reads the latch. `liveness` is a field of `runtime` disjoint from
+            // `sagas` (a sound partial borrow, as `roster`'s).
             let parties = [live.ctx.source, live.ctx.dest];
             for party in parties
                 .into_iter()
                 .chain(subject_owner)
                 .chain(pose_realm_owner)
             {
-                runtime.liveness.latch_retired(party, now, retired(party));
+                let closes = retired(party) & !ended(party);
+                runtime.liveness.latch_retired(party, now, closes);
             }
+            // ★ F8-14c (ruling PH83; §3.117 item 3 (d)): what the rules below read about a death.
+            let deaths = Deaths {
+                liveness: &runtime.liveness,
+                ended,
+                horizon: reassign_horizon,
+            };
             // The dead-aware deadline event: a re-drive toward a CONFIRMED-DEAD participant becomes a
             // RESOLUTION instead of looping at a corpse forever. ALL branching lives in the monomorphic
             // `rehome_event_for` helper (see its doc) so this scan stays a branchless dispatch (HR5). The
@@ -308,7 +320,7 @@ pub(crate) fn scan_deadlines_with(
             let event = rehome_event_for(
                 &live.state,
                 &live.ctx,
-                &runtime.liveness,
+                &deaths,
                 &mut live.dead_observed_since,
                 &tuning,
                 now,
@@ -317,7 +329,6 @@ pub(crate) fn scan_deadlines_with(
                 subject_owner,
                 pose_realm_owner,
                 live.adopt.is_some(),
-                reassign_horizon,
             );
             // ★ F7-1 (ruling PH60; §3.90 item 3 (c)): a run of "no copy" answers re-homes the thing to the live owner of
             // the realm of its flushed place (the lower realm of the crossing: the source when the thing goes up, the
@@ -326,7 +337,7 @@ pub(crate) fn scan_deadlines_with(
             let target = live
                 .no_copy
                 .fresh
-                .then(|| select_rehome_target(&req, pose_realm_owner, roster, &runtime.liveness))
+                .then(|| select_rehome_target(&req, pose_realm_owner, roster, &deaths))
                 .flatten();
             let ran = no_copy_event(
                 &mut live.no_copy,

@@ -398,7 +398,8 @@ impl SteppableNode for ScriptedClient {
                         "client heard from {from} — the one-connection invariant is broken"
                     );
                     match class {
-                        MsgClass::Control => self.on_control(&bytes),
+                        // The game's words, and the ground on a lane of its own (F8-15a): one message type.
+                        MsgClass::Control | MsgClass::Bulk => self.on_control(&bytes),
                         MsgClass::Snapshot => self.on_snapshot(&bytes),
                         MsgClass::RealmSnapshot => self.on_realm_snapshot(&bytes),
                         other => panic!("unexpected class toward a client: {other:?}"),
@@ -412,6 +413,8 @@ impl SteppableNode for ScriptedClient {
                 Inbound::NodeUnreachable { .. }
                 | Inbound::SendShed { .. }
                 | Inbound::PeerReset { .. } => unreachable += 1,
+                // The gateway is reached again (F8-15a): no failure, and nothing for a client to do.
+                Inbound::NodeReachable { .. } => {}
             }
         }
 
@@ -475,7 +478,7 @@ impl SteppableNode for ScriptedClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fabric::{FaultFabric, LinkPolicy};
+    use crate::fabric::{FaultFabric, LinkPolicy, Redial};
     use vd_core::glam::DVec3;
     use vd_core::pose::FrameRef;
     use vd_core::{AccountId, EpochId, Fence, UniverseTick};
@@ -1081,6 +1084,37 @@ mod tests {
         fabric.pump(TickId(1)); // bounces as NodeUnreachable
         let report = client.step();
         assert_eq!(report.unreachable, 1);
+    }
+
+    /// ★ A GATEWAY THAT IS REACHED AGAIN IS NO FAILURE (F8-15a, ruling PH83): a client's line is cut, and its transport
+    /// says once that the gateway is not reached. The line is back, and the word that takes the notice back counts
+    /// nothing.
+    #[test]
+    fn a_gateway_that_is_reached_again_counts_no_notice() {
+        let redial = Redial {
+            fires: vec![1],
+            then_every: 100,
+            first_notice: 1,
+            link_lives: 0,
+            each_lane: false,
+        };
+        let fabric = FaultFabric::with_lane_order_and_redial(5, 2, redial);
+        let _gw = fabric.register(GW);
+        let mut client = ScriptedClient::new(fabric.register(CLIENT), GW, ticket(), |_| None);
+        let cut = LinkPolicy {
+            partitioned: true,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(CLIENT, GW, cut);
+        let _ = client.step(); // its hello waits in the line
+        fabric.pump(TickId(1));
+        fabric.pump(TickId(2));
+        let report = client.step();
+        assert_eq!((report.drained, report.unreachable), (1, 1));
+        fabric.set_policy(CLIENT, GW, LinkPolicy::default());
+        assert_eq!(fabric.pump(TickId(3)), 1, "the hello lands");
+        let report = client.step();
+        assert_eq!((report.drained, report.unreachable), (1, 0));
     }
 
     #[test]

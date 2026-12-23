@@ -20,15 +20,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy_ecs::prelude::{Resource, Schedule, World};
+use bevy_ecs::prelude::{Schedule, World};
 use bevy_ecs::schedule::SystemKey;
 use vd_core::{NodeId, TickId};
 use vd_sim::capability::NodeKind;
 use vd_sim::io::{Bytes, Durability, Inbound, MsgClass, Reliability, SendError, Transport};
-use vd_wire::intershard::InterShardFlow;
 // The per-tick runtime resources live in vd-sim (shared with feature systems and
 // the connection plane); re-exported here so node-level callers keep one path.
-pub use vd_sim::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox, OutboundStagingCap};
+pub use vd_sim::runtime::{
+    ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox, OutboundStagingCap,
+};
+
+use crate::peer_book::PeerBook;
 
 /// Static node configuration (operational values arrive via config structs, never
 /// inline literals).
@@ -43,8 +46,8 @@ pub struct NodeConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TickReport {
     pub tick: TickId,
-    /// Sends refused this tick because the destination has no lane and no address (the peer book's
-    /// trigger); the frames wait and the orchestrator is asked.
+    /// How many computers have a frame that waits because the transport has no address of them. The orchestrator is
+    /// asked about each of them ([`PeerBook`]).
     pub unknown_peers: usize,
     /// Inbound messages drained at tick start.
     pub drained: usize,
@@ -55,9 +58,9 @@ pub struct TickReport {
     /// staging cap — see `staging_shed`.
     pub backpressured: usize,
     /// Outbound frames SHED because the carried-over staging exceeded
-    /// [`OutboundStagingCap`] (the loud overload-ALERT drop; oldest-first). Nonzero
-    /// only under sustained, multi-tick congestion toward an effectively-unreachable
-    /// peer — never in healthy operation. This is the TOTAL shed (unreliable + reliable);
+    /// [`OutboundStagingCap`] of its peer (the loud overload-ALERT drop; oldest-first). Nonzero
+    /// only where a peer takes nothing for many ticks — never in healthy operation, and never
+    /// for the ground's tiles (F8-15a). This is the TOTAL shed (unreliable + reliable);
     /// the reliable subset is broken out as [`Self::reliable_shed`].
     pub staging_shed: usize,
     /// The RELIABLE subset of `staging_shed` — a catastrophic drop of a Saga/Control/
@@ -70,13 +73,14 @@ pub struct TickReport {
     pub reliable_shed: usize,
     /// Staged frames DROPPED because their peer was forgotten this tick ([`OutboundBox::forget_peer`]):
     /// a consumer ended its relationship with that peer (a gateway closed a dead client's session),
-    /// so the frames were for nobody. Deliberate and counted; distinct from `staging_shed`, which is
-    /// an overload alert.
+    /// so the frames were for nobody. ★ F8-15b: and the frames toward a computer that ended ([`PeerBook`]). Deliberate
+    /// and counted; distinct from `staging_shed`, which is an overload alert.
     pub forgotten: usize,
     /// `NodeUnreachable` notices observed among the drained inbound.
     pub unreachable: usize,
     /// `SendShed` notices observed among the drained inbound (R-4d M3): a LOCAL send the
-    /// transport refused — a lane's retry buffer full or an oversize frame. Counted SEPARATELY
+    /// transport refused for good — a frame past the size of a frame (F8-15a: a full lane makes its
+    /// sender wait and sheds nothing). Counted SEPARATELY
     /// from `unreachable` because a shed is NOT a peer-unreachability (the peer may be alive):
     /// conflating them here would re-introduce, at the reporting layer, the exact ambiguity M3
     /// removes at the routing layer. MUST be 0 on a healthy run.
@@ -98,6 +102,7 @@ pub fn build_app<T: Transport>(cfg: NodeConfig, transport: T) -> ShardNode<T> {
     world.insert_resource(InboundBox::default());
     world.insert_resource(OutboundBox::default());
     world.insert_resource(PeerBook::default());
+    world.insert_resource(EndedPeers::default());
     world.insert_resource(OutboundStagingCap::default());
     world.insert_resource(ClockSample::default());
     world.insert_resource(NodeIdentity {
@@ -252,70 +257,14 @@ fn set_local_tick(world: &mut World, tick: TickId) {
     world.resource_mut::<ClockSample>().local_tick = tick;
 }
 
-/// ★ THE PEER BOOK (D-RLM-6 mechanism C, built 2026-09-03 for the ruler switch's inward leg): the
-/// node runtime's half. A send the transport refuses as `UnknownPeer` keeps its frame in the staging
-/// and asks the clock's source — the orchestrator — where that node listens, once per tick while a
-/// frame waits (a small Membership-class ask; unknown peers are rare and short-lived). The answer,
-/// `PeerLocated`, is consumed HERE, below the schedule, and booked through the transport seam; the
-/// sim never sees an address. Nothing in the sim changes: the up-lane's send to a new parent's node is
-/// what misses, and the parent's statement toward the hull's node misses the same way from its side.
-#[derive(Resource, Debug, Default)]
-pub struct PeerBook {
-    /// `PeerLocate` asks sent.
-    pub locates_sent: u64,
-    /// `PeerLocated` answers booked through the transport.
-    pub located: u64,
-    /// Asks withheld because no `ClockSync` has named the orchestrator yet.
-    pub no_source: u64,
-    /// ★ THE ASK RATE (owner 2026-09-04, item 6 of the flight plan): a peer that stays unknown is
-    /// asked about on its first missed tick, then on the 2nd, 4th, 8th, … — a doubling backoff
-    /// with no constant in it, so a peer nobody can locate costs `log₂(ticks)` asks instead of one
-    /// per tick, and a peer located on the first answer costs exactly one. Per peer: the ticks it
-    /// has missed so far, and the miss count the next ask goes out at. Cleared when the answer
-    /// books the peer. Example: the hull's shard sends its first facts up to the galaxy's node,
-    /// which it has never met; it asks the orchestrator at miss 1, the answer lands by miss 2, and
-    /// the book never asks again for that node.
-    pub pending: BTreeMap<NodeId, (u64, u64)>,
-    /// Asks withheld by the backoff (the frame still waits; nothing is lost).
-    pub asks_withheld: u64,
-    /// Peers this process has warned about once (the warning is per peer, never per tick).
-    pub warned: BTreeSet<NodeId>,
-}
-
 /// Monomorphic drain: pull everything delivered since last tick into the world. Counts the two
 /// async delivery-failure notices SEPARATELY (R-4d M3): `unreachable` (peer down) vs `shed` (a
 /// local send refused — orthogonal to peer liveness). The full inbound vec (both included) still
 /// goes to the `InboundBox` for the schedule's consumers.
 fn drain_phase(transport: &mut dyn Transport, world: &mut World) -> (usize, usize, usize) {
     let mut inbound = transport.drain_inbound();
-    // The peer book's answers are consumed here and never reach the schedule (an address is the node
-    // runtime's business, not the sim's). Only Membership-class frames are decoded — the cold lane.
-    let mut located = 0u64;
-    let mut booked: Vec<NodeId> = Vec::new();
-    inbound.retain(|m| {
-        let Inbound::Wire { class, bytes, .. } = m else {
-            return true;
-        };
-        if *class != MsgClass::Membership {
-            return true;
-        }
-        let Ok(InterShardFlow::PeerLocated(answer)) = postcard::from_bytes::<InterShardFlow>(bytes)
-        else {
-            return true;
-        };
-        transport.book_peer(answer.node, answer.ip, answer.port);
-        located += 1;
-        booked.push(answer.node);
-        false
-    });
-    let mut book = world.resource_mut::<PeerBook>();
-    book.located += located;
-    for node in booked {
-        // The answer closes the ask: a later miss toward this node starts a fresh backoff and a
-        // fresh warning, because it is then a new event (the peer moved again).
-        book.pending.remove(&node);
-        book.warned.remove(&node);
-    }
+    // ★ F8-15b: an address is the node runtime's business, so the peer book takes its answers out here.
+    crate::peer_book::hear(transport, world, &mut inbound);
     let drained = inbound.len();
     let unreachable = inbound
         .iter()
@@ -330,14 +279,17 @@ fn drain_phase(transport: &mut dyn Transport, world: &mut World) -> (usize, usiz
     (drained, unreachable, shed)
 }
 
-/// Monomorphic flush: push system-emitted messages in order, PER-PEER resilient.
+/// Monomorphic flush: push system-emitted messages in order, each LANE by itself.
 ///
-/// A `QueueFull` is per-peer — io-prod gives each peer an independent lane, so a
-/// refusal toward one peer must never abandon frames bound for a healthy peer
-/// (SCALE-F1: the old break-on-first-refusal coupled all destinations, negating
-/// that lane isolation). Once a peer back-pressures this tick we requeue the rest
-/// of ITS frames untried — preserving that peer's FIFO (a later frame can never
-/// jump ahead of an earlier refused one) — and keep flushing every other peer.
+/// A `QueueFull` is the word of one lane. io-prod gives each peer its own lanes, one for each reliable class and one
+/// for the datagrams, so a refusal holds back neither a healthy peer (SCALE-F1: the old break-on-first-refusal coupled
+/// all destinations) nor (★ F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (c)) another class of the same peer.
+/// Once a lane back-pressures this tick we requeue the rest of ITS frames untried, so a later frame never jumps ahead
+/// of an earlier refused one of its class, and we keep flushing every other lane. An `UnknownPeer` is the word of the
+/// whole peer: all its frames wait for its address.
+///
+/// **Example.** A player lands on a planet over a slow line, and the lane of the ground's tiles is full. The poses of
+/// the ships around the player and the words of the gateway still go in the same tick.
 ///
 /// The carried-over staging is bounded PER PEER by [`OutboundStagingCap`] (SCALE-F4, made
 /// per-peer 2026-09-05): past the cap a peer's OLDEST staged frames are shed with a loud counted
@@ -346,38 +298,47 @@ fn drain_phase(transport: &mut dyn Transport, world: &mut World) -> (usize, usiz
 /// box: a dead client's backlog filled it, and the shed then took every LIVE client's reliable
 /// frames (the measured wedge — "a RELIABLE frame was SHED" on a gateway with one dead peer).
 ///
-/// Before anything is sent, the frames toward every FORGOTTEN peer ([`OutboundBox::forget_peer`])
-/// are dropped and counted: a consumer said those frames are for nobody.
+/// Before anything is sent, the frames toward every FORGOTTEN peer ([`OutboundBox::forget_peer`]) are dropped and
+/// counted: a consumer said those frames are for nobody. ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (c)):
+/// the transport forgets each computer whose end this tick heard, and a frame for a computer that ended is dropped and
+/// counted too.
 ///
 /// Returns a [`Flushed`] — `reliable_shed` is the reliable subset of `staging_shed`, surfaced
 /// distinctly so the loss of a transfer/control frame is machine-observable, never lumped with
 /// benign latest-wins snapshot shedding.
 fn flush_phase(transport: &mut dyn Transport, world: &mut World) -> Flushed {
-    let (pending, forgotten) = {
+    let (pending, mut forgotten) = {
         let mut outbox = world.resource_mut::<OutboundBox>();
         (std::mem::take(&mut outbox.0), std::mem::take(&mut outbox.1))
     };
     report_forgotten(forgotten);
+    for node in world.resource_mut::<PeerBook>().take_ended() {
+        transport.forget_peer(node);
+    }
+    let book = world.resource::<PeerBook>();
     let cap = world.resource::<OutboundStagingCap>().0;
     let mut sent = 0usize;
-    // Peers that back-pressured THIS tick; their remaining frames requeue untried.
-    let mut blocked: BTreeSet<NodeId> = BTreeSet::new();
+    // The lanes that back-pressured THIS tick; their remaining frames requeue untried.
+    let mut full: BTreeSet<(NodeId, MsgClass)> = BTreeSet::new();
     // Peers this process has no lane and no address for: their frames wait, and the book is asked.
     let mut unknown: BTreeSet<NodeId> = BTreeSet::new();
     let mut requeued: Vec<(NodeId, MsgClass, Bytes, Durability)> = Vec::new();
     for (to, class, bytes, durability) in pending {
-        if blocked.contains(&to) {
+        if book.has_ended(to) {
+            forgotten += 1;
+            continue;
+        }
+        if unknown.contains(&to) | full.contains(&(to, class)) {
             requeued.push((to, class, bytes, durability));
             continue;
         }
         match transport.send_durable(to, class, bytes, durability) {
             Ok(_) => sent += 1,
             Err(SendError::QueueFull(returned)) => {
-                blocked.insert(to);
+                full.insert((to, class));
                 requeued.push((to, class, returned, durability));
             }
             Err(SendError::UnknownPeer(returned)) => {
-                blocked.insert(to);
                 unknown.insert(to);
                 requeued.push((to, class, returned, durability));
             }
@@ -385,9 +346,12 @@ fn flush_phase(transport: &mut dyn Transport, world: &mut World) -> Flushed {
     }
     let (staging_shed, reliable_shed) = shed_over_cap(&mut requeued, cap);
     let backpressured = requeued.len();
-    world.resource_mut::<OutboundBox>().0 = requeued;
+    let mut outbox = world.resource_mut::<OutboundBox>();
+    outbox.0 = requeued;
+    // ★ F8-15a (item 3 (n)): what still waits for each peer on its Bulk lane, for the producers of the next tick.
+    outbox.count_bulk(&|peer| transport.waiting(peer, MsgClass::Bulk));
     let unknown_peers = unknown.len();
-    ask_peer_book(transport, world, &unknown);
+    crate::peer_book::ask(transport, world, &unknown);
     Flushed {
         sent,
         backpressured,
@@ -419,45 +383,6 @@ fn report_forgotten(forgotten: usize) {
         forgotten,
         "forgot the staged frames toward peers whose sessions ended"
     );
-}
-
-/// Ask the clock's source where each unknown peer listens — one small Membership-class frame per
-/// unknown peer on its first missed tick, then with a doubling backoff ([`PeerBook::pending`])
-/// while its frames wait. Withheld, counted, until a `ClockSync` has named the orchestrator; a node
-/// nobody has synced has nobody to ask. The first miss toward a peer is warned ONCE.
-fn ask_peer_book(transport: &mut dyn Transport, world: &mut World, unknown: &BTreeSet<NodeId>) {
-    if unknown.is_empty() {
-        return;
-    }
-    let source = world
-        .get_resource::<crate::follower::FollowerState>()
-        .and_then(|f| f.source);
-    let at = world.resource::<ClockSample>().universe_tick;
-    let mut book = world.resource_mut::<PeerBook>();
-    let Some(source) = source else {
-        book.no_source += unknown.len() as u64;
-        return;
-    };
-    for &node in unknown {
-        if book.warned.insert(node) {
-            tracing::warn!(
-                peer = node.0,
-                "no lane and no address for a peer — its frames wait while the orchestrator is asked"
-            );
-        }
-        let (misses, next_ask) = book.pending.entry(node).or_insert((0, 1));
-        *misses += 1;
-        if *misses != *next_ask {
-            book.asks_withheld += 1;
-            continue;
-        }
-        *next_ask = next_ask.saturating_mul(2);
-        let flow = InterShardFlow::PeerLocate(vd_wire::intershard::PeerLocate { node, at });
-        let bytes = postcard::to_allocvec(&flow).expect("closed wire enums serialize infallibly");
-        // A refused ask is covered by the next backoff step; nothing is owed on a miss here.
-        let _ = transport.send(source, MsgClass::Membership, vd_sim::io::bytes(bytes));
-        book.locates_sent += 1;
-    }
 }
 
 /// Bound the carried-over staging to `cap` PER PEER, shedding OLDEST-first but UNRELIABLE-FIRST
@@ -529,9 +454,8 @@ fn shed_over_cap(
             shed = reliable_shed,
             cap,
             "OutboundBox staging over cap: a RELIABLE frame was SHED (overload ALERT — that peer's \
-             unreliable backlog was exhausted; the peer is effectively unreachable and \
-             lease/self-fence will reassign its authority; no other peer's share was spent; \
-             this is never silent)"
+             unreliable backlog was exhausted; the peer takes nothing, and its lease or the end of its link \
+             judges it; no other peer's share was spent; this is never silent)"
         );
     }
     (unreliable_shed + reliable_shed, reliable_shed)
@@ -713,175 +637,6 @@ mod tests {
         assert_eq!((r2.drained, r2.unreachable), (1, 1));
     }
 
-    // ---- THE PEER BOOK (D-RLM-6 mechanism C) ----------------------------------------------------
-
-    /// A transport with no lane to `unknown` until an address is booked; records every booking.
-    struct BookedLanes {
-        local: NodeId,
-        unknown: BTreeSet<NodeId>,
-        booked: Vec<(NodeId, [u8; 16], u16)>,
-        sent: Vec<(NodeId, MsgClass, Vec<u8>)>,
-        inbound: Vec<Inbound>,
-    }
-
-    impl Transport for BookedLanes {
-        fn send_durable(
-            &mut self,
-            to: NodeId,
-            class: MsgClass,
-            bytes: Bytes,
-            _durability: vd_sim::io::Durability,
-        ) -> Result<MsgId, SendError> {
-            if self.unknown.contains(&to) {
-                return Err(SendError::UnknownPeer(bytes));
-            }
-            self.sent.push((to, class, bytes.to_vec()));
-            Ok(MsgId(self.sent.len() as u64))
-        }
-        fn drain_inbound(&mut self) -> Vec<Inbound> {
-            std::mem::take(&mut self.inbound)
-        }
-        fn local_id(&self) -> NodeId {
-            self.local
-        }
-        fn book_peer(&mut self, node: NodeId, ip: [u8; 16], port: u16) {
-            self.booked.push((node, ip, port));
-            self.unknown.remove(&node);
-        }
-    }
-
-    const ORCH: NodeId = NodeId(1);
-    const STRANGER: NodeId = NodeId(1_007);
-
-    fn located(node: NodeId) -> Inbound {
-        Inbound::Wire {
-            from: ORCH,
-            class: MsgClass::Membership,
-            bytes: postcard::to_allocvec(&InterShardFlow::PeerLocated(
-                vd_wire::intershard::PeerLocated {
-                    node,
-                    ip: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1],
-                    port: 7_562,
-                    at: vd_core::UniverseTick(9),
-                },
-            ))
-            .expect("encode")
-            .into(),
-        }
-    }
-
-    #[test]
-    fn a_send_to_an_unknown_peer_waits_and_asks_the_clocks_source_then_the_answer_books_it() {
-        let transport = BookedLanes {
-            local: A,
-            unknown: BTreeSet::from([STRANGER]),
-            booked: Vec::new(),
-            sent: Vec::new(),
-            inbound: Vec::new(),
-        };
-        let mut node = build_app(stub_cfg(A), transport);
-        assert_eq!(
-            node.transport.local_id(),
-            A,
-            "the transport serves THIS node: every ask below names the peer it misses, never itself"
-        );
-        // Nobody has synced this node: the ask is withheld and counted, the frame still waits.
-        node.world_mut().resource_mut::<OutboundBox>().0.push((
-            STRANGER,
-            MsgClass::Control,
-            vec![7].into(),
-            vd_sim::io::Durability::Ephemeral,
-        ));
-        let report = node.step_tick();
-        assert_eq!(
-            (report.sent, report.backpressured, report.unknown_peers),
-            (0, 1, 1)
-        );
-        assert_eq!(node.world_mut().resource::<PeerBook>().no_source, 1);
-        assert!(node.transport.sent.is_empty(), "nobody to ask yet");
-        // The clock's source is known: the ask goes out on the first miss while the frame waits.
-        node.world_mut()
-            .insert_resource(crate::follower::FollowerState {
-                source: Some(ORCH),
-                ..Default::default()
-            });
-        let report = node.step_tick();
-        assert_eq!((report.backpressured, report.unknown_peers), (1, 1));
-        let book = node.world_mut().resource::<PeerBook>();
-        assert_eq!((book.locates_sent, book.located), (1, 0));
-        let ask = node.transport.sent.last().expect("the ask was sent");
-        assert_eq!((ask.0, ask.1), (ORCH, MsgClass::Membership));
-        assert_eq!(
-            postcard::from_bytes::<InterShardFlow>(&ask.2),
-            Ok(InterShardFlow::PeerLocate(
-                vd_wire::intershard::PeerLocate {
-                    node: STRANGER,
-                    at: node.world_mut().resource::<ClockSample>().universe_tick,
-                }
-            ))
-        );
-        // The answer is consumed below the schedule, booked through the seam, and never reaches the
-        // inbox; the waiting frame goes out on the same tick.
-        node.transport.inbound.push(located(STRANGER));
-        let report = node.step_tick();
-        assert_eq!(
-            (report.drained, report.sent, report.backpressured),
-            (0, 1, 0)
-        );
-        assert_eq!(
-            node.transport.booked,
-            vec![(
-                STRANGER,
-                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1],
-                7_562
-            )]
-        );
-        assert_eq!(node.world_mut().resource::<PeerBook>().located, 1);
-        assert_eq!(node.transport.sent.last().map(|s| s.0), Some(STRANGER));
-    }
-
-    /// ★ THE ASK RATE (owner 2026-09-04): a peer that stays unknown is asked about at its 1st, 2nd,
-    /// 4th, 8th missed tick — never every tick — and warned about once; the answer clears the
-    /// backoff so a later move of the same peer is a fresh event.
-    #[test]
-    fn a_peer_that_stays_unknown_is_asked_with_a_doubling_backoff_and_warned_once() {
-        let transport = BookedLanes {
-            local: A,
-            unknown: BTreeSet::from([STRANGER]),
-            booked: Vec::new(),
-            sent: Vec::new(),
-            inbound: Vec::new(),
-        };
-        let mut node = build_app(stub_cfg(A), transport);
-        node.world_mut()
-            .insert_resource(crate::follower::FollowerState {
-                source: Some(ORCH),
-                ..Default::default()
-            });
-        node.world_mut().resource_mut::<OutboundBox>().0.push((
-            STRANGER,
-            MsgClass::Control,
-            vec![7].into(),
-            vd_sim::io::Durability::Ephemeral,
-        ));
-        for _ in 0..9 {
-            let report = node.step_tick();
-            assert_eq!((report.backpressured, report.unknown_peers), (1, 1));
-        }
-        let book = node.world_mut().resource::<PeerBook>();
-        // Misses 1, 2, 4 and 8 asked; misses 3, 5, 6, 7 and 9 were withheld.
-        assert_eq!((book.locates_sent, book.asks_withheld), (4, 5));
-        assert_eq!(book.pending.get(&STRANGER), Some(&(9, 16)));
-        assert_eq!(book.warned.len(), 1, "one warning per peer, not per tick");
-        assert_eq!(node.transport.sent.len(), 4);
-        // The answer books the peer and closes the ask; the frame goes out.
-        node.transport.inbound.push(located(STRANGER));
-        let report = node.step_tick();
-        assert_eq!((report.sent, report.backpressured), (1, 0));
-        let book = node.world_mut().resource::<PeerBook>();
-        assert!(book.pending.is_empty() & book.warned.is_empty());
-    }
-
     #[test]
     fn identity_resource_reflects_config() {
         let hub = MemHub::new();
@@ -908,6 +663,12 @@ mod tests {
     #[derive(Default)]
     struct LaneState {
         caps: BTreeMap<NodeId, usize>,
+        /// The classes whose own queue is full now: the mesh has one queue for each class toward a peer.
+        refused: BTreeSet<(NodeId, MsgClass)>,
+        /// The peers for which there is no address, so no queue at all.
+        unknown: BTreeSet<NodeId>,
+        /// The bytes that wait for the line in a peer's queue of one class.
+        waiting: BTreeMap<(NodeId, MsgClass), usize>,
         delivered: BTreeMap<NodeId, Vec<Bytes>>,
         next: u64,
         /// Inbound to hand back on the NEXT `drain_inbound` (drained once). Lets a test inject an
@@ -940,11 +701,17 @@ mod tests {
         fn send_durable(
             &mut self,
             to: NodeId,
-            _class: MsgClass,
+            class: MsgClass,
             bytes: Bytes,
             _durability: vd_sim::io::Durability,
         ) -> Result<MsgId, SendError> {
             let mut st = self.state.borrow_mut();
+            if st.unknown.contains(&to) {
+                return Err(SendError::UnknownPeer(bytes));
+            }
+            if st.refused.contains(&(to, class)) {
+                return Err(SendError::QueueFull(bytes));
+            }
             let cap = st.caps.get(&to).copied().unwrap_or(0);
             let lane = st.delivered.entry(to).or_default();
             if lane.len() >= cap {
@@ -960,6 +727,10 @@ mod tests {
         }
         fn local_id(&self) -> NodeId {
             self.local
+        }
+        fn waiting(&self, to: NodeId, class: MsgClass) -> usize {
+            let state = self.state.borrow();
+            state.waiting.get(&(to, class)).copied().unwrap_or_default()
         }
     }
 
@@ -1050,10 +821,113 @@ mod tests {
         );
     }
 
+    /// ★ G-FLUSH-CLASS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): the transport
+    /// has one queue for each class toward a peer, so a full class holds back its own frames and those of no other
+    /// class. A peer with no address has no queue at all, so each of its classes waits.
+    ///
+    /// Example: a player lands on the planet, and the ground's tiles fill their queue. The player's pose and the words
+    /// of the game go out in the same tick. The tiles go on at the next one, in their order.
+    #[test]
+    fn g_flush_class_a_full_class_holds_back_its_own_frames_alone() {
+        const PLAYER: NodeId = NodeId(9_001);
+        const STRANGER: NodeId = NodeId(1_007);
+        let (transport, state) = PerPeerLanes::with_caps(A, &[(PLAYER, 8), (STRANGER, 8)]);
+        state.borrow_mut().refused = BTreeSet::from([(PLAYER, MsgClass::Bulk)]);
+        state.borrow_mut().unknown = BTreeSet::from([STRANGER]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let durability = vd_sim::io::Durability::Ephemeral;
+        let staged = [
+            (PLAYER, MsgClass::Bulk, vec![1].into(), durability),
+            (PLAYER, MsgClass::Snapshot, vec![2].into(), durability),
+            (PLAYER, MsgClass::Bulk, vec![3].into(), durability),
+            (STRANGER, MsgClass::Control, vec![4].into(), durability),
+            (PLAYER, MsgClass::Control, vec![5].into(), durability),
+            (STRANGER, MsgClass::Saga, vec![6].into(), durability),
+        ];
+        node.world_mut()
+            .resource_mut::<OutboundBox>()
+            .0
+            .extend(staged);
+        // What each peer has after one more tick, and the tick's sent and waiting frames and its unknown peers.
+        let mut read = || {
+            let report = node.step_tick();
+            (
+                lane_bytes(&state, PLAYER),
+                lane_bytes(&state, STRANGER),
+                [report.sent, report.backpressured, report.unknown_peers],
+            )
+        };
+        let full = read();
+        state.borrow_mut().refused.clear();
+        let room = read();
+        state.borrow_mut().unknown.clear();
+        let known = read();
+        let frames = |numbers: &[u8]| numbers.iter().map(|n| vec![*n]).collect::<Vec<_>>();
+        assert_eq!(
+            [full, room, known],
+            [
+                (frames(&[2, 5]), frames(&[]), [2, 4, 1]),
+                (frames(&[2, 5, 1, 3]), frames(&[]), [2, 2, 1]),
+                (frames(&[2, 5, 1, 3]), frames(&[4, 6]), [2, 0, 0]),
+            ]
+        );
+    }
+
+    /// ★ G-FLUSH-COUNTS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): at the end of
+    /// each tick the box knows what waits for each peer on its Bulk lane: what the transport holds, and what the lane
+    /// did not take. The bytes of another class are not in it, and a peer whose tiles all arrived has no row.
+    ///
+    /// Example: a player lands over a slow line. The first tick sends two tiles, and the line still holds 90 000 bytes
+    /// of them. In the second tick the lane is full, so one more tile stays staged. Then all of it arrives.
+    #[test]
+    fn g_flush_counts_what_still_waits_for_a_peer() {
+        const PLAYER: NodeId = NodeId(9_001);
+        const STRANGER: NodeId = NodeId(1_007);
+        let (transport, state) = PerPeerLanes::with_caps(A, &[(PLAYER, 8), (STRANGER, 8)]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let tile = |len: usize| vd_sim::io::bytes(vec![1; len]);
+        let waits = |node: &mut ShardNode<PerPeerLanes>| {
+            let world = node.world_mut();
+            world.resource::<OutboundBox>().2.clone()
+        };
+        {
+            let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+            outbox.push_bulk(PLAYER, tile(50_000));
+            outbox.push_bulk(PLAYER, tile(60_000));
+            outbox.push_bulk(STRANGER, tile(3_000));
+        }
+        // The transport has no address of the stranger, so its tile waits whole.
+        state.borrow_mut().unknown = BTreeSet::from([STRANGER]);
+        state.borrow_mut().waiting = BTreeMap::from([
+            ((PLAYER, MsgClass::Bulk), 90_000),
+            ((PLAYER, MsgClass::Control), 7_000),
+        ]);
+        let _ = node.step_tick();
+        let slow = waits(&mut node);
+        state.borrow_mut().refused = BTreeSet::from([(PLAYER, MsgClass::Bulk)]);
+        let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+        outbox.push_bulk(PLAYER, tile(20_000));
+        let _ = node.step_tick();
+        let full = waits(&mut node);
+        state.borrow_mut().refused.clear();
+        state.borrow_mut().unknown.clear();
+        state.borrow_mut().waiting.clear();
+        let _ = node.step_tick();
+        let through = waits(&mut node);
+        assert_eq!(
+            [slow, full, through],
+            [
+                BTreeMap::from([(PLAYER, 90_000), (STRANGER, 3_000)]),
+                BTreeMap::from([(PLAYER, 110_000), (STRANGER, 3_000)]),
+                BTreeMap::new(),
+            ]
+        );
+    }
+
     #[test]
     fn a_send_shed_is_counted_separately_from_an_unreachable() {
         use vd_sim::io::ShedReason;
-        // MemHub can never produce a SendShed (no retry buffer), so inject via the lane-state seam.
+        // MemHub can never produce a SendShed (it frames nothing), so inject via the lane-state seam.
         let (transport, state) = PerPeerLanes::with_caps(A, &[]);
         // One shed + one unreachable toward the same peer, in one drain: drain_phase must tally them
         // into the DISTINCT report fields (R-4d M3 — a shed is NOT a peer-unreachability, so conflating
@@ -1063,7 +937,7 @@ mod tests {
                 to: B,
                 class: MsgClass::Saga,
                 undelivered: MsgId(0),
-                reason: ShedReason::RetryBufferFull,
+                reason: ShedReason::Unframable,
             },
             Inbound::NodeUnreachable {
                 to: B,

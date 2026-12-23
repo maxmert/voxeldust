@@ -11,17 +11,18 @@
 
 use super::{
     InBandVerdict, ObserverId, ParentRealmNode, Placements, RealmAuthority, RealmRegions,
-    RelayHeld, RelayShip, StubConfig, StubStats, aoi_recheck_cadence, build_relay_interior,
-    emit_window_relays, push_session_reply, ttl_alive, window_ttl_ticks,
+    RelayHeld, RelaySent, RelayShip, StubConfig, StubStats, aoi_recheck_cadence,
+    build_relay_interior, emit_window_relays, push_session_reply, ttl_alive, window_ttl_ticks,
 };
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::frame::FramePlacement;
+use vd_core::glam::DVec3;
 use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, RealmId};
-use vd_core::{AccountId, Fence, NodeId, TickId};
+use vd_core::{AccountId, Fence, NodeId, TickId, UniverseTick};
 use vd_wire::channels::RealmSnap;
 use vd_wire::intershard::InterShardFlow;
 use vd_wire::session_flow::{BodyStmt, ShardToGateway, WindowId, WindowScope};
@@ -71,6 +72,10 @@ pub(crate) struct OpenWindow {
     /// send and after every keep-alive re-assert. One `u64` for the whole set, because the set is sent
     /// whole or not at all — there is no per-row diff to keep.
     sent_static: Option<u64>,
+    /// ★ The tick that the rows of the last roster carry (F8-13; ruling PH83; the step 1 plan's §3.114 part (f);
+    /// D-PHYS-1 (hhhhhhhh)). The next roster is compared at this tick: each row carries the tick of its book, so with
+    /// its own tick inside the same roster had another digest at each tick, and it went out at each tick.
+    static_at: UniverseTick,
 }
 
 impl OpenWindow {
@@ -82,6 +87,7 @@ impl OpenWindow {
             membership_sent: BTreeSet::new(),
             sent_relays: BTreeMap::new(),
             sent_static: None,
+            static_at: UniverseTick(0),
         }
     }
 
@@ -154,11 +160,14 @@ pub(crate) fn on_window_open(
             // derived keepalive cadence", made real for the send-on-change lanes). Clearing the
             // baselines re-serves this subscriber its whole body set, its whole membership verdict
             // and every held relay batch on the beat the SUBSCRIBER chose, so the gateway's
-            // roster-loss window (`WindowTuning::look_ttl_ticks`, two of ITS OWN beats + 1) is
-            // sound with no cross-process cadence agreement: a statement that stops arriving means
-            // the realm behind it stopped speaking, not that nothing changed. Without this a
-            // static realm would state its look once, forever, and a torn-down realm's last look
-            // would be indistinguishable from a live one's silence.
+            // roster-loss window (`WindowTuning::look_ttl_ticks`, three of ITS OWN beats + 1) is
+            // sound for a body with no cross-process cadence agreement: a statement that stops
+            // arriving means the realm behind it stopped speaking, not that nothing changed. Without
+            // this a static realm would state its look once, forever, and a torn-down realm's last
+            // look would be indistinguishable from a live one's silence. ★ A picture at rest comes
+            // once in each beat of the realm that SENDS it (F8-13), so for it the two beats must be
+            // the same: a shard and a gateway derive them by one rule (half the tick rate, or the
+            // armed recheck that both resolve from it), and nothing compares the two at run time.
             w.reset_baselines();
             // ★ THE COUNTER COMPARISON (S11, owner-approved 2026-08-27). The subscriber states the
             // roster digest it holds; the shard adopts that as its baseline and re-sends only if the
@@ -459,7 +468,7 @@ pub(crate) fn emit_window_rosters(
         }
         // The static roster of this window: the admitted set less the movers (each one lookup),
         // or — with no live band — every static child, as before.
-        let rows: Vec<RealmSnap> = match &admitted {
+        let mut rows: Vec<RealmSnap> = match &admitted {
             Some(set) => regions.snaps_for(
                 config.realm,
                 head,
@@ -471,11 +480,15 @@ pub(crate) fn emit_window_rosters(
                 .filter(|r| !movers.contains(&r.realm))
                 .collect(),
         };
-        let encoded = postcard::to_allocvec(&rows).expect("closed wire enums serialize infallibly");
-        let digest = crate::stub::relay::statement_digest(&encoded);
-        if held.sent_static == Some(digest) {
+        // ★ COMPARED AT THE TICK OF THE LAST ROSTER (F8-13 part (f)): the digest that the gateway states back is over
+        // the rows as they went out. Example: a city never moves, so a player's window on the planet hears of it once.
+        stamp_rows(&mut rows, held.static_at);
+        if held.sent_static == Some(roster_digest(&rows)) {
             continue; // unchanged — a static roster says nothing twice
         }
+        stamp_rows(&mut rows, head.at());
+        held.sent_static = Some(roster_digest(&rows));
+        held.static_at = head.at();
         push_session_reply(
             outbox.as_mut(),
             *gateway,
@@ -486,9 +499,23 @@ pub(crate) fn emit_window_rosters(
                 rows,
             },
         );
-        held.sent_static = Some(digest);
         stats.window_static_rows_sent += 1;
     }
+}
+
+/// Stamp `rows` with the tick `at`. The rows of one level all carry the tick of its book, so a comparison of two levels
+/// stamps both with one tick.
+fn stamp_rows(rows: &mut [RealmSnap], at: UniverseTick) {
+    for row in rows {
+        row.pose.universe_tick = at;
+    }
+}
+
+/// The digest of a static roster's encoded rows: the one that the gateway takes over the rows it holds.
+fn roster_digest(rows: &[RealmSnap]) -> u64 {
+    crate::stub::relay::statement_digest(
+        &postcard::to_allocvec(rows).expect("closed wire enums serialize infallibly"),
+    )
 }
 
 /// The realm's CURRENT self-authored body set — its OWN look (from its boot extent via
@@ -592,12 +619,25 @@ pub(crate) fn emit_realm_frames(
     // bundled as ONE tuple `SystemParam` (bevy's 16-param ceiling — the established mechanical
     // arity fix). Destructured below.
     window_lane: WindowLaneStores,
+    // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (b)): the picture's wait after a resume.
+    pause: Res<crate::stub::pause::RealmPause>,
 ) {
     let (mut windows, child_luma, mut relay_ship, mut relay_held, verdict, driven, charters) =
         window_lane;
     let Some(realm_fence) = authority.0 else {
         return;
     };
+    prune_expired_windows(&mut windows, &config, clock.local_tick, &mut stats);
+    stats.windows_open = windows.0.len() as u64;
+    // ★ F8-13 (§3.114 part (b); D-PHYS-1 (vvvvvv)): after a resume no window frame and no relay leaves until each
+    // paused child's own head answered, at most one cadence: a paused child may stand in another realm by now. The
+    // static rosters do not wait: only a built child can be paused, and a built child's row is never a static one.
+    // Example: the orchestrator brought a ship back to System 7 while the galaxy was cut off; at the heal the galaxy
+    // sends no window frame until the ship's head says so, and then none of them holds the ship.
+    if pause.picture.lanes_wait(clock.local_tick, &driven) {
+        stats.windows_held_at_resume += 1;
+        return;
+    }
 
     // The authored child rows — one per DIRECT child, static and moving alike (owner Q3; the movers-
     // only filter was the last rival motion test). EMPTY only for a childless leaf. Each row is the
@@ -615,8 +655,6 @@ pub(crate) fn emit_realm_frames(
     let movers: BTreeSet<RealmId> = regions.moving_children_of(config.realm, &driven);
     let mover_rows: Vec<RealmSnap> = regions.snaps_for(config.realm, head, movers.iter().copied());
 
-    prune_expired_windows(&mut windows, &config, clock.local_tick, &mut stats);
-    stats.windows_open = windows.0.len() as u64;
     if !windows.0.is_empty() {
         emit_window_frames(
             &config,
@@ -663,8 +701,8 @@ pub(crate) fn emit_realm_frames(
     // re-asserted on the AoI cadence (a restarted parent holds relays only in RAM); the parent
     // resolving IS the relay-subscription moment (the memo never matches a fresh parent). A
     // childless LEAF still owes its look to outside observers, so this runs unconditionally.
-    let relay_due =
-        crate::directory::due_this_tick(aoi_recheck_cadence(&config), clock.local_tick.0);
+    let cadence = aoi_recheck_cadence(&config);
+    let relay_due = crate::directory::due_this_tick(cadence, clock.local_tick.0);
     if let Some(parent) = parent_node.0 {
         // ★ THE RELAY CARRIES THE CHILDREN IN RANGE (owner decision 3, 2026-09-02 — R10): the fold
         // verdict of this realm (the union over every looker), plus every mover, exactly as a window
@@ -675,7 +713,7 @@ pub(crate) fn emit_realm_frames(
             set.extend(movers.iter().copied());
             set
         });
-        let realms: Vec<RealmSnap> = match &relay_admitted {
+        let mut realms: Vec<RealmSnap> = match &relay_admitted {
             Some(set) => regions.snaps_for(config.realm, head, set.iter().copied()),
             None => regions.authored_realm_snaps(config.realm, head),
         };
@@ -696,10 +734,25 @@ pub(crate) fn emit_realm_frames(
             // fingerprint, so a grandchild's picture change re-ships even when this realm's
             // own statements are unchanged (§5.4's staleness law, up-leg half).
             let interior = build_relay_interior(&relay_held, &verdict.0);
-            let fingerprint = postcard::to_allocvec(&(&realms, &bodies, &interior))
+            // ★ COMPARED WITHOUT THE TICK OF ITS ROWS (F8-13 part (f)): the change test reads what the rows state, as
+            // `look_horizon.md` §3.7 has it, and the re-assert follows the universe clock too. Example: every ship on
+            // the planet is parked, so the planet tells its star system about them twice a second, not at each tick.
+            stamp_rows(&mut realms, UniverseTick(0));
+            let values = postcard::to_allocvec(&(&realms, &bodies, &interior))
                 .expect("closed wire enums serialize infallibly");
-            let current = (parent, fingerprint);
-            if relay_due || relay_ship.0.as_ref() != Some(&current) {
+            stamp_rows(&mut realms, head.at());
+            // ★ ONLY A PICTURE AT REST IS QUIET (F8-13, ADDED after the review of its code; §3.114 item 9 (c)): the
+            // gateway moves a relayed row on by its velocity from the tick of its relay, so a row that states a velocity
+            // needs the relay of each tick. Example: a paused ship stands still with the velocity that it had, 200 m/s.
+            // With a picture each half second it was drawn up to 100 m ahead of its place and back.
+            let at_rest = realms.iter().all(|row| row.pose.vel == DVec3::ZERO);
+            let quiet = relay_ship.0.as_ref().is_some_and(|last| {
+                at_rest
+                    & (last.parent == parent)
+                    & (last.values == values)
+                    & !last.is_over(clock.universe_tick, cadence)
+            });
+            if relay_due | !quiet {
                 let mut statements = vec![vd_wire::session_flow::RelayedStatement::Level {
                     at: clock.universe_tick,
                     rows: realms.clone(),
@@ -722,7 +775,11 @@ pub(crate) fn emit_realm_frames(
                     }),
                 );
                 stats.window_relays_sent += 1;
-                relay_ship.0 = Some(current);
+                relay_ship.0 = Some(RelaySent {
+                    parent,
+                    at: clock.universe_tick,
+                    values,
+                });
             }
         }
     }

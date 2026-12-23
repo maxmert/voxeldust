@@ -539,22 +539,19 @@ pub mod metric_names {
 
     // --- R-4d M4: the io-prod mesh reliability counters (MeshStatsSnapshot). Surfaced so a
     // soak/deploy can alert on a dead ack path (reliable_acked stuck at 0), a contiguity gap
-    // (gap_drop MUST be 0), or a saturated retry buffer / oversize frame (reliable_shed). ---
+    // (gap_drop MUST be 0), or an oversize frame (reliable_shed). ---
 
     /// Counter: snapshot datagrams dropped on a failed transport send (the mesh datagram
     /// hot path could not hand the frame to quinn) — distinct from the MTU-too-large drop.
     pub const DATAGRAMS_DROPPED_SEND_TOTAL: &str = "vd_datagrams_dropped_send_total";
-    /// Counter: RELIABLE inbound messages dropped because the bounded inbox was saturated
-    /// with reliable traffic — a genuine overload ALERT (must stay 0 on a healthy run).
-    pub const INBOUND_DROPPED_RELIABLE_TOTAL: &str = "vd_inbound_dropped_reliable_total";
     /// Counter: UNRELIABLE inbound messages evicted to bound the inbox — by-design
     /// latest-wins back-pressure, not an alert.
     pub const INBOUND_DROPPED_UNRELIABLE_TOTAL: &str = "vd_inbound_dropped_unreliable_total";
     /// Counter: reliable frames dropped by the receiver as belonging to a STALE sender
     /// incarnation (a restarted sender's ledger reset — R-3').
     pub const STALE_INCARNATION_DROP_TOTAL: &str = "vd_stale_incarnation_drop_total";
-    /// Counter: reliable frames dropped by the receiver as belonging to a STALE lane epoch
-    /// (a pre-blip epoch after a redial — R-3').
+    /// Counter: reliable frames dropped by the receiver because an earlier link carried them
+    /// (R-3').
     pub const STALE_EPOCH_DROP_TOTAL: &str = "vd_stale_epoch_drop_total";
     /// Counter: reliable frames the receiver DEDUPED (already delivered — a replay after a
     /// blip re-covered an already-acked tail; benign, R-3').
@@ -562,17 +559,16 @@ pub mod metric_names {
     /// Counter: reliable frames dropped leaving a contiguity GAP (seq > hw+1) — a
     /// MUST-BE-0 alert (the wire epoch keeps it genuinely 0; R-3').
     pub const GAP_DROP_TOTAL: &str = "vd_gap_drop_total";
-    /// Counter: reliable sends SHED at the sender — the retry buffer hit its byte cap
-    /// (dead ack path) or the frame was un-framable (oversize). Nonzero = an ALERT (R-4b/R-4d).
+    /// Counter: reliable sends SHED at the sender — the frame is longer than the longest one that a stream carries.
+    /// Nonzero = an ALERT (R-4d).
     pub const RELIABLE_SHED_TOTAL: &str = "vd_reliable_shed_total";
-    /// Counter: reliable frames RETIRED by an incoming cumulative ack (the retry buffer
-    /// draining). Stuck at 0 while sends flow = a DEAD ACK PATH (R-3'/R-4a).
+    /// Counter: reliable frames RETIRED by an incoming cumulative ack. Stuck at 0 while sends flow = a DEAD ACK PATH
+    /// (R-3').
     pub const RELIABLE_ACKED_TOTAL: &str = "vd_reliable_acked_total";
-    /// Counter: dial-in peers REJECTED because the learned-peer table hit its cap (RLM RG-4). A nonzero value
-    /// is a cap-too-low / peer-churn ALERT — on a demand cluster it would mean a spawned shard's reactive
-    /// greeting was refused and the shard is unreachable. Landed-but-blind on every node until now; the VALUE
-    /// mapping lands in the io-prod mesh-metrics wiring (RG-4a3).
-    pub const LEARNED_PEERS_REJECTED_TOTAL: &str = "vd_learned_peers_rejected_total";
+    /// Counter: clients that this node REFUSED (F8-15a): the gateway serves its full count of clients already, a newer
+    /// connection of the same client is here, or the client took the name of a computer. A steady climb on a gateway is
+    /// the ALERT that it needs a second one beside it.
+    pub const CLIENT_LINKS_REFUSED_TOTAL: &str = "vd_client_links_refused_total";
 
     /// Every registered name (the conformance test iterates this; adding a metric
     /// without listing it here is a review-rejectable defect).
@@ -586,7 +582,6 @@ pub mod metric_names {
         TRANSFERS_IN_FLIGHT,
         DATAGRAMS_DROPPED_TOO_LARGE,
         DATAGRAMS_DROPPED_SEND_TOTAL,
-        INBOUND_DROPPED_RELIABLE_TOTAL,
         INBOUND_DROPPED_UNRELIABLE_TOTAL,
         STALE_INCARNATION_DROP_TOTAL,
         STALE_EPOCH_DROP_TOTAL,
@@ -594,7 +589,7 @@ pub mod metric_names {
         GAP_DROP_TOTAL,
         RELIABLE_SHED_TOTAL,
         RELIABLE_ACKED_TOTAL,
-        LEARNED_PEERS_REJECTED_TOTAL,
+        CLIENT_LINKS_REFUSED_TOTAL,
     ];
 }
 

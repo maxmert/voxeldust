@@ -1666,7 +1666,15 @@ fn arriving_at_a_star_system_lands_on_its_edge_and_shows_its_planets() {
     //   (1) you land ON the boundary you crossed, carrying a position no larger than the realm itself;
     //   (2) standing there, that system's planets are in range — the empty-neighbour-system bug.
     let cfg = vd_physics::worldgen::UniverseConfig::visual_demand(500.0, 0.02);
-    let world = vd_physics::worldgen::WorldView::generated(0, &cfg);
+    // The layer of the star systems says which ones there are. Each shard of this story then boots its own part of the
+    // world, as in the game. (The whole world holds 3.5 million bodies; a test that builds it needs 7 GB of memory.)
+    let world = vd_physics::worldgen::system_layer_view(0, &cfg);
+    let boot = |realm: RealmId| {
+        let held = BTreeSet::from([realm]);
+        let (regions, movers) =
+            vd_physics::worldgen::shard_boot_world(0, &cfg, &held, realm, &held);
+        RealmRegions::new(regions).with_moving_children(vd_physics::motion::motion_fns(movers))
+    };
     let system = world
         .regions()
         .iter()
@@ -1690,25 +1698,11 @@ fn arriving_at_a_star_system_lands_on_its_edge_and_shows_its_planets() {
         .find(|r| Some(r.realm) == system.parent)
         .copied()
         .expect("its parent is in the same world");
-    let held = BTreeSet::from([system.realm]);
-    let regions = RealmRegions::new(world.neighbourhood(&held)).with_moving_children(
-        vd_physics::motion::motion_fns(vd_physics::worldgen::moving_children_for_config(
-            0,
-            &cfg,
-            system.realm,
-        )),
-    );
+    let regions = boot(system.realm);
     // THE SOURCE shard — the one the occupant is leaving, which holds the PARENT realm. It is the only
     // side that can do this conversion, and under the ground rule it is the side that must: it authored
     // where this system sits, so it knows; the system itself does not and never will.
-    let src_held = BTreeSet::from([parent.realm]);
-    let src_regions = RealmRegions::new(world.neighbourhood(&src_held)).with_moving_children(
-        vd_physics::motion::motion_fns(vd_physics::worldgen::moving_children_for_config(
-            0,
-            &cfg,
-            parent.realm,
-        )),
-    );
+    let src_regions = boot(parent.realm);
     let tick_hz = 50.0;
     let tick = UniverseTick(0);
     let extent = system.shape.circumscribed_extent();

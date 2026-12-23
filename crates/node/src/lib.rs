@@ -22,6 +22,7 @@ pub mod app;
 pub mod follower;
 pub mod health;
 pub mod orchestrator;
+pub mod peer_book;
 pub mod rlm_runtime;
 pub mod rlm_spawn;
 pub mod saga_runtime;

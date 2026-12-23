@@ -25,5 +25,9 @@
 
 pub mod admin;
 pub mod gateway;
+pub mod look;
+pub mod scene;
+pub mod still;
+mod tally;
 pub mod tickets;
 pub mod window;

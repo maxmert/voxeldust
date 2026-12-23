@@ -75,9 +75,13 @@ pub struct WasOccupied(pub bool);
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 pub struct WorkInHand(pub bool);
 
-/// The Empty self-report's two inputs, bundled into ONE `SystemParam` (bevy's 16-param ceiling): the "parent has been
-/// told" latch and the work in hand that withholds the report.
-type SelfReport<'w> = (ResMut<'w, WasOccupied>, Res<'w, WorkInHand>);
+/// What the realm says about itself, its inputs bundled into ONE `SystemParam` (bevy's 16-param ceiling): the "parent
+/// has been told" latch, the work in hand that withholds the Empty report, and (★ F8-13) the pause, whose end is a beat.
+type SelfReport<'w> = (
+    ResMut<'w, WasOccupied>,
+    Res<'w, WorkInHand>,
+    Res<'w, crate::stub::pause::RealmPause>,
+);
 
 /// Identity of ONE AoI observer — the key that gives each occupant its OWN per-child hysteresis latch
 /// (VU S0: the cull is now PER-OBSERVER, not a global scalar-min over all occupants). The observers this
@@ -297,7 +301,7 @@ pub(crate) fn evaluate_realm_aoi(
         mut interest_latch,
         mut query_memo,
     ) = sl7;
-    let (mut was_occupied, work_in_hand) = self_report;
+    let (mut was_occupied, work_in_hand, pause) = self_report;
     // Authority gate (verbatim `evaluate_realm_boundaries`): a shard without its realm lease demands
     // nothing — the `realm_fence` is the emitter's authority proof carried on every demand.
     let Some(realm_fence) = authority.0 else {
@@ -330,6 +334,7 @@ pub(crate) fn evaluate_realm_aoi(
         parent.0,
         &mut was_occupied.0,
         work_in_hand.0,
+        pause.resumes_at(clock.local_tick),
         &mut child_liveness.0,
         &mut open_windows,
         &mut verdict.0,
@@ -370,6 +375,8 @@ fn aoi_decide(
     was_occupied: &mut bool,
     // ★ Ruling B91 — a first solve that has not landed: the Empty self-report is withheld while it runs.
     work_in_hand: bool,
+    // ★ F8-13 (the step 1 plan's §3.114 item 9 (f)): whether the realm's pause ended at this tick, which is a beat.
+    resumes: bool,
     // Step 5 slice B — the direct children's SL7 occupancy bits: pruned here on the derived TTL,
     // then folded as one synthetic observer per FRESH bit (SL7's occupied-child proxy).
     child_liveness: &mut BTreeMap<RealmId, ChildLiveEntry>,
@@ -423,7 +430,8 @@ fn aoi_decide(
     // it (`bit_due`, plus the adopt edge — the same expression the shape ship uses, HR3), and the
     // admission head-reads ride it behind the same `aoi_live` gate the parent resolve uses
     // (`heads_due` — one fold, `head_reads_due`).
-    let bit_due = crate::directory::due_this_tick(aoi_recheck_cadence(config), clock.local_tick.0);
+    let bit_due =
+        crate::directory::due_this_tick(aoi_recheck_cadence(config), clock.local_tick.0) | resumes;
     let heads_due = head_reads_due(config, regions, clock);
 
     // VU AoI S2a-2b-i — resolve THIS realm's PARENT node. Periodically HeadRead the parent's directory
@@ -700,10 +708,12 @@ fn aoi_decide(
     // VU AoI S1b — the RENDER route for each DOT observer (a player with a client): its DURABLE id + the
     // gateway to reach it. Only dots receive render deltas; held transients keep realms warm (lifecycle) but
     // have no client to draw. Each dot's LEVEL set is accumulated below and diffed into one delta per dot.
+    // ★ F8-13 (the step 1 plan's §3.114 part (b)): a paused copy keeps its route, as it keeps its place among the
+    // observers (`speaks_for`), so a resume takes no realm out of its window.
     let render_routes: BTreeMap<ObserverId, (AccountId, NodeId)> = dots
         .0
         .iter()
-        .filter(|(_, d)| d.authority.simulates())
+        .filter(|(_, d)| d.authority.holds())
         .map(|(s, d)| (ObserverId::Dot(*s), (d.account, d.gateway)))
         .collect();
     // THE WINDOW LANE (§2.9 step 5) — the per-observer `next_in` transitions, accumulated as IDS
@@ -1184,7 +1194,7 @@ pub(crate) fn retain_child_live(
     cl: vd_wire::intershard::ChildLive,
     now: TickId,
     home: NodeId,
-    (child_nodes, owed): (&ChildRealmNodes, &crate::stub::lineage::LineageOwed),
+    (child_nodes, owed): (&ChildRealmNodes, &mut crate::stub::lineage::LineageOwed),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {

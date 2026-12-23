@@ -325,10 +325,12 @@ impl StubConfig {
 
 /// The ledger's backward window, in ticks: wide enough that every message-carried instant a lane can
 /// legitimately ask for is still retained — the hand-off hold window (a retained ghost's stamp is at
-/// most `handoff_hold_ttl_ticks` old) and the relay retain TTL (an observed-interior row is pruned
-/// past it), plus ONE tick for the held moving transients' stamp-lags-by-one shape (★ S1.8: the
-/// realm's law steps them AFTER the containment scan reads them; a thing at rest is never scanned).
-/// Derived, never a magic number.
+/// most `handoff_hold_ttl_ticks` old) and the retain TTL of the words this realm keeps
+/// ([`retain_ttl_ticks`]), plus ONE tick for the held moving transients' stamp-lags-by-one shape
+/// (★ S1.8: the realm's law steps them AFTER the containment scan reads them; a thing at rest is never
+/// scanned). A held picture lives one beat longer ([`relay_ttl_ticks`], F8-13), and nothing asks the
+/// ledger for its instant: this realm forwards it sealed, and the gateway places it by the window's own
+/// levels. Derived, never a magic number.
 pub(crate) fn placement_window_ticks(config: &StubConfig) -> u32 {
     u32::try_from(
         u64::from(config.handoff_hold_ttl_ticks)
@@ -394,6 +396,16 @@ pub(crate) fn retain_ttl_ticks(config: &StubConfig) -> u64 {
     ))
     .max(RETAIN_TTL_CADENCE_BEATS * aoi_recheck_cadence(config) + 1)
     .max(RETAIN_TTL_FLOOR)
+}
+
+/// ★ THE LIFE OF A HELD PICTURE, a tick COUNT (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9
+/// (d)): [`retain_ttl_ticks`] and one beat more. A child whose picture is at rest sends it up once in each beat
+/// (F8-13 part (f)), so when its shard stops, up to one beat is over already. The one beat more leaves the full time of
+/// the older limit for the stop itself: two beats and a tick, as when a picture came at each tick. 31 ticks at 20 Hz, 76
+/// at 50 Hz. The gateway's own limit is derived the same way (`WindowTuning::look_ttl_ticks`). Example: a planet's
+/// computer stops for one second; its star system still holds the planet's picture when it speaks again.
+pub(crate) fn relay_ttl_ticks(config: &StubConfig) -> u64 {
+    retain_ttl_ticks(config) + aoi_recheck_cadence(config)
 }
 
 /// ★ THE STICK'S LIFE, a tick COUNT (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (b); D-PHYS-1 (jjjjjj), N12):

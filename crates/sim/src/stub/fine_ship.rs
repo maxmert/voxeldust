@@ -30,6 +30,7 @@
 //! planet's shard names the 128 m tiles both read, solves the missing ones, and answers each tile's levels 5, 4, … down
 //! to the finest either reads into the gateway's cache; the gateway hands each of them the levels its own distance reads.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -42,12 +43,12 @@ use super::config::{ttl_alive, window_ttl_ticks};
 use super::exterior::RealmStore;
 use super::{RealmAuthority, StubConfig, StubStats};
 use crate::io::{Bytes, Store};
-use crate::runtime::{ClockSample, OutboundBox};
+use crate::runtime::{ClockSample, OutboundBox, bulk_weight};
 
 /// ★ THE PACE: how many bytes one tick answers to one gateway — 256 KiB a tick, 5 MiB a second at twenty ticks, beside the
 /// artifact's own tiles. In BYTES, not parts (ruling B88): a far tile's coarse level is one small part, and a pace of
 /// eight parts a tick spent a whole tick on eight such parts. A stated pace, never a cap: every part arrives, and at least
-/// one goes every tick.
+/// one goes every tick in which the lane toward the gateway has room (★ F8-15a, [`OutboundBox::bulk_room`]).
 pub const FINE_BYTES_PER_TICK: usize = 256 * 1024;
 
 /// A fine tile's name on this side of the seam: its fine level's number (the record's `level` byte: 1 the 128 m level, 2
@@ -138,18 +139,20 @@ impl FineGateway {
     }
 }
 
-/// ★ ONE TICK'S ANSWERS to one gateway: up to [`FINE_BYTES_PER_TICK`] of `named`'s levels the gateway lacks — at least one
-/// part — the record on its way first, then [`next_record`]'s. Each part goes through `send`; returns the records finished.
+/// ★ ONE TICK'S ANSWERS to one gateway: up to [`FINE_BYTES_PER_TICK`] of `named`'s levels the gateway lacks, while the
+/// lane toward it has room (`room`, which `send` lowers with each part) — the record on its way first, then
+/// [`next_record`]'s. Each part goes through `send`; returns the records finished.
 fn answer(
     source: &dyn FineTiles,
     named: &[(FineName, u8)],
     sent: &mut BTreeMap<FineName, u8>,
     current: &mut Option<(FineName, u8, usize)>,
+    room: &Cell<usize>,
     send: &mut dyn FnMut(Bytes),
 ) -> u64 {
     let mut budget = FINE_BYTES_PER_TICK;
     let mut finished = 0u64;
-    while budget > 0 {
+    while (budget > 0) & (room.get() > 0) {
         let Some((tile, level, from)) = current.take().or_else(|| next_record(source, named, sent))
         else {
             break;
@@ -158,7 +161,7 @@ fn answer(
             continue;
         };
         let mut to = from;
-        while (to < parts.len()) & (budget > 0) {
+        while (to < parts.len()) & (budget > 0) & (room.get() > 0) {
             budget = budget.saturating_sub(parts[to].len());
             send(parts[to].clone());
             to += 1;
@@ -249,8 +252,13 @@ pub(crate) fn emit_fine(
         return;
     };
     // ★ THE ANSWERS: each gateway's named tiles to its cache for this realm, one level a record, the coarsest first.
+    // ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)): the three kinds of answers of one tick share what
+    // the lane toward the gateway takes, in their order. What finds no room stays where it is, and the next ticks go
+    // on.
     for (gateway, g) in &mut wants.2 {
+        let room = Cell::new(outbox.bulk_room(*gateway));
         let mut send = |part: Bytes| {
+            room.set(room.get().saturating_sub(bulk_weight(part.len())));
             super::artifact_ship::push_bulk(
                 &mut outbox,
                 *gateway,
@@ -260,14 +268,15 @@ pub(crate) fn emit_fine(
             );
             stats.fine_parts_sent += 1;
         };
-        let finished = answer(source, &g.named, &mut g.sent, &mut g.current, &mut send);
+        let record = (&mut g.sent, &mut g.current);
+        let finished = answer(source, &g.named, record.0, record.1, &room, &mut send);
         // ★ THE FAR RECORD (ruling B116 part 2; B398's far ground): the realm's record once to each gateway from the moment it
         // exists, its parts in order, PACED by bytes, at least one a tick. MEASURED 2026-12-14: the far ground's 5.5 MB in one
         // tick (172 parts) passed the transport's 4 MB retry buffer (B263's limit) and never reached a gateway — the list of
         // 300 KB it replaced had always fitted.
         if let Some(parts) = source.far_lakes() {
             let mut budget = FAR_BYTES_PER_TICK;
-            while g.far_next < parts.len() {
+            while (g.far_next < parts.len()) & (room.get() > 0) {
                 let part = parts[g.far_next].clone();
                 let len = part.len();
                 if len > budget && budget < FAR_BYTES_PER_TICK {
@@ -285,7 +294,7 @@ pub(crate) fn emit_fine(
             for (piece, parts) in source.plants(tile, need, &g.views) {
                 let next = g.plants_sent.entry((tile, piece)).or_insert(0);
                 while *next < parts.len() {
-                    if budget == 0 {
+                    if (budget == 0) | (room.get() == 0) {
                         break 'tiles;
                     }
                     let part = parts[*next].clone();

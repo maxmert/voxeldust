@@ -22,7 +22,7 @@ use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, WeatherStatement};
 use vd_wire::session_flow::GatewayToShard;
 
-use super::routing::{push_control, push_to_shard};
+use super::routing::{push_bulk, push_to_shard};
 use super::{GatewaySessions, GatewayStats, SessionPhase};
 
 /// ★ The minor a session must have negotiated to read a weather statement (`BulkMsg::WeatherStatement`, minor 44).
@@ -76,15 +76,9 @@ fn drawn_with_air(sessions: &GatewaySessions) -> BTreeMap<SessionId, BTreeSet<Re
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        // The charter is the parent's statement spliced into the realm's look (ruling B140): read off the composed look.
-        let realms: BTreeSet<RealmId> = super::artifact::drawn_realms(session)
-            .filter(|realm| {
-                super::artifact::composed_look_in(&sessions.windows, *realm)
-                    .and_then(|bag| vd_core::look::charter_of_bag(&bag).ok().flatten())
-                    .is_some_and(|c| c.flags & vd_core::look::CHARTER_FLAG_HAS_AIR != 0)
-            })
-            .collect();
-        out.insert(*sid, realms);
+        // The charter is the parent's statement spliced into the realm's look (ruling B140): read off the look that the
+        // client was told (F8-15c), once for each look.
+        out.insert(*sid, session.scene.aired().iter().copied().collect());
     }
     out
 }
@@ -133,7 +127,8 @@ pub(crate) fn serve_weather(
             if sessions.weather_sent.get(&(*sid, *realm)) == Some(&mark) {
                 continue;
             }
-            push_control(
+            // One short message for each statement, so it asks for no room.
+            push_bulk(
                 outbox,
                 session.client,
                 &ServerControlMsg::ArtifactPart {

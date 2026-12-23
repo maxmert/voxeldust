@@ -20,7 +20,7 @@ use vd_core::pose::FrameRef;
 use vd_wire::channels::SubId;
 
 use crate::interp::RenderPose;
-use crate::net::ClientPhase;
+use crate::net::{ClientPhase, CloseCause};
 use crate::realm_scene::RealmScene;
 use crate::realm_view::RealmView;
 use crate::render_clock::RenderClock;
@@ -75,6 +75,9 @@ pub struct RenderSnapshot {
     sky_anchor: Option<vd_core::pose::StampedPose>,
     /// The anchor's track, sampled at the render cursor (see `sky_anchor_at`).
     sky_anchor_track: Option<crate::interp::EntityTrack>,
+    /// Why the session ended; `None` while it goes on. The core's last snapshot carries it to the window
+    /// ([`RenderSnapshot::closing_words`]).
+    close_cause: Option<CloseCause>,
 }
 
 /// The sky, as the renderer receives it (S11): the rows, and the generation that identifies them.
@@ -301,7 +304,26 @@ impl RenderSnapshot {
             origin: None,
             sky_anchor: None,
             sky_anchor_track: None,
+            close_cause: None,
         }
+    }
+
+    /// The same snapshot, carrying why the session ended.
+    #[must_use]
+    pub fn with_close_cause(mut self, cause: Option<CloseCause>) -> RenderSnapshot {
+        self.close_cause = cause;
+        self
+    }
+
+    /// ★ WHAT THE WINDOW TELLS THE PLAYER WHEN THE SESSION ENDED (ruling PH83; the step 1 plan's §3.118 item 3 (p)):
+    /// the cause as a text. `None` while the session goes on, and where the player left: nobody has to tell them.
+    ///
+    /// **Example.** The player's network fails for half a minute. The last picture stays in the window with the words
+    /// "the connection to the gateway ended; log in again to come back".
+    #[must_use]
+    pub fn closing_words(&self) -> Option<String> {
+        let cause = self.close_cause.as_ref()?;
+        (*cause != CloseCause::Left).then(|| cause.to_string())
     }
 
     /// The same snapshot, carrying the sky the client holds (S11).

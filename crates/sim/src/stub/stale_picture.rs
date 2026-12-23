@@ -8,7 +8,7 @@
 //! (the copy is lawful then).
 //!
 //! THE RULE: a picture copy asks for its thing's head at the renewal beat, once in each period of the max self-fence
-//! grace from its own start tick plus that grace ([`picture_head_reads`]). At a head that names another holder with no
+//! grace from its own start tick plus that grace ([`asks_at_beat`]). At a head that names another holder with no
 //! lock, a picture copy starts its life as a tombstone where the head's fence is newer than the copy's own (a newer
 //! holder), or where the head's fence is the copy's own and its record ran past its reassign deadline (a lapsed
 //! registrar) ([`picture_at_head`]). F7-9's end removes it W ticks later where it is still the same. A crossing that lands
@@ -23,19 +23,17 @@
 //! ((cc), P7). System 7's copy of the player asks for the player's head 5 s after its demote and again every 5 s. When the
 //! galaxy's record has run past its reassign deadline, the copy becomes a tombstone, and it leaves 256 ticks later.
 //!
-//! Cost: no byte a copy (the schedule reads the copy's own start tick); one test of each copy at each renewal beat, in a
-//! pass of its own beside the beat's other passes over the book (the renewals, F7-6's silent reads; MEASURED about 3 ns a
-//! copy with nothing due, G-PICTURE-COST); one ask and its reply for each picture copy in each period of the max grace.
-//! Crash: all of it is in RAM with the book, and a restart drops it; a lost ask or answer is asked again in the next
-//! period.
+//! Cost: no byte a copy (the schedule reads the copy's own start tick); one test of each copy at each renewal beat, in
+//! the beat's one pass over the book (★ F8-13; before it a pass of its own, MEASURED about 3 ns a copy with nothing
+//! due, G-PICTURE-COST); one ask and its reply for each picture copy in each period of the max grace. Crash: all of it
+//! is in RAM with the book, and a restart drops it; a lost ask or answer is asked again in the next period.
 
 use crate::authority::Authority;
 use crate::runtime::ClockSample;
 use crate::stub::waiting::{TombState, Tombstones};
-use crate::stub::{CopyBook, Dot, Dots, HandoffHolds, HoldRole, StubConfig, StubStats};
-use std::collections::BTreeSet;
+use crate::stub::{Dot, Dots, HandoffHolds, HoldRole, StubConfig, StubStats};
 use vd_core::{EntityId, SessionId, TickId};
-use vd_wire::seams::directory::{DirectoryKey, DirectoryOp, OwnerRecord};
+use vd_wire::seams::directory::OwnerRecord;
 
 /// ★ WHETHER `dot`, THE COPY OF `session`, IS A PICTURE COPY (§3.107 item 3 (a)): a retained ghost (granted, not departing,
 /// past genesis; `ghost::is_retained_ghost`) that adopts nothing, whose hold as the source is closed (it is drawn no more),
@@ -80,40 +78,28 @@ fn since_of(authority: &Authority) -> Option<TickId> {
     }
 }
 
-/// ★ THE ASKS AT A RENEWAL BEAT (§3.107 item 3 (a)): each thing with a picture copy here that is due at the local tick
-/// `now` is asked for once (`HeadRead { Entity }`), counted by `picture_heads_asked`. One pass over the book at the beat,
-/// beside the beat's own passes for the renewals and F7-6's silent reads. A paused realm holds no lease, so its beat does
-/// not run and it asks nothing.
+/// ★ THE ASK AT A RENEWAL BEAT (§3.107 item 3 (a)): the thing of a picture copy that is due at the local tick `now`;
+/// the beat asks for each such thing once (`HeadRead { Entity }`), counted by `picture_heads_asked`. ★ F8-13 (ruling
+/// PH83; the step 1 plan's §3.114 part (c)): one copy's question; the beat's one pass over the book asks it
+/// (`crate::stub::beat`). A paused realm holds no lease, so its beat does not run and it asks nothing.
 ///
 /// **Example.** A player stands still 3 m inside System 7 after it walked in from the planet. At each fifth second after
 /// the planet's demote, the planet's shard asks once for the player's head.
-pub(crate) fn picture_head_reads(
-    book: &CopyBook,
-    tombs: &Tombstones,
+pub(crate) fn asks_at_beat(
+    session: SessionId,
+    dot: &Dot,
     holds: &HandoffHolds,
-    config: &StubConfig,
+    tombs: &Tombstones,
     now: TickId,
-    stats: &mut StubStats,
-) -> Vec<DirectoryOp> {
+    config: &StubConfig,
+) -> Option<EntityId> {
     let (grace, interval) = (
         config.max_self_fence_grace_ticks,
         config.lease_renew_interval_ticks,
     );
-    let things: BTreeSet<EntityId> = book
-        .iter()
-        .filter(|(session, dot)| {
-            is_picture_copy(dot, **session, holds, tombs)
-                & since_of(&dot.authority).is_some_and(|since| is_due(since, now, grace, interval))
-        })
-        .map(|(_, dot)| dot.entity)
-        .collect();
-    stats.picture_heads_asked += things.len() as u64;
-    things
-        .into_iter()
-        .map(|entity| DirectoryOp::HeadRead {
-            key: DirectoryKey::Entity(entity),
-        })
-        .collect()
+    let asks = is_picture_copy(dot, session, holds, tombs)
+        & since_of(&dot.authority).is_some_and(|since| is_due(since, now, grace, interval));
+    asks.then_some(dot.entity)
 }
 
 /// ★ THE ANSWER (§3.107 item 3 (b)): at the head `record` of `entity`, which names another holder, each picture copy of

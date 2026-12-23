@@ -191,9 +191,16 @@ pub(crate) fn handing_over(holds: &HandoffHolds, entity: EntityId, now: TickId, 
 /// DELETED, Step 5 slice D). Deriving them from one predicate is what stops a realm reporting itself
 /// empty in the same tick its bit still says someone is here.
 ///
+/// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (b); D-PHYS-1 (ffffffff)): A PAUSED COPY COUNTS TOO
+/// ([`Authority::holds`](crate::authority::Authority::holds)). After a resume the realm holds each paused player, and
+/// the player's own head has not answered yet. Before F8-13 such a player looked at nothing and occupied nothing for
+/// that round trip, so a realm that held only paused players reported itself empty (ruling PH52: a realm that holds a
+/// player never stops). Example: System 7 holds one player and comes back after an outage of 6 s; it never reports
+/// `Empty`, and the player's window keeps each planet that it held.
+///
 /// Bitwise `|`, never `||` — both operands' false arms stay coverable (HR5). At a disarmed budget the
-/// right operand is constant-false and this reduces to the old `simulates()` filter exactly.
+/// right operand is constant-false and this reduces to the copies that this shard holds.
 #[must_use]
 pub(crate) fn speaks_for(holds: &HandoffHolds, d: &Dot, now: TickId, ttl: u32) -> bool {
-    d.authority.simulates() | handing_over(holds, d.entity, now, ttl)
+    d.authority.holds() | handing_over(holds, d.entity, now, ttl)
 }

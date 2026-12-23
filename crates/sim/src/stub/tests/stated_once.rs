@@ -1,0 +1,454 @@
+//! ★ F8-13, A STATEMENT THAT GOES OUT ON A CHANGE IS COMPARED WITHOUT ITS TICK (ruling PH83; the step 1 plan's §3.114
+//! part (f), gate 13; D-PHYS-1 (hhhhhhhh)). Each row of a level carries the tick of its book. The static roster of a
+//! window and the relay to the parent compared their rows with that tick inside, so while the universe clock ran each
+//! of them went out at each tick. The older gates of both lanes hold the universe tick, so they could not see it. Each
+//! prediction was written before its run (§3.114 item 4).
+//!
+//! **Example.** A planet holds one city and one parked ship, and a player stands there for an hour. The planet's shard
+//! says once where the city is, and it tells its star system twice a second what the planet's picture holds.
+
+use super::containment::drive_hull;
+use super::pause::{BERTH, hull};
+use super::*;
+use crate::stub::authored::MovingChildren;
+
+/// The rig's beat (ticks): the re-check, the gateway's keep-alive and the relay's re-assert.
+const BEAT: u64 = 10;
+
+/// The first tick of a run, and the universe's tick then.
+const START: u64 = 2;
+const UNIVERSE_AT_START: u64 = 102;
+
+/// The shard of the realm's parent.
+const UP: NodeId = NodeId(40);
+
+/// The window of the players inside the realm.
+const WINDOW: WindowId = WindowId(1);
+
+/// One tick of the rig: its local tick, the universe's tick and the inbound.
+fn step(
+    rig: &mut Rig,
+    local: u64,
+    universe: u64,
+    inbound: Vec<Inbound>,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    let mut clock = rig.world.resource_mut::<ClockSample>();
+    clock.local_tick = TickId(local);
+    clock.universe_tick = UniverseTick(universe);
+    rig.tick(inbound)
+}
+
+/// The realm's forest: a city that never moves, its centre at `city`, and a ship at its berth.
+fn forest(city: DVec3) -> RealmRegions {
+    RealmRegions::new(vec![
+        root_region(),
+        region(PARENT_REALM, Some(ROOT_REALM), DVec3::ZERO, 100_000.0),
+        region(OWN_REALM, Some(PARENT_REALM), DVec3::ZERO, 1000.0),
+        region(OTHER_REALM, Some(OWN_REALM), city, 100.0),
+        region(hull(), Some(OWN_REALM), BERTH, 20.0),
+    ])
+    .with_own_realm(OWN_REALM)
+}
+
+/// Park the ship at its berth: it rests.
+fn park(rig: &mut Rig) {
+    drive_hull(rig, hull(), DVec3::ZERO, DVec3::ZERO);
+    rig.world
+        .resource_mut::<MovingChildren>()
+        .integrator_mut()
+        .rest(hull());
+}
+
+/// A shard of the kind `kind` that holds its realm, with a city, a parked ship on its lease and its parent's node
+/// known.
+fn quiet_rig(kind: NodeKind) -> Rig {
+    quiet_rig_at(kind, 1.0 / 20.0, BEAT)
+}
+
+/// [`quiet_rig`] at a step of `tick_dt_s` seconds and a beat of `beat` ticks.
+fn quiet_rig_at(kind: NodeKind, tick_dt_s: f64, beat: u64) -> Rig {
+    let mut rig = Rig::with_config_and_kind(
+        StubConfig {
+            realm_recheck_interval: beat,
+            tick_dt_s,
+            ..config()
+        },
+        kind,
+    );
+    rig.grant_realm();
+    *rig.world.resource_mut::<RealmRegions>() = forest(WINDOW_CHILD_CENTER);
+    rig.world.insert_resource(ParentRealmNode(Some(UP)));
+    rig.world
+        .resource_mut::<ExteriorAuthority>()
+        .0
+        .insert(hull(), Fence(1));
+    park(&mut rig);
+    rig
+}
+
+/// The gateway's keep-alive for the window; it states the digest of the roster `held` that it holds.
+fn keep_alive(held: Option<&Vec<RealmSnap>>) -> Inbound {
+    wire_msg(
+        GATEWAY,
+        MsgClass::Control,
+        &GatewayToShard::WindowOpen {
+            window: WINDOW,
+            scope: WindowScope::Occupants,
+            static_held: held.map(|rows| {
+                crate::stub::relay::statement_digest(
+                    &postcard::to_allocvec(rows).expect("the rows encode"),
+                )
+            }),
+        },
+    )
+}
+
+/// What the lanes said over some ticks: the tick and the rows of each roster, the ticks of the relays, and how many
+/// frames the window got.
+#[derive(Default)]
+struct Said {
+    rosters: Vec<(u64, Vec<RealmSnap>)>,
+    relays: Vec<u64>,
+    frames: usize,
+}
+
+impl Said {
+    /// Add what `sent` says, at the count `at`.
+    fn hear(&mut self, at: u64, sent: &[(NodeId, MsgClass, Vec<u8>)]) {
+        self.rosters.extend(
+            window_static_rows(sent)
+                .into_iter()
+                .map(|(_, _, rows)| (at, rows)),
+        );
+        self.relays.extend(window_relays(sent).iter().map(|_| at));
+        self.frames += window_frames(sent).len();
+    }
+
+    /// The rows of the newest roster.
+    fn newest(&self) -> Option<&Vec<RealmSnap>> {
+        self.rosters.last().map(|(_, rows)| rows)
+    }
+
+    /// The ticks of the rosters.
+    fn roster_ticks(&self) -> Vec<u64> {
+        self.rosters.iter().map(|(at, _)| *at).collect()
+    }
+}
+
+/// The city's x in the realm's frame (m) and the row's tick, in a roster of the city alone.
+fn city_of(rows: &[RealmSnap]) -> Vec<(RealmId, f64, UniverseTick)> {
+    rows.iter()
+        .map(|row| {
+            let at = row
+                .pose
+                .pos
+                .delta_m(LatticePos::ORIGIN, row.pose.frame.tier());
+            (row.realm, at.x, row.pose.universe_tick)
+        })
+        .collect()
+}
+
+/// ★ G-STATED-ONCE (i) to (iii) (§3.114 gate 13; written before its run): one window is open, and the universe clock
+/// moves one tick at each step.
+/// - (i) Over 100 ticks, with a keep-alive at each 10th that states the digest of the roster that the gateway holds: 1
+///   roster, 11 relays (the first one, and one at each beat of 10 ticks) and 100 frames.
+/// - (ii) A keep-alive that states no digest brings the roster once, with the tick of that statement. Then the city
+///   stands 10 m farther: one roster at that tick, with the new place.
+/// - (iii) The ship flies for 20 ticks: a relay at each of them, and no roster.
+///
+/// On two shard kinds (HR4). Predicted on the scaffold: FAILS at (i) (100 rosters and 100 relays).
+///
+/// **Example.** A player walks in the city for five seconds. Before F8-13 the planet said 250 times where the city is.
+#[test]
+fn g_stated_once_a_city_and_a_parked_ship_are_stated_on_a_change_while_the_clock_runs() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut rig = quiet_rig(kind);
+        let universe = |local: u64| UNIVERSE_AT_START + local - START;
+        // (i) The hundred ticks.
+        let mut said = Said::default();
+        for local in START..START + 100 {
+            let beat = (local - START).is_multiple_of(BEAT);
+            let inbound: Vec<Inbound> = beat
+                .then(|| keep_alive(said.newest()))
+                .into_iter()
+                .collect();
+            let sent = step(&mut rig, local, universe(local), inbound);
+            said.hear(local, &sent);
+        }
+        let beats: Vec<u64> = std::iter::once(START)
+            .chain((START + 1..START + 100).filter(|local| local.is_multiple_of(BEAT)))
+            .collect();
+        assert_eq!(
+            (said.roster_ticks(), &said.relays, said.frames),
+            (vec![START], &beats, 100),
+            "{name} (i): (the ticks of the rosters, the ticks of the relays, the frames)"
+        );
+        assert_eq!(
+            beats.len(),
+            11,
+            "{name}: the first relay and one at each beat"
+        );
+        // (ii) A gateway that holds nothing, then a city that stands 10 m farther.
+        let mut again = Said::default();
+        let empty_handed = START + 100;
+        let moved = empty_handed + 5;
+        for local in empty_handed..moved + 5 {
+            let mut inbound = Vec::new();
+            if local == empty_handed {
+                inbound.push(keep_alive(None));
+            }
+            if local == moved {
+                *rig.world.resource_mut::<RealmRegions>() =
+                    forest(WINDOW_CHILD_CENTER + DVec3::X * 10.0);
+            }
+            let sent = step(&mut rig, local, universe(local), inbound);
+            again.hear(local, &sent);
+        }
+        assert_eq!(
+            again
+                .rosters
+                .iter()
+                .map(|(at, rows)| (*at, city_of(rows)))
+                .collect::<Vec<_>>(),
+            [
+                (empty_handed, WINDOW_CHILD_CENTER.x),
+                (moved, WINDOW_CHILD_CENTER.x + 10.0)
+            ]
+            .map(|(at, x)| (at, vec![(OTHER_REALM, x, UniverseTick(universe(at)))]))
+            .to_vec(),
+            "{name} (ii): the tick of each roster and its city (the realm, its x, the row's tick)"
+        );
+        // (iii) The ship flies.
+        drive_hull(&mut rig, hull(), DVec3::ZERO, DVec3::X);
+        let flight = moved + 5..moved + 25;
+        let mut flown = Said::default();
+        for local in flight.clone() {
+            let beat = local.is_multiple_of(BEAT);
+            let inbound: Vec<Inbound> = beat
+                .then(|| keep_alive(again.newest()))
+                .into_iter()
+                .collect();
+            let sent = step(&mut rig, local, universe(local), inbound);
+            flown.hear(local, &sent);
+        }
+        assert_eq!(
+            (flown.roster_ticks(), flown.relays),
+            (vec![], flight.collect::<Vec<u64>>()),
+            "{name} (iii): (the ticks of the rosters, the ticks of the relays) while the ship flies"
+        );
+    }
+}
+
+/// ★ G-STATED-ONCE (iv) (§3.114 gate 13; written before its run): the shard runs at a third of its rate, so the
+/// universe clock moves 3 ticks at each step, and the ship is parked. After the first relay the next ones come at the
+/// steps 4, 8, 12, 16, 18, 22, 26, 28, 32, 36 and 38 of 40: one universe beat after the last one at the latest step,
+/// and at the shard's own beat. So no two of them are more than 12 universe ticks apart, and the parent, which drops a
+/// relay after three beats and one tick, holds one at each tick. On two shard kinds (HR4). Predicted on the scaffold:
+/// FAILS (a relay at each step).
+///
+/// **Example.** The galaxy's computer is so busy that its shard runs at a third of its rate. The universe's shard still
+/// hears of the galaxy's star systems each half second, and not each second and a half.
+#[test]
+fn g_stated_once_a_slow_shard_says_its_quiet_picture_again_at_the_universe_clocks_beat() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut rig = quiet_rig(kind);
+        let mut said = Said::default();
+        for n in 0..=40 {
+            let sent = step(&mut rig, START + n, UNIVERSE_AT_START + 3 * n, vec![]);
+            said.hear(n, &sent);
+        }
+        assert_eq!(
+            said.relays,
+            vec![0, 4, 8, 12, 16, 18, 22, 26, 28, 32, 36, 38],
+            "{name}: the steps at which the relay went out"
+        );
+        let widest = said
+            .relays
+            .windows(2)
+            .map(|pair| 3 * (pair[1] - pair[0]))
+            .max();
+        assert_eq!(widest, Some(12), "{name}: the widest gap (universe ticks)");
+    }
+}
+
+/// The relays that `sent` carries to the parent: the realm's name in each of them.
+fn relayed_as(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<RealmCoord> {
+    window_relays(sent)
+        .into_iter()
+        .map(|(_, relay)| relay.child)
+        .collect()
+}
+
+/// ★ G-RELAY-NEW-HOUSE (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (b), written before
+/// its run): the realm stated its quiet picture at tick 2. At tick 5 its parent states a lineage, so the realm has
+/// another name: the picture goes out again at that tick, under the new name. At tick 7 the same parent states the same
+/// lineage once more (a parent whose new life holds no picture of its children): the picture goes out at once again.
+/// Then it goes out at the beat at tick 10 alone. On two shard kinds (HR4). Predicted before the cure: FAILS (the
+/// ticks 2 and 10 alone: the memo did not know of the new name).
+///
+/// **Example.** A ship flies from System 7 into the galaxy. The galaxy refuses each picture that still names System 7
+/// as the ship's house. When the galaxy tells the ship its new name, the ship's picture reaches the galaxy at once, not
+/// half a second later, so a player who watches from the galaxy sees the ship's inside without a gap.
+#[test]
+fn g_relay_new_house_a_realm_that_moved_house_says_its_quiet_picture_again_at_once() {
+    let old = config().own_coord;
+    let moved = child_coord_of(ROOT_REALM, OWN_REALM);
+    assert_ne!(old, moved, "precondition: the statement renames the realm");
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut rig = quiet_rig(kind);
+        let mut said = Vec::new();
+        for local in START..=BEAT + 2 {
+            let told = (local == 5) | (local == 7);
+            let inbound: Vec<Inbound> = told
+                .then(|| {
+                    wire_msg(
+                        UP,
+                        MsgClass::Saga,
+                        &InterShardFlow::LineageStated(vd_wire::intershard::LineageStated {
+                            child: moved.clone(),
+                            parent_fence: Fence(3),
+                            at: UniverseTick(UNIVERSE_AT_START),
+                        }),
+                    )
+                })
+                .into_iter()
+                .collect();
+            let sent = step(&mut rig, local, UNIVERSE_AT_START + local, inbound);
+            said.extend(relayed_as(&sent).into_iter().map(|coord| (local, coord)));
+        }
+        assert_eq!(
+            said,
+            vec![
+                (START, old.clone()),
+                (5, moved.clone()),
+                (7, moved.clone()),
+                (BEAT, moved.clone())
+            ],
+            "{name}: the tick of each relay and the name that the realm has in it"
+        );
+    }
+}
+
+/// ★ G-RELAY-MOVING-ROW (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (c), written before
+/// its run): a ship that flies at 1 m/s is paused, so no pass steps it and its row says the same place and the same
+/// velocity at each tick. The gateway moves a relayed row on by its velocity from the tick of its relay, so the relay
+/// goes out at each of the seven ticks 2 to 8 while the ship is paused. Then the ship rests: the relay goes out once at
+/// tick 9 (the ship's velocity is nought now) and at the beat at tick 10 alone, up to tick 15. On two shard kinds (HR4).
+/// Predicted before the cure: FAILS (no relay at the ticks 4 to 8). RUN: FAILED, with none at the ticks 3 to 8 (the
+/// prediction FAILED AS WRITTEN at tick 3).
+///
+/// **Example.** The galaxy resumes after an outage, and the head of a ship that flew at 200 m/s does not come. With a
+/// picture each half second the gateway draws the ship 100 m ahead of its place, and back at the next picture. With a
+/// picture at each tick it stands 10 to 20 m ahead of its place and does not jump.
+#[test]
+fn g_relay_moving_row_a_row_with_a_velocity_is_never_quiet() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut rig = quiet_rig(kind);
+        drive_hull(&mut rig, hull(), DVec3::ZERO, DVec3::X);
+        rig.world
+            .resource_mut::<MovingChildren>()
+            .pause_child(hull(), Fence(1));
+        let place = |rig: &Rig| {
+            rig.world
+                .resource::<MovingChildren>()
+                .motion_of(hull())
+                .expect("the ship is held")
+                .place()
+        };
+        let stood = place(&rig);
+        let mut relays = Vec::new();
+        for local in START..=8 {
+            let sent = step(&mut rig, local, UNIVERSE_AT_START + local, vec![]);
+            relays.extend(relayed_as(&sent).iter().map(|_| local));
+        }
+        assert_eq!(place(&rig), stood, "{name}: the paused ship stands");
+        assert_eq!(
+            relays,
+            (START..=8).collect::<Vec<u64>>(),
+            "{name}: the ticks of the relays while a paused ship's row has a velocity"
+        );
+        park(&mut rig);
+        let mut rests = Vec::new();
+        for local in 9..=15 {
+            let sent = step(&mut rig, local, UNIVERSE_AT_START + local, vec![]);
+            rests.extend(relayed_as(&sent).iter().map(|_| local));
+        }
+        assert_eq!(
+            rests,
+            vec![9, BEAT],
+            "{name}: the ticks of the relays when the ship rests"
+        );
+    }
+}
+
+/// The shard of the realm's child in G-RELAY-HITCH.
+const DOWN: NodeId = NodeId(67);
+
+/// How many ticks after its arrival the realm still holds the picture that its child sent up once, on a shard of the
+/// kind `kind` with `tick_hz` ticks in a second and a beat of `beat` ticks.
+fn held_for(kind: NodeKind, tick_hz: u32, beat: u64) -> u64 {
+    let mut rig = quiet_rig_at(kind, 1.0 / f64::from(tick_hz), beat);
+    rig.world
+        .insert_resource(ChildRealmNodes([(OTHER_REALM, DOWN)].into()));
+    let picture = wire_msg(
+        DOWN,
+        MsgClass::Saga,
+        &InterShardFlow::WindowRelay(vd_wire::intershard::WindowRelay {
+            child: child_coord_of(OWN_REALM, OTHER_REALM),
+            realm_fence: Fence(1),
+            own: vd_wire::session_flow::seal_relay_statements(&[]),
+            interior: Vec::new(),
+        }),
+    );
+    let _ = step(&mut rig, START, UNIVERSE_AT_START, vec![picture]);
+    let holds = |rig: &Rig| {
+        rig.world
+            .resource::<RelayHeld>()
+            .statements_for(OTHER_REALM)
+            .is_some()
+    };
+    assert!(holds(&rig), "precondition: the realm holds the picture");
+    (1..=200)
+        .find(|after| {
+            let _ = step(&mut rig, START + after, UNIVERSE_AT_START + after, vec![]);
+            !holds(&rig)
+        })
+        .expect("the realm lets the picture go within 200 ticks")
+        - 1
+}
+
+/// ★ G-RELAY-HITCH (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (d), written before its
+/// run): the shard's half. A quiet child sends its picture up once in each beat. Its shard stops for one second just
+/// before a beat, so its parent hears nothing for one beat and one second: the parent holds the picture for exactly
+/// that time and one tick more, and then lets it go. That is 31 ticks at 20 Hz with a beat of 10 ticks, and 76 ticks at
+/// 50 Hz with a beat of 25. On two shard kinds (HR4). Predicted before the cure: FAILS (21 and 51 ticks: the limit was
+/// written for a picture that goes out at each tick).
+///
+/// **Example.** All ships on the home planet are parked, so the planet tells its star system twice a second what its
+/// picture holds. The planet's computer stops for one second. A player who looks at the planet from its star system sees
+/// the ships all the time.
+#[test]
+fn g_relay_hitch_a_parent_holds_a_quiet_picture_for_one_beat_and_one_second() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        assert_eq!(
+            [held_for(kind, 20, 10), held_for(kind, 50, 25)],
+            [31, 76],
+            "{name}: how long it holds the picture (ticks): (at 20 Hz, at 50 Hz)"
+        );
+    }
+}

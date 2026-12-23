@@ -30,17 +30,21 @@
 //! that MUST fail (anti-vacuity).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use vd_core::Fence;
 use vd_core::frame::{FrameError, FramePlacement, transfer_frame};
 use vd_core::ids::UniverseTick;
 use vd_core::placement::PlacementBook;
 use vd_core::pose::{FrameRef, RealmId, StampedPose};
-use vd_wire::channels::{RealmSnap, SceneRow};
+use vd_wire::channels::RealmSnap;
 use vd_wire::session_flow::{BodyStmt, HopRow, WindowId, WindowScope};
 
+use crate::look::{Look, LookTable, composed_bag};
+use crate::still::StillChildren;
+
 /// The ONE config home for every derived bound the composer uses (§2.6.7: "One `WindowTuning`
-/// struct holds every derived bound — no magic numbers"). Both bounds are the owner-law 3(a)
+/// struct holds every derived bound — no magic numbers"). Every bound is the owner-law 3(a)
 /// derivation — at least two cadence beats plus one tick, never a free literal — off the SAME
 /// keep-alive beat the gateway already re-asserts windows on (`window_keepalive_cadence`), so the
 /// subscriber, the holder's TTL and the composer's retention all breathe on one rhythm.
@@ -54,16 +58,18 @@ pub struct WindowTuning {
     /// 2-beats-+-1 confirmation window after which the shard side would have TTL-expired the fan.
     pub hold_ttl_ticks: u64,
     /// THE ROSTER-LOSS CONFIRMATION WINDOW (§2.8's departure mirror): how long a SELF-LOOK — or a
-    /// relayed interior level — may sit un-re-asserted before it is pruned and the parent's
-    /// ever-present marker resumes. Same 2-beats-+-1 law, off the same beat, and sound because the
+    /// relayed interior level — may sit un-re-asserted before it is pruned and the realm is drawn
+    /// no more. Off the same beat, and sound because the
     /// keep-alive re-assert is what makes a statement arrive again: a shard re-served its whole
     /// body/relay set on every keep-alive `WindowOpen` (`vd_sim` `on_window_open`), so a statement
-    /// missing for two whole beats means the realm behind it stopped speaking — it tore down, or
+    /// missing for whole beats means the realm behind it stopped speaking — it tore down, or
     /// its relay holder TTL-expired.
     ///
-    /// MARKERS ARE DELIBERATELY EXEMPT. A marker is the presence gate's FLOOR ("never zero"): it
-    /// is the parent's own datum about a sleeping child, and expiring it would blank a star rather
-    /// than shrink a system to a dot.
+    /// ★ THREE BEATS AND ONE TICK (the physics track's F8-13, ADDED after the review of its code; the step 1 plan's
+    /// §3.114 item 9 (d)): a realm whose picture is at rest states it once in each beat, so when its shard stops, up to
+    /// one beat is over already; the other two beats are for the stop itself, as when a picture came at each tick.
+    ///
+    /// Markers and charters are no part of it: each is the PARENT's word about a child, and the parent speaks.
     pub look_ttl_ticks: u64,
     /// The universe tick rate — seconds per tick for the closed-form advance of a HELD row
     /// (2026-09-05): time is seconds, the rate is a knob passed in, never a global constant.
@@ -72,14 +78,15 @@ pub struct WindowTuning {
 
 impl WindowTuning {
     /// Derive every bound from the one keep-alive beat (ticks). `beat` is already itself derived
-    /// (`session_recheck_interval`, else tick-rate/2) — this only applies the 2-beats-+-1 law.
+    /// (`session_recheck_interval`, else tick-rate/2) — this only applies the 2-beats-+-1 law, and one beat more for
+    /// the looks.
     #[must_use]
     pub fn derive(beat_ticks: u64, tick_hz: u32) -> WindowTuning {
         let two_beats_one = 2 * beat_ticks + 1;
         WindowTuning {
             ring_span_ticks: two_beats_one,
             hold_ttl_ticks: two_beats_one,
-            look_ttl_ticks: two_beats_one,
+            look_ttl_ticks: two_beats_one + beat_ticks,
             tick_hz,
         }
     }
@@ -95,40 +102,70 @@ pub struct WindowLevel {
     /// "The author's own frame expressed in the hop child's frame at `at`" — pre-inverted BY the
     /// author (SL1's conversion-in-the-parent, hop by hop). `None` on an own-level window.
     pub hop: Option<HopRow>,
-    /// The author's FULL direct-child roster at `at`, in the author's own frame.
+    /// The author's direct children that move, at `at`, in the author's own frame. In a window's ring each one stands
+    /// once, in the order of the realms; with the children that do not move they are the whole roster ([`Roster`]).
     pub rows: Vec<RealmSnap>,
 }
 
-/// Fold the static roster into a level's rows. A realm the level already states WINS: a live row from
-/// the per-tick lane must never be shadowed by a stale static one. ★ A static row of a realm the
-/// shipped membership no longer names is NOT folded (2026-09-04, the eighth flight): the roster is
-/// send-on-change and lags the verdict by a beat, so a child that just left the range kept riding
-/// every level with its old stamp, and the composer refused it for its instant ~12 times a second.
-/// With no verdict shipped yet, every static row folds as before.
+/// ★ THE WHOLE ROSTER OF ONE LEVEL (S10; ★ KEPT APART by F8-15c, ruling PH83, the step 1 plan's §3.120 item 3 (e)): the
+/// children that move, as the author's frame of the tick states them, then the children that did not move at that tick
+/// ([`StillChildren`]). The two stand apart in the memory and are read as one.
 ///
-/// ★ A STATIC PLACEMENT IS TIME-INVARIANT (2026-09-04, the ninth flight, pinned by
-/// `a_static_row_composes_through_a_hop_at_a_later_tick`): the row is re-stamped at the LEVEL's
-/// tick. It used to keep the tick its roster was sent at, and a hop at any later tick refused it
-/// for its instant — so from inside a hull, a parent's static children (the star, a station) were
-/// composed only on the roster's own tick and the star was a point with no body over it.
-fn merge_static(
-    rows: &mut Vec<RealmSnap>,
-    statics: &[RealmSnap],
-    members: &BTreeSet<RealmId>,
-    at: UniverseTick,
-) {
-    for s in statics {
-        let named = members.is_empty() | members.contains(&s.realm);
-        if named && !rows.iter().any(|r| r.realm == s.realm) {
-            rows.push(RealmSnap {
-                pose: StampedPose {
-                    universe_tick: at,
-                    ..s.pose
-                },
-                ..*s
-            });
-        }
+/// Before, each level of each window took a copy of every child that does not move, and each copy searched all the rows
+/// before it. MEASURED (release): 10 players beside 10 000 parked ships, 0.7 to 0.8 s for the frames of one tick.
+///
+/// A REALM THE LEVEL STATES WINS: a live row from the per-tick lane must never be shadowed by a stale static one.
+///
+/// **Example.** A player flies past 1 000 parked ships over a planet. The planet's frame of the tick names the player's
+/// ship alone; the 1 000 rows stand once in the window, and each tick reads them there.
+#[derive(Clone, Copy, Debug)]
+pub struct Roster<'a> {
+    level: &'a WindowLevel,
+    still: &'a StillChildren,
+}
+
+impl<'a> Roster<'a> {
+    /// The hop of the level.
+    #[must_use]
+    pub fn hop(&self) -> Option<&'a HopRow> {
+        self.level.hop.as_ref()
     }
+
+    /// Each row once: the movers, then each still child that is not among them. Both lists stand in the order of the
+    /// realms, so one step through each of them finds every still child that also moves; the few that a later statement
+    /// ended are looked up.
+    pub fn rows(&self) -> impl Iterator<Item = RealmSnap> + 'a {
+        let WindowLevel { at, rows, .. } = self.level;
+        let mut movers = rows.iter().peekable();
+        let still = self.still.standing(*at).filter(move |s| {
+            while movers.next_if(|m| m.realm < s.realm).is_some() {}
+            movers.peek().is_none_or(|m| m.realm != s.realm)
+        });
+        let stood = self.still.stood(*at);
+        let stood = stood.filter(|s| row_in(rows, s.realm).is_none());
+        rows.iter().copied().chain(still).chain(stood)
+    }
+
+    /// The row of `realm`, if the author's roster names it.
+    #[must_use]
+    pub fn row_of(&self, realm: RealmId) -> Option<RealmSnap> {
+        row_in(&self.level.rows, realm)
+            .copied()
+            .or_else(|| self.still.row_of(realm, self.level.at))
+    }
+
+    /// The author's own frame, as any of its rows states it: `None` where no row of the author is held.
+    #[must_use]
+    pub fn frame(&self) -> Option<FrameRef> {
+        let mover = self.level.rows.first().map(|r| r.pose.frame);
+        mover.or_else(|| self.still.frame())
+    }
+}
+
+/// The row of `realm` in a list that stands in the order of the realms.
+fn row_in(rows: &[RealmSnap], realm: RealmId) -> Option<&RealmSnap> {
+    let found = rows.binary_search_by_key(&realm, |r| r.realm).ok();
+    found.map(|i| &rows[i])
 }
 
 /// Why an ingested statement was refused (returned to the caller so every refusal is COUNTED,
@@ -170,15 +207,15 @@ struct Assembly {
 
 /// Merge a later statement of one stamp into the level held for it: a row already held is replaced
 /// by its newer statement (latest-wins per realm — the re-delivery rule, per row), a row not yet
-/// held is added, and the hop is taken from whichever statement carries it.
+/// held is added at its place in the order of the realms, and the hop is taken from whichever statement carries it.
 fn merge_into(held: &mut WindowLevel, level: WindowLevel) {
     if level.hop.is_some() {
         held.hop = level.hop;
     }
     for row in level.rows {
-        match held.rows.iter_mut().find(|r| r.realm == row.realm) {
-            Some(slot) => *slot = row,
-            None => held.rows.push(row),
+        match held.rows.binary_search_by_key(&row.realm, |r| r.realm) {
+            Ok(i) => held.rows[i] = row,
+            Err(i) => held.rows.insert(i, row),
         }
     }
 }
@@ -197,23 +234,24 @@ pub struct WindowIngest {
     /// that never becomes whole is dropped by [`WindowIngest::expire_parts`].
     assembling: BTreeMap<UniverseTick, Assembly>,
     /// Latest `SelfLook` per subject (newest `authored_at` wins; only ever self-shipped — the
-    /// Slice-A admission already refused everything else).
-    look_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
+    /// Slice-A admission already refused everything else). ★ Each bag stands once in the gateway ([`LookTable`]).
+    look_of: BTreeMap<RealmId, (UniverseTick, Arc<Look>)>,
     /// Latest `Marker` per direct child (same newest-wins).
-    marker_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
+    marker_of: BTreeMap<RealmId, (UniverseTick, Arc<Look>)>,
     /// ★ Latest `Charter` per direct child (ruling B140; same newest-wins): the charter the PARENT states about a child,
-    /// spliced into the child's own look when a row is composed ([`composed_look`]). Never pruned, as a marker: a static
+    /// spliced into the child's own look when a row is composed ([`composed_bag`]). Never pruned, as a marker: a static
     /// fact of the child, re-served on every keep-alive.
-    charter_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
+    charter_of: BTreeMap<RealmId, (UniverseTick, Arc<Look>)>,
     /// The parent's SL7 membership verdict, ids only (gates BODIES/interiors in the client cut —
     /// stored now, read by Slice C1; the composed placement rows are deliberately NOT filtered
     /// by it: markers/placements always ship the full roster, §2.2).
     members: BTreeSet<RealmId>,
     /// The Q2 relay's per-child holdings on the PARENT's window (mesh minor 17; owner-approved
     /// 2026-08-16 — owner_decisions_2026-08-15.md addendum + window_lane.md §5 RULINGS): a
-    /// per-child RING of relayed interior LEVELS at the existing span (look_horizon.md §3.5 C4 —
-    /// the child's own authored rows in its OWN frame; the newest is also the attested roster its
-    /// relayed markers are vouched against), ascending by stamp. The ring is what lets the fold
+    /// per-child RING of relayed interior LEVELS (look_horizon.md §3.5 C4 — the child's own
+    /// authored rows in its OWN frame; the newest is also the attested roster its relayed markers
+    /// are vouched against), ascending by stamp, for each tick that the window's own ring holds
+    /// ([`WindowIngest::ingest_relay_level`]). The ring is what lets the fold
     /// resolve a relay AT THE TICK THE CHAIN COMPOSED AT instead of demanding exact tick equality
     /// between two follower clocks (the D-WINDOW-6(2) root cause). The relayed BODY statements
     /// land in `look_of`/`marker_of` like every other admitted body (the §2.8 marker⇒look
@@ -229,21 +267,23 @@ pub struct WindowIngest {
     /// [`scene_bag`]'s member test. The forward gate at the middle realm WAS the membership
     /// decision, so arrival is the verdict — no verdict ever crosses upward. Pruned on the same
     /// head-anchored TTL as the looks ([`WindowIngest::prune_stale`]), so a subject whose
-    /// forwards stop falls back to its parent's marker together with its picture.
+    /// forwards stop goes together with its picture.
     interior_admitted: BTreeMap<RealmId, (UniverseTick, ())>,
     /// THE STATIC ROSTER (slice S10) — the author's direct children that DO NOT MOVE, stated ONCE on
     /// the reliable lane instead of riding every tick's frame (285 MB/s per subscriber at the target
     /// census, for bytes that never change).
     ///
-    /// ★ IT IS MERGED BACK INTO EVERY LEVEL AT INGEST, on purpose. Everything downstream — the compose
-    /// fold, the marker admission's roster vouch, the confirmed gate — reads a level's `rows` and
-    /// expects the FULL roster there. Teaching each of them about a second source would be three
-    /// chances to get it wrong; re-uniting the two here means the saving is on the WIRE, where the
-    /// problem was, and nothing downstream can tell the difference.
-    ///
-    /// ⚠ The ring therefore still holds one merged copy per retained tick. That is MEMORY, not
-    /// bandwidth, and it is a separate owed item — see D-FO-7.
-    static_rows: Vec<RealmSnap>,
+    /// ★ EACH ONE ONCE, AND NEVER COPIED INTO A LEVEL (F8-15c, the step 1 plan's §3.120 item 3 (e); D-FO-7): a reader
+    /// of a level asks for its [`Roster`], the one place that re-unites the two lanes.
+    still: StillChildren,
+    /// ★ WHAT THE LOOKS WERE LAST CHANGED AT (F8-15c, the step 1 plan's §3.120 item 3 (c)): one more with each change
+    /// of what a picture reads here beside the poses — a look, a charter, the membership verdict, a subject admitted
+    /// through the interior forward. A session whose picture was made at this number, of the same realms, needs no
+    /// second one ([`crate::scene::SentScene`]).
+    looks_rev: u64,
+    /// Nothing that [`WindowIngest::prune_stale`] can drop is older than this tick, so no pass runs before its cutoff
+    /// passes it (F8-15c): a look is stated again at each keep-alive, and one pass in each of its lives is enough.
+    oldest: UniverseTick,
 }
 
 impl WindowIngest {
@@ -324,10 +364,7 @@ impl WindowIngest {
     }
 
     /// Put one whole tick in the ring, in stamp order, and trim the ring to its span.
-    fn store_whole(&mut self, mut level: WindowLevel, tuning: &WindowTuning) {
-        // S10: re-unite the two lanes. A realm the frame already states WINS — a mover's live row must
-        // never be shadowed by a stale static one, which is the only way the two sets can overlap.
-        merge_static(&mut level.rows, &self.static_rows, &self.members, level.at);
+    fn store_whole(&mut self, level: WindowLevel, tuning: &WindowTuning) {
         let i = self.levels.partition_point(|l| l.at < level.at);
         self.levels.insert(i, level);
         let new_head = self.levels.back().expect("a level was just stored").at.0;
@@ -338,6 +375,8 @@ impl WindowIngest {
         {
             self.levels.pop_front();
         }
+        let oldest = new_head.saturating_sub(tuning.ring_span_ticks);
+        self.still.trim(UniverseTick(oldest));
     }
 
     /// The newest stamp this window heard, whole or in parts — the head both the ring and the
@@ -362,9 +401,6 @@ impl WindowIngest {
         (before - self.assembling.len()) as u64
     }
 
-    /// Ingest the author's STATIC roster (slice S10) — stated once on the reliable lane. Stored for
-    /// every level still to come, and merged into the levels already retained, so a roster that arrives
-    /// after a frame is not invisible until the next one.
     /// THE DIGEST OF THE ROSTER THIS SUBSCRIBER HOLDS (S11), or `None` while it holds none.
     ///
     /// Stated back to the shard on every `WindowOpen`, so the shard compares a counter instead of
@@ -373,25 +409,54 @@ impl WindowIngest {
     /// would make every keep-alive re-send the whole roster, which is the exact cost this removes.
     #[must_use]
     pub fn static_digest(&self) -> Option<u64> {
-        if self.static_rows.is_empty() {
-            return None; // nothing held is not the same as a digest over nothing
-        }
-        let encoded = postcard::to_allocvec(&self.static_rows).ok()?;
-        Some(vd_sim::stub::relay::statement_digest(&encoded))
+        self.still.digest()
     }
 
-    pub fn ingest_static_rows(&mut self, rows: Vec<RealmSnap>) {
-        self.static_rows = rows;
-        for level in &mut self.levels {
-            let at = level.at;
-            merge_static(&mut level.rows, &self.static_rows, &self.members, at);
+    /// Ingest the author's STATIC roster (slice S10) — stated once on the reliable lane, at the tick `authored_at`. It
+    /// joins the roster of each level from that tick on, held or still to come, so a roster that arrives after a frame
+    /// is not invisible until the next one; the levels before it keep the children that stood still then
+    /// ([`StillChildren::hear`]).
+    pub fn ingest_static_rows(&mut self, rows: Vec<RealmSnap>, authored_at: UniverseTick) {
+        self.still.hear(rows, authored_at, &self.members);
+    }
+
+    /// The whole roster of `level`, one of this window's.
+    #[must_use]
+    pub fn roster_of<'a>(&'a self, level: &'a WindowLevel) -> Roster<'a> {
+        Roster {
+            level,
+            still: &self.still,
         }
     }
 
-    /// Ingest one attested `WindowBody`. Newest `authored_at` wins; an older statement is
-    /// refused (returned `false` so the caller counts `window_body_stale`).
+    /// The whole roster at the tick `at`, if the ring retains it.
+    #[must_use]
+    pub fn roster_at(&self, at: UniverseTick) -> Option<Roster<'_>> {
+        self.level_at(at).map(|level| self.roster_of(level))
+    }
+
+    /// What a picture reads here beside the poses was last changed at this number ([`crate::scene::SentScene`]).
+    #[must_use]
+    pub fn looks_rev(&self) -> u64 {
+        self.looks_rev
+    }
+
+    /// [`WindowIngest::ingest_look`] for a test that asks for no sharing.
+    #[cfg(test)]
     pub fn ingest_body(
         &mut self,
+        subject: RealmId,
+        stmt: &BodyStmt,
+        authored_at: UniverseTick,
+    ) -> bool {
+        self.ingest_look(&mut LookTable::default(), subject, stmt, authored_at)
+    }
+
+    /// Ingest one attested `WindowBody`, its bag held once in `looks`. Newest `authored_at` wins; an older statement is
+    /// refused (returned `false` so the caller counts `window_body_stale`).
+    pub fn ingest_look(
+        &mut self,
+        looks: &mut LookTable,
         subject: RealmId,
         stmt: &BodyStmt,
         authored_at: UniverseTick,
@@ -405,19 +470,25 @@ impl WindowIngest {
             return false;
         }
         let bag = match stmt {
-            BodyStmt::SelfLook { bag } | BodyStmt::Charter { bag } => bag.clone(),
-            BodyStmt::Marker { luma } => luma.clone(),
+            BodyStmt::SelfLook { bag } | BodyStmt::Charter { bag } => bag,
+            BodyStmt::Marker { luma } => luma,
         };
-        slot.insert(subject, (authored_at, bag));
+        // The same words again (each keep-alive serves them again) change no picture.
+        let look = looks.share(subject, bag);
+        let said_before = slot
+            .get(&subject)
+            .is_some_and(|(_, held)| Arc::ptr_eq(held, &look));
+        slot.insert(subject, (authored_at, look));
+        self.looks_rev += u64::from(!said_before);
+        self.oldest = self.oldest.min(authored_at);
         true
     }
 
     /// THE ROSTER-DRIVEN LOOK PRUNE (`docs/design/window_lane.md` §2.8's departure mirror, Slice D)
     /// — the handover run backwards. A realm that tore down stops stating its own look: the child
     /// stops relaying, the parent's holder TTL-expires it, and nothing re-serves it on the next
-    /// keep-alive re-assert. Two whole beats later (+1 tick) its stored look is dropped here, the
-    /// presence gate falls through to its parent's ever-present marker, and the system it drew
-    /// shrinks to a dot. Relayed interior LEVELS age out on the same window for the same reason
+    /// keep-alive re-assert. Three whole beats later (+1 tick) its stored look is dropped here, and the realm is
+    /// drawn no more ([`scene_bag`]). Relayed interior LEVELS age out on the same window for the same reason
     /// (a child ring whose NEWEST stamp lapsed is dropped whole).
     ///
     /// THE PRUNE CLOCK IS THE RING'S OWN HEAD (look_horizon.md §3.5 C6): staleness is measured
@@ -430,23 +501,39 @@ impl WindowIngest {
     /// would sit in this store forever and the NEXT approach would draw the realm before its shard
     /// was running again — a body with no author, and a vacuous wake handover.
     ///
-    /// Markers are never pruned (the floor — see [`WindowTuning::look_ttl_ticks`]). Returns
+    /// Markers and charters are never pruned ([`WindowTuning::look_ttl_ticks`]). Returns
     /// `(looks pruned, relayed levels pruned)` for the two counters.
     pub fn prune_stale(&mut self, tuning: &WindowTuning) -> (u64, u64) {
         let Some(head) = self.newest() else {
             return (0, 0);
         };
         let cutoff = head.0.saturating_sub(tuning.look_ttl_ticks);
+        debug_assert!(self.oldest <= self.oldest_held(), "each door kept the age");
+        if cutoff <= self.oldest.0 {
+            return (0, 0);
+        }
         let looks = prune_older_than(&mut self.look_of, cutoff);
         // Look horizon slice 3: the interior-admitted set ages out on the SAME window as the
         // looks — a subject whose forwards stopped loses its member disjunct together with its
-        // picture, and the ever-present parent marker resumes (body → marker, never → nothing).
-        prune_older_than(&mut self.interior_admitted, cutoff);
+        // picture.
+        let admitted = prune_older_than(&mut self.interior_admitted, cutoff);
+        self.looks_rev += looks + admitted;
         let before = self.relay_levels.len();
         self.relay_levels
             .retain(|_, ring| ring.back().is_some_and(|(at, _)| at.0 >= cutoff));
         let relays = (before - self.relay_levels.len()) as u64;
+        self.oldest = self.oldest_held();
         (looks, relays)
+    }
+
+    /// The age of the oldest thing that [`WindowIngest::prune_stale`] can drop; the end of time where nothing is held.
+    fn oldest_held(&self) -> UniverseTick {
+        let stated = self.look_of.values().map(|(at, _)| *at);
+        let admitted = self.interior_admitted.values().map(|(at, ())| *at);
+        let relayed = self.relay_levels.values().flat_map(|ring| ring.back());
+        let relayed = relayed.map(|(at, _)| *at);
+        let all = stated.chain(admitted).chain(relayed);
+        all.min().unwrap_or(UniverseTick(u64::MAX))
     }
 
     /// Apply one attested `WindowMembership` diff onto the held verdict.
@@ -457,6 +544,8 @@ impl WindowIngest {
         for r in added {
             self.members.insert(*r);
         }
+        self.still.judge(&self.members);
+        self.looks_rev += 1;
     }
 
     /// The level stamped exactly `at`, if the ring retains it.
@@ -490,7 +579,7 @@ impl WindowIngest {
         // S10: a static world states its roster on the reliable lane and may carry NO rows on any
         // frame. Without this arm a marker about a static child would park forever waiting for a
         // roster that already arrived by another door.
-        !self.levels.is_empty() | !self.static_rows.is_empty()
+        !self.levels.is_empty() | !self.still.is_empty()
     }
 
     /// Does the author's newest roster name `realm` as a direct child? THE stream-only child-set
@@ -498,23 +587,22 @@ impl WindowIngest {
     /// author's own attested full-roster rows, nothing else.
     #[must_use]
     pub fn rosters(&self, realm: RealmId) -> bool {
-        // S10: the roster has two doors. A static child is vouched by the reliable roster even before
-        // any level lands; a mover by the newest level, as always. Consulting only the level would
-        // refuse every static child's marker as unvouched — silently, and only at real scale.
-        self.levels
-            .back()
-            .is_some_and(|l| l.rows.iter().any(|r| r.realm == realm))
-            | self.static_rows.iter().any(|r| r.realm == realm)
+        let newest = self.levels.back().and_then(|l| row_in(&l.rows, realm));
+        newest.is_some() || self.still.names(realm)
     }
 
-    /// The author's newest attested direct-child roster as a set — THE stream-only child list
-    /// the marker admission vouches against (empty before the first level: fail-closed).
-    #[must_use]
-    pub fn roster_set(&self) -> BTreeSet<RealmId> {
-        self.levels
-            .back()
-            .map(|l| l.rows.iter().map(|r| r.realm).collect())
-            .unwrap_or_default()
+    /// Each direct child that the author's newest roster names — THE stream-only child list every admission of a
+    /// statement about a child reads (empty before the first roster: fail-closed). A child that stands on both doors
+    /// comes twice.
+    ///
+    /// S10: the roster has two doors. A static child is vouched by the reliable roster even before any level lands; a
+    /// mover by the newest level, as always. Consulting only the level would refuse a static child's statement as
+    /// unvouched — silently, and only at real scale: a membership verdict that does not name the child keeps its row
+    /// out of each later level (the physics track's F8-15a: the admission read the level alone, the park gate read
+    /// both).
+    pub fn rostered(&self) -> impl Iterator<Item = RealmId> + '_ {
+        let newest = self.levels.back().into_iter().flat_map(|l| &l.rows);
+        newest.map(|r| r.realm).chain(self.still.realms())
     }
 
     /// The parent-shipped SL7 verdict (ids only; bodies/interiors gate — Slice C1's read).
@@ -538,11 +626,20 @@ impl WindowIngest {
         true
     }
 
-    /// Store one relayed interior level for `child` into its RING (look_horizon.md §3.5 C4):
-    /// the same semantics as [`WindowIngest::ingest_frame`] — a re-delivered stamp replaces
-    /// (latest-wins per tick), an out-of-order stamp inside the span is inserted in stamp order
-    /// (the at-or-before resolution wants it), a stamp behind the span is refused (`false`,
-    /// counted by the caller), and the tail trims one span behind the newest.
+    /// Store one relayed interior level for `child` into its RING (look_horizon.md §3.5 C4): a
+    /// re-delivered stamp replaces (latest-wins per tick, as [`WindowIngest::ingest_frame`]), an
+    /// out-of-order stamp is inserted in stamp order (the at-or-before resolution wants it), and a
+    /// stamp older than a look may be is refused (`false`, counted by the caller).
+    ///
+    /// ★ THE RING HOLDS WHAT A FOLD CAN ASK FOR (the physics track's F8-13, CORRECTED after the second review of its
+    /// code; the step 1 plan's §3.114 item 9 (g)): the newest level at or before the oldest tick that this window still
+    /// holds, and each level after it, none more than [`WindowTuning::look_ttl_ticks`] behind the newest. A realm at rest
+    /// sends its picture once in each beat, so the last picture before a stop can be older than the ring's span and
+    /// still be the picture of each tick up to the next one. Before, each level more than the span behind the newest
+    /// went, so the first new picture after a stop took the old one away.
+    ///
+    /// **Example.** The pictures of a parked ship come at ticks 100 and 125. The galaxy's own frame of tick 125 is still
+    /// on its way, so the gateway composes tick 124 and draws the ship from its picture of tick 100.
     pub fn ingest_relay_level(
         &mut self,
         child: RealmId,
@@ -550,12 +647,14 @@ impl WindowIngest {
         rows: Vec<RealmSnap>,
         tuning: &WindowTuning,
     ) -> bool {
+        let window_head = self.levels.back().map(|level| level.at.0);
+        self.oldest = self.oldest.min(at);
         let ring = self.relay_levels.entry(child).or_default();
         let Some((head, _)) = ring.back() else {
             ring.push_back((at, rows));
             return true;
         };
-        if at.0 + tuning.ring_span_ticks < head.0 {
+        if at.0 + tuning.look_ttl_ticks < head.0 {
             return false;
         }
         match ring.binary_search_by_key(&at, |(t, _)| *t) {
@@ -563,9 +662,14 @@ impl WindowIngest {
             Err(i) => ring.insert(i, (at, rows)),
         }
         let new_head = ring.back().expect("a level was just stored").0.0;
+        // The oldest tick that a fold of this window can ask for: the start of the window's own ring.
+        let oldest_fold = window_head
+            .map_or(new_head, |head| head.min(new_head))
+            .saturating_sub(tuning.ring_span_ticks);
         while ring
             .front()
-            .is_some_and(|(t, _)| t.0 + tuning.ring_span_ticks < new_head)
+            .is_some_and(|(t, _)| t.0 + tuning.look_ttl_ticks < new_head)
+            | ring.get(1).is_some_and(|(t, _)| t.0 <= oldest_fold)
         {
             ring.pop_front();
         }
@@ -600,7 +704,7 @@ impl WindowIngest {
 
     /// The relayed child's own attested roster (from its newest relayed level) — what its
     /// relayed MARKER statements are vouched against (empty before the first level: fail-closed,
-    /// exactly like [`WindowIngest::roster_set`]).
+    /// exactly like [`WindowIngest::rostered`]).
     #[must_use]
     pub fn relay_child_roster(&self, child: RealmId) -> BTreeSet<RealmId> {
         self.relay_levels
@@ -613,11 +717,14 @@ impl WindowIngest {
     /// Record one subject admitted through the sealed interior forward (look horizon slice 3,
     /// §3.4.5): newest `authored_at` wins — the stamp is what the head-anchored prune ages out.
     pub fn admit_interior(&mut self, subject: RealmId, authored_at: UniverseTick) {
+        let before = self.interior_admitted.len();
         let slot = self
             .interior_admitted
             .entry(subject)
             .or_insert((authored_at, ()));
         slot.0 = slot.0.max(authored_at);
+        self.oldest = self.oldest.min(authored_at);
+        self.looks_rev += (self.interior_admitted.len() - before) as u64;
     }
 
     /// Is `subject` currently admitted through the interior forward? — the third disjunct of
@@ -631,19 +738,19 @@ impl WindowIngest {
     /// The newest look bag stated about `subject`, if any (presence IS the draw law's gate).
     #[must_use]
     pub fn look_of(&self, subject: RealmId) -> Option<&[u8]> {
-        self.look_of.get(&subject).map(|(_, bag)| bag.as_slice())
+        self.look_of.get(&subject).map(|(_, look)| look.bag())
     }
 
     /// The newest marker bag stated about `subject`, if any.
     #[must_use]
     pub fn marker_of(&self, subject: RealmId) -> Option<&[u8]> {
-        self.marker_of.get(&subject).map(|(_, bag)| bag.as_slice())
+        self.marker_of.get(&subject).map(|(_, look)| look.bag())
     }
 
     /// The newest charter bag `subject`'s parent stated about it (ruling B140), if any.
     #[must_use]
     pub fn charter_of(&self, subject: RealmId) -> Option<&[u8]> {
-        self.charter_of.get(&subject).map(|(_, bag)| bag.as_slice())
+        self.charter_of.get(&subject).map(|(_, look)| look.bag())
     }
 
     /// Every tick the ring currently retains, ascending (the common-tick fold's raw material).
@@ -665,6 +772,49 @@ pub struct CatalogRow {
     pub confirmed: bool,
 }
 
+/// ★ THE WINDOWS OF THE GATEWAY AS THE CHAINS READ THEM, found by realm (F8-15c, ruling PH83; the step 1 plan's §3.120
+/// item 3 (a)). It is made once at each pass, and each chain asks it one question for each hop. Before, each hop of
+/// each session's chain searched all the windows.
+///
+/// Where two windows would answer, the one that opened first does, as the search answered: an `Occupants` window by its
+/// author; the first CONFIRMED `Child` window by its child.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Catalog {
+    /// An author's own window.
+    own: BTreeMap<RealmId, WindowId>,
+    /// The hop above a child.
+    hops: BTreeMap<RealmId, ChainHop>,
+    /// The children whose hop is asked for and not confirmed yet.
+    waiting: BTreeSet<RealmId>,
+}
+
+impl Catalog {
+    /// The catalog of `rows`, which stand in the order of their windows.
+    #[must_use]
+    pub fn of(rows: &[CatalogRow]) -> Catalog {
+        crate::tally::made("a catalog");
+        let mut catalog = Catalog::default();
+        for row in rows {
+            let hop = ChainHop {
+                window: row.window,
+                author: row.author,
+            };
+            match row.scope {
+                WindowScope::Occupants => {
+                    catalog.own.entry(row.author).or_insert(row.window);
+                }
+                WindowScope::Child(child) if row.confirmed => {
+                    catalog.hops.entry(child).or_insert(hop);
+                }
+                WindowScope::Child(child) => {
+                    catalog.waiting.insert(child);
+                }
+            }
+        }
+        catalog
+    }
+}
+
 /// One hop of a derived chain, leaf-first: `hops[0]` is the observer's own-level window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainHop {
@@ -680,7 +830,7 @@ pub struct ChainHop {
 /// worth deferring. `false` when the chain covers the lineage, when no such window exists (no
 /// head resolved, a refused window) or when it is already confirmed (the chain grows this tick).
 #[must_use]
-pub fn hop_pending(lineage: &[RealmId], chain_hops: usize, catalog: &[CatalogRow]) -> bool {
+pub fn hop_pending(lineage: &[RealmId], chain_hops: usize, catalog: &Catalog) -> bool {
     // Zero hops: the origin's OWN window is unconfirmed — the lane withholds before any swap, so
     // there is no hop to wait for here. Hops ≥ the lineage: covered (or longer) — nothing above.
     if (chain_hops == 0) | (chain_hops >= lineage.len()) {
@@ -689,9 +839,7 @@ pub fn hop_pending(lineage: &[RealmId], chain_hops: usize, catalog: &[CatalogRow
     // `chain_hops` hops cover the lineage's last `chain_hops` realms; the highest covered realm
     // is the child whose `Child` window (authored by the realm above it) must confirm next.
     let next_child = lineage[lineage.len() - chain_hops];
-    catalog
-        .iter()
-        .any(|c| (c.scope == WindowScope::Child(next_child)) & !c.confirmed)
+    catalog.waiting.contains(&next_child)
 }
 
 /// A session's derived chain (§2.6.2): leaf→root, cycle-safe.
@@ -708,33 +856,25 @@ pub struct Chain {
 /// received levels are the author's attested claim `author = parent(current)`. No seed table, no
 /// world model. Cycle-safe: a repeated author truncates the chain and flags it.
 #[must_use]
-pub fn derive_chain(leaf: RealmId, catalog: &[CatalogRow]) -> Chain {
+pub fn derive_chain(leaf: RealmId, catalog: &Catalog) -> Chain {
+    crate::tally::made("a chain");
     let mut chain = Chain::default();
-    let Some(own) = catalog
-        .iter()
-        .find(|c| (c.scope == WindowScope::Occupants) & (c.author == leaf))
-    else {
+    let Some(own) = catalog.own.get(&leaf) else {
         return chain;
     };
     chain.hops.push(ChainHop {
-        window: own.window,
-        author: own.author,
+        window: *own,
+        author: leaf,
     });
     let mut visited: BTreeSet<RealmId> = BTreeSet::new();
     visited.insert(leaf);
     let mut current = leaf;
-    while let Some(hop) = catalog
-        .iter()
-        .find(|c| (c.scope == WindowScope::Child(current)) & c.confirmed)
-    {
+    while let Some(hop) = catalog.hops.get(&current) {
         if !visited.insert(hop.author) {
             chain.cycled = true;
             return chain;
         }
-        chain.hops.push(ChainHop {
-            window: hop.window,
-            author: hop.author,
-        });
+        chain.hops.push(*hop);
         current = hop.author;
     }
     chain
@@ -771,15 +911,6 @@ pub fn fresh_prefix(levels: &[&WindowIngest]) -> (usize, Option<UniverseTick>) {
     (prefix, Some(best))
 }
 
-/// What a composed row's look payload would come from — the presence gate of §2.6.5 step 6
-/// (self-look if one was received, else the parent's marker; a third source is unrepresentable
-/// in the wire types). Diagnostic in shadow mode; Slice C1 attaches the bags.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BodyTag {
-    Look,
-    Placement,
-}
-
 /// One composed row: a realm's pose re-expressed in the ORIGIN frame at the fold's tick.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposedRow {
@@ -796,7 +927,6 @@ pub struct ComposedRow {
     /// child that authored it — which the retired chain-index derivation (`scene_parent`) got
     /// wrong, shipping the GRANDparent on every relayed row.
     pub parent: Option<RealmId>,
-    pub body: BodyTag,
 }
 
 /// One fold's outcome: the composed rows plus every counted refusal the failure-mode table
@@ -805,6 +935,7 @@ pub struct ComposedRow {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Composed {
     pub at: UniverseTick,
+    /// Each composed realm once, in the order of the realms.
     pub rows: Vec<ComposedRow>,
     /// Rows refused by `FrameError::InstantMismatch` — the shear law firing (asserted 0 in the
     /// parity gate; deliberately driven nonzero by the G-SHEAR anti-vacuity unit).
@@ -853,11 +984,14 @@ pub struct Composed {
     pub relay_descent_refused: u64,
     /// C5: a relayed child whose ring holds NO level at-or-before the fold's tick (only future
     /// stamps) — the relay cannot be resolved yet; healed by the next fold. Since slice 4's
-    /// churn measured it (2026-08-17): this is structurally a FIRST-SERVICE transient only —
-    /// once a ring has served any stamp, the C6 head-anchored prune never drops a stamp its own
-    /// head still retains, so an established ring cannot go future-only again. The process gate
-    /// bounds it by the windows opened (a re-served reliable relay can outrun one lost level
-    /// datagram at a fresh window — §3.6's bounded, counted transient), never by a bare zero.
+    /// churn measured it (2026-08-17): this is a FIRST-SERVICE transient — a ring that served a
+    /// stamp keeps the newest level at or before each tick that its window holds
+    /// ([`WindowIngest::ingest_relay_level`]; ★ CORRECTED by the physics track's F8-13, which
+    /// made a quiet child's levels one beat apart), so it goes future-only again only after a
+    /// silence longer than a look's life (`look_ttl_ticks`), when the child has left the picture
+    /// already. The process gate bounds it by the windows opened (a re-served reliable relay can
+    /// outrun one lost level datagram at a fresh window — §3.6's bounded, counted transient),
+    /// never by a bare zero.
     pub relay_stamp_missing: u64,
     /// C5: a member child whose relay resolved but whose PLACEMENT row is missing from the
     /// stratum author's own level at the fold's tick (a roster race) — dropped, counted, healed
@@ -924,7 +1058,7 @@ pub fn compose(
         origin_frame,
         t,
         authors,
-        levels,
+        &tests::rosters(levels, ingests),
         prefix,
         ingests,
         None,
@@ -941,7 +1075,7 @@ pub fn compose_in(
     origin_frame: FrameRef,
     t: UniverseTick,
     authors: &[RealmId],
-    levels: &[&WindowLevel],
+    rosters: &[Roster<'_>],
     prefix: usize,
     ingests: &[&WindowIngest],
     sky_frame: Option<FrameRef>,
@@ -956,17 +1090,15 @@ pub fn compose_in(
     // frame (F_0 = the origin's).
     let mut frames: Vec<FrameRef> = vec![origin_frame];
     let mut books: Vec<PlacementBook> = Vec::new();
-    for (k, level) in levels.iter().enumerate().take(prefix) {
+    for (k, roster) in rosters.iter().enumerate().take(prefix) {
         if k > 0 {
             // The hop must exist, name the chain child below, and the level must state its own
             // frame (≥1 row — a Child-window author always rosters at least the hop child).
-            let hop_ok = level.hop.as_ref().map(|h| h.child);
-            let stated_frame = level.rows.first().map(|r| r.pose.frame);
-            let (Some(hop), Some(frame)) = (level.hop.as_ref(), stated_frame) else {
+            let (Some(hop), Some(frame)) = (roster.hop(), roster.frame()) else {
                 out.hop_invalid += 1;
                 break;
             };
-            if hop_ok != Some(authors[k - 1]) {
+            if hop.child != authors[k - 1] {
                 out.hop_invalid += 1;
                 break;
             }
@@ -991,7 +1123,7 @@ pub fn compose_in(
             frame: frames[k],
             pose: StampedPose::at_rest(frames[k], vd_core::glam::DVec3::ZERO, t),
         });
-        for row in body_row.iter().chain(level.rows.iter()) {
+        for row in body_row.into_iter().chain(roster.rows()) {
             if row.pose.frame != frames[k] {
                 out.alien_rows += 1;
                 continue;
@@ -1050,7 +1182,6 @@ pub fn compose_in(
                 pose,
                 stratum,
                 parent,
-                body: body_tag(row.realm, ingests),
             };
             if let Some(existing) = rows.get(&row.realm) {
                 // A chain author stated by BOTH its own hop-derived body and its parent's child
@@ -1083,6 +1214,8 @@ pub fn compose_in(
         let Some(ingest) = ingests.get(k) else {
             continue;
         };
+        // The way down from this stratum, made once for all its relayed children (F8-15c).
+        let mut descent = None;
         for child in ingest.relayed_children() {
             if authors.contains(&child) {
                 continue; // a chain member's interior rides its own window, never a relay
@@ -1094,13 +1227,15 @@ pub fn compose_in(
                 out.relay_stamp_missing += 1;
                 continue;
             };
-            let Some((rframes, rbooks)) = descent_at(origin_frame, authors, ingests, k, t) else {
+            let descent =
+                descent.get_or_insert_with(|| descent_at(origin_frame, authors, ingests, k, t));
+            let Some((rframes, rbooks)) = descent.as_ref() else {
                 out.relay_descent_refused += 1;
                 continue;
             };
             // §3.7: the middle realm's placement comes from the stratum author's own level at
             // `t` — the very level this fold is composing. Exact, unaffected by the fallback.
-            let Some(placement) = levels[k].rows.iter().find(|r| r.realm == child) else {
+            let Some(placement) = rosters[k].row_of(child) else {
                 out.relay_unrostered += 1;
                 continue;
             };
@@ -1169,14 +1304,14 @@ pub fn compose_in(
                         continue;
                     }
                 };
-                let pose = match map_down(&lifted, &rframes, &rbooks, k) {
+                let pose = match map_down(&lifted, rframes, rbooks, k) {
                     Ok(pose) => pose,
                     Err(FrameError::RotationBeyondExactReach) if Some(rframes[k]) == sky_frame => {
                         out.far_rows += 1;
                         lifted
                     }
                     Err(FrameError::RotationBeyondExactReach) => {
-                        match map_down_for_picture(&lifted, &rframes, &rbooks, k) {
+                        match map_down_for_picture(&lifted, rframes, rbooks, k) {
                             Ok(pose) => {
                                 out.far_rows += 1;
                                 pose
@@ -1200,7 +1335,6 @@ pub fn compose_in(
                     // C1 (G-PARENT-TRUE): a relayed interior row's parent is the relayed CHILD
                     // that authored it — never the stratum's chain author.
                     parent: Some(child),
-                    body: body_tag(row.realm, ingests),
                 };
                 if let Some(existing) = rows.get(&row.realm) {
                     // A realm the chain already states (its parent's own child row) keeps the
@@ -1221,10 +1355,6 @@ pub fn compose_in(
     out
 }
 
-/// The descent frames+books for strata `0..=k`, rebuilt AT `at` (a relayed interior's own
-/// stamp): the identical walk [`compose`]'s main loop runs at T, refusing (`None`) when any
-/// ring no longer retains `at` or a hop is invalid there — the caller counts one
-/// `relay_unplaceable` and the child's next relay self-heals.
 /// ★ PLACE THE SKY (owner ruling 2026-09-02 R1): lift the origin's own zero UP the fresh chain,
 /// hop by hop through the authored books, until the frame the star catalogue is stated in — the
 /// galaxy's — and record the result on the fold as [`Composed::sky_anchor`]. The client places its
@@ -1251,6 +1381,10 @@ pub fn place_sky_anchor(out: &mut Composed, origin_frame: FrameRef, sky_frame: F
     }
 }
 
+/// The descent frames+books for strata `0..=k`, rebuilt AT `at` (a relayed interior's own
+/// stamp): the identical walk [`compose`]'s main loop runs at T, refusing (`None`) when any
+/// ring no longer retains `at` or a hop is invalid there — the caller counts one
+/// `relay_descent_refused` and the child's next relay self-heals.
 fn descent_at(
     origin_frame: FrameRef,
     authors: &[RealmId],
@@ -1261,12 +1395,12 @@ fn descent_at(
     let mut frames = vec![origin_frame];
     let mut books = Vec::new();
     for j in 1..=k {
-        let level = ingests.get(j)?.level_at(at)?;
-        let hop = level.hop.as_ref()?;
+        let roster = ingests.get(j)?.roster_at(at)?;
+        let hop = roster.hop()?;
         if hop.child != authors[j - 1] {
             return None;
         }
-        let frame = level.rows.first().map(|r| r.pose.frame)?;
+        let frame = roster.frame()?;
         books.push(PlacementBook::new(
             frame,
             at,
@@ -1337,15 +1471,38 @@ fn measure_agreement(out: &mut Composed, a: &StampedPose, b: &StampedPose) {
     }
 }
 
-/// The presence gate (§2.6.5 step 6): a self-look from ANY chain window (only the realm itself
-/// can have shipped one — admission), else the bare placement. ★ The parent's marker is no longer
-/// read (owner ruling 2026-09-02 R2, step 5, 2026-09-04): a realm nobody's look describes is
-/// tracked and not drawn.
-fn body_tag(realm: RealmId, ingests: &[&WindowIngest]) -> BodyTag {
-    if ingests.iter().any(|i| i.look_of(realm).is_some()) {
-        return BodyTag::Look;
+/// The two bags that a realm's look is made from: its own look and the charter that its parent stated about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookSources {
+    pub own: Arc<Look>,
+    pub charter: Option<Arc<Look>>,
+}
+
+/// Whether the picture draws `realm`: an author of the chain, a member that a window's verdict names, or a subject
+/// whose own picture came through the interior forward ([`scene_bag`] says why).
+fn is_drawn(realm: RealmId, authors: &[RealmId], ingests: &[&WindowIngest]) -> bool {
+    authors.contains(&realm)
+        || ingests.iter().any(|i| i.members().contains(&realm))
+        || ingests.iter().any(|i| i.interior_admitted(realm))
+}
+
+/// The bags of the look that the picture shows of `realm`, from any window of the chain. `None` for a realm that the
+/// picture does not draw: it is no member, or no window holds its look.
+#[must_use]
+pub fn look_sources(
+    realm: RealmId,
+    authors: &[RealmId],
+    ingests: &[&WindowIngest],
+) -> Option<LookSources> {
+    if !is_drawn(realm, authors, ingests) {
+        return None;
     }
-    BodyTag::Placement
+    let own = ingests.iter().find_map(|i| i.look_of.get(&realm));
+    let charter = ingests.iter().find_map(|i| i.charter_of.get(&realm));
+    own.map(|(_, own)| LookSources {
+        own: Arc::clone(own),
+        charter: charter.map(|(_, charter)| Arc::clone(charter)),
+    })
 }
 
 /// THE BAG SELECTION (§2.6.5 steps 5–6, LIVE since Slice C1): the TLV bag a composed row ships
@@ -1354,15 +1511,11 @@ fn body_tag(realm: RealmId, ingests: &[&WindowIngest]) -> BodyTag {
 /// interior-admitted subjects — §2.2: membership gates BODIES; the origin and its ancestors are
 /// always drawn; look horizon slice 3's third disjunct is §3.4.5: a subject whose own picture
 /// arrived through the membership-gated interior forward carries its middle realm's verdict in
-/// the arrival itself). Else the parent's MARKER (never membership-filtered — stars stay in the
-/// sky by construction). Else EMPTY: the realm is tracked but not drawn (a missing statement
-/// means the thing is not drawn — THE DRAW LAW by absence of data; a third pixel source is
-/// unrepresentable in the wire types).
+/// the arrival itself). Else EMPTY: the realm is tracked but not drawn (a missing statement
+/// means the thing is not drawn — THE DRAW LAW by absence of data).
 #[must_use]
 pub fn scene_bag(realm: RealmId, authors: &[RealmId], ingests: &[&WindowIngest]) -> Vec<u8> {
-    let member = authors.contains(&realm)
-        || ingests.iter().any(|i| i.members().contains(&realm))
-        || ingests.iter().any(|i| i.interior_admitted(realm));
+    let member = is_drawn(realm, authors, ingests);
     if member && let Some(look) = composed_look(realm, ingests) {
         return look;
     }
@@ -1373,120 +1526,16 @@ pub fn scene_bag(realm: RealmId, authors: &[RealmId], ingests: &[&WindowIngest])
 }
 
 /// ★ A REALM'S LOOK AS A CLIENT READS IT (ruling B140): its own look from any chain window, with the charter its PARENT
-/// stated about it — from any chain window — spliced in (`vd_core::look::with_parents_charter`); the look alone where no
-/// charter is held (a hull, a star, a body whose parent's statement has not landed) or where the splice is refused (a
-/// malformed bag: the look is never lost to a bad charter). `None` when no window holds the realm's look. Example: the
-/// home planet's own bag (outline, surface, artifact) and the home system's charter make the one bag the client draws the
-/// planet's ground from.
+/// stated about it — from any chain window — spliced in ([`composed_bag`]). `None` when no window holds the realm's
+/// look.
+///
+/// ★ THE SPECIFICATION of a picture's looks (F8-15c): [`crate::scene::SentScene`] keeps the looks that it made, and
+/// each debug build compares them with this.
 #[must_use]
 pub fn composed_look(realm: RealmId, ingests: &[&WindowIngest]) -> Option<Vec<u8>> {
     let look = ingests.iter().find_map(|i| i.look_of(realm))?;
-    // ★ SL1 clause 3: a charter the realm states about ITSELF is refused — only its parent's reaches a client. A bag that
-    // does not parse passes as it came (no reader can find a charter in it).
-    let own = vd_core::look::without_own_charter(look).unwrap_or_else(|_| look.to_vec());
-    Some(
-        ingests
-            .iter()
-            .find_map(|i| i.charter_of(realm))
-            .and_then(|charter| vd_core::look::with_parents_charter(&own, charter).ok())
-            .unwrap_or(own),
-    )
-}
-
-/// THE LOOK SHELF (2026-09-04, the seventeenth flight — the star blinked at every hand-over).
-///
-/// A look is a statement about a realm with an instant; it is NOT a property of the window that
-/// carried it. Yet the ingests are per window, and a hand-over closes the departed hop's window
-/// and opens the new hop's — so at the splice every look the old window held is gone and the
-/// new windows hold none until the shards re-serve their bodies. `scene_bag` then answers EMPTY
-/// for a row that is still drawn (the held strata keep it), the delta ships the empty bag, and
-/// the client stops drawing the star for the ticks the churn lasts: a blink, measured as one
-/// sample at 21:17:38 (boxes 12 → 1 → 12).
-///
-/// The shelf keeps, per session, the last look emitted for each realm together with the level
-/// tick it was live at. A drawn row whose chain windows state no look reads its shelved look
-/// while the shelf entry is younger than the hold TTL — the SAME 2-beats-+-1 window the held
-/// strata live on, because it is the same phenomenon: the picture survives the churn exactly as
-/// long as the poses do. A row that left the drawn set is not filled (it is not in `rows`), and
-/// a shelved look older than the TTL is pruned, so a realm that truly stopped stating its look
-/// goes dark on the shard's own clock, one hold later, never sooner.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LookShelf {
-    held: BTreeMap<RealmId, (Vec<u8>, UniverseTick)>,
-}
-
-impl LookShelf {
-    /// Refresh the shelf from every row that carries a live look at `t`, fill the empty bag of
-    /// every other row from a shelved look no older than `ttl` ticks, and prune the rest.
-    /// Returns how many rows were filled from the shelf.
-    pub fn carry(&mut self, rows: &mut [SceneRow], t: UniverseTick, ttl: u64) -> u64 {
-        let cutoff = t.0.saturating_sub(ttl);
-        self.held.retain(|_, (_, seen)| seen.0 >= cutoff);
-        let mut carried = 0u64;
-        for row in rows.iter_mut() {
-            if row.bag.is_empty() {
-                if let Some((bag, _)) = self.held.get(&row.realm) {
-                    row.bag.clone_from(bag);
-                    carried += 1;
-                }
-            } else {
-                // Refresh the stamp; copy the bytes only when the look CHANGED (per tick, per
-                // row — the one per-tick cost this shelf has, kept to a compare).
-                match self.held.get_mut(&row.realm) {
-                    Some((bag, seen)) if *bag == row.bag => *seen = t,
-                    _ => {
-                        self.held.insert(row.realm, (row.bag.clone(), t));
-                    }
-                }
-            }
-        }
-        carried
-    }
-
-    /// How many looks the shelf holds (the admin's gauge material).
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.held.len()
-    }
-
-    /// Whether the shelf is empty.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.held.is_empty()
-    }
-}
-
-/// THE COMPOSED LEVEL'S ROWS (§2.4/§2.6.5 step 8, LIVE since Slice C1): the ORIGIN's own row
-/// first — pose ZERO in its own frame at `t`, its self-look attached (the observer stands inside
-/// it and sees its shell around them; "it draws from its look at the origin marker") — then every
-/// fresh and held composed row, each with its hierarchy parent and its bag. The origin never
-/// rides the per-tick DATAGRAM (a `RealmSnap` whose head equals its tail is banned); it rides the
-/// LEVEL alone, where a [`SceneRow`] states exactly one frame.
-#[must_use]
-pub fn scene_level_rows(
-    origin: RealmId,
-    origin_frame: FrameRef,
-    t: UniverseTick,
-    authors: &[RealmId],
-    ingests: &[&WindowIngest],
-    scene: &ShadowScene,
-) -> Vec<SceneRow> {
-    let mut rows = vec![SceneRow {
-        realm: origin,
-        parent: authors.get(1).copied(),
-        pose: StampedPose::at_rest(origin_frame, vd_core::glam::DVec3::ZERO, t),
-        bag: scene_bag(origin, authors, ingests),
-    }];
-    rows.extend(scene.drawn_rows().map(|row| SceneRow {
-        // C1 (G-PARENT-TRUE): the parent rides the composed row explicitly, filled by the fold
-        // that knows it — the chain-index derivation (`scene_parent`) is DELETED; it shipped
-        // the GRANDparent on every relayed interior row.
-        parent: row.parent,
-        realm: row.realm,
-        pose: row.pose,
-        bag: scene_bag(row.realm, authors, ingests),
-    }));
-    rows
+    let charter = ingests.iter().find_map(|i| i.charter_of(realm));
+    Some(composed_bag(look, charter))
 }
 
 /// One stratum held at its last composed poses (§2.6.4): sky above the fault holds; each row
@@ -1517,9 +1566,8 @@ pub struct AdvanceReport {
 }
 
 /// Per-session shadow scene: the chain identity, the origin marker (§2.7's epoch mechanics —
-/// the crossing swap itself is Slice C1's client work), the held strata, the fresh-fold ring the
-/// parity comparator reads, and the comparator's pending queue. Dropped with its session —
-/// zero sessions, zero scenes.
+/// the crossing swap itself is Slice C1's client work), the held strata and the newest fresh fold.
+/// Dropped with its session — zero sessions, zero scenes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShadowScene {
     /// The chain's author list, leaf→root — the chain identity whose change bumps the epoch.
@@ -1532,8 +1580,11 @@ pub struct ShadowScene {
     pub last_t: Option<UniverseTick>,
     /// Strata above the fresh boundary, held at their last composed poses (old stamps explicit).
     pub held: Vec<HeldStratum>,
-    /// The fresh folds, ascending by tick, retained one ring span.
-    pub ring: VecDeque<Composed>,
+    /// ★ THE NEWEST FRESH FOLD, shared by every session that stands in the same realm (F8-15c, ruling PH83; the step 1
+    /// plan's §3.120 item 3 (d)). A session kept each fold of one ring span, its own copy of each: 21 pictures, of
+    /// which only the newest had a reader since the parity comparator went. **Example.** 1 000 players stand on the
+    /// home planet: one fold a tick, and each player's session points at it.
+    pub fold: Option<Arc<Composed>>,
     /// Did the chain cover the session's whole lineage when last derived? (Diagnostic: a chain
     /// that does not yet reach the root is composing a partial sky, and the composer says so.)
     pub chain_covers_lineage: bool,
@@ -1574,7 +1625,7 @@ pub fn author_subtree(rows: &[ComposedRow], stratum: usize, author: RealmId) -> 
 
 impl ShadowScene {
     /// Advance the scene by one gateway tick: bump the epoch on a chain/origin change, apply the
-    /// monotone-T guard, roll holds/dead-hops, and push the fresh fold (if any) onto the ring.
+    /// monotone-T guard, roll holds/dead-hops, and take the fresh fold (if any).
     pub fn advance(
         &mut self,
         origin: RealmId,
@@ -1582,7 +1633,7 @@ impl ShadowScene {
         fold: Option<Composed>,
         tuning: &WindowTuning,
     ) -> AdvanceReport {
-        self.advance_covering(origin, authors, fold, tuning, true, false)
+        self.advance_covering(origin, authors, fold.map(Arc::new), tuning, true, false)
     }
 
     /// [`advance`](Self::advance) told whether the chain COVERS the session's lineage. ★ THE
@@ -1599,12 +1650,16 @@ impl ShadowScene {
         &mut self,
         origin: RealmId,
         authors: &[RealmId],
-        fold: Option<Composed>,
+        fold: Option<Arc<Composed>>,
         tuning: &WindowTuning,
         covers_lineage: bool,
         hop_pending: bool,
     ) -> AdvanceReport {
         let mut report = AdvanceReport::default();
+        if self.origin == Some(origin) {
+            // The picture stands in this realm: no swap waits, so the next one has its own whole hold.
+            self.swap_deferred_ticks = 0;
+        }
         if self.origin != Some(origin) {
             // ★ THE WALK-ABOARD BLANK (2026-09-04, the eighteenth flight, measured at the client:
             // 12 boxes → 1 → 12 across one 0.17 s sample the second the pilot stepped aboard the
@@ -1628,8 +1683,8 @@ impl ShadowScene {
             // COVER the lineage and the swap still ship a picture of ONE row. At a boarding the
             // origin's own window and the new hop's window are both newborn; their rings share
             // no stamp with the levels above them for a beat or two, so the fold's fresh prefix
-            // stops at the leaf. The swap CLEARS the ring and the hold, and the hold-filling
-            // loop below reads `self.ring.back()` — empty — so nothing stands in for the strata
+            // stops at the leaf. The swap CLEARS the last fold and the hold, and the hold-filling
+            // loop below reads `self.fold` — empty — so nothing stands in for the strata
             // the fold did not reach. The level then carries the hull alone, the client forgets
             // every other realm's ladder, and a pilot who walks aboard rebuilds a whole band of
             // ground from nothing. So a swap onto a fold that does not cover the chain is
@@ -1652,20 +1707,20 @@ impl ShadowScene {
             self.origin = Some(origin);
             self.chain_authors = authors.to_vec();
             self.origin_epoch += 1;
-            self.ring.clear();
+            self.fold = None;
             self.held.clear();
             self.last_t = None;
             report.epoch_bumped = true;
         } else if self.chain_authors != authors {
             // The chain changed under the SAME origin (a hop confirmed, or a dead level left):
             // the epoch still bumps (§2.7 — the composed level's shape changed), but every
-            // already-composed row is still expressed in the SAME origin frame, so the ring
+            // already-composed row is still expressed in the SAME origin frame, so the last fold
             // stays; only strata of departed authors leave the hold.
             // A departed author's stratum leaves only when the chain is whole (see above); while
             // it is not, the departed author's rows from the last fold become a held stratum.
             if covers_lineage {
                 self.held.retain(|h| authors.contains(&h.author));
-            } else if let Some(prev) = self.ring.back() {
+            } else if let Some(prev) = &self.fold {
                 let departed: Vec<HeldStratum> = self
                     .chain_authors
                     .iter()
@@ -1689,7 +1744,7 @@ impl ShadowScene {
             // No common tick anywhere: the whole scene holds at its last composed picture —
             // counted per chain level, but ONLY once something was ever composed (a pre-first-
             // fold boot tick has nothing to hold; counting it would be noise, not a stall).
-            if !self.ring.is_empty() {
+            if self.fold.is_some() {
                 report.holds += authors.len() as u64;
             }
             return report;
@@ -1700,7 +1755,7 @@ impl ShadowScene {
         }
         if self.last_t == Some(fold.at) {
             // The same tick re-folded (no newer common stamp yet): nothing new to emit, not a
-            // rewind — the ring already holds it.
+            // rewind — the scene holds it already.
             return report;
         }
         self.last_t = Some(fold.at);
@@ -1713,7 +1768,7 @@ impl ShadowScene {
                 .position(|a| *a == h.author)
                 .map_or(!covers_lineage, |i| i >= fresh)
         });
-        if let Some(prev) = self.ring.back() {
+        if let Some(prev) = &self.fold {
             for (i, author) in authors.iter().enumerate().skip(fresh) {
                 if self.held.iter().any(|h| h.author == *author) {
                     continue;
@@ -1755,15 +1810,7 @@ impl ShadowScene {
                     .advanced_ballistic(vd_core::glam::DVec3::ZERO, dt_s, fold.at);
             }
         }
-        self.ring.push_back(fold);
-        let newest = self.ring.back().expect("a fold was just pushed").at.0;
-        while self
-            .ring
-            .front()
-            .is_some_and(|c| c.at.0 + tuning.ring_span_ticks < newest)
-        {
-            self.ring.pop_front();
-        }
+        self.fold = Some(fold);
         report
     }
 
@@ -1777,37 +1824,58 @@ impl ShadowScene {
     /// client refuses it and keeps its old epoch, and every later datagram is held — the picture
     /// stops. So the fresh fold's rows come first and a held row of a realm already listed is
     /// skipped: fresh beats held, a chain author's hold beats a departed author's.
+    ///
+    /// ★ A picture with no held stratum costs its rows alone (F8-15c): the fold names each realm once, in the order of
+    /// the realms, so a held row looks itself up there, and only the held rows are counted in a set.
     pub fn drawn_rows(&self) -> impl Iterator<Item = &ComposedRow> + '_ {
+        let fresh = self.fresh_rows();
         let mut seen: BTreeSet<RealmId> = BTreeSet::new();
-        self.ring
-            .back()
-            .into_iter()
-            .flat_map(|c| c.rows.iter())
-            .chain(self.held.iter().flat_map(|h| h.rows.iter()))
-            .filter(move |r| seen.insert(r.realm))
+        let held = self
+            .held
+            .iter()
+            .flat_map(|h| h.rows.iter())
+            .filter(move |r| composed_in(fresh, r.realm).is_none() && seen.insert(r.realm));
+        fresh.iter().chain(held)
     }
 
-    /// The fresh fold at exactly `t`, if the ring retains it.
+    /// The drawn row of `realm`, as [`ShadowScene::drawn_rows`] holds it.
+    #[must_use]
+    pub fn drawn_row(&self, realm: RealmId) -> Option<&ComposedRow> {
+        let mut held = self.held.iter().flat_map(|h| h.rows.iter());
+        composed_in(self.fresh_rows(), realm).or_else(|| held.find(|r| r.realm == realm))
+    }
+
+    /// The rows of the newest fold.
+    fn fresh_rows(&self) -> &[ComposedRow] {
+        self.fold.as_deref().map_or(&[], |fold| &fold.rows)
+    }
+
+    /// Whether the picture is `fold` and nothing beside it: then every session that holds the same fold is told the
+    /// same rows ([`vd_wire::channels::realm_datagram_tails`]).
+    #[must_use]
+    pub fn draws_only(&self, fold: &Arc<Composed>) -> bool {
+        let same = self.fold.as_ref().is_some_and(|own| Arc::ptr_eq(own, fold));
+        same & self.held.is_empty()
+    }
+
     /// The newest fold's sky anchor (the origin in the sky's frame at that fold's tick), if the
     /// chain reached the sky's frame — what the per-tick datagram states to the client.
     #[must_use]
     pub fn sky_anchor(&self) -> Option<StampedPose> {
-        self.ring.back().and_then(|c| c.sky_anchor)
-    }
-
-    #[must_use]
-    pub fn fold_at(&self, t: UniverseTick) -> Option<&Composed> {
-        self.ring
-            .binary_search_by_key(&t, |c| c.at)
-            .ok()
-            .and_then(|i| self.ring.get(i))
+        self.fold.as_ref().and_then(|c| c.sky_anchor)
     }
 
     /// The newest fresh tick (`None` before the first fold).
     #[must_use]
     pub fn newest(&self) -> Option<UniverseTick> {
-        self.ring.back().map(|c| c.at)
+        self.fold.as_ref().map(|c| c.at)
     }
+}
+
+/// The row of `realm` in the rows of a fold, which stand in the order of the realms.
+fn composed_in(rows: &[ComposedRow], realm: RealmId) -> Option<&ComposedRow> {
+    let found = rows.binary_search_by_key(&realm, |r| r.realm).ok();
+    found.map(|i| &rows[i])
 }
 
 #[cfg(test)]
@@ -1892,7 +1960,7 @@ mod tests {
             None,
             "nothing held is not a digest over nothing"
         );
-        ing.ingest_static_rows(vec![stat]);
+        ing.ingest_static_rows(vec![stat], T);
         // ...and once a roster is held, the digest is Some, so the two cases really are distinct.
         let held = ing.static_digest().expect("a held roster has a digest");
         // It is the SAME fold the shard uses, over the SAME bytes. Two spellings of one digest would
@@ -1923,10 +1991,9 @@ mod tests {
             Ingested::Applied
         );
         let names: Vec<RealmId> = ing
-            .level_at(T)
+            .roster_at(T)
             .expect("stored")
-            .rows
-            .iter()
+            .rows()
             .map(|r| r.realm)
             .collect();
         assert_eq!(names, vec![RealmId::Planet(42), RealmId::Planet(43)]);
@@ -1942,7 +2009,7 @@ mod tests {
             DVec3::new(999.0, 0.0, 0.0),
             T,
         );
-        ing2.ingest_static_rows(vec![stale]);
+        ing2.ingest_static_rows(vec![stale], T);
         let live = row(
             RealmId::Planet(42),
             planet(),
@@ -1954,10 +2021,11 @@ mod tests {
             ing2.ingest_frame(level(T, None, vec![live]), &tuning()),
             Ingested::Applied
         );
-        let stored = ing2.level_at(T).expect("stored");
-        assert_eq!(stored.rows.len(), 1, "no duplicate row for one realm");
+        let stored = ing2.roster_at(T).expect("stored");
+        let stored: Vec<RealmSnap> = stored.rows().collect();
+        assert_eq!(stored.len(), 1, "no duplicate row for one realm");
         assert_eq!(
-            pm(&stored.rows[0].pose),
+            pm(&stored[0].pose),
             DVec3::new(1.0, 0.0, 0.0),
             "the LIVE row won"
         );
@@ -1976,10 +2044,10 @@ mod tests {
             ing3.ingest_frame(level(T, None, vec![live]), &tuning()),
             Ingested::Applied
         );
-        assert_eq!(ing3.level_at(T).expect("stored").rows.len(), 1);
-        ing3.ingest_static_rows(vec![stat]);
+        assert_eq!(ing3.roster_at(T).expect("stored").rows().count(), 1);
+        ing3.ingest_static_rows(vec![stat], T);
         assert_eq!(
-            ing3.level_at(T).expect("stored").rows.len(),
+            ing3.roster_at(T).expect("stored").rows().count(),
             2,
             "a late roster back-fills the levels already held"
         );
@@ -2052,6 +2120,17 @@ mod tests {
             held.rows.iter().any(|r| r.realm == RealmId::Planet(9)),
             "and a realm only the later chunk names is added"
         );
+        // ★ Chunk three names a realm that stands before the two held ones: the rows stay in the order of the realms,
+        // so each search by a realm finds its row (F8-15c). A row at the end of the level would hide the rows beside
+        // it.
+        let first = row(RealmId::Planet(3), planet(), sys(), DVec3::X, T);
+        assert_eq!(
+            ingest.ingest_frame(level(T, None, vec![first]), &t),
+            Ingested::Applied
+        );
+        let children = [3, 7, 9].map(RealmId::Planet);
+        assert_eq!(ingest.rostered().collect::<Vec<_>>(), children);
+        assert_eq!(children.map(|child| ingest.rosters(child)), [true; 3]);
     }
 
     /// ★ A TICK IN PARTS ENTERS THE RING ONLY WHOLE (minor 35, owner-approved 2026-09-27 under SL6 —
@@ -2277,10 +2356,8 @@ mod tests {
             T,
         );
         let moved = row(RealmId::Planet(44), planet(), sys(), DVec3::X, T);
-        ingest.ingest_static_rows(vec![
-            stat,
-            row(RealmId::Planet(44), planet(), sys(), DVec3::Z, T),
-        ]);
+        let older = row(RealmId::Planet(44), planet(), sys(), DVec3::Z, T);
+        ingest.ingest_static_rows(vec![stat, older], T);
         let at = UniverseTick(T.0 + 3);
         assert_eq!(
             ingest.ingest_part(level(at, None, vec![]), 0, 2, &t),
@@ -2305,16 +2382,15 @@ mod tests {
             ),
             Ingested::Applied
         );
-        let whole = ingest.level_at(at).expect("the whole tick");
-        assert_eq!(whole.rows.len(), 2, "the mover once, the static row once");
+        let whole = ingest.roster_at(at).expect("the whole tick");
+        let whole: Vec<RealmSnap> = whole.rows().collect();
+        assert_eq!(whole.len(), 2, "the mover once, the static row once");
         let mover = whole
-            .rows
             .iter()
             .find(|r| r.realm == RealmId::Planet(44))
             .expect("the mover");
         assert_eq!(pm(&mover.pose), DVec3::X, "the part's live row wins");
         let folded = whole
-            .rows
             .iter()
             .find(|r| r.realm == RealmId::Planet(43))
             .expect("the static row");
@@ -2386,20 +2462,128 @@ mod tests {
     }
 
     #[test]
-    fn the_tuning_is_the_two_beats_plus_one_law() {
+    fn the_tuning_is_the_two_beats_plus_one_law_and_one_beat_more_for_the_looks() {
         let t = WindowTuning::derive(10, TEST_TICK_HZ);
         assert_eq!(t.ring_span_ticks, 21);
         assert_eq!(t.hold_ttl_ticks, 21);
-        assert_eq!(t.look_ttl_ticks, 21);
+        // ★ CORRECTED (F8-13; the step 1 plan's §3.114 item 9 (d)): 21 before.
+        assert_eq!(t.look_ttl_ticks, 31);
+    }
+
+    /// ★ G-RELAY-HITCH (the physics track's F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9
+    /// (d), written before its run): the gateway's half. A realm at rest states its look and its inside once in each
+    /// beat. Its shard stops for one second just before a beat: the gateway keeps the look, the inside and the inside's
+    /// admission for one beat and one second and one tick more, and then lets all three go. That is 31 ticks at 20 Hz
+    /// with a beat of 10 ticks, and 76 ticks at 50 Hz with a beat of 25. The level ring and the held stratum keep their
+    /// own limit of two beats and one tick. Predicted before the cure: FAILS (21 and 51 ticks).
+    ///
+    /// **Example.** A player floats in the galaxy and looks at a cargo ship that is parked in System 7. System 7's
+    /// computer stops for one second. The ship stays in the player's picture.
+    #[test]
+    fn g_relay_hitch_the_gateway_keeps_a_quiet_look_for_one_beat_and_one_second() {
+        let (realm, child) = (RealmId::System(7), RealmId::Planet(7));
+        let kept_for = |beat: u64, tick_hz: u32| {
+            let t = WindowTuning::derive(beat, tick_hz);
+            let mut ingest = WindowIngest::default();
+            assert!(ingest.ingest_body(realm, &BodyStmt::SelfLook { bag: vec![1] }, T));
+            ingest.admit_interior(realm, T);
+            assert!(ingest.ingest_relay_level(child, T, Vec::new(), &t));
+            let holds: Vec<[bool; 3]> = (0..=200)
+                .map(|after| {
+                    let head = UniverseTick(T.0 + after);
+                    let _ = ingest.ingest_frame(level(head, None, Vec::new()), &t);
+                    let _ = ingest.prune_stale(&t);
+                    [
+                        ingest.look_of(realm).is_some(),
+                        ingest.interior_admitted(realm),
+                        ingest.relayed_children().count() == 1,
+                    ]
+                })
+                .collect();
+            let last = |i: usize| holds.iter().rposition(|held| held[i]);
+            (
+                [last(0), last(1), last(2)],
+                t.ring_span_ticks,
+                t.hold_ttl_ticks,
+            )
+        };
+        assert_eq!(
+            [kept_for(10, 20), kept_for(25, 50)],
+            [([Some(31); 3], 21, 21), ([Some(76); 3], 51, 51)],
+            "(the last tick after its statement at which the gateway holds (the look, the admission, the inside), the \
+             ring's span, the hold's limit), at 20 Hz and at 50 Hz"
+        );
+    }
+
+    /// ★ G-RELAY-GAP (the physics track's F8-13, ADDED after the second review of its code; the step 1 plan's §3.114 item
+    /// 9 (g), written before its run): the first new picture after a stop leaves no tick with no picture. A child's
+    /// relayed level comes at tick 100, and the window's own frame at each tick after it. The next relayed level comes
+    /// `gap` ticks later, for each gap up to a look's life (31 ticks at 20 Hz, 76 at 50 Hz). Then each tick that the
+    /// window still holds has a relayed level at or before it, so a fold at any of them draws the child. A child that
+    /// sends a level at each tick still costs one level for each tick of the window, and no more. Predicted before the
+    /// cure: FAILS from a gap of 22 ticks at 20 Hz (21 ticks with no level) and of 52 ticks at 50 Hz (51 ticks).
+    ///
+    /// **Example.** A player floats in the galaxy and looks at a cargo ship that is parked in System 7. System 7's
+    /// computer stops for 1.2 s. The first new picture comes one tick ahead of the galaxy's own frame, and the ship stays
+    /// in the player's picture.
+    #[test]
+    fn g_relay_gap_the_first_new_picture_after_a_stop_leaves_no_tick_without_one() {
+        let child = RealmId::Planet(7);
+        let frames = |ingest: &mut WindowIngest, t: &WindowTuning, from: u64, to: u64| {
+            for tick in from..=to {
+                let _ = ingest.ingest_frame(level(UniverseTick(tick), None, Vec::new()), t);
+                let _ = ingest.prune_stale(t);
+            }
+        };
+        let bare = |ingest: &WindowIngest| {
+            ingest
+                .levels
+                .iter()
+                .filter(|l| ingest.relay_level_at_or_before(child, l.at).is_none())
+                .count()
+        };
+        let read = |beat: u64, tick_hz: u32| {
+            let t = WindowTuning::derive(beat, tick_hz);
+            let gaps: Vec<(u64, usize)> = (1..=t.look_ttl_ticks)
+                .map(|gap| {
+                    let mut ingest = WindowIngest::default();
+                    assert!(ingest.ingest_relay_level(child, T, Vec::new(), &t));
+                    frames(&mut ingest, &t, T.0, T.0 + gap);
+                    assert!(ingest.ingest_relay_level(
+                        child,
+                        UniverseTick(T.0 + gap),
+                        Vec::new(),
+                        &t
+                    ));
+                    (gap, bare(&ingest))
+                })
+                .filter(|(_, bare)| *bare > 0)
+                .collect();
+            let mut moving = WindowIngest::default();
+            for tick in T.0..=T.0 + 200 {
+                frames(&mut moving, &t, tick, tick);
+                assert!(moving.ingest_relay_level(child, UniverseTick(tick), Vec::new(), &t));
+            }
+            (
+                gaps.first().copied(),
+                gaps.last().copied(),
+                moving.relay_levels[&child].len(),
+            )
+        };
+        assert_eq!(
+            [read(10, 20), read(25, 50)],
+            [(None, None, 22), (None, None, 52)],
+            "(the first gap with a tick that has no picture and how many ticks, the last such gap, the levels held for a \
+             child that sends one at each tick) at 20 Hz and at 50 Hz"
+        );
     }
 
     #[test]
-    fn a_look_that_stops_being_re_asserted_prunes_and_the_marker_is_the_floor() {
+    fn a_look_that_stops_being_re_asserted_prunes_and_the_marker_stays() {
         // THE DEPARTURE MIRROR (§2.8), as a measurement. A live realm re-asserts its look on every
         // keep-alive beat; one that tore down stops. Past the derived roster-loss window its look
-        // is dropped, the presence gate falls through to the parent's marker, and the body it drew
-        // shrinks to a point of light.
-        let t = tuning(); // look ttl 5
+        // is dropped, and the realm is drawn no more.
+        let t = tuning(); // look ttl 7 (★ CORRECTED by F8-13, §3.114 item 9 (d): 5 before)
         let subject = RealmId::System(7);
         let child = RealmId::Planet(7);
         let mut ingest = WindowIngest::default();
@@ -2422,16 +2606,15 @@ mod tests {
         // live realm re-asserting one beat late is not a dead one. C6: the prune clock IS the
         // level ring's own head, never the gateway's clock.
         assert_eq!(
-            ingest.ingest_frame(level(UniverseTick(105), None, vec![]), &t),
+            ingest.ingest_frame(level(UniverseTick(107), None, vec![]), &t),
             Ingested::Applied
         );
         assert_eq!(ingest.prune_stale(&t), (0, 0));
         assert!(ingest.look_of(subject).is_some());
         assert_eq!(ingest.relayed_children().count(), 1);
-        // ONE TICK PAST IT: the look and the relayed ring go; the MARKER stays (the floor — the
-        // presence law is "never zero", so a departed system becomes a dot, not a hole).
+        // ONE TICK PAST IT: the look and the relayed ring go; the marker stays, the parent's own word.
         assert_eq!(
-            ingest.ingest_frame(level(UniverseTick(106), None, vec![]), &t),
+            ingest.ingest_frame(level(UniverseTick(108), None, vec![]), &t),
             Ingested::Applied
         );
         assert_eq!(ingest.prune_stale(&t), (1, 1));
@@ -2440,6 +2623,41 @@ mod tests {
         assert_eq!(ingest.marker_of(subject), Some(&[9u8][..]));
         // The stored marker is never read (step 5, 2026-09-04): the realm is tracked, not drawn.
         assert_eq!(scene_bag(subject, &[subject], &[&ingest]), Vec::<u8>::new());
+    }
+
+    /// ★ WHAT COMES AFTER A PASS GROWS OLD TOO (F8-15c, the step 1 plan's §3.120 item 3 (a)). The window keeps the age
+    /// of the oldest thing that its last pass left, and no pass runs before the cutoff is past that age. So each door
+    /// that lets a new thing in lowers the age: here the first pass leaves nothing, then one thing comes through each
+    /// door and a newer one through the first door, the author of the older one stops, and the next pass drops it.
+    ///
+    /// **Example.** Nothing runs near a player in the galaxy for a minute. Then a star system starts, states its look
+    /// once, and its computer dies: one hold later its look is gone.
+    #[test]
+    fn what_comes_after_a_pass_that_left_nothing_grows_old_too() {
+        let t = tuning();
+        let realm = RealmId::System(7);
+        let doors: [fn(&mut WindowIngest, RealmId, &WindowTuning); 3] = [
+            |ingest, realm, _| {
+                let look = BodyStmt::SelfLook { bag: vec![1] };
+                assert!(ingest.ingest_body(realm, &look, T));
+            },
+            |ingest, realm, _| ingest.admit_interior(realm, T),
+            |ingest, realm, t| assert!(ingest.ingest_relay_level(realm, T, Vec::new(), t)),
+        ];
+        let left = doors.map(|door| {
+            let mut ingest = WindowIngest::default();
+            let head = level(T, None, vec![]);
+            assert_eq!(ingest.ingest_frame(head, &t), Ingested::Applied);
+            assert_eq!(ingest.prune_stale(&t), (0, 0));
+            door(&mut ingest, realm, &t);
+            let (newer, look) = (UniverseTick(T.0 + 3), BodyStmt::SelfLook { bag: vec![2] });
+            assert!(ingest.ingest_body(RealmId::System(8), &look, newer));
+            let past = level(UniverseTick(T.0 + t.look_ttl_ticks + 1), None, vec![]);
+            assert_eq!(ingest.ingest_frame(past, &t), Ingested::Applied);
+            let (looks, relays) = ingest.prune_stale(&t);
+            (looks, relays, ingest.interior_admitted(realm))
+        });
+        assert_eq!(left, [(1, 0, false), (0, 0, false), (0, 1, false)]);
     }
 
     #[test]
@@ -2555,7 +2773,7 @@ mod tests {
 
     #[test]
     fn the_chain_derives_leaf_first_from_confirmed_hops_only() {
-        let chain = derive_chain(RealmId::System(7), &catalog());
+        let chain = derive_chain(RealmId::System(7), &Catalog::of(&catalog()));
         assert_eq!(
             chain,
             Chain {
@@ -2575,9 +2793,35 @@ mod tests {
         // An UNCONFIRMED hop never extends the chain (no attested claim yet).
         let mut rows = catalog();
         rows[1].confirmed = false;
-        assert_eq!(derive_chain(RealmId::System(7), &rows).hops.len(), 1);
+        assert_eq!(
+            derive_chain(RealmId::System(7), &Catalog::of(&rows))
+                .hops
+                .len(),
+            1
+        );
         // No own-level window ⇒ empty chain (the login race withholds the composed feed).
-        assert_eq!(derive_chain(RealmId::Planet(9), &rows), Chain::default());
+        assert_eq!(
+            derive_chain(RealmId::Planet(9), &Catalog::of(&rows)),
+            Chain::default()
+        );
+    }
+
+    /// ★ WHERE TWO WINDOWS ANSWER, THE ONE THAT OPENED FIRST DOES (F8-15c, the step 1 plan's §3.120 item 3 (a)). For
+    /// some ticks a realm's next computer is open beside the one before it. The older window answers until it closes,
+    /// so no picture jumps between the two; a hop that is not confirmed answers for nobody.
+    #[test]
+    fn where_two_windows_answer_the_one_that_opened_first_does() {
+        let chain_of = |rows: &[CatalogRow]| -> Vec<WindowId> {
+            let chain = derive_chain(RealmId::System(7), &Catalog::of(rows));
+            chain.hops.iter().map(|hop| hop.window).collect()
+        };
+        let mut rows = catalog();
+        rows.extend(catalog());
+        (rows[2].window, rows[3].window) = (WindowId(3), WindowId(4));
+        assert_eq!(chain_of(&rows), [WindowId(1), WindowId(2)]);
+        rows[1].confirmed = false;
+        assert_eq!(chain_of(&rows), [WindowId(1), WindowId(4)]);
+        assert_eq!(chain_of(&rows[1..]), [WindowId(3), WindowId(4)]);
     }
 
     #[test]
@@ -2603,7 +2847,7 @@ mod tests {
                 confirmed: true,
             },
         ];
-        let chain = derive_chain(RealmId::System(1), &rows);
+        let chain = derive_chain(RealmId::System(1), &Catalog::of(&rows));
         assert!(chain.cycled);
         assert_eq!(chain.hops.len(), 2, "truncated AT the repeated author");
     }
@@ -3290,7 +3534,7 @@ mod tests {
             sys(),
             T,
             &[RealmId::System(7), GALAXY],
-            &[&fresh_leaf, &parent_level],
+            &rosters(&[&fresh_leaf, &parent_level], &[]),
             2,
             &[],
             Some(galaxy_frame),
@@ -3310,7 +3554,7 @@ mod tests {
             sys(),
             T,
             &[RealmId::System(7), GALAXY],
-            &[&fresh_leaf, &parent_level],
+            &rosters(&[&fresh_leaf, &parent_level], &[]),
             2,
             &[],
             Some(FrameRef::GalaxySpace { galaxy_seed: 2 }),
@@ -3398,7 +3642,7 @@ mod tests {
                 sys(),
                 T,
                 &authors,
-                &[&leaf_level, &parent_level],
+                &rosters(&[&leaf_level, &parent_level], &ingests),
                 2,
                 &ingests,
                 sky,
@@ -3508,7 +3752,7 @@ mod tests {
             planet(),
             T,
             &[RealmId::Planet(7), RealmId::System(7)],
-            &[&leaf_level, &parent_level],
+            &rosters(&[&leaf_level, &parent_level], &[&leaf, &parent]),
             2,
             &[&leaf, &parent],
             None,
@@ -3816,7 +4060,7 @@ mod tests {
         assert_eq!(out.dedup_disagree, 0);
         assert_eq!(out.dedup_max_dev_cells, 0);
         // An empty ingest rosters nothing (the pre-first-level shape the admission refuses on).
-        assert!(WindowIngest::default().roster_set().is_empty());
+        assert_eq!(WindowIngest::default().rostered().count(), 0);
     }
 
     /// ★ A STATIC ROW LEAVES WITH ITS CHILD (2026-09-04, the eighth flight): once a membership
@@ -3829,13 +4073,8 @@ mod tests {
         let t = tuning();
         let mut parent = WindowIngest::default();
         let t0 = UniverseTick(90);
-        parent.ingest_static_rows(vec![row(
-            RealmId::Planet(43),
-            planet(),
-            sys(),
-            DVec3::new(9.0, 0.0, 0.0),
-            t0,
-        )]);
+        let parked = row(RealmId::Planet(43), planet(), sys(), DVec3::X, t0);
+        parent.ingest_static_rows(vec![parked], t0);
         let hop = HopRow {
             child: RealmId::System(7),
             placement: vd_core::frame::FramePlacement::moving(
@@ -3864,7 +4103,7 @@ mod tests {
             &[RealmId::System(7), RealmId::System(0)],
             &levels,
             2,
-            &[],
+            &[&leaf_ring, &parent],
         );
         assert_eq!(
             (
@@ -3877,6 +4116,72 @@ mod tests {
             (0, 1),
             "a static row is time-invariant: it composes at every later tick, never refused"
         );
+    }
+
+    /// The older code's own merge, as it stood before F8-15c: each level took a copy of each still child that the
+    /// verdict names and that the level does not state itself.
+    fn merge_static(
+        level: &WindowLevel,
+        statics: &[RealmSnap],
+        members: &[RealmId],
+    ) -> Vec<RealmSnap> {
+        let mut rows = level.rows.clone();
+        for s in statics {
+            let named = members.is_empty() | members.contains(&s.realm);
+            if named & !rows.iter().any(|r| r.realm == s.realm) {
+                let mut row = *s;
+                row.pose.universe_tick = level.at;
+                rows.push(row);
+            }
+        }
+        rows
+    }
+
+    /// ★ G-ROSTER (F8-15c): the still children that stand apart make the same roster as the older merge, for each way
+    /// that a mover, a still child and the verdict can meet: a child that moves alone, that stands still alone, that is
+    /// stated on both lanes, that the verdict does not name, and a roster whose author names it out of order or twice.
+    #[test]
+    fn g_roster_the_still_children_apart_make_the_older_merge() {
+        let t = tuning();
+        let at = UniverseTick(T.0 + 4);
+        let moving = |seed: u64| row(RealmId::Planet(seed), planet(), sys(), DVec3::X, at);
+        let still = |seed: u64| row(RealmId::Planet(seed), planet(), sys(), DVec3::Y, T);
+        let mut cases = 0u32;
+        for word in 0u32..256 {
+            let said = |shift: u32| (0u32..4).filter(move |k| (word >> (shift + k)) & 1 == 1);
+            let movers: Vec<RealmSnap> = said(0).map(|k| moving(k.into())).collect();
+            // The author states its still children from the last to the first, and one of them a second time,
+            // elsewhere.
+            let mut statics: Vec<RealmSnap> = said(4).map(|k| still(k.into())).collect();
+            statics.reverse();
+            let again = statics.first().map(|s| RealmSnap {
+                pose: StampedPose::at_rest(sys(), DVec3::Z, T),
+                ..*s
+            });
+            statics.extend(again);
+            for members in [vec![], vec![0, 2], vec![0, 1, 2, 3], vec![7]] {
+                let members: Vec<RealmId> = members.into_iter().map(RealmId::Planet).collect();
+                let mut window = WindowIngest::default();
+                window.ingest_static_rows(statics.clone(), T);
+                window.ingest_membership(&members, &[]);
+                let stated = level(at, None, movers.clone());
+                assert_eq!(window.ingest_frame(stated.clone(), &t), Ingested::Applied);
+                let mut older = merge_static(&stated, &statics, &members);
+                let roster = window.roster_at(at).expect("held");
+                let mut now: Vec<RealmSnap> = roster.rows().collect();
+                for row in &older {
+                    assert_eq!(roster.row_of(row.realm), Some(*row));
+                }
+                let absent = (0..10).map(RealmId::Planet);
+                let absent = absent.filter(|r| older.iter().all(|row| row.realm != *r));
+                assert_eq!(absent.filter_map(|r| roster.row_of(r)).count(), 0);
+                older.sort_by_key(|r| r.realm);
+                now.sort_by_key(|r| r.realm);
+                assert_eq!(now, older, "{word:#010b} {members:?}");
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 1_024);
     }
 
     #[test]
@@ -3897,43 +4202,150 @@ mod tests {
             DVec3::new(7.0, 0.0, 0.0),
             T,
         );
-        ing.ingest_static_rows(vec![named, gone]);
+        ing.ingest_static_rows(vec![named, gone], T);
         // No verdict yet: both fold.
         assert_eq!(
             ing.ingest_frame(level(T, None, vec![]), &t),
             Ingested::Applied
         );
-        assert_eq!(ing.level_at(T).expect("held").rows.len(), 2);
-        // The verdict names only the first: a later level carries only that one, and re-ingesting
-        // the roster re-folds the held level the same way.
+        assert_eq!(ing.roster_at(T).expect("held").rows().count(), 2);
+        // The verdict names only the first: the held level and a later one carry only that one, and so they do when the
+        // roster is stated again.
         ing.ingest_membership(&[RealmId::Planet(43)], &[]);
+        assert_eq!(ing.roster_at(T).expect("held").rows().count(), 1);
         let later = UniverseTick(T.0 + 1);
         assert_eq!(
             ing.ingest_frame(level(later, None, vec![]), &t),
             Ingested::Applied
         );
         let rows: Vec<RealmId> = ing
-            .level_at(later)
+            .roster_at(later)
             .expect("held")
-            .rows
-            .iter()
+            .rows()
             .map(|r| r.realm)
             .collect();
         assert_eq!(rows, vec![RealmId::Planet(43)]);
-        ing.ingest_static_rows(vec![named, gone]);
-        assert_eq!(ing.level_at(later).expect("held").rows.len(), 1);
+        ing.ingest_static_rows(vec![named, gone], later);
+        assert_eq!(ing.roster_at(later).expect("held").rows().count(), 1);
     }
 
+    /// The two bags that a picture makes a look from are the ones that the selection of the bag reads ([`scene_bag`]):
+    /// both of them for a realm that is drawn, and none for a marker alone, for a realm that nobody states and for a
+    /// realm that is not drawn.
     #[test]
-    fn the_body_tag_is_a_presence_gate_never_a_flag() {
+    fn the_sources_of_a_look_are_the_bags_that_the_selection_reads() {
+        let (drawn, dark, unsaid) = (RealmId::Planet(7), RealmId::Planet(8), RealmId::Planet(9));
         let mut own = WindowIngest::default();
-        assert!(own.ingest_body(RealmId::System(7), &BodyStmt::SelfLook { bag: vec![1] }, T));
-        assert!(own.ingest_body(RealmId::Planet(7), &BodyStmt::Marker { luma: vec![2] }, T));
-        let ingests: Vec<&WindowIngest> = vec![&own];
-        assert_eq!(body_tag(RealmId::System(7), &ingests), BodyTag::Look);
-        // A marker is stored and never read (step 5): the child is a bare placement.
-        assert_eq!(body_tag(RealmId::Planet(7), &ingests), BodyTag::Placement);
-        assert_eq!(body_tag(RealmId::Planet(9), &ingests), BodyTag::Placement);
+        let mut parent = WindowIngest::default();
+        for realm in [drawn, dark] {
+            assert!(own.ingest_body(realm, &BodyStmt::SelfLook { bag: vec![1] }, T));
+        }
+        assert!(own.ingest_body(unsaid, &BodyStmt::Marker { luma: vec![2] }, T));
+        parent.ingest_membership(&[drawn, unsaid], &[]);
+        let sources = |parent: &WindowIngest, realm| look_sources(realm, &[], &[&own, parent]);
+        let bare = sources(&parent, drawn).expect("a member that states a look");
+        assert_eq!(bare.own.bag(), [1]);
+        assert_eq!(bare.charter, None);
+        assert_eq!(sources(&parent, dark), None, "no window's verdict names it");
+        assert_eq!(sources(&parent, unsaid), None, "a marker is no look");
+        assert!(parent.ingest_body(drawn, &BodyStmt::Charter { bag: vec![9] }, T));
+        let told = sources(&parent, drawn).and_then(|s| s.charter);
+        assert_eq!(told.as_ref().map(|c| c.bag()), Some([9].as_slice()));
+        for realm in [drawn, dark, unsaid] {
+            let made = scene_bag(realm, &[], &[&own, &parent]);
+            assert_eq!(made.is_empty(), sources(&parent, realm).is_none());
+        }
+    }
+
+    /// ★ EACH CHANGE OF A LOOK MOVES THE NUMBER OF THE LOOKS (F8-15c, ruling PH83; asked for by the review of its
+    /// code): a picture that was made at the same number is not made again, so a change that leaves the number alone
+    /// never reaches a client. PREDICTED: PASSES; it FAILS for a door, a verdict or a prune that changes what a look is
+    /// made from and says nothing.
+    ///
+    /// **Example.** A moon's look comes through its planet's forwarded picture. The planet's computer stops, and one
+    /// hold later the moon goes dark: the number moves at that tick, so the client is told.
+    #[test]
+    fn each_change_of_a_look_moves_the_number_of_the_looks() {
+        const MOON: RealmId = RealmId::Planet(31);
+        fn says(window: &mut WindowIngest, bag: u8, at: u64) {
+            let look = BodyStmt::SelfLook { bag: vec![bag] };
+            assert!(window.ingest_body(MOON, &look, UniverseTick(at)));
+        }
+        fn states(window: &mut WindowIngest, bag: u8) {
+            let charter = BodyStmt::Charter { bag: vec![bag] };
+            assert!(window.ingest_body(MOON, &charter, UniverseTick(100)));
+        }
+        // The window's newest level is of tick `at`, and what is older than a look may be goes.
+        fn runs_to(window: &mut WindowIngest, at: u64) {
+            let head = level(UniverseTick(at), None, vec![]);
+            assert_eq!(window.ingest_frame(head, &tuning()), Ingested::Applied);
+            window.prune_stale(&tuning());
+        }
+        type Step = (&'static str, fn(&mut WindowIngest), bool);
+        let steps: [Step; 14] = [
+            ("the first level", |w| runs_to(w, 100), false),
+            ("a look that no verdict names", |w| says(w, 1, 100), false),
+            (
+                "the verdict names it",
+                |w| w.ingest_membership(&[MOON], &[]),
+                true,
+            ),
+            ("the same look again", |w| says(w, 1, 101), false),
+            ("another look", |w| says(w, 2, 102), true),
+            ("a charter", |w| states(w, 1), true),
+            ("the same charter again", |w| states(w, 1), false),
+            ("another charter", |w| states(w, 2), true),
+            (
+                "the verdict lets go of it",
+                |w| w.ingest_membership(&[], &[MOON]),
+                true,
+            ),
+            (
+                "it is forwarded",
+                |w| w.admit_interior(MOON, UniverseTick(100)),
+                true,
+            ),
+            (
+                "it is forwarded again",
+                |w| w.admit_interior(MOON, UniverseTick(101)),
+                false,
+            ),
+            // A look lives 7 ticks here: at tick 109 what stands at tick 101 is gone, and the look of tick 102 stands.
+            ("the forwarding ends", |w| runs_to(w, 109), true),
+            (
+                "the verdict names it again",
+                |w| w.ingest_membership(&[MOON], &[]),
+                true,
+            ),
+            ("its look ends", |w| runs_to(w, 110), true),
+        ];
+        let mut window = WindowIngest::default();
+        for (what, step, changes) in steps {
+            let before = (look_sources(MOON, &[], &[&window]), window.looks_rev());
+            step(&mut window);
+            let after = (look_sources(MOON, &[], &[&window]), window.looks_rev());
+            assert_eq!(before.0 != after.0, changes, "{what}: the look");
+            assert!((before.1 < after.1) | !changes, "{what}: the number stands");
+        }
+    }
+
+    /// The roster of each level as the folds of these tests read it: a level with its window's still children, and a
+    /// bare level where no window stands beside it.
+    pub(super) fn rosters<'a>(
+        levels: &[&'a WindowLevel],
+        ingests: &[&'a WindowIngest],
+    ) -> Vec<Roster<'a>> {
+        let windows = ingests.iter().copied().map(Some);
+        let windows = windows.chain(std::iter::repeat(None));
+        levels
+            .iter()
+            .copied()
+            .zip(windows)
+            .map(|(level, window)| {
+                let still = window.map_or(&crate::still::NOBODY, |w| &w.still);
+                Roster { level, still }
+            })
+            .collect()
     }
 
     fn folded(t: UniverseTick, fresh_levels: usize, rows: Vec<ComposedRow>) -> Composed {
@@ -3955,7 +4367,6 @@ mod tests {
             frame: sys(),
             pose: StampedPose::at_rest(sys(), DVec3::X, t),
             stratum,
-            body: BodyTag::Placement,
         }
     }
 
@@ -4098,26 +4509,52 @@ mod tests {
         assert!(scene.held.is_empty());
     }
 
+    /// ★ A PICTURE KEEPS ITS NEWEST FOLD ALONE, AND POINTS AT IT (F8-15c): the sessions of one realm share one fold. A
+    /// session that holds a stratum beside it draws more than the fold, so nobody may take the fold's rows for its
+    /// picture.
     #[test]
-    fn the_ring_retains_one_span() {
-        let t = tuning(); // span 5
+    fn a_picture_points_at_the_newest_fold_and_says_when_it_draws_more() {
+        let t = tuning();
         let mut scene = ShadowScene::default();
-        let authors = vec![RealmId::System(7)];
-        for tick in 100..=110 {
-            let _ = scene.advance(
-                RealmId::System(7),
-                &authors,
-                Some(folded(UniverseTick(tick), 1, vec![])),
-                &t,
-            );
-        }
-        assert_eq!(
-            scene.fold_at(UniverseTick(104)),
-            None,
-            "aged out of the span"
+        let authors = vec![RealmId::System(7), GALAXY];
+        let planet_at = |t| one_row(RealmId::Planet(7), 0, t);
+        let far_at = |t| one_row(RealmId::System(9), 1, t);
+        let mut show = |fold: &Arc<Composed>| {
+            let fold = Some(Arc::clone(fold));
+            let _ = scene.advance_covering(RealmId::System(7), &authors, fold, &t, true, false);
+            scene.clone()
+        };
+        let first = Arc::new(folded(T, 2, vec![planet_at(T), far_at(T)]));
+        let shown = show(&first);
+        assert!(shown.draws_only(&first));
+        assert_eq!(shown.drawn_row(RealmId::System(9)), Some(&far_at(T)));
+        assert_eq!(shown.drawn_row(RealmId::System(3)), None);
+        // The galaxy's level is late: its stratum is held beside the newer fold, which is another fold than the first.
+        let t1 = UniverseTick(T.0 + 1);
+        let late = Arc::new(folded(t1, 1, vec![planet_at(t1)]));
+        let shown = show(&late);
+        assert_eq!(shown.newest(), Some(t1));
+        assert!(!shown.draws_only(&first), "the older fold left");
+        assert!(
+            !shown.draws_only(&late),
+            "a held row stands beside the fold"
         );
-        assert!(scene.fold_at(UniverseTick(105)).is_some());
-        assert!(scene.fold_at(UniverseTick(110)).is_some());
+        let drawn: Vec<ComposedRow> = shown.drawn_rows().cloned().collect();
+        assert_eq!(drawn, [planet_at(t1), far_at(t1)]);
+        assert_eq!(shown.drawn_row(RealmId::System(9)), Some(&far_at(t1)));
+        // Two strata that are held can name one realm: the first one's row stands, and it stands once.
+        let mut twice = shown;
+        twice.held.push(HeldStratum {
+            author: RealmId::System(5),
+            rows: vec![one_row(RealmId::System(9), 3, t1)],
+            held_since: t1,
+        });
+        let drawn: Vec<ComposedRow> = twice.drawn_rows().cloned().collect();
+        assert_eq!(drawn, [planet_at(t1), far_at(t1)]);
+        // It is whole again: the picture is the fold and nothing else.
+        let t2 = UniverseTick(T.0 + 2);
+        let whole = Arc::new(folded(t2, 2, vec![planet_at(t2), far_at(t2)]));
+        assert!(show(&whole).draws_only(&whole));
     }
 
     #[test]
@@ -4159,15 +4596,11 @@ mod tests {
         let scene = ShadowScene::default();
         assert_eq!(scene.origin, None);
         assert_eq!(scene.origin_epoch, 0);
-        assert!(scene.ring.is_empty() & scene.held.is_empty());
+        assert!(scene.fold.is_none() & scene.held.is_empty());
     }
 
     // ===== Slice C1 — the LIVE emissions' helpers (§2.4/§2.6.5 steps 5–8) ====================
 
-    /// The bag selection is THE DRAW LAW by data presence + the membership gate: a member's (or a
-    /// chain author's) self-look wins; a non-member's look is WITHHELD and falls to its marker
-    /// (markers are never membership-filtered — stars stay in the sky); neither statement means
-    /// an EMPTY bag (tracked, not drawn).
     /// ★ B140: the composed look carries the charter the realm's PARENT stated about it, from whichever chain window
     /// holds it — the bag a client reads exactly as a realm stating its own charter used to produce; the look alone where
     /// no charter is held or the charter's bag is unreadable; nothing where no look is held. Newest charter wins.
@@ -4292,6 +4725,9 @@ mod tests {
         );
     }
 
+    /// The bag selection is THE DRAW LAW by data presence + the membership gate: a member's (or a
+    /// chain author's) self-look wins; a non-member's look is WITHHELD, and it means an EMPTY bag
+    /// (tracked, not drawn), as where no look is stated.
     #[test]
     fn scene_bag_is_the_membership_gated_presence_selection() {
         let realm = RealmId::Planet(7);
@@ -4327,6 +4763,32 @@ mod tests {
         );
     }
 
+    /// ★ A CROSSING THAT IS TAKEN BACK (the physics track's F8-15c, ruling PH83; found by the review of its code): the
+    /// old picture moved on meanwhile, so the next crossing waits for its own whole hold.
+    ///
+    /// **Example.** A pilot steps to the hull's door and back while the hull's window is on its way. A minute later the
+    /// pilot walks aboard: the star stays drawn until the hull's window is heard, and does not blink after one tick.
+    #[test]
+    fn a_crossing_that_is_taken_back_leaves_the_next_one_its_whole_hold() {
+        let tuning = tuning();
+        let (home, hull) = (RealmId::System(7), RealmId::Planet(7));
+        let mut scene = ShadowScene::default();
+        // A window on the way: no fold, and a hop that is not confirmed.
+        let mut step = |to: RealmId| {
+            let report = scene.advance_covering(to, &[to], None, &tuning, false, true);
+            (report.swap_deferred, report.swap_forced)
+        };
+        assert_eq!(step(home), (false, false), "a login waits for nothing");
+        for _ in 1..tuning.hold_ttl_ticks {
+            assert_eq!(step(hull), (true, false));
+        }
+        assert_eq!(step(home), (false, false), "the pilot steps back");
+        for tick in 1..=tuning.hold_ttl_ticks {
+            assert_eq!(step(hull), (true, false), "tick {tick} of the next wait");
+        }
+        assert_eq!(step(hull), (false, true), "one hold is the bound");
+    }
+
     /// ★ THE WALK-ABOARD BLANK (2026-09-04): an origin change whose new chain does not cover the
     /// lineage keeps the OLD picture (no epoch bump, ring and held intact, counted deferred) for
     /// at most one hold, then swaps forced; the tick the chain covers the lineage it swaps at
@@ -4349,7 +4811,7 @@ mod tests {
         let report = scene.advance_covering(
             RealmId::System(7),
             &authors,
-            Some(fold),
+            Some(Arc::new(fold)),
             &tuning,
             false,
             true,
@@ -4373,7 +4835,7 @@ mod tests {
             let report = scene.advance_covering(
                 landing,
                 &[landing],
-                Some(planet_fold(t)),
+                Some(Arc::new(planet_fold(t))),
                 &tuning,
                 false,
                 true,
@@ -4397,7 +4859,7 @@ mod tests {
         let report = scene.advance_covering(
             landing,
             &[landing],
-            Some(planet_fold(t)),
+            Some(Arc::new(planet_fold(t))),
             &tuning,
             true,
             false,
@@ -4424,7 +4886,7 @@ mod tests {
             let report = scene.advance_covering(
                 RealmId::System(7),
                 &[RealmId::System(7)],
-                Some(fold),
+                Some(Arc::new(fold)),
                 &tuning,
                 false,
                 true,
@@ -4449,7 +4911,7 @@ mod tests {
         let report = scene.advance_covering(
             landing,
             &[landing],
-            Some(planet_fold(t)),
+            Some(Arc::new(planet_fold(t))),
             &tuning,
             false,
             false,
@@ -4475,7 +4937,7 @@ mod tests {
         let report = scene.advance_covering(
             RealmId::System(7),
             &authors,
-            Some(compose(
+            Some(Arc::new(compose(
                 RealmId::System(7),
                 sys(),
                 T,
@@ -4483,7 +4945,7 @@ mod tests {
                 &[&leaf_level, &parent_level],
                 2,
                 &[],
-            )),
+            ))),
             &tuning,
             true,
             false,
@@ -4508,7 +4970,7 @@ mod tests {
             let report = scene.advance_covering(
                 landing,
                 &landing_authors,
-                Some(partial(t)),
+                Some(Arc::new(partial(t))),
                 &tuning,
                 true,
                 false,
@@ -4567,8 +5029,14 @@ mod tests {
             &[],
         );
         assert_eq!(whole.fresh_levels, 2, "both levels folded");
-        let report =
-            scene.advance_covering(landing, &landing_authors, Some(whole), &tuning, true, false);
+        let report = scene.advance_covering(
+            landing,
+            &landing_authors,
+            Some(Arc::new(whole)),
+            &tuning,
+            true,
+            false,
+        );
         assert_eq!(
             (
                 report.swap_deferred,
@@ -4593,8 +5061,14 @@ mod tests {
             let own = level(t, None, Vec::new());
             let two = [RealmId::System(7), GALAXY];
             let fold = compose(RealmId::System(7), sys(), t, &two, &[&own], 1, &[]);
-            let report =
-                scene.advance_covering(RealmId::System(7), &two, Some(fold), &tuning, true, false);
+            let report = scene.advance_covering(
+                RealmId::System(7),
+                &two,
+                Some(Arc::new(fold)),
+                &tuning,
+                true,
+                false,
+            );
             if report.swap_forced {
                 forced = Some(i);
                 assert_eq!((report.epoch_bumped, report.swap_deferred), (true, false));
@@ -4636,31 +5110,31 @@ mod tests {
         // One hop covered (the planet's own window): the next window up is Child(Planet 7),
         // authored by System 7.
         let up = WindowScope::Child(RealmId::Planet(7));
-        assert!(hop_pending(&lineage, 1, &[row(up, false)]));
+        assert!(hop_pending(&lineage, 1, &Catalog::of(&[row(up, false)])));
         assert!(
-            !hop_pending(&lineage, 1, &[row(up, true)]),
+            !hop_pending(&lineage, 1, &Catalog::of(&[row(up, true)])),
             "confirmed: the chain grows now"
         );
         assert!(
-            !hop_pending(&lineage, 1, &[]),
+            !hop_pending(&lineage, 1, &Catalog::default()),
             "no window: nothing is coming"
         );
         assert!(
             !hop_pending(
                 &lineage,
                 1,
-                &[row(WindowScope::Child(RealmId::System(7)), false)]
+                &Catalog::of(&[row(WindowScope::Child(RealmId::System(7)), false)])
             ),
             "the hop above the next one is not this hop"
         );
         // Two hops covered (planet + system): the next window up is Child(System 7) on the galaxy.
         let top = WindowScope::Child(RealmId::System(7));
-        assert!(hop_pending(&lineage, 2, &[row(top, false)]));
+        assert!(hop_pending(&lineage, 2, &Catalog::of(&[row(top, false)])));
         // Zero hops: the origin's own window is what is missing — never a hop wait.
-        assert!(!hop_pending(&lineage, 0, &[row(up, false)]));
+        assert!(!hop_pending(&lineage, 0, &Catalog::of(&[row(up, false)])));
         // The chain covers the lineage (or is longer): never pending.
-        assert!(!hop_pending(&lineage, 3, &[row(top, false)]));
-        assert!(!hop_pending(&lineage, 4, &[row(top, false)]));
+        assert!(!hop_pending(&lineage, 3, &Catalog::of(&[row(top, false)])));
+        assert!(!hop_pending(&lineage, 4, &Catalog::of(&[row(top, false)])));
     }
 
     /// ★ A DEPARTED AUTHOR'S SUBTREE (2026-09-04): the hold admits the author's body, its direct
@@ -4768,7 +5242,7 @@ mod tests {
             false,
             false,
         );
-        assert!(first.epoch_bumped & scene.ring.is_empty());
+        assert!(first.epoch_bumped & scene.fold.is_none());
         let grown = scene.advance_covering(
             RealmId::System(7),
             &[RealmId::System(7), GALAXY],
@@ -4786,65 +5260,9 @@ mod tests {
         assert_eq!(scene.chain_authors, vec![RealmId::System(7), GALAXY]);
     }
 
-    /// THE LOOK SHELF (2026-09-04): a look emitted at T is carried into a later level whose
-    /// windows state none (the hand-over churn), for exactly the hold TTL; a row that left the
-    /// drawn set is never filled; a live look refreshes the shelf; past the TTL the look is gone.
-    #[test]
-    fn the_look_shelf_carries_a_look_through_a_window_churn_for_one_hold() {
-        let star = RealmId::Star(7);
-        let planet = RealmId::Planet(7);
-        let row = |realm: RealmId, bag: Vec<u8>, t: UniverseTick| SceneRow {
-            realm,
-            parent: None,
-            pose: StampedPose::at_rest(sys(), DVec3::ZERO, t),
-            bag,
-        };
-        let mut shelf = LookShelf::default();
-        assert!(shelf.is_empty());
-        // Live looks at T: nothing to carry, both shelved.
-        let mut rows = vec![row(star, vec![1], T), row(planet, vec![2], T)];
-        assert_eq!(shelf.carry(&mut rows, T, 21), 0);
-        assert_eq!(shelf.len(), 2);
-        // The churn at T+5: the star's windows state no look — the shelf fills it; the planet
-        // still speaks (a NEW look), which refreshes its shelf entry.
-        let t5 = UniverseTick(T.0 + 5);
-        let mut rows = vec![row(star, Vec::new(), t5), row(planet, vec![3], t5)];
-        assert_eq!(shelf.carry(&mut rows, t5, 21), 1);
-        assert_eq!(
-            rows[0].bag,
-            vec![1],
-            "the star keeps its last look through the churn"
-        );
-        assert_eq!(rows[1].bag, vec![3]);
-        // A row that left the drawn set is not in `rows`: never filled, only aged.
-        let mut rows = vec![row(planet, Vec::new(), t5)];
-        assert_eq!(shelf.carry(&mut rows, t5, 21), 1);
-        assert_eq!(rows[0].bag, vec![3]);
-        // At T+21 the star's look (seen at T) is exactly at the cutoff: still carried…
-        let t21 = UniverseTick(T.0 + 21);
-        let mut rows = vec![row(star, Vec::new(), t21)];
-        assert_eq!(shelf.carry(&mut rows, t21, 21), 1);
-        // …at T+22 it is pruned: the star goes dark on the shard's own clock, one hold later.
-        let t22 = UniverseTick(T.0 + 22);
-        let mut rows = vec![row(star, Vec::new(), t22)];
-        assert_eq!(shelf.carry(&mut rows, t22, 21), 0);
-        assert_eq!(rows[0].bag, Vec::<u8>::new());
-        assert_eq!(
-            shelf.len(),
-            1,
-            "the planet's look (seen at T+5) survives, the star's is gone"
-        );
-        // A shelf near tick zero never underflows the cutoff.
-        let mut shelf0 = LookShelf::default();
-        let mut rows = vec![row(star, vec![9], UniverseTick(1))];
-        assert_eq!(shelf0.carry(&mut rows, UniverseTick(1), 21), 0);
-        assert_eq!(shelf0.len(), 1);
-    }
-
     /// Look horizon slice 3 — the interior-admitted set's lifecycle: newest stamp wins (an older
     /// re-admission never regresses the prune clock), and the head-anchored prune ages it out on
-    /// the SAME window as the looks, so a subject whose forwards stop falls back to its parent's
-    /// marker together with its picture (body → marker, never → nothing).
+    /// the SAME window as the looks, so a subject whose forwards stop goes together with its picture.
     #[test]
     fn the_interior_admitted_set_keeps_the_newest_stamp_and_prunes_with_the_looks() {
         let realm = RealmId::Area(5);
@@ -4865,8 +5283,33 @@ mod tests {
         assert_eq!(looks, 1, "the look aged out");
         assert!(
             !ingest.interior_admitted(realm),
-            "…and the member disjunct aged out WITH it — the marker resumes"
+            "…and the member disjunct aged out WITH it"
         );
+    }
+
+    /// ★ AN ADMISSION CHANGES THE PICTURE, ALSO WHERE ITS LOOK IS NOT NEW (F8-15c, the step 1 plan's §3.120 item 3
+    /// (c)). A ship that flew in the star system docks in a carrier: the system's verdict names it no more, so the
+    /// picture drops it. Then the carrier's forward states the look that this window holds already. The picture draws
+    /// the ship again, and the admission alone says that it must be made again.
+    #[test]
+    fn a_ship_that_docks_in_a_carrier_is_drawn_again_by_the_carriers_forward() {
+        let ship = RealmId::Ship(vd_core::EntityId(5));
+        let look = BodyStmt::SelfLook { bag: vec![1] };
+        let mut looks = LookTable::default();
+        let mut ingest = WindowIngest::default();
+        ingest.ingest_membership(&[ship], &[]);
+        assert!(ingest.ingest_look(&mut looks, ship, &look, T));
+        ingest.ingest_membership(&[], &[ship]);
+        assert!(!is_drawn(ship, &[], &[&ingest]));
+        let docked = ingest.looks_rev();
+        let next = UniverseTick(T.0 + 1);
+        assert!(ingest.ingest_look(&mut looks, ship, &look, next));
+        assert_eq!(ingest.looks_rev(), docked, "the same words change nothing");
+        ingest.admit_interior(ship, next);
+        assert!(is_drawn(ship, &[], &[&ingest]));
+        assert_eq!(ingest.looks_rev(), docked + 1, "the admission does");
+        ingest.admit_interior(ship, UniverseTick(T.0 + 2));
+        assert_eq!(ingest.looks_rev(), docked + 1, "said again it does not");
     }
 
     /// The hierarchy parent of a composed row, CARRIED EXPLICITLY by the fold (C1 — the
@@ -4897,6 +5340,30 @@ mod tests {
             "the sibling system is the galaxy's child row"
         );
         assert_eq!(by_realm(GALAXY).parent, None, "the root's body has none");
+    }
+
+    /// The rows of the level that a session with this picture is told first ([`crate::scene::SentScene`]).
+    fn scene_level_rows(
+        origin: RealmId,
+        frame: FrameRef,
+        t: UniverseTick,
+        authors: &[RealmId],
+        ingests: &[&WindowIngest],
+        shadow: &ShadowScene,
+    ) -> Vec<vd_wire::channels::SceneRow> {
+        let windows: Vec<WindowId> = (0u64..).map(WindowId).take(ingests.len()).collect();
+        let picture = crate::scene::Picture {
+            origin,
+            authors,
+            windows: &windows,
+            ingests,
+            shadow,
+        };
+        let mut sent = crate::scene::SentScene::default();
+        let hold = tuning().hold_ttl_ticks;
+        let change = sent.follow(&picture, t, hold, &mut LookTable::default());
+        assert!(!change.is_empty(), "a first picture is told");
+        sent.rows(&picture, frame, t, None)
     }
 
     /// The composed level's rows: the ORIGIN row FIRST (pose ZERO in its own frame, its bag
@@ -5038,7 +5505,7 @@ mod tests {
     /// NEWEST level (empty before the first level — fail-closed).
     #[test]
     fn relay_storage_orders_fences_and_rings_levels_and_vouches_rosters() {
-        let t = tuning(); // span 5
+        let t = tuning(); // span 5, a look's life 7
         let mut ingest = WindowIngest::default();
         let child = RealmId::Planet(7);
         // Fence order: first admit records; an older fence refuses; same-or-newer admits.
@@ -5064,7 +5531,7 @@ mod tests {
             ingest.relay_child_roster(child),
             BTreeSet::from([RealmId::Area(3)])
         );
-        // An OLDER level INSIDE the span (head 100, span 5 ⇒ floor 95) joins the ring APART —
+        // An OLDER level inside a look's life (head 100, life 7 ⇒ floor 93) joins the ring APART —
         // the roster still reads the newest; the at-or-before resolution can now serve both.
         assert!(ingest.ingest_relay_level(child, UniverseTick(99), Vec::new(), &t));
         assert_eq!(
@@ -5077,8 +5544,9 @@ mod tests {
             Some((UniverseTick(99), &[][..])),
             "the older stamp resolves exactly"
         );
-        // BEHIND the span (head 100, span 5 ⇒ 94 refuses): fail-closed, counted by the caller.
-        assert!(!ingest.ingest_relay_level(child, UniverseTick(94), Vec::new(), &t));
+        // OLDER than a look may be (head 100, life 7 ⇒ 92 refuses): fail-closed, counted by the caller.
+        // ★ CORRECTED (the physics track's F8-13; the step 1 plan's §3.114 item 9 (g)): behind the span before.
+        assert!(!ingest.ingest_relay_level(child, UniverseTick(92), Vec::new(), &t));
         // Before anything is resolvable (a child with only FUTURE stamps): None.
         assert_eq!(
             ingest.relay_level_at_or_before(child, UniverseTick(98)),
@@ -5089,8 +5557,9 @@ mod tests {
             None,
             "an unknown child resolves nothing"
         );
-        // A re-delivered stamp REPLACES (latest-wins per tick), and the ring trims one span
-        // behind an advancing head.
+        // A re-delivered stamp REPLACES (latest-wins per tick), and the ring trims what no fold
+        // can ask for: with the head at 106 the oldest tick of a fold is 101, and the level of 100
+        // is its picture, so the level of 99 goes and the level of 100 stays.
         assert!(ingest.ingest_relay_level(child, UniverseTick(99), rows.clone(), &t));
         assert_eq!(
             ingest
@@ -5100,10 +5569,27 @@ mod tests {
             "the re-delivered stamp replaced its slot"
         );
         assert!(ingest.ingest_relay_level(child, UniverseTick(106), Vec::new(), &t));
+        let stamp = |ingest: &WindowIngest, tick: u64| {
+            ingest
+                .relay_level_at_or_before(child, UniverseTick(tick))
+                .map(|(at, _)| at)
+        };
         assert_eq!(
-            ingest.relay_level_at_or_before(child, UniverseTick(100)),
-            None,
-            "the advancing head trimmed the tail out of the span"
+            [99, 101, 105, 106].map(|tick| stamp(&ingest, tick)),
+            [
+                None,
+                Some(UniverseTick(100)),
+                Some(UniverseTick(100)),
+                Some(UniverseTick(106))
+            ],
+            "the picture of each tick at (99, 101, 105, 106): the ring keeps what a fold can ask for"
+        );
+        // One tick past a look's life behind the newest (100 + 7 < 108), the old level goes.
+        assert!(ingest.ingest_relay_level(child, UniverseTick(108), Vec::new(), &t));
+        assert_eq!(
+            [105, 106].map(|tick| stamp(&ingest, tick)),
+            [None, Some(UniverseTick(106))],
+            "no level older than a look may be stays"
         );
         assert_eq!(
             ingest.relay_child_roster(child),

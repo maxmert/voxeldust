@@ -102,9 +102,9 @@ use vd_tests::{
     armed_rows_life_ticks, crossing_requests_refused, dest_unreachable_resolutions,
     entity_head_node, hand_over_census, hand_over_sets, hull_crossing_cluster_and,
     hull_crossing_cluster_d3, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
-    p2_cluster_cohost, p2_cluster_planet_in_system_and, plant_seed_neighbourhood_held,
-    read_subject, realm_fence, rebuild_orchestrator_as, saga_states, start_shard,
-    transient_refusals_on_orchestrator,
+    mesh_redial_without_leases, p2_cluster_cohost, p2_cluster_planet_in_system_and,
+    plant_seed_neighbourhood_held, read_subject, realm_fence, rebuild_orchestrator_as, saga_states,
+    start_shard, transient_refusals_on_orchestrator,
 };
 use vd_wire::channels::SubId;
 use vd_wire::intershard::InterShardFlow;
@@ -2042,6 +2042,45 @@ fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_sta
     let fabric = FaultFabric::new(0x0051_9316, 2);
     let stick = Stick::default();
     let (mut topo, _session, _subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    let _ = a_crate_leaves_the_hull_in_a_cut("[M16]", &fabric, &mut topo);
+}
+
+/// ★ M16b's bound: how many times the galaxy may state the hull's lineage in the cut of [`M16_CUT_TICKS`] ticks. The
+/// wait between two statements grows from the re-check (10 ticks) to the longest grace (100 ticks): 0, 10, 30, 70, 150,
+/// 250 and 350, and one more for the tick at which the reading starts.
+const M16B_MOST_STATEMENTS: u64 = 8;
+
+/// ★ M16b (F8-13; ruling PH83; the step 1 plan's §3.114 item 4, gate 10; D-PHYS-1 (vvvvvvv)): M16's flight on the
+/// shipped cloud mesh and its D-3 set (the reaper off), so the hull's keys are read again each half a second. The
+/// claims of M16 hold there too, and the galaxy states the hull's lineage at most [`M16B_MOST_STATEMENTS`] times in the
+/// cut.
+///
+/// **Example.** The link between the galaxy's shard and the cargo hull's shard is cut for 20 s. The galaxy says the
+/// hull's parents again after 0.5 s, then after 1 s, 2 s and 4 s, and then each 5 s. Before F8-13 it said them each
+/// half a second, and all 40 statements waited on the cut link.
+///
+/// PREDICTED on the scaffold: FAILS at the count alone, with about 40 statements.
+#[test]
+fn m16b_on_the_cloud_mesh_a_cut_link_does_not_stack_the_statements_of_the_hull_s_lineage() {
+    let fabric = FaultFabric::with_lane_order_and_redial(0x0051_931B, 2, mesh_redial(RIG_TICK_HZ));
+    let stick = Stick::default();
+    let (cluster, _store) = hull_crossing_cluster_d3(
+        &fabric,
+        8,
+        &[],
+        Some(RigD3::cloud_without_reaper(RIG_TICK_HZ)),
+    );
+    let (mut topo, _session, _subject) = boot_hull_rig(cluster, &fabric, &stick, 60.0, true);
+    let stated = a_crate_leaves_the_hull_in_a_cut("[M16b]", &fabric, &mut topo);
+    assert!(
+        stated <= M16B_MOST_STATEMENTS,
+        "[M16b] the galaxy stated the hull's lineage {stated} times in the cut, more than {M16B_MOST_STATEMENTS}"
+    );
+}
+
+/// ★ THE FLIGHT OF M16 AND M16b on the booted hull rig `topo`, with its claims; `cell` names the cell in each reading.
+/// Returns how many times the galaxy stated the hull's lineage while the link was cut.
+fn a_crate_leaves_the_hull_in_a_cut(cell: &str, fabric: &FaultFabric, topo: &mut Topology) -> u64 {
     let crate_ = EntityId::pack(EntityKind::Debris, HULL_NODE.0 as u32, 1, 0);
     let set_cut = |partitioned: bool| {
         for (from, to) in [(GALAXY, HULL_NODE), (HULL_NODE, GALAXY)] {
@@ -2064,9 +2103,9 @@ fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_sta
     };
 
     // (a) THE HULL INTO THE GALAXY while the cut holds the galaxy's statement of its lineage (2 000 ticks).
-    let (moved_at, _) = move_the_hull(&mut topo, OFF_GRID_VEL, DQuat::IDENTITY);
+    let (moved_at, _) = move_the_hull(topo, OFF_GRID_VEL, DQuat::IDENTITY);
     set_cut(true);
-    let adopted = step_until(&mut topo, 2_000, |t| {
+    let adopted = step_until(topo, 2_000, |t| {
         world_of(t, GALAXY)
             .resource::<vd_sim::stub::authored::MovingChildren>()
             .moves(hull_realm())
@@ -2075,19 +2114,19 @@ fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_sta
         adopted.is_some(),
         "(a) the galaxy moves the hull within 2 000 ticks"
     );
-    let adopted_at = now_on(&mut topo, SHARD);
-    let parent_at_adopt = parent_of_the_hull(&mut topo);
-    let unplaceable_before = stats(&mut topo, SHARD).transient_arrivals_unplaceable;
-    let lineage_before = stats(&mut topo, HULL_NODE).lineage_applied;
-    let stated_before = stats(&mut topo, GALAXY).lineage_stated;
+    let adopted_at = now_on(topo, SHARD);
+    let parent_at_adopt = parent_of_the_hull(topo);
+    let unplaceable_before = stats(topo, SHARD).transient_arrivals_unplaceable;
+    let lineage_before = stats(topo, HULL_NODE).lineage_applied;
+    let stated_before = stats(topo, GALAXY).lineage_stated;
     // ★ The cost's readings (ADDED after the green run, readings only): the refusals and the keeps in the cut.
-    let refused_before = stats(&mut topo, SHARD).transient_batches_refused;
-    let kept_before = stats(&mut topo, HULL_NODE).transient_kept_at_refusal;
-    let keeps_before = transient_refusals_on_orchestrator(&mut topo);
+    let refused_before = stats(topo, SHARD).transient_batches_refused;
+    let kept_before = stats(topo, HULL_NODE).transient_kept_at_refusal;
+    let keeps_before = transient_refusals_on_orchestrator(topo);
 
     // (b) THE CRATE, placed in the hull's realm after the galaxy took the hull.
     let seed = seed_loose(
-        &mut topo,
+        topo,
         HULL_NODE,
         hull_realm(),
         crate_,
@@ -2125,27 +2164,27 @@ fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_sta
         }
     };
     let mut trace = Trace::default();
-    observe(&mut topo, &mut trace);
+    observe(topo, &mut trace);
 
     // (c) THE CRATE'S HAND-OVER while the cut holds, then the heal, then the galaxy holds the crate (600 ticks).
-    note_ticks(&mut topo, &mut trace, &observe, M16_CUT_TICKS);
-    let parent_at_heal = parent_of_the_hull(&mut topo);
-    let unplaceable = stats(&mut topo, SHARD).transient_arrivals_unplaceable - unplaceable_before;
-    let stated_in_cut = stats(&mut topo, GALAXY).lineage_stated - stated_before;
-    let refused = stats(&mut topo, SHARD).transient_batches_refused - refused_before;
-    let kept = stats(&mut topo, HULL_NODE).transient_kept_at_refusal - kept_before;
-    let keeps = transient_refusals_on_orchestrator(&mut topo);
+    note_ticks(topo, &mut trace, &observe, M16_CUT_TICKS);
+    let parent_at_heal = parent_of_the_hull(topo);
+    let unplaceable = stats(topo, SHARD).transient_arrivals_unplaceable - unplaceable_before;
+    let stated_in_cut = stats(topo, GALAXY).lineage_stated - stated_before;
+    let refused = stats(topo, SHARD).transient_batches_refused - refused_before;
+    let kept = stats(topo, HULL_NODE).transient_kept_at_refusal - kept_before;
+    let keeps = transient_refusals_on_orchestrator(topo);
     let (keeps, foreign) = (keeps.0 - keeps_before.0, keeps.1 - keeps_before.1);
     set_cut(false);
-    let into_galaxy = step_until(&mut topo, 600, |t| {
+    let into_galaxy = step_until(topo, 600, |t| {
         observe(t, &mut trace);
         loose_pose(t, GALAXY, crate_).is_some()
     });
-    note_ticks(&mut topo, &mut trace, &observe, 40);
-    let lineage = stats(&mut topo, HULL_NODE).lineage_applied - lineage_before;
-    let parent_at_end = parent_of_the_hull(&mut topo);
+    note_ticks(topo, &mut trace, &observe, 40);
+    let lineage = stats(topo, HULL_NODE).lineage_applied - lineage_before;
+    let parent_at_end = parent_of_the_hull(topo);
     println!(
-        "[M16] reading: the hull moved at {moved_at:?}; the galaxy took it at {adopted_at:?}, the hull's realm then \
+        "{cell} reading: the hull moved at {moved_at:?}; the galaxy took it at {adopted_at:?}, the hull's realm then \
          naming {parent_at_adopt:?} its parent; at the heal it named {parent_at_heal:?}, at the end \
          {parent_at_end:?}; the galaxy stated the lineage {stated_in_cut} times in the cut; lineages applied after the \
          take {lineage}; System 7 counted {unplaceable} unplaceable arrivals in the cut; the galaxy holds the crate \
@@ -2153,48 +2192,431 @@ fn m16_a_loose_thing_that_leaves_a_hull_before_the_hull_hears_its_new_parent_sta
         into_galaxy.is_some(),
     );
     for (at, by) in changes.borrow().iter() {
-        println!("[M16] reading: the crate's holders from tick {at}: {by:?}");
+        println!("{cell} reading: the crate's holders from tick {at}: {by:?}");
     }
     println!(
-        "[M16] reading: in the cut System 7 refused {refused} batches, the orchestrator moved {keeps} hand-overs to \
+        "{cell} reading: in the cut System 7 refused {refused} batches, the orchestrator moved {keeps} hand-overs to \
          the keep ({foreign} refusals named no live hand-over), and the hull's realm kept the crate {kept} times"
     );
     println!(
-        "[M16] reading: the sagas at the end {:?}",
-        saga_states(&mut topo)
+        "{cell} reading: the sagas at the end {:?}",
+        saga_states(topo)
     );
 
     // THE CLAIMS. ★ (hhhhhhh) is a LOSS, which T6 (two holders) does not see: each tick is read for no holder too.
     let none_at = none_at.borrow();
     assert!(
         none_at.is_empty(),
-        "[M16] a shard holds the crate at each tick: none held it at {} ticks, the first {:?}, the last {:?}",
+        "{cell} a shard holds the crate at each tick: none held it at {} ticks, the first {:?}, the last {:?}",
         none_at.len(),
         none_at.first(),
         none_at.last(),
     );
     let held_by: Vec<NodeId> = [SHARD, DEST, GALAXY, HULL_NODE]
         .into_iter()
-        .filter(|&node| loose_pose(&mut topo, node, crate_).is_some())
+        .filter(|&node| loose_pose(topo, node, crate_).is_some())
         .collect();
     assert_eq!(
         held_by,
         vec![GALAXY],
-        "[M16] the galaxy alone holds the crate at the end"
+        "{cell} the galaxy alone holds the crate at the end"
     );
     let t1 = hop_at(&trace, "galaxy arriving", seed.universe_tick);
     let line0 = CoastLine::seeded(seed, TICK_S);
     assert_coast(
         &trace,
-        "[M16]",
+        cell,
         &[line0.check_all(
-            "[M16] T1/T2 the hull's realm (the ship's shard)",
+            format!("{cell} T1/T2 the hull's realm (the ship's shard)"),
             trace.statements("hull", ..),
         )],
         &[(
-            "[M16] T3 into the galaxy",
+            &format!("{cell} T3 into the galaxy"),
             seam_at(&trace, ("hull", "galaxy book", "galaxy"), t1),
         )],
+    );
+    stated_in_cut
+}
+
+// ── ★ M18 (F8-13; ruling PH83; the step 1 plan's §3.114 gate 14): a quiet picture over a quiet lane ──────────────────
+
+/// How long M18 reads the parked ship (ticks).
+const M18_QUIET_TICKS: u64 = 200;
+/// How long the ship flies in M18 (ticks): 2 s.
+const M18_FLIGHT_TICKS: u64 = 40;
+/// The oldest row that the client may draw in M18 (ticks), and the oldest relay behind it.
+const M18_OLDEST_ROW: u64 = 4;
+/// The ship's speed in M18's flight, and the turn of its direction at each tick: a circle of 0.75 m at 12 m/s².
+const M18_SPEED_MPS: f64 = 3.0;
+const M18_TURN_RAD: f64 = 0.2;
+/// The beat of a cluster's shards at 20 Hz (ticks): half a second.
+const M18_BEAT_TICKS: u64 = 10;
+
+/// What M18 reads of the lanes, each one a count since the start: the galaxy's static rosters, System 7's relays, the
+/// rows that the gateway refused for their instant, the relays that it missed, and the relayed rows that it composed.
+fn quiet_lanes(topo: &mut Topology) -> [u64; 5] {
+    let gateway = gateway_stats(topo);
+    [
+        stats(topo, GALAXY).window_static_rows_sent,
+        stats(topo, SHARD).window_relays_sent,
+        gateway.window_instant_mismatch,
+        gateway.window_relay_stamp_missing,
+        gateway.window_relay_rows_composed,
+    ]
+}
+
+/// The newest row of the ship that the client holds.
+#[derive(Clone, Copy, Debug)]
+struct ShipRow {
+    /// The tick that the row speaks at, and its age against the galaxy's clock (ticks).
+    at: UniverseTick,
+    age: u64,
+    /// Its place in the frame that the client draws in, and the size of that place's cell.
+    place: LatticePos,
+    tier: Tier,
+}
+
+fn ship_row(topo: &mut Topology) -> Option<ShipRow> {
+    let now = now_on(topo, GALAXY);
+    with_client(topo, |client| {
+        let at = client.realm_view.realm_newest_tick(hull_realm())?;
+        let drawn = client.realm_view.realm_pose(hull_realm(), at.0 as f64)?;
+        Some(ShipRow {
+            at,
+            age: now.0.saturating_sub(at.0),
+            place: LatticePos::at(drawn.cell, drawn.pos),
+            tier: drawn.tier,
+        })
+    })
+}
+
+/// `ticks` ticks of the cluster, and the ship's row after each one.
+fn ship_rows(topo: &mut Topology, ticks: u64) -> Vec<Option<ShipRow>> {
+    (0..ticks)
+        .map(|_| {
+            tick(topo);
+            ship_row(topo)
+        })
+        .collect()
+}
+
+/// The oldest of `rows` (ticks), and how many ticks had no row.
+fn oldest_and_missing(rows: &[Option<ShipRow>]) -> (Option<u64>, usize) {
+    (
+        rows.iter().flatten().map(|row| row.age).max(),
+        rows.iter().filter(|row| row.is_none()).count(),
+    )
+}
+
+/// The ship's place and velocity in System 7's own book, and the tick that the book speaks at.
+fn ship_in_the_book(topo: &mut Topology) -> (UniverseTick, LatticePos, DVec3) {
+    let book = head_book(topo, SHARD, SYSTEM).expect("System 7 publishes its head book");
+    let ship = book.of(hull_frame()).expect("the book holds the ship");
+    (
+        book.at(),
+        LatticePos::at(ship.origin_cell, ship.origin),
+        ship.velocity,
+    )
+}
+
+/// One step of M18's flight: System 7 holds the ship where it is, with the velocity of the step `i` on its circle.
+fn steer_the_ship(topo: &mut Topology, i: u64) {
+    let (at, _, _) = ship_in_the_book(topo);
+    let angle = M18_TURN_RAD * i as f64;
+    let vel = DVec3::new(angle.cos(), 0.0, angle.sin()) * M18_SPEED_MPS;
+    let world = world_of(topo, SHARD);
+    let mut moving = world.resource_mut::<vd_sim::stub::authored::MovingChildren>();
+    let place = moving
+        .motion_of(hull_realm())
+        .expect("System 7 holds the ship's motion")
+        .place();
+    let motion = vd_sim::stub::authored::AuthoredMotion::new(
+        place,
+        vel,
+        DQuat::IDENTITY,
+        DVec3::ZERO,
+        Tier::Fine,
+    );
+    moving.adopt(hull_realm(), motion, at);
+}
+
+/// The fixture of M18 and M19: the player stands 3 m inside System 7's shell, on the side away from the ship, with its
+/// back to the shell, walks backwards out of System 7 into the galaxy, and stands still beside it.
+fn walk_out_of_system_7(topo: &mut Topology, stick: &Stick, subject: EntityId) {
+    let now = now_on(topo, SHARD);
+    with_player(topo, SHARD, subject, |dot| {
+        dot.pose = StampedPose::at_rest(dot.pose.frame, DVec3::new(0.0, 0.0, 57.0), now);
+        dot.yaw = 0.0;
+        dot.pitch = 0.0;
+        dot.prev_offset = dot.pose.pos;
+    });
+    stick.set(-1);
+    let out = step_until(topo, 400, |t| crossed_to(t, GALAXY, subject));
+    stick.set(0);
+    assert!(
+        out.is_some(),
+        "the fixture: the galaxy takes the player within 400 ticks: head {:?}, sagas {:?}",
+        entity_head_node(topo, subject),
+        saga_states(topo),
+    );
+    assert!(
+        step_until(topo, 600, |t| live_sagas(t) == 0).is_some(),
+        "the fixture: the hand-over ends within 600 ticks: {:?}",
+        saga_states(topo),
+    );
+    for _ in 0..60 {
+        tick(topo);
+    }
+}
+
+/// ★ THE BEAT OF A CLUSTER'S SHARDS (ADDED after the first run of M19): the rig's shards beat each 4 ticks, a cluster's
+/// shards each half a second. M18 and M19 read what stands one beat, so they arm the cluster's beat.
+fn arm_the_cluster_s_beat(topo: &mut Topology) {
+    for shard in HULL_RIG_SHARDS {
+        let mut config = world_of(topo, shard).resource_mut::<vd_sim::stub::StubConfig>();
+        config.realm_recheck_interval = M18_BEAT_TICKS;
+        assert_eq!(
+            vd_sim::stub::aoi_recheck_cadence(&config),
+            M18_BEAT_TICKS,
+            "the fixture: the beat of {shard:?}"
+        );
+    }
+}
+
+/// The ticks of `rows` at which the client got no new row of the ship: the picture that the gateway made at that tick has
+/// no ship in it. (This test client keeps the last row of a realm for ever; the game's client takes the ship out of the
+/// picture.)
+fn ticks_with_no_new_row(rows: &[Option<ShipRow>]) -> usize {
+    rows.windows(2)
+        .filter(|pair| pair[0].map(|row| row.at) == pair[1].map(|row| row.at))
+        .count()
+}
+
+/// ★ M18 (F8-13; ruling PH83; the step 1 plan's §3.114 item 4, gate 14; D-PHYS-1 (hhhhhhhh)): a player walks out of
+/// System 7 into the galaxy and stands still beside it. A ship is parked in System 7, so the client's picture of the
+/// ship comes by System 7's relay, through the galaxy. Over 200 ticks the client's row of the ship is at most 4 ticks
+/// old at each tick and stands at one place bit for bit, while the galaxy states no roster and System 7 sends at most
+/// two relays at each beat. Then the ship flies a circle: its row stays as young, its place changes at each tick, and it
+/// is drawn where it is.
+///
+/// ★ THE FLIGHT CORRECTED after the review of F8-13's code (§3.114 item 9): the first form flew the ship straight on and
+/// read the row's tick. That tick is the tick of the composer's own fold, and the composer moves a row on by its
+/// velocity from the relay's tick, so neither reading could see an old relay. Now the ship turns at each tick, and the
+/// drawn place is compared with the ship's place in System 7's own book at the row's tick: a relay that is `n` ticks old
+/// draws the ship about `n²` × 1.5 cm beside it. The claim is the bound at 4 ticks, 0.24 m. The test also says how far
+/// beside the ship a picture of one beat before stands, and that is past the bound.
+///
+/// **Example.** A pilot floats beside System 7 and looks at a cargo ship that is parked in it for ten seconds. Before
+/// F8-13 the ship's star system said at each tick of the clock where the ship stands, and the galaxy said where its
+/// star systems stand, each on a lane that keeps every message.
+///
+/// PREDICTED on the scaffold: FAILS at the two counts alone, 200 rosters and 200 relays. PREDICTED for the flight's true
+/// reading, before its run: PASSES, the relay one or two ticks old (1.5 to 6 cm).
+#[test]
+fn m18_a_player_beside_a_star_system_sees_its_parked_ship_over_a_quiet_lane() {
+    let fabric = FaultFabric::new(0x0051_9318, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    walk_out_of_system_7(&mut topo, &stick, subject);
+    // THE PARKED SHIP.
+    let beat = M18_BEAT_TICKS;
+    let before = quiet_lanes(&mut topo);
+    let parked = ship_rows(&mut topo, M18_QUIET_TICKS);
+    let after = quiet_lanes(&mut topo);
+    let [rosters, relays, refused, missed, composed] =
+        std::array::from_fn(|i| after[i] - before[i]);
+    let (oldest, missing) = oldest_and_missing(&parked);
+    let from_origin = |row: &ShipRow| row.place.delta_m(LatticePos::ORIGIN, row.tier);
+    let places: BTreeSet<[u64; 3]> = parked
+        .iter()
+        .flatten()
+        .map(|row| from_origin(row).to_array().map(f64::to_bits))
+        .collect();
+    println!(
+        "[M18] reading: over {M18_QUIET_TICKS} ticks beside the parked ship the galaxy stated {rosters} rosters, \
+         System 7 sent {relays} relays (its beat {beat} ticks), the gateway composed {composed} relayed rows, refused \
+         {refused} for their instant and missed {missed} relays; the ship's row was at most {oldest:?} ticks old, \
+         {missing} ticks had none, and it stood at {} places, the last {:?}",
+        places.len(),
+        parked
+            .last()
+            .copied()
+            .flatten()
+            .map(|row| from_origin(&row)),
+    );
+    // THE FLYING SHIP: each step of its flight from where it stood, in the client's picture and in System 7's book.
+    let drawn_at_rest = parked
+        .last()
+        .copied()
+        .flatten()
+        .expect("the client draws the parked ship");
+    let (_, stood, _) = ship_in_the_book(&mut topo);
+    let mut truth: BTreeMap<u64, (DVec3, DVec3)> = BTreeMap::new();
+    let mut flown = Vec::new();
+    for i in 0..M18_OLDEST_ROW + 1 + M18_FLIGHT_TICKS {
+        steer_the_ship(&mut topo, i);
+        tick(&mut topo);
+        let (at, place, vel) = ship_in_the_book(&mut topo);
+        truth.insert(at.0, (place.delta_m(stood, Tier::Fine), vel));
+        flown.push(ship_row(&mut topo));
+    }
+    let flown = flown.split_off(M18_OLDEST_ROW as usize + 1);
+    let (oldest_flown, missing_flown) = oldest_and_missing(&flown);
+    let still = flown
+        .windows(2)
+        .filter(|pair| pair[0].map(|row| row.place) == pair[1].map(|row| row.place))
+        .count();
+    let beside: Vec<f64> = flown
+        .iter()
+        .flatten()
+        .map(|row| {
+            let drawn = row.place.delta_m(drawn_at_rest.place, row.tier);
+            (drawn - truth[&row.at.0].0).length()
+        })
+        .collect();
+    let widest = beside.iter().copied().fold(0.0, f64::max);
+    let acceleration = M18_SPEED_MPS * M18_TURN_RAD / TICK_S;
+    let bound = acceleration * (M18_OLDEST_ROW as f64 * TICK_S).powi(2) / 2.0;
+    // What a relay of one beat before would draw: its place moved on by its velocity over the beat.
+    let one_beat_old = truth
+        .iter()
+        .filter_map(|(at, (place, _))| {
+            let (then, vel) = truth.get(&(at - M18_BEAT_TICKS))?;
+            Some((*then + *vel * (M18_BEAT_TICKS as f64 * TICK_S) - *place).length())
+        })
+        .fold(f64::INFINITY, f64::min);
+    println!(
+        "[M18] reading: while the ship flew, its row was at most {oldest_flown:?} ticks old, {missing_flown} ticks had \
+         none, and {still} of {} steps left its place as it was; it was drawn at most {widest:.4} m beside its place \
+         in System 7's book (the bound {bound:.4} m; a relay of one beat before: at least {one_beat_old:.4} m)",
+        flown.len() - 1,
+    );
+    // THE CLAIMS: the picture first, then the lanes.
+    assert_eq!(
+        (missing, places.len(), refused, missed),
+        (0, 1, 0, 0),
+        "[M18] (ticks with no row of the ship, the places it stood at, rows refused for their instant, relays missed)"
+    );
+    assert!(
+        oldest <= Some(M18_OLDEST_ROW),
+        "[M18] the parked ship's row was {oldest:?} ticks old"
+    );
+    assert!(
+        composed >= M18_QUIET_TICKS,
+        "[M18] the ship's picture comes by the relay: {composed} relayed rows"
+    );
+    assert_eq!(
+        (missing_flown, still),
+        (0, 0),
+        "[M18] (ticks with no row of the flying ship, steps that left its place as it was)"
+    );
+    assert!(
+        oldest_flown <= Some(M18_OLDEST_ROW),
+        "[M18] the flying ship's row was {oldest_flown:?} ticks old"
+    );
+    assert!(
+        one_beat_old > bound,
+        "[M18] the reading sees a relay of one beat before: {one_beat_old} m against {bound} m"
+    );
+    assert!(
+        widest <= bound,
+        "[M18] the flying ship was drawn {widest} m beside its place, the bound {bound} m"
+    );
+    let most_relays = 2 * (M18_QUIET_TICKS / beat + 1);
+    assert_eq!(
+        (rosters, relays.saturating_sub(most_relays)),
+        (0, 0),
+        "[M18] (the galaxy's rosters, System 7's relays past {most_relays}) beside a parked ship"
+    );
+}
+
+// ── ★ M19 (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (d)): a stop beside a quiet lane ──
+
+/// How long System 7's computer says nothing to the galaxy's in M19 (ticks), each stop from the tick before its beat.
+const M19_STOPS: [u64; 6] = [6, 10, 14, 18, 20, 24];
+/// The longest of these stops that the picture must outlive (ticks): 0.9 s.
+const M19_OUTLIVES: u64 = 18;
+/// How long M19 reads the picture from the start of a stop (ticks).
+const M19_READ_TICKS: u64 = 60;
+
+/// ★ M19 (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (d), written before its run): a
+/// player floats beside System 7, and a ship is parked in it, so System 7 tells the galaxy what its picture holds once
+/// in each beat. System 7's computer says nothing to the galaxy's for a while, from the tick before a beat, the worst
+/// moment. The parked ship stays in the player's picture at each tick of each stop of up to 18 ticks (0.9 s): each tick
+/// brings a new row of it, and the gateway never tells the client that the ship left. The two longer stops are readings.
+///
+/// THE NUMBER: a picture may be 31 ticks old (three beats and one tick). One beat of that is over when the stop begins,
+/// and the mesh's new try after the stop takes about 2 ticks.
+///
+/// PREDICTED before the cure (21 ticks): FAILS, the ship out of the picture for about 1 tick at the stop of 10, 5 at the
+/// stop of 14 and 9 at the stop of 18. PREDICTED after it: no tick without the ship up to the stop of 18.
+///
+/// ★ THE READING CORRECTED after its first run, which showed no tick without the ship at any stop, also at 24 ticks: this
+/// test client keeps a realm's last row for ever, so a row was always there; and the rig's shards beat each 4 ticks and
+/// not each 10. Now a tick with no new row counts, the count of the gateway's scene changes is read beside it, and the
+/// shards beat as a cluster's do. The predictions stand as written.
+///
+/// RUN before the cure: FAILED. No tick without the ship up to the stop of 14; 4 ticks at 18, 6 at 20 and 10 at 24, and
+/// at each of these three the gateway told the client twice that the scene changed (the ship out, the ship in). The
+/// predicted numbers FAILED AS WRITTEN: the player sees a picture that is about 3 ticks old, so the limit comes 3 ticks
+/// later there and not 3 ticks sooner.
+///
+/// **Example.** A pilot beside System 7 looks at a cargo ship that is parked in it. System 7's computer is busy for
+/// 0.9 s. The cargo ship stays in the pilot's picture.
+#[test]
+fn m19_a_parked_ship_stays_in_the_picture_while_its_star_system_says_nothing_for_a_while() {
+    let fabric = FaultFabric::new(0x0051_9319, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    walk_out_of_system_7(&mut topo, &stick, subject);
+    let beat = M18_BEAT_TICKS;
+    let mut readings = Vec::new();
+    for stop in M19_STOPS {
+        // To the first relay of a beat, and from there to the tick before the next beat.
+        let sent = stats(&mut topo, SHARD).window_relays_sent;
+        assert!(
+            step_until(&mut topo, 2 * beat, |t| {
+                stats(t, SHARD).window_relays_sent > sent
+            })
+            .is_some(),
+            "[M19] the fixture: System 7 says its picture within two beats"
+        );
+        let first = ship_rows(&mut topo, beat - 1);
+        assert_eq!(
+            (oldest_and_missing(&first).1, ticks_with_no_new_row(&first)),
+            (0, 0),
+            "[M19] the fixture: the ship is in the picture before the stop of {stop} ticks"
+        );
+        let from = topo.tick();
+        let deltas = gateway_stats(&mut topo).scene_deltas_sent;
+        fabric.flap(SHARD, GALAXY, TickId(from.0 + stop));
+        let rows = ship_rows(&mut topo, M19_READ_TICKS);
+        let without = ticks_with_no_new_row(&rows);
+        let changes = gateway_stats(&mut topo).scene_deltas_sent - deltas;
+        println!(
+            "[M19] reading: a stop of {stop} ticks from the tick before the beat: {without} ticks without the ship, \
+             the first at {:?}; the gateway told the client {changes} times that the scene changed",
+            rows.windows(2)
+                .position(|pair| pair[0].map(|row| row.at) == pair[1].map(|row| row.at)),
+        );
+        readings.push((stop, without, changes));
+        // The next stop begins on a whole picture.
+        for _ in 0..3 * beat {
+            tick(&mut topo);
+        }
+    }
+    let gaps: Vec<(u64, usize, u64)> = readings
+        .into_iter()
+        .filter(|(stop, without, changes)| {
+            (*stop <= M19_OUTLIVES) & ((*without > 0) | (*changes > 0))
+        })
+        .collect();
+    assert_eq!(
+        gaps,
+        vec![],
+        "[M19] (the stop, the ticks without the ship, the scene changes) for each stop of up to {M19_OUTLIVES} ticks"
     );
 }
 
@@ -3575,6 +3997,12 @@ const FORMER_HOLDER_DOUBLE_TICKS: u64 = 2;
 /// ★ CORRECTED after the build's first run (§3.86 item 4): the clause "the gateway refuses the galaxy's word" FAILED AS
 /// WRITTEN, because F6-1 removes that word (the galaxy's copy never promotes). The clause now requires no word.
 ///
+/// ★ CORRECTED AGAIN after F8-15a's audit of the order across classes (ruling PH83; the step 1 plan's §3.118): "no
+/// word" held only where the order to demote overtakes the late promote, which no real lane allows. A lane that keeps
+/// its order brings the promote first and the order right behind it, both in one tick: the galaxy's copy says one word,
+/// and the gateway refuses it. The clause now requires at most that one word; what it may move, the clauses beside it
+/// say.
+///
 /// ★ ADDED after the build's second run (§3.86 item 4): THE GHOST BECOMES A REQUIREMENT. In that run the galaxy's frames
 /// carried a ghost of the player in 55 ticks, at the galaxy's centre, where an arrival is made: the demote opened a hold
 /// for a copy that it only fenced. Required now: the galaxy's frames carry no ghost of the player (0 ticks).
@@ -3629,11 +4057,12 @@ fn g_former_holder_the_galaxys_late_word_does_not_move_the_player() {
         "[{label}] the route names System 7's shard, the one that the directory names",
     );
     // ★ CORRECTED by F6-1's run (ruling PH55; the step 1 plan's §3.86 item 4): before F6-1 the galaxy's late promote
-    // made its copy say "the player is here", and the gateway refused that word (F4's rule, which keeps its own tests in
-    // the gateway's crate). Now the galaxy's copy never promotes, so it says no word.
-    assert_eq!(
-        refused, 0,
-        "[{label}] ★ F6-1: the galaxy's copy never promotes, so the gateway gets no word from it to refuse"
+    // made its copy say "the player is here", and the gateway refused that word (F4's rule, which keeps its own tests
+    // in the gateway's crate). Now the order to demote stands right behind that promote: the galaxy's copy says one
+    // word at most, in the one tick that brings both, and no word where the order comes first (F8-15a's audit).
+    assert!(
+        refused <= 1,
+        "[{label}] ★ F6-1: the galaxy's copy says at most the one word of its late promote: {refused} refused"
     );
     assert_eq!(
         (pictures, chain),
@@ -3906,6 +4335,145 @@ fn hull_rows(topo: &mut Topology) -> Vec<Vec<RealmId>> {
         .map(|(_, cell)| cell.coord.lineage_realms())
         .filter(|chain| chain.last() == Some(&hull_realm()))
         .collect()
+}
+
+// ── ★ M20 (F8-14a; ruling PH83; the step 1 plan's §3.115 item 4 gate 9): one row for one hull, on the real path ───────
+
+/// How long M20 reads the hull's rows after each crossing (ticks): longer than each statement under the old name comes.
+const M20_READ_TICKS: u64 = 120;
+
+/// A pilot of M20's hull: its stick, from the hull's distance from the star (m) and its speed outward (m/s).
+type HullPilot = fn(f64, f64) -> i32;
+
+/// ★ M20 (F8-14a; the step 1 plan's §3.115 item 4 gate 9, written before its run): a pilot flies a hull out of System 7
+/// into the galaxy, back into System 7, and out again. Required, exact, at each of the 120 ticks from each commit on: the
+/// realm lifecycle holds ONE row of the hull, and that row stands under the parent that the directory names. At the end of
+/// each reading the chain of realms of the pilot's session names the same place.
+///
+/// Predicted on the code before F8-14a: FAILS after the first crossing. The old parent's last keep-alive, the hull's own
+/// and its pilot's name the old lineage, so a second row stands under System 7 ((xxxx), RUN in F4).
+///
+/// **Example.** A pilot flies the ship out of System 7, turns round for something it forgot, and leaves again. At no moment
+/// does the cluster think that the ship is in two places, so no place where the ship was stays awake for it.
+#[test]
+fn m20_a_hull_that_crosses_out_back_and_out_has_one_row_at_its_place() {
+    let fabric = FaultFabric::new(0x0051_9332, 2);
+    let (mut topo, stick, _pilot) = a_piloted_hull(&fabric);
+    let under = |parent: NodeId| match parent {
+        SHARD => vec![RealmId::Galaxy(GALAXY_SEED), SYSTEM, hull_realm()],
+        _ => vec![RealmId::Galaxy(GALAXY_SEED), hull_realm()],
+    };
+    let coast: HullPilot = |_, _| 0;
+    // Each leg: the parent it ends at, the pilot until the commit, and the pilot of the reading after it.
+    let legs: [(NodeId, HullPilot, HullPilot); 3] = [
+        (GALAXY, fly_out, coast),
+        (SHARD, fly_to_the_centre, fly_to_the_centre),
+        (GALAXY, fly_out, coast),
+    ];
+    let steer = |t: &mut Topology, pilot: HullPilot| {
+        if let Some((out_m, out_mps)) = hull_on_the_way_out(t) {
+            stick.set(pilot(out_m, out_mps));
+        }
+    };
+    let mut seen = Vec::new();
+    for (to, pilot, after) in legs {
+        let crossed = step_until(&mut topo, 2_400, |t| {
+            steer(t, pilot);
+            let head = head_of(t, DirectoryKey::Ship(hull_entity()));
+            head.map(|record| record.authority.node()) == Some(to)
+        });
+        let (mut most, mut elsewhere) = (0, 0);
+        for _ in 0..M20_READ_TICKS {
+            let rows = hull_rows(&mut topo);
+            most = most.max(rows.len());
+            elsewhere += u64::from(rows != [under(to)]);
+            steer(&mut topo, after);
+            tick(&mut topo);
+        }
+        let (_, chain) = pictures_and_chain(&mut topo);
+        println!(
+            "[M20] reading: at the commit after {crossed:?} ticks; in {M20_READ_TICKS} ticks the most rows of the hull at \
+             one tick {most}, the ticks with other rows than its place's {elsewhere}, at the end {:?}; the pilot's chain \
+             {chain:?}",
+            hull_rows(&mut topo),
+        );
+        seen.push((crossed.is_some(), most, elsewhere, chain == under(to)));
+    }
+    assert_eq!(
+        seen,
+        vec![(true, 1, 0, true); 3],
+        "[M20] out, back and out: (the hull crossed; the most rows of the hull at one tick; the ticks with other rows than \
+         its place's; the pilot's chain names its place)"
+    );
+}
+
+/// ★ M21 (F8-14a; the step 1 plan's §3.115 item 4 gate 15; ADDED after the review of F8-14a's code and written before its
+/// run): THE NOTE THAT DIES WITH THE ORCHESTRATOR IS SAID AGAIN. A pilot flies a hull out of System 7 into the galaxy, on
+/// the shipped mesh (a process that dies takes its held messages with it). While the hull's hand-over runs, the
+/// orchestrator's link to the gateway is held, so the note "the hull stands in the galaxy" waits there. The orchestrator
+/// dies 2 ticks after the commit, and it starts again from its store 2 ticks later. Required:
+/// (1) the fixture: in the cut the pilot's chain of realms still names System 7 above the hull;
+/// (2) the chain names the galaxy above the hull within 40 ticks (2 s) of the restart.
+///
+/// ★ CORRECTED after its first run (FAILED at (1), NOT PREDICTED): (1) compared the whole chain, and the chain of a login
+/// also names the Universe above the galaxy, because the gateway plants its home from the Universe down and the rig's
+/// hull starts its path at the galaxy. Now both claims read the realm above the hull.
+///
+/// Predicted with no word at the restart (control 7, and F8-14a's first text): (1) PASSES and (2) FAILS: the chain names
+/// System 7 until the hull crosses again.
+///
+/// **Example.** The orchestrator's computer loses its power in the moment in which a ship leaves System 7. When it runs
+/// again, the pilot sees the galaxy around the ship, and not the star system that the ship left.
+#[test]
+fn m21_a_note_that_dies_with_the_orchestrator_is_said_again() {
+    let redial = mesh_redial_without_leases(RIG_TICK_HZ); // this rig renews no lease (H32)
+    let fabric = FaultFabric::with_lane_order_and_redial(0x0051_9334, 2, redial);
+    let stick = Stick::default();
+    let (mut topo, store, _session, pilot) = boot_hull_cell_with_store(&fabric, &stick, 60.0, true);
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    stick.set(1);
+    fly_on(&mut topo, "the pilot boards", |t| {
+        crossed_to(t, HULL_NODE, pilot) & (live_sagas(t) == 0)
+    });
+    let chain = |t: &mut Topology| pictures_and_chain(t).1;
+    let above_the_hull = |chain: &[RealmId]| {
+        let hull = chain.iter().position(|realm| *realm == hull_realm())?;
+        chain[..hull].last().copied()
+    };
+    let galaxy = Some(RealmId::Galaxy(GALAXY_SEED));
+    let aboard = chain(&mut topo);
+    let asked = step_until(&mut topo, 2_400, |t| live_sagas(t) > 0);
+    hold_link(&fabric, ORCH, GATEWAY, true);
+    let committed = step_until(&mut topo, 400, |t| hull_holders(t) == [GALAXY]);
+    let _ = step_until(&mut topo, 2, |_| false);
+    let in_the_cut = chain(&mut topo);
+    fabric.crash(ORCH);
+    let _ = step_until(&mut topo, 2, |_| false);
+    let peers = HULL_RIG_CLOCK_PEERS.to_vec();
+    rebuild_orchestrator_as(&mut topo, &fabric, store, peers, &HULL_RIG_SHARDS);
+    hold_link(&fabric, ORCH, GATEWAY, false);
+    let told = step_until(&mut topo, 200, |t| above_the_hull(&chain(t)) == galaxy);
+    println!(
+        "[M21] reading: aboard {aboard:?}; the hand-over began after {asked:?} ticks and committed {committed:?} later; \
+         in the cut {in_the_cut:?}; the chain names the galaxy {told:?} ticks after the restart, and then it is {:?}",
+        chain(&mut topo),
+    );
+    assert_eq!(
+        (
+            asked.is_some() & committed.is_some(),
+            above_the_hull(&aboard),
+            above_the_hull(&in_the_cut)
+        ),
+        (true, Some(SYSTEM), Some(SYSTEM)),
+        "[M21] (1) the fixture: (the hull crossed; the realm above it aboard; the realm above it in the cut, 2 ticks after \
+         the commit)"
+    );
+    assert!(
+        told.is_some_and(|ticks| ticks <= 40),
+        "[M21] (2) the pilot's chain names the galaxy within 40 ticks of the restart: {told:?}"
+    );
 }
 
 // ── ★ G-NEW-SHARD (ADDED after a review of F4; ruling PH50; the step 1 plan's §3.80) ──────────────────────────────────
@@ -5173,12 +5741,13 @@ impl LooseWatch {
     }
 }
 
-/// ★ G-LOST-GRANT (rule R2; the step 1 plan's §3.73 items 2, 3 and 9; written before its run): the orchestrator's question
-/// of a crate's hand-over comes to System 7 before the grants of it. A real lane keeps its order, so there this is the case
-/// of a lost grant (the orchestrator dies between its store's write and its send); the harness loses no message, so the
-/// link holds the grants back. The fabric tries a held message again every 5 ticks. With T the tick of the first grant,
-/// the grants (one each 5 ticks, at the crate's requests) are tried at T + 1, T + 6, T + 11 and T + 16, and the question
-/// (sent at T + 8) at T + 9 and T + 14. The link opens after T + 11. Required:
+/// ★ G-LOST-GRANT (rule R2; the step 1 plan's §3.73 items 2, 3 and 9; written before its run): the orchestrator's
+/// question of a crate's hand-over comes to System 7 before the grants of it. A real lane keeps its order, so there
+/// this is the case of a lost grant (the orchestrator dies between its store's write and its send); the harness loses
+/// no message, so the link holds the grants back ([`FaultFabric::with_own_retries`]). The fabric tries a held message
+/// again every 5 ticks. With T the tick of the first grant, the grants (one each 5 ticks, at the crate's requests) are
+/// tried at T + 1, T + 6, T + 11 and T + 16, and the question (sent at T + 8) at T + 9 and T + 14. The link opens after
+/// T + 11. Required:
 /// (i) the fixture: the question comes before every grant;
 /// (ii) at each tick some live shard has a copy of the crate, and never two hold it;
 /// (iii) within 200 ticks the galaxy holds it, free, and no hand-over lives.
@@ -5187,7 +5756,7 @@ impl LooseWatch {
 /// with no crate, then again with it; the galaxy ends it as a hand-over that moved nothing, and System 7 removes its copy.
 #[test]
 fn g_lost_grant_a_question_before_its_grant_never_loses_the_crate() {
-    let fabric = FaultFabric::new(0x0051_9321, 4);
+    let fabric = FaultFabric::with_own_retries(0x0051_9321, 4);
     let mut run = LooseWatch::coasting_out(&fabric, 0x0C21);
     let asked = run.until(200, |run| live_sagas(&mut run.topo) == 1);
     hold_link(&fabric, ORCH, SHARD, true);
@@ -5541,7 +6110,8 @@ const HULL_RIG_CLOCK_PEERS: [NodeId; 5] = [GATEWAY, SHARD, GALAXY, DEST, HULL_NO
 /// [`a_player_leaves`] on the shipped mesh (S0's H20: the re-dials, and a process that dies takes its held messages with
 /// it), with the orchestrator's store.
 fn a_player_leaves_system_7_on_the_mesh(seed: u64) -> (Leaver, MemStore) {
-    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let redial = mesh_redial_without_leases(RIG_TICK_HZ); // this rig renews no lease (H32)
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, redial);
     let stick = Stick::default();
     let (topo, store, _session, player) = boot_hull_cell_with_store(&fabric, &stick, 20.0, false);
     stick.set(1);

@@ -78,7 +78,8 @@ fn relay_node(fabric: &FaultFabric, id: NodeId, peer: NodeId) -> Box<dyn Steppab
                 // still forces this to be reconsidered.
                 Inbound::NodeUnreachable { .. }
                 | Inbound::SendShed { .. }
-                | Inbound::PeerReset { .. } => None,
+                | Inbound::PeerReset { .. }
+                | Inbound::NodeReachable { .. } => None,
             });
             if let Some((class, bytes)) = first_wire {
                 outbox

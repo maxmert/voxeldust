@@ -71,6 +71,10 @@ mod no_copy;
 /// launcher's word is a death that the hand-over reads.
 mod reap_owned;
 
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117): a hand-over never waits for a process that ended, and the liveness
+/// tracker knows nothing about one.
+mod ended;
+
 /// ★ F7-6, (rrrrr)'s cure (ruling PH71; the step 1 plan's §3.101): the directory asks a holder about a `Session` row
 /// that it stopped renewing.
 mod probe;
@@ -1671,6 +1675,23 @@ fn incremental_directory_reconcile_equals_a_full_reconcile_byte_for_byte() {
     assert_incremental_matches_full_reconcile(&mut rig);
 }
 
+/// ★ The key of a launch record names its node also where the record itself cannot be read (the step 1 plan's §3.116
+/// item 8); no other key names one.
+#[test]
+fn a_launch_records_key_names_its_node_and_no_other_key_does() {
+    let node = NodeId(1_007);
+    assert_eq!(
+        [
+            rlm_launch_store_key(node),
+            rlm_stop_store_key(node),
+            rlm_launch_prefix(),
+            vec![],
+        ]
+        .map(|key| rlm_launch_node(&key)),
+        [Some(node), None, None, None]
+    );
+}
+
 #[test]
 fn directory_store_key_is_the_directory_family_tag_plus_postcard() {
     // D-delta: the crash test computes the sentinel pause prefix via this shim; it MUST equal the bytes
@@ -1901,10 +1922,38 @@ fn a_peer_reset_is_counted_and_never_confirms_a_peer_dead() {
     );
 }
 
+/// ★ A NOTICE THAT IS TAKEN BACK COUNTS NO MORE (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (o)): one notice
+/// each latches two nodes. Then the link to one of them stands again, and that node has nothing to say. The
+/// orchestrator knows nothing against it any more, and the other one stays latched.
+///
+/// **Example.** Nobody plays, and the gateway's cable is out for some seconds. When the cable is back, the gateway is
+/// silent until the next login, and the orchestrator does not count it among the dead for all that time.
+#[test]
+fn a_notice_that_is_taken_back_counts_no_more() {
+    let mut rig = Rig::new();
+    let latched_after = |rig: &mut Rig, heard: Vec<Inbound>| {
+        rig.orch.world_mut().resource_mut::<InboundBox>().0 = heard;
+        let (world, schedule) = rig.orch.parts_mut();
+        schedule.run(world);
+        let runtime = rig.orch.world_mut().resource::<SagaRuntimeRes>();
+        let latched = [SOURCE, DEST].map(|node| runtime.liveness.is_latched_dead(node));
+        (latched, runtime.liveness_notices())
+    };
+    let notice = |to| Inbound::NodeUnreachable {
+        to,
+        class: MsgClass::Saga,
+        undelivered: MsgId(0),
+    };
+    let named = latched_after(&mut rig, vec![notice(SOURCE), notice(DEST)]);
+    assert_eq!(named, ([true, true], 2));
+    let again = latched_after(&mut rig, vec![Inbound::NodeReachable { node: DEST }]);
+    assert_eq!(again, ([true, false], 2));
+}
+
 #[test]
 fn a_send_shed_is_counted_and_never_confirms_a_live_peer_dead() {
     // R-4d M3 regression (the false-confirm cure): a LOCAL send-shed toward a LIVE peer is a
-    // transport backpressure/oversize refusal — it says NOTHING about that peer's liveness. It
+    // transport's oversize refusal — it says NOTHING about that peer's liveness. It
     // must be counted (`sends_shed`) and NEVER routed to `record_unreachable`; otherwise a
     // live-but-ack-stalled peer accrues false death evidence and gets destructively re-homed.
     let mut rig = Rig::new();
@@ -1917,7 +1966,7 @@ fn a_send_shed_is_counted_and_never_confirms_a_live_peer_dead() {
                 to: DEST,
                 class: MsgClass::Saga,
                 undelivered: MsgId(i),
-                reason: ShedReason::RetryBufferFull,
+                reason: ShedReason::Unframable,
             })
             .collect();
     }
@@ -2141,6 +2190,74 @@ fn g_latch_anchor_is_the_first_notice_of_the_latching_run() {
             Some(UniverseTick(207))
         ),
         "(before the latch, at it, after the later runs, the horizon at 147 and 148, after the inbound, a new death)"
+    );
+}
+
+/// ★ G-LATCH-NAMED (F8-9b; ruling PH83; the step 1 plan's §3.113 item 4 gate 7; written before its run): THE TRACKER
+/// NAMES EACH NODE WHOSE LATCH WAS SET OR CLEARED since the last call, once, and no other node. Required, call by call:
+/// a notice under the count names none; the notice that latches names the node; a second call, a later notice, a later
+/// run that reaches the count again and the launcher's word on a latched node name none; the inbound that clears the
+/// latch names the node; an inbound of a live node, of an unknown node and of one with a notice under the count name
+/// none; the launcher's word names a node with no latch, and its denial names none; a node whose latch is set and
+/// cleared between two calls is named (its realms are decided again once more, for nothing). PREDICTED on the scaffold
+/// (the tracker names nothing): FAILS.
+///
+/// **Example.** The home planet's computer answers no more, and the third notice latches it dead. The next sweep
+/// decides the home planet again. A minute later the computer answers, and the next sweep decides the home planet once
+/// more.
+#[test]
+fn g_latch_named_the_tracker_names_each_node_whose_latch_changed_once() {
+    let (dead, live, unknown) = (NodeId(5), NodeId(6), NodeId(7));
+    let mut lv = LivenessTracker::new(LivenessTuning {
+        n_consecutive_unreachable: 2,
+        unreachable_window_ticks: 10,
+        retry_delay_ticks_hint: 2,
+    });
+    let mut seen: Vec<(&str, Vec<u64>)> = Vec::new();
+    // ★ F8-14c: a horizon that never ends here (its end has its own gate, G-HORIZON-NAMED).
+    let mut read = |call: &'static str, lv: &mut LivenessTracker| {
+        let named = lv.take_changed(UniverseTick(1_000), u64::MAX);
+        let names = named.into_iter().map(|node| node.0).collect();
+        seen.push((call, names));
+    };
+    lv.record_unreachable(dead, UniverseTick(1));
+    lv.record_unreachable(live, UniverseTick(1));
+    read("a notice under the count", &mut lv);
+    lv.record_unreachable(dead, UniverseTick(2));
+    read("the notice that latches", &mut lv);
+    read("no call", &mut lv);
+    for t in [3, 100, 101] {
+        lv.record_unreachable(dead, UniverseTick(t));
+    }
+    lv.latch_retired(dead, UniverseTick(102), true);
+    read("later notices, a later run, the launcher's word", &mut lv);
+    lv.record_ack(live);
+    lv.record_ack(unknown);
+    read("an inbound of a node with no latch", &mut lv);
+    lv.record_ack(dead);
+    read("the inbound that clears the latch", &mut lv);
+    lv.latch_retired(unknown, UniverseTick(110), false);
+    read("the launcher's denial", &mut lv);
+    lv.latch_retired(unknown, UniverseTick(111), true);
+    read("the launcher's word on a node with no latch", &mut lv);
+    lv.record_unreachable(live, UniverseTick(120));
+    lv.record_unreachable(live, UniverseTick(121));
+    lv.record_ack(live);
+    read("a latch set and cleared between two calls", &mut lv);
+    assert_eq!(
+        seen,
+        [
+            ("a notice under the count", vec![]),
+            ("the notice that latches", vec![5]),
+            ("no call", vec![]),
+            ("later notices, a later run, the launcher's word", vec![]),
+            ("an inbound of a node with no latch", vec![]),
+            ("the inbound that clears the latch", vec![5]),
+            ("the launcher's denial", vec![]),
+            ("the launcher's word on a node with no latch", vec![7]),
+            ("a latch set and cleared between two calls", vec![6]),
+        ],
+        "[G-LATCH-NAMED] (the call, the nodes named)"
     );
 }
 
@@ -3010,6 +3127,15 @@ fn session_head(dir: &mut DirectoryCore) {
     );
 }
 
+/// ★ F8-14c: what a hand-over's rules read where no launcher says a word and the renewals are off (a horizon of 0).
+fn wire_only(liveness: &LivenessTracker) -> Deaths<'_> {
+    Deaths {
+        liveness,
+        ended: &|_node| false,
+        horizon: 0,
+    }
+}
+
 fn flows_to_node(outbox: &OutboundBox, node: NodeId) -> Vec<InterShardFlow> {
     outbox
         .0
@@ -3222,7 +3348,7 @@ fn select_rehome_target_takes_only_the_pose_realms_live_capable_owner() {
     // considered (the realm-blind pick was the audit's critical: a receiver refuses a pose it
     // cannot place, so only the placeable owner may be named).
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness),
+        select_rehome_target(&req, Some(NodeId(4)), &roster, &wire_only(&liveness)),
         Some(NodeId(4)),
         "the pose realm's live capable owner is the target"
     );
@@ -3230,20 +3356,20 @@ fn select_rehome_target_takes_only_the_pose_realms_live_capable_owner() {
     // live capable nodes in the roster.
     liveness.record_unreachable(NodeId(4), UniverseTick(5));
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(4)), &roster, &liveness),
+        select_rehome_target(&req, Some(NodeId(4)), &roster, &wire_only(&liveness)),
         None,
         "a dead owner parks the saga; no realm-blind fallback exists"
     );
     // An INCAPABLE owner (profile cannot satisfy the caps) ⇒ None — never a forced re-home.
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(3)), &roster, &liveness),
+        select_rehome_target(&req, Some(NodeId(3)), &roster, &wire_only(&liveness)),
         None,
         "an incapable owner parks the saga"
     );
     // An owner ABSENT from the static roster (a demand-spawned shard) is accepted: hosting the
     // pose's realm is the strongest capability statement available.
     assert_eq!(
-        select_rehome_target(&req, Some(NodeId(77)), &roster, &liveness),
+        select_rehome_target(&req, Some(NodeId(77)), &roster, &wire_only(&liveness)),
         Some(NodeId(77)),
         "a demand-spawned owner outside the roster is accepted"
     );
@@ -3259,7 +3385,12 @@ fn select_rehome_target_parks_without_a_pose_realm_owner_and_serves_an_empty_req
     // NO resolvable pose-realm owner (no stashed pose / a frame with no single realm owner /
     // no directory record) ⇒ None — the saga PARKS honestly; the roster is never scanned.
     assert_eq!(
-        select_rehome_target(&CapRequest::default(), None, &only_stub, &liveness),
+        select_rehome_target(
+            &CapRequest::default(),
+            None,
+            &only_stub,
+            &wire_only(&liveness)
+        ),
         None,
         "no placeable owner ⇒ park; there is no realm-blind fallback"
     );
@@ -3269,7 +3400,7 @@ fn select_rehome_target_parks_without_a_pose_realm_owner_and_serves_an_empty_req
             &CapRequest::default(),
             Some(NodeId(3)),
             &only_stub,
-            &liveness
+            &wire_only(&liveness)
         ),
         Some(NodeId(3)),
         "an empty bare-point req is satisfied by the live stub owner"
@@ -3298,7 +3429,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
     let ev = rehome_event_for(
         &promoting,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(30),
@@ -3307,7 +3438,6 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy dest clears the stale abort budget");
@@ -3319,7 +3449,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
     let ev = rehome_event_for(
         &promoting,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(0),
@@ -3328,7 +3458,6 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -3339,7 +3468,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
     let ev = rehome_event_for(
         &promoting,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(10),
@@ -3348,7 +3477,6 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -3360,7 +3488,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
     let ev = rehome_event_for(
         &promoting,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -3369,7 +3497,6 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -3383,7 +3510,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
     let ev = rehome_event_for(
         &promoting,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -3392,7 +3519,6 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         Some(DEST),
         None,
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4364,7 +4490,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &await_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(30),
@@ -4373,7 +4499,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy source clears the stale budget");
@@ -4385,7 +4510,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &await_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(0),
@@ -4394,7 +4519,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4405,7 +4529,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &await_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(10),
@@ -4414,7 +4538,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4427,7 +4550,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &await_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -4436,7 +4559,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::SourceUnreachablePreAdopt);
     assert_eq!(dos, None, "the resolution clears the budget");
@@ -4452,7 +4574,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &post_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -4461,7 +4583,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4479,7 +4600,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     let ev = rehome_event_for(
         &await_adopt,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -4488,7 +4609,6 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         Some(DEST),
         Some(NodeId(9)),
         true,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4522,7 +4642,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
     let ev = rehome_event_for(
         &promote_alone,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(24),
@@ -4531,7 +4651,6 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         (ev, dos),
@@ -4543,7 +4662,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
     let first = rehome_event_for(
         &promote_alone,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(30),
@@ -4552,12 +4671,11 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     let past = rehome_event_for(
         &promote_alone,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(54),
@@ -4566,7 +4684,6 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         (first, past),
@@ -4617,7 +4734,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     let ev = rehome_event_for(
         &state,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(0),
@@ -4626,7 +4743,6 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4643,7 +4759,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     let ev = rehome_event_for(
         &state,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(30),
@@ -4652,7 +4768,6 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -4669,7 +4784,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     let ev = rehome_event_for(
         &state,
         &c,
-        &liveness,
+        &wire_only(&liveness),
         &mut dos,
         &tuning,
         UniverseTick(54),
@@ -4678,7 +4793,6 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         Some(DEST),
         Some(NodeId(9)),
         false,
-        0, // the reassign horizon: this tuning's renewals are off
     );
     assert_eq!(
         ev,
@@ -6613,32 +6727,48 @@ fn an_exterior_request_starts_a_session_less_saga_that_walks_to_done_without_a_g
     rig.promote_ack(latched);
     assert_eq!(rig.live(), 0, "done at the promote ack");
     assert!(rig.drain_gateway().is_empty(), "no release at a gateway");
-    // ★ THE REPARENT NOTE IS TAKEN FROM THE IN-PROCESS COMMIT — the shipped path. MEASURED on the
+    // ★ THE MOVE IS READ FROM THE COMMIT ITSELF — the shipped path. MEASURED on the
     // fifth flight (2026-09-03): the note used to read only the caller's own event, the hull's
     // hand-down committed inside the quiescence run, no note was taken, the reconciler never
-    // re-keyed the hull and the gateway was never told.
-    let hull_realm = vd_core::pose::RealmId::Ship(match hull_key() {
-        DirectoryKey::Ship(entity) => entity,
-        other => panic!("the hull's exterior key is a Ship key: {other:?}"),
-    });
-    // The reconciler drains the note on the same schedule step it is taken, so the note itself is
-    // gone by now; what remains is the reconciler's own account of it — this rig has no demand cell
-    // for the hull, so the move is counted unresolved, once.
-    assert!(
-        rig.orch
-            .world_mut()
-            .resource::<SagaRuntimeRes>()
-            .pending_reparents
-            .is_empty(),
-        "drained by the reconciler"
-    );
-    let rlm = rig.orch.world_mut();
-    let rlm = rlm.resource::<crate::rlm_runtime::RlmReconcilerRes>();
+    // re-keyed the hull and the gateway was never told. ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)):
+    // the directory names each exterior key that took another holder, whoever committed it. Nothing in this rig names
+    // the path of the new parent yet, so the move waits, counted once; the first demand of that parent lands it.
+    assert_eq!(moves_of(&mut rig), (0, 1), "the move waits for its place");
+    rig.dest
+        .send(
+            ORCH,
+            MsgClass::Saga,
+            vd_sim::io::bytes(
+                postcard::to_allocvec(&InterShardFlow::RealmDemand(keep_alive(TO_REALM)))
+                    .expect("encode"),
+            ),
+        )
+        .expect("sent");
+    rig.settle();
     assert_eq!(
-        (rlm.reparents_applied, rlm.reparents_unresolved),
-        (0, 1),
-        "the reconciler was told the hull ({hull_realm:?}) moved house to {TO_REALM:?}"
+        moves_of(&mut rig),
+        (1, 1),
+        "the hull moved house to {TO_REALM:?}"
     );
+}
+
+/// The keep-alive of the star system `realm`, as its own shard sends it: it names the system's path.
+fn keep_alive(realm: RealmId) -> vd_wire::intershard::RealmDemand {
+    let level = vd_core::worldgen::level_of(realm);
+    let path = vd_core::realm_path::RealmPath::from_levels(vec![level]);
+    vd_wire::intershard::RealmDemand {
+        child: vd_core::realm_coord::RealmCoord::from_path(path).expect("one level is a leaf"),
+        parent_fence: Fence(1),
+        verb: vd_wire::intershard::DemandVerb::KeepAlive,
+        universe_tick: UniverseTick(1),
+    }
+}
+
+/// The realm manager's account of the moves (F8-14a): how many landed and were told, and how many waited.
+fn moves_of(rig: &mut Rig) -> (u64, u64) {
+    let world = rig.orch.world_mut();
+    let rlm = world.resource::<crate::rlm_runtime::RlmReconcilerRes>();
+    (rlm.reparents_applied, rlm.reparents_unresolved)
 }
 
 #[test]
@@ -6742,9 +6872,9 @@ fn a_hulls_exterior_key_on_an_ordinary_crossing_ships_the_destination_no_envelop
 
 #[test]
 fn a_committed_exterior_saga_over_an_occupant_key_leaves_the_reconciler_no_note() {
-    // The reparent note is taken for the ONE key that can name a hull's parent, and for no other. An
+    // The directory names a move for the ONE key that can name a hull's parent, and for no other. An
     // exterior saga whose subject is an OCCUPANT commits like any other hand-over, but no realm moved
-    // house, so the reconciler is told nothing and re-keys no cell.
+    // house, so the reconciler hears nothing and moves no cell.
     //
     // Example: a player's key rides the exterior lane from System 7 to System 8. The player arrives.
     // No hull changed parent, so the reconciler's account of moves stays at zero.
@@ -6756,17 +6886,11 @@ fn a_committed_exterior_saga_over_an_occupant_key_leaves_the_reconciler_no_note(
     });
     walk_to_commit(&mut rig);
     assert_eq!(rig.subject_head().authority, AuthorityRef::Shard(DEST));
-    assert!(
-        rig.orch
-            .world_mut()
-            .resource::<SagaRuntimeRes>()
-            .pending_reparents
-            .is_empty(),
-        "an occupant is not a realm: no note is taken"
+    assert_eq!(
+        moves_of(&mut rig),
+        (0, 0),
+        "an occupant is not a realm: no move is named"
     );
-    let rlm = rig.orch.world_mut();
-    let rlm = rlm.resource::<crate::rlm_runtime::RlmReconcilerRes>();
-    assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (0, 0));
 }
 
 // ── F1, the hull's re-home (the step 1 plan's §3.37 gate 3, written before the run) ─────────────────────────────────────
@@ -7378,12 +7502,24 @@ fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() 
     let bytes = vec![0x02, 0x00, 0x11, 0x7f];
     let target = NodeId(9);
     let (mut runtime, mut dir) = saga_book();
-    let _ = dir.grant(
-        hull_key(),
-        AuthorityRef::Shard(SOURCE),
-        Fence(1),
-        UniverseTick(0),
+    // ★ CHANGED WITH F8-14a (ruling PH83; the step 1 plan's §3.115 item 4 gate 11): the realm manager makes the note, from
+    // the directory. System 8's shard holds the galaxy's side of the walk, and System 7 runs on the re-home's target.
+    let spawner = vd_sim::io::mem::MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+    let mut rlm = crate::rlm_runtime::RlmReconcilerRes::new(
+        vd_sim::rlm::RlmTuning::default(),
+        Box::new(spawner),
     );
+    for (key, node) in [
+        (hull_key(), SOURCE),
+        (DirectoryKey::Realm(TO_REALM), DEST),
+        (DirectoryKey::Realm(FROM_REALM), target),
+    ] {
+        let _ = dir.grant(key, AuthorityRef::Shard(node), Fence(1), UniverseTick(0));
+    }
+    for realm in [TO_REALM, FROM_REALM] {
+        rlm.record_demand(&keep_alive(realm), &dir, UniverseTick(0));
+    }
+    let boarded = rlm.settle_moves(&mut dir, UniverseTick(0));
     let (opened, _) = saga::start(&exterior_ctx());
     runtime.sagas.insert(
         XFER,
@@ -7413,7 +7549,7 @@ fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() 
         XFER,
         SagaEvent::SourceFlushed { drained_seq: 0 },
     );
-    let first = std::mem::take(&mut runtime.pending_reparents);
+    let first = rlm.settle_moves(&mut dir, UniverseTick(1));
     // (b) The old parent lets the hull go, the new parent's shard is dead, and the re-home commits.
     let mut outbox = OutboundBox::default();
     for event in [SagaEvent::DemoteAcked, SagaEvent::ReHomeTo { target }] {
@@ -7428,7 +7564,7 @@ fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() 
             event,
         );
     }
-    let second = std::mem::take(&mut runtime.pending_reparents);
+    let second = rlm.settle_moves(&mut dir, UniverseTick(5));
     let re_homed = (
         flows_to_node(&outbox, target),
         flows_to_node(&outbox, SOURCE),
@@ -7461,18 +7597,25 @@ fn g_rehome_parent_the_note_of_a_hulls_re_home_names_the_parent_that_holds_it() 
         }),
         head_flow(hull_key(), dir.head(hull_key())),
     ];
+    let note = |parent: RealmId, node: NodeId, at: u64| vd_wire::intershard::ExteriorMoved {
+        child: keep_alive(parent)
+            .child
+            .child(vd_core::worldgen::level_of(hull)),
+        parent_node: node,
+        at: UniverseTick(at),
+    };
     assert_eq!(
-        first,
-        vec![(hull, TO_REALM, DEST)],
-        "(a) the walk's own commit: the hull is the destination's child"
+        (boarded, first),
+        (vec![], vec![note(TO_REALM, DEST, 1)]),
+        "(a) the walk's own commit: the hull is the destination's child (and no note before it)"
     );
     assert_eq!(
         second,
-        vec![(hull, FROM_REALM, target)],
+        vec![note(FROM_REALM, target, 5)],
         "(b) the re-home's commit: the hull is the child of the realm that holds it"
     );
     assert_eq!(
-        runtime.pending_reparents,
+        rlm.settle_moves(&mut dir, UniverseTick(13)),
         vec![],
         "(c) no note at a re-drive"
     );

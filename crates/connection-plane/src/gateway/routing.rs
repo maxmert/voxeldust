@@ -48,7 +48,7 @@ pub(crate) fn is_routable_shard(
         // system) is often reachable through no session role, and without this arm its window
         // rows would fall to the client branch. The windows map is derived + diffed per tick, so
         // the clause dies with the window (zero sessions ⇒ zero windows ⇒ no dispatch residue).
-        | sessions.windows.values().any(|w| w.shard == from)
+        | sessions.windows.speaks(from)
         // A node that ANNOUNCED itself as a shard is one, for as long as it keeps announcing — see
         // `on_shard_presence`. This is the clause that lets a demand-spawned realm be heard at all: the
         // two above are the boot roster (which cannot know about it) and a transfer's claim (which is a
@@ -132,7 +132,7 @@ pub(crate) fn refuse_unknown_sender(
 /// RLM 5f-3d — THE ONE routing target for everything a session sends shard-ward (HR3: one routing path, NOT
 /// a per-kind fork): its DYNAMICALLY resolved home shard when it has one, else the statically configured
 /// login `config.shard`. Every former `config.shard` literal on the session path routes through this — the
-/// `AttachSession` grant, its per-tick retry, the login `open_sub`, and the `Bye` detach — so a routed
+/// `AttachSession` grant, its retry, the login `open_sub`, and the `Bye` detach — so a routed
 /// session follows its home while a STATIC session (`home_shard` forever `None`) is byte-identical to the
 /// pre-5f-3d gateway. The WRITE route's authority is retargeted separately, through the sole `store_route`
 /// primitive at the home resolve.
@@ -233,6 +233,14 @@ pub(crate) fn push_control(outbox: &mut OutboundBox, to: NodeId, msg: &ServerCon
         vd_sim::io::bytes(bytes),
         vd_sim::io::Durability::Ephemeral,
     ));
+}
+
+/// ★ A CLIENT'S GROUND, ITS STARS AND ITS WEATHER (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the same
+/// message type as [`push_control`]'s, on the Bulk lane, so no word of the game waits behind a tile. A producer with
+/// more than one message asks [`OutboundBox::bulk_room`] before each of them.
+pub(crate) fn push_bulk(outbox: &mut OutboundBox, to: NodeId, msg: &ServerControlMsg) {
+    let bytes = postcard::to_allocvec(msg).expect("closed wire enums serialize infallibly");
+    outbox.push_bulk(to, vd_sim::io::bytes(bytes));
 }
 
 pub(crate) fn push_to_shard(

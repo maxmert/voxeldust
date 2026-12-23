@@ -92,6 +92,11 @@ impl AskedSnapshot {
         }
     }
 
+    /// Ask for the sim thread's next build and do not wait for it.
+    pub fn ask(&self) {
+        self.asked.store(true, Ordering::Release);
+    }
+
     /// The sim thread's question after each tick: whether a reader asked since the last call (the call clears the ask).
     pub fn take_ask(&self) -> bool {
         self.asked.swap(false, Ordering::AcqRel)
@@ -115,7 +120,7 @@ impl SnapshotSource for AskedSnapshot {
     fn snapshot(&self) -> AdminSnapshot {
         let count = self.builds.lock().unwrap_or_else(PoisonError::into_inner);
         let before = *count;
-        self.asked.store(true, Ordering::Release);
+        self.ask();
         let _ = self
             .built
             .wait_timeout_while(count, self.wait, |builds| *builds == before)
@@ -139,7 +144,6 @@ pub trait MetricsSource: Send + Sync + 'static {
 pub struct MetricValues {
     pub datagrams_dropped_too_large: u64,
     pub datagrams_dropped_send: u64,
-    pub inbound_dropped_reliable: u64,
     pub inbound_dropped_unreliable: u64,
     pub stale_incarnation_drop: u64,
     pub stale_epoch_drop: u64,
@@ -147,10 +151,8 @@ pub struct MetricValues {
     pub gap_drop: u64,
     pub reliable_shed: u64,
     pub reliable_acked: u64,
-    /// CA-1 (RLM RG-4): unbooked dial-in peers dropped because the learned-peer table was at capacity —
-    /// the reactive-greeting mesh's shed-loud counter. A nonzero value means a demand shard's return
-    /// connection was refused; on a cloud tier it is the signal to raise the learned-peer cap.
-    pub learned_peers_rejected: u64,
+    /// The clients that this node refused (F8-15a), [`metric_names::CLIENT_LINKS_REFUSED_TOTAL`].
+    pub client_links_refused: u64,
 }
 
 /// The LIVE mesh metrics source: reads [`MeshControl::stats`] per scrape (a pure atomic
@@ -164,7 +166,6 @@ impl MetricsSource for MeshMetrics {
         MetricValues {
             datagrams_dropped_too_large: s.datagrams_dropped_too_large,
             datagrams_dropped_send: s.datagrams_dropped_send,
-            inbound_dropped_reliable: s.inbound_dropped_reliable,
             inbound_dropped_unreliable: s.inbound_dropped_unreliable,
             stale_incarnation_drop: s.stale_incarnation_drop,
             stale_epoch_drop: s.stale_epoch_drop,
@@ -172,7 +173,7 @@ impl MetricsSource for MeshMetrics {
             gap_drop: s.gap_drop,
             reliable_shed: s.reliable_shed,
             reliable_acked: s.reliable_acked,
-            learned_peers_rejected: s.learned_peers_rejected,
+            client_links_refused: s.client_links_refused,
         }
     }
 }
@@ -231,7 +232,6 @@ pub fn render_metrics(values: &MetricValues) -> String {
     let MetricValues {
         datagrams_dropped_too_large,
         datagrams_dropped_send,
-        inbound_dropped_reliable,
         inbound_dropped_unreliable,
         stale_incarnation_drop,
         stale_epoch_drop,
@@ -239,9 +239,9 @@ pub fn render_metrics(values: &MetricValues) -> String {
         gap_drop,
         reliable_shed,
         reliable_acked,
-        learned_peers_rejected,
+        client_links_refused,
     } = *values;
-    let live: [(&str, u64); 11] = [
+    let live: [(&str, u64); 10] = [
         (
             metric_names::DATAGRAMS_DROPPED_TOO_LARGE,
             datagrams_dropped_too_large,
@@ -249,10 +249,6 @@ pub fn render_metrics(values: &MetricValues) -> String {
         (
             metric_names::DATAGRAMS_DROPPED_SEND_TOTAL,
             datagrams_dropped_send,
-        ),
-        (
-            metric_names::INBOUND_DROPPED_RELIABLE_TOTAL,
-            inbound_dropped_reliable,
         ),
         (
             metric_names::INBOUND_DROPPED_UNRELIABLE_TOTAL,
@@ -268,8 +264,8 @@ pub fn render_metrics(values: &MetricValues) -> String {
         (metric_names::RELIABLE_SHED_TOTAL, reliable_shed),
         (metric_names::RELIABLE_ACKED_TOTAL, reliable_acked),
         (
-            metric_names::LEARNED_PEERS_REJECTED_TOTAL,
-            learned_peers_rejected,
+            metric_names::CLIENT_LINKS_REFUSED_TOTAL,
+            client_links_refused,
         ),
     ];
     let mut out = String::new();
@@ -520,7 +516,6 @@ mod tests {
         let out = render_metrics(&MetricValues {
             datagrams_dropped_too_large: 1,
             datagrams_dropped_send: 2,
-            inbound_dropped_reliable: 3,
             inbound_dropped_unreliable: 4,
             stale_incarnation_drop: 5,
             stale_epoch_drop: 6,
@@ -528,11 +523,10 @@ mod tests {
             gap_drop: 8,
             reliable_shed: 9,
             reliable_acked: 10,
-            learned_peers_rejected: 11,
+            client_links_refused: 11,
         });
         assert!(out.contains("vd_datagrams_dropped_too_large 1"));
         assert!(out.contains("vd_datagrams_dropped_send_total 2"));
-        assert!(out.contains("vd_inbound_dropped_reliable_total 3"));
         assert!(out.contains("vd_inbound_dropped_unreliable_total 4"));
         assert!(out.contains("vd_stale_incarnation_drop_total 5"));
         assert!(out.contains("vd_stale_epoch_drop_total 6"));
@@ -540,7 +534,7 @@ mod tests {
         assert!(out.contains("vd_gap_drop_total 8"));
         assert!(out.contains("vd_reliable_shed_total 9"));
         assert!(out.contains("vd_reliable_acked_total 10"));
-        assert!(out.contains("vd_learned_peers_rejected_total 11"));
+        assert!(out.contains("vd_client_links_refused_total 11"));
         // The `find`-miss branch: an ALL name with no live pairing renders 0.
         assert!(out.contains("vd_transfers_in_flight 0"));
     }

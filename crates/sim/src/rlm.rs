@@ -10,12 +10,17 @@
 //! lives in the monomorphic predicate helpers below, each using bitwise `&`/`|` (no short-circuit
 //! false-arm to leave uncovered — mirrors `saga_runtime::should_reap`).
 //!
+//! ★ F8-9b (ruling PH83; the step 1 plan's §3.113): [`reconcile`] is the SPECIFICATION of a sweep. The orchestrator
+//! runs [`DemandLedger::reconcile_paced`] ([`pace`]), which gives the same answer by deciding only what changed, and
+//! whose audit decides each realm again in a bounded time with no event, so the level trigger stays.
+//!
 //! Slice 3a (this file's first half) is the pure kernel: tuning, the demand ledger + fold, and the leaf
 //! predicates. They take RESOLVED facts (a looked-up [`OwnerRecord`], booleans) as inputs; the runtime
 //! (`vd-node::rlm_runtime`, slice 3c/3d) resolves those from the real `DirectoryCore` + spawner + liveness
 //! and feeds them in. Slice 3b adds [`reconcile`] + ancestor-closure on top.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
@@ -26,7 +31,31 @@ use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 
 use crate::directory::DirectoryCore;
 
+mod pace;
+mod place;
+pub use pace::{PaceCounts, SweepFacts};
+pub use place::Launched;
+
 // ===== 1. TUNING (§2.1) ===========================================================================
+
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d)): THE FIRST TIME OF A STOP. A shard that is asked to stop
+/// says within this time that it closes; one that does not say it hangs, and its process is ended.
+pub const STOP_ANSWER: Duration = Duration::from_secs(3);
+/// ★ F8-14b: THE SECOND TIME OF A STOP. A shard that said that it closes has this time to end its work and to close its
+/// store. The slowest close MEASURED is 11 s (the home planet's store), and a store that is not closed costs about 14
+/// minutes of repair at the next start.
+pub const STOP_CLOSE: Duration = Duration::from_secs(30);
+/// ★ F8-14b: how long after both times a stop's missing word is told.
+const STOP_REPORT: Duration = Duration::from_secs(10);
+
+/// ★ F8-14b: the bound of the wait for a stop's word, in ticks ([`RlmTuning::stop_ttl_ticks`]): both times of the stop as
+/// the launcher holds them, and the margin of the report, rounded up to a whole tick.
+#[must_use]
+pub fn stop_ttl_ticks(tick_hz: u32, answer: Duration, close: Duration) -> u64 {
+    let wait = answer.saturating_add(close).saturating_add(STOP_REPORT);
+    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    ms.saturating_mul(u64::from(tick_hz).max(1)).div_ceil(1_000)
+}
 
 /// The RLM reconciler's timing budget (operational params, NEVER inline literals). DEFAULT is fully
 /// INERT (all zero): with `reconcile_interval_ticks == 0` the runtime never sweeps, so a shard/harness
@@ -46,8 +75,13 @@ pub struct RlmTuning {
     pub teardown_drain_ticks: u64,
     /// A just-spun realm cannot be re-spun for this cooldown (spin-up hysteresis / backoff base).
     pub spinup_cooldown_ticks: u64,
-    /// A minted-but-unleased launch is considered live for this long before `SpinUp` re-fires.
+    /// How long a launch may take to register its realm. A realm is not torn down inside this window
+    /// ([`min_dwell_ticks`](RlmTuning::min_dwell_ticks)), and a launch that is later than it is told once, loud
+    /// (F8-14b: it is no judge of life any more; only the launcher's word says that a process ended).
     pub launch_ttl_ticks: u64,
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (e)): how long the word of a stop may take
+    /// ([`stop_ttl_ticks`]). A stop that is later is told once, loud.
+    pub stop_ttl_ticks: u64,
     /// How often (ticks) the reconciler sweeps. `0` = INERT (never sweeps; the byte-identical default).
     pub reconcile_interval_ticks: u64,
     /// RLM Step 4a — the crash-recovery FREEZE window: after a kill-9 rebuild (empty RAM ledger), teardown
@@ -68,6 +102,10 @@ pub struct RlmTuning {
     /// Left `0` by [`RlmTuning::cloud`] because the derivation needs the deployment's SAGA budget too;
     /// the orchestrator fills it in at boot, where both budgets are in the same room.
     pub arrival_shield_ticks: u64,
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (d)): how many paths each sweep decides again with no
+    /// event (the audit). Every path is decided again at least once in ceil(paths / this) sweeps, so an event that does
+    /// not come delays a decision by at most that time. An active reconciler needs one or more.
+    pub audit_paths_per_sweep: u64,
 }
 
 /// The number of post-commit phases a hand-off can DWELL in on its way to terminal, each bounded by one
@@ -104,9 +142,11 @@ impl Default for RlmTuning {
             teardown_drain_ticks: 0,
             spinup_cooldown_ticks: 0,
             launch_ttl_ticks: 0,
+            stop_ttl_ticks: 0,
             reconcile_interval_ticks: 0,
             recovery_grace_ticks: 0,
             arrival_shield_ticks: 0,
+            audit_paths_per_sweep: 0,
         }
     }
 }
@@ -150,6 +190,7 @@ impl RlmTuning {
             teardown_drain_ticks: drain,
             spinup_cooldown_ticks: spinup_cooldown,
             launch_ttl_ticks: launch_ttl,
+            stop_ttl_ticks: stop_ttl_ticks(tick_hz, STOP_ANSWER, STOP_CLOSE),
             reconcile_interval_ticks: 1,
             // The post-crash freeze spans one full demand cadence: a rebuilt orchestrator with an empty RAM
             // ledger must let a parent's `KeepAlive` (or a login demand) re-accrue before any realm can be
@@ -158,6 +199,8 @@ impl RlmTuning {
             // Filled in at boot by `derive_arrival_shield_ticks`, which needs the SAGA budget too. `0`
             // here means the shield is disarmed, which is the honest state of a budget nobody derived.
             arrival_shield_ticks: 0,
+            // ★ F8-9b: about 0.04 ms a sweep (measured, §3.113), and 10 000 realms audited in 157 sweeps.
+            audit_paths_per_sweep: 64,
         }
     }
 
@@ -175,9 +218,9 @@ impl RlmTuning {
     /// read, so a default-zero build is vacuously valid. Bitwise `&` keeps both operands covered (HR5).
     ///
     /// # Errors
-    /// [`RlmTuningError`] when active AND any window is zero, or the demand TTL does not strictly outlast
-    /// the drain+cooldown (a demand must be able to abort a drain before the kill window opens — the
-    /// thrash-heed inequality the co-hosting limit-cycle needed).
+    /// [`RlmTuningError`] when active AND any window is zero, or no path is audited (F8-9b), or the demand TTL does
+    /// not strictly outlast the drain+cooldown (a demand must be able to abort a drain before the kill window opens —
+    /// the thrash-heed inequality the co-hosting limit-cycle needed).
     pub fn validate(&self) -> Result<(), RlmTuningError> {
         let active = self.reconcile_interval_ticks != 0;
         let any_zero = (self.demand_ttl_ticks == 0)
@@ -186,9 +229,13 @@ impl RlmTuning {
             | (self.teardown_drain_ticks == 0)
             | (self.spinup_cooldown_ticks == 0)
             | (self.launch_ttl_ticks == 0)
+            | (self.stop_ttl_ticks == 0)
             | (self.recovery_grace_ticks == 0);
         if active & any_zero {
             return Err(RlmTuningError::ZeroWindowWhileActive);
+        }
+        if active & (self.audit_paths_per_sweep == 0) {
+            return Err(RlmTuningError::NoAuditWhileActive);
         }
         let reclaim_floor = self
             .teardown_drain_ticks
@@ -206,9 +253,12 @@ impl RlmTuning {
 /// A mis-ordered [`RlmTuning`] — rejected LOUD at boot so a deployment never runs a thrash-prone budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RlmTuningError {
-    /// An ACTIVE reconciler with a zero window (any of the seven timing fields) — every window must be > 0.
+    /// An ACTIVE reconciler with a zero window (any of the eight timing fields) — every window must be > 0.
     #[error("active RlmTuning has a zero timing window")]
     ZeroWindowWhileActive,
+    /// ★ F8-9b: an ACTIVE reconciler whose sweeps audit no path: an event that does not come would never be made good.
+    #[error("active RlmTuning audits no path")]
+    NoAuditWhileActive,
     /// The demand TTL does not strictly outlast the drain+cooldown reclaim floor, so a re-asserted demand
     /// could arrive too late to abort a drain — the thrash-heed inequality.
     #[error(
@@ -269,39 +319,50 @@ impl LedgerCell {
 /// freeze (`RlmTuning::recovery_grace_ticks`) are the machine-checked evidence the RAM self-heal + freeze
 /// suffice (INV-SNAPSHOT-EQUIVALENCE: the RAM-heal and durable-snapshot arms reach identical reap-sets).
 /// Keyed by the lineage [`RealmPath`] (`Ord`, collision-free) for determinism.
+///
+/// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (a) and (b)): beside each cell a row keeps what its last
+/// decision found, and the ledger keeps its pace ([`pace`]). Each call that changes a row marks its path, so no caller
+/// can change a row and leave the next sweep without it.
 #[derive(Default, Debug)]
 pub struct DemandLedger {
-    cells: BTreeMap<RealmPath, LedgerCell>,
+    rows: BTreeMap<RealmPath, pace::Row>,
+    pace: pace::Pace,
 }
 
 impl DemandLedger {
     /// Read a realm's cell (the pure predicates + the runtime read this).
     #[must_use]
     pub fn get(&self, path: &RealmPath) -> Option<&LedgerCell> {
-        self.cells.get(path)
+        self.rows.get(path).map(|row| &row.cell)
     }
 
     /// The cells, in `RealmPath` order (the reconciler's deterministic iteration source).
     pub fn iter(&self) -> impl Iterator<Item = (&RealmPath, &LedgerCell)> {
-        self.cells.iter()
+        self.rows.iter().map(|(path, row)| (path, &row.cell))
     }
 
     /// How many realms are tracked (bounded by `gc` — slice 3b).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.cells.len()
+        self.rows.len()
     }
 
     /// True when no realm is tracked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty()
+        self.rows.is_empty()
     }
 
     /// Fold ONE decoded demand into the ledger (the SOURCE-AGNOSTIC ingress — an AoI demand and a
     /// player-spawn demand are indistinguishable here). All branching is in the monomorphic helpers
     /// [`refresh_demand`]/[`latch_empty`]/[`update_fence`]. `TearDown` is a no-op (Step 2 never sends it;
     /// the reconciler is the sole kill authority).
+    ///
+    /// ★ F8-9b: a demand and an `Empty` report change no decision of a row that its last decision found demanded,
+    /// before that demand's end, and the row waits for that end. So only another row is marked.
+    ///
+    /// **Example.** A player stands on a planet, and System 7 sends the planet's keep-alive twice a second. The
+    /// planet's row is decided once in about four seconds, and not at each keep-alive.
     pub fn record_demand(
         &mut self,
         coord: &RealmCoord,
@@ -309,86 +370,54 @@ impl DemandLedger {
         tick: UniverseTick,
         fence: Fence,
     ) {
-        let cell = self
-            .cells
-            .entry(coord.path().clone())
-            .or_insert_with(|| LedgerCell::empty(coord.clone()));
-        update_fence(cell, tick, fence);
+        let row = self.row_of(coord);
+        update_fence(&mut row.cell, tick, fence);
         match verb {
-            DemandVerb::SpinUp | DemandVerb::KeepAlive => refresh_demand(cell, tick),
-            DemandVerb::Empty => latch_empty(cell, tick),
+            DemandVerb::SpinUp | DemandVerb::KeepAlive => refresh_demand(&mut row.cell, tick),
+            DemandVerb::Empty => latch_empty(&mut row.cell, tick),
             DemandVerb::TearDown => {}
         }
+        if !row.found_demanded() {
+            self.pace.mark(coord.path());
+        }
+    }
+
+    /// The row at `coord`; an empty one is made and marked where there is none.
+    fn row_of(&mut self, coord: &RealmCoord) -> &mut pace::Row {
+        let path = coord.path();
+        if !self.rows.contains_key(path) {
+            let row = pace::Row::new(LedgerCell::empty(coord.clone()));
+            let _ = self.rows.insert(path.clone(), row);
+            self.pace.index(path);
+            self.pace.mark(path);
+        }
+        self.rows.get_mut(path).expect("made above where absent")
+    }
+
+    /// The row at `path` leaves the ledger with its counts, and its path is marked. Returns its cell.
+    fn take_row(&mut self, path: &RealmPath) -> Option<LedgerCell> {
+        let row = self.rows.remove(path)?;
+        self.pace.forget(path, &row);
+        Some(row.cell)
     }
 
     /// Ensure a cell exists for `coord` and stamp its `spawn_watermark` (called by the EXECUTE step on a
     /// successful spawn — slice 3d). Creates an ancestor's cell the demand fold never touched.
     pub fn mark_spawned(&mut self, coord: &RealmCoord, tick: UniverseTick) {
-        self.cells
-            .entry(coord.path().clone())
-            .or_insert_with(|| LedgerCell::empty(coord.clone()))
-            .spawn_watermark = tick;
+        self.row_of(coord).cell.spawn_watermark = tick;
+        self.pace.mark(coord.path());
     }
 
-    /// ★ A CELL MOVES HOUSE (the ruler switch, slice 4): the realm of `coord` is now at `coord`. ★ EVERY ROW OF THAT
-    /// REALM MOVES (F4; ruling PH50; the step 1 plan's §3.78): a hull can have two rows, because the last keep-alive of
-    /// its old parent makes a row under the old path again after the move. The rows become one ([`one_row`]) under the
-    /// new path. A stale row left under an old path would be desired for ever (its head stays live) and never
-    /// empty-confirmed (its `Empty` reports arrive under the new path). Nothing where the realm has no row. It walks the
-    /// live rows, at a hull's commit only.
-    ///
-    /// **Example.** A hull has a row under the galaxy and a row under System 7. The galaxy's shard dies and the re-home
-    /// brings the hull back: one row stays, under System 7.
-    pub fn rekey(&mut self, coord: &RealmCoord) {
-        let realm = coord.lowered();
-        let paths: Vec<RealmPath> = self
-            .cells
-            .iter()
-            .filter(|(_, cell)| cell.coord.lowered() == realm)
-            .map(|(path, _)| path.clone())
-            .collect();
-        let moved = paths
-            .iter()
-            .filter_map(|path| self.cells.remove(path))
-            .reduce(one_row);
-        if let Some(mut cell) = moved {
-            cell.coord = coord.clone();
-            self.cells.insert(coord.path().clone(), cell);
-        }
-    }
-
-    /// The coord of the cell whose realm lowers to `realm`, if one exists — a LOOKUP over the live
-    /// cells (a few hundred at most), never over the world.
-    #[must_use]
-    pub fn coord_of_realm(&self, realm: vd_core::pose::RealmId) -> Option<RealmCoord> {
-        self.cells
-            .values()
-            .find(|c| c.coord.lowered() == realm)
-            .map(|c| c.coord.clone())
-    }
-
-    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE THAT THE LEDGER NAMES. For each realm of
-    /// `realms`, the part of a cell's path that ends at that realm: its own cell, or a cell of a realm under it. The
-    /// first cell in the ledger's order names it, so the answer is deterministic. A realm that no path names is absent
-    /// from the answer. One pass over the cells, with one lookup for each level of a path.
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE THAT THE LEDGER NAMES: the part of a cell's
+    /// path that ends at `realm`, of its own cell or of a cell of a realm under it. The first such path in the ledger's
+    /// order names it, so the answer is deterministic. ★ F8-14a (the step 1 plan's §3.115 item 3 (b)): one read of the
+    /// index by realm, and no pass over the cells.
     ///
     /// **Example.** The ledger holds the cell of a planet of System 7, and none of System 7 itself (its shard is dead,
     /// and the orchestrator restarted). System 7's lineage is the part of the planet's path that ends at System 7.
     #[must_use]
-    pub fn lineages_of(&self, realms: &BTreeSet<RealmId>) -> BTreeMap<RealmId, RealmPath> {
-        let mut found: BTreeMap<RealmId, RealmPath> = BTreeMap::new();
-        for path in self.cells.keys() {
-            let levels = path.levels();
-            for (depth, level) in levels.iter().enumerate() {
-                let realm = level.to_realm_id();
-                if realms.contains(&realm) {
-                    found
-                        .entry(realm)
-                        .or_insert_with(|| RealmPath::from_levels(levels[..=depth].to_vec()));
-                }
-            }
-        }
-        found
+    pub fn lineage_of(&self, realm: RealmId) -> Option<&RealmPath> {
+        self.paths_of(realm).next()
     }
 
     /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): MAKE THE CELL OF EACH REALM ON `path` THAT HAS NONE,
@@ -399,23 +428,22 @@ impl DemandLedger {
     /// **Example.** After the orchestrator's restart the ledger holds no cell of System 7 and none of its planet. The
     /// chain of the planet's lineage makes both, so the dead System 7's head is force-reaped on its own cell.
     pub fn ensure_chain(&mut self, path: &RealmPath) -> u64 {
-        let before = self.cells.len();
+        let before = self.rows.len();
         let levels = path.levels();
         for depth in 1..=levels.len() {
             let prefix = RealmPath::from_levels(levels[..depth].to_vec());
-            let coord = RealmCoord::from_path(prefix.clone())
+            let coord = RealmCoord::from_path(prefix)
                 .expect("a part of a lineage with one level or more has a leaf");
-            self.cells
-                .entry(prefix)
-                .or_insert_with(|| LedgerCell::empty(coord));
+            let _ = self.row_of(&coord);
         }
-        (self.cells.len() - before) as u64
+        (self.rows.len() - before) as u64
     }
 
     /// Stamp a realm's `teardown_watermark` on a Kill (slice 3d). No-op if the cell is gone.
     pub fn mark_reaped(&mut self, path: &RealmPath, tick: UniverseTick) {
-        if let Some(cell) = self.cells.get_mut(path) {
-            cell.teardown_watermark = tick;
+        if let Some(row) = self.rows.get_mut(path) {
+            row.cell.teardown_watermark = tick;
+            self.pace.mark(path);
         }
     }
 
@@ -423,12 +451,13 @@ impl DemandLedger {
     /// separate from the pure decision so `reconcile` stays immutable-in / testable (run-twice determinism).
     pub fn apply_delta(&mut self, delta: &LedgerDelta) {
         for (path, v) in &delta.set_draining {
-            if let Some(cell) = self.cells.get_mut(path) {
-                cell.draining_since = *v;
+            if let Some(row) = self.rows.get_mut(path) {
+                row.cell.draining_since = *v;
+                self.pace.mark(path);
             }
         }
         for path in &delta.retire {
-            self.cells.remove(path);
+            let _ = self.take_row(path);
         }
     }
 }
@@ -461,7 +490,7 @@ fn update_fence(cell: &mut LedgerCell, tick: UniverseTick, fence: Fence) {
     }
 }
 
-/// ★ TWO ROWS OF ONE REALM AS ONE (F4; [`DemandLedger::rekey`]): each reading is the newer one of the two rows, as if
+/// ★ TWO ROWS OF ONE REALM AS ONE (F4; [`DemandLedger::move_realms`]): each reading is the newer one of the two rows, as if
 /// each demand had come to one row. The row drains only where both rows drain, and then from the later start. The order
 /// of the rows does not matter. It keeps the coord of the first; the caller writes the new one.
 fn one_row(a: LedgerCell, b: LedgerCell) -> LedgerCell {
@@ -745,6 +774,10 @@ fn drive_drain(
 /// sweep, so a dropped demand or missed teardown self-heals. The whole body is a straight-line shim —
 /// ALL branching is in the monomorphic predicates above.
 ///
+/// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (e)): THE SPECIFICATION. The orchestrator's sweep runs
+/// [`DemandLedger::reconcile_paced`], and a build with debug assertions compares its answer with this one at each
+/// sweep.
+///
 /// Action order is deterministic: `ForceReap` then `SpinUp` (both ancestor-first, `RealmPath`-ascending)
 /// then `Kill` (child-first, `RealmPath`-descending) — a building boots before its apartment; an apartment
 /// is reaped before its building.
@@ -860,6 +893,20 @@ pub fn reconcile(
     (actions, delta)
 }
 
+/// The count of the desired rows and of the rows whose realm runs, by one pass over every row: the specification of
+/// [`DemandLedger::gauges`] (F8-9b), read by a build with debug assertions and by the tests. The same three arms that
+/// the decision uses: a gauge that disagreed with the decision would be worse than no gauge.
+#[must_use]
+pub fn gauge_pass(ledger: &DemandLedger, facts: &SweepFacts<'_>) -> (u64, u64) {
+    ledger.iter().fold((0, 0), |(desired, running), (_, cell)| {
+        let realm = cell.coord.lowered();
+        let runs = running_live(facts.dir.head(DirectoryKey::Realm(realm)), facts.dead);
+        let arrival = facts.arriving.contains(&realm);
+        let wanted = desired_alive(cell, facts.now, facts.tuning, runs, arrival);
+        (desired + u64::from(wanted), running + u64::from(runs))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,6 +971,21 @@ mod tests {
         );
     }
 
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (e)): the bound of a stop's word is 3 s, 30 s and 10 s: 860
+    /// ticks at 20 Hz. A part of a tick counts as a whole one, and a time that no tick count holds does not wrap.
+    #[test]
+    fn the_word_of_a_stop_has_both_times_and_a_margin() {
+        let ms = Duration::from_millis;
+        assert_eq!(cloud().stop_ttl_ticks, 860);
+        assert_eq!(stop_ttl_ticks(20, STOP_ANSWER, STOP_CLOSE), 860);
+        assert_eq!(stop_ttl_ticks(20, ms(1), ms(0)), 201);
+        assert_eq!(stop_ttl_ticks(0, ms(0), ms(0)), 10);
+        assert_eq!(
+            stop_ttl_ticks(1, Duration::MAX, STOP_CLOSE),
+            u64::MAX.div_ceil(1_000)
+        );
+    }
+
     #[test]
     fn rlm_tuning_cloud_floors_at_one_hz() {
         // hz saturates to 1 — every window is still non-zero + ordered.
@@ -980,6 +1042,24 @@ mod tests {
         assert_eq!(bad.validate(), Err(RlmTuningError::ZeroWindowWhileActive));
     }
 
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (d)): an active reconciler audits one path or more at each
+    /// sweep, or a change that no event tells would never be found; the inert one audits none.
+    #[test]
+    fn rlm_tuning_active_with_no_audit_is_rejected() {
+        let none = RlmTuning {
+            audit_paths_per_sweep: 0,
+            ..cloud()
+        };
+        let inert = RlmTuning {
+            reconcile_interval_ticks: 0,
+            ..none
+        };
+        assert_eq!(
+            (none.validate(), inert.validate()),
+            (Err(RlmTuningError::NoAuditWhileActive), Ok(()))
+        );
+    }
+
     #[test]
     fn rlm_tuning_demand_ttl_racing_reclaim_is_rejected() {
         let bad = RlmTuning {
@@ -990,8 +1070,10 @@ mod tests {
             teardown_drain_ticks: 2, // floor = 5, demand_ttl 5 !> 5
             spinup_cooldown_ticks: 1,
             launch_ttl_ticks: 1,
+            stop_ttl_ticks: 1,
             recovery_grace_ticks: 1, // non-zero so `any_zero` passes and the reclaim-race check is reached
             arrival_shield_ticks: 0,
+            audit_paths_per_sweep: 1,
         };
         assert_eq!(
             bad.validate(),
@@ -1142,15 +1224,15 @@ mod tests {
     /// nothing at all.
     ///
     /// Example: the orchestrator learns that a ship left one star system for another and tells the
-    /// ledger to re-key it. The ship was dormant, so no cell was ever opened for its old path. The
+    /// ledger to move it. The ship was dormant, so no cell was ever opened for its old path. The
     /// ledger must not open one under the new path either — an invented cell would be desired for
     /// ever, because nothing running would ever report it empty. This is the arm the tracked cell's
-    /// re-key never reaches.
+    /// move never reaches.
     #[test]
-    fn rekeying_a_realm_the_ledger_never_tracked_creates_nothing() {
+    fn moving_a_realm_the_ledger_never_tracked_creates_nothing() {
         let mut l = DemandLedger::default();
         l.record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(10), Fence(1));
-        l.rekey(&sys(9));
+        l.move_realms(&BTreeMap::from([(sys(9).lowered(), sys(9).path().clone())]));
         assert_eq!(l.len(), 1, "no cell was created for the untracked realm");
         assert!(
             l.get(sys(9).path()).is_none(),
@@ -2490,7 +2572,7 @@ mod tests {
     // ---- ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 4, gates 1 and 2) -------------------------------------
 
     /// ★ G-LINEAGE-NAMED (F8-12; ruling PH81; the step 1 plan's §3.111 item 4, gate 1; written before its run): THE
-    /// LINEAGE THAT THE LEDGER NAMES, on [`DemandLedger::lineages_of`]. On a ledger with the cells [S1], [S1, P3] and
+    /// LINEAGE THAT THE LEDGER NAMES, on [`DemandLedger::lineage_of`]. On a ledger with the cells [S1], [S1, P3] and
     /// [S1, P2, A9], required, exact, each case alone:
     /// (a) S1 gives [S1] (its own cell);
     /// (b) P2 gives [S1, P2] (a cell of a realm under it);
@@ -2519,10 +2601,7 @@ mod tests {
         ] {
             two.record_demand(&deep(levels), DemandVerb::Empty, UniverseTick(10), Fence(1));
         }
-        let asked = |realm: RealmId| BTreeSet::from([realm]);
-        let one = |ledger: &DemandLedger, realm: RealmId| {
-            ledger.lineages_of(&asked(realm)).remove(&realm)
-        };
+        let one = |ledger: &DemandLedger, realm: RealmId| ledger.lineage_of(realm).cloned();
         let got = vec![
             ("a", one(&ledger, RealmId::System(1))),
             ("b", one(&ledger, RealmId::Planet(2))),

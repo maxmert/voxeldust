@@ -604,8 +604,12 @@ impl ArtifactBook {
 pub enum ArtifactIngest {
     /// A head for a realm that had none, or a head with a NEW digest (the cache starts over).
     Head,
-    /// A head equal to the one held: nothing changes.
+    /// A head equal to the one held, of an artifact that is not whole yet: nothing changes.
     SameHead,
+    /// ★ A HEAD EQUAL TO THE ONE HELD, OF AN ARTIFACT THAT IS WHOLE (F8-15a, ruling PH83; the step 1 plan's §3.118
+    /// item 3 (n)): the gateway serves the realm again, because the realm left the picture and came back. So the client
+    /// states `ArtifactHeld { realm, digest }` again, and the parts that it holds go no second time.
+    HeldHead { realm: RealmId, digest: [u64; 2] },
     /// A pyramid part kept; the level is not whole yet.
     Part,
     /// A pyramid part that made its level whole; other levels are still owed.
@@ -965,6 +969,8 @@ impl ArtifactReceiver {
         self.fine_parked.remove(&realm);
         self.records.retain(|(r, ..), _| *r != realm);
         self.waiting.retain(|(r, ..), _| *r != realm);
+        // What was not said yet of a tile that goes now is not true any more (F8-15a).
+        self.fine_held.retain(|(r, _)| *r != realm);
     }
 
     /// ★ ONE PART IN. The book is written copy-on-write, so the renderer's pointer stays whole.
@@ -1073,7 +1079,9 @@ impl ArtifactReceiver {
         let c = &mut self.counters;
         match result {
             ArtifactIngest::Head => c.heads += 1,
-            ArtifactIngest::SameHead | ArtifactIngest::Duplicate => c.duplicates += 1,
+            ArtifactIngest::SameHead
+            | ArtifactIngest::HeldHead { .. }
+            | ArtifactIngest::Duplicate => c.duplicates += 1,
             ArtifactIngest::Part => c.parts += 1,
             ArtifactIngest::LevelWhole => {
                 c.parts += 1;
@@ -1120,8 +1128,23 @@ impl ArtifactReceiver {
     }
 
     fn accept_head(&mut self, realm: RealmId, head: ArtifactHead) -> ArtifactIngest {
-        if self.book.realms.get(&realm).map(|c| c.head) == Some(head) {
-            return ArtifactIngest::SameHead;
+        if let Some(cache) = self.book.realms.get(&realm).filter(|c| c.head == head) {
+            // ★ WHAT IS HELD IS SAID AGAIN (F8-15a): whoever serves a head again forgot what this client said of the
+            // realm, its 128 m tiles too.
+            let fine = cache.fine().map(Arc::as_ref);
+            let tiles = fine.into_iter().flat_map(|book| {
+                let held = move |key| Some((realm, stated_tile(key, book.held_from(key)?)));
+                book.keys().filter_map(held)
+            });
+            self.fine_held.extend(tiles);
+            return if cache.whole() {
+                ArtifactIngest::HeldHead {
+                    realm,
+                    digest: head.digest,
+                }
+            } else {
+                ArtifactIngest::SameHead
+            };
         }
         if head.edge == 0 || head.levels as usize > MAX_LEVELS {
             return ArtifactIngest::Shape;
@@ -1933,21 +1956,25 @@ impl ArtifactReceiver {
                 held
             }
         };
-        let held = held.unwrap_or(lo) as u8;
+        let held = held.unwrap_or(lo);
         cache.epoch += 1;
         if level == FineLevel::L1 {
-            self.fine_held.push((
-                realm,
-                (key.face.index(), key.tx as u32, key.ty as u32, held),
-            ));
+            self.fine_held.push((realm, stated_tile(key, held)));
         }
         true
     }
 
-    /// ★ THE FINE TILES HELD SINCE THE LAST CALL (ruling B81 Q3), by realm, for the client to state.
+    /// ★ THE FINE TILES HELD SINCE THE LAST CALL (ruling B81 Q3), and those of a realm that is served again (F8-15a),
+    /// by realm, for the client to state.
     pub fn take_fine_held(&mut self) -> Vec<(RealmId, (u8, u32, u32, u8))> {
         std::mem::take(&mut self.fine_held)
     }
+}
+
+/// One 128 m tile as `ClientControlMsg::FineHeld` names it: its place, and the finest level held.
+fn stated_tile(key: TileKey, finest: u32) -> (u8, u32, u32, u8) {
+    let (tx, ty) = (key.tx as u32, key.ty as u32);
+    (key.face.index(), tx, ty, finest as u8)
 }
 
 /// How many parts one fine tile may be cut into: the coder's worst case (four bytes a sample) over a 512 × 512 tile and
@@ -1985,7 +2012,7 @@ pub type FineEyes = Arc<std::sync::Mutex<Vec<FineEye>>>;
 pub const MAX_LEVELS: usize = 11;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// ★ A STANDING LIST PACKED READS BACK EVERY ENTRY IN ORDER, its fields as wide as the list needs: a home-planet tile's in
     /// 32-bit words, a larger body's cells in 64-bit words, an empty list empty.
@@ -2069,7 +2096,12 @@ mod tests {
     }
 
     /// A stated head over the moon's 68-node lattice, levels none, the sea at `sea_m` (no solve needed).
-    fn stated_head(realm: RealmId, sea_m: i16) -> BulkMsg {
+    pub(crate) fn stated_head(realm: RealmId, sea_m: i16) -> BulkMsg {
+        stated_head_with_wind(realm, sea_m, 0)
+    }
+
+    /// The same head, with `wind_parts` parts of the sea's wind after it.
+    fn stated_head_with_wind(realm: RealmId, sea_m: i16, wind_parts: u32) -> BulkMsg {
         BulkMsg::ArtifactHead {
             realm,
             world_tag: 1,
@@ -2082,13 +2114,13 @@ mod tests {
             coast_parts: 0,
             low_m: -100,
             high_m: 100,
-            wind_parts: 0,
+            wind_parts,
             records: false,
         }
     }
 
     /// A 128 m tile's record `2^ts` cells wide, every level one height.
-    fn fine_record(ts: u32) -> Vec<u8> {
+    pub(crate) fn fine_record(ts: u32) -> Vec<u8> {
         fine_record_of(ts, vd_terrain::fine::read::MEAN_LEVELS)
     }
 
@@ -2187,6 +2219,54 @@ mod tests {
         );
         assert_eq!(held.fine().map(|b| b.len()), Some(2));
         assert_eq!(after.fine().map(|b| b.len()), Some(3));
+    }
+
+    /// ★ A HEAD THAT COMES AGAIN BRINGS NO GROUND A SECOND TIME (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3
+    /// (n)): a client holds a planet's artifact, two 128 m tiles and one 16 m tile. The planet left the picture and
+    /// came back, so the gateway serves its head again.
+    ///
+    /// 1. The whole artifact is named, and both 128 m tiles are said again, each with its finest level. The 16 m tile
+    ///    has no word on the wire.
+    /// 2. The same head of an artifact that still lacks a part says the tiles alone.
+    /// 3. A realm that is forgotten takes what was not said of it along.
+    #[test]
+    fn a_head_that_comes_again_says_what_is_held() {
+        let (realm, digest) = (RealmId::Planet(41), [5, 6]);
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(stated_head(realm, 0)), ArtifactIngest::Head);
+        let tile = |level: u8, tx: u32, bytes: Vec<u8>| BulkMsg::FineTilePart {
+            realm,
+            level,
+            face: 2,
+            tx,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        for tx in [0, 1] {
+            let landed = rx.accept(tile(1, tx, fine_record(5)));
+            assert_eq!(landed, ArtifactIngest::FineTile);
+        }
+        let finer = fine_record_of(5, FineLevel::L2.mean_levels());
+        assert_eq!(rx.accept(tile(2, 0, finer)), ArtifactIngest::FineTile);
+        let said = vec![(realm, (2, 0, 0, 0)), (realm, (2, 1, 0, 0))];
+        assert_eq!(rx.take_fine_held(), said);
+        // 1. The head again, of an artifact that is whole.
+        let again = rx.accept(stated_head(realm, 0));
+        assert_eq!(again, ArtifactIngest::HeldHead { realm, digest });
+        assert_eq!(rx.take_fine_held(), said);
+        assert_eq!(rx.counters.duplicates, 1);
+        // 2. A head of an artifact that waits for its wind.
+        let waits = stated_head_with_wind(realm, 0, 1);
+        assert_eq!(rx.accept(waits.clone()), ArtifactIngest::Head);
+        let _ = rx.accept(tile(1, 7, fine_record(5)));
+        assert_eq!(rx.take_fine_held(), [(realm, (2, 7, 0, 0))]);
+        assert_eq!(rx.accept(waits.clone()), ArtifactIngest::SameHead);
+        // 3. The realm goes before this was said.
+        rx.forget(realm);
+        assert_eq!(rx.take_fine_held(), []);
+        assert_eq!(rx.accept(waits), ArtifactIngest::Head);
     }
 
     /// ★ A TILE'S RIVER LIST IS HELD BESIDE ITS LEVELS (B341 step 2, R1): a range from level 0 of the river form lands its list in

@@ -126,8 +126,8 @@ orch-crash:
     cargo test -p vd-bins --features store-test-hooks --test outbox_sigkill_restart -- --test-threads=1
 
 # R-4e (L7): the N-peer real-QUIC LOAD/soak gate. Sustained reliable fan-in — VD_MESH_LOAD_NODES sender
-# endpoints into ONE receiver — proving no-loss/no-dup, reliable_acked keeps pace, gap_drop==0, and
-# inbound_dropped_reliable==0 (a SIZED receiver inbox makes that structural), i.e. NO RX-plane collapse
+# endpoints into ONE receiver — proving no-loss/no-dup, reliable_acked keeps pace and gap_drop==0 (a receiver
+# drops no reliable frame: a lane that is full holds its sender back), i.e. NO RX-plane collapse
 # under N-peer fan-in. SLOW + resource-heavy (N real quinn endpoints on one host) ⇒ NOT in the default
 # `gate`; a STANDALONE BLOCKING soak/deploy precondition, run before any real deploy. The pinned soak N
 # (64) was validated green 5/5 on the dev host (12,800 reliable frames in ~0.1s; N=128 also green in

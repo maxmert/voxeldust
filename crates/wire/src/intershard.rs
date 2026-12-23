@@ -283,15 +283,15 @@ pub enum InterShardFlow {
     /// (preserves every existing postcard discriminant).
     RealmDemand(RealmDemand),
     /// SHARD → its GATEWAY (RLM reactive greeting): a demand-spawned shard's [`NodeId`] is minted at
-    /// spawn, so it can NEVER be in the gateway's boot-time peer book; the gateway can only REPLY over a
-    /// connection the shard itself opened (the io-prod mesh records the return connection on the FIRST
-    /// reliable frame of an accepted stream, then serves both reliable and unreliable traffic over it). This
-    /// arm IS that first reliable frame — a pure REACHABILITY primitive, nothing else. It carries NO realm
+    /// spawn, so it can NEVER be in the gateway's boot-time peer book. This arm says "I am a shard of this
+    /// cluster", so the gateway admits what it says from then on. It holds NO address: since F8-15a (the step 1
+    /// plan's §3.118 item 3 (b)) a computer is always dialed, and the gateway asks the orchestrator for the
+    /// address with `PeerLocate`. It carries NO realm
     /// authority (which shard owns which realm is the orchestrator's fence-CAS directory head, consumed at
     /// the gateway's home-realm resolve; a shard self-asserting ownership here would be a SECOND, unfenced
-    /// authority path), so the gateway records only a counter + a log line — never a routing claim. Sent
+    /// authority path), so the gateway makes no routing claim of it. Sent
     /// LEVEL-TRIGGERED on the shard's own silence cadence (only while it has NOT recently heard from the
-    /// gateway), so an active realm is silent while a gateway restart / dropped connection self-heals within
+    /// gateway), so an active realm is silent while a gateway that starts again hears it within
     /// one cadence — a `ReDriven` (the shard re-asserts) `FireAndForget` (carries no idempotency-keyed
     /// effect) flow. APPENDED (preserves every existing postcard discriminant).
     ShardPresence(ShardPresence),
@@ -481,7 +481,8 @@ pub enum InterShardFlow {
     /// Producer: the child ships on look-change and on its parent resolving (the
     /// relay-subscription moment), and re-asserts on the AoI cadence so a restarted parent
     /// re-learns it. Consumer: the parent holds the LATEST blob per child under the derived TTL
-    /// (2 cadences + 1 — owner law 3(a)) and forwards on receipt-change + on window-open.
+    /// (3 cadences + 1; owner law 3(a) asks for at least 2 + 1, the value before the physics
+    /// track's F8-13) and forwards on receipt-change + on window-open.
     /// `FireAndForget` (carries no authority; the fence gates zombies) + `ReDriven` (the child
     /// re-drives from live state — mirrors `ShardRoster`'s reasoning). APPENDED.
     WindowRelay(WindowRelay),
@@ -845,6 +846,9 @@ pub struct PeerLocate {
 
 /// The payload of [`InterShardFlow::PeerLocated`]. The address is carried as sixteen octets plus a
 /// port — an IPv4 address rides IPv4-mapped — so the wire names no platform type.
+///
+/// ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (b)): the port 0 says that the node's process ENDED and never
+/// runs again. No program listens on that port, so one answer cannot be taken for the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerLocated {
     pub node: NodeId,
@@ -852,6 +856,25 @@ pub struct PeerLocated {
     pub port: u16,
     /// The orchestrator's universe tick when it answered.
     pub at: UniverseTick,
+}
+
+impl PeerLocated {
+    /// The answer about a node whose process ended for good.
+    #[must_use]
+    pub fn ended(node: NodeId, at: UniverseTick) -> PeerLocated {
+        PeerLocated {
+            node,
+            ip: [0; 16],
+            port: 0,
+            at,
+        }
+    }
+
+    /// Where the node listens: its address and its port. `None`: it ended.
+    #[must_use]
+    pub fn address(&self) -> Option<([u8; 16], u16)> {
+        (self.port != 0).then_some((self.ip, self.port))
+    }
 }
 
 /// The payload of [`InterShardFlow::ExteriorMoved`].
@@ -1278,7 +1301,7 @@ impl InterShardFlow {
             | InterShardFlow::RealmDemand(_)
             // RLM reactive greeting: the shard re-asserts it on its silence cadence, so a dropped greeting
             // self-heals next cadence — ReDriven, never producer-less (a lost greeting needs no durable
-            // outbox; the next re-greet re-teaches the gateway's return connection).
+            // outbox; the next greeting says the same).
             | InterShardFlow::ShardPresence(_) => FlowDurabilityClass::ReDriven,
             // ★TOMBSTONE (Step 5 slice D) — the deleted per-occupant cull hint's class, frozen with the
             // arm: it was a 20 Hz latest-wins datagram ⇒ Unreliable forever (nothing produces it; the
@@ -1398,13 +1421,13 @@ pub struct RealmDemand {
 }
 
 /// The RLM reactive-greeting payload (shard → gateway). DELIBERATELY MINIMAL: the mechanism is the
-/// arrival of a reliable frame (the mesh learns the return connection below the app seam), so the body
+/// arrival of a reliable frame from this node, so the body
 /// need carry nothing routing-relevant. It carries the shard's OWN [`TickId`] — its process-local tick,
 /// NOT the synced [`UniverseTick`] (which is 0 until the first clock-sync; the greeting fires pre-sync, so
 /// a universe tick would be meaningless) — purely for gateway-side observability (the `from` node id and
 /// this tick in a log line). No `NodeId` (redundant with the frame's sender), no realm/coord (that is the
-/// fenced directory's authority, never a self-assertion), no address (the gateway never dials — it reuses
-/// the accepted connection). Field order is frozen once shipped (positional postcard).
+/// fenced directory's authority, never a self-assertion), no address (the orchestrator knows where each
+/// node listens and answers a `PeerLocate`). Field order is frozen once shipped (positional postcard).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShardPresence {
     pub local_tick: TickId,

@@ -3940,9 +3940,58 @@ fn a_parent_states_an_adopted_childs_lineage_on_every_head_read_until_its_facts_
     assert_eq!(rig.world.resource::<StubStats>().lineage_stated, 2);
 }
 
+/// The tick at which a statement comes in the tests that call the lineage functions by themselves.
+const HELD_AT: TickId = TickId(5);
+
+/// The child's lineage stores in those tests.
+#[derive(Default)]
+struct LineageStores {
+    stated: crate::stub::drive::StatedFacts,
+    was_occupied: crate::stub::aoi::WasOccupied,
+    owed: crate::stub::lineage::LineageOwed,
+    pending: crate::stub::lineage::PendingLineage,
+    reach: crate::stub::reach::StatedReach,
+    relay: RelayShip,
+}
+
+impl LineageStores {
+    fn side(&mut self) -> crate::stub::lineage::LineageSide<'_> {
+        crate::stub::lineage::LineageSide {
+            stated: &mut self.stated,
+            was_occupied: &mut self.was_occupied,
+            owed: &mut self.owed,
+            pending: &mut self.pending,
+            reach: &mut self.reach,
+            relay: &mut self.relay,
+        }
+    }
+}
+
+/// The stores of a child that told its parent everything that goes out on a change: its facts, its reach, its picture
+/// and that somebody is in it.
+fn told_its_parent() -> LineageStores {
+    LineageStores {
+        stated: crate::stub::drive::StatedFacts(Some(vd_core::built::BuiltFacts {
+            mass_g: 1,
+            cross_section_mm2: 1,
+            drag_micro: 1,
+            max_push_micro_mps2: 1,
+            max_turn_micro_radps2: 1,
+        })),
+        was_occupied: crate::stub::aoi::WasOccupied(true),
+        reach: crate::stub::reach::StatedReach(Some((20, 20))),
+        relay: RelayShip(Some(crate::stub::relay::RelaySent {
+            parent: NodeId(69),
+            at: UniverseTick(40),
+            values: vec![1],
+        })),
+        ..LineageStores::default()
+    }
+}
+
 #[test]
 fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exterior_holder() {
-    use crate::stub::lineage::{PendingLineage, apply_pending_lineage, on_lineage_stated};
+    use crate::stub::lineage::{apply_pending_lineage, on_lineage_stated};
     let (hull, entity) = hull_child();
     let mut cfg = StubConfig {
         realm: hull,
@@ -3956,16 +4005,7 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
     ])
     .with_own_realm(hull);
     let mut parent_node = ParentRealmNode::default();
-    let mut stated = crate::stub::drive::StatedFacts(Some(vd_core::built::BuiltFacts {
-        mass_g: 1,
-        cross_section_mm2: 1,
-        drag_micro: 1,
-        max_push_micro_mps2: 1,
-        max_turn_micro_radps2: 1,
-    }));
-    let mut was_occupied = crate::stub::aoi::WasOccupied(true);
-    let mut reach = crate::stub::reach::StatedReach(Some((20, 20)));
-    let mut pending = PendingLineage::default();
+    let mut side = told_its_parent();
     let mut exterior = ExteriorAuthority::default();
     let mut stats = StubStats::default();
     let mut outbox = OutboundBox::default();
@@ -3985,18 +4025,17 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
     on_lineage_stated(
         statement(new_coord.clone()),
         NodeId(70),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
     assert_eq!(stats.lineage_held_unattested, 1);
     assert_eq!(stats.lineage_applied, 0);
-    assert!(pending.0.is_some());
+    assert!(side.pending.0.is_some());
     let asked: Vec<InterShardFlow> = outbox
         .0
         .iter()
@@ -4017,20 +4056,40 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut parent_node,
         &mut exterior,
     );
+    // ★ F8-13 (the step 1 plan's §3.114 item 9 (e)): the head of another ship decides nothing.
     apply_pending_lineage(
+        DirectoryKey::Ship(EntityId::pack(EntityKind::Ship, 1, 99, 0)),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
+        &mut stats,
+    );
+    assert_eq!((stats.lineage_applied, stats.lineage_discarded), (0, 0));
+    assert!(side.pending.0.is_some());
+    apply_pending_lineage(
+        DirectoryKey::Ship(entity),
+        HELD_AT,
+        &mut cfg,
+        &mut regions,
+        &mut parent_node,
+        &mut side.side(),
         &mut stats,
     );
     assert_eq!(stats.lineage_applied, 1);
     assert_eq!(cfg.own_coord, new_coord);
     assert_eq!(parent_node.0, Some(NodeId(70)));
-    assert_eq!(stated.0, None, "the facts go out again, to the new parent");
-    assert!(!was_occupied.0);
+    assert_eq!(
+        (
+            side.stated.0,
+            side.reach.0,
+            &side.relay.0,
+            side.was_occupied.0
+        ),
+        (None, None, &None, false),
+        "(the facts, the reach, the picture, the occupancy edge) go out again, to the new parent"
+    );
     assert_eq!(
         regions.parent_of(hull),
         Some(PARENT_REALM),
@@ -4041,30 +4100,27 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
     on_lineage_stated(
         statement(newer.clone()),
         NodeId(70),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
     assert_eq!(stats.lineage_applied, 2);
     assert_eq!(cfg.own_coord, newer);
-    // A statement about somebody else is refused; one held from a stranger is discarded when the
-    // directory names another node.
+    // A statement about somebody else is refused; one from a stranger is held.
     on_lineage_stated(
         statement(
             StubConfig::root_coord(PARENT_REALM).child(vd_core::worldgen::level_of(OTHER_REALM)),
         ),
         NodeId(70),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
@@ -4072,12 +4128,11 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
     on_lineage_stated(
         statement(new_coord.clone()),
         NodeId(71),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
@@ -4091,25 +4146,41 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
         &mut parent_node,
         &mut exterior,
     );
+    // ★ CORRECTED (F8-13; §3.114 item 9 (e)): that answer may be older than the hand-over, so it keeps the statement.
+    // Before F8-13 it discarded it. It is discarded once the parent has had the time to say it again.
+    let within = cfg
+        .max_self_fence_grace_ticks
+        .max(aoi_recheck_cadence(&cfg));
     apply_pending_lineage(
+        DirectoryKey::Ship(entity),
+        TickId(HELD_AT.0 + within - 1),
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
+        &mut stats,
+    );
+    assert_eq!(stats.lineage_discarded, 0);
+    assert!(side.pending.0.is_some());
+    apply_pending_lineage(
+        DirectoryKey::Ship(entity),
+        TickId(HELD_AT.0 + within),
+        &mut cfg,
+        &mut regions,
+        &mut parent_node,
+        &mut side.side(),
         &mut stats,
     );
     assert_eq!(stats.lineage_discarded, 1);
     assert_eq!(stats.lineage_applied, 2);
     // Nothing pending: the reply arm is a no-op.
     apply_pending_lineage(
+        DirectoryKey::Ship(entity),
+        TickId(HELD_AT.0 + within),
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
     );
     assert_eq!(stats.lineage_discarded, 1);
@@ -4652,15 +4723,12 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
     // named in the directory by a `Ship` key. So the statement is held and NOTHING is asked. And a
     // coord with no parent — the realm now sits at the root of its own forest — is applied without
     // re-pointing the roster: there is no new parent to name.
-    use crate::stub::lineage::{PendingLineage, on_lineage_stated};
+    use crate::stub::lineage::on_lineage_stated;
     let mut cfg = config();
     let mut regions =
         RealmRegions::new(vec![root_region(), own_region()]).with_own_realm(OWN_REALM);
     let mut parent_node = ParentRealmNode::default();
-    let mut stated = crate::stub::drive::StatedFacts(None);
-    let mut was_occupied = crate::stub::aoi::WasOccupied(true);
-    let mut reach = crate::stub::reach::StatedReach(Some((20, 20)));
-    let mut pending = PendingLineage::default();
+    let mut side = told_its_parent();
     let mut stats = StubStats::default();
     let mut outbox = OutboundBox::default();
     let rootward = || vd_wire::intershard::LineageStated {
@@ -4671,12 +4739,11 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
     on_lineage_stated(
         rootward(),
         NodeId(70),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
@@ -4690,12 +4757,11 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
     on_lineage_stated(
         rootward(),
         NodeId(70),
+        HELD_AT,
         &mut cfg,
         &mut regions,
         &mut parent_node,
-        (&mut stated, &mut reach),
-        &mut was_occupied,
-        &mut pending,
+        &mut side.side(),
         &mut stats,
         &mut outbox,
     );
@@ -4982,7 +5048,7 @@ fn the_weather_steps_on_its_told_season_and_turn_and_waits_on_a_stale_one() {
     let statements =
         |out: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<vd_wire::channels::WeatherStatement> {
             out.iter()
-                .filter(|(to, class, _)| *to == gateway && *class == MsgClass::Control)
+                .filter(|(to, class, _)| *to == gateway && *class == MsgClass::Bulk)
                 .filter_map(|(_, _, bytes)| {
                     match postcard::from_bytes::<vd_wire::session_flow::ShardToGateway>(bytes) {
                         Ok(vd_wire::session_flow::ShardToGateway::BulkFor {

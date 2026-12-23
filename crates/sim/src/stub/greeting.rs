@@ -1,36 +1,40 @@
-//! THE REACTIVE GREETING: how a shard nobody booked becomes reachable.
+//! THE REACTIVE GREETING: how a shard nobody booked is heard.
 //!
 //! Owns: the greet-on-silence policy of a DEMAND-SPAWNED shard. Such a shard's `NodeId` was minted
-//! at spawn, so no peer has its address; it makes itself reachable by speaking first, and the
-//! peer's mesh learns the return connection. It greets a peer only while silent, so an active realm
-//! hearing its gateway stays quiet and a dropped connection self-heals within one interval.
+//! at spawn, so no peer's book names it; it speaks first, and a gateway admits its words from then on. A
+//! peer that has something to say to it asks the orchestrator for its address (`PeerLocate`). It greets a
+//! peer only while silent, so an active realm hearing its gateway stays quiet, and a gateway that starts
+//! again hears it within one interval. It greets no computer that ended.
 //!
 //! Does NOT own: addressing, dialling, or any transport fact. It emits one presence message through
-//! the same outbox every other lane uses; that no address is needed is the cloud-portable property
+//! the same outbox every other lane uses; that the message holds no address is the cloud-portable property
 //! this lane exists to preserve. ABSENT on a static shard ⇒ the whole lane is inert.
 
 use crate::io::{Inbound, MsgClass};
-use crate::runtime::{ClockSample, InboundBox, OutboundBox};
-use bevy_ecs::prelude::{Local, Res, ResMut, Resource};
+use crate::runtime::{ClockSample, EndedPeers, InboundBox, OutboundBox};
+use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::{NodeId, TickId};
 use vd_wire::intershard::{InterShardFlow, ShardPresence};
 
 /// RLM 5f RG-1 — the reactive-greeting policy for a DEMAND-SPAWNED shard. A shard minted at spawn has a
-/// `NodeId` its peers never booked, so it makes itself reachable by GREETING every one of them: it sends a
-/// reliable [`ShardPresence`] and the peer's mesh learns the return connection (no address needed — the
-/// cloud-portable property). `peers` = the shard's full booked set (gateway + ancestor chain + orchestrator,
+/// `NodeId` its peers never booked, so it says that it is there by GREETING every one of them with a
+/// reliable [`ShardPresence`] (which holds no address — the cloud-portable property).
+/// `peers` = the shard's full booked set (gateway + ancestor chain + orchestrator,
 /// from `VD_PEERS`); it greets each ONLY while SILENT (no contact for `interval_ticks`), so an active realm
-/// hearing its gateway stays quiet and a gateway restart / dropped connection self-heals within one interval.
+/// hearing its gateway stays quiet and a gateway that starts again hears it within one interval.
 /// Present ONLY on a demand shard (the `--demand` boot inserts it, RG-2); ABSENT ⇒ [`announce_presence`]
 /// no-ops ⇒ every static rig is byte-identical.
 #[derive(Resource, Clone, Debug)]
 pub struct PresenceAnnounce {
-    /// The booked peers to greet (all of `VD_PEERS` except self).
+    /// The booked peers to greet (all of `VD_PEERS` except self), without those that ended since the boot.
     pub peers: BTreeSet<NodeId>,
     /// Greet a peer once it has had no contact (inbound OR a prior greeting) for this many local ticks.
     /// `>= 1` (0 would greet every tick — rejected by [`PresenceAnnounce::new`]).
     pub interval_ticks: u64,
+    /// The local tick of the last contact with each of [`peers`](PresenceAnnounce::peers): a frame that came from it,
+    /// or a greeting that went to it. It lives in memory alone, so a shard that starts again greets each peer once.
+    last_contact: BTreeMap<NodeId, TickId>,
 }
 
 impl PresenceAnnounce {
@@ -48,7 +52,14 @@ impl PresenceAnnounce {
         Ok(PresenceAnnounce {
             peers,
             interval_ticks,
+            last_contact: BTreeMap::new(),
         })
+    }
+
+    /// How many computers this shard remembers a contact with.
+    #[must_use]
+    pub fn contacts(&self) -> usize {
+        self.last_contact.len()
     }
 }
 
@@ -69,36 +80,50 @@ fn presence_due(
 }
 
 /// RLM 5f RG-1 — the REACTIVE GREETING. A demand-spawned shard greets every booked peer it has not heard
-/// from recently, so the peer's mesh learns the return connection (making this shard — whose spawn-minted
-/// `NodeId` no peer booked — reachable WITHOUT any pre-booked address; the cloud-portable property). GREET-
+/// from recently, so a gateway admits the words of this shard, whose spawn-minted `NodeId` no peer booked. GREET-
 /// ON-SILENCE: an inbound frame from a peer OR a greeting we send it both count as contact, so an active
 /// realm hearing its gateway stays quiet while an idle/warm realm greets at most once per `interval_ticks`,
 /// and a gateway restart / dropped connection self-heals within one interval. UNGATED on `has_synced` /
 /// `RealmAuthority` (the greeting must fire pre-sync, pre-lease — reachability precedes authority). No-ops
-/// (the `else` return) when [`PresenceAnnounce`] is absent ⇒ every static rig is byte-identical. The
-/// `last_contact` ledger is a per-system `Local` (RAM, rebuilt empty on boot — reachability re-heals from
-/// scratch, which is correct after a restart).
+/// (the `else` return) when [`PresenceAnnounce`] is absent ⇒ every static rig is byte-identical.
+///
+/// ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (c)): a computer that ended is greeted no more, and a contact
+/// is kept for the greeted ones alone. Before, the memory held each computer that ever spoke to this shard.
+///
+/// **Example.** The galaxy's computer ended, and the galaxy starts again on another one. A star system's shard stops to
+/// greet the old one. The new one speaks to the star system first.
 pub(crate) fn announce_presence(
-    presence: Option<Res<PresenceAnnounce>>,
+    mut presence: Option<ResMut<PresenceAnnounce>>,
     clock: Res<ClockSample>,
     inbox: Res<InboundBox>,
-    mut last_contact: Local<BTreeMap<NodeId, TickId>>,
+    ended: Res<EndedPeers>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    let Some(presence) = presence else {
+    let Some(presence) = presence.as_deref_mut() else {
         return;
     };
     let now = clock.local_tick;
+    let PresenceAnnounce {
+        peers,
+        interval_ticks,
+        last_contact,
+    } = presence;
+    for node in &ended.0 {
+        let _ = peers.remove(node);
+        let _ = last_contact.remove(node);
+    }
     // Any inbound frame from a peer is contact — it proves the two-way lane is live, so we need not greet.
     for msg in &inbox.0 {
-        if let Inbound::Wire { from, .. } = msg {
+        if let Inbound::Wire { from, .. } = msg
+            && peers.contains(from)
+        {
             last_contact.insert(*from, now);
         }
     }
     // Greet each booked peer that is silent; the greeting itself counts as contact so the cadence is
     // bounded to one per `interval_ticks` even for a peer that never replies (an idle warm realm).
-    for &peer in &presence.peers {
-        if presence_due(&last_contact, peer, now, presence.interval_ticks) {
+    for &peer in &*peers {
+        if presence_due(last_contact, peer, now, *interval_ticks) {
             outbox.push_flow(
                 peer,
                 MsgClass::Saga,

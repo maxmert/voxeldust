@@ -176,8 +176,14 @@ pub struct RealmRegions {
     /// The BUILT rows of this forest — the ones with an exterior key (a hull), whose lease their
     /// parent requests and renews; the reader filters by parent with one lookup each. ★ SL9, MEASURED on the fifth flight (2026-09-03): the lease loop
     /// filtered ALL 233 220 of the galaxy's children every tick to find the one hull — a fifth of a
-    /// 172 ms tick. A hull is rare among children, so the list is short and the walk is gone.
-    built_children: Vec<RealmId>,
+    /// 172 ms tick. A hull is rare among children, so the list is short and the walk is gone. ★ F8-13 (ruling PH83; the
+    /// step 1 plan's §3.114 part (a)): no pass at a tick reads it any more; it is the specification that the harness's
+    /// check walks, and a set, so an adoption and a release cost a lookup.
+    built_children: BTreeSet<RealmId>,
+    /// ★ F8-13: the built children that this forest took in since the last pass of the lease asks took their names (at
+    /// its boot and at each adoption). Example: a boot plants 300 parked ships, and the first pass asks for their
+    /// leases.
+    new_built: BTreeSet<RealmId>,
     /// Bumped on every change to the child roster (an adoption, a release, a re-parenting, the
     /// movers named), so a reader that remembers an answer about the children knows when it is stale.
     /// Drawn from ONE process-wide counter, so a table built later never repeats an earlier table's
@@ -324,7 +330,7 @@ impl RealmRegions {
             .map(|r| ancestry_chain(&regions, &ix_of, r.realm))
             .collect();
         let unindexed_at_start: Vec<RealmId> = regions.iter().map(|r| r.realm).collect();
-        let built_at_start: Vec<RealmId> = regions
+        let built_at_start: BTreeSet<RealmId> = regions
             .iter()
             .filter(|r| matches!(r.realm, RealmId::Ship(_)))
             .map(|r| r.realm)
@@ -359,6 +365,7 @@ impl RealmRegions {
             // Nothing is indexed until a realm is named, so EVERY row is asked (the fixtures that
             // plant a forest without naming a realm are exactly the pre-index behaviour).
             unindexed: unindexed_at_start,
+            new_built: built_at_start.clone(),
             built_children: built_at_start,
             roster_generation: next_roster_generation(),
             own_realm: None,
@@ -857,7 +864,8 @@ impl RealmRegions {
             self.movers_of.entry(own).or_default().push(ix);
         }
         if matches!(realm, RealmId::Ship(_)) {
-            self.built_children.push(realm);
+            self.built_children.insert(realm);
+            self.new_built.insert(realm);
         }
         if !self.moving.contains_key(&realm) {
             self.child_index.insert(
@@ -955,7 +963,8 @@ impl RealmRegions {
         self.reach_stated.remove(&realm);
         self.reach_at.remove(&realm);
         self.unindexed.retain(|r| *r != realm);
-        self.built_children.retain(|r| *r != realm);
+        self.built_children.remove(&realm);
+        self.new_built.remove(&realm);
         // The leaving row's own radial entry, by its own distance — never a walk of the list (SL9).
         let tier = parent
             .map_or(self.root_frame(), |p| self.own_frame(p))
@@ -1094,8 +1103,19 @@ impl RealmRegions {
 
     /// This realm's built direct children (see the field) — the hulls whose exterior it leases.
     #[must_use]
-    pub(crate) fn built_children(&self) -> &[RealmId] {
+    pub(crate) fn built_children(&self) -> &BTreeSet<RealmId> {
         &self.built_children
+    }
+
+    /// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): the built children that this forest took in since the
+    /// last call; each name is given once.
+    pub(crate) fn take_new_built(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.new_built)
+    }
+
+    /// ★ F8-13: whether this forest took `child` in and no pass took its name yet (the harness's check reads it).
+    pub(crate) fn names_new_built(&self, child: RealmId) -> bool {
+        self.new_built.contains(&child)
     }
 
     /// The child index this shard queries — see the field.

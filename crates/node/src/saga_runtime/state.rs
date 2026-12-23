@@ -429,10 +429,6 @@ pub struct SagaRuntimeRes {
     /// no WAL family is needed (the locked record + armed saga are the durable artifacts; the reaper
     /// re-detects on reboot). Always empty BETWEEN ticks (drained at the end of every barrier).
     pub(crate) pending_rehome: Vec<PendingReHome>,
-    /// ★ THE RULER SWITCH, slice 4 — exterior crossings that COMMITTED this tick: `(child, to_realm)`.
-    /// The lifecycle reconciler drains them and re-keys the child's demand cell and launch record,
-    /// so a restart rehydrates the child under its true parent.
-    pub(crate) pending_reparents: Vec<(vd_core::pose::RealmId, vd_core::pose::RealmId, NodeId)>,
     /// Typed client-facing rejections awaiting the surfacing system. BOUNDED ring
     /// (`REJECTION_LEDGER_CAP`): the PROPER consumer — the typed rejection→client channel —
     /// lands at Slice 1c.9 (CPO-4) and drains via `std::mem::take` (lifetime ONE cycle,
@@ -671,6 +667,15 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn is_node_latched_dead(&self, node: NodeId) -> bool {
         self.liveness.is_latched_dead(node)
+    }
+
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): whether no crossing may start toward `node`: it is
+    /// latched dead, or it is gone for good by the launcher's word (`retired`: its process ended, or its stop is ordered).
+    ///
+    /// **Example.** The galaxy's computer crashed 60 ms ago, and no message to it has failed yet. A player who flies out
+    /// of System 7 in this moment stays in System 7 until the galaxy's next computer runs.
+    pub(crate) fn reads_gone(&self, node: NodeId, retired: &dyn Fn(NodeId) -> bool) -> bool {
+        self.liveness.is_latched_dead(node) | retired(node)
     }
 
     /// Construct with the deadline budget from config (Slice 2a). The production path

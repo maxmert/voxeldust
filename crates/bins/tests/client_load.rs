@@ -66,7 +66,7 @@ fn k_clients_log_in_concurrently_each_live_receiving_and_independent() {
     let gateway_addr = reserve_udp_addr();
     let shard_addr = reserve_udp_addr();
     let admin_addr = reserve_tcp_addr();
-    // Per-client QUIC bind addr (seeded into the gateway book) + dev-control TCP port.
+    // Per-client QUIC bind addr (each client dials FROM it; no node books it) + dev-control TCP port.
     let clients: Vec<(u16, SocketAddr, u16)> = (0..k)
         .map(|i| (i, reserve_udp_addr(), reserve_tcp_addr().port()))
         .collect();

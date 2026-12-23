@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use vd_core::pose::RealmId;
 use vd_core::{Fence, NodeId, TickId, TransferId, UniverseTick};
 use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryKey, OwnerRecord};
 
@@ -429,6 +430,19 @@ pub struct DirectoryCore {
     holders: HolderIndex,
 }
 
+/// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): how a realm's exterior key got the holder that it has
+/// ([`DirectoryCore::take_moved_exteriors`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExteriorChange {
+    /// From none: a first grant, or a grant after a revoke.
+    Granted,
+    /// From another holder: the commit of a crossing or of a re-home.
+    Committed,
+    /// From the store, at the start of this life of the orchestrator. What the life before it had to say about the
+    /// realm, and did not say to everybody, went with its process.
+    Restored,
+}
+
 /// ★ THE KEYS BY HOLDER (F8-9; ruling PH82; the step 1 plan's §3.112 item 3 (a)). For each holder's node: its realm
 /// keys and hull keys (the keys that the reapers revoke), its count of realm keys (the shard roster), and its count of
 /// the sessions that it holds as a gateway. Each change of a record's holder keeps it (a grant that makes a record or
@@ -450,6 +464,12 @@ struct HolderIndex {
     roster_changes: u64,
     /// Each node that took a realm key or a hull key since the last [`DirectoryCore::take_gained`].
     gained: BTreeSet<NodeId>,
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): each realm whose key took a holder, moved to another
+    /// one or was revoked since the last [`DirectoryCore::take_moved_realms`].
+    moved_realms: BTreeSet<RealmId>,
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): each realm whose exterior key took a holder since
+    /// the last [`DirectoryCore::take_moved_exteriors`], and how.
+    moved_exteriors: BTreeMap<RealmId, ExteriorChange>,
 }
 
 impl HolderIndex {
@@ -461,6 +481,9 @@ impl HolderIndex {
         for (key, record) in records {
             index.add(*key, record.authority);
         }
+        for how in index.moved_exteriors.values_mut() {
+            *how = ExteriorChange::Restored;
+        }
         index
     }
 
@@ -468,12 +491,13 @@ impl HolderIndex {
     fn add(&mut self, key: DirectoryKey, authority: AuthorityRef) {
         let node = authority.node();
         match key {
-            DirectoryKey::Realm(_) => {
+            DirectoryKey::Realm(realm) => {
                 let _ = self.reapable.entry(node).or_default().insert(key);
                 let count = self.realms.entry(node).or_insert(0);
                 self.roster_changes += u64::from(*count == 0);
                 *count += 1;
                 let _ = self.gained.insert(node);
+                let _ = self.moved_realms.insert(realm);
             }
             DirectoryKey::Ship(_) => {
                 let _ = self.reapable.entry(node).or_default().insert(key);
@@ -486,16 +510,21 @@ impl HolderIndex {
             }
             DirectoryKey::Entity(_) => {}
         }
+        if let Some(realm) = key.exterior_realm() {
+            let granted = ExteriorChange::Granted;
+            let _ = self.moved_exteriors.entry(realm).or_insert(granted);
+        }
     }
 
     /// `key` is no longer held by `authority`.
     fn remove(&mut self, key: DirectoryKey, authority: AuthorityRef) {
         let node = authority.node();
         match key {
-            DirectoryKey::Realm(_) => {
+            DirectoryKey::Realm(realm) => {
                 self.forget_reapable(node, key);
                 let last = count_down(&mut self.realms, node);
                 self.roster_changes += u64::from(last);
+                let _ = self.moved_realms.insert(realm);
             }
             DirectoryKey::Ship(_) => self.forget_reapable(node, key),
             DirectoryKey::Session(_) => {
@@ -524,6 +553,10 @@ impl HolderIndex {
         if old != new {
             self.remove(key, old);
             self.add(key, new);
+            if let Some(realm) = key.exterior_realm() {
+                let committed = ExteriorChange::Committed;
+                let _ = self.moved_exteriors.insert(realm, committed);
+            }
         }
     }
 }
@@ -676,6 +709,39 @@ impl DirectoryCore {
     /// static cluster.
     pub fn take_gained(&mut self) -> BTreeSet<NodeId> {
         std::mem::take(&mut self.holders.gained)
+    }
+
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): the realms whose key took a holder, moved to another
+    /// holder or was revoked since the last call (the call clears the set). The reconciler decides these realms again
+    /// at its next sweep ([`DemandLedger::note_heads`](crate::rlm::DemandLedger::note_heads)). A renewal, a lock, an
+    /// abort and a grant at the same holder change no decision of the reconciler, and they name no realm. After a
+    /// restore the set names each realm that has a key.
+    ///
+    /// **Example.** A new shard takes the home planet's key, and the next sweep decides the home planet again.
+    pub fn take_moved_realms(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.holders.moved_realms)
+    }
+
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): the realms whose exterior key took a holder since
+    /// the last call (the call clears the set), each with how it did ([`ExteriorChange`]; a commit is named over what
+    /// came before it). The holder of a realm's exterior key is the shard of its parent, so these are the realms whose
+    /// place in the tree can be new. A renewal, a lock, an abort and a grant at the same holder name none. After a
+    /// restore the set names each realm whose exterior key has a holder.
+    ///
+    /// **Example.** A ship flies from System 7 into the galaxy. The commit gives the ship's exterior key to the galaxy's
+    /// shard, and the next call names the ship.
+    pub fn take_moved_exteriors(&mut self) -> BTreeMap<RealmId, ExteriorChange> {
+        std::mem::take(&mut self.holders.moved_exteriors)
+    }
+
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 2 (g)): the realms that `node` holds, in their order. A
+    /// shard of a demand-spawned cluster holds one.
+    pub fn realms_of(&self, node: NodeId) -> impl Iterator<Item = RealmId> + '_ {
+        // In the order of the keys a holder's realm keys stand before its hull keys.
+        self.reapable_keys_of(node).map_while(|key| match key {
+            DirectoryKey::Realm(realm) => Some(realm),
+            _ => None,
+        })
     }
 
     /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): `node`'s realm keys and hull keys, in the order of
@@ -920,7 +986,7 @@ impl DirectoryCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vd_core::pose::RealmId;
+    use crate::drawn::draw;
     use vd_core::{NodeId, SessionId};
 
     // A const can't use `..Default::default()`, so spell the D-3 knobs (the defaults) explicitly. Kept
@@ -1782,15 +1848,6 @@ mod tests {
         );
     }
 
-    /// The next of the tests' own deterministic numbers (splitmix64).
-    fn draw(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
     /// One of 32 keys of one of the four families.
     fn drawn_key(state: &mut u64) -> DirectoryKey {
         use vd_core::EntityId;
@@ -1809,6 +1866,45 @@ mod tests {
         match draw(state) % 8 {
             n @ 0..=1 => AuthorityRef::Gateway(NodeId(n)),
             n => AuthorityRef::Shard(NodeId(n)),
+        }
+    }
+
+    /// One drawn call of the directory on `key`, at the fence of its head (1 where it has none), with `holder` where
+    /// the call names one: a grant at the next fence (three in ten) or at the same one, a renewal, a lock, a commit, an
+    /// abort of each form, a revoke.
+    fn drawn_call(
+        dir: &mut DirectoryCore,
+        state: &mut u64,
+        key: DirectoryKey,
+        holder: AuthorityRef,
+        now: UniverseTick,
+    ) {
+        let fence = dir.head(key).map_or(Fence(1), |record| record.fence);
+        match draw(state) % 10 {
+            0..=2 => {
+                let _ = dir.grant(key, holder, fence.next(), now);
+            }
+            3 => {
+                let _ = dir.grant(key, holder, fence, now);
+            }
+            4 => {
+                let _ = dir.renew(key, fence, now);
+            }
+            5 => {
+                let _ = dir.lock_transfer(key, TransferId(1));
+            }
+            6 => {
+                let _ = dir.commit_cas(key, fence, holder, now);
+            }
+            7 => {
+                let _ = dir.abort_cas(key, fence);
+            }
+            8 => {
+                let _ = dir.abort_clear(key, TransferId(1));
+            }
+            _ => {
+                let _ = dir.revoke(key, fence);
+            }
         }
     }
 
@@ -1880,34 +1976,8 @@ mod tests {
                 let holder = drawn_holder(&mut state);
                 let now = UniverseTick(call);
                 let was = dir.head(key).map(|record| record.authority);
-                let fence = dir.head(key).map_or(Fence(1), |record| record.fence);
                 let (holders, changes) = (dir.realm_holders(), dir.roster_changes());
-                match draw(&mut state) % 10 {
-                    0..=2 => {
-                        let _ = dir.grant(key, holder, fence.next(), now);
-                    }
-                    3 => {
-                        let _ = dir.grant(key, holder, fence, now);
-                    }
-                    4 => {
-                        let _ = dir.renew(key, fence, now);
-                    }
-                    5 => {
-                        let _ = dir.lock_transfer(key, TransferId(1));
-                    }
-                    6 => {
-                        let _ = dir.commit_cas(key, fence, holder, now);
-                    }
-                    7 => {
-                        let _ = dir.abort_cas(key, fence);
-                    }
-                    8 => {
-                        let _ = dir.abort_clear(key, TransferId(1));
-                    }
-                    _ => {
-                        let _ = dir.revoke(key, fence);
-                    }
-                }
+                drawn_call(&mut dir, &mut state, key, holder, now);
                 let is = dir.head(key).map(|record| record.authority);
                 first += u64::from(was.is_none() & is.is_some());
                 moved += u64::from(was.is_some() & is.is_some() & (was != is));
@@ -2014,6 +2084,254 @@ mod tests {
                 ("node 3 loses its three realms", 4, vec![]),
             ],
             "[G-ROSTER-CHANGES] (the call, the count, the roster)"
+        );
+    }
+
+    /// ★ G-HEADS-MOVED (F8-9b; ruling PH83; the step 1 plan's §3.113 item 4 gate 6; written before its run): THE
+    /// DIRECTORY NAMES EACH REALM WHOSE KEY CHANGED ITS HOLDER, once, and no other one.
+    /// (a) Call by call, after each one: a first grant, a commit to another shard and a revoke name their realm; two
+    ///     changes between two reads name both realms; a renewal, a lock, a refused revoke, an abort, a grant at the
+    ///     same holder, a commit to the same holder, and a hull's, a player's and a session's key name none; a restore
+    ///     names each realm that has a key.
+    /// (b) 400 drawn calls in each of 50 runs, over 32 keys of each family and eight holders: after each call the names
+    ///     are the realm of the call exactly where a realm's key took a holder, moved to another one or was revoked.
+    ///
+    /// PREDICTED on the scaffold (the directory names nothing): FAILS.
+    ///
+    /// **Example.** The home planet's computer dies, and a new one takes the home planet's key. The next sweep decides
+    /// the home planet again, and no other realm.
+    #[test]
+    fn g_heads_moved_the_directory_names_each_realm_whose_key_changed_its_holder() {
+        use vd_core::EntityId;
+        use vd_core::entity_kind::EntityKind;
+        let realm = |n: u64| DirectoryKey::Realm(RealmId::System(n));
+        let thing = |kind: EntityKind| EntityId::pack(kind, 1, 1, 0);
+        let mut dir = DirectoryCore::new(TUNING);
+        let mut seen: Vec<(&str, Vec<u64>)> = Vec::new();
+        let systems = |names: BTreeSet<RealmId>| -> Vec<u64> {
+            (0..10)
+                .filter(|n| names.contains(&RealmId::System(*n)))
+                .collect()
+        };
+        let mut read = |call: &'static str, dir: &mut DirectoryCore| {
+            seen.push((call, systems(dir.take_moved_realms())));
+        };
+        read("the start", &mut dir);
+        let _ = dir.grant(realm(1), shard(3), Fence(1), NOW);
+        read("a first grant", &mut dir);
+        let _ = dir.renew(realm(1), Fence(1), NOW);
+        let _ = dir.lock_transfer(realm(1), TransferId(9));
+        let _ = dir.revoke(realm(1), Fence(1));
+        let _ = dir.abort_clear(realm(1), TransferId(9));
+        read("a renewal, a lock, a refused revoke, an abort", &mut dir);
+        let _ = dir.grant(realm(1), shard(3), Fence(2), NOW);
+        let _ = dir.commit_cas(realm(1), Fence(2), shard(3), NOW);
+        read("a grant and a commit at the same holder", &mut dir);
+        let _ = dir.grant(
+            DirectoryKey::Ship(thing(EntityKind::Ship)),
+            shard(3),
+            Fence(1),
+            NOW,
+        );
+        let _ = dir.grant(
+            DirectoryKey::Entity(thing(EntityKind::Player)),
+            shard(3),
+            Fence(1),
+            NOW,
+        );
+        let _ = dir.grant(key(), AuthorityRef::Gateway(NodeId(9)), Fence(1), NOW);
+        read("a hull's key, a player's, a session's", &mut dir);
+        let _ = dir.commit_cas(realm(1), Fence(3), shard(4), NOW);
+        read("a commit to another shard", &mut dir);
+        let _ = dir.grant(realm(2), shard(4), Fence(1), NOW);
+        let _ = dir.revoke(realm(1), Fence(4));
+        read("a first grant and a revoke", &mut dir);
+        read("no call", &mut dir);
+        let mut restored = DirectoryCore::restore(
+            TUNING,
+            dir.entries().map(|(key, record)| (*key, *record)),
+            dir.water(),
+        );
+        read("a restore", &mut restored);
+        assert_eq!(
+            seen,
+            [
+                ("the start", vec![]),
+                ("a first grant", vec![1]),
+                ("a renewal, a lock, a refused revoke, an abort", vec![]),
+                ("a grant and a commit at the same holder", vec![]),
+                ("a hull's key, a player's, a session's", vec![]),
+                ("a commit to another shard", vec![1]),
+                ("a first grant and a revoke", vec![1, 2]),
+                ("no call", vec![]),
+                ("a restore", vec![2]),
+            ],
+            "[G-HEADS-MOVED (a)] (the call, the systems named since the last read)"
+        );
+
+        let (mut named, mut other) = (0u64, 0u64);
+        for seed in 1..=50u64 {
+            let mut state = seed;
+            let mut dir = DirectoryCore::new(TUNING);
+            for call in 0..400u64 {
+                let key = drawn_key(&mut state);
+                let holder = drawn_holder(&mut state);
+                let was = dir.head(key).map(|record| record.authority);
+                drawn_call(&mut dir, &mut state, key, holder, UniverseTick(call));
+                let is = dir.head(key).map(|record| record.authority);
+                let moved: BTreeSet<RealmId> = match key {
+                    DirectoryKey::Realm(realm) if was != is => BTreeSet::from([realm]),
+                    _ => BTreeSet::new(),
+                };
+                named += moved.len() as u64;
+                other += u64::from(moved.is_empty() & (was != is));
+                assert_eq!(
+                    dir.take_moved_realms(),
+                    moved,
+                    "[G-HEADS-MOVED (b)] (seed {seed}, call {call} on {key:?}: the realms named)"
+                );
+            }
+        }
+        assert!(
+            named.min(other) > 100,
+            "{named} changes of a realm's holder, {other} changes of another key's holder"
+        );
+    }
+
+    /// ★ G-EXTERIORS-MOVED (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (c), written before its run): the
+    /// directory names each realm whose exterior key took a holder since the last read, and how: from none (a grant),
+    /// from another holder (a commit), or from the store (a restore).
+    /// (a) One call after the other: the start names none; a first grant names the hull, granted; a renewal, a lock, a
+    ///     refused revoke, an abort, a grant and a commit at the same holder name none; a commit to another shard names
+    ///     it, committed; two changes between two reads (a commit, then a revoke and a new grant) name it once,
+    ///     committed; a revoke names none, and the grant after it names the hull, granted; the key of the hull's realm, a
+    ///     player's and a session's name none; a restore names each hull whose exterior key has a holder, restored
+    ///     (★ CHANGED after the review of F8-14a's code: a restore read as a grant); a commit after the restore and before
+    ///     the first read names its hull committed.
+    /// (b) 400 drawn calls in each of 50 runs, over 32 keys of each family and eight holders: after each call the names
+    ///     are the hull of the call exactly where its exterior key took a holder or moved to another one.
+    ///
+    /// The code before F8-14a has no such call, so this gate has no red run.
+    ///
+    /// **Example.** A ship flies from System 7 into the galaxy. The commit gives the ship's exterior key to the galaxy's
+    /// shard, and the realm manager moves the ship's row in that tick. It reads no other ship.
+    #[test]
+    fn g_exteriors_moved_the_directory_names_each_hull_whose_exterior_key_took_a_holder() {
+        use vd_core::EntityId;
+        use vd_core::entity_kind::EntityKind;
+        let ship = |n: u64| EntityId::pack(EntityKind::Ship, 1, n, 0);
+        let exterior = |n: u64| DirectoryKey::Ship(ship(n));
+        let mut dir = DirectoryCore::new(TUNING);
+        use ExteriorChange::{Committed, Granted, Restored};
+        let mut seen: Vec<(&str, BTreeMap<u64, ExteriorChange>)> = Vec::new();
+        let mut read = |call: &'static str, dir: &mut DirectoryCore| {
+            let named = dir.take_moved_exteriors();
+            let hulls = (1..4).filter_map(|n| Some((n, *named.get(&RealmId::Ship(ship(n)))?)));
+            let hulls: BTreeMap<u64, ExteriorChange> = hulls.collect();
+            assert_eq!(
+                hulls.len(),
+                named.len(),
+                "({call}: the call names hulls alone)"
+            );
+            seen.push((call, hulls));
+        };
+        read("the start", &mut dir);
+        let _ = dir.grant(exterior(1), shard(3), Fence(1), NOW);
+        read("a first grant", &mut dir);
+        let _ = dir.renew(exterior(1), Fence(1), NOW);
+        let _ = dir.lock_transfer(exterior(1), TransferId(9));
+        let _ = dir.revoke(exterior(1), Fence(1));
+        let _ = dir.abort_clear(exterior(1), TransferId(9));
+        read("a renewal, a lock, a refused revoke, an abort", &mut dir);
+        let _ = dir.grant(exterior(1), shard(3), Fence(2), NOW);
+        let _ = dir.commit_cas(exterior(1), Fence(2), shard(3), NOW);
+        read("a grant and a commit at the same holder", &mut dir);
+        let _ = dir.commit_cas(exterior(1), Fence(3), shard(4), NOW);
+        read("a commit to another shard", &mut dir);
+        let _ = dir.commit_cas(exterior(1), Fence(4), shard(5), NOW);
+        let _ = dir.revoke(exterior(1), Fence(5));
+        let _ = dir.grant(exterior(1), shard(6), Fence(9), NOW);
+        read("a commit, a revoke and a grant", &mut dir);
+        let _ = dir.revoke(exterior(1), Fence(9));
+        read("a revoke", &mut dir);
+        let _ = dir.grant(exterior(1), shard(6), Fence(12), NOW);
+        read("the grant after it", &mut dir);
+        let inside = DirectoryKey::Realm(RealmId::Ship(ship(1)));
+        let player = DirectoryKey::Entity(EntityId::pack(EntityKind::Player, 1, 1, 0));
+        let _ = dir.grant(inside, shard(3), Fence(1), NOW);
+        let _ = dir.grant(player, shard(3), Fence(1), NOW);
+        let _ = dir.grant(key(), AuthorityRef::Gateway(NodeId(9)), Fence(1), NOW);
+        read("the hull's realm, a player, a session", &mut dir);
+        let _ = dir.grant(exterior(2), shard(3), Fence(1), NOW);
+        let _ = dir.grant(exterior(3), shard(3), Fence(1), NOW);
+        // The key's first grant starts past the water (F7-3), so the revoke names the fence of its head.
+        let fence = dir.head(exterior(3)).expect("a holder").fence;
+        assert_eq!(dir.revoke(exterior(3), fence), RevokeOutcome::Revoked);
+        let restore = || {
+            DirectoryCore::restore(
+                TUNING,
+                dir.entries().map(|(key, record)| (*key, *record)),
+                dir.water(),
+            )
+        };
+        read("a restore", &mut restore());
+        let mut restored = restore();
+        let fence = restored.head(exterior(2)).expect("a holder").fence;
+        let _ = restored.commit_cas(exterior(2), fence, shard(4), NOW);
+        read("a restore and a commit", &mut restored);
+        let named =
+            |hulls: &[(u64, ExteriorChange)]| hulls.iter().copied().collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            seen,
+            [
+                ("the start", named(&[])),
+                ("a first grant", named(&[(1, Granted)])),
+                ("a renewal, a lock, a refused revoke, an abort", named(&[])),
+                ("a grant and a commit at the same holder", named(&[])),
+                ("a commit to another shard", named(&[(1, Committed)])),
+                ("a commit, a revoke and a grant", named(&[(1, Committed)])),
+                ("a revoke", named(&[])),
+                ("the grant after it", named(&[(1, Granted)])),
+                ("the hull's realm, a player, a session", named(&[])),
+                ("a restore", named(&[(1, Restored), (2, Restored)])),
+                (
+                    "a restore and a commit",
+                    named(&[(1, Restored), (2, Committed)])
+                ),
+            ],
+            "[G-EXTERIORS-MOVED (a)] (the call, the hulls named since the last read, how each key got its holder)"
+        );
+
+        let (mut granted, mut moved, mut other) = (0u64, 0u64, 0u64);
+        for seed in 1..=50u64 {
+            let mut state = seed;
+            let mut dir = DirectoryCore::new(TUNING);
+            for call in 0..400u64 {
+                let key = drawn_key(&mut state);
+                let holder = drawn_holder(&mut state);
+                let was = dir.head(key).map(|record| record.authority);
+                drawn_call(&mut dir, &mut state, key, holder, UniverseTick(call));
+                let is = dir.head(key).map(|record| record.authority);
+                let named: BTreeMap<RealmId, ExteriorChange> = match (key, is) {
+                    (DirectoryKey::Ship(ship), Some(_)) if was != is => {
+                        let how = was.map_or(Granted, |_| Committed);
+                        BTreeMap::from([(RealmId::Ship(ship), how)])
+                    }
+                    _ => BTreeMap::new(),
+                };
+                granted += u64::from(named.values().any(|how| *how == Granted));
+                moved += u64::from(named.values().any(|how| *how == Committed));
+                other += u64::from(named.is_empty() & (was != is));
+                assert_eq!(
+                    dir.take_moved_exteriors(),
+                    named,
+                    "[G-EXTERIORS-MOVED (b)] (seed {seed}, call {call} on {key:?}: the hulls named)"
+                );
+            }
+        }
+        assert!(
+            granted.min(moved).min(other) > 100,
+            "{granted} grants, {moved} moves and {other} other changes of a holder"
         );
     }
 }

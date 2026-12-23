@@ -13,7 +13,7 @@ use super::{
     SagaSnapshot, StoreKey, emit_crossing, emit_rehome, encode,
 };
 use std::collections::{BTreeSet, VecDeque};
-use vd_core::pose::{RealmId, StampedPose};
+use vd_core::pose::StampedPose;
 use vd_core::{BatchId, EpochId, Fence, NodeId, TransferId, UniverseTick};
 use vd_sim::directory::{DirectoryCore, RevokeOutcome};
 use vd_sim::io::MsgClass;
@@ -25,7 +25,7 @@ use vd_wire::intershard::{
     TRANSIENT_DROP_STEP, TRANSIENT_RELEASE_STEP, TransientCopy, TransientHandoff,
     TransientReSolicit,
 };
-use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryKey};
+use vd_wire::seams::directory::{AuthorityRef, CasOutcome};
 use vd_wire::seams::transfer_control::TransferControlAck;
 
 /// Map a gateway→saga ack to the FSM event it drives. `CasWon`/`CasLost` are NOT here — they
@@ -149,18 +149,11 @@ pub(crate) fn run_to_quiescence(
     bool,
     Vec<(TransferId, AbortReason)>,
     Vec<BatchGo>,
-    bool,
 ) {
     let mut events: VecDeque<SagaEvent> = VecDeque::new();
     let mut tombstone = false;
     let mut rejected = Vec::new();
     let mut batch_gos = Vec::new();
-    // ★ WHETHER THE DIRECTORY COMMIT WON INSIDE THIS STEP. The win is fed back as an event right
-    // here, never through the caller, so a caller that wants to act on it (the exterior's reparent
-    // note) must be told. MEASURED on the fifth flight (2026-09-03): the note was taken only from the
-    // caller's own event, the hull's hand-down to its star committed without one, the reconciler
-    // never re-keyed it, the gateway was never told, and the pilot's picture froze.
-    let mut cas_won = false;
     loop {
         for action in actions {
             match action {
@@ -237,10 +230,7 @@ pub(crate) fn run_to_quiescence(
                     let outcome =
                         dir.commit_cas(ctx.subject, expected, AuthorityRef::Shard(ctx.dest), now);
                     events.push_back(match outcome {
-                        CasOutcome::Won { new_fence } => {
-                            cas_won = true;
-                            SagaEvent::CasWon { new_fence }
-                        }
+                        CasOutcome::Won { new_fence } => SagaEvent::CasWon { new_fence },
                         CasOutcome::Lost { current } => SagaEvent::CasLost { current },
                     });
                 }
@@ -258,7 +248,6 @@ pub(crate) fn run_to_quiescence(
                         dir.commit_cas(ctx.subject, expected, AuthorityRef::Shard(target), now);
                     events.push_back(match outcome {
                         CasOutcome::Won { new_fence } => {
-                            cas_won = true;
                             demote_replaced(ctx, replaced, target, new_fence, outbox);
                             SagaEvent::CasWon { new_fence }
                         }
@@ -451,30 +440,7 @@ pub(crate) fn run_to_quiescence(
             None => break,
         }
     }
-    (state, tombstone, rejected, batch_gos, cas_won)
-}
-
-/// ★ THE PARENT AND THE NODE THAT HOLD A HULL AFTER ITS COMMIT (F4; ruling PH50; the step 1 plan's §3.77 items 1 and 4): the
-/// target of a re-home with the realm of the flushed pose, where the commit is a re-home's; the destination of the
-/// hand-over, where it is the hand-over's own. `select_rehome_target` takes the target as the holder of that same realm.
-///
-/// **Example.** A hull flies from System 7 into the galaxy: the commit puts it under the galaxy. The galaxy's shard dies,
-/// and the re-home's commit puts the hull under System 7 again, on System 7's node.
-fn committed_home(
-    ctx: &SagaCtx,
-    state: &SagaState,
-    flush_pose: Option<StampedPose>,
-) -> (RealmId, NodeId) {
-    match (state, flush_pose) {
-        (
-            SagaState::Promoting {
-                rehome_target: Some(target),
-                ..
-            },
-            Some(pose),
-        ) => (pose.frame.realm(), *target),
-        _ => (ctx.to_realm, ctx.dest),
-    }
+    (state, tombstone, rejected, batch_gos)
 }
 
 /// Apply one event to an existing saga, then run it to quiescence + persist the result. A
@@ -497,14 +463,11 @@ pub(crate) fn deliver(
     let flush_state = live.flushed_state.clone();
     // ★ D10: the promote names the saga's newest adopt id, or 0 (the query).
     let adopt = live.adopt.unwrap_or(0);
-    // The ruler switch, slice 4: an EXTERIOR's CAS win is the moment the child moved house — the
-    // reconciler re-keys its cell and its launch record from this note. The win arrives either as
-    // this step's own event (a wire CAS) or from inside the quiescence run (the in-process CAS —
-    // the shipped path, missed until the fifth flight measured it). ★ The commit of its re-home is such a win too, and
-    // the note names the parent that holds the hull after it ([`committed_home`], F4).
-    let won_outside = matches!(event, SagaEvent::CasWon { .. });
+    // ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): a commit of an exterior key leaves no note here. The
+    // directory names each realm whose exterior key took another holder, whoever committed it, and the realm manager
+    // reads that in the same tick ([`crate::rlm_runtime::RlmReconcilerRes::settle_moves`]).
     let (state, actions) = saga::step(&ctx, live.state, event);
-    let (final_state, tombstone, rejected, batch_gos, won_inside) = run_to_quiescence(
+    let (final_state, tombstone, rejected, batch_gos) = run_to_quiescence(
         &ctx,
         gateway,
         state,
@@ -517,13 +480,6 @@ pub(crate) fn deliver(
         &flush_state,
         adopt,
     );
-    let exterior_committed = ctx.exterior & (won_outside | won_inside);
-    if exterior_committed && let DirectoryKey::Ship(entity) = ctx.subject {
-        let (parent, node) = committed_home(&ctx, &final_state, flush_pose);
-        runtime
-            .pending_reparents
-            .push((RealmId::Ship(entity), parent, node));
-    }
     commit_result(
         runtime,
         transfer,

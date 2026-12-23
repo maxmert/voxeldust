@@ -105,7 +105,7 @@ fn bulks_to(
     audience: &BulkAudience,
 ) -> Vec<Vec<u8>> {
     sent.iter()
-        .filter(|(at, class, _)| *at == to && *class == MsgClass::Control)
+        .filter(|(at, class, _)| *at == to && *class == MsgClass::Bulk)
         .filter_map(
             |(_, _, bytes)| match postcard::from_bytes::<ShardToGateway>(bytes) {
                 Ok(ShardToGateway::BulkFor {
@@ -399,6 +399,88 @@ fn the_far_record_goes_to_a_gateway_paced_in_order() {
         rig.world.resource::<ArtifactWants>().2[&GATEWAY].far_next,
         11
     );
+}
+
+/// The provider of G-SHIP-ROOM's second half: one 16 m tile read whole, of two levels in one part each, a far record of
+/// three parts, and one plants piece of two parts. Each part is two bytes: what it is, and its number.
+struct Laden;
+
+impl FineTiles for Laden {
+    fn tick(&self, _store: Option<&mut dyn crate::io::Store>) {}
+    fn want(&self, _dir: [f64; 3], _radial_m: f64) -> Vec<(FineName, u8)> {
+        vec![((2, 1, 0, 0), 0)]
+    }
+    fn hold(&self, _tiles: &[(FineName, u8)]) {}
+    fn levels(&self, _level: u8) -> u8 {
+        2
+    }
+    fn parts(&self, _tile: FineName, lo: u8, _hi: u8) -> Option<Arc<[crate::io::Bytes]>> {
+        Some(vec![crate::io::bytes(vec![0xF0, lo])].into())
+    }
+    fn far_lakes(&self) -> Option<Arc<[crate::io::Bytes]>> {
+        Some((0..3).map(|k| crate::io::bytes(vec![0xFA, k])).collect())
+    }
+    fn plants(
+        &self,
+        _tile: FineName,
+        _need: u8,
+        _views: &[vd_wire::session_flow::ArtifactView],
+    ) -> Vec<(u8, Arc<[crate::io::Bytes]>)> {
+        let parts = (0..2).map(|k| crate::io::bytes(vec![0xEE, k])).collect();
+        vec![(0, parts)]
+    }
+}
+
+/// One run of G-SHIP-ROOM's second half on a shard of the kind `kind`: the messages to the gateway in each of the ticks
+/// whose lane has room for so many small messages as `rooms` says.
+fn fine_room_run(kind: NodeKind, rooms: &[usize]) -> Vec<Vec<Vec<u8>>> {
+    use crate::runtime::{BULK_AHEAD_BYTES, BULK_FRAME_FLOOR_BYTES};
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    *rig.world.resource_mut::<FineSource>() = FineSource(Some(Box::new(Laden)));
+    let mut asks = vec![want(Some(1_000.0))];
+    let mut run = Vec::new();
+    for room in rooms {
+        let waits = BULK_AHEAD_BYTES - room * BULK_FRAME_FLOOR_BYTES;
+        let _ = rig
+            .world
+            .resource_mut::<OutboundBox>()
+            .2
+            .insert(GATEWAY, waits);
+        let sent = rig.tick(std::mem::take(&mut asks));
+        run.push(bulks_to(
+            &sent,
+            GATEWAY,
+            &BulkAudience::Realm(config().realm),
+        ));
+    }
+    run
+}
+
+/// ★ G-SHIP-ROOM, its second half (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run), on
+/// two shard kinds (HR4): the fine levels, the far record and the plants share what the lane toward the gateway takes,
+/// in this order, and each of them goes on where it stopped.
+///
+/// PREDICTED for a lane that always says that it has room: FAILS at the first tick, where all seven parts go out.
+#[test]
+fn g_ship_room_the_fine_levels_the_far_record_and_the_plants_share_the_lane() {
+    let rooms = [0, 1, 3, 2, 100, 100];
+    let (level, far, plant) = (
+        |lo: u8| vec![0xF0, lo],
+        |k: u8| vec![0xFA, k],
+        |k: u8| vec![0xEE, k],
+    );
+    let want = vec![
+        Vec::new(),
+        vec![level(1)],
+        vec![level(0), far(0), far(1)],
+        vec![far(2), plant(0)],
+        vec![plant(1)],
+        Vec::new(),
+    ];
+    let system = fine_room_run(system_kind(), &rooms);
+    assert_eq!(system, want);
+    assert_eq!(system, fine_room_run(planet_kind(), &rooms), "G-IDENTICAL");
 }
 
 /// The work reads the realm's own store when the shard holds one.

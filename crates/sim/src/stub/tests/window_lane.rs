@@ -251,7 +251,7 @@ fn emit_window_relays_forwards_verbatim_send_on_change_and_prunes_by_the_ttl() {
     // TTL: an entry past the derived retain TTL is pruned; the baseline clears with it, so a
     // re-held child re-ships to the same window.
     let later = ClockSample {
-        local_tick: vd_core::TickId(10 + retain_ttl_ticks(&cfg) + 1),
+        local_tick: vd_core::TickId(10 + relay_ttl_ticks(&cfg) + 1),
         ..clock
     };
     emit_window_relays(
@@ -478,28 +478,34 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
 #[test]
 fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
     let cfg_w = vd_physics::worldgen::UniverseConfig::world(15.0, 0.05);
-    let world = vd_physics::worldgen::WorldView::generated(0, &cfg_w);
     let galaxy = vd_core::worldgen::GALAXY;
-    let systems: Vec<RealmId> = world
+    // The layer of the star systems names the home and the system beside it. Each of the two is built as its own shard
+    // boots it. (The whole world holds 3.5 million bodies, and a test that builds it needs 7 GB of memory.)
+    let layer = vd_physics::worldgen::system_layer_view(0, &cfg_w);
+    let home = vd_core::worldgen::default_home_realm(layer.regions()).expect("home");
+    let sibling = layer
         .regions()
         .iter()
         .filter(|r| r.parent == Some(galaxy))
         .map(|r| r.realm)
-        .collect();
-    let home = vd_core::worldgen::default_home_realm(world.regions()).expect("home");
-    let sibling = *systems
-        .iter()
-        .find(|s| **s != home)
+        .find(|s| *s != home)
         .expect("a ring sibling");
-    let luma: BTreeMap<RealmId, (u8, f64)> =
-        vd_physics::worldgen::system_photometrics_for_config(0, &cfg_w)
-            .into_iter()
-            .map(|(r, p)| (r, vd_physics::worldgen::marker_datum(&p)))
-            .collect();
+    let two: BTreeMap<RealmId, vd_physics::worldgen::LitBootWorld> = [home, sibling]
+        .into_iter()
+        .map(|system| {
+            let held = BTreeSet::from([system]);
+            let boot = vd_physics::worldgen::shard_boot_world_lit(0, &cfg_w, &held, system, &held);
+            (system, boot)
+        })
+        .collect();
+    let luma: BTreeMap<RealmId, (u8, f64)> = two
+        .values()
+        .flat_map(|(_, _, lit)| lit)
+        .map(|(r, p)| (*r, vd_physics::worldgen::marker_datum(p)))
+        .collect();
     let shape_of = |realm: RealmId| {
-        world
-            .regions()
-            .iter()
+        two.values()
+            .flat_map(|(regions, _, _)| regions)
             .find(|r| r.realm == realm)
             .expect("rostered")
             .shape
@@ -510,7 +516,7 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
     let batch_at =
         |system: RealmId, t: u64| -> (Vec<u8>, Vec<vd_wire::intershard::InteriorRelay>) {
             let at = UniverseTick(t);
-            let movers = vd_physics::worldgen::moving_children_for_config(0, &cfg_w, system);
+            let movers = &two[&system].1;
             // The 9 planets, and the moons the system authors about them (ruling B137 Q2).
             assert_eq!(
                 movers
@@ -548,7 +554,7 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
                     authored_at: at,
                 },
             ];
-            for (p, _) in &movers {
+            for (p, _) in movers {
                 stmts.push(vd_wire::session_flow::RelayedStatement::Body {
                     subject: *p,
                     stmt: vd_wire::session_flow::BodyStmt::Marker {
@@ -752,7 +758,8 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
 #[test]
 fn slice6_the_union_over_draw_is_measured_at_interim_scale() {
     let cfg_w = vd_physics::worldgen::UniverseConfig::world(15.0, 0.05);
-    let world = vd_physics::worldgen::WorldView::generated(0, &cfg_w);
+    // What a galaxy's shard sees: the star systems, and nothing that is inside them.
+    let world = vd_physics::worldgen::system_layer_view(0, &cfg_w);
     let galaxy = vd_core::worldgen::GALAXY;
     let scope = world.neighbourhood(&BTreeSet::from([galaxy]));
     let galaxy_row = scope
@@ -877,27 +884,16 @@ fn slice6_the_union_over_draw_is_measured_at_interim_scale() {
         "the shared verdict IS the union of the observers' own sets"
     );
     // THE OVER-DRAW, recorded (D-LOOK-2's interim-scale measurement): each observer's fold
-    // carries the OTHER observer's child — its own look plus its interior's 5 planets = 6
+    // carries the OTHER observer's child — its own look plus one row for each body that moves inside it —
     // drawn realm rows per fold that this observer's own position never asked for.
-    // ONE build of the movers, grouped by parent. `moving_children_for_config` builds the WHOLE
-    // forest per call, and this closure is called once per over-drawn system.
-    let movers_by_parent = {
-        let mut m: std::collections::BTreeMap<RealmId, usize> = std::collections::BTreeMap::new();
-        // A LOOKUP, NOT A SCAN. The first spelling of this did `scope.iter().find(..)` per mover —
-        // a walk of the region list for every mover in the world. I wrote that quadratic while
-        // removing another one three lines up; it ran fifteen minutes before the watchdog caught it.
-        let parent_of: std::collections::BTreeMap<RealmId, RealmId> = scope
-            .iter()
-            .filter_map(|r| r.parent.map(|p| (r.realm, p)))
-            .collect();
-        for (realm, _) in vd_physics::worldgen::all_movers_for_config(0, &cfg_w) {
-            if let Some(p) = parent_of.get(&realm) {
-                *m.entry(*p).or_insert(0) += 1;
-            }
-        }
-        m
+    // ★ CORRECTED (F8-15, ruling PH83): each over-drawn system is built as its own shard boots it, and its movers are
+    // counted. Before, the test built every mover of the world and looked each one's parent up among the star systems
+    // alone, so it found no planet and counted one row for each system.
+    let interior_rows_of = |system: RealmId| {
+        let held = BTreeSet::from([system]);
+        let (_, movers) = vd_physics::worldgen::shard_boot_world(0, &cfg_w, &held, system, &held);
+        1 + movers.len()
     };
-    let interior_rows_of = |s: RealmId| 1 + movers_by_parent.get(&s).copied().unwrap_or(0);
     let overdraw_a: usize = union.difference(&set_a).map(|s| interior_rows_of(*s)).sum();
     let overdraw_b: usize = union.difference(&set_b).map(|s| interior_rows_of(*s)).sum();
     // ★ THE OVER-DRAW IS RECORDED, NOT PINNED (2026-08-31). This is D-LOOK-2's MEASUREMENT of what a
@@ -915,13 +911,12 @@ fn slice6_the_union_over_draw_is_measured_at_interim_scale() {
     );
     eprintln!(
         "[slice6] UNION OVER-DRAW at interim scale (D-LOOK-2): union verdict {} children \
-         (A's own {}, B's own {}); over-draw {} rows per fold per observer (1 own look + 5 \
-         interior rows for the child only the OTHER observer needs) — measured at interim \
-         scale ONLY; the near-real-scale number stays owed on the ledger row",
+         (A's own {}, B's own {}); over-draw {overdraw_a} rows per fold for A and {overdraw_b} for B \
+         (each child only the OTHER observer needs: 1 own look + 1 row for each mover inside it) — \
+         measured at interim scale ONLY; the near-real-scale number stays owed on the ledger row",
         union.len(),
         set_a.len(),
         set_b.len(),
-        overdraw_a,
     );
 }
 
@@ -931,12 +926,17 @@ fn slice6_the_union_over_draw_is_measured_at_interim_scale() {
 /// (tests may lawfully open a seal to assert its content; a realm never does). Two positive
 /// controls keep it honest: the needle exists in the raw sources (so the scanner hunts a
 /// real name), and the crate's own files were actually walked.
+///
+/// ★ CORRECTED (F8-13; ruling PH83; the step 1 plan's §3.114 item 8): A FILE OF THE `tests` FOLDER IS TEST CODE AS A
+/// WHOLE. It holds no `#[cfg(test)]` line of its own, because `stub.rs` declares the folder's module under one, so the
+/// scan read such a file as production code and refused gate 5's helper, which opens a batch to read its rows. The scan
+/// checks that declaration first: a `tests` folder that joins the production build makes this gate fail.
 #[test]
 fn g_structural_seal_vd_sim_production_code_calls_no_open_function() {
     let needle = ["open_", "relay"].concat(); // split so this file's own scan cannot self-trip
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    let mut pending = vec![src];
+    let mut pending = vec![src.clone()];
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).expect("vd-sim src dir reads") {
             let path = entry.expect("dir entry reads").path();
@@ -949,9 +949,15 @@ fn g_structural_seal_vd_sim_production_code_calls_no_open_function() {
             }
         }
     }
+    let holder = files
+        .iter()
+        .find(|p| p.ends_with("stub.rs"))
+        .expect("anti-vacuity: the holder's own file is in the walk");
     assert!(
-        files.iter().any(|p| p.ends_with("stub.rs")),
-        "anti-vacuity: the holder's own file is in the walk"
+        std::fs::read_to_string(holder)
+            .expect("source reads")
+            .contains(&["#[cfg", "(test)]\nmod tests;"].concat()),
+        "the `tests` folder is test code only while `stub.rs` declares its module under the test configuration"
     );
     let mut raw_hits = 0usize;
     for path in &files {
@@ -961,7 +967,10 @@ fn g_structural_seal_vd_sim_production_code_calls_no_open_function() {
         let production = content
             .split_once("#[cfg(test)]")
             .map_or(content.as_str(), |(prod, _)| prod);
-        for (n, line) in production.lines().enumerate() {
+        let in_src = path.strip_prefix(&src).expect("a walked file is under src");
+        let test_code = in_src.iter().any(|part| part == "tests");
+        let scanned = if test_code { "" } else { production };
+        for (n, line) in scanned.lines().enumerate() {
             let code = line.split("//").next().expect("split yields a first part");
             let clean = !code.contains(&needle);
             let at = format!("{}:{}", path.display(), n + 1);

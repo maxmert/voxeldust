@@ -779,7 +779,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         bit(1, 10),
         vd_core::TickId(5),
         NodeId(41),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );
@@ -796,7 +796,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         bit(1, 9),
         vd_core::TickId(6),
         NodeId(41),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );
@@ -815,7 +815,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         bit(2, 9),
         vd_core::TickId(7),
         NodeId(44),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );
@@ -839,7 +839,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         bit(2, 9),
         vd_core::TickId(7),
         NodeId(44),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );
@@ -852,7 +852,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         bit(3, 11),
         vd_core::TickId(8),
         NodeId(44),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );
@@ -879,7 +879,7 @@ fn retain_child_live_upserts_misroutes_and_rejects_stale() {
         },
         vd_core::TickId(8),
         NodeId(45),
-        (&attested, &crate::stub::lineage::LineageOwed::default()),
+        (&attested, &mut crate::stub::lineage::LineageOwed::default()),
         &mut stats,
         &mut outbox,
     );

@@ -1,13 +1,14 @@
 //! WHAT A SHARD SAYS BACK: the attach/detach lifecycle and a demand shard's greeting.
 //!
-//! Owns: the shard-control reply arms — a session attached, detached, refused — and the consumption
-//! of a demand-spawned shard's reactive presence, which is PURE OBSERVABILITY here: the reachability
-//! effect happened in the mesh below the seam, and this lane only records that it did.
+//! Owns: the shard-control reply arms — a session attached, detached, refused — and the greeting of a
+//! demand-spawned shard, which ADMITS THE SENDER'S WORDS: from then on this gateway reads what that node says as a
+//! shard's word (`GatewaySessions::announced_shards`). It gives no address: where the shard listens, this node asks the
+//! orchestrator.
 //!
 //! Does NOT own: the shard's authority. Which node holds a realm is the directory's answer, learned
 //! through `directory`; nothing here promotes a peer by having heard from it.
 
-use super::routing::push_control;
+use super::routing::push_bulk;
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase, WindowRow,
     announce_own_entity, fan_entity_removed, fan_out_of_interest, lineage_apply, on_window_relayed,
@@ -20,10 +21,9 @@ use vd_wire::channels::{ServerControlMsg, SubId};
 use vd_wire::intershard::{InterShardFlow, ShardPresence};
 use vd_wire::session_flow::ShardToGateway;
 
-/// RLM 5f RG-3 — consume a demand shard's reactive greeting. PURE OBSERVABILITY: the reachability effect
-/// (the mesh learning the return connection) already happened below the app seam on this same reliable
-/// frame, so this only decodes for a counter + a debug line and claims NOTHING (no `dynamic_shards` role —
-/// a presence has no session and no lifetime). A body that is not a `ShardPresence` (any other
+/// RLM 5f RG-3 — consume a demand shard's reactive greeting. It admits the sender's words (below) and claims
+/// NOTHING else: no address (the gateway asks the orchestrator for it), no realm, no `dynamic_shards` role —
+/// a presence has no session and no lifetime. A body that is not a `ShardPresence` (any other
 /// `InterShardFlow` arm, or undecodable bytes) counts `undecodable` exactly as the pre-RG-3 fallthrough did.
 pub(crate) fn on_shard_presence(
     from: NodeId,
@@ -378,11 +378,16 @@ pub(crate) fn on_shard_control(
         ShardToGateway::StarCatalogue { .. } | ShardToGateway::StarSkyAlive { .. } => {
             stats.sky_from_shard_refused += 1;
         }
-        ShardToGateway::WindowStaticRows { window, rows, .. } => {
+        ShardToGateway::WindowStaticRows {
+            window,
+            rows,
+            authored_at,
+            ..
+        } => {
             on_window_row(
                 from,
                 window,
-                WindowRow::StaticRows(rows),
+                WindowRow::StaticRows { rows, authored_at },
                 config,
                 sessions,
                 stats,
@@ -470,7 +475,7 @@ pub(crate) fn flush_held_bulk(
     outbox: &mut OutboundBox,
 ) {
     for bytes in std::mem::take(&mut session.held_bulk) {
-        push_control(
+        push_bulk(
             outbox,
             session.client,
             &ServerControlMsg::ArtifactPart { bytes },
@@ -547,7 +552,7 @@ pub(crate) fn relay_bulk(
             );
             continue;
         }
-        push_control(
+        push_bulk(
             outbox,
             session.client,
             &ServerControlMsg::ArtifactPart {

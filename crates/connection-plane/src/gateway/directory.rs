@@ -56,7 +56,7 @@ pub(crate) fn on_directory_reply(
             // THE WINDOW LANE (Slice B, §2.6.2): EVERY `Realm` head answer feeds the window
             // derivation's realm→node map — the lawful source for a lineage ANCESTOR's node
             // (the cadence poll in `drive_windows` asks; this is the answer landing). Pruned
-            // each tick to the realms the Active sessions actually name.
+            // on the same beat to the realms the Active sessions actually name.
             if let Some(owner) = &record {
                 sessions
                     .realm_heads
@@ -147,10 +147,10 @@ pub(crate) fn on_directory_reply(
         // MF3 — the gate is THREE-way, not two. `armed & !synced` must HOLD, never fall through to the
         // static arm: on an ARMED cluster `config.shard` is NOT this player's home (it may not even be a
         // live node), so attaching there would either serve the player from the WRONG shard undetected or
-        // spin an unbounded per-tick attach retry with no TTL behind it (nothing sets `bootstrap_deadline`
+        // spin an unbounded attach retry with no TTL behind it (nothing sets `bootstrap_deadline`
         // on the static arm). Holding costs nothing and is invisible to the client: no Welcome yet, so no
         // client-visible artifact, and the `AwaitingDirectory` retry arm re-sends the IDEMPOTENT `LeaseGrant`
-        // — the next reply (clock now synced) takes the dynamic arm. Counted, never silent. (That per-tick
+        // — the next reply (clock now synced) takes the dynamic arm. Counted, never silent. (That repeated
         // re-grant is also what keeps the already-committed lease fresh through the hold: an idempotent
         // re-grant at the same owner+fence REFRESHES `lease_expires`, so this hold needs no renewal of its
         // own — unlike the post-Welcome dynamic-home hold, which is why MF2 widened the renew set.)
@@ -231,7 +231,7 @@ pub(crate) fn on_directory_reply(
                         // realm so there is "nothing honest to send" — but the descent twelve lines
                         // above happens in EVERY mode precisely because T2 measured that an attach
                         // with no pose drops the account at the home centre, i.e. INSIDE the Star
-                        // realm, as a frozen unresolvable crossing. And the per-tick retry in
+                        // realm, as a frozen unresolvable crossing. And the retry in
                         // `liveness.rs` has always sent `session.spawn`, under a comment promising
                         // that "a re-attach must not be able to place the avatar anywhere else than
                         // the attempt it repeats".

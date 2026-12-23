@@ -319,7 +319,7 @@ fn a_partitioned_shard_goes_not_ready_but_stays_live() {
     // the shard's readiness keys on RealmConfirmedAt staleness. Kill the orchestrator ⇒ the recheck round-trip
     // stops re-arming RealmConfirmedAt ⇒ after the grace it is stale ⇒ /readyz 503 (never route to a zombie),
     // while /healthz stays 200 (still ticking ⇒ do NOT restart, just de-route). Only the SHARD gets active D-3
-    // (grace + recheck); the orchestrator would fail validate_self_fence_cadence with a grace but no recheck.
+    // (grace + recheck): it is the one node of this test that holds a lease and must pause.
     let addrs = addrs();
     let trust = write_trust("part");
     let store = orch_store("part");

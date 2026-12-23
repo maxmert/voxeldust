@@ -17,7 +17,8 @@
 //! Robust process lifecycle (audited): children spawn into their own process
 //! groups under a RAII guard, the runfile (kill record) is written BEFORE the
 //! ready-wait, and `down` SIGTERMs then SIGKILL-escalates the recorded groups and
-//! removes the runfile only once every process is confirmed dead. The env contract,
+//! removes the runfile only once every process is confirmed dead, also each shard that
+//! the orchestrator started (`stop_demand_spawned`). The env contract,
 //! operational params, node roster, and dev identity are the SHARED `vd_bins`
 //! source of truth — never re-typed here (so the parity test can't drift from it).
 //! Tier-B process glue; gated by the Slice-0 smoke test + G-RENDER-SMOKE.
@@ -26,15 +27,16 @@ use std::fs::File;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitCode};
+use std::process::{Child, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use vd_bins::{
     Cluster, ClusterAddrs, ClusterShape, DEV, GALAXY, ORCH_STORE_NAME, PLANET_SHARD, RUNFILE_NAME,
-    TRUST_DIR_NAME, admin_get_body, common_env, dev_auth_pubkey_hex, gateway_env, loopback,
+    Signal, TRUST_DIR_NAME, admin_get_body, common_env, dev_auth_pubkey_hex, gateway_env, loopback,
     orchestrator_env, realm_shards, roster_realms, sh_quote, shard_env, slot_workdir,
 };
 use vd_devproto::{DevPortScheme, SlotPorts};
+use vd_io_prod::runtime::EnvConfig;
 use vd_io_prod::trust::ClusterTrust;
 use vd_wire::admin::AdminSnapshot;
 
@@ -243,13 +245,15 @@ fn up(
         Err(e) => return Err(format!("claim slot: {e}")),
     };
 
-    let result = up_inner(slot, ports, work, &mut runfile, shape, lan);
-    if result.is_err() {
-        // Graceful failure: Cluster::Drop already killed the children; drop the
-        // workdir (and the runfile/claim with it) so the slot is immediately reusable.
-        let _ = std::fs::remove_dir_all(work);
-    }
-    result
+    let Err(error) = up_inner(slot, ports, work, &mut runfile, shape, lan) else {
+        return Ok(());
+    };
+    // Graceful failure: Cluster::Drop already killed the children, and the shards that the orchestrator started end here
+    // (the step 1 plan's §3.116 item 8). Then drop the workdir (and the runfile/claim with it) so the slot is immediately
+    // reusable. Where the end of one shard is not certain, both stay for a `down`.
+    stop_demand_spawned(work).map_err(|left| format!("{error}; and {left}"))?;
+    let _ = std::fs::remove_dir_all(work);
+    Err(error)
 }
 
 fn up_inner(
@@ -273,10 +277,9 @@ fn up_inner(
     // read the same slot. Extra realm-shard addrs are bound only when the shape spawns them; the
     // station/area slots stay RESERVED-unbound.
     let addrs = ClusterAddrs::for_slot(ports);
-    // NO CLIENT IS BOOKED. CA-1 reply-on-connection has landed: the gateway learns a client's return
-    // path from the connection the client dialed IN on. Booking one made the gateway DIAL it, and a
-    // dialed lane re-dials a restarted client at the same address and replays the dead process's
-    // retained frames into the new one.
+    // NO CLIENT IS BOOKED. A client is answered over the connection that it dialed itself, and all that the
+    // gateway holds for it ends with that connection. A booked client would be DIALED, and a dialed lane finds a
+    // restarted client at the same address and sends the dead process's frames into the new one.
     let common = common_env(&trust_str, &DEV);
     // D-6: the orchestrator's durable Store lives IN the slot work dir (so `down` reaps it with the slot).
     // Under $TMPDIR ⇒ ephemeral; `orchestrator_env` sets VD_STORE_EPHEMERAL_OK so the bin's HR1 guard
@@ -448,35 +451,62 @@ fn admin_ready(admin_port: u16, shape: ClusterShape) -> bool {
     snap.realms_present(&roster_realms(shape, &DEV))
 }
 
-/// Reap every realm shard the orchestrator forked, named by the durable launch ledger this cluster wrote.
+/// Stop every realm shard the orchestrator forked.
 ///
-/// BEST-EFFORT BY DESIGN: a demand cluster that never spawned has no ledger, and a `down` after a crash may
-/// find a ledger it cannot open. Neither is a reason to refuse to tear the rest of the cluster down, so this
-/// reports and returns rather than failing `down`. What it must NEVER do is silently skip a live survivor —
-/// hence the count is printed whenever it is non-zero.
-fn reap_demand_spawned(work: &Path) {
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 items 3 (d) and 8): by the launcher's own rule
+/// ([`stop_every_shard`](vd_bins::proc_launch::stop_every_shard)). A shard that closes its store is waited for, because the
+/// realms' files outlive the cluster (`realm_store_dir`), and a store that was not closed costs the next start a repair:
+/// MEASURED, about 14 minutes for the home planet's. Before, this sent the hard signal at once.
+///
+/// ★ The records come from both stores of the cluster, whatever world their labels name, and each shard that runs from the
+/// folder by its own file counts too, so no survivor is skipped. A cluster that never started a shard has none of the three.
+///
+/// # Errors
+/// A store does not open (nothing is stopped then: an orchestrator that still holds it would start each shard again), or
+/// the end of a shard is not certain. The text names each shard that runs. The caller keeps the folder: it holds the only
+/// words about those shards.
+fn stop_demand_spawned(work: &Path) -> Result<(), String> {
     let ledger = work.join(vd_bins::LAUNCH_STORE_NAME);
-    if !ledger.exists() {
-        return; // a static cluster, or a demand cluster that never spawned a realm
+    let workdir = vd_bins::realm_workdir(&ledger);
+    let stores = [ledger, work.join(ORCH_STORE_NAME)];
+    let times = vd_bins::stop_times(&EnvConfig::from_process_env()).map_err(|e| e.to_string())?;
+    let mut copies = Vec::new();
+    for store in &stores {
+        copies.push(vd_bins::launch_rows_of_any_world(store).map_err(|e| {
+            format!(
+                "{} does not open ({e}), so no shard is stopped. An orchestrator that runs holds it: stop that one first. \
+                 Where the file is damaged, end these shards by hand (the node, the process number), then delete {}: {:?}",
+                store.display(),
+                work.display(),
+                vd_bins::proc_launch::running_shards(&workdir),
+            )
+        })?);
     }
-    // `launch_rows` panics on a corrupt ledger (a hard failure for a test); here a corrupt ledger must not
-    // block teardown, so isolate it and fall through to the recorded-group reap below.
-    let rows = match std::panic::catch_unwind(|| vd_bins::launch_rows(&ledger)) {
-        Ok(rows) => rows,
-        Err(_) => {
-            eprintln!(
-                "dev-cluster: WARNING — could not read {} to reap demand-spawned shards; \
-                 if a later `up --demand` fails to spawn realms, check for survivors holding the RLM port band",
-                ledger.display()
-            );
-            return;
-        }
-    };
-    let live = rows.iter().filter(|(_, _, pid)| pid.is_some()).count();
-    if live > 0 {
-        println!("dev-cluster: reaping {live} demand-spawned realm shard(s)");
+    let named = copies.iter().any(|rows| !rows.is_empty());
+    if named || !vd_bins::proc_launch::running_shards(&workdir).is_empty() {
+        println!(
+            "dev-cluster: stopping the realms' shards; one with a large store needs some seconds"
+        );
     }
-    vd_bins::reap_forked(&rows);
+    let stopped = vd_bins::proc_launch::stop_every_shard(
+        &workdir,
+        std::net::Ipv4Addr::LOCALHOST,
+        vd_bins::launched::SHARD_PROGRAM,
+        &copies,
+        times,
+    );
+    if named || !stopped.strangers.is_empty() {
+        println!("dev-cluster: {stopped:?}");
+    }
+    if stopped.left.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the end of these shards is not certain (the node, the process number): {:?}. End them by hand, or a later \
+         `up --demand` collides with their ports; then run `down` again. The folder {} stays",
+        stopped.left,
+        work.display(),
+    ))
 }
 
 /// Tear the cluster down: SIGTERM each recorded process group, escalate to SIGKILL
@@ -486,8 +516,10 @@ fn down(work: &Path) -> Result<(), String> {
     if !runfile(work).exists() {
         // No claim. Clear any stray workdir (e.g. a crash between create_dir_all
         // and the O_EXCL claim) so a future `up` is never wedged, then report
-        // idempotently. `down` ALWAYS leaves the slot reusable.
+        // idempotently. ★ Its shards end first (the step 1 plan's §3.116 item 8): the
+        // folder can be a cluster's whose runfile a hand or a cleaner took away.
         if work.exists() {
+            stop_demand_spawned(work)?;
             std::fs::remove_dir_all(work).map_err(|e| format!("clean work dir: {e}"))?;
         }
         println!("dev-cluster: already down ({})", work.display());
@@ -498,7 +530,7 @@ fn down(work: &Path) -> Result<(), String> {
     // and is cleared, so a claim-only crash state is always recoverable here.
     let pids = read_pids(work)?;
     for pid in &pids {
-        vd_bins::signal_group(*pid, "TERM");
+        vd_bins::signal_group(*pid, Signal::Term);
     }
     let deadline = Instant::now() + TERM_GRACE;
     while Instant::now() < deadline && pids.iter().any(|p| vd_bins::pid_alive(*p)) {
@@ -506,7 +538,7 @@ fn down(work: &Path) -> Result<(), String> {
     }
     for pid in &pids {
         if vd_bins::pid_alive(*pid) {
-            vd_bins::signal_group(*pid, "KILL");
+            vd_bins::signal_group(*pid, Signal::Kill);
         }
     }
     // Brief settle, then confirm.
@@ -521,7 +553,7 @@ fn down(work: &Path) -> Result<(), String> {
             runfile(work).display()
         ));
     }
-    // NOW reap the shards the ORCHESTRATOR forked (a demand cluster's realms). They are NOT in the runfile
+    // NOW stop the shards the ORCHESTRATOR forked (a demand cluster's realms). They are NOT in the runfile
     // and they LEAD THEIR OWN PROCESS GROUPS (`spawn_node_grouped`), so the signalling above never reaches
     // them — before this they simply outlived the cluster.
     //
@@ -535,10 +567,9 @@ fn down(work: &Path) -> Result<(), String> {
     // the LIVE orchestrator holds its file lock — reaping first can only ever fail to open it. It runs
     // BEFORE the workdir is removed, because the ledger lives in that directory.
     //
-    // The reap primitive already existed, used by the kill-9 gate and the demand-login e2e: the TESTS
-    // cleaned up after themselves while the launcher people actually run did not. Same primitive, one reap
-    // path (HR3).
-    reap_demand_spawned(work);
+    // One rule for a stop, the launcher's own (HR3). ★ Where the end of one shard is not certain the folder stays, so a
+    // second `down` can finish the work.
+    stop_demand_spawned(work)?;
     std::fs::remove_dir_all(work).map_err(|e| format!("clean work dir: {e}"))?;
     println!("dev-cluster DOWN ({})", work.display());
     Ok(())
@@ -583,7 +614,7 @@ fn spawn_node(
     let exe = vd_bins::sibling_binary(bin)?;
     let log =
         File::create(work.join(format!("{label}.log"))).map_err(|e| format!("log file: {e}"))?;
-    vd_bins::spawn_node_grouped(&exe, common, &node_env, log)
+    vd_bins::spawn_node_grouped(&exe, common, &node_env, Stdio::inherit(), log)
         .map_err(|e| format!("spawn {label}: {e}"))
 }
 

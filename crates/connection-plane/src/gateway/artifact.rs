@@ -13,8 +13,9 @@
 //!    directory's `Realm` head, polled on the same beat);
 //! 2. CACHES the head and the pyramid parts the shard answers with (`BulkFor { audience: Realm }`),
 //!    opaque, ONE copy per realm however many sessions draw it — the way it holds the sky;
-//! 3. SERVES them, paced, to each session that draws the realm and has not stated it holds them
-//!    (`ClientControlMsg::ArtifactHeld`), the head first, each part once — the sky's own pacing;
+//! 3. SERVES them to each session that draws the realm and has not stated it holds them
+//!    (`ClientControlMsg::ArtifactHeld`), the head first, each part once, as far as the session's line
+//!    has room for them ([`OutboundBox::bulk_room`]);
 //! 4. FORGETS a realm's artifact when no session draws the realm any more.
 //!
 //! The gateway never decodes a tile; the head and the pyramid parts are read only for their realm,
@@ -22,22 +23,25 @@
 //!
 //! **Example.** A pilot in a hull in orbit sees the home planet. The planet's look bag, relayed by
 //! the star system's window, names an artifact. Her gateway asks the planet's shard, holds the six
-//! levels it answers with, and hands them to her a megabyte a beat; a second pilot logging in behind
+//! levels it answers with, and hands them to her as fast as her line takes them; a second pilot logging in behind
 //! the same gateway gets them from the cache and the shard is not asked again.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::pose::LatticePos;
 use vd_core::pose::RealmId;
 use vd_core::{EntityId, NodeId, TickId};
 use vd_sim::io::MsgClass;
-use vd_sim::runtime::{ClockSample, OutboundBox};
+use vd_sim::runtime::{ClockSample, OutboundBox, bulk_weight};
 use vd_wire::channels::{BulkMsg, ServerControlMsg, SnapshotDatagram};
 use vd_wire::session_flow::{ArtifactView, GatewayToShard};
 
-use super::routing::{push_control, push_to_shard};
+use super::routing::{push_bulk, push_to_shard};
 use super::{GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase};
+use crate::look::Look;
+use crate::scene::Ground;
 
 /// ★ The minor a session must have negotiated to read a fine record (the levels' record, minor 38; ruling B86 item 3).
 pub(crate) const FINE_MINOR: u16 = 38;
@@ -45,36 +49,19 @@ pub(crate) const FINE_MINOR: u16 = 38;
 pub(crate) const PLANTS_MINOR: u16 = 48;
 /// ★ The minor a session must have negotiated to read the far lake list (`BulkMsg::ArtifactLakes`, ruling B116 part 2).
 pub(crate) const LAKES_MINOR: u16 = 41;
+/// ★ HOW MANY HOLDS THE GATEWAY KEEPS A FINE TILE after the last beat that a view read it in (F8-15c's review): MORE
+/// THAN THE REALM'S SHARD COUNTS IT AS SENT. The shard sends a tile once while the newest words name it, and it forgets
+/// a view one hold after the last word that it heard of it. A word is late by five holds at most: a link that delivers
+/// nothing for that long is down. So between two words that name a tile, with others between them that reach the shard
+/// in one tick with one of the two, stand six holds at most, and a tile that the shard sends no second time is still
+/// here.
+pub(crate) const FINE_KEPT_HOLDS: u64 = 6;
+
 /// The levels a finished tile of the fine level `level` (its number) carries — its square and its mean levels: a session
 /// that holds none of a tile holds "from past the coarsest" (ruling B95: each fine level its own count).
 fn fine_levels(level: u8) -> u8 {
     vd_terrain::fine::level::FineLevel::from_id(level).map_or(0, |l| l.mean_levels() as u8 + 1)
 }
-
-/// How many artifact bytes one beat may carry to one client, over every realm it draws: two and a
-/// half megabytes a beat (eighty parts of 32 KB), five a second at the half-second beat — ruling B86
-/// item 8's stated pace, "~5 MiB/s a session", under the transport's four-megabyte retry buffer — a
-/// pace, never a cap. A beat sends while any of it is left, so one part larger than what is left still
-/// goes, and every beat with something due sends at least one part.
-///
-/// ★ ONE BUDGET PER CLIENT (2026-09-27, the solved-world walk): the budget was thirty-two parts for
-/// EACH REALM, so a pilot who logged in while the gateway held five planets' whole artifacts was
-/// sent about five megabytes in one half-second beat against the transport's four-megabyte retry
-/// buffer; 452 sends were shed, and three far planets' pyramids were never whole for that pilot.
-///
-/// ★ TWO MEGABYTES, NOT ONE (2026-10-21, the speed work): the shard answers the gateway at its own
-/// stated pace (`vd_sim::stub::fine_ship::FINE_BYTES_PER_TICK`, ruling B86 item 8's ~5 MiB a second
-/// at twenty ticks), and a megabyte a beat handed a client two megabytes a second of it. MEASURED at
-/// the walker's stand 3.2 km over the home belt: a login is 121 MB (99 MB of fine levels: 240 tiles of
-/// the 128 m level, 59 MB, and 90 of the 16 m level, 40 MB), so the ground waited about a minute on
-/// the beat alone, and every piece built before its tiles landed was built twice. MEASURED after (the
-/// same stand, a warm planet, two logins each): every tile landed at 44 s against 82 s, the ground was
-/// complete at 81–95 s against 97–105 s, 3 400–3 600 pieces were built on the rough ground against
-/// 4 300–4 600, and the transport shed nothing.
-///
-/// ★ THE RULED FIVE, NOT FOUR (2026-10-21, the speed work): with the pieces built on the newest ground
-/// the login waited on the tiles alone — every tile at 44 s, the ground complete 16–30 s after.
-pub(crate) const ARTIFACT_BYTES_PER_BEAT: usize = 80 * 32 * 1024;
 
 /// ★ ONE SESSION'S FINE LEVELS OF ONE REALM, THIS BEAT: the levels `needs` names that the session lacks (`sent`: each
 /// tile's coarsest level not sent yet, by tile), from the realm's cache `fine` — the nearest tile first, each tile's levels
@@ -105,7 +92,7 @@ pub(crate) fn serve_fine(
             };
             for bytes in record {
                 send(bytes);
-                budget = budget.saturating_sub(bytes.len());
+                budget = budget.saturating_sub(bulk_weight(bytes.len()));
             }
             held -= 1;
             sent.insert(tile, held);
@@ -142,63 +129,21 @@ pub(crate) fn merge_needs(needs: impl Iterator<Item = (FineTile, u8)>) -> Vec<(F
     order
 }
 
-/// ★ WHAT A SHED DOES TO A SESSION'S SERVE THIS BEAT ([`super::session::ArtifactRedrive`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Redrive {
-    /// No shed is pending: the serve goes on.
-    Idle,
-    /// A shed came within the last beat: nothing goes to this client this beat, so its retry
-    /// buffer drains.
-    Hold,
-    /// A shed came a beat or more ago: send again what the client may lack, then serve.
-    Now,
-}
-
-/// The re-drive's state for a session whose newest shed toward its client came at `shed_at`.
-#[must_use]
-pub(crate) fn redrive_state(shed_at: Option<TickId>, now: TickId, cadence: u64) -> Redrive {
-    match shed_at {
-        None => Redrive::Idle,
-        Some(at) if now.0.saturating_sub(at.0) < cadence => Redrive::Hold,
-        Some(_) => Redrive::Now,
-    }
-}
-
 /// ★ THE SESSION FORGETS A REALM'S ARTIFACT (2026-09-27): what its client stated it holds, how far
-/// it was served, the tiles it was sent and every re-drive record of the realm — sent in the same
-/// pass as the scene delta that tells the client the realm left, which makes the client forget
-/// the same. Example: a far planet leaves a pilot's picture for one tick and comes back; the next
-/// beat serves the pilot its head and pyramid again.
+/// it was served and the tiles it was sent — in the same pass as the scene delta that tells the
+/// client the realm left. The client keeps the realm's ground for some seconds more (F8-15a), and says so again at the
+/// head. Example: a far planet leaves a pilot's picture for one tick and comes back; the next beat serves the pilot its
+/// head, and what the client still holds goes no second time.
 pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
     session.artifact_held.remove(&realm);
     session.artifact_parts_sent.remove(&realm);
     session.artifact_tiles_sent.remove(&realm);
     session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
     session.fine_sent.remove(&realm);
-    session.fine_acked.remove(&realm);
     session.plants_sent.remove(&realm);
-    session.artifact_redrive.repass.remove(&realm);
     // The far lake list too (ruling B116 part 2): the client forgets it with the realm, so the realm's return serves it
     // again.
     session.lakes_sent.remove(&realm);
-}
-
-/// ★ A SEND TOWARD A NODE WAS SHED (2026-09-27): when the node is a client that holds a session,
-/// that session's re-drive is armed at `now`; a shed toward any other node (a shard, a client with
-/// no session) changes nothing here. Example: the transport sheds a pyramid part toward a pilot's
-/// client, and the next beats hold, then serve that pilot again.
-pub(crate) fn note_send_shed(
-    to: NodeId,
-    now: TickId,
-    sessions: &mut GatewaySessions,
-    stats: &mut GatewayStats,
-) {
-    let named = sessions.by_client.get(&to).copied();
-    let Some(session) = named.and_then(|sid| sessions.by_session.get_mut(&sid)) else {
-        return;
-    };
-    session.artifact_redrive.shed_at = Some(now);
-    stats.client_sends_shed += 1;
 }
 
 /// One tile's rock record as the wire's own messages by part, `None` for a part not here (ruling B263).
@@ -239,11 +184,20 @@ pub(crate) struct GatewayArtifact {
     /// ★ THE HEAD'S THREE NUMBERS THE FINE REACH READS (ruling B87): the drawn ground's lowest and highest metres and
     /// the sea — the shard names its answers by the same three.
     pub(crate) band: (i32, i32, i16),
+    /// ★ THE LOOK THAT STATES THE TERRAIN'S BODY of this ground, the newest that any client was told
+    /// ([`GatewayArtifact::body`]; F8-15c's review). THE BODY IS THE REALM'S AND NOT THE VIEWER'S. A picture lacks the
+    /// planet's charter for some ticks at a landing, because the star system states the charter and its window is a new
+    /// one then. Before, that viewer's needs were not named in those beats, the other viewers' needs were, and the
+    /// gateway dropped the tiles that only the landing one reads; the planet's shard counted them as sent, so they
+    /// never came again. MEASURED: 334 to 2 904 of the tiles under a landing hull.
+    stated: Option<Arc<Look>>,
     /// ★ THE FINE LEVELS HELD (ruling B87): each tile's levels the shard answered, one record a level, as the wire's
     /// own part messages in order, shared by every session that draws the realm; and the record assembling now, by tile
     /// (its level, read off its first part, and its parts so far).
     pub(crate) fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
     fine_assembling: BTreeMap<FineTile, FineAssembling>,
+    /// The last beat that a view read each fine tile in, or the tick that it landed at ([`GatewayArtifact::let_go`]).
+    fine_read: BTreeMap<FineTile, TickId>,
     /// ★ THE PLANTS' PIECES HELD (rulings B386–B391): each 16 m tile's pieces (`vd_terrain::plants::record`), as the wire's own
     /// part messages in order, shared by every session drawing the realm; and those assembling.
     pub(crate) plants: BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
@@ -270,6 +224,34 @@ struct FineAssembling {
 }
 
 impl GatewayArtifact {
+    /// The terrain's body of this ground, once a client was told a look that states it.
+    pub(crate) fn body(&self) -> Option<&vd_terrain::BodyDefinition> {
+        self.stated.as_ref().and_then(|look| look.body())
+    }
+
+    /// ★ LET GO OF THE FINE TILES THAT NOBODY READS (ruling B87), with their plants (B386–B391): each one that no view
+    /// read for [`FINE_KEPT_HOLDS`] holds of `hold` ticks. `read` are the tiles that the views of this beat read.
+    /// Nothing goes while the terrain's body is not known: nobody can name what a view reads then.
+    ///
+    /// ★ BEFORE, a tile went at the first beat that did not name it (2026-10-13: only in a beat with a view of the
+    /// realm). The shard's record is not that quick: two beats whose words reach the shard in one tick are one set
+    /// there.
+    ///
+    /// **Example.** A pilot over the home belt leaves the picture of the planet for one beat, and the planet's computer
+    /// hears the words of that beat and of the next one together. It sends nothing again, and the tiles are still here.
+    pub(crate) fn let_go(&mut self, read: &BTreeSet<FineTile>, now: TickId, hold: u64) {
+        if self.body().is_none() {
+            return;
+        }
+        self.fine_read.extend(read.iter().map(|tile| (*tile, now)));
+        let kept = &mut self.fine_read;
+        kept.retain(|_, at| now.0.saturating_sub(at.0) <= FINE_KEPT_HOLDS * hold);
+        self.fine.retain(|(tile, _), _| kept.contains_key(tile));
+        let l2 = vd_terrain::fine::level::FineLevel::L2.id();
+        self.plants
+            .retain(|(face, tx, ty, _), _| kept.contains_key(&(l2, *face, *tx, *ty)));
+    }
+
     /// ★ A TILE'S MESSAGES to serve, in order: its rows, then its rock record's parts where the head states them (ruling
     /// B263) — `None` until the rows are here and, for a world with the record, every part of it.
     #[must_use]
@@ -371,8 +353,10 @@ pub(crate) fn cache_artifact_part(
                             records,
                             record_parts: BTreeMap::new(),
                             band: (low_m, high_m, sea_m),
+                            stated: None,
                             fine: BTreeMap::new(),
                             fine_assembling: BTreeMap::new(),
+                            fine_read: BTreeMap::new(),
                             plants: BTreeMap::new(),
                             plants_assembling: BTreeMap::new(),
                             lakes: Vec::new(),
@@ -384,9 +368,7 @@ pub(crate) fn cache_artifact_part(
                         session.artifact_tiles_sent.remove(&realm);
                         session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
                         session.fine_sent.remove(&realm);
-                        session.fine_acked.remove(&realm);
                         session.plants_sent.remove(&realm);
-                        session.artifact_redrive.repass.remove(&realm);
                     }
                 }
             }
@@ -593,6 +575,7 @@ pub(crate) fn cache_artifact_part(
                 cache
                     .fine
                     .insert((tile, level), done.into_iter().flatten().collect());
+                cache.fine_read.entry(tile).or_insert(now);
             }
             cache.last_part_at = now;
             stats.artifact_parts_cached += 1;
@@ -628,6 +611,8 @@ pub(crate) fn cache_artifact_part(
                 cache
                     .plants
                     .insert(key, done.into_iter().flatten().collect());
+                let tile = (vd_terrain::fine::level::FineLevel::L2.id(), face, tx, ty);
+                cache.fine_read.entry(tile).or_insert(now);
                 tracing::info!(?realm, piece = ?key, "a plants piece whole in the gateway's cache (B386–B391)");
             }
             cache.last_part_at = now;
@@ -668,7 +653,7 @@ pub(crate) fn session_view(session: &Session, realm: RealmId) -> Option<Artifact
         }
         (DVec3::from_array(at), DVec3::ZERO, DQuat::IDENTITY)
     } else {
-        let row = session.shadow.drawn_rows().find(|r| r.realm == realm)?;
+        let row = session.shadow.drawn_row(realm)?;
         let centre = row
             .pose
             .pos
@@ -728,8 +713,7 @@ pub(crate) fn session_motion(session: &Session, realm: RealmId) -> DVec3 {
     } else {
         session
             .shadow
-            .drawn_rows()
-            .find(|r| r.realm == realm)
+            .drawn_row(realm)
             .map_or(DVec3::ZERO, |row| row.pose.orient.inverse() * -row.pose.vel)
     };
     if vel.is_finite() { vel } else { DVec3::ZERO }
@@ -820,9 +804,12 @@ pub(crate) fn session_views(
 
 /// ★ EVERY SESSION'S VIEWS OF EVERY DRAWN REALM WHOSE ARTIFACT IS HELD AT ITS STATED DIGEST, THIS BEAT ([`session_views`]):
 /// the views ahead one least fine reach apart, read off the realm's look and the head's band.
+///
+/// ★ EACH SESSION'S OWN GROUNDS, as its client was told them ([`crate::scene::SentScene::grounds`]; F8-15c). Before,
+/// each session went through every ground that any session draws, composed the look from every window and built the
+/// terrain's body from it, three times.
 fn beat_views(
     config: &GatewayConfig,
-    drawn: &BTreeMap<RealmId, [u64; 2]>,
     sessions: &GatewaySessions,
 ) -> BTreeMap<(vd_core::SessionId, RealmId), Vec<ArtifactView>> {
     let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
@@ -831,20 +818,14 @@ fn beat_views(
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        for (realm, digest) in drawn {
-            let Some(cache) = sessions
-                .artifacts
-                .get(realm)
-                .filter(|c| c.digest == *digest)
-            else {
+        for ground in session.scene.grounds() {
+            let Some(cache) = held_at(&sessions.artifacts, ground) else {
                 continue;
             };
-            let body = session_view(session, *realm)
-                .and_then(|_| composed_look_in(&sessions.windows, *realm))
-                .and_then(|bag| body_of_bag(&bag));
-            let step_m = session_view(session, *realm).and_then(|view| {
+            let body = cache.body();
+            let step_m = session_view(session, ground.realm).and_then(|view| {
                 vd_terrain::artifact::fine_reach_least_of_head(
-                    body.as_ref()?,
+                    body?,
                     cache.band,
                     view.radial_m,
                     pixel_rad,
@@ -852,44 +833,22 @@ fn beat_views(
             });
             // (The ground's highest: a straight line meets it first.)
             let ground_r = body.map(|b| b.radius_m() + f64::from(cache.band.1));
-            let views = session_views(session, *realm, config.fine_lead, (step_m, ground_r));
+            let views = session_views(session, ground.realm, config.fine_lead, (step_m, ground_r));
             if !views.is_empty() {
-                out.insert((*sid, *realm), views);
+                out.insert((*sid, ground.realm), views);
             }
         }
     }
     out
 }
 
-/// A realm's look as the gateway composes it over every window it holds — its own look with the charter its parent
-/// stated about it spliced in (ruling B140; [`crate::window::composed_look`]).
-pub(crate) fn composed_look_in(
-    windows: &std::collections::BTreeMap<
-        vd_wire::session_flow::WindowId,
-        super::session::GatewayWindow,
-    >,
-    realm: RealmId,
-) -> Option<Vec<u8>> {
-    let ingests: Vec<&crate::window::WindowIngest> = windows.values().map(|w| &w.ingest).collect();
-    crate::window::composed_look(realm, &ingests)
-}
-
-/// The body a realm's look bag states, for the tile reach: its seed off the surface's frame, its
-/// radius off the look, its two charter words. `None` for a realm that states no surface, no
-/// charter, or a surface that is not a PLANET's — a star states its surface in its own
-/// star-centred frame — and such a realm draws no tiles.
-fn body_of_bag(bag: &[u8]) -> Option<vd_terrain::BodyDefinition> {
-    let surface = vd_core::look::surface_of(bag).ok().flatten()?;
-    let charter = vd_core::look::charter_of_bag(bag).ok().flatten()?;
-    let RealmId::Planet(seed) = surface.frame.realm() else {
-        return None;
-    };
-    let radius_m = vd_core::look::look_of(bag).ok()?.finite_extent();
-    vd_terrain::BodyDefinition::from_seed(
-        seed,
-        radius_m,
-        vd_terrain::BodyFacts::new(charter.gravity_mm_s2, charter.bulk_density_kgm3),
-    )
+/// The gateway's copy of a ground that a client knows, where it is the one that the look names.
+fn held_at<'a>(
+    artifacts: &'a BTreeMap<RealmId, GatewayArtifact>,
+    ground: &Ground,
+) -> Option<&'a GatewayArtifact> {
+    let held = artifacts.get(&ground.realm);
+    held.filter(|cache| cache.digest == ground.digest)
 }
 
 /// The tiles a view reaches on a body, by the terrain crate's own rule: THE WHOLE TILE RING
@@ -932,65 +891,46 @@ pub(crate) fn tiles_in_reach(
     vd_terrain::artifact::tiles_within(&lattice, view.dir, ring_m)
 }
 
-/// ★ THE ARTIFACTS THE PICTURES NAME: for every Active session's drawn realms, the digest the
-/// realm's own look bag states (through any window this gateway holds). A realm that states none
-/// is not in the map: it is drawn from its look alone.
+/// ★ THE ARTIFACTS THE PICTURES NAME: for every Active session's picture, the digest that the look of each realm
+/// states, as the client was told it. A realm that states none is not in the map: it is drawn from its look alone.
+///
+/// Where two clients were told different digests of one realm, the last one stands: a ground's digest is fixed for the
+/// life of its computer, so the two differ for the ticks alone in which a new life's look goes round.
+///
+/// ★ THE REALM THE OCCUPANT STANDS IN IS AMONG THEM. MEASURED on the far-view ship's first flights (2026-09-20): the
+/// gateway asked for every planet in the sky except the one the pilot stood over, and the globe under the pilot
+/// switched to its solved shape only when a boarded hull made the planet an ancestor. A realm draws itself whoever
+/// looks (SL3), the occupant inside it included.
+///
+/// ★ READ OFF WHAT EACH CLIENT WAS TOLD (F8-15c): the scene keeps its grounds and reads them again only where a look
+/// changed. Before, each tick searched every window for each realm that each session draws. MEASURED (release): 1 000
+/// players and 20 planets, 13 to 38 ms of each tick of 50 ms.
 pub(crate) fn drawn_artifacts(sessions: &GatewaySessions) -> BTreeMap<RealmId, [u64; 2]> {
     let mut out = BTreeMap::new();
     for session in sessions.by_session.values() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        for realm in drawn_realms(session) {
-            // A realm two sessions draw is read twice and inserted once: the bag is the same.
-            let stated = sessions
-                .windows
-                .values()
-                .find_map(|w| w.ingest.look_of(realm))
-                .and_then(|bag| vd_core::look::artifact_of_bag(bag).ok().flatten());
-            if let Some(digest) = stated {
-                out.insert(realm, digest);
-            }
-        }
+        let grounds = session.scene.grounds().iter();
+        out.extend(grounds.map(|ground| (ground.realm, ground.digest)));
     }
     out
 }
 
-/// ★ THE REALMS A SESSION DRAWS, for the artifact ship: the realm the occupant STANDS IN first,
-/// then every composed row. The composed rows hold a body row for every ancestor and a row for
-/// every child, and none for the origin — its row is synthesised for the client alone
-/// (`scene_level_rows`). MEASURED on the far-view ship's first flights (2026-09-20): the gateway
-/// asked for every planet in the sky except the one the pilot stood over, and the globe under
-/// the pilot switched to its solved shape only when a boarded hull made the planet an ancestor.
-/// A realm draws itself whoever looks (SL3), the occupant inside it included.
-pub(crate) fn drawn_realms(session: &Session) -> impl Iterator<Item = RealmId> + '_ {
-    let mut seen: BTreeSet<RealmId> = BTreeSet::new();
-    session
-        .shadow
-        .origin
-        .into_iter()
-        .chain(session.shadow.drawn_rows().map(|r| r.realm))
-        .filter(move |r| seen.insert(*r))
-}
-
-/// ★ THE FINE CACHE FOLLOWS THE SHARD'S RECORD (2026-10-13): a realm's cached fine records are trimmed to what this
-/// beat's views read ONLY when this beat named fine needs for the realm — that is, when its views went to the realm's
-/// shard. The shard keeps its record of what it answered this gateway until a new view arrives or the keep-alive lapses,
-/// so a trim on a beat with no view dropped records the shard still counted as answered, and nobody sent them again.
-/// MEASURED (headless, twice, the first login after a hull was re-planted at its berth): a beat with no view of the home
-/// planet dropped all 471 cached records; the client held 622 of the 702 tiles the shard named, 715 pieces of ground
-/// stood on the rough ground for ever and the loading screen never went.
-///
-/// **Example.** A pilot logs in aboard a hull the planet re-plants at its berth: for one beat the picture holds no row
-/// of the planet, so no view of it goes out; the planet's tiles stay cached, and the next beat serves them.
-pub(crate) fn trim_fine_cache(
-    realm: RealmId,
-    fine: &mut BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
-    read: &BTreeSet<(RealmId, FineTile)>,
-    viewed: &BTreeSet<RealmId>,
-) {
-    if viewed.contains(&realm) {
-        fine.retain(|(tile, _), _| read.contains(&(realm, *tile)));
+/// Keep with each cached ground the look that states its terrain's body, from whichever client was told one
+/// ([`GatewayArtifact::body`]).
+pub(crate) fn learn_the_bodies(sessions: &mut GatewaySessions) {
+    let GatewaySessions {
+        by_session,
+        artifacts,
+        ..
+    } = sessions;
+    let told = by_session.values().flat_map(|s| s.scene.grounds());
+    for ground in told.filter(|ground| ground.look.body().is_some()) {
+        let cache = artifacts.get_mut(&ground.realm);
+        if let Some(cache) = cache.filter(|cache| cache.digest == ground.digest) {
+            cache.stated = Some(Arc::clone(&ground.look));
+        }
     }
 }
 
@@ -1022,10 +962,6 @@ pub(crate) fn serve_artifacts(
         session
             .artifact_tile_parts
             .retain(|(realm, _), _| drawn.contains_key(realm));
-        session
-            .artifact_redrive
-            .repass
-            .retain(|realm| drawn.contains_key(realm));
         // ★ THE EYE IS READ AGAIN for the next beat (ruling B88), off the next frame that holds the avatar.
         if matches!(session.phase, SessionPhase::Active { .. }) {
             session.eye.wanted = true;
@@ -1081,7 +1017,8 @@ pub(crate) fn serve_artifacts(
     // beat; the shard answers the tiles the view reaches, each once per gateway.
     // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): each session's own view, then its views ahead ([`beat_views`]) — the
     // same views name what the shard answers, what this gateway keeps and what it serves the session.
-    let seen_by = beat_views(config, drawn, sessions);
+    learn_the_bodies(sessions);
+    let seen_by = beat_views(config, sessions);
     let mut views: Vec<(NodeId, RealmId, [u64; 2], ArtifactView)> = Vec::new();
     for ((_, realm), seen) in &seen_by {
         let (Some(cache), Some(digest)) = (sessions.artifacts.get(realm), drawn.get(realm)) else {
@@ -1117,17 +1054,13 @@ pub(crate) fn serve_artifacts(
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        for (realm, digest) in drawn {
-            let Some(cache) = sessions
-                .artifacts
-                .get(realm)
-                .filter(|c| c.digest == *digest)
-            else {
+        for ground in session.scene.grounds() {
+            let Some(cache) = held_at(&sessions.artifacts, ground) else {
                 continue;
             };
+            let realm = &ground.realm;
             if let Some(seen) = seen_by.get(&(*sid, *realm))
-                && let Some(bag) = composed_look_in(&sessions.windows, *realm)
-                && let Some(body) = body_of_bag(&bag)
+                && let Some(body) = cache.body()
             {
                 // Each fine level by the one call, in the shard's own order (`vd_bins::fine_source`, ruling B95): the
                 // 128 m tiles nearest first, then the 16 m tiles nearest first — the coarser level first (the way-in
@@ -1142,7 +1075,7 @@ pub(crate) fn serve_artifacts(
                  -> Vec<(FineTile, u8)> {
                     vd_terrain::artifact::fine_needs_of_head(
                         level,
-                        &body,
+                        body,
                         cache.band,
                         view.dir,
                         view.radial_m,
@@ -1167,7 +1100,7 @@ pub(crate) fn serve_artifacts(
                     })
                     .map(|((_, f, tx, ty), _)| (*f, *tx, *ty))
                     .filter(|&tile| {
-                        vd_terrain::artifact::trees_within_of_head(&body, cache.band, tile, &at)
+                        vd_terrain::artifact::trees_within_of_head(body, cache.band, tile, &at)
                     })
                     .collect();
                 trees_near.insert((*sid, *realm), near);
@@ -1175,55 +1108,51 @@ pub(crate) fn serve_artifacts(
             }
         }
     }
-    let read: BTreeSet<(RealmId, FineTile)> = fine_needs
-        .iter()
-        .flat_map(|((_, realm), needs)| needs.iter().map(move |(t, _)| (*realm, *t)))
-        .collect();
-    // ★ THE FINE CACHE FOLLOWS THE SHARD'S RECORD: trimmed only for a realm this beat named fine needs for
-    // ([`trim_fine_cache`]).
-    let viewed: BTreeSet<RealmId> = fine_needs.keys().map(|(_, realm)| *realm).collect();
+    let mut read: BTreeMap<RealmId, BTreeSet<FineTile>> = BTreeMap::new();
+    for ((_, realm), needs) in &fine_needs {
+        let tiles = needs.iter().map(|(tile, _)| *tile);
+        read.entry(*realm).or_default().extend(tiles);
+    }
+    let hold = super::config::window_tuning(config).hold_ttl_ticks;
     for (realm, cache) in sessions.artifacts.iter_mut() {
-        trim_fine_cache(*realm, &mut cache.fine, &read, &viewed);
-        // ★ (B386–B391: a tile's plants pieces go with its fine records.)
-        if viewed.contains(realm) {
-            cache.plants.retain(|(face, tx, ty, _), _| {
-                read.contains(&(
-                    *realm,
-                    (vd_terrain::fine::level::FineLevel::L2.id(), *face, *tx, *ty),
-                ))
-            });
-        }
+        cache.let_go(
+            read.entry(*realm).or_default(),
+            TickId(clock.local_tick.0),
+            hold,
+        );
     }
     // The serve: each session that draws a realm whose artifact is whole here, and has not stated
-    // it holds it, gets the head then the parts, paced, each once — within ONE budget a beat for the
-    // whole session ([`ARTIFACT_BYTES_PER_BEAT`]), each drawn realm's tiles and parts in the picture's
-    // order.
+    // it holds it, gets the head then the parts, each once, each drawn realm's tiles and parts in the
+    // picture's order.
+    //
+    // ★ ONE ROOM FOR THE WHOLE SESSION, over every realm that it draws: what its line has room for now
+    // ([`OutboundBox::bulk_room`]; F8-15a, ruling PH83, the step 1 plan's §3.118 item 3 (n)). On a fast line that is
+    // the ruled pace, two and a half megabytes a beat (ruling B86 item 8). MEASURED (2026-10-21, the walker's stand 3.2
+    // km over the home belt): a login is 121 MB of ground, and every tile landed at 44 s; at two megabytes a second it
+    // was 82 s. On a slower line each beat adds what the line carried since the last one, and the rest waits here,
+    // where it can still change its order. A part that starts inside the room still goes whole.
     let GatewaySessions {
         by_session,
         artifacts,
-        windows,
         ..
     } = sessions;
     for (sid, session) in by_session.iter_mut() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        match redrive_state(session.artifact_redrive.shed_at, clock.local_tick, cadence) {
-            Redrive::Idle => {}
-            Redrive::Hold => {
-                stats.artifact_serves_held += 1;
-                continue;
-            }
-            Redrive::Now => redrive(session, artifacts, stats),
+        let mut budget = outbox.bulk_room(session.client);
+        if budget == 0 {
+            stats.artifact_serves_held += 1;
+            continue;
         }
-        let mut budget = ARTIFACT_BYTES_PER_BEAT;
         // ★ COARSE FIRST, EVERY REALM, THEN THE FINE LEVELS (rulings B86 item 3 and B88): every drawn realm's tiles and its
         // head and pyramid — the ground every rung stands on, and a far planet's whole look — go before any realm's fine
         // levels, which only refine that ground. MEASURED before (the walker on the home belt, the first run on one path):
         // the fine levels went first inside the home planet's turn and took the beat's megabyte for about 30 s, the
         // pyramid waited, the client built 16 pieces of ground in those 30 s, and the far planets' heads waited 20 s.
-        let drawn_here: Vec<RealmId> = drawn_realms(session).collect();
-        for &realm in &drawn_here {
+        let grounds: Vec<Ground> = session.scene.grounds().to_vec();
+        for ground in &grounds {
+            let realm = ground.realm;
             let Some(cache) = artifacts.get(&realm).filter(|a| a.whole()) else {
                 continue;
             };
@@ -1233,15 +1162,14 @@ pub(crate) fn serve_artifacts(
             // pilot in orbit over the home planet reaches nine tiles; the gateway hands her as
             // many as the beat's megabyte holds, and the rest the next beat.
             if let Some(seen) = seen_by.get(&(*sid, realm))
-                && let Some(bag) = composed_look_in(windows, realm)
-                && let Some(body) = body_of_bag(&bag)
+                && let Some(body) = cache.body()
             {
                 let sent = session.artifact_tiles_sent.entry(realm).or_default();
                 // The session's own view first, then the views ahead (ruling B86 item 4), each tile once.
                 let mut named: BTreeSet<(u8, u32, u32)> = BTreeSet::new();
                 let due: Vec<_> = seen
                     .iter()
-                    .flat_map(|view| tiles_in_reach(&body, cache.levels, *view))
+                    .flat_map(|view| tiles_in_reach(body, cache.levels, *view))
                     .filter(|tile| named.insert(*tile))
                     .filter(|tile| !sent.contains(tile))
                     .filter_map(|tile| cache.tile_messages(tile).map(|messages| (tile, messages)))
@@ -1250,14 +1178,13 @@ pub(crate) fn serve_artifacts(
                     if budget == 0 {
                         break;
                     }
-                    // ★ The tile's rows, then its rock record's parts (ruling B263), PACED BY THE BEAT'S BUDGET message by
-                    // message: a deep basin's record (1.84 MB on the home planet, 3.19 MB on the G1–G5 world) all in one
-                    // beat overfilled the link's 4 MB retry buffer, every shed re-served the whole set, and two stands'
-                    // views waited an hour on tiles that never landed (MEASURED 2026-11-20: ~1 750 re-serves a session).
+                    // ★ The tile's rows, then its rock record's parts (ruling B263), WITHIN THE LINE'S ROOM message by
+                    // message: a deep basin's record is 1.84 MB on the home planet and 3.19 MB on the G1–G5 world, more
+                    // than a whole beat of a slow line. What does not fit goes at the next beat.
                     let key = (realm, tile);
                     let mut next = session.artifact_tile_parts.get(&key).copied().unwrap_or(0);
                     while (next < messages.len()) & (budget > 0) {
-                        push_control(
+                        push_bulk(
                             outbox,
                             session.client,
                             &ServerControlMsg::ArtifactPart {
@@ -1265,7 +1192,7 @@ pub(crate) fn serve_artifacts(
                             },
                         );
                         stats.artifact_parts_served += 1;
-                        budget = budget.saturating_sub(messages[next].len());
+                        budget = budget.saturating_sub(bulk_weight(messages[next].len()));
                         next += 1;
                     }
                     if next == messages.len() {
@@ -1277,7 +1204,6 @@ pub(crate) fn serve_artifacts(
                 }
             }
             if session.artifact_held.get(&realm) == Some(&cache.digest) {
-                session.artifact_redrive.repass.remove(&realm);
                 stats.artifact_parts_skipped += 1;
                 continue;
             }
@@ -1288,11 +1214,6 @@ pub(crate) fn serve_artifacts(
                 .copied()
                 .unwrap_or(0)
                 .min(total);
-            // ★ A PASS OWED BY A RE-DRIVE starts from the head once the pass in flight has ended,
-            // so a pass always reaches its tail.
-            if next == total && session.artifact_redrive.repass.remove(&realm) {
-                next = 0;
-            }
             if next == 0 && budget > 0 {
                 tracing::info!(
                     realm = %realm,
@@ -1307,7 +1228,7 @@ pub(crate) fn serve_artifacts(
                 } else {
                     &cache.parts[(next - 1) as usize]
                 };
-                push_control(
+                push_bulk(
                     outbox,
                     session.client,
                     &ServerControlMsg::ArtifactPart {
@@ -1315,12 +1236,13 @@ pub(crate) fn serve_artifacts(
                     },
                 );
                 stats.artifact_parts_served += 1;
-                budget = budget.saturating_sub(bytes.len());
+                budget = budget.saturating_sub(bulk_weight(bytes.len()));
                 next += 1;
             }
             session.artifact_parts_sent.insert(realm, next);
         }
-        for &realm in &drawn_here {
+        for ground in &grounds {
+            let realm = ground.realm;
             let Some(cache) = artifacts.get(&realm).filter(|a| a.whole()) else {
                 continue;
             };
@@ -1328,9 +1250,8 @@ pub(crate) fn serve_artifacts(
             // artifact, its far lake list goes out once — before any fine level, to a session that reads it. MEASURED
             // before (2026-10-19, the rung pictures): served after the fine levels, the list waited while the tiles took
             // every beat's budget, and until it came rung 13 and up drew no lake at all.
-            // ★ PART BY PART IN THE BEAT'S BUDGET (2026-12-14, B398's far ground): the record's next part kept for the next beat —
-            // MEASURED: the far ground's 5.5 MB in one beat passed the client link's 4 MB retry buffer (the plants' pieces' limit,
-            // B396), as the 300 KB list it replaced never did.
+            // ★ PART BY PART WITHIN THE LINE'S ROOM (2026-12-14, B398's far ground: 5.5 MB): the record's next part is
+            // kept for the next beat.
             let next = match session.lakes_sent.get(&realm) {
                 Some(&(digest, next)) if digest == cache.digest => next,
                 _ => 0,
@@ -1344,7 +1265,7 @@ pub(crate) fn serve_artifacts(
                 let mut k = next;
                 while k < parts.len() && budget > 0 {
                     let bytes = parts[k];
-                    push_control(
+                    push_bulk(
                         outbox,
                         session.client,
                         &ServerControlMsg::ArtifactPart {
@@ -1352,7 +1273,7 @@ pub(crate) fn serve_artifacts(
                         },
                     );
                     stats.artifact_parts_served += 1;
-                    budget = budget.saturating_sub(bytes.len());
+                    budget = budget.saturating_sub(bulk_weight(bytes.len()));
                     k += 1;
                 }
                 session.lakes_sent.insert(realm, (cache.digest, k));
@@ -1376,7 +1297,7 @@ pub(crate) fn serve_artifacts(
                 sent.retain(|tile, _| named.contains(tile));
                 let client = session.client;
                 budget = serve_fine(needs, sent, &cache.fine, budget, &mut |bytes| {
-                    push_control(
+                    push_bulk(
                         outbox,
                         client,
                         &ServerControlMsg::ArtifactPart {
@@ -1401,7 +1322,7 @@ pub(crate) fn serve_artifacts(
                     let near = trees_near.get(&(*sid, realm)).cloned().unwrap_or_default();
                     budget =
                         serve_plants(&held, (sent, &near), &cache.plants, budget, &mut |bytes| {
-                            push_control(
+                            push_bulk(
                                 outbox,
                                 client,
                                 &ServerControlMsg::ArtifactPart {
@@ -1416,10 +1337,10 @@ pub(crate) fn serve_artifacts(
     }
 }
 
-/// ★ THE PLANTS' PIECES A SESSION TAKES (B386–B391): for each 16 m tile it holds at level `h` (its fine records served), every
-/// cached piece of that tile it was not sent whole — a plane level `k ≥ h`, the plants where `h` is 0 or `near` holds it — PART BY PART in the
-/// beat's budget, a piece's next part kept for the next beat (MEASURED 2026-12-12: a forested tile's plants piece, 4.4 MB sent in
-/// one beat, passed the client link's 4 MB retry buffer — shed and served again every beat, never whole at the client).
+/// ★ THE PLANTS' PIECES A SESSION TAKES (B386–B391): for each 16 m tile it holds at level `h` (its fine records
+/// served), every cached piece of that tile it was not sent whole — a plane level `k ≥ h`, the plants where `h` is 0 or
+/// `near` holds it — PART BY PART in the beat's budget, a piece's next part kept for the next beat (a forested tile's
+/// plants piece is 4.4 MB, MEASURED 2026-12-12).
 pub(crate) fn serve_plants(
     held: &[(FineTile, u8)],
     (sent, near): (&mut BTreeMap<PlantsPiece, usize>, &TileSet),
@@ -1450,53 +1371,11 @@ pub(crate) fn serve_plants(
                     return 0;
                 }
                 send(&record[*next]);
-                budget = budget.saturating_sub(record[*next].len());
+                budget = budget.saturating_sub(bulk_weight(record[*next].len()));
                 *next += 1;
             }
             tracing::info!(piece = ?key, held = h, "a plants piece served to a session (B386–B391)");
         }
     }
     budget
-}
-
-/// ★ THE RE-DRIVE, ONCE (2026-09-27): a shed toward the session's client came a beat or more ago.
-/// Every realm it was served and has not stated whole owes one more pass from the head, and every
-/// tile served from a view goes out again (ruling B88: every tile comes from a realm's cache); the
-/// client drops what it already holds.
-fn redrive(
-    session: &mut Session,
-    artifacts: &BTreeMap<RealmId, GatewayArtifact>,
-    stats: &mut GatewayStats,
-) {
-    // ★ The fine levels served go out again from the realms' caches (ruling B87) — only those the client has not
-    // stated it holds (ruling B81 Q3): the levels it acknowledged stand.
-    session.fine_sent = session.fine_acked.clone();
-    // ★ (B386–B391: the plants' pieces go out again too; the client drops a piece it holds.)
-    session.plants_sent.clear();
-    let held = &session.artifact_held;
-    let owed: Vec<RealmId> = session
-        .artifact_parts_sent
-        .keys()
-        .filter(|realm| {
-            artifacts
-                .get(realm)
-                .is_none_or(|cache| held.get(realm) != Some(&cache.digest))
-        })
-        .copied()
-        .collect();
-    let redrive = &mut session.artifact_redrive;
-    redrive.shed_at = None;
-    redrive.repass.extend(owed);
-    session.artifact_tiles_sent.clear();
-    session.artifact_tile_parts.clear();
-    // ★ THE FAR LAKE LIST GOES AGAIN (ruling B116 part 2): it leaves in one beat, all its parts at once, and a shed part
-    // leaves the client's list unfinished for good; the client keeps the parts it holds and counts a whole list's parts
-    // as duplicates.
-    session.lakes_sent.clear();
-    stats.artifact_redrives += 1;
-    tracing::info!(
-        client = ?session.client,
-        repass = redrive.repass.len(),
-        "a send toward the client was shed: its artifacts are served again"
-    );
 }

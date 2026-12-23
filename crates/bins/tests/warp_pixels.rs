@@ -234,9 +234,17 @@ fn grace_hold_ticks() -> u64 {
     u64::from(world().interest.grace_ticks) + 1
 }
 
-/// The gateway's roster-loss window in ticks (`WindowTuning::look_ttl_ticks` = two keep-alive beats
-/// + one), derived off the gateway's own beat exactly as the composer derives it.
+/// The gateway's roster-loss window in ticks (`WindowTuning::look_ttl_ticks` = three keep-alive beats
+/// + one; ★ two before the physics track's F8-13, §3.114 item 9 (d)), derived off the gateway's own
+/// beat exactly as the composer derives it.
 fn look_ttl_ticks() -> u64 {
+    let beat = (u64::from(DEV.tick_hz) / 2).max(1);
+    3 * beat + 1
+}
+
+/// The composer's retention in ticks (`WindowTuning::hold_ttl_ticks` = two keep-alive beats + one): the oldest
+/// moment that a held stratum may still be drawn at.
+fn hold_ttl_ticks() -> u64 {
     let beat = (u64::from(DEV.tick_hz) / 2).max(1);
     2 * beat + 1
 }
@@ -1226,7 +1234,9 @@ fn assert_same_tick_composition(st: &DevState, what: &str) -> Vec<u64> {
     ticks.dedup();
     if let (Some(&lo), Some(&hi)) = (ticks.first(), ticks.last()) {
         let span = hi - lo;
-        let retention = look_ttl_ticks();
+        // ★ The hold, and not a look's life (the physics track's F8-13; the step 1 plan's §3.114 item 9 (l)): a held
+        // stratum carries its own older stamp, and a look that is one beat older carries the fold's.
+        let retention = hold_ttl_ticks();
         assert!(
             span <= retention,
             "{what}: G-SHEAR — the drawn rows span {span} ticks, past the composer's declared \

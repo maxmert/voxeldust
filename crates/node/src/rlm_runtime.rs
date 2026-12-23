@@ -9,22 +9,28 @@
 //! INERT by default: with `RlmTuning::reconcile_interval_ticks == 0` the reconcile sweep never runs, so an
 //! orchestrator that does not opt in is byte-identical (the walk/canonical gate).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::{Res, ResMut, Resource};
-use vd_sim::directory::{DirectoryCore, RevokeOutcome};
-use vd_sim::io::{Inbound, MsgClass, RealmSpawner};
-use vd_sim::rlm::{
-    DemandLedger, LifecycleAction, RlmTuning, desired_alive, reconcile, running_live,
-};
+use vd_sim::directory::{DirectoryCore, ExteriorChange, RevokeOutcome};
+use vd_sim::io::{EndedNode, Inbound, MsgClass, RealmSpawner, StoreRow};
+use vd_sim::rlm::{DemandLedger, LifecycleAction, RlmTuning, SweepFacts, gauge_pass, reconcile};
 use vd_sim::runtime::InboundBox;
-use vd_wire::intershard::InterShardFlow;
+use vd_wire::intershard::{ExteriorMoved, InterShardFlow, RealmDemand};
 use vd_wire::seams::directory::DirectoryKey;
 
 use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
 use vd_core::realm_path::RealmPath;
+use vd_core::worldgen::level_of;
 use vd_core::{Fence, NodeId, UniverseTick};
+
+use crate::saga_runtime::{encode, rlm_stop_store_key};
+
+mod launches;
+pub use launches::LaunchSeed;
+use launches::{Launch, LaunchLedger, Stage};
 
 /// Exponential-backoff cap: a launch-failure streak past this stops widening the retry window (`2^10 ×`
 /// the spin-up cooldown) — the retry never hard-stops (a transient cluster-full self-heals) but never
@@ -51,37 +57,16 @@ pub fn resolve_rlm_tuning(
     }
 }
 
-/// The launch-set shape (RLM Step 5e): `path → { minted node → mint tick }` — both [`LaunchLedger::minted`]
-/// and the crash-recovery seed a rebuilt orchestrator feeds [`RlmReconcilerRes::with_launch_seed`] (the
-/// spawner's `launch_ledger_seed()` projection). ONE name for the shape (DRY), keyed by the lineage
-/// [`RealmPath`] so it is galaxy-unique + deterministic.
-pub type LaunchSeed = BTreeMap<RealmPath, BTreeMap<NodeId, UniverseTick>>;
-
-/// The EXECUTE-side launch bookkeeping (BUG-B): every node the reconciler minted per realm coord, so a
-/// re-issue never orphans a prior node, plus the launch-failure backoff streak. Keyed by the lineage
-/// [`RealmPath`] (`Ord`, deterministic). Drained by the launch-reconcile step when a head appears or a
-/// minted node ages out of the spawner's live set (slice 3d).
-#[derive(Default, Debug)]
-pub struct LaunchLedger {
-    /// `path → { minted node → mint tick }` — the SET of live launches per coord (never one overwriting
-    /// ticket, so re-issuing a spawn cannot lose the prior node).
-    pub minted: BTreeMap<RealmPath, BTreeMap<NodeId, UniverseTick>>,
-    /// The nodes a crash-recovery seed put here (2026-09-06): their mint ticks are from BEFORE the
-    /// restart, so the first head seen after it would read as a fork of thousands of ticks (measured:
-    /// 3,533 against a real 130-182) and poison the launch budget tuned from the gauge. They drain
-    /// with their entries; a fresh mint is never in here.
-    pub seeded: std::collections::BTreeSet<NodeId>,
-    /// `path → consecutive launch failures` — the exponential-backoff streak (slice 3d).
-    pub fail_streak: BTreeMap<RealmPath, u32>,
-}
-
-impl LaunchLedger {
-    /// The live-launch view the kernel's [`vd_sim::rlm::reconcile`] reads as the "launching" fact (BUG-B):
-    /// `path → { node → mint tick }`. Borrowed directly — it IS the source of truth for minted-not-leased.
-    #[must_use]
-    pub fn live(&self) -> &BTreeMap<RealmPath, BTreeMap<NodeId, UniverseTick>> {
-        &self.minted
-    }
+/// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): a realm whose place in the tree can be new. It waits until
+/// the directory names the place, so no move is lost.
+#[derive(Clone, Copy, Debug)]
+struct Moving {
+    /// The tick of the last change of its exterior key.
+    at: UniverseTick,
+    /// A commit moved the key, so the gateways hear the place, also where nothing here stands elsewhere.
+    owed: bool,
+    /// A tick did not find the place, and `reparents_unresolved` counts it already.
+    missed: bool,
 }
 
 /// The orchestrator's realm-lifecycle reconciler state (RLM Step 3). Holds the RAM demand ledger, the
@@ -100,17 +85,27 @@ pub struct RlmReconcilerRes {
     /// `liveness_quiesced_until`).
     rlm_quiesced_until: UniverseTick,
 
-    /// The ruler switch, slice 4 — exterior crossings whose cell and launch record moved house.
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): each realm whose place in the tree can be new and is
+    /// not known yet ([`RlmReconcilerRes::settle_moves`]). Empty in the steady state.
+    moving: BTreeMap<RealmId, Moving>,
+    /// The ruler switch, slice 4 — MONOTONE count of the moves that landed and were told: a commit moved the realm's
+    /// exterior key, or something here stood at another place.
     pub reparents_applied: u64,
-    /// The ruler switch, slice 4 — reparents this reconciler could not resolve (counted, not assumed).
+    /// The ruler switch, slice 4 — MONOTONE count of the moves whose place was not known in the tick of the change. Each
+    /// one waits and lands later (F8-14a); before it, such a move was lost.
     pub reparents_unresolved: u64,
     /// `ExteriorMoved` statements pushed to session gateways (one per gateway per applied reparent).
     pub exterior_moves_told: u64,
     // ---- honesty counters (0 on a quiescent run; surfaced in the admin snapshot) ----
     /// `SpinUp` intents executed.
     pub spins_requested: u64,
-    /// `spawn_realm` refusals (drives the backoff + the stuck alarm).
+    /// The launches that failed: an order that the launcher refused, or a process that ended before its realm registered
+    /// and that nobody stopped (F8-14b). Each one lengthens the backoff's streak.
     pub spins_failed: u64,
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (e)): MONOTONE count of the waits that passed their bound:
+    /// a start whose realm did not register, or a stop whose word did not come. Each one is told once. 0 in a healthy
+    /// run. The orchestrator's memory only: the admin's view does not name it.
+    pub launches_overdue: u64,
     /// `Kill`s executed (a reclaimed realm).
     pub teardowns_reaped: u64,
     /// `ForceReap`s executed (a zombie cleaned — BUG-A).
@@ -163,19 +158,23 @@ pub struct RlmReconcilerRes {
     /// Which hand-offs have already been alarmed about, so a wedged one alarms once rather than every
     /// sweep forever. Pruned each sweep to the still-expiring set — bounded by the live saga count.
     arrivals_shield_expired_seen: std::collections::BTreeSet<vd_core::TransferId>,
-    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set, read once at the start of
-    /// each sweep, with the nodes that the sweep's own spin-ups mint and without those that its kills end. The clock's
-    /// dynamic peers and `reconcile_launches` read it; a node in it at one sweep and not at the next has retired.
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (g)): the launcher's live set, read once at the birth and
+    /// kept by the realm manager's own starts, its own stops and the launcher's words. The clock's dynamic peers are a
+    /// copy of it (F8-9). A build with debug assertions compares it with the launcher's memory after each sweep.
     live_seen: BTreeSet<NodeId>,
-    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b)): each node that a kill of the last sweep ended. It
-    /// left `live_seen` in that sweep, so the difference of the two live sets does not show it: the next sweep asks
-    /// about it.
+    /// ★ F8-14b: `live_seen` changed since the clock's peers took it.
+    live_changed: bool,
+    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b)): each node that retired since the last sweep: its stop
+    /// was ordered, or its process ended by a word (F8-14b). The next sweep asks whether it still holds a key.
     ask_next: BTreeSet<NodeId>,
     /// ★ F8-9: each node that retired and still holds a realm key or a hull key. The launcher's reaper reads the keys
     /// of these nodes alone; a node leaves the set where it holds no such key. Empty in the steady state.
     retired_holding: BTreeSet<NodeId>,
     /// ★ F8-9: MONOTONE count of the keys that the launcher's reaper read (G-REAP-QUIET). 0 in the steady state.
     pub reaper_keys_read: u64,
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d)): the rows of the stops, for the tick's one commit: a
+    /// row for each stop that is ordered, and a delete for each one whose word came. Empty in the steady state.
+    stop_rows: Vec<StoreRow>,
 }
 
 impl RlmReconcilerRes {
@@ -204,25 +203,20 @@ impl RlmReconcilerRes {
         spawner: Box<dyn RealmSpawner + Send + Sync>,
         launch_seed: LaunchSeed,
     ) -> RlmReconcilerRes {
-        let seeded = launch_seed
-            .values()
-            .flat_map(|nodes| nodes.keys().copied())
-            .collect();
+        let live_seen = spawner.live_nodes();
         RlmReconcilerRes {
             ledger: DemandLedger::default(),
-            launches: LaunchLedger {
-                minted: launch_seed,
-                seeded,
-                fail_streak: BTreeMap::new(),
-            },
+            launches: LaunchLedger::of_seed(launch_seed),
             tuning,
             spawner,
             rlm_quiesced_until: UniverseTick(0),
+            moving: BTreeMap::new(),
             reparents_applied: 0,
             reparents_unresolved: 0,
             exterior_moves_told: 0,
             spins_requested: 0,
             spins_failed: 0,
+            launches_overdue: 0,
             teardowns_reaped: 0,
             force_reaps: 0,
             retired_heads_reaped: 0,
@@ -239,11 +233,101 @@ impl RlmReconcilerRes {
             want_cells_made: 0,
             want_cells_unnamed: 0,
             arrivals_shield_expired_seen: std::collections::BTreeSet::new(),
-            live_seen: BTreeSet::new(),
+            live_seen,
+            live_changed: true, // the clock's peers have none of it yet
             ask_next: BTreeSet::new(),
             retired_holding: BTreeSet::new(),
             reaper_keys_read: 0,
+            stop_rows: Vec::new(),
         }
+    }
+
+    /// ★ THE START OF A NEW LIFE (F8-14b; ruling PH83; the step 1 plan's §3.116 item 3 (d) and (e)), before the first tick:
+    /// each launch of an earlier life waits from `now` on, and each stop that the earlier life decided (`stops`: the rows
+    /// of its store) is ordered again. The row of a node that the launcher does not hold is over (its word came), so it
+    /// goes.
+    ///
+    /// **Example.** The orchestrator stopped a star system's computer, which hangs, and crashed in the next second. The
+    /// new orchestrator reads the stop's row and stops that computer again, so the system does not wait for ever.
+    pub fn resume(&mut self, dir: &DirectoryCore, now: UniverseTick, stops: &[NodeId]) {
+        for launch in self.launches.nodes.values_mut() {
+            launch.since = now;
+        }
+        for node in stops {
+            self.stop_node(dir, *node, now);
+            if !self.launches.stops(*node) {
+                self.stop_rows.push((rlm_stop_store_key(*node), None));
+            }
+        }
+    }
+
+    /// ★ THE WORDS OF THE LAUNCHER (F8-14b; ruling PH83; the step 1 plan's §3.116 item 3 (a) and (f)): the first call of
+    /// the lifecycle system at each tick, also where the realm manager is off. A node that a word names retires in this
+    /// call and in no other, so [`retired`](RlmReconcilerRes::retired) never changes inside a sweep.
+    /// - Its realm's row is decided by the next sweep, and the launcher's reaper asks for its keys.
+    /// - A stop is over: its row goes, and the realm can start again.
+    /// - A start that ends before its realm registered, and that nobody stopped, is a FAILED LAUNCH, at once: the streak
+    ///   grows, and the next start waits for the backoff. A launch of an earlier life is not counted.
+    ///
+    /// In the steady state the call is one empty read. ★ F8-14c (the step 1 plan's §3.117 item 3 (c)): it returns the
+    /// nodes that ended, and the lifecycle system forgets each one of them in the liveness tracker.
+    ///
+    /// **Example.** The planet's computer refuses its store and exits after 100 ms. The word comes at the next tick with the
+    /// reason, the streak is one, and the second try starts two seconds later. Before, the realm manager counted the
+    /// failure only after the launch limit.
+    pub fn hear_ended(&mut self, dir: &DirectoryCore) -> Vec<NodeId> {
+        let mut nodes = Vec::new();
+        for EndedNode { node, reason } in self.spawner.take_ended() {
+            nodes.push(node);
+            // The order of a stop took the node out already, so its word changes nothing here.
+            self.live_changed |= self.live_seen.remove(&node);
+            let _ = self.ask_next.insert(node);
+            self.ledger.note_death(dir, node);
+            let Some(launch) = self.launches.leave(node) else {
+                tracing::warn!(
+                    node = node.0,
+                    reason,
+                    "REALM SHARD ENDED with no stop: its keys go at the next sweep"
+                );
+                continue;
+            };
+            self.ledger.mark(&launch.path);
+            if launch.stage == Stage::Stopping {
+                self.stop_rows.push((rlm_stop_store_key(node), None));
+                continue;
+            }
+            // It registered in this very tick, or an earlier life started it: no failed launch of this one.
+            let registered = holder_of(dir, &launch.path) == Some(node);
+            if registered | launch.seeded {
+                continue;
+            }
+            self.count_failure(&launch.path, &reason);
+        }
+        nodes
+    }
+
+    /// One launch of `path` failed: counted, its streak longer by one, and told with the reason. LOUD, not silent: this
+    /// place used to bump the counter and throw the reason away, so a demand spawn that failed left no trace of why.
+    fn count_failure(&mut self, path: &RealmPath, reason: &str) {
+        self.spins_failed += 1;
+        let fail_streak = self.launches.fail(path);
+        tracing::warn!(
+            realm = ?path,
+            reason,
+            fail_streak,
+            spins_failed = self.spins_failed,
+            "demand spawn FAILED — the reconciler backs off and retries",
+        );
+    }
+
+    /// ★ F8-14b (the step 1 plan's §3.116 item 3 (a) and (d)): THE END OF THE LAUNCHER'S TICK: the rows of the stops for
+    /// the tick's one commit, so a restart sees a stop with the directory's revoke that goes with it or neither, and the
+    /// launcher's own work of the tick ([`RealmSpawner::send_orders`]), whose rows are the second copy of the launch
+    /// records (item 8).
+    pub fn end_tick(&mut self) -> Vec<StoreRow> {
+        let mut rows = std::mem::take(&mut self.stop_rows);
+        rows.extend(self.spawner.send_orders());
+        rows
     }
 
     /// The MAX observed launch→head-up latency (universe ticks) — the measured pod boot (RLM 5f-4). Read by
@@ -255,42 +339,265 @@ impl RlmReconcilerRes {
 
     /// ★ F8-12, (qqqqqqq)'s CURE (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE CELL OF A WAITED REALM. Where
     /// a hand-over waits for a realm (F7-7's want) and the ledger holds no cell of it (after the orchestrator's restart
-    /// the ledger is empty, D-6), the realm's lineage comes from the ledger: its own where any cell's path names it,
-    /// else its side's (its parent at the crossing) extended by its own level, as the ruler switch derives a child's
-    /// coord ([`RlmReconcilerRes::reparent`]). The cell of the realm and of each realm above it that has none is made
-    /// empty, so the want is arm C on it in the same sweep, and a dead ancestor's head is force-reaped on its own cell.
-    /// Nothing runs where `waited` is empty (the steady state); else one pass over the cells. It names no kind of thing
-    /// or of realm.
+    /// the ledger is empty, D-6), the realm's lineage comes from [`RlmReconcilerRes::lineage_of_wait`], and it is placed
+    /// as a demand is ([`RlmReconcilerRes::moved_row`], F8-14a). The cell of the realm and of each realm above it that has
+    /// none is made empty, so the want is arm C on it in the same sweep, and a dead ancestor's head is force-reaped on its
+    /// own cell. Nothing runs where `waited` is empty (the steady state). It names no kind of thing or of realm.
     ///
     /// **Example.** A player walks from System 7 into its planet, the planet's shard dies, and the orchestrator
     /// restarts. System 7's `Empty` report names System 7 again, so the planet's cell is made under System 7's lineage,
     /// and the planet starts again on a new shard.
-    pub fn cells_for_waits(&mut self, waited: &BTreeMap<RealmId, Option<RealmId>>) {
-        if waited.is_empty() {
-            return; // the steady state: no hand-over waits for a dead holder
-        }
-        let named: BTreeSet<RealmId> = waited
-            .iter()
-            .flat_map(|(realm, side)| std::iter::once(*realm).chain(*side))
-            .collect();
-        let lineages = self.ledger.lineages_of(&named);
+    pub fn cells_for_waits(
+        &mut self,
+        waited: &BTreeMap<RealmId, Option<RealmId>>,
+        dir: &DirectoryCore,
+        now: UniverseTick,
+    ) {
         for (realm, side) in waited {
-            match lineage_of_wait(&lineages, *realm, *side) {
-                Some(path) => {
-                    let made = self.ledger.ensure_chain(&path);
-                    self.want_cells_made += made;
-                    if made > 0 {
-                        tracing::info!(
-                            ?realm,
-                            ?path,
-                            made,
-                            "WANT CELL: a waited realm with no cell took its lineage from the ledger (F8-12)"
-                        );
-                    }
-                }
-                None => self.want_cells_unnamed += 1,
+            let Some(named) = self.lineage_of_wait(*realm, *side, dir) else {
+                self.want_cells_unnamed += 1;
+                continue;
+            };
+            let row = self.moved_row(&named, dir, now);
+            let path = row.as_ref().map_or(&named, RealmCoord::path);
+            let made = self.ledger.ensure_chain(path);
+            self.want_cells_made += made;
+            if made > 0 {
+                tracing::info!(
+                    ?realm,
+                    ?path,
+                    made,
+                    "WANT CELL: a waited realm with no cell took its lineage from the ledger (F8-12)"
+                );
             }
         }
+    }
+
+    /// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE OF A WAITED REALM: its own where a row's
+    /// path names it; else its side's (its parent at the crossing) extended by its own level; else, for a realm with an
+    /// exterior key, the place that the directory gives (F8-14a); else `None`.
+    ///
+    /// **Example.** The ledger names System 7 and not its planet; the planet's side is System 7, so the planet's lineage
+    /// is System 7's with the planet's level after it.
+    fn lineage_of_wait(
+        &self,
+        realm: RealmId,
+        side: Option<RealmId>,
+        dir: &DirectoryCore,
+    ) -> Option<RealmPath> {
+        let own = self.ledger.lineage_of(realm).cloned();
+        let below_side = || {
+            let above = self.ledger.lineage_of(side?)?;
+            Some(RealmPath::from_levels(
+                [above.levels(), &[level_of(realm)]].concat(),
+            ))
+        };
+        let by_key = || {
+            let _ = DirectoryKey::exterior_of(realm)?;
+            self.place_of(realm, &BTreeSet::new(), dir)
+        };
+        own.or_else(below_side).or_else(by_key)
+    }
+
+    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (a)): the place that the directory gives to `realm`, a realm with an
+    /// exterior key ([`DemandLedger::placed`]). `None` where it names none.
+    ///
+    /// The realm's level alone is enough where its parent's shard holds one realm. ★ ADDED after the review of its code:
+    /// where that shard holds more than one (an anchor), the directory does not say which of them is the parent; then the
+    /// first of `named` (the paths that the rows and the launch records name for the realm) that stands under a realm of
+    /// that shard says it. Example: one anchor holds Systems 10 and 11, and a ship crosses to it; the keep-alive of
+    /// System 11 names `System 11 / ship`, so the ship stands there.
+    fn place_of(
+        &self,
+        realm: RealmId,
+        named: &BTreeSet<RealmPath>,
+        dir: &DirectoryCore,
+    ) -> Option<RealmPath> {
+        let alone = RealmPath::from_levels(vec![level_of(realm)]);
+        let by_node = |node| self.spawner.path_of(node);
+        std::iter::once(&alone).chain(named).find_map(|path| {
+            let place = self.ledger.placed(path, dir, &by_node)?;
+            Some(place.into_owned())
+        })
+    }
+
+    /// ★ THE ROW OF A STATEMENT (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (b)): the coord of the one row that a
+    /// statement about the realm at `stated` goes into, or `None` where that is the row at `stated` itself
+    /// ([`DemandLedger::row_path`]). The place is read from the directory, never from the order of the messages, so one
+    /// realm has one row.
+    ///
+    /// Where the directory names no place, and a realm on the path has a parent's shard all the same, that realm waits in
+    /// `moving`: its row goes to its place as soon as the directory names it.
+    fn moved_row(
+        &mut self,
+        stated: &RealmPath,
+        dir: &DirectoryCore,
+        now: UniverseTick,
+    ) -> Option<RealmCoord> {
+        let (path, named) =
+            self.ledger
+                .row_path(stated, dir, &|node| self.spawner.path_of(node), &|realm| {
+                    self.spawner.paths_of(realm).into_iter().next()
+                });
+        if !named {
+            let realms = path.levels().iter().map(|level| level.to_realm_id());
+            let held = realms.filter(|realm| {
+                DirectoryKey::exterior_of(*realm).is_some_and(|key| dir.head(key).is_some())
+            });
+            for realm in held {
+                let _ = self.moving.entry(realm).or_insert(Moving {
+                    at: now,
+                    owed: false,
+                    missed: true, // no move was missed: a first row waits for its place
+                });
+            }
+        }
+        match path {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(path) => RealmCoord::from_path(path),
+        }
+    }
+
+    /// ★ A DEMAND GOES INTO THE ONE ROW OF ITS REALM (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (b)), at the
+    /// place that the directory gives ([`RlmReconcilerRes::moved_row`]). Its realm, its verb, its tick and its fence do
+    /// not change, and no demand is refused.
+    ///
+    /// **Example.** The galaxy holds a ship since tick 100, and System 7's last keep-alive of tick 101 still names
+    /// `System 7 / ship`; it goes into the row `galaxy / ship`.
+    pub fn record_demand(&mut self, demand: &RealmDemand, dir: &DirectoryCore, now: UniverseTick) {
+        let moved = self.moved_row(demand.child.path(), dir, now);
+        self.ledger.record_demand(
+            moved.as_ref().unwrap_or(&demand.child),
+            demand.verb,
+            demand.universe_tick,
+            demand.parent_fence,
+        );
+    }
+
+    /// ★ THE ROWS AND THE LAUNCH RECORDS OF A REALM FOLLOW THE DIRECTORY (F8-14a; ruling PH83; the step 1 plan's §3.115
+    /// item 3 (c)). The holder of a realm's exterior key is its parent's shard, so the directory names each realm whose
+    /// place can be new ([`DirectoryCore::take_moved_exteriors`]): after a crossing, a re-home, or a grant to a new
+    /// parent, and once after a restart for every one. Each such realm waits in `moving` and is tried at each tick:
+    /// - it LANDS where the directory names its place: each path of the realm that is not its place, in the ledger or in a
+    ///   launch record, moves there with everything under it ([`RlmReconcilerRes::move_realms`]);
+    /// - it ENDS with nothing to do where its key lost its holder (the next holder names it again), or where no commit
+    ///   moved it and nothing here names it (a parked hull that no shard runs);
+    /// - else it waits, and its first miss is counted (`reparents_unresolved`).
+    ///
+    /// Returns one note for the gateways for each realm that landed, where a commit moved it or something here stood
+    /// elsewhere: its place, its parent's shard, and the tick of the change (a gateway refuses a note that is older than
+    /// the one that it holds). In the steady state the call is one empty read.
+    ///
+    /// ★ ADDED after the review of its code: a note waits in this process's memory until its gateway has it, so a crash
+    /// can lose it, and nothing else tells a gateway where a hull went. So the first call after a restart owes one note for
+    /// each realm that a shard runs (its own key has a holder, or a launch record names it); a gateway that heard it
+    /// before changes nothing. A parked hull that no shard runs has nobody aboard, and it is told to nobody.
+    ///
+    /// **Example.** A ship crosses from System 7 into the galaxy at tick 100. In that tick the rows and the launch records
+    /// of the ship and of the small ship in its bay go under the galaxy, and each gateway hears where the ship is.
+    pub fn settle_moves(
+        &mut self,
+        dir: &mut DirectoryCore,
+        now: UniverseTick,
+    ) -> Vec<ExteriorMoved> {
+        for (realm, how) in dir.take_moved_exteriors() {
+            let owed = match how {
+                ExteriorChange::Granted => false,
+                ExteriorChange::Committed => true,
+                ExteriorChange::Restored => {
+                    let holds = dir.head(DirectoryKey::Realm(realm)).is_some();
+                    holds | !self.spawner.paths_of(realm).is_empty()
+                }
+            };
+            let older = self.moving.get(&realm).is_some_and(|moving| moving.owed);
+            let moving = Moving {
+                at: now,
+                owed: owed | older,
+                missed: false,
+            };
+            let _ = self.moving.insert(realm, moving);
+        }
+        let mut landed: BTreeMap<RealmId, RealmPath> = BTreeMap::new();
+        let mut told = Vec::new();
+        for (realm, mut moving) in std::mem::take(&mut self.moving) {
+            let parent = DirectoryKey::exterior_of(realm)
+                .and_then(|key| dir.head(key))
+                .map(|record| record.authority.node());
+            let mut paths = self.spawner.paths_of(realm);
+            paths.extend(self.ledger.paths_of(realm).cloned());
+            if parent.is_none() | (paths.is_empty() & !moving.owed) {
+                continue; // it ends: no parent holds it, or nothing here names it
+            }
+            let Some((place, parent_node)) = self.place_of(realm, &paths, dir).zip(parent) else {
+                if !moving.missed {
+                    self.reparents_unresolved += 1;
+                    tracing::warn!(
+                        ?realm,
+                        ?parent,
+                        "REPARENT WAITS: the directory does not name the place of the realm's parent yet (F8-14a)"
+                    );
+                }
+                moving.missed = true;
+                let _ = self.moving.insert(realm, moving);
+                continue;
+            };
+            let elsewhere = paths.iter().any(|path| *path != place);
+            if moving.owed | elsewhere {
+                tracing::info!(
+                    ?realm,
+                    ?place,
+                    ?parent_node,
+                    "REPARENTED: the realm moved house"
+                );
+                told.push(ExteriorMoved {
+                    child: RealmCoord::from_path(place.clone()).expect("a place has a leaf"),
+                    parent_node,
+                    at: moving.at,
+                });
+            }
+            if elsewhere {
+                let _ = landed.insert(realm, place);
+            }
+        }
+        self.reparents_applied += told.len() as u64;
+        self.move_realms(&landed);
+        told
+    }
+
+    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (c)): everything here that stands at an old path of a realm of `landed`,
+    /// or under it, stands at the realm's new place from now on: the rows, the launches in flight, the streaks of the
+    /// failed launches, and the launcher's records. Two that meet become one: the launches join, and the longer streak
+    /// stays. The cost is the rows and the records that move, and one pass over the launches in flight.
+    fn move_realms(&mut self, landed: &BTreeMap<RealmId, RealmPath>) {
+        if landed.is_empty() {
+            return; // the steady state
+        }
+        self.ledger.move_realms(landed);
+        for path in self.launches.move_realms(landed) {
+            self.ledger.mark(&path);
+        }
+        self.spawner.move_realms(landed);
+    }
+
+    /// ★ THE HARNESS'S CHECK (F8-14a; the step 1 plan's §3.115 item 3 (g)): [`DemandLedger::one_row_each`] on this realm
+    /// manager, with the realms that wait for their place. ★ EXTENDED after the review of its code: each launch in flight,
+    /// each streak and each launch record of a realm with an exterior key stands at its place too. One pass over the rows
+    /// and the directory: never asked in the game.
+    #[must_use]
+    pub fn one_row_each(&self, dir: &DirectoryCore) -> bool {
+        let by_node = |node| self.spawner.path_of(node);
+        let waits = |realm| self.moving.contains_key(&realm);
+        let launches = &self.launches;
+        let counted = launches.minted.keys().chain(launches.fail_streak.keys());
+        let recorded = dir
+            .entries()
+            .filter_map(|(key, _)| key.exterior_realm())
+            .flat_map(|realm| self.spawner.paths_of(realm));
+        let elsewhere = counted
+            .cloned()
+            .chain(recorded)
+            .find(|path| !self.ledger.stands(path, dir, &by_node, &waits));
+        self.ledger.one_row_each(dir, &by_node, &waits) & elsewhere.is_none()
     }
 
     /// Read the demand ledger (the reconcile system + tests).
@@ -328,52 +635,6 @@ impl RlmReconcilerRes {
             .retain(|t| still.contains(t));
     }
 
-    /// ★ A CHILD MOVED HOUSE (the ruler switch, slice 4): an exterior crossing committed, `child` is
-    /// now `to_realm`'s child. ★ So is a hull that its re-home brought back (F4). Each of its demand cells goes
-    /// under its new path (the coord the new
-    /// parent's own cell gives, plus the child's level) and its launch record rewritten, so a restart
-    /// rehydrates it under its true parent and the old cell is not desired for ever. Counted rather
-    /// than assumed when the new parent has no cell here or the child has no live node.
-    pub fn reparent(
-        &mut self,
-        child: RealmId,
-        to_realm: RealmId,
-        dir: &DirectoryCore,
-    ) -> Option<RealmCoord> {
-        let tracked = self.ledger.coord_of_realm(child);
-        let parent = self.ledger.coord_of_realm(to_realm);
-        let node = dir
-            .head(DirectoryKey::Realm(child))
-            .map(|r| r.authority.node());
-        let (Some(_), Some(parent), Some(node)) = (tracked, parent, node) else {
-            self.reparents_unresolved += 1;
-            tracing::warn!(
-                ?child,
-                ?to_realm,
-                "REPARENT UNRESOLVED: no cell for the child, no cell for the new parent, or no live node",
-            );
-            return None;
-        };
-        let coord = parent.child(vd_core::worldgen::level_of(child));
-        self.ledger.rekey(&coord);
-        if let Err(e) = self.spawner.reparent_realm(node, &coord) {
-            tracing::warn!(
-                ?child,
-                ?node,
-                ?e,
-                "REPARENT: the launch record could not be rewritten"
-            );
-        }
-        self.reparents_applied += 1;
-        tracing::info!(
-            ?child,
-            ?to_realm,
-            ?node,
-            "REPARENTED: the child's cell and launch record moved house"
-        );
-        Some(coord)
-    }
-
     /// ★ THE PEER BOOK: where a node this reconciler's spawner launched listens (`None` for a stranger).
     #[must_use]
     pub fn addr_of(&self, node: NodeId) -> Option<([u8; 16], u16)> {
@@ -386,27 +647,46 @@ impl RlmReconcilerRes {
         &self.tuning
     }
 
-    /// The launcher's own answer now: its live demand-spawned nodes (RLM 5f-4c). It costs one probe of each child, so
-    /// the sweep asks it once and publishes what it saw ([`live_nodes_seen`](RlmReconcilerRes::live_nodes_seen)).
-    #[must_use]
-    pub fn live_nodes(&self) -> std::collections::BTreeSet<NodeId> {
-        self.spawner.live_nodes()
-    }
-
-    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set as the last sweep read it,
-    /// with that sweep's own mints and kills. Each sweep republishes it into
-    /// [`DynamicClockPeers`](crate::orchestrator::DynamicClockPeers), so a spawned shard receives the `ClockSync`
-    /// broadcast (and therefore syncs, then authors and demands its own children), and a sweep asks the launcher once.
+    /// ★ The launched nodes that run or start (F8-9, ruling PH82; F8-14b, ruling PH83; the step 1 plan's §3.116 item 3
+    /// (g)): the realm manager's own set, which its starts, its stops and the launcher's words keep. The lifecycle system
+    /// copies it into [`DynamicClockPeers`](crate::orchestrator::DynamicClockPeers) where it changed, so a spawned shard
+    /// receives the `ClockSync` broadcast (and therefore syncs, then authors and demands its own children).
     #[must_use]
     pub fn live_nodes_seen(&self) -> &BTreeSet<NodeId> {
         &self.live_seen
     }
 
-    /// The launcher's own truth about a node it minted: retired means gone for good (see
-    /// `RealmSpawner::retired`). The lease reaper reads this beside the liveness latch.
+    /// A NODE THAT IS GONE FOR GOOD by this orchestrator's own act or by the launcher's word: its process ended
+    /// (`RealmSpawner::retired`), or its stop is ordered (F8-14b, the step 1 plan's §3.116 item 3 (a)). So a stopped
+    /// shard reads dead from the order on, for the reapers, for the kernel and for a hand-over that waits for it; only
+    /// its realm's next start waits for the word. The lease reaper reads this beside the liveness latch.
     #[must_use]
     pub fn retired(&self, node: NodeId) -> bool {
+        self.spawner.retired(node) | self.launches.stops(node)
+    }
+
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): THE LAUNCHER'S CERTAIN WORD about `node`: it started
+    /// the node, and the node's process ended ([`RealmSpawner::retired`]). A node whose stop is ordered and whose process
+    /// still closes is not ended.
+    #[must_use]
+    pub fn ended(&self, node: NodeId) -> bool {
         self.spawner.retired(node)
+    }
+
+    /// ★ F8-14c (the step 1 plan's §3.117 item 3 (a)): whether the holder `node` is gone, as the sweep reads it
+    /// ([`Holders::gone`]), for the realms that a hand-over waits for.
+    fn gone(&self, node: NodeId, wire: &WireDeaths<'_>) -> bool {
+        let holders = Holders {
+            spawner: &*self.spawner,
+            launches: &self.launches,
+            wire,
+        };
+        holders.gone(node)
+    }
+
+    /// Whether the live set changed since the last call: the clock's peers are copied only then (F8-14b).
+    fn take_live_change(&mut self) -> bool {
+        std::mem::take(&mut self.live_changed)
     }
 
     /// Set the crash-recovery quiesce watermark (slice 3e boot path): teardown is blocked until `now`
@@ -425,39 +705,76 @@ impl RlmReconcilerRes {
     /// Slice 3d — the ONLY impure step: run the pure kernel decision, apply its ledger delta, then EXECUTE
     /// each action against the [`RealmSpawner`] (spawn / kill / force-reap), reconcile the launch
     /// bookkeeping, and refresh the gauges. `dir` is the live directory (read for heads, staged for revoke
-    /// — the caller commits it in the group-commit barrier, slice 3e); `liveness_dead` is the
-    /// orchestrator's `is_latched_dead`. Deterministic given identical inputs (the pure kernel decides;
+    /// — the caller commits it in the group-commit barrier, slice 3e); `wire` is what the orchestrator's liveness
+    /// tracker says about a holder (★ F8-14c). Deterministic given identical inputs (the pure kernel decides;
     /// this only executes).
     ///
     /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): `owned` states each key that a live hand-over names
     /// (the saga runtime's index); the launcher's reaper leaves such a key to its hand-over.
+    ///
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b) and (c)): the sweep decides only what changed. Each
+    /// event marks its realms before the decision: a node that the launcher named as ended
+    /// ([`hear_ended`](RlmReconcilerRes::hear_ended)), a realm head that changed its holder (the directory names it), and,
+    /// before this call, each node whose latch changed ([`note_death`](RlmReconcilerRes::note_death)). The ledger marks
+    /// its own changes, and it reads the arrival set and the tests of time itself.
     pub fn reconcile_and_drive(
         &mut self,
         dir: &mut DirectoryCore,
-        liveness_dead: &dyn Fn(NodeId) -> bool,
+        wire: &WireDeaths<'_>,
         owned: &dyn Fn(DirectoryKey) -> bool,
         now: UniverseTick,
         arriving: &BTreeSet<RealmId>,
     ) {
-        let left = self.read_live();
-        self.find_retired(dir, &left);
+        self.find_retired(dir);
         self.reap_retired_heads(dir, owned);
+        self.ledger.note_heads(dir);
         // ★ DEAD IS THE LATCH **OR** THE LAUNCHER'S OWN LEDGER (foundation slice 5, 2026-09-06). The
         // latch needs frames to fail; a shard that died with this orchestrator's pod has no address,
         // gets no frames, and would hold its head "running" forever. `RealmSpawner::retired` is the
-        // launcher's truth about a node it minted. Bitwise `|`: both operands covered (HR5).
-        let spawner = &*self.spawner;
-        let dead = |node: NodeId| liveness_dead(node) | spawner.retired(node);
-        let (actions, delta) = reconcile(
-            &self.ledger,
+        // launcher's truth about a node it minted. ★ F8-14b: a node whose stop is ordered reads dead from the order on, as
+        // [`RlmReconcilerRes::retired`] says. ★ F8-14c, F8-15a: and the latch counts only past D-3's horizon, whoever
+        // started the node ([`Holders::gone`]).
+        let holders = Holders {
+            spawner: &*self.spawner,
+            launches: &self.launches,
+            wire,
+        };
+        let dead = |node: NodeId| holders.gone(node);
+        let facts = SweepFacts {
             dir,
-            &dead,
-            self.launches.live(),
-            &self.tuning,
+            dead: &dead,
+            launches: self.launches.live(),
+            tuning: &self.tuning,
             now,
-            self.rlm_quiesced_until,
+            quiesced_until: self.rlm_quiesced_until,
             arriving,
+        };
+        let corrections = self.ledger.pace_counts().corrections;
+        let answer = self.ledger.reconcile_paced(&facts);
+        // ★ F8-9b, THE CHECK (item 3 (e)): a build with debug assertions compares the sweep with its specification.
+        debug_assert_eq!(
+            answer,
+            reconcile(
+                &self.ledger,
+                dir,
+                &dead,
+                self.launches.live(),
+                &self.tuning,
+                now,
+                self.rlm_quiesced_until,
+                arriving,
+            ),
+            "the paced sweep gives the answer of `reconcile` (a difference shows an event that marked no path)"
         );
+        let (actions, delta) = answer;
+        let corrected = self.ledger.pace_counts().corrections - corrections;
+        if corrected > 0 {
+            tracing::warn!(
+                corrected,
+                "REALM SWEEP CORRECTED: the audit changed a decision with no event (F8-9b); the realm was late by at \
+                 most one round of the audit"
+            );
+        }
         // Count the shield BY NAME every sweep it is load-bearing — the cure for this subsystem's
         // history of guarantees that held silently and then stopped holding just as silently. The
         // gauge is this sweep's count; the total is monotone, so a wedged hand-off is a climbing
@@ -465,6 +782,9 @@ impl RlmReconcilerRes {
         self.arrival_shield_gauge = delta.arrival_shielded.len() as u64;
         self.arrival_shield_vetoes += self.arrival_shield_gauge;
         self.ledger.apply_delta(&delta);
+        for path in &delta.retire {
+            let _ = self.launches.fail_streak.remove(path); // ★ F8-14a: a streak goes with its row
+        }
         // ★ F7-8 (ruling PH73; the step 1 plan's §3.103 item 3 (a)): each holder whose realm head a force-reap of this
         // sweep revoked. Empty in the steady state.
         let mut reaped: BTreeSet<NodeId> = BTreeSet::new();
@@ -475,15 +795,28 @@ impl RlmReconcilerRes {
                     self.exec_kill(dir, &path, node, fence, now);
                 }
                 LifecycleAction::ForceReap { path, node, fence } => {
-                    if self.exec_force_reap(dir, &path, node, fence) {
+                    if self.exec_force_reap(dir, &path, node, fence, now) {
                         let _ = reaped.insert(node);
                     }
                 }
             }
         }
         self.revoke_force_reaped_keys(dir, &reaped, owned);
-        self.reconcile_launches(dir, now);
-        self.update_gauges(dir, liveness_dead, now, arriving);
+        self.reconcile_launches(dir, wire.latched, now);
+        self.update_gauges(dir, wire, now, arriving);
+        // ★ F8-14b, THE CHECK (the step 1 plan's §3.116 item 3 (g)): one read of the launcher's memory, which a build of
+        // the game never makes.
+        debug_assert_eq!(
+            self.live_seen,
+            self.spawner.live_nodes(),
+            "the realm manager's live set is the launcher's (a difference shows a start or a stop past the realm manager)"
+        );
+    }
+
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): the latch of `node` was set or cleared: the next
+    /// sweep decides each realm that it holds again.
+    pub fn note_death(&mut self, dir: &DirectoryCore, node: NodeId) {
+        self.ledger.note_death(dir, node);
     }
 
     /// Execute a `SpinUp` — with an exponential backoff on the per-coord failure streak so a transient
@@ -509,12 +842,16 @@ impl RlmReconcilerRes {
         self.ledger.mark_spawned(coord, now);
         match self.spawner.spawn_realm(coord, now) {
             Ok(node) => {
-                self.launches
-                    .minted
-                    .entry(path.clone())
-                    .or_default()
-                    .insert(node, now);
-                let _ = self.live_seen.insert(node); // ★ F8-9: the sweep's own mint is live
+                let launch = Launch {
+                    path,
+                    stage: Stage::Starting,
+                    since: now,
+                    seeded: false,
+                    told: false,
+                };
+                self.launches.enter(node, launch);
+                let _ = self.live_seen.insert(node);
+                self.live_changed = true;
                 // ★ THE STREAK IS NOT CLEARED HERE, AND THAT IS THE FIX (owner ruling 2026-08-24 —
                 // slice S1's third part).
                 //
@@ -526,40 +863,46 @@ impl RlmReconcilerRes {
                 // refuse — which is exactly what the rest of this slice built.
                 //
                 // A launch is proven by the realm's HEAD appearing in the directory, so the streak is
-                // cleared THERE (see `reconcile_launches`), and a child that dies without ever getting
-                // a head is counted as the failure it is.
+                // cleared THERE (see `reconcile_launches`), and a child that ends without ever getting
+                // a head is counted as the failure it is (see `hear_ended`).
             }
-            Err(e) => {
-                self.spins_failed += 1;
-                let streak = self.launches.fail_streak.entry(path.clone()).or_default();
-                *streak += 1;
-                // LOUD, not silent. This arm used to be `Err(_)` — it bumped the counter and threw the
-                // reason away, so a demand spawn that failed left NO trace of WHY. `SpawnError`
-                // carries a full `LaunchFailed { reason }` (the launcher already names the child's log
-                // and the likely cause), and discarding it is what made the standing 1-in-8 fly-out
-                // spawn failure undiagnosable: the gate could say a spawn failed but nothing could say
-                // what happened. Nothing in this file is worth knowing silently.
-                tracing::warn!(
-                    realm = ?path,
-                    error = %e,
-                    fail_streak = *streak,
-                    spins_failed = self.spins_failed,
-                    "demand spawn FAILED — the reconciler backs off and retries",
-                );
-            }
+            Err(refused) => self.count_failure(&path, &refused.to_string()),
         }
     }
 
-    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (b) and (e)): the launcher stops `node` (a kill or a
-    /// force-reap of this sweep). A node that the launcher stopped leaves the live set of the sweep, so the clock's
-    /// peers do not name it. It may still hold another key (a hull parked in its realm), so the next sweep asks the
-    /// launcher about it, and the reaper takes that key. A node that the launcher does not run (an anchor, a node that
-    /// is gone already) changes nothing.
-    fn end_node(&mut self, node: NodeId) {
-        if self.spawner.kill_realm(node).is_ok() {
-            let _ = self.live_seen.remove(&node);
-            let _ = self.ask_next.insert(node);
-        }
+    /// ★ THE STOP OF A LAUNCHED SHARD (F8-9, ruling PH82; F8-14b, ruling PH83; the step 1 plan's §3.116 item 3 (d)): the
+    /// launcher stops `node`, and from here on the node reads dead ([`retired`](RlmReconcilerRes::retired)):
+    /// - it leaves the live set, so the clock's peers do not name it;
+    /// - each realm that it still holds is decided by the next sweep, and the launcher's reaper takes its other keys (a
+    ///   hull parked in its realm);
+    /// - ★ it is a LAUNCH IN FLIGHT again until the word of its end, so no second shard of its realm starts beside it;
+    /// - ★ the stop is a row of the orchestrator's store until that word, so a restart orders it again.
+    ///
+    /// A node that the launcher does not hold (an anchor, a node that ended) and a node whose stop is ordered already
+    /// change nothing.
+    ///
+    /// **Example.** The planet's last player leaves. The sweep stops the planet's computer and revokes the planet's key
+    /// in one commit; the computer closes its store for 11 seconds, and a new one can start only after that.
+    fn stop_node(&mut self, dir: &DirectoryCore, node: NodeId, now: UniverseTick) {
+        let record = self.spawner.path_of(node);
+        let Some(path) = record.filter(|_| self.spawner.kill_realm(node).is_ok()) else {
+            return;
+        };
+        let _ = self.live_seen.remove(&node);
+        self.live_changed = true;
+        let _ = self.ask_next.insert(node);
+        self.ledger.note_death(dir, node);
+        self.ledger.mark(&path);
+        let launch = Launch {
+            path,
+            stage: Stage::Stopping,
+            since: now,
+            seeded: false,
+            told: false,
+        };
+        self.launches.enter(node, launch);
+        self.stop_rows
+            .push((rlm_stop_store_key(node), Some(encode(&node))));
     }
 
     /// Execute a `Kill` — tear down the pod (idempotent: any `SpawnError` converges) then revoke the head.
@@ -573,10 +916,9 @@ impl RlmReconcilerRes {
         fence: Fence,
         now: UniverseTick,
     ) {
-        self.end_node(node);
+        self.stop_node(dir, node, now);
         if apply_revoke(dir, path, fence) {
             self.ledger.mark_reaped(path, now);
-            self.launches.minted.remove(path);
             self.teardowns_reaped += 1;
         }
     }
@@ -606,7 +948,7 @@ impl RlmReconcilerRes {
         let holders = std::mem::take(&mut self.retired_holding);
         let (attempts, read) = revoke_holder_keys(dir, &holders, owned);
         self.reaper_keys_read += read;
-        self.retired_heads_reaped += self.settle_revoked_keys(attempts);
+        self.retired_heads_reaped += count_revoked(&attempts);
         // A node keeps its place while it holds a key that a live hand-over owns (or that a lock kept).
         self.retired_holding = holders
             .into_iter()
@@ -614,38 +956,24 @@ impl RlmReconcilerRes {
             .collect();
     }
 
-    /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the launcher's live set, read once at the start of
-    /// each sweep. Returns each node that left it since the sweep before: such a node has retired (or a caller outside
-    /// the sweep stopped it).
-    fn read_live(&mut self) -> Vec<NodeId> {
-        let live = self.spawner.live_nodes();
-        let left = self.live_seen.difference(&live).copied().collect();
-        self.live_seen = live;
-        left
-    }
-
     /// ★ F8-9, THE LAUNCHER'S REAPER FINDS EACH RETIREMENT ONCE (ruling PH82; the step 1 plan's §3.112 item 3 (b)). A
-    /// node that the launcher minted and that runs no more never runs again (`RealmSpawner::retired`), so the launcher
-    /// is asked only where a retirement can be new:
-    /// - about each node that left its live set since the sweep before (`left`);
-    /// - about each node that a kill of the sweep before ended (`ask_next`);
-    /// - about each node that took a realm key or a hull key since the sweep before
+    /// node that is gone for good ([`retired`](RlmReconcilerRes::retired)) never runs again, so it is looked at only where
+    /// a retirement can be new:
+    /// - each node whose stop was ordered or whose process ended by a word since the sweep before (`ask_next`);
+    /// - each node that took a realm key or a hull key since the sweep before
     ///   ([`DirectoryCore::take_gained`]): a late commit can move a key to a node that already retired, and a restored
     ///   directory names each holder there, so the first sweep of a new orchestrator asks about each node of an
     ///   earlier life.
     ///
     /// Each one found retired that holds such a key joins `retired_holding`. In the steady state nothing is asked.
     ///
-    /// **Example.** The galaxy's computer dies, and its process is gone. At the next sweep the galaxy's node is not in
-    /// the live set, the launcher says that it retired, and the reaper reads the galaxy's realm key and the keys of the
-    /// hulls in the galaxy, and no other key.
-    fn find_retired(&mut self, dir: &mut DirectoryCore, left: &[NodeId]) {
+    /// **Example.** The galaxy's computer dies, and its process is gone. The launcher's word names the galaxy's node, and
+    /// the reaper reads the galaxy's realm key and the keys of the hulls in the galaxy, and no other key.
+    fn find_retired(&mut self, dir: &mut DirectoryCore) {
         let mut asked = std::mem::take(&mut self.ask_next);
         asked.append(&mut dir.take_gained());
-        asked.extend(left.iter().copied());
-        let spawner = &*self.spawner;
         for node in asked {
-            if spawner.retired(node) & dir.reapable_keys_of(node).next().is_some() {
+            if self.retired(node) & dir.reapable_keys_of(node).next().is_some() {
                 let _ = self.retired_holding.insert(node);
             }
         }
@@ -673,30 +1001,13 @@ impl RlmReconcilerRes {
             return;
         }
         let (attempts, _read) = revoke_holder_keys(dir, reaped, owned);
-        self.force_reap_keys_revoked += self.settle_revoked_keys(attempts);
-    }
-
-    /// The record keeping of a revoke of a dead holder's keys, for the launcher's reaper and for F7-8's force-reap
-    /// ([`revoke_force_reaped_keys`](RlmReconcilerRes::revoke_force_reaped_keys)): it returns the count of the keys
-    /// revoked, and for each realm key that the revoke tried, the launch that put the head up is over, so its minted entry
-    /// goes (as a `ForceReap` does), or the pending-launch guard would hold the re-spawn for a whole launch TTL. A refused
-    /// revoke stands until a later sweep.
-    fn settle_revoked_keys(&mut self, attempts: Vec<(DirectoryKey, RevokeOutcome)>) -> u64 {
-        let mut revoked = 0;
-        for (key, outcome) in attempts {
-            revoked += u64::from(outcome == RevokeOutcome::Revoked);
-            if let DirectoryKey::Realm(rid) = key {
-                self.launches
-                    .minted
-                    .retain(|path, _| path.realm_id() != Some(rid));
-            }
-        }
-        revoked
+        self.force_reap_keys_revoked += count_revoked(&attempts);
     }
 
     /// Execute a `ForceReap` (BUG-A zombie) — kill the corpse (idempotent) + force-revoke the stale head so
-    /// it stops reading "running". The ledger cell is kept: if still demanded the next sweep re-spawns a
-    /// FRESH incarnation (monotone ids never resurrect the dead one); else it retires. ★ F7-8 (ruling PH73; the step 1
+    /// it stops reading "running". The ledger cell is kept: if still demanded a later sweep re-spawns a
+    /// FRESH incarnation (monotone ids never resurrect the dead one), as soon as no process of the old one runs (F8-14b);
+    /// else it retires. ★ F7-8 (ruling PH73; the step 1
     /// plan's §3.103 item 3 (a)): returns whether the head is gone (revoked, or no record left), which puts the holder's
     /// other keys into the sweep's revoke; a refused revoke (a lock) keeps them with the head.
     fn exec_force_reap(
@@ -705,95 +1016,153 @@ impl RlmReconcilerRes {
         path: &RealmPath,
         node: NodeId,
         fence: Fence,
+        now: UniverseTick,
     ) -> bool {
         self.force_reaps += 1;
-        self.end_node(node);
-        let landed = apply_revoke(dir, path, fence);
-        self.launches.minted.remove(path);
-        landed
+        self.stop_node(dir, node, now);
+        self.ledger.mark(path); // a refused revoke is tried again at the next sweep
+        apply_revoke(dir, path, fence)
     }
 
-    /// Drain the launch bookkeeping (BUG-B). A minted node is kept ONLY while its realm has no head yet AND
-    /// it is EITHER still live per the spawner OR within the launch-TTL grace (a real pod may still be
-    /// registering — the mem twin registers instantly, but a k8s pod takes a moment). It is dropped once
-    /// the head appears (launch succeeded) or it has neither shown up nor stayed live past the TTL (a
-    /// silent async failure) — so a `SpinUp` re-fires for a genuinely-dead launch but never double-spawns a
-    /// still-pending one. Bitwise operators (no short-circuit false-arm, HR5).
-    fn reconcile_launches(&mut self, dir: &DirectoryCore, now: UniverseTick) {
-        // ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the live set that this sweep read once.
-        let live = &self.live_seen;
-        let ttl = self.tuning.launch_ttl_ticks;
-        let mut observed_boot = self.boot_ticks_observed_max;
-        // Split the borrow so the streak can be written while the minted set is walked — the two live in
-        // one struct and this loop must now touch both.
-        let LaunchLedger {
-            minted,
-            seeded,
-            fail_streak,
-        } = &mut self.launches;
-        for (path, nodes) in &mut *minted {
-            let rid = path
-                .realm_id()
-                .expect("a lifecycle realm path is non-empty");
-            let head_up = dir.head(DirectoryKey::Realm(rid)).is_some();
-            if head_up {
-                // THE ONLY PROOF A LAUNCH WORKED: the realm registered. Clearing the streak here rather
-                // than at the fork is what stops a child that starts and dies from looking like a
-                // success (see `exec_spinup`).
-                fail_streak.remove(path);
-                // RLM 5f-4: the head appeared — the launch→head-up latency (now - mint tick) is the MEASURED
-                // pod boot. Fold the max over the draining minted nodes into the monotone gauge so 5f-4j can
-                // tune the launch-TTL from real cluster boots. (These nodes drain in the retain below.)
-                for (node, minted_at) in nodes.iter() {
-                    // A re-seeded launch's mint tick is pre-crash: not a boot this process saw.
-                    if !seeded.contains(node) {
-                        observed_boot = observed_boot.max(now.0.saturating_sub(minted_at.0));
-                    }
-                }
-            }
-            nodes.retain(|node, minted_at| {
-                let within_ttl = now.0.saturating_sub(minted_at.0) < ttl;
-                let alive = live.contains(node);
-                // A CHILD THAT DIED WITHOUT EVER REGISTERING IS A FAILED LAUNCH, and it must be counted
-                // as one or nothing ever backs off. Distinguished from the two innocent cases by the
-                // three facts already in hand: no head appeared, the process is gone, and it has had
-                // longer than the launch window to get there.
-                let died_before_registering = !head_up & !alive & !within_ttl;
-                if died_before_registering {
-                    *fail_streak.entry(path.clone()).or_default() += 1;
-                }
-                !head_up & (alive | within_ttl)
-            });
-        }
-        self.boot_ticks_observed_max = observed_boot;
-        minted.retain(|_, nodes| !nodes.is_empty());
-        seeded.retain(|node| minted.values().any(|nodes| nodes.contains_key(node)));
-    }
-
-    /// Refresh the observability gauges (desired + running realm counts among tracked cells) using the
-    /// public kernel predicates — not a second decision. Branchless (`u64::from(bool)`, HR5).
-    fn update_gauges(
+    /// ★ THE LAUNCHES IN FLIGHT AFTER A SWEEP (F8-14b; ruling PH83; the step 1 plan's §3.116 item 3 (d) and (e)), one head
+    /// lookup for each one. Where the realm's head names:
+    /// - THE SHARD ITSELF: the launch is over. This is THE ONLY PROOF THAT A LAUNCH WORKED, so the streak of the failed
+    ///   ones ends here, and the time since the order is the measured boot (RLM 5f-4; `launch_ttl_ticks` is tuned from
+    ///   it), except for a launch of an earlier life, whose order this life did not see.
+    /// - ANOTHER SHARD THAT RUNS: this one is a second shard of the realm, and it is stopped (D-PHYS-1 (uuuuuuuu)). Before,
+    ///   it was forgotten: it held its process, its record and its place among the clock's peers for ever.
+    /// - NOBODY, or a holder that is dead or latched (`liveness_dead`): it waits on. ★ F8-14c, F8-15a: beside a holder
+    ///   that is latched and still inside D-3's horizon it waits too, and it takes the realm when the holder's key
+    ///   goes. A shard whose stop is ordered waits for its word and for nothing else.
+    ///
+    /// A wait that passes its bound (`launch_ttl_ticks` for a start, `stop_ttl_ticks` for a stop) is counted and told
+    /// once, loud. Nothing else happens: only the word says that a process ended, so no second shard ever starts on a
+    /// guess. In the steady state nothing is in flight.
+    fn reconcile_launches(
         &mut self,
         dir: &DirectoryCore,
         liveness_dead: &dyn Fn(NodeId) -> bool,
         now: UniverseTick,
+    ) {
+        let (mut registered, mut seconds, mut late) = (Vec::new(), Vec::new(), Vec::new());
+        for (node, launch) in &self.launches.nodes {
+            let starts = launch.stage == Stage::Starting;
+            let holder = holder_of(dir, &launch.path).filter(|_| starts);
+            let second = holder.is_some_and(|h| !(liveness_dead(h) | self.retired(h)));
+            let bound = match launch.stage {
+                Stage::Starting => self.tuning.launch_ttl_ticks,
+                Stage::Stopping => self.tuning.stop_ttl_ticks,
+            };
+            if holder == Some(*node) {
+                registered.push(*node);
+            } else if second {
+                seconds.push(*node);
+            } else if !launch.told & (now.0.saturating_sub(launch.since.0) >= bound) {
+                late.push(*node);
+            }
+        }
+        for node in registered {
+            let launch = self.launches.leave(node).expect("a launch in flight");
+            self.ledger.mark(&launch.path);
+            let _ = self.launches.fail_streak.remove(&launch.path);
+            if !launch.seeded {
+                let boot = now.0.saturating_sub(launch.since.0);
+                self.boot_ticks_observed_max = self.boot_ticks_observed_max.max(boot);
+            }
+        }
+        for node in seconds {
+            tracing::warn!(
+                node = node.0,
+                "A SECOND SHARD OF A REALM that another shard holds: stopped (F8-14b)"
+            );
+            self.stop_node(dir, node, now);
+        }
+        for node in late {
+            let launch = self.launches.nodes.get_mut(&node).expect("in flight");
+            launch.told = true;
+            self.launches_overdue += 1;
+            tracing::error!(
+                node = node.0,
+                realm = ?launch.path,
+                stage = ?launch.stage,
+                since = launch.since.0,
+                "LAUNCHER OVERDUE: this shard has not registered, or its process has not ended, in its time; its realm \
+                 waits for it, and nothing starts beside it (F8-14b)"
+            );
+        }
+    }
+
+    /// Refresh the observability gauges (the counts of the desired and of the running realms among the tracked cells)
+    /// after the sweep's actions. ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (a)): the ledger keeps the
+    /// counts of its last decisions, and this corrects them over the marked rows alone; a build with debug assertions
+    /// compares them with one pass over every row ([`gauge_pass`]).
+    fn update_gauges(
+        &mut self,
+        dir: &mut DirectoryCore,
+        wire: &WireDeaths<'_>,
+        now: UniverseTick,
         arriving: &BTreeSet<RealmId>,
     ) {
-        let mut desired = 0u64;
-        let mut running = 0u64;
-        let spawner = &*self.spawner;
-        let dead = |node: NodeId| liveness_dead(node) | spawner.retired(node);
-        for (_path, cell) in self.ledger.iter() {
-            let head = dir.head(DirectoryKey::Realm(cell.coord.lowered()));
-            let rl = running_live(head, &dead);
-            running += u64::from(rl);
-            // The same three arms the decision uses — a gauge that disagreed with the decision would
-            // be worse than no gauge.
-            let arrival = arriving.contains(&cell.coord.lowered());
-            desired += u64::from(desired_alive(cell, now, &self.tuning, rl, arrival));
-        }
-        self.desired_gauge = desired;
-        self.running_gauge = running;
+        self.ledger.note_heads(dir);
+        let holders = Holders {
+            spawner: &*self.spawner,
+            launches: &self.launches,
+            wire,
+        };
+        let dead = |node: NodeId| holders.gone(node);
+        let facts = SweepFacts {
+            dir,
+            dead: &dead,
+            launches: self.launches.live(),
+            tuning: &self.tuning,
+            now,
+            quiesced_until: self.rlm_quiesced_until,
+            arriving,
+        };
+        let gauges = self.ledger.gauges(&facts);
+        debug_assert_eq!(
+            gauges,
+            gauge_pass(&self.ledger, &facts),
+            "the ledger's counts are those of one pass over every row (F8-9b)"
+        );
+        (self.desired_gauge, self.running_gauge) = gauges;
+    }
+}
+
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (a)): WHAT THE WIRE SAYS ABOUT A HOLDER, as a sweep reads it.
+pub struct WireDeaths<'a> {
+    /// The node is latched dead: nothing reached it, and nothing came from it since. A start beside such a holder
+    /// waits.
+    pub latched: &'a dyn Fn(NodeId) -> bool,
+    /// It is latched dead, and D-3's reassign horizon of that death has passed. Its realm goes.
+    pub past: &'a dyn Fn(NodeId) -> bool,
+}
+
+/// The realm manager's words about its holders, read together (F8-14c).
+struct Holders<'a> {
+    spawner: &'a dyn RealmSpawner,
+    launches: &'a LaunchLedger,
+    wire: &'a WireDeaths<'a>,
+}
+
+impl Holders<'_> {
+    /// ★ THE ONE READING OF A HOLDER THAT IS GONE (F8-14c; ruling PH83; the step 1 plan's §3.117 item 3 (a)), for the
+    /// sweep, its gauges and the realms that a hand-over waits for:
+    /// - the launcher says that its process ended, or its stop is ordered;
+    /// - it is latched, and D-3's reassign horizon of that death has passed.
+    ///
+    /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (h)) AMENDS F8-14c: ONE BOUND FOR EACH HOLDER, whoever
+    /// started it. A silent computer can still run behind a cut cable, with players in its realm, until it pauses by
+    /// D-3's own bound (D-PHYS-1 (ttttttt)). Before, a shard that this launcher runs was gone at its latch, so a cut
+    /// of 2 seconds stopped a planet that worked. It names no kind of realm. Bitwise (HR5): each word is read.
+    ///
+    /// **Example.** The link of the planet's computer is cut for 2 seconds. The planet and the ship that is parked on
+    /// it stay with that computer, and the players there see nothing. If the cut lasts, the computer pauses the planet
+    /// by itself; 7 seconds after the first notice the orchestrator stops it, and the planet's next computer starts at
+    /// the word of its end.
+    fn gone(&self, node: NodeId) -> bool {
+        let retired = self.spawner.retired(node) | self.launches.stops(node);
+        retired | (self.wire.past)(node)
     }
 }
 
@@ -811,6 +1180,23 @@ fn apply_revoke(dir: &mut DirectoryCore, path: &RealmPath, fence: Fence) -> bool
     }
 }
 
+/// The shard that the realm at `path` names as its holder, where the directory has its head.
+fn holder_of(dir: &DirectoryCore, path: &RealmPath) -> Option<NodeId> {
+    let realm = path
+        .realm_id()
+        .expect("a lifecycle realm path is non-empty");
+    let head = dir.head(DirectoryKey::Realm(realm))?;
+    Some(head.authority.node())
+}
+
+/// How many of `attempts` took their key. A refused revoke (a lock) stands until a later sweep.
+fn count_revoked(attempts: &[(DirectoryKey, RevokeOutcome)]) -> u64 {
+    let revoked = attempts
+        .iter()
+        .filter(|(_, outcome)| *outcome == RevokeOutcome::Revoked);
+    revoked.count() as u64
+}
+
 /// Demand PROVENANCE (owner ruling 2026-08-15, docs/design/owner_decisions_2026-08-15.md item 11): when
 /// a demand names realm X, the LAWFUL senders are the process the directory head shows holding X's
 /// PARENT, or the process holding X ITSELF (the own-coord keep-alive). Anything else — including a
@@ -826,26 +1212,6 @@ fn demand_sender_is_lawful(dir: &DirectoryCore, child: &RealmCoord, from: NodeId
         || parent.is_some_and(|record| record.authority.node() == from)
 }
 
-/// ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): THE LINEAGE OF A WAITED REALM, from the lineages that
-/// the ledger names: its own where any cell's path names it (so a hull's realm keeps its re-keyed row), else its side's
-/// extended by its own level (as the ruler switch derives a child's coord), else `None`.
-///
-/// **Example.** The ledger names System 7 and not its planet; the planet's side is System 7, so the planet's lineage is
-/// System 7's with the planet's level after it.
-fn lineage_of_wait(
-    lineages: &BTreeMap<RealmId, RealmPath>,
-    realm: RealmId,
-    side: Option<RealmId>,
-) -> Option<RealmPath> {
-    let own = lineages.get(&realm).cloned();
-    let below_side = side.and_then(|s| lineages.get(&s)).map(|above| {
-        let mut levels = above.levels().to_vec();
-        levels.push(vd_core::worldgen::level_of(realm));
-        RealmPath::from_levels(levels)
-    });
-    own.or(below_side)
-}
-
 /// Slice 3c — INGEST: fold every re-asserted `RealmDemand` on the `Saga` class into the kernel ledger
 /// (the SOURCE-AGNOSTIC ingress — an AoI demand and a player-spawn demand are indistinguishable). Mirrors
 /// `serve_directory`'s decode; a Saga frame that is not a `RealmDemand` is skipped (it is another
@@ -853,8 +1219,12 @@ fn lineage_of_wait(
 /// `orchestrator.rs`). Sender provenance is MEASURED per demand ([`demand_sender_is_lawful`]) and never
 /// gates: a mismatch counts + warns and the demand is honored unchanged (owner ruling 2026-08-15 —
 /// observe mode only; enforcement waits for cloud mTLS).
+///
+/// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (b)): the demand goes into the ONE row of its realm, at the
+/// place that the directory gives ([`RlmReconcilerRes::record_demand`]).
 pub fn record_realm_demands(
     inbox: Res<InboundBox>,
+    clock: Res<vd_sim::runtime::ClockSample>,
     dir: Res<crate::orchestrator::DirectoryRes>,
     mut rlm: ResMut<RlmReconcilerRes>,
 ) {
@@ -885,12 +1255,7 @@ pub fn record_realm_demands(
                  parent nor the realm itself — measured, demand honored (observe mode)"
             );
         }
-        rlm.ledger.record_demand(
-            &demand.child,
-            demand.verb,
-            demand.universe_tick,
-            demand.parent_fence,
-        );
+        rlm.record_demand(&demand, &dir.0, clock.universe_tick);
     }
 }
 
@@ -952,76 +1317,131 @@ pub fn reconcile_realm_lifecycle(
     mut rlm: ResMut<RlmReconcilerRes>,
     mut dynamic_peers: ResMut<crate::orchestrator::DynamicClockPeers>,
     mut outbox: ResMut<vd_sim::runtime::OutboundBox>,
+    mut book: ResMut<crate::peer_book::PeerBook>,
 ) {
+    let now = clock.universe_tick;
+    // ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a)): the launcher's words, at each tick and before anything
+    // else here, so "retired" means one thing for the whole of a sweep. ★ F8-14c (§3.117 item 3 (c)): the liveness
+    // tracker forgets each node that ended. ★ F8-15b (§3.119 item 3 (d)): this node's own transport forgets it too, and
+    // the launcher answers this node's own question about a computer whose end it heard long ago.
+    for node in rlm.hear_ended(&dir.0) {
+        let _ = runtime.liveness.forget(node);
+        book.end(node, clock.local_tick);
+    }
+    book.ask_the_launcher(clock.local_tick, &|node| rlm.ended(node));
     // The ruler switch, slice 4: committed exterior crossings move house every tick, ahead of the
-    // sweep cadence, so a cell is never swept under a stale path.
-    for (child, to_realm, parent_node) in std::mem::take(&mut runtime.pending_reparents) {
-        let Some(coord) = rlm.reparent(child, to_realm, &dir.0) else {
-            continue; // unresolved: counted inside, and nothing to tell
-        };
+    // sweep cadence, so a cell is never swept under a stale path. ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3
+    // (c)): the directory names each realm that moved, and a move waits until its place is known.
+    for note in rlm.settle_moves(&mut dir.0, now) {
         // ★ THE SKY FOLLOWS THE HULL (slice 5): every session gateway hears the child's new coord, so
         // a session aboard re-derives its chain. Addressed from the record (the gateways holding
-        // sessions, like the shard roster); a producer-less one-shot, so `Retained` — the durable
-        // outbox replays it across a crash of this process.
-        let flow = InterShardFlow::ExteriorMoved(vd_wire::intershard::ExteriorMoved {
-            child: coord,
-            parent_node,
-            at: clock.universe_tick,
-        });
-        for gateway in dir.0.session_gateways() {
-            outbox.push_flow_durable(
-                gateway,
-                MsgClass::Saga,
-                &flow,
-                vd_sim::io::Durability::Retained,
-            );
-            rlm.exterior_moves_told += 1;
-        }
+        // sessions, like the shard roster); a producer-less one-shot, so `Retained`: the lane keeps it
+        // until the gateway has it, in this process's memory. ★ F8-14a: a crash loses it there, so the first
+        // tick of the next life says each running hull's place again (`settle_moves`).
+        let flow = InterShardFlow::ExteriorMoved(note);
+        let gateways = dir.0.session_gateways();
+        rlm.exterior_moves_told += gateways.len() as u64;
+        outbox.push_flow_to(
+            &mut gateways.into_iter(),
+            MsgClass::Saga,
+            &flow,
+            vd_sim::io::Durability::Retained,
+        );
     }
     let interval = rlm.tuning().reconcile_interval_ticks;
+    // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (a)): D-3's reassign horizon, 0 where the renewals are off.
+    let horizon = dir.0.tuning().reassign_horizon_ticks();
     if interval == 0 {
-        return; // INERT: the byte-identical default (no reconciler wired) — DynamicClockPeers stays empty.
+        // INERT: the byte-identical default (no reconciler wired) — DynamicClockPeers stays empty. ★ F8-9b: no sweep
+        // takes the realms and the nodes that changed, so they are dropped here and never pile up.
+        let _ = dir.0.take_moved_realms();
+        let _ = runtime.liveness.take_changed(now, horizon);
+        return;
     }
-    let now = clock.universe_tick;
     if !now.0.is_multiple_of(interval) {
         return; // scale cadence: sweep only every `interval` ticks.
     }
-    let dead = |node: NodeId| runtime.is_node_latched_dead(node);
+    let deaths = runtime.liveness.take_changed(now, horizon);
+    let wire = WireDeaths {
+        latched: &|node| runtime.liveness.is_latched_dead(node),
+        past: &|node| runtime.liveness.past_reassign_horizon(node, now, horizon),
+    };
     // ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 3 (b)): the keys that a live hand-over names, read in the saga
     // runtime's index (one lookup a key); the launcher's reaper leaves them to their hand-overs.
     let owned = |key: DirectoryKey| runtime.owns(key);
     // THE ARRIVAL SET, read from the same saga runtime this system already borrows, on the same tick,
     // right after `drive_sagas_core` produced it. No message to lose, no countdown to beat. ★ F7-7 (ruling PH72; the
-    // step 1 plan's §3.102 item 3 (b)): with each realm that a hand-over waits for, by the sweep's own death (the latch
-    // or the launcher's word, as `reconcile_and_drive` reads it).
+    // step 1 plan's §3.102 item 3 (b)): with each realm that a hand-over waits for, by the sweep's own reading of a holder
+    // that is gone (F8-14c).
     let wanted = {
-        let gone = |node: NodeId| runtime.is_node_latched_dead(node) | rlm.retired(node);
+        let gone = |node: NodeId| rlm.gone(node, &wire);
         runtime.wanted_realms(now, rlm.tuning().arrival_shield_ticks, &dir.0, &gone)
     };
     rlm.report_expired_arrivals(&wanted.expired);
     rlm.arrival_waits_gauge = wanted.waits;
     // ★ F8-12 (ruling PH81; the step 1 plan's §3.111 item 3 (b)): a waited realm with no cell takes its lineage from
     // the ledger before the sweep reads the want.
-    rlm.cells_for_waits(&wanted.waited);
-    rlm.reconcile_and_drive(&mut dir.0, &dead, &owned, now, &wanted.realms);
+    rlm.cells_for_waits(&wanted.waited, &dir.0, now);
+    // ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): each node whose latch changed since the last sweep, and
+    // (F8-14c) each one whose horizon ended.
+    for node in &deaths {
+        rlm.note_death(&dir.0, *node);
+    }
+    rlm.reconcile_and_drive(&mut dir.0, &wire, &owned, now, &wanted.realms);
     // RLM 5f-4c: republish the live spawned-node roster so the clock broadcast (next tick) reaches every
-    // demand-spawned shard — a node spawned in THIS sweep is included immediately, a reaped one drops next
-    // sweep. Assigned (not merged) so the set can only shrink when the roster does (no unbounded growth).
-    // ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (e)): the live set that the sweep read once, with its own
-    // mints and kills.
-    dynamic_peers.0.clone_from(rlm.live_nodes_seen());
+    // demand-spawned shard — a node spawned in THIS sweep is included immediately, a stopped one is not. Assigned (not
+    // merged) so the set can only shrink when the roster does (no unbounded growth). ★ F8-14b (ruling PH83; the step 1
+    // plan's §3.116 item 3 (g)): the realm manager's own set, copied only in a sweep in which it changed.
+    if rlm.take_live_change() {
+        dynamic_peers.0.clone_from(rlm.live_nodes_seen());
+    }
 }
 
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a) and (d)): THE LAUNCHER'S WORK OF A TICK, chained right after
+/// [`reconcile_realm_lifecycle`] and before the tick's one commit. It runs at EACH tick, with no early return (a start
+/// whose record the disk took since the last tick leaves here, also at a tick without a sweep). The rows of the stops
+/// join the commit that holds the directory's revokes of the same sweep. In the steady state: one empty take and one test.
+pub fn send_launcher_orders(
+    mut rlm: ResMut<RlmReconcilerRes>,
+    mut runtime: ResMut<crate::saga_runtime::SagaRuntimeRes>,
+) {
+    let rows = rlm.end_tick();
+    runtime.pending_writes.extend(rows);
+}
+
+#[cfg(test)]
+mod launch_gates;
+#[cfg(test)]
+mod move_gates;
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy_ecs::prelude::World;
     use vd_sim::io::mem::{MemHub, MemSpawner};
-    use vd_wire::intershard::{DemandVerb, RealmDemand};
+    use vd_wire::intershard::DemandVerb;
 
     use vd_core::realm_coord::RealmCoord;
     use vd_core::realm_path::{RealmKindTag, RealmLevel};
     use vd_core::{Fence, MsgId};
+
+    impl RlmReconcilerRes {
+        /// The launcher's words and then one sweep, in the order of the lifecycle system at a tick (F8-14b).
+        fn hear_and_sweep(
+            &mut self,
+            dir: &mut DirectoryCore,
+            liveness_dead: &dyn Fn(NodeId) -> bool,
+            owned: &dyn Fn(DirectoryKey) -> bool,
+            now: UniverseTick,
+            arriving: &BTreeSet<RealmId>,
+        ) {
+            let _ = self.hear_ended(dir);
+            let wire = WireDeaths {
+                latched: liveness_dead,
+                past: liveness_dead,
+            };
+            self.reconcile_and_drive(dir, &wire, owned, now, arriving);
+        }
+    }
 
     fn sys(seed: u64) -> RealmCoord {
         RealmCoord::from_path(RealmPath::from_levels(vec![RealmLevel::new(
@@ -1045,29 +1465,68 @@ mod tests {
         }
     }
 
+    /// Two star systems, 41 and 42, each one held by the shard of its own number and named by a row, and the hull
+    /// [`hull`]`(1)` in System 41: its exterior key at that shard, and its own realm's key at its own shard, 1007.
+    fn two_systems(
+        launcher: Box<dyn RealmSpawner + Send + Sync>,
+    ) -> (RlmReconcilerRes, DirectoryCore) {
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), launcher);
+        let mut d = dir();
+        for n in [41, 42] {
+            rlm.ledger
+                .record_demand(&sys(n), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
+            grant(&mut d, RealmId::System(n), n, 1);
+        }
+        grant(&mut d, hull_realm(1), 1_007, 1);
+        grant_key(&mut d, hull(1), NodeId(41), 1);
+        let _ = d.take_moved_exteriors(); // the hull stands in System 41 already
+        (rlm, d)
+    }
+
+    /// The realm of [`hull`]`(n)`, and that realm under the realm `above`.
+    fn hull_realm(n: u64) -> RealmId {
+        hull(n).exterior_realm().expect("a hull's exterior key")
+    }
+    fn hull_in(above: &RealmCoord, n: u64) -> RealmCoord {
+        above.child(level_of(hull_realm(n)))
+    }
+
+    /// A crossing of [`hull`]`(n)` commits at `at`: its exterior key goes to the shard `node`.
+    fn cross(d: &mut DirectoryCore, n: u64, node: NodeId, at: u64) {
+        let fence = d.head(hull(n)).expect("the hull has a parent").fence;
+        let won = d.commit_cas(hull(n), fence, AuthorityRef::Shard(node), UniverseTick(at));
+        assert_eq!(
+            won,
+            vd_wire::seams::directory::CasOutcome::Won {
+                new_fence: fence.next()
+            },
+            "the crossing of hull {n} commits"
+        );
+    }
+
+    /// The note that a gateway gets for a move.
+    fn note(child: &RealmCoord, parent: u64, at: u64) -> ExteriorMoved {
+        ExteriorMoved {
+            child: child.clone(),
+            parent_node: NodeId(parent),
+            at: UniverseTick(at),
+        }
+    }
+
     #[test]
-    fn a_committed_exterior_crossing_rekeys_the_childs_cell_under_its_new_parent() {
+    fn a_committed_exterior_crossing_moves_the_childs_cell_under_its_new_parent() {
         // The ruler switch, slice 4: the hull's cell moves from under System 41 to under System 42;
-        // its watermarks ride along; an unresolvable reparent is counted, never assumed.
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), spawner());
-        let mut dir = DirectoryCore::new(DirectoryTuning::default());
-        let hull_entity = vd_core::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 1, 0);
-        let hull = RealmId::Ship(hull_entity);
-        let old = sys(41).child(vd_core::worldgen::level_of(hull));
-        rlm.ledger
-            .record_demand(&sys(41), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
-        rlm.ledger
-            .record_demand(&sys(42), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
+        // its watermarks ride along. ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): a move whose new
+        // parent the directory does not name yet waits, is counted once, and lands when the directory names it.
+        let (mut rlm, mut d) = two_systems(spawner());
+        let (old, new) = (hull_in(&sys(41), 1), hull_in(&sys(42), 1));
         rlm.ledger
             .record_demand(&old, DemandVerb::SpinUp, UniverseTick(5), Fence(1));
-        let _ = dir.grant(
-            DirectoryKey::Realm(hull),
-            vd_wire::seams::directory::AuthorityRef::Shard(NodeId(1_007)),
-            Fence(1),
-            UniverseTick(1),
+        cross(&mut d, 1, NodeId(42), 9);
+        assert_eq!(
+            rlm.settle_moves(&mut d, UniverseTick(9)),
+            [note(&new, 42, 9)]
         );
-        rlm.reparent(hull, sys(42).lowered(), &dir);
-        let new = sys(42).child(vd_core::worldgen::level_of(hull));
         assert!(rlm.ledger.get(old.path()).is_none(), "the old cell is gone");
         let cell = rlm.ledger.get(new.path()).expect("the cell moved");
         assert_eq!(cell.coord, new);
@@ -1076,11 +1535,27 @@ mod tests {
             UniverseTick(5),
             "its watermarks rode along"
         );
-        assert_eq!(rlm.reparents_applied, 1);
-        // No cell for the new parent: unresolved, counted, nothing moved.
-        rlm.reparent(hull, sys(43).lowered(), &dir);
-        assert_eq!(rlm.reparents_unresolved, 1);
-        assert!(rlm.ledger.get(new.path()).is_some());
+        assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (1, 0));
+        // The hull crosses to the shard 43, which holds no realm yet: the move waits, and nothing here moves.
+        cross(&mut d, 1, NodeId(43), 12);
+        for at in [12, 13] {
+            assert_eq!(rlm.settle_moves(&mut d, UniverseTick(at)), []);
+            assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (1, 1));
+            assert!(rlm.ledger.get(new.path()).is_some(), "the cell stays");
+        }
+        // The shard takes System 43, and a demand names that system: the move lands, with the tick of the crossing.
+        grant(&mut d, RealmId::System(43), 43, 1);
+        rlm.ledger
+            .record_demand(&sys(43), DemandVerb::SpinUp, UniverseTick(14), Fence(1));
+        let there = hull_in(&sys(43), 1);
+        assert_eq!(
+            rlm.settle_moves(&mut d, UniverseTick(14)),
+            [note(&there, 43, 12)]
+        );
+        assert!(rlm.ledger.get(there.path()).is_some(), "the cell moved");
+        assert!(rlm.ledger.get(new.path()).is_none(), "the old cell is gone");
+        assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (2, 1));
+        assert!(rlm.one_row_each(&d));
     }
 
     /// ★ G-REHOME-PARENT, ONE ROW (F4; ruling PH50; the step 1 plan's §3.77 item 10 and §3.78; written before its run): a
@@ -1093,29 +1568,15 @@ mod tests {
     /// the hull has a row under each star system. System 42's shard dies, and the hull is System 41's child again: one row,
     /// under System 41.
     ///
-    /// Predicted on today's code: FAILS at the first move (two rows stay).
+    /// Predicted on today's code: FAILS at the first move (two rows stay). ★ CHANGED WITH F8-14a (the step 1 plan's
+    /// §3.115 item 4 gate 11): the move is the crossing of the hull's exterior key; the claims stay as they were.
     #[test]
     fn g_rehome_parent_a_move_takes_every_row_of_the_child() {
-        let hull = RealmId::Ship(vd_core::EntityId::pack(
-            vd_core::entity_kind::EntityKind::Ship,
-            1,
-            1,
-            0,
-        ));
-        for parent in [41, 42] {
-            let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), spawner());
-            let mut dir = DirectoryCore::new(DirectoryTuning::default());
-            let _ = dir.grant(
-                DirectoryKey::Realm(hull),
-                vd_wire::seams::directory::AuthorityRef::Shard(NodeId(1_007)),
-                Fence(1),
-                UniverseTick(1),
-            );
-            let level = vd_core::worldgen::level_of(hull);
-            let (under_41, under_42) = (sys(41).child(level), sys(42).child(level));
+        for (from, parent) in [(42, 41), (41, 42)] {
+            let (mut rlm, mut d) = two_systems(spawner());
+            grant_key(&mut d, hull(1), NodeId(from), 2);
+            let (under_41, under_42) = (hull_in(&sys(41), 1), hull_in(&sys(42), 1));
             for (coord, verb, at) in [
-                (&sys(41), DemandVerb::SpinUp, 1),
-                (&sys(42), DemandVerb::SpinUp, 1),
                 (&under_41, DemandVerb::KeepAlive, 9),
                 (&under_41, DemandVerb::Empty, 3),
                 (&under_42, DemandVerb::KeepAlive, 5),
@@ -1132,15 +1593,16 @@ mod tests {
                 .set_draining
                 .insert(under_42.path().clone(), Some(UniverseTick(6)));
             rlm.ledger.apply_delta(&drains);
-            let moved = rlm.reparent(hull, sys(parent).lowered(), &dir);
+            cross(&mut d, 1, NodeId(parent), 10);
+            let told = rlm.settle_moves(&mut d, UniverseTick(10));
             let rows: Vec<_> = rlm
                 .ledger
                 .iter()
-                .filter(|(_, cell)| cell.coord.lowered() == hull)
+                .filter(|(_, cell)| cell.coord.lowered() == hull_realm(1))
                 .map(|(path, cell)| (path.clone(), cell.clone()))
                 .collect();
-            let home = sys(parent).child(level);
-            assert_eq!(moved, Some(home.clone()));
+            let home = hull_in(&sys(parent), 1);
+            assert_eq!(told, [note(&home, parent, 10)]);
             assert_eq!(
                 rows,
                 vec![(
@@ -1162,35 +1624,23 @@ mod tests {
     }
 
     #[test]
-    fn a_reparent_the_spawner_refuses_to_record_still_moves_the_childs_cell() {
+    fn a_launcher_with_no_record_of_a_hull_does_not_hold_its_move_back() {
         // TWO records say who a hull's parent is: the reconciler's own cell, which the running world
-        // reads every tick, and the launch record, which only a restart reads. The move applies to the
-        // cell at once. A spawner that cannot rewrite the launch record is WARNED about, never allowed
-        // to hold the move back — the live world must agree with the directory the same tick the
-        // hand-over commits.
+        // reads every tick, and the launch record, which only a restart reads. ★ F8-14a: a launcher that has no
+        // record of the hull (an anchor hosts it, or the launcher keeps none) moves nothing of its own, and the cell
+        // moves all the same — the live world must agree with the directory the same tick the hand-over commits.
         //
-        // Example: the hull's exterior crosses from System 41 to System 42. The reconciler re-keys the
-        // hull's cell under System 42 and counts the move applied, even though the launcher refused to
-        // rewrite the hull's launch record.
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), Box::new(FailingSpawner));
-        let mut dir = DirectoryCore::new(DirectoryTuning::default());
-        let hull_entity = vd_core::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 1, 0);
-        let hull = RealmId::Ship(hull_entity);
-        let old = sys(41).child(vd_core::worldgen::level_of(hull));
-        rlm.ledger
-            .record_demand(&sys(42), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
+        // Example: the hull's exterior crosses from System 41 to System 42. The reconciler moves the
+        // hull's cell under System 42 and counts the move applied.
+        let (mut rlm, mut d) = two_systems(Box::new(FailingSpawner));
+        let (old, new) = (hull_in(&sys(41), 1), hull_in(&sys(42), 1));
         rlm.ledger
             .record_demand(&old, DemandVerb::SpinUp, UniverseTick(5), Fence(1));
-        let _ = dir.grant(
-            DirectoryKey::Realm(hull),
-            vd_wire::seams::directory::AuthorityRef::Shard(NodeId(1_007)),
-            Fence(1),
-            UniverseTick(1),
+        cross(&mut d, 1, NodeId(42), 9);
+        assert_eq!(
+            rlm.settle_moves(&mut d, UniverseTick(9)),
+            [note(&new, 42, 9)]
         );
-        let new = rlm
-            .reparent(hull, sys(42).lowered(), &dir)
-            .expect("the cell moves house");
-        assert_eq!(new, sys(42).child(vd_core::worldgen::level_of(hull)));
         assert_eq!((rlm.reparents_applied, rlm.reparents_unresolved), (1, 0));
         assert!(rlm.ledger.get(old.path()).is_none(), "the old cell is gone");
         assert!(
@@ -1212,7 +1662,11 @@ mod tests {
         // a refusing shard is exactly a child that starts and dies.
         //
         // RED BEFORE THE FIX: with the streak cleared at the fork, the assertion below reads zero.
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), spawner());
+        //
+        // ★ CHANGED WITH F8-14b (ruling PH83): the failure counts at the launcher's word that the process ended, and no
+        // longer at the launch limit.
+        let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), Box::new(sp.clone()));
         let dir = DirectoryCore::new(DirectoryTuning::default());
         let coord = sys(41);
         let path = coord.path().clone();
@@ -1238,19 +1692,20 @@ mod tests {
         // …and then the child DIES, and no realm head ever appeared. This is the shape of a shard that
         // starts and immediately refuses its durable store — which is precisely what the rest of this
         // slice built, and why this loop had to be closed before that refusal shipped.
-        rlm.spawner.kill_realm(child).expect("the child dies");
-        let past_ttl = UniverseTick(1 + rlm.tuning.launch_ttl_ticks + 1);
-        let _ = rlm.read_live(); // each sweep reads the launcher's live set first (F8-9)
-        rlm.reconcile_launches(&dir, past_ttl);
+        sp.crash(child);
+        rlm.hear_ended(&dir);
 
         assert_eq!(
-            rlm.launches.fail_streak.get(&path).copied(),
-            Some(1),
+            (
+                rlm.launches.fail_streak.get(&path).copied(),
+                rlm.spins_failed
+            ),
+            (Some(1), 1),
             "a child that died without ever registering must count as a failed launch, or nothing ever \
              backs off and the reconciler respawns it forever"
         );
         assert!(
-            rlm.launches.minted.is_empty(),
+            rlm.launches.nodes.is_empty(),
             "and it stops being watched — it is gone"
         );
     }
@@ -1266,7 +1721,7 @@ mod tests {
         let path = coord.path().clone();
 
         // Start from a realm that has already failed twice.
-        rlm.launches.fail_streak.insert(path.clone(), 2);
+        assert_eq!([rlm.launches.fail(&path), rlm.launches.fail(&path)], [1, 2]);
         rlm.exec_spinup(&coord, UniverseTick(1));
         assert_eq!(
             rlm.launches.fail_streak.get(&path).copied(),
@@ -1281,7 +1736,7 @@ mod tests {
             Fence(1),
             UniverseTick(2),
         );
-        rlm.reconcile_launches(&dir, UniverseTick(2));
+        rlm.reconcile_launches(&dir, &|_| false, UniverseTick(2));
 
         assert_eq!(
             rlm.launches.fail_streak.get(&path).copied(),
@@ -1382,6 +1837,7 @@ mod tests {
     fn run_with_dir(dir: DirectoryCore, inbound: Vec<Inbound>) -> RlmReconcilerRes {
         crate::init_test_tracing();
         let mut world = World::new();
+        world.insert_resource(vd_sim::runtime::ClockSample::default());
         world.insert_resource(InboundBox(inbound));
         world.insert_resource(crate::orchestrator::DirectoryRes(dir));
         world.insert_resource(RlmReconcilerRes::new(RlmTuning::cloud(20), spawner()));
@@ -1396,6 +1852,7 @@ mod tests {
     fn ingest_into(rlm: RlmReconcilerRes, inbound: Vec<Inbound>) -> RlmReconcilerRes {
         crate::init_test_tracing();
         let mut world = World::new();
+        world.insert_resource(vd_sim::runtime::ClockSample::default());
         world.insert_resource(InboundBox(inbound));
         world.insert_resource(crate::orchestrator::DirectoryRes(DirectoryCore::new(
             DirectoryTuning::default(),
@@ -1619,32 +2076,11 @@ mod tests {
         dir.head(DirectoryKey::Realm(rid)).is_some()
     }
 
-    /// A spawner that always refuses — for the launch-failure backoff test and for the reparent whose
-    /// launch record cannot be rewritten.
+    /// A spawner that always refuses — for the launch-failure backoff test — and that keeps no launch record.
     struct FailingSpawner;
     impl RealmSpawner for FailingSpawner {
         fn spawn_realm(&self, _c: &RealmCoord, _t: UniverseTick) -> Result<NodeId, SpawnError> {
             Err(SpawnError::UnknownNode(NodeId(0)))
-        }
-        fn kill_realm(&self, _n: NodeId) -> Result<(), SpawnError> {
-            Ok(())
-        }
-        fn live_nodes(&self) -> std::collections::BTreeSet<NodeId> {
-            std::collections::BTreeSet::new()
-        }
-        fn reparent_realm(&self, _n: NodeId, _c: &RealmCoord) -> Result<(), SpawnError> {
-            Err(SpawnError::LaunchFailed {
-                reason: "a refusing spawner keeps no launch record".into(),
-            })
-        }
-    }
-
-    /// A spawner that reports a spawn Ok but whose node NEVER shows up live (a silent async failure — a
-    /// crash-looped pod). Models the BUG-B "spawned but vanished" case the mem twin can't produce.
-    struct GhostSpawner;
-    impl RealmSpawner for GhostSpawner {
-        fn spawn_realm(&self, _c: &RealmCoord, _t: UniverseTick) -> Result<NodeId, SpawnError> {
-            Ok(NodeId(999))
         }
         fn kill_realm(&self, _n: NodeId) -> Result<(), SpawnError> {
             Ok(())
@@ -1660,7 +2096,7 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1673,7 +2109,7 @@ mod tests {
             Some(1)
         );
         // Next sweep: launching (minted, no head) ⇒ NO second spawn (BUG-B).
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1687,7 +2123,7 @@ mod tests {
         // for the path blocks the emit. So a re-issued demand can never orphan a second incarnation.
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(102), Fence(2));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1749,7 +2185,7 @@ mod tests {
         // reconcile+drive at tick 100 (NONZERO — a post-ClockSync tick).
         let mut rlm = run(vec![demand_frame(&deepest, DemandVerb::SpinUp, 100, 1)]);
         let mut d = dir();
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1770,7 +2206,7 @@ mod tests {
 
         // A SECOND sweep at the next tick is a NO-OP: the chain is launching (minted, no head) ⇒ nothing
         // re-spawns (idempotent, launching-not-double-spawned).
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1789,7 +2225,7 @@ mod tests {
             rlm,
             vec![demand_frame(&deepest, DemandVerb::SpinUp, 102, 999)],
         );
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1819,7 +2255,7 @@ mod tests {
         seeded
             .ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        seeded.reconcile_and_drive(
+        seeded.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1837,7 +2273,7 @@ mod tests {
         let mut d2 = dir();
         cold.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        cold.reconcile_and_drive(
+        cold.hear_and_sweep(
             &mut d2,
             &|_n| false,
             &|_k| false,
@@ -1856,7 +2292,7 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1867,9 +2303,10 @@ mod tests {
             rlm.launches.minted.get(sys(7).path()).map(BTreeMap::len),
             Some(1)
         );
-        // The shard self-grants its head ⇒ the launch reconcile drains the minted node.
-        grant(&mut d, RealmId::System(7), 50, 1);
-        rlm.reconcile_and_drive(
+        // The shard self-grants its head ⇒ the launch reconcile drains the minted node. (★ F8-14b: the head names the
+        // launched node; a launch beside another living holder is a second shard, and it is stopped.)
+        grant(&mut d, RealmId::System(7), 1000, 1);
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1900,7 +2337,7 @@ mod tests {
             Some(UniverseTick(now.0 - rlm.tuning.teardown_drain_ticks)),
         );
         rlm.ledger.apply_delta(&open);
-        rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
+        rlm.hear_and_sweep(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
         assert_eq!(rlm.teardowns_reaped, 1);
         assert!(
             !head_present(&d, RealmId::System(7)),
@@ -1924,7 +2361,7 @@ mod tests {
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1953,7 +2390,7 @@ mod tests {
             UniverseTick(100 + cd),
             Fence(2),
         );
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -1991,7 +2428,7 @@ mod tests {
         assert_eq!(rlm.running_gauge, 0, "the gauge agrees with the decision");
         // Next sweep, past the cooldown: head gone, still demanded ⇒ a FRESH shard (a new id, never
         // the dead one), so the login's peer locate is answered by a launch record that exists.
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2008,7 +2445,6 @@ mod tests {
         // before the pod died. Nobody demands the galaxy yet (the ledger is empty); its head must go
         // all the same, or the fresh home asks for a parent no launch record can name.
         let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
         let mut d = dir();
         // Two shards this launcher minted: the home (demanded below) and the galaxy (never demanded).
         let home = sp.spawn_realm(&sys(7), UniverseTick(1)).expect("home");
@@ -2032,25 +2468,22 @@ mod tests {
             DirectoryKey::Realm(RealmId::System(10)),
             vd_core::TransferId(1)
         ));
+        // The launch bookkeeping a crash-recovery seed leaves behind: a minted entry for the home
+        // (reaped below ⇒ dropped) and one for the anchor's realm (kept: its head is not ours).
+        let launch = |n: u64, node: NodeId| {
+            let minted = BTreeMap::from([(node, UniverseTick(1))]);
+            (sys(n).path().clone(), minted)
+        };
+        let seed = LaunchSeed::from([launch(7, home), launch(9, NodeId(2))]);
+        let mut rlm =
+            RlmReconcilerRes::with_launch_seed(RlmTuning::cloud(20), Box::new(sp.clone()), seed);
         // The pod dies: every minted shard is gone, with no wire evidence.
         sp.crash(home);
         sp.crash(galaxy);
         sp.crash(locked);
-        // The launch bookkeeping a crash-recovery seed leaves behind: a minted entry for the home
-        // (reaped below ⇒ dropped) and one for the anchor's realm (kept: its head is not ours).
-        rlm.launches
-            .minted
-            .entry(sys(7).path().clone())
-            .or_default()
-            .insert(home, UniverseTick(1));
-        rlm.launches
-            .minted
-            .entry(sys(9).path().clone())
-            .or_default()
-            .insert(NodeId(2), UniverseTick(1));
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2106,7 +2539,7 @@ mod tests {
         let mut rlm = RlmReconcilerRes::with_launch_seed(t, Box::new(sp.clone()), seed);
         let mut d = dir();
         grant(&mut d, RealmId::System(7), seeded.0, 3);
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2118,11 +2551,11 @@ mod tests {
             0,
             "a pre-crash mint is not a boot we saw"
         );
-        assert!(rlm.launches.seeded.is_empty(), "drained with its entry");
+        assert!(rlm.launches.nodes.is_empty(), "drained with its entry");
         // A fresh fork: minted at 5,000, its head up at 5,050 ⇒ the gauge reads fifty.
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(5_000), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2131,7 +2564,7 @@ mod tests {
         );
         let fresh = *sp.live_nodes().iter().max().expect("a fresh shard");
         grant(&mut d, RealmId::System(8), fresh.0, 4);
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2149,7 +2582,7 @@ mod tests {
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         // node 50 DEAD ⇒ zombie ⇒ ForceReap (force-revoke the stale head).
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|n| n == NodeId(50),
             &|_k| false,
@@ -2166,7 +2599,7 @@ mod tests {
             "no spawn the same sweep as the reap"
         );
         // Next sweep: head gone, still demanded ⇒ re-spawn (self-heal).
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2220,7 +2653,7 @@ mod tests {
 
     /// One sweep of G-REAP-KEYS (a) and (b): node 50 latched dead, the hull h2 owned by a live hand-over.
     fn anchor_sweep(rlm: &mut RlmReconcilerRes, d: &mut DirectoryCore) {
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             d,
             &|n| n == NodeId(50),
             &|k| k == hull(2),
@@ -2310,14 +2743,14 @@ mod tests {
     #[test]
     fn g_reap_keys_c_a_minted_nodes_keys_go_with_its_force_reap() {
         let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
         let node = sp.spawn_realm(&sys(7), UniverseTick(1)).expect("minted");
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(sp.clone()));
         let mut d = dir();
         grant(&mut d, RealmId::System(7), node.0, 3);
         grant_key(&mut d, hull(1), node, 5);
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|n| n == node,
             &|_k| false,
@@ -2325,7 +2758,7 @@ mod tests {
             &BTreeSet::new(),
         );
         let after_first = at(&d, hull(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|n| n == node,
             &|_k| false,
@@ -2353,7 +2786,7 @@ mod tests {
     // A hand-run measurement of WALL time, which is the thing it measures; the orchestrator's own clock is what this
     // lint protects, and no orchestrator logic reads the wall here.
     #[allow(clippy::disallowed_methods)]
-    fn wall_ms(run: impl FnOnce()) -> f64 {
+    pub(super) fn wall_ms(run: impl FnOnce()) -> f64 {
         let start = std::time::Instant::now();
         run();
         start.elapsed().as_secs_f64() * 1.0e3
@@ -2406,7 +2839,7 @@ mod tests {
             let mut alive = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
             let mut alive_dir = cost_directory(&mut alive, n);
             let alive_ms = wall_ms(|| {
-                alive.reconcile_and_drive(
+                alive.hear_and_sweep(
                     &mut alive_dir,
                     &|_n| false,
                     &|_k| false,
@@ -2417,7 +2850,7 @@ mod tests {
             let mut dead = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
             let mut dead_dir = cost_directory(&mut dead, n);
             let dead_ms = wall_ms(|| {
-                dead.reconcile_and_drive(
+                dead.hear_and_sweep(
                     &mut dead_dir,
                     &|node| node == NodeId(50),
                     &|_k| false,
@@ -2451,7 +2884,7 @@ mod tests {
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         // Sweep 1: spawn fails ⇒ streak 1.
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2465,7 +2898,7 @@ mod tests {
             Some(1)
         );
         // Sweep 2 at now = 100 + cooldown: eligible per reconcile, but within the 2×cooldown backoff ⇒ skip.
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2474,7 +2907,7 @@ mod tests {
         );
         assert_eq!(rlm.spins_requested, 1, "still backing off ⇒ no 2nd attempt");
         // Sweep 3 at now = 100 + 2×cooldown: past the backoff ⇒ retry (fails again).
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2489,40 +2922,53 @@ mod tests {
     }
 
     #[test]
-    fn drive_launch_reconcile_holds_a_pending_launch_then_drops_it_past_ttl() {
+    fn drive_launch_reconcile_holds_a_pending_launch_past_its_limit_and_tells_it_once() {
+        // ★ CHANGED WITH F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (e) and (f)): the old form dropped a
+        // launch that was not in the live set at its limit, and started a second shard. Now only the launcher's word says
+        // that a process ended, so a launch past its limit is held, counted and told once, and nothing starts beside it.
+        //
+        // Example: System 7's computer repairs its store for 14 minutes. The orchestrator tells one line at the launch
+        // limit and waits; it never starts a second computer on the same store.
         let t = RlmTuning::cloud(20);
         let ttl = t.launch_ttl_ticks;
-        let mut rlm = RlmReconcilerRes::new(t, Box::new(GhostSpawner));
+        let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+        let mut rlm = RlmReconcilerRes::new(t, Box::new(sp.clone()));
         let mut d = dir();
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        // Sweep 1: spawns (minted 999), NOT live yet, but within the launch TTL ⇒ HELD (a real pod may
-        // still be registering — never drop a just-launched node).
-        rlm.reconcile_and_drive(
-            &mut d,
-            &|_n| false,
-            &|_k| false,
-            UniverseTick(100),
-            &BTreeSet::new(),
+        let mut seen = Vec::new();
+        for now in [100, 99 + ttl, 100 + ttl, 101 + ttl, 100 + 3 * ttl] {
+            let said = UniverseTick(now);
+            rlm.ledger
+                .record_demand(&sys(7), DemandVerb::KeepAlive, said, Fence(1));
+            rlm.hear_and_sweep(&mut d, &|_n| false, &|_k| false, said, &BTreeSet::new());
+            seen.push((
+                rlm.launches.minted.get(sys(7).path()).map(BTreeMap::len),
+                rlm.launches_overdue,
+                rlm.spins_requested,
+            ));
+        }
+        assert_eq!(
+            seen,
+            [
+                (Some(1), 0, 1),
+                (Some(1), 0, 1),
+                (Some(1), 1, 1),
+                (Some(1), 1, 1),
+                (Some(1), 1, 1)
+            ],
+            "the launches in flight, the waits past their limit and the starts: at the start, one tick before the limit, \
+             at the limit, one tick after it, and much later"
         );
-        assert!(
-            rlm.launches.minted.contains_key(sys(7).path()),
-            "a fresh launch is held through its TTL grace"
+        // The process ends at last: one failed launch, and the backoff's wait is over, so the next start leaves at once.
+        sp.crash(NodeId(1000));
+        let later = UniverseTick(101 + 3 * ttl);
+        rlm.hear_and_sweep(&mut d, &|_n| false, &|_k| false, later, &BTreeSet::new());
+        assert_eq!(
+            (rlm.spins_failed, rlm.spins_requested, sp.live_nodes()),
+            (1, 2, BTreeSet::from([NodeId(1001)])),
+            "the failed launches, the starts, the shards that run"
         );
-        // Sweep past the TTL, still no head + never live ⇒ a silent-async-failure is dropped so a fresh
-        // SpinUp re-fires next sweep (BUG-B silent-failure self-heal).
-        rlm.reconcile_and_drive(
-            &mut d,
-            &|_n| false,
-            &|_k| false,
-            UniverseTick(100 + ttl),
-            &BTreeSet::new(),
-        );
-        assert!(
-            !rlm.launches.minted.contains_key(sys(7).path()),
-            "a launch that never went live is dropped past its TTL"
-        );
-        assert!(GhostSpawner.kill_realm(NodeId(999)).is_ok());
     }
 
     #[test]
@@ -2534,7 +2980,7 @@ mod tests {
             .record_demand(&sys(7), DemandVerb::KeepAlive, UniverseTick(100), Fence(1));
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(100), Fence(1)); // desired, not running
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut d,
             &|_n| false,
             &|_k| false,
@@ -2563,7 +3009,7 @@ mod tests {
             UniverseTick(now.0 - 2),
             Fence(1),
         );
-        rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
+        rlm.hear_and_sweep(&mut d, &|_n| false, &|_k| false, now, &BTreeSet::new());
         assert_eq!(rlm.teardowns_reaped, 0, "quiesce blocks the reap");
         assert!(head_present(&d, RealmId::System(7)));
     }
@@ -2632,47 +3078,32 @@ mod tests {
         ));
         world.insert_resource(crate::orchestrator::DynamicClockPeers::default());
         world.insert_resource(vd_sim::runtime::OutboundBox::default());
+        world.insert_resource(crate::peer_book::PeerBook::default());
         world.insert_resource(rlm);
         world
     }
 
     #[test]
-    fn a_committed_move_is_told_to_every_session_gateway_and_an_unresolved_one_is_not() {
+    fn a_committed_move_is_told_to_every_session_gateway_and_one_that_waits_is_not() {
         // The ruler switch, slice 5: the hull's cell moves under System 42 and every gateway holding a
-        // session hears the hull's new coord; a move the ledger cannot resolve tells nobody.
-        let mut rlm = RlmReconcilerRes::new(RlmTuning::default(), spawner());
-        let hull_entity = vd_core::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 1, 0);
-        let hull = RealmId::Ship(hull_entity);
-        let old = sys(41).child(vd_core::worldgen::level_of(hull));
-        rlm.ledger
-            .record_demand(&sys(41), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
-        rlm.ledger
-            .record_demand(&sys(42), DemandVerb::SpinUp, UniverseTick(1), Fence(1));
+        // session hears the hull's new coord; a move whose place the directory does not name yet tells nobody (hull 2,
+        // whose new parent's shard 43 holds no realm). ★ F8-14a: the directory names the moves.
+        let (mut rlm, mut d) = two_systems(spawner());
+        let old = hull_in(&sys(41), 1);
         rlm.ledger
             .record_demand(&old, DemandVerb::SpinUp, UniverseTick(5), Fence(1));
-        let mut world = lifecycle_world(rlm, 9);
-        {
-            let dir = &mut world.resource_mut::<crate::orchestrator::DirectoryRes>().0;
-            let _ = dir.grant(
-                DirectoryKey::Realm(hull),
-                vd_wire::seams::directory::AuthorityRef::Shard(NodeId(1_007)),
-                Fence(1),
-                UniverseTick(1),
-            );
-            let _ = dir.grant(
-                DirectoryKey::Session(vd_core::SessionId(1)),
-                vd_wire::seams::directory::AuthorityRef::Gateway(NodeId(5)),
-                Fence(1),
-                UniverseTick(1),
-            );
+        grant_key(&mut d, hull(2), NodeId(41), 1);
+        for (n, node) in [(1, 42), (2, 43)] {
+            cross(&mut d, n, NodeId(node), 9);
         }
-        world
-            .resource_mut::<crate::saga_runtime::SagaRuntimeRes>()
-            .pending_reparents
-            .extend([
-                (hull, sys(42).lowered(), NodeId(1_042)),
-                (hull, sys(43).lowered(), NodeId(1_043)),
-            ]);
+        let _ = d.grant(
+            DirectoryKey::Session(vd_core::SessionId(1)),
+            AuthorityRef::Gateway(NodeId(5)),
+            Fence(1),
+            UniverseTick(1),
+        );
+        let mut world = lifecycle_world(rlm, 9);
+        world.resource_mut::<crate::orchestrator::DirectoryRes>().0 = d;
         let _ = run_lifecycle(&mut world);
         let out = &world.resource::<vd_sim::runtime::OutboundBox>().0;
         assert_eq!(
@@ -2686,20 +3117,71 @@ mod tests {
         assert_eq!(*durability, vd_sim::io::Durability::Retained);
         assert_eq!(
             postcard::from_bytes::<InterShardFlow>(bytes),
-            Ok(InterShardFlow::ExteriorMoved(
-                vd_wire::intershard::ExteriorMoved {
-                    child: sys(42).child(vd_core::worldgen::level_of(hull)),
-                    parent_node: NodeId(1_042),
-                    at: UniverseTick(9),
-                }
-            ))
+            Ok(InterShardFlow::ExteriorMoved(note(
+                &hull_in(&sys(42), 1),
+                42,
+                9
+            )))
         );
         let rlm = world.resource::<RlmReconcilerRes>();
         assert_eq!(rlm.exterior_moves_told, 1);
         assert_eq!(rlm.reparents_applied, 1);
         assert_eq!(
             rlm.reparents_unresolved, 1,
-            "System 43 has no cell: nothing told"
+            "the shard 43 holds no realm: nothing told"
+        );
+    }
+
+    /// ★ F8-14c, GATE 4, G-CLOCK-ONCE, a hull's note (ruling PH83; the step 1 plan's §3.117 item 4): a hull moves from System
+    /// 41 to System 42, and two gateways hold sessions. Required, exact: each gateway gets the note, both get ONE buffer, and
+    /// two statements are counted. PREDICTED on the code before F8-14c: FAILS (2 buffers).
+    ///
+    /// **Example.** A ship crosses into another star system while a thousand gateways serve players. The orchestrator
+    /// writes the ship's new place once.
+    #[test]
+    fn g_clock_once_a_hulls_note_to_two_gateways_is_written_once() {
+        let (rlm, mut d) = two_systems(spawner());
+        cross(&mut d, 1, NodeId(42), 9);
+        for (session, gateway) in [(1, 5), (2, 6), (3, 6)] {
+            let _ = d.grant(
+                DirectoryKey::Session(vd_core::SessionId(session)),
+                AuthorityRef::Gateway(NodeId(gateway)),
+                Fence(1),
+                UniverseTick(1),
+            );
+        }
+        let mut world = lifecycle_world(rlm, 9);
+        world.resource_mut::<crate::orchestrator::DirectoryRes>().0 = d;
+        let _ = run_lifecycle(&mut world);
+        let out = &world.resource::<vd_sim::runtime::OutboundBox>().0;
+        let one = &out[0].2;
+        let told: Vec<_> = out
+            .iter()
+            .map(|(to, class, bytes, durability)| {
+                (*to, *class, *durability, bytes.as_ptr() == one.as_ptr())
+            })
+            .collect();
+        let retained = vd_sim::io::Durability::Retained;
+        assert_eq!(
+            (
+                told,
+                postcard::from_bytes::<InterShardFlow>(one),
+                world.resource::<RlmReconcilerRes>().exterior_moves_told
+            ),
+            (
+                vec![
+                    (NodeId(5), MsgClass::Saga, retained, true),
+                    (NodeId(6), MsgClass::Saga, retained, true)
+                ],
+                Ok(InterShardFlow::ExteriorMoved(note(
+                    &hull_in(&sys(42), 1),
+                    42,
+                    9
+                ))),
+                2
+            ),
+            "[G-CLOCK-ONCE, a hull's note] (each message: its gateway, its lane, whether it shares the first one's buffer; \
+             the note; the statements counted)"
         );
     }
 
@@ -2750,9 +3232,9 @@ mod tests {
             .resource::<crate::orchestrator::DynamicClockPeers>()
             .0
             .clone();
-        let live = world.resource::<RlmReconcilerRes>().live_nodes();
+        let live = world.resource::<RlmReconcilerRes>().live_nodes_seen();
         assert_eq!(
-            published, live,
+            published, *live,
             "DynamicClockPeers mirrors the live roster exactly"
         );
         assert!(
@@ -2780,7 +3262,7 @@ mod tests {
         // Demand + reconcile at tick 100 ⇒ sys(7) spins up (a node minted AT 100), no head yet ⇒ boot 0.
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut dir,
             &dead,
             &|_k| false,
@@ -2795,11 +3277,11 @@ mod tests {
         // The realm head appears (the shard booted); reconcile at 137 ⇒ launch(100)→head(137) = 37 ticks.
         let _ = dir.grant(
             DirectoryKey::Realm(RealmId::System(7)),
-            AuthorityRef::Shard(NodeId(50)),
+            AuthorityRef::Shard(NodeId(1000)),
             Fence(1),
             UniverseTick(137),
         );
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut dir,
             &dead,
             &|_k| false,
@@ -2814,7 +3296,7 @@ mod tests {
         // A LATER, SHORTER boot does NOT lower the monotone max (the `.max()` keep arm).
         rlm.ledger
             .record_demand(&sys(8), DemandVerb::SpinUp, UniverseTick(200), Fence(1));
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut dir,
             &dead,
             &|_k| false,
@@ -2823,11 +3305,11 @@ mod tests {
         );
         let _ = dir.grant(
             DirectoryKey::Realm(RealmId::System(8)),
-            AuthorityRef::Shard(NodeId(51)),
+            AuthorityRef::Shard(NodeId(1001)),
             Fence(1),
             UniverseTick(203),
         );
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             &mut dir,
             &dead,
             &|_k| false,
@@ -2903,11 +3385,12 @@ mod tests {
         RealmCoord::from_path(path_on(levels)).expect("a lineage has a leaf")
     }
 
-    /// One case of gate 4: the cells of the ledger (each by an `Empty` report at tick 10), and the waited realm P2 with
-    /// its side. Returns the cells after the call (their paths), and the two counters.
+    /// One case of gate 4: the cells of the ledger (each by an `Empty` report at tick 10), the waited realm with its side,
+    /// and what the directory holds. Returns the cells after the call (their paths), and the two counters.
     fn want_cell_case(
         cells: &[&[(RealmKindTag, u64)]],
         waited: &BTreeMap<RealmId, Option<RealmId>>,
+        d: &DirectoryCore,
     ) -> (Vec<RealmPath>, u64, u64) {
         let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), spawner());
         for levels in cells {
@@ -2918,7 +3401,7 @@ mod tests {
                 Fence(1),
             );
         }
-        rlm.cells_for_waits(waited);
+        rlm.cells_for_waits(waited, d, UniverseTick(11));
         (
             rlm.ledger.iter().map(|(path, _)| path.clone()).collect(),
             rlm.want_cells_made,
@@ -2934,7 +3417,10 @@ mod tests {
     /// (c) neither has a cell, and the cell [S1, P3] names S1: [S1] and [S1, P2] made (made 2);
     /// (d) no cell names P2 or S1 (the only cell [S9]): nothing made, unnamed 1;
     /// (e) P2's side `None`, and the only cell [S1, P2, A9]: [S1] and [S1, P2] made (made 2);
-    /// (f) an empty `waited`, the cell [S1]: nothing made, the counters 0.
+    /// (f) an empty `waited`, the cell [S1]: nothing made, the counters 0;
+    /// ★ ADDED BY F8-14a (the step 1 plan's §3.115 item 3 (b)), the waited realm is a hull with no cell and no side:
+    /// (g) the shard 41 holds the hull's exterior key and S1, and the cell [S1] names S1: [S1, the hull] made (made 1);
+    /// (h) the same with S1 at another shard, so the shard 41 holds no realm: nothing made, unnamed 1.
     /// PREDICTED on `f34b7f44` with the scaffold (nothing made, nothing counted): (b), (c), (d) and (e) FAIL; (a) and
     /// (f) PASS.
     ///
@@ -2950,14 +3436,25 @@ mod tests {
         let s9: &[(RealmKindTag, u64)] = &[(System, 9)];
         let wait = |side: Option<RealmId>| BTreeMap::from([(RealmId::Planet(2), side)]);
         let on_s1 = wait(Some(RealmId::System(1)));
+        let hull_waits = BTreeMap::from([(hull_realm(1), None)]);
+        let held_by = |system_at: u64| {
+            let mut d = dir();
+            grant(&mut d, RealmId::System(1), system_at, 1);
+            grant_key(&mut d, hull(1), NodeId(41), 1);
+            d
+        };
+        let none = dir();
         let got = vec![
-            ("a", want_cell_case(&[s1, p2], &on_s1)),
-            ("b", want_cell_case(&[s1], &on_s1)),
-            ("c", want_cell_case(&[p3], &on_s1)),
-            ("d", want_cell_case(&[s9], &on_s1)),
-            ("e", want_cell_case(&[a9], &wait(None))),
-            ("f", want_cell_case(&[s1], &BTreeMap::new())),
+            ("a", want_cell_case(&[s1, p2], &on_s1, &none)),
+            ("b", want_cell_case(&[s1], &on_s1, &none)),
+            ("c", want_cell_case(&[p3], &on_s1, &none)),
+            ("d", want_cell_case(&[s9], &on_s1, &none)),
+            ("e", want_cell_case(&[a9], &wait(None), &none)),
+            ("f", want_cell_case(&[s1], &BTreeMap::new(), &none)),
+            ("g", want_cell_case(&[s1], &hull_waits, &held_by(41))),
+            ("h", want_cell_case(&[s1], &hull_waits, &held_by(42))),
         ];
+        let in_s1 = hull_in(&coord_on(s1), 1).path().clone();
         let required = vec![
             ("a", (vec![path_on(s1), path_on(p2)], 0, 0)),
             ("b", (vec![path_on(s1), path_on(p2)], 1, 0)),
@@ -2965,6 +3462,8 @@ mod tests {
             ("d", (vec![path_on(s9)], 0, 1)),
             ("e", (vec![path_on(s1), path_on(p2), path_on(a9)], 2, 0)),
             ("f", (vec![path_on(s1)], 0, 0)),
+            ("g", (vec![path_on(s1), in_s1], 1, 0)),
+            ("h", (vec![path_on(s1)], 0, 1)),
         ];
         for ((name, g), (_, r)) in got.iter().zip(&required) {
             println!("  reading [G-WANT-CELL] ({name}): {g:?}; required {r:?}");
@@ -3002,9 +3501,10 @@ mod tests {
                 let waited: BTreeMap<RealmId, Option<RealmId>> = (0..waits)
                     .map(|i| (RealmId::Planet(1_000_000 + i), Some(RealmId::System(i))))
                     .collect();
-                let first_ms = wall_ms(|| rlm.cells_for_waits(&waited));
-                let again_ms = wall_ms(|| rlm.cells_for_waits(&waited));
-                let steady_ms = wall_ms(|| rlm.cells_for_waits(&BTreeMap::new()));
+                let (d, at) = (dir(), UniverseTick(11));
+                let first_ms = wall_ms(|| rlm.cells_for_waits(&waited, &d, at));
+                let again_ms = wall_ms(|| rlm.cells_for_waits(&waited, &d, at));
+                let steady_ms = wall_ms(|| rlm.cells_for_waits(&BTreeMap::new(), &d, at));
                 println!(
                     "G-WANT-CELL-COST, {cells} cells, {waits} waits: the first sweep {first_ms:.4} ms, a later sweep \
                      {again_ms:.4} ms, the steady state {steady_ms:.6} ms"
@@ -3101,7 +3601,7 @@ mod tests {
             let (mut rlm, mut d) = pass_cost_world(spawner(), keys, cells, now);
             let arriving = BTreeSet::new();
             let sweep = warm_ms(5, || {
-                rlm.reconcile_and_drive(&mut d, &|_n| false, &|_k| false, now, &arriving)
+                rlm.hear_and_sweep(&mut d, &|_n| false, &|_k| false, now, &arriving)
             });
             let reaper = warm_ms(5, || {
                 let retired = rlm.retired_holding.clone();
@@ -3120,7 +3620,12 @@ mod tests {
                     &arriving,
                 );
             });
-            let gauges = warm_ms(5, || rlm.update_gauges(&d, &|_n| false, now, &arriving));
+            let nobody = |_n: NodeId| false;
+            let wire = WireDeaths {
+                latched: &nobody,
+                past: &nobody,
+            };
+            let gauges = warm_ms(5, || rlm.update_gauges(&mut d, &wire, now, &arriving));
             let mut holders = Vec::new();
             let roster = warm_ms(5, || holders = d.realm_holders());
             let mut gateways = Vec::new();
@@ -3191,7 +3696,7 @@ mod tests {
         owned: &BTreeSet<DirectoryKey>,
         now: u64,
     ) {
-        rlm.reconcile_and_drive(
+        rlm.hear_and_sweep(
             d,
             &|_n| false,
             &|key| owned.contains(&key),
@@ -3351,7 +3856,7 @@ mod tests {
         rlm.ledger
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         let mut sweep = |rlm: &mut RlmReconcilerRes, owned: Option<DirectoryKey>, now: u64| {
-            rlm.reconcile_and_drive(
+            rlm.hear_and_sweep(
                 &mut d,
                 &|n| n == node,
                 &|key| Some(key) == owned,
@@ -3401,6 +3906,11 @@ mod tests {
     /// node that the launcher retired, less each key that a live hand-over owns or a lock holds. The sweep's reaper
     /// takes exactly that many keys, and none of those keys keeps its record. The last claim shows that the runs are
     /// not empty: each case came more than a hundred times.
+    ///
+    /// ★ CHANGED WITH F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a) and (d)): the launcher's words come before
+    /// the pass, and "retired" is the realm manager's word ([`RlmReconcilerRes::retired`]: the process ended, or its stop
+    /// is ordered). A stopped node is a launch in flight until its word, so in these runs it can take its realm's key once
+    /// more after its stop; the reaper takes that key too.
     #[test]
     fn g_reap_equal_a_sweep_takes_exactly_the_keys_that_one_pass_over_the_record_finds() {
         let tuning = RlmTuning {
@@ -3466,7 +3976,8 @@ mod tests {
                             d.commit_cas(moving, record.fence, AuthorityRef::Shard(toward), at_now);
                     }
                 }
-                late += u64::from(sp.retired(toward));
+                rlm.hear_ended(&d);
+                late += u64::from(rlm.retired(toward));
                 let flying = hull(draw(&mut state) % 12);
                 let ends = owned.remove(&flying);
                 if !ends & once_in(&mut state, 2) {
@@ -3482,7 +3993,7 @@ mod tests {
                 // One pass over the record: what must go at this sweep.
                 let dead: Vec<(DirectoryKey, bool)> = d
                     .entries()
-                    .filter(|(_, record)| sp.retired(record.authority.node()))
+                    .filter(|(_, record)| rlm.retired(record.authority.node()))
                     .map(|(key, record)| (*key, record.in_transfer.is_some()))
                     .collect();
                 kept += dead.iter().filter(|(key, _)| owned.contains(key)).count() as u64;
@@ -3524,6 +4035,209 @@ mod tests {
         );
     }
 
+    /// ★ G-PACE-CHAIN (F8-9b; ruling PH83; the step 1 plan's §3.113 item 4 gate 8; written before its run): random runs
+    /// of the whole realm manager, 300 sweeps in each of 50, after a quiesce of ten ticks. Six star systems, two
+    /// planets of each and four hulls are demanded or report themselves empty at drawn ticks. The sweeps mint nodes and
+    /// stop them; each new node takes its realm's key after a drawn delay; an anchor that the launcher does not run
+    /// holds System 0. Nodes crash, some of them before they take their realm's key (so their realm's next launch waits
+    /// for its backoff); the latch of a node that holds a realm is set, and the latch of a drawn latched node is
+    /// cleared; hand-overs go to drawn realms and end; hulls move house.
+    ///
+    /// ★ CHANGED WITH F8-14a (ruling PH83; the step 1 plan's §3.115 item 4 gate 11): a hull moves by a commit or a grant
+    /// of its exterior key to the shard of a drawn realm, a star system's, a planet's or another hull's, so hulls stand
+    /// inside hulls (and now and then two of them inside each other, which no place in the tree can be). Each demand goes
+    /// through [`RlmReconcilerRes::record_demand`], and a hull's demand names its path of before its last move one time in
+    /// three. After each sweep each realm with an exterior key has one row, at the place that the directory gives, unless
+    /// its move waits ([`RlmReconcilerRes::one_row_each`]).
+    ///
+    /// The realm manager's own check compares each sweep and its gauges with the specification (a build with debug
+    /// assertions), and at the end of each run no decision was a correction, so each event came. The last claim shows
+    /// that the runs are not empty: each case came more than a hundred times. PREDICTED on the scaffold (the sweep
+    /// decides nothing): FAILS at the first sweep with an action.
+    ///
+    /// **Example.** System 3's computer crashes as a hull leaves System 3 for System 4 with a player on the way into
+    /// it. The next sweep decides System 3, its planets, the hull and System 4, as a pass over every realm would.
+    #[test]
+    fn g_pace_chain_each_sweep_of_the_realm_manager_gives_the_answer_of_the_specification() {
+        let tuning = RlmTuning {
+            demand_ttl_ticks: 10,
+            empty_grace_ticks: 5,
+            teardown_cooldown_ticks: 2,
+            teardown_drain_ticks: 2,
+            spinup_cooldown_ticks: 2,
+            launch_ttl_ticks: 3,
+            ..RlmTuning::cloud(20)
+        };
+        assert_eq!(tuning.validate(), Ok(()), "(a lawful tuning)");
+        let (mut spins, mut kills, mut reaps, mut retired, mut moves) =
+            (0u64, 0u64, 0u64, 0u64, 0u64);
+        let (mut waited, mut inside, mut stale, mut together) = (0u64, 0u64, 0u64, 0u64);
+        let (mut latches, mut cleared, mut shielded) = (0u64, 0u64, 0u64);
+        let (mut crashed, mut crashed_young) = (0u64, 0u64);
+        for seed in 1..=50u64 {
+            println!("  run {seed} of G-PACE-CHAIN"); // shown where the check stops the run
+            let mut state = seed;
+            let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+            let mut rlm = RlmReconcilerRes::new(tuning, Box::new(sp.clone()));
+            rlm.arm_quiesce(UniverseTick(110));
+            let mut d = dir();
+            grant(&mut d, RealmId::System(0), 50, 1);
+            let mut latched: BTreeSet<NodeId> = BTreeSet::new();
+            let mut arriving: BTreeSet<RealmId> = BTreeSet::new();
+            let mut lineages: Vec<RealmCoord> = (0..6).map(sys).collect();
+            for s in 0..6u64 {
+                for p in 1..=2 {
+                    let planet = RealmLevel::new(RealmKindTag::Planet, s * 10 + p);
+                    lineages.push(sys(s).child(planet));
+                }
+            }
+            for n in 0..4 {
+                lineages.push(hull_in(&sys(n), n));
+            }
+            let mut before = lineages.clone(); // the lineage of each realm before its last move
+            let mut busy = vec![true; lineages.len()];
+            for now in 100..400u64 {
+                let at_now = UniverseTick(now);
+                for (i, busy) in busy.iter_mut().enumerate() {
+                    *busy ^= once_in(&mut state, 20);
+                    let verb = if *busy {
+                        DemandVerb::KeepAlive
+                    } else {
+                        DemandVerb::Empty
+                    };
+                    let late = once_in(&mut state, 3);
+                    let child = if late { &before[i] } else { &lineages[i] };
+                    if once_in(&mut state, 3) {
+                        stale += u64::from(*child != lineages[i]);
+                        let demand = RealmDemand {
+                            child: child.clone(),
+                            parent_fence: Fence(1),
+                            verb,
+                            universe_tick: at_now,
+                        };
+                        rlm.record_demand(&demand, &d, at_now);
+                    }
+                }
+                let launched: Vec<(RealmId, NodeId)> = rlm
+                    .launches
+                    .live()
+                    .iter()
+                    .flat_map(|(path, nodes)| nodes.keys().map(move |node| (path, *node)))
+                    .filter_map(|(path, node)| Some((path.realm_id()?, node)))
+                    .collect();
+                for (realm, node) in launched {
+                    if once_in(&mut state, 3) {
+                        grant(&mut d, realm, node.0, 1);
+                    }
+                }
+                let holders = d.realm_holders();
+                let live: Vec<NodeId> = sp.live_nodes().into_iter().collect();
+                if once_in(&mut state, 5) & !live.is_empty() {
+                    let node = live[draw(&mut state) as usize % live.len()];
+                    crashed += 1;
+                    crashed_young += u64::from(!holders.contains(&node));
+                    sp.crash(node);
+                }
+                let awake: Vec<NodeId> = holders
+                    .iter()
+                    .copied()
+                    .filter(|node| !latched.contains(node))
+                    .collect();
+                if once_in(&mut state, 5) & !awake.is_empty() {
+                    let node = awake[draw(&mut state) as usize % awake.len()];
+                    let _ = latched.insert(node);
+                    latches += 1;
+                    rlm.note_death(&d, node);
+                }
+                let asleep: Vec<NodeId> = latched.iter().copied().collect();
+                if once_in(&mut state, 5) & !asleep.is_empty() {
+                    let node = asleep[draw(&mut state) as usize % asleep.len()];
+                    let _ = latched.remove(&node);
+                    cleared += 1;
+                    rlm.note_death(&d, node);
+                }
+                if once_in(&mut state, 6) {
+                    let to = lineages[draw(&mut state) as usize % lineages.len()].lowered();
+                    if !arriving.remove(&to) {
+                        let _ = arriving.insert(to);
+                    }
+                }
+                // ★ CHANGED after the review of F8-14a: up to two hulls change their parent in one tick.
+                for _ in 0..2 {
+                    let n = draw(&mut state) % 4;
+                    let to = lineages[draw(&mut state) as usize % lineages.len()].lowered();
+                    let parent = at(&d, DirectoryKey::Realm(to))
+                        .filter(|_| to != hull_realm(n))
+                        .filter(|_| once_in(&mut state, 4));
+                    if let Some((node, _)) = parent {
+                        match d.head(hull(n)).map(|record| record.fence) {
+                            None => grant_key(&mut d, hull(n), node, 1),
+                            Some(fence) => {
+                                let shard = AuthorityRef::Shard(node);
+                                let _ = d.commit_cas(hull(n), fence, shard, at_now);
+                            }
+                        }
+                    }
+                }
+                rlm.hear_ended(&d);
+                let landed = rlm.settle_moves(&mut d, at_now);
+                together += u64::from(landed.len() > 1);
+                for moved in landed {
+                    let i = lineages
+                        .iter()
+                        .position(|coord| coord.lowered() == moved.child.lowered())
+                        .expect("a hull moved");
+                    inside += u64::from(moved.child.path().levels().len() > 2);
+                    before[i] = std::mem::replace(&mut lineages[i], moved.child);
+                }
+                rlm.hear_and_sweep(
+                    &mut d,
+                    &|node| latched.contains(&node),
+                    &|_key| false,
+                    at_now,
+                    &arriving,
+                );
+                assert!(
+                    rlm.one_row_each(&d),
+                    "[G-PACE-CHAIN] (seed {seed}, tick {now}: one row for one realm, at its place)"
+                );
+            }
+            assert_eq!(
+                rlm.ledger.pace_counts().corrections,
+                0,
+                "[G-PACE-CHAIN] (seed {seed}: the decisions that only the audit changed)"
+            );
+            spins += rlm.spins_requested;
+            kills += rlm.teardowns_reaped;
+            reaps += rlm.force_reaps;
+            retired += rlm.retired_heads_reaped;
+            moves += rlm.reparents_applied;
+            waited += rlm.reparents_unresolved;
+            shielded += rlm.arrival_shield_vetoes;
+        }
+        let counts = [
+            ("spin-ups", spins),
+            ("kills", kills),
+            ("force-reaps", reaps),
+            ("keys of a node that is gone", retired),
+            ("moves of a hull", moves),
+            ("moves that waited for their place", waited),
+            ("moves into a planet's realm or a hull's", inside),
+            ("ticks in which two hulls landed", together),
+            ("demands under a path of before a move", stale),
+            ("latches", latches),
+            ("latches cleared", cleared),
+            ("crashes", crashed),
+            ("crashes before the realm's key", crashed_young),
+            ("realms that an arrival alone held", shielded),
+        ];
+        println!("  reading [G-PACE-CHAIN]: {counts:?}");
+        assert!(
+            counts.iter().all(|(_, count)| *count > 100),
+            "each case came more than a hundred times: {counts:?}"
+        );
+    }
+
     /// ★ G-REAP-QUIET (F8-9; the step 1 plan's §3.112 item 4 gate 9): a directory of 10 000 keys, and one minted node
     /// that holds ten more hulls. While the node runs, the reaper reads no key at a sweep. The node dies: the next
     /// sweep reads and takes its ten keys, and the sweep after that reads none.
@@ -3531,8 +4245,8 @@ mod tests {
     fn g_reap_quiet_the_reaper_reads_the_keys_of_a_dead_node_once_and_no_other_key() {
         let now = UniverseTick(10_000);
         let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
-        let (mut rlm, mut d) = pass_cost_world(Box::new(sp.clone()), 10_000, 100, now);
         let node = sp.spawn_realm(&sys(999), now).expect("minted");
+        let (mut rlm, mut d) = pass_cost_world(Box::new(sp.clone()), 10_000, 100, now);
         for n in 0..10 {
             grant_key(&mut d, hull(n), node, 1);
         }
@@ -3553,9 +4267,9 @@ mod tests {
     }
 
     /// The in-process launcher, which counts each question for its live set.
-    struct CountingLauncher {
-        launcher: MemSpawner,
-        asked: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) struct CountingLauncher {
+        pub(super) launcher: MemSpawner,
+        pub(super) asked: std::sync::Arc<std::sync::atomic::AtomicU64>,
     }
     impl RealmSpawner for CountingLauncher {
         fn spawn_realm(&self, coord: &RealmCoord, at: UniverseTick) -> Result<NodeId, SpawnError> {
@@ -3570,20 +4284,37 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.launcher.live_nodes()
         }
+        fn take_ended(&self) -> Vec<EndedNode> {
+            self.launcher.take_ended()
+        }
         fn retired(&self, node: NodeId) -> bool {
             self.launcher.retired(node)
         }
+        fn path_of(&self, node: NodeId) -> Option<RealmPath> {
+            self.launcher.path_of(node)
+        }
     }
 
-    /// ★ G-LIVE-ONCE (F8-9; the step 1 plan's §3.112 item 4 gate 11): each run of the realm manager's system asks the
-    /// launcher for its live set once, and the clock's peers are the launcher's live set after the sweep: with the
-    /// nodes that the sweep minted, and without those that it stopped by a kill or by a force-reap.
+    /// How many times a sweep asks for the launcher's live set: the check of a build with debug assertions, and nothing
+    /// in a build of the game (F8-14b).
+    pub(super) const CHECKED: u64 = cfg!(debug_assertions) as u64;
+
+    /// ★ G-LIVE-ONCE (F8-9; the step 1 plan's §3.112 item 4 gate 11): the clock's peers are the launcher's live set after
+    /// each sweep: with the nodes that the sweep minted, and without those that it stopped by a kill or by a force-reap.
+    ///
+    /// ★ CHANGED WITH F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (g)): the realm manager asks the launcher for
+    /// its live set once at its birth and never in a sweep (F8-9 asked once a sweep); a build with debug assertions asks
+    /// once a sweep more, for its check.
     ///
     /// The run: Systems 7 and 8 are demanded, and the first sweep mints a node for each one. System 7 is empty and its
     /// drain is over, and the second sweep stops its node. System 8's node is latched dead while it runs, and the third
     /// sweep stops it (a force-reap); no realm is asked for in that sweep.
+    ///
+    /// ★ CHANGED WITH F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (h)): the notice stands one tick before the
+    /// third sweep. A holder is gone past D-3's horizon, and with the renewals off that is one tick after its first
+    /// notice.
     #[test]
-    fn g_live_once_a_sweep_asks_for_the_live_set_once_and_the_clocks_peers_equal_it() {
+    fn g_live_once_a_sweep_never_asks_for_the_live_set_and_the_clocks_peers_equal_it() {
         let launcher = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
         let asked = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let counting = CountingLauncher {
@@ -3591,6 +4322,11 @@ mod tests {
             asked: std::sync::Arc::clone(&asked),
         };
         let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(counting));
+        assert_eq!(
+            asked.swap(0, std::sync::atomic::Ordering::Relaxed),
+            1,
+            "[G-LIVE-ONCE] (the one question at the realm manager's birth)"
+        );
         for i in [7, 8] {
             rlm.ledger
                 .record_demand(&sys(i), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
@@ -3632,19 +4368,114 @@ mod tests {
         world
             .resource_mut::<crate::saga_runtime::SagaRuntimeRes>()
             .liveness
-            .record_unreachable(NodeId(1001), UniverseTick(501));
+            .record_unreachable(NodeId(1001), UniverseTick(500));
         let force_reaped = run(&mut world, 501);
         let node = |n| BTreeSet::from([NodeId(n)]);
         assert_eq!(
             [minted, killed, force_reaped],
             [
-                (1, true, BTreeSet::from([NodeId(1000), NodeId(1001)])),
-                (1, true, node(1001)),
-                (1, true, BTreeSet::new()),
+                (CHECKED, true, BTreeSet::from([NodeId(1000), NodeId(1001)])),
+                (CHECKED, true, node(1001)),
+                (CHECKED, true, BTreeSet::new()),
             ],
             "[G-LIVE-ONCE] (the questions for the live set, whether the peers equal the launcher's set, the peers) \
              after the sweep that minted two nodes, the one that stopped System 7's, and the one that force-reaped \
              System 8's"
+        );
+    }
+
+    /// ★ GATE 3 of F8-14b, G-ENDED-NOT-ASKED (ruling PH83; the step 1 plan's §3.116 item 4; written before its run): a
+    /// thousand star systems whose shards were launched and registered, and 100 quiet ticks. Required, exact: no sweep
+    /// asks the launcher for its live set (a build with debug assertions asks once a sweep, for its check), and no tick
+    /// writes the set of the clock's peers. Then a shard crashes, one is stopped, the word of that stop comes, a new
+    /// one starts, and nothing happens, each in a tick of its own: the crash, the stop and the start write the set
+    /// once each, and after each of the five ticks it equals the launcher's set. PREDICTED on the code before F8-14b:
+    /// FAILS (each quiet tick asks once and copies a thousand nodes).
+    ///
+    /// ★ CHANGED WITH F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (h)): the notice that stops the second shard
+    /// stands one tick before the sweep that reads it, as in G-LIVE-ONCE.
+    ///
+    /// **Example.** A thousand star systems run, and nobody travels. The orchestrator reads and copies no list of their
+    /// computers, twenty times a second.
+    #[test]
+    fn g_ended_not_asked_a_quiet_tick_reads_and_copies_no_list_of_the_launched_shards() {
+        const SHARDS: u64 = 1_000;
+        let launcher = MemSpawner::new(MemHub::new(), NodeId(1_000), 8);
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counting = CountingLauncher {
+            launcher: launcher.clone(),
+            asked: std::sync::Arc::clone(&asked),
+        };
+        let mut rlm = RlmReconcilerRes::new(RlmTuning::cloud(20), Box::new(counting));
+        for i in 0..SHARDS {
+            rlm.ledger
+                .record_demand(&sys(i), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+        }
+        let mut world = lifecycle_world(rlm, 100);
+        let written_at = |world: &World| {
+            world
+                .get_resource_change_ticks::<crate::orchestrator::DynamicClockPeers>()
+                .expect("the clock's peers")
+                .changed
+        };
+        let run = |world: &mut World, tick: u64| {
+            world
+                .resource_mut::<vd_sim::runtime::ClockSample>()
+                .universe_tick = UniverseTick(tick);
+            let _ = asked.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let before = written_at(world);
+            let _ = run_lifecycle(world);
+            let questions = asked.swap(0, std::sync::atomic::Ordering::Relaxed);
+            let peers = &world.resource::<crate::orchestrator::DynamicClockPeers>().0;
+            let equal = *peers == launcher.live_nodes();
+            (questions, written_at(world) != before, equal, peers.len())
+        };
+        let _ = run(&mut world, 100);
+        for node in launcher.live_nodes() {
+            let realm = launcher.path_of(node).and_then(|path| path.realm_id());
+            grant(
+                &mut world.resource_mut::<crate::orchestrator::DirectoryRes>().0,
+                realm.expect("a launched realm"),
+                node.0,
+                1,
+            );
+        }
+        let _ = run(&mut world, 101);
+        let quiet: Vec<_> = (102..202).map(|tick| run(&mut world, tick)).collect();
+        launcher.crash(NodeId(1_000));
+        let crashed = run(&mut world, 202);
+        world
+            .resource_mut::<crate::saga_runtime::SagaRuntimeRes>()
+            .liveness
+            .record_unreachable(NodeId(1_001), UniverseTick(202));
+        let stopped = run(&mut world, 203);
+        let its_word = run(&mut world, 204);
+        world
+            .resource_mut::<RlmReconcilerRes>()
+            .ledger
+            .record_demand(
+                &sys(SHARDS),
+                DemandVerb::SpinUp,
+                UniverseTick(205),
+                Fence(1),
+            );
+        let started = run(&mut world, 205);
+        let after = run(&mut world, 206);
+        assert_eq!(
+            (quiet, [crashed, stopped, its_word, started, after]),
+            (
+                vec![(CHECKED, false, true, 1_000); 100],
+                [
+                    (CHECKED, true, true, 999),
+                    (CHECKED, true, true, 998),
+                    (CHECKED, false, true, 998),
+                    (CHECKED, true, true, 999),
+                    (CHECKED, false, true, 999)
+                ]
+            ),
+            "[G-ENDED-NOT-ASKED] (the questions for the live set, whether the clock's peers were written, whether they \
+             equal the launcher's set, their count) in each of 100 quiet ticks; in the ticks of a crash, of a stop, of \
+             that stop's word, of a start, and in the next one"
         );
     }
 }

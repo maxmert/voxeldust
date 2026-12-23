@@ -30,7 +30,7 @@
 #![cfg(feature = "dev-control")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use vd_bins::{
@@ -180,7 +180,8 @@ fn run_once(tag: &'static str, outbox: bool) -> Pace {
     let log_of = |label: &str| -> PathBuf { work_dir.join(format!("{label}.log")) };
     let spawn = |bin: &str, label: &str, node_env: Vec<(&'static str, String)>| -> Child {
         let file = std::fs::File::create(log_of(label)).expect("node log");
-        vd_bins::spawn_node_grouped(Path::new(bin), &common, &node_env, file).expect("spawn node")
+        vd_bins::spawn_node_grouped(Path::new(bin), &common, &node_env, Stdio::inherit(), file)
+            .expect("spawn node")
     };
 
     let mut nodes = Cluster::new();

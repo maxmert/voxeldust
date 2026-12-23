@@ -27,6 +27,8 @@ pub mod authority;
 pub mod capability;
 pub mod coupling;
 pub mod directory;
+#[cfg(test)]
+mod drawn;
 pub mod io;
 pub mod rlm;
 pub mod runtime;

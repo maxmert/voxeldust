@@ -63,6 +63,16 @@ impl DirectoryKey {
         }
     }
 
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115): the realm whose exterior this key names, the way back of
+    /// [`DirectoryKey::exterior_of`]; `None` for every other key. Example: `Ship(h)` names the hull's realm `Ship(h)`.
+    #[must_use]
+    pub fn exterior_realm(self) -> Option<RealmId> {
+        match self {
+            DirectoryKey::Ship(entity) => Some(RealmId::Ship(entity)),
+            _ => None,
+        }
+    }
+
     /// The ENTITY a realm's exterior is keyed by — the per-subject ledger key the containment scan
     /// uses for a driven child, the same `EntityId` that names its `Ship` key. `None` for a realm
     /// with no exterior (its parent never changes, so it is never a crossing subject).
@@ -413,5 +423,18 @@ mod exterior_key_tests {
             Some(hull)
         );
         assert_eq!(DirectoryKey::exterior_entity(RealmId::Planet(3)), None);
+    }
+
+    /// F8-14a: the way back. A hull's exterior key names the hull's realm; a realm key and a player's key name none.
+    #[test]
+    fn an_exterior_key_names_its_realm_and_no_other_key_does() {
+        let hull = vd_core::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 1, 0);
+        let realm = RealmId::Ship(hull);
+        assert_eq!(
+            DirectoryKey::exterior_of(realm).and_then(DirectoryKey::exterior_realm),
+            Some(realm)
+        );
+        assert_eq!(DirectoryKey::Realm(realm).exterior_realm(), None);
+        assert_eq!(DirectoryKey::Entity(hull).exterior_realm(), None);
     }
 }

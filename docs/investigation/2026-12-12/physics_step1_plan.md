@@ -17980,6 +17980,2745 @@ after each tick, and no check in the harness).
   (item 7; class 4). D-3's reaper stays one pass over every key at its interval (item 7). Owed: HR5's coverage of F8-9,
   and the cluster gates (B74).
 
+### 3.113 PH83: F8-9b, (tttttt)'s second part: the reconcile kernel decides only what changed (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH55, PH57, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. PH83's word is "Commit, push and proceed with all fixes and
+optimisations. We need robust and scalable solutions, but at the same time the one that doesn't break ground rules and
+laws." F8-9 is committed and pushed (`641be61b`), and the PROCEED is class 4's F8-9b: D-PHYS-1 (tttttt)'s second part,
+the reconcile kernel passes over every row of its ledger at each tick. Its order (§3.87 item 8): its design and gates
+first, then its red run, then the build. Items 1 to 7 are the design and its gates, written before any run of the build.
+Item 8 holds the runs. Each fact is read in the code on `641be61b` and NOT RUN, unless it says RUN. F8-9b adds no field,
+no arm and no minor on the wire, no row in a store and no message: it adds what the orchestrator's memory keeps between
+two sweeps. So the track reads no part as an SL6 ask.
+
+**1. The owner's conditions, and how F8-9b meets them.**
+- PH83, "robust and scalable solutions … that doesn't break ground rules and laws": F8-9b changes no decision, no
+  message and no rule of a realm, so it touches no hard rule and no standing law. SL9 (a parent's child count is
+  unbounded) asks for more than today's kernel gives: a sweep's cost must not grow with the count of realms.
+- PH55, "all only based on laws, extremely generic": the kernel's decision is the same, action for action and change for
+  change, and each rule names no kind of thing and no kind of realm.
+- PH57 and PH61, robust and scalable: a sweep costs at the rate of the changes, and not at the count of realms. The
+  level trigger stays: the audit decides each realm again in a bounded time with no event, so an event that does not
+  come delays a decision and never loses it.
+- PH35, durable and performant: item 5.
+- PH44, seamless: no rule of a crossing or of a picture changes.
+
+**2. The facts that the design reads.**
+- THE COST TODAY (RUN, F8-9's reading, release): at 10 000 realms with no change one sweep costs 7.4 to 7.9 ms in the
+  kernel and 0.64 to 0.74 ms in the gauges, of a tick of 50 ms at 20 Hz.
+- WHAT A DECISION READS. `reconcile` decides each row of the ledger, and each path of the ancestor closure, by: the
+  row's cell; the head of its realm (whether there is one, its holder, and whether that holder is dead); whether a
+  launch of the path is in flight; whether a hand-over goes to the realm; whether a desired row stands at the path or
+  under it; and seven tests of time (the ends of a demand, of an `Empty` report's grace, of the dwell, of the spin-up
+  cooldown, of the teardown cooldown, of the drain and of the quiesce). So a decision changes only where one of these
+  changes.
+- THE CLOSURE IS A COUNT. A path is in the ancestor closure exactly where a desired row stands at it or under it. So a
+  count of the desired rows at and under each path gives the closure (its paths with a count).
+- A DEMANDED ROW WAITS FOR ITS DEMAND'S END. While a row is demanded (arm A) it is desired, so no other test changes its
+  decision except the end of its spin-up cooldown. A new keep-alive only moves the demand's end, and an `Empty` report
+  counts only after it. So neither one changes a decision of a row that its last decision found demanded, before that
+  demand's end.
+- THE LAUNCHER'S WORD STANDS STILL INSIDE A SWEEP. `RealmSpawner::retired` reads the launcher's own record, which
+  changes only where the sweep asks for the live set (once, F8-9), at a spawn and at a kill. So two readings of it in
+  one sweep agree.
+- ONE PARENT'S ROWS COME DUE TOGETHER. A parent sends its keep-alives at one beat for all its children (one tick in ten
+  at 20 Hz), so the rows of its children come due at one tick too. A parent with 10 000 demanded children gives 10 000
+  decisions in one sweep in 81 (item 5 reads that sweep too). The same parent gives 10 000 messages at each beat, eight
+  times as often.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) THE LEDGER KEEPS ITS PACE (`vd_sim::rlm::pace`). Beside its cell each row keeps what its last decision found:
+  whether the realm was desired, whether it ran, whether it was demanded, and the next tick at which a test of time can
+  change the decision. The ledger keeps: the counts of the closure; one pair, a realm and a path of it, for each row and
+  each path of the closure; the marked paths; the queue of the due rows by their tick; the arrival set of the last
+  sweep; the rows that an arrival alone holds; the counts of the desired and of the running rows (the gauges).
+- (b) EACH CHANGE MARKS ITS PATHS:
+  - each change of a row, inside the ledger's own calls (a demand or a report to a row that was not demanded, a stamp, a
+    drain, a retirement, a re-key, a made chain), so no caller can change a row and leave the next sweep without it;
+  - each realm key that takes a holder, moves to another one or is revoked: the directory names it at the one place
+    where its index by holder changes (F8-9), and the sweep takes the names;
+  - each node whose death begins or ends: the liveness tracker names each latch set or cleared, and the sweep knows each
+    node that left the launcher's live set and each node that it stopped itself; the realms that the node holds are
+    marked;
+  - each launch that begins or ends;
+  - each realm that enters or leaves the arrival set;
+  - where the quiesce's end or the tuning is not the last sweep's, every path (never after the first sweep of a running
+    orchestrator).
+- (c) ONE SWEEP (`DemandLedger::reconcile_paced`) decides the marked paths, the due rows and the audit's paths by the
+  same predicates as `reconcile`, in two steps: first the desire of each row, where a change moves the counts up the
+  chain, and each path that enters or leaves the closure joins the sweep; then the force-reap, the spin-up, the teardown
+  and the retirement of each path. A path that gave an action or a change of the ledger is decided again at the next
+  sweep, so a refused revoke is tried again. The order of the actions is `reconcile`'s.
+- (d) THE AUDIT. Each sweep also decides the next `audit_paths_per_sweep` paths (64 in the cloud's tuning) in the order
+  of the index. A decision that only the audit changed counts as a correction and logs one warning in that sweep: it
+  shows an event that did not come. The harness asserts nought corrections after each step of each orchestrator.
+  `RlmTuning::validate` refuses an active reconciler with no audit.
+- (e) THE CHECK. `reconcile` stays as it is, as the specification, and so does the gauges' pass over every row
+  (`gauge_pass`). A build with debug assertions runs both on the same facts at each sweep and compares the answers.
+- (f) THE LEDGER'S LOOKUPS BY REALM (`coord_of_realm`, `rekey`) read the realm's own paths, at each committed crossing
+  of a hull (up to three passes over every row before).
+**Example.** 10 000 realms run, and each one's parent sends its keep-alive twice a second. A demand lives for four
+seconds, so each realm's row is decided about once in 81 ticks: about 125 decisions in a tick, and the audit's 64, in
+place of 10 000.
+
+**4. The gates** (each one written before its run, with its prediction on the scaffold: the build with its behaviour
+off. The scaffold's sweep decides nothing, the ledger's calls mark nothing, the index by realm stays empty, and the
+directory and the liveness tracker name nothing).
+- vd-sim (`rlm/pace.rs`, `rlm.rs`, `directory.rs`):
+  - 1. G-LEDGER-BY-REALM: random demands, stamps, re-keys, chains, drains, retirements and sweeps on a ledger of up to
+    40 paths in three levels, 50 seeds. After each call the index holds exactly one pair for each row and each path of
+    the closure of the last decisions, and `coord_of_realm` and `rekey` give the results of a pass over the rows.
+    PREDICTED on the scaffold: FAILS.
+  - 2. G-PACE-EQUAL: the paced sweep against `reconcile` with no audit, so the events alone must be complete: random
+    worlds of 8 to 40 paths in three levels, the heads at 6 nodes; between two sweeps random events (demands of each
+    verb, grants, commits and revokes of realm heads, locks that refuse a revoke, latches set and cleared, launches
+    begun and ended, arrivals, a new quiesce, a hull's re-key, steps of 1 to 40 ticks); each action is carried out on
+    the world, and one in four is refused. 400 sweeps in each of 200 seeds. At each sweep the actions, the change of the
+    ledger and the gauges are equal, bit for bit. Each kind of action and of event comes more than 100 times. PREDICTED
+    on the scaffold: FAILS.
+  - 3. G-PACE-DUE: each of the seven tests of time alone, with no event: the paced decision changes at the tick of
+    `reconcile`'s, which is the tick that the tuning states. PREDICTED on the scaffold: FAILS.
+  - 4. G-PACE-QUIET: 1 000 running realms under 100 parents, each parent's keep-alives at its own beat (one in ten
+    ticks). After the first sweeps, each of 200 sweeps decides at most 64 paths of the audit and the rows of the parents
+    that come due at that tick, the mean at most 80; with no audit and nothing due a sweep decides none. PREDICTED on
+    the scaffold: FAILS (its first sweep decides nothing).
+  - 5. G-PACE-AUDIT: a realm's head goes with no event (the names are dropped): the audit finds it within ceil(paths /
+    64) sweeps, gives `reconcile`'s action, and counts the correction. PREDICTED on the scaffold: FAILS.
+  - 6. G-HEADS-MOVED: the directory names each realm whose key took a holder, moved to another one or was revoked since
+    the last call, and no other realm (not at a renewal, a lock, an abort, a grant at the same holder, a hull's key, a
+    player's key or a session's). PREDICTED on the scaffold: FAILS.
+- vd-node (`rlm_runtime.rs`, `saga_runtime/liveness.rs`):
+  - 7. G-LATCH-NAMED: the liveness tracker names each node whose latch was set or cleared since the last call, once, and
+    no other node (not at a notice under the count, at a second latch, or at an ack of a live node). PREDICTED on the
+    scaffold: FAILS.
+  - 8. G-PACE-CHAIN: random runs of the whole realm manager, 300 sweeps in each of 50 seeds: six systems and their
+    planets demanded or empty, crashes, late registrations, latches set and cleared, arrivals, hulls that move house, a
+    quiesce at the start. The check (e) holds at each sweep, and at the end no correction stands. PREDICTED on the
+    scaffold: FAILS at its first sweep with an action.
+- vd-harness (`topology.rs`): 9. The control of the harness's check of the corrections: an orchestrator whose audit
+  corrected a decision stops the topology. PREDICTED on the scaffold: FAILS (no check).
+- The older gates stay as they are. In a debug build each of them runs the check (e) at each sweep, F7-7's, F8-12's and
+  `realm_lifecycle_e2e.rs`'s among them. Two kinds of older test can need a word, named before the run: a unit test of
+  `rlm_runtime.rs` that changes the death of a node through its own closure (it has no liveness tracker, so it must name
+  the node with `note_death`), and a test that writes an `RlmTuning` by hand (it takes the new field). PREDICTED:
+  vd-sim, vd-node, vd-harness, vd-connection-plane, vd-io-prod PASS whole; vd-tests whole PASSES with the 3 red by
+  design; the sweep (its reconciler inert) has run 39's 3 red seeds and items, seed for seed.
+
+**5. The cost, and what a crash loses.**
+- For each row: one count, one pair of the index, one entry in the queue of the due rows: at 10 000 realms about 3 to 5
+  MB (computed). The queue drops each entry at its tick, so it holds at most the decisions of one demand's life.
+- For each sweep: the due rows (about the count of realms / 81 at 20 Hz), the audit's 64, and the marked paths; each one
+  a few lookups. PREDICTED (release): at 10 000 realms 0.1 to 0.6 ms a sweep with its gauges (8 ms before), and 0.05 to
+  0.4 ms at 1 000; one sweep in which 10 000 rows come due 5 to 30 ms.
+- At a hull's committed crossing: the rows of two realms (up to three passes over every row before).
+- The debug build pays the specification at each sweep, as before F8-9b.
+- WHAT A CRASH LOSES: nothing new. The pace is in the orchestrator's memory with the ledger, and a new orchestrator's
+  ledger marks each row that it makes. A shard's and a gateway's crash: as before.
+
+**6. The controls** (each one predicted before its run).
+- (1) A path with an action is not decided again: gate 2 FAILS (a refused revoke is not tried again); gate 8 FAILS.
+- (2) One test of time off (the drain's end): gates 2 and 3 FAIL; gate 8 FAILS.
+- (3) The head's name off (the directory names no realm): gates 2, 6 and 8 FAIL.
+- (4) The latch's name off. RESTATED BEFORE ITS RUN, in two halves, because gate 8's test names the deaths itself:
+  (a) the tracker names no node: gate 7 FAILS, and F8-9's G-LIVE-ONCE FAILS at its third run (the force-reap does not
+  come); gate 8 PASSES; (b) the ledger marks no realm at a death: gates 2 and 8 FAIL.
+- (5) The keep-alive's rule widened (no demand and no report marks a row that exists). RESTATED BEFORE ITS RUN: gates 2
+  and 8 FAIL; gate 3 PASSES (its events come before its first sweep, and a new row is marked where it is made).
+- (6) The audit off: gate 5 FAILS and no other gate.
+
+**7. What stays registered.** The renew traffic (aaaaaaaa), the readiness pass (bbbbbbbb), the launcher's probe
+(cccccccc) (F8-9). THE DEMAND TRAFFIC: a parent sends one keep-alive for each demanded child at each beat, and each
+message changes one row (one lookup); at 10 000 demanded realms about 1 000 messages a tick in the mean, and one
+parent's in one tick (read in the code, NOT RUN). One message for all the children of a parent would be a new form of a
+message, an SL6 question.
+
+**8. The runs of F8-9b** (written after the runs; COMMITTED AND PUSHED on PH84's word).
+
+- HOW THE RED RUN AND THE CONTROLS RAN (RUN, debug): one build of vd-sim, vd-node and vd-harness behind a switch that a
+  run names: the build, the scaffold and the seven controls. The switch is a test variant and never in the tree; after
+  the runs each file is the build's again, byte for byte.
+- THE SCAFFOLD, as predicted: gates 1 to 9 FAILED. G-LEDGER-BY-REALM at its first call (the index is empty),
+  G-PACE-EQUAL at seed 1's sweep 10 (a spin-up does not come), G-PACE-DUE at tick 181, G-PACE-QUIET at its first sweep
+  (0 paths decided in place of 1 100), G-PACE-AUDIT (no find), G-HEADS-MOVED (no name), G-LATCH-NAMED (no name),
+  G-PACE-CHAIN at its first sweep with an action (the check (e)), and the harness's control (no check). F8-9's
+  G-LIVE-ONCE FAILED there too, at the check (e). The new test of the tuning (an active reconciler with no audit is
+  refused) PASSED, as the scaffold keeps that rule.
+- ★ THE BUILD'S FIRST RUN: gates 1 to 7 and 9 PASS. G-PACE-CHAIN FAILED AS WRITTEN, in its last claim only (each case
+  came more than a hundred times): each of its 15 000 sweeps gave the specification's answer, but "a latch cleared" came
+  twice. The cause is in the test: the realm manager takes a latched holder's realm in the sweep of its latch, and the
+  test drew the node whose latch ends among the holders. CORRECTED: it draws that node among the latched nodes. Then
+  each gate PASSES.
+- WHAT THE GATES READ: G-PACE-EQUAL compared 80 000 sweeps, and each of its 18 kinds of event and of action came more
+  than 200 times (the least, a kill, 232). G-PACE-DUE's decisions come at the exact ticks that the tuning states.
+  G-PACE-QUIET: with the audit each sweep decides 64 of the 1 100 paths; with no audit 180 of the last 200 sweeps decide
+  none. G-PACE-AUDIT finds the lost event at sweep 12 of a round of 18, with its two corrections. G-PACE-CHAIN compared
+  15 000 sweeps of the whole realm manager with nought corrections, and each of its ten cases came more than 160 times
+  (the least, a node that crashed before it took its realm's key, 168).
+- THE CONTROLS, each one predicted before its run:
+  - (1) A path with an action is not decided again: gates 2 and 8 FAILED, as predicted. Gate 5 FAILED too (NOT PREDICTED
+    BY NAME): after the audit's find the specification gives the spin-up at each sweep, and the paced sweep gave it
+    once.
+  - (2) The drain's end off: gates 2, 3 and 8 FAILED. (3) The directory names no realm: gates 2, 6 and 8 FAILED.
+  - (4) (a) The tracker names no node: gate 7 FAILED and gate 8 PASSED, as predicted. The prediction for F8-9's
+    G-LIVE-ONCE FAILED AS WRITTEN: it PASSED. Its world has two realms, so the audit's 64 paths hold the whole ledger,
+    and the audit decided the latched realm in the same sweep. (4) (b) The ledger marks no realm at a death: gates 2 and
+    8 FAILED.
+  - (5) No demand and no report marks a row that exists: gates 2 and 8 FAILED, and gate 3 PASSED. (6) The audit off:
+    gate 5 FAILED, and no other gate.
+- THE COST (RUN, release; ten runs, the median of each value, in ms; other sessions loaded the machine, load average 12
+  to 27). (P) is one paced sweep with its audit, its change of the ledger and its gauges; (S) is the specification with
+  its gauges, which was the sweep before F8-9b; both read the same world, whose parents send their keep-alives:
+
+| Realms | (P) mean of 200 sweeps | (P) paths decided a sweep | (S) mean of 200 sweeps | (S) least | (D) one sweep in which every row comes due |
+|---|---|---|---|---|---|
+| 1 000 | 0.044 | 64 | 0.81 | 0.67 | 0.51 |
+| 10 000 | 0.184 | 169 | 11.9 | 9.2 | 6.4 |
+
+  At 1 000 realms the prediction of (P) (0.05 to 0.4 ms) FAILED AS WRITTEN at its lower end (0.044); the others hold.
+  The realm manager's whole sweep in the steady state (G-ORCH-PASS-COST (S), the same ten runs): 0.031 to 0.037 ms at
+  1 000 realms and 0.038 to 0.054 ms at 10 000 (0.63 to 0.80 and 7.9 to 8.7 before F8-9b). The audit is that whole cost,
+  so 64 paths cost about 0.03 to 0.04 ms. So at 10 000 realms the orchestrator gets back about 8 ms of each tick of 50
+  ms. G-WANT-CELL-COST: a later sweep 0.13 ms at 10 000 cells with one waited realm and 0.49 ms with 100 (0.087 and 0.29
+  in F8-9's reading; the specification's own time grew by the same factor of about 1.5 in these runs, so the track reads
+  the difference as the load).
+- THE OLDER SUITES ON THE BUILD (RUN, debug), each whole and as predicted: vd-sim 1002 PASS, vd-node 318 (313 and the 5
+  of `spike0a_virtual`) PASS, vd-harness 126, vd-io-prod 179, vd-connection-plane 323; the orchestrator's own program
+  (two tests of `probe_endpoints`) PASSES; vd-tests whole 242 PASS and 3 red by design (M4 (f) and
+  `frame_conversion_e2e`'s two registered reds), the matrix 65 PASS and M4 (f) among them. In each debug run of an
+  active reconciler the check (e) compares each sweep with the specification, so F7-7's, F8-12's and
+  `realm_lifecycle_e2e.rs`'s worlds ran under it. No older test needed a word: the two kinds that item 4 names are the
+  hand-written tuning in `rlm.rs`'s tests (it takes the new field) and none in `rlm_runtime.rs`.
+- ★ THE SWEEP's RUN 40 (RUN, release, run 39's 600 seeds): the same 3 red seeds (N3 in each, the registered loss
+  (eeeee)), none new and none gone, as predicted; the log is run 39's line for line except the wall times.
+- THE FORMAT AND CLIPPY. rustfmt is clean. Clippy's first run on the final text FAILED (NOT PREDICTED) on seven list
+  items in the new module's comments, which the last wrap of the comments had broken; CORRECTED (the layout of comments,
+  no line of code), then clean. Gates 1 to 9 ran once more on that text and PASS.
+- REGISTERED (DEFERRED's D-PHYS-1): (tttttt) CURED IN ITS SECOND PART, so it is CURED. NEW, class 4, both read in the
+  code and NOT RUN: (dddddddd) A REALM WALKS ITS BUILT CHILDREN AT EACH TICK TO FIND THOSE WITH NO LEASE
+  (`exterior_keys_wanted`), and (eeeeeeee) TWO SMALL SETS OF THE REALM MANAGER THAT GROW OR MULTIPLY AFTER A RESTART
+  (`reconcile_launches` prunes `seeded` by one pass over the launches for each seeded node; the liveness tracker keeps
+  one entry for each dead node until the orchestrator restarts). THE DEMAND TRAFFIC stays as item 7 states it. Owed:
+  HR5's coverage of F8-9b, and the cluster gates (B74).
+
+### 3.114 PH83: F8-13, the shard's last costs of class 4: what a realm asks, waits for, reads and says again (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH52, PH55, PH57, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. PH83's PROCEED takes the rest of class 4 after F8-9b. The track
+groups the items that are left by the machine that has them (the track's decision): F8-13 the shard, F8-14 the
+orchestrator, F8-15 the gateway, F8-16 the ends of a hand-over. F8-13 holds six registered items of D-PHYS-1, (ccccccc),
+(dddddddd), (vvvvvv), (uuuuuuu), (iiiiiii) and (vvvvvvv), one that this design found, (ffffffff), and one that its gate
+5 found, (hhhhhhhh). Its order (§3.87 item 8): its design and gates first, then its red run, then the build. Items 1 to
+7 are the design and its gates, written before any run of the build. Item 8 holds the runs, and item 9 the review of the
+code with its cures. Each fact is read in the code on F8-9b's text and NOT RUN, unless it says RUN. F8-13 adds no field,
+no arm and no minor on the wire, no row in a store and no message: some messages go out less often. So the track reads
+no part as an SL6 ask.
+
+**1. The owner's conditions, and how F8-13 meets them.**
+- PH83, "robust and scalable solutions … that doesn't break ground rules and laws": no part may lose or double a thing,
+  and no part may make a thing wait without end. SL9 (a parent's child count is unbounded) refuses a walk of the
+  children at a tick.
+- PH52, "With players we should not kill shard, even if they are stale": a paused player is a player that the realm
+  holds (part (b)).
+- PH55, "all only based on laws, extremely generic": each rule reads a key, a lease, a head and a tick. No rule names a
+  kind of thing or a kind of realm.
+- PH44, seamless: part (b) takes two false pictures out of a resume.
+
+**2. The facts that the design reads.**
+- (a) `request_pending_grants` runs at each tick. While the realm holds no lease of its own key it sends one
+  `LeaseGrant` at each tick ((ccccccc)): at its boot, in a pause and after a release. The lane is reliable, so in a cut
+  of the link these asks wait on the link, and the orchestrator answers all of them at the heal. The realm asks for each
+  co-hosted realm in the same way.
+- (b) The same system passes over the realm's built children (the children with an exterior key) at each tick to find
+  those with no lease ((dddddddd), `exterior_keys_wanted`). In the steady state it finds none. A child's lease leaves
+  the realm's map at three places only: the child's release (the child leaves the forest too), the pause of the realm,
+  and a head of the child that does not name this shard. The forest takes a built child in at two places only: its boot
+  and an adoption.
+- (c) At a realm's resume its frames wait until the head of each paused copy came, at most one cadence (`PictureWait`,
+  F8-3). The lanes that state the realm's ships do not wait: the window frames and the relay to the parent. They state
+  each paused child before its own head came ((vvvvvv)). ★ CORRECTED after gate 5's first run: this fact named the
+  static rosters too. Only a built child can be paused, and a built child's row is never a row of the static roster,
+  also at rest (`regions::rebuild_static_rows`, 2026-09-05), so a roster has nothing false to say.
+- (d) ★ FOUND BY READING IN THIS DESIGN, (ffffffff): A PAUSED PLAYER DOES NOT COUNT AT A RESUME. The interest fold takes
+  its observers from the copies that simulate, and a paused copy does not simulate. So for the round trip between the
+  realm's resume and the player's own head:
+  - the realm demands no child for the player;
+  - the player's window loses each realm that it held (`WindowMembership` with `removed`), where no keep-alive of its
+    gateway came since the pause began;
+  - a realm that holds only paused players reports `Empty` to the orchestrator. One round trip of `Empty` opens the
+    reconciler's drain window (0.5 s) and does not stop the realm. But the report is false, and a copy that its own head
+    keeps paused (F8-3's keep) would make it for as long as it waits.
+- (e) At each renewal beat three passes go over the shard's book of copies: the renewals, F7-6's silent copies and
+  F8-7's picture copies ((uuuuuuu)). Each one reads the copy alone and makes its own list.
+- (f) A head that names this shard and gives a lease that the realm did not hold writes the lease's fence into the
+  child's berth row. A head that raises a held lease does not write ((iiiiiii)), so the row can stay lower than the
+  lease.
+- (g) A realm that owes a child its lineage states it at each reply about the child's head ((vvvvvvv)). On a cut link
+  the statements stack: 101 in M16's cut of 400 ticks (RUN, F8-10), and the child applies all of them at the heal. The
+  child holds a statement whose sender it cannot attest yet, so one statement that arrives is enough. Only a child whose
+  process died with the statement needs a second one. ★ CORRECTED by item 9 (e): the child dropped that statement at the
+  first answer about any ship's key.
+- (h) ★ FOUND BY GATE 5's SECOND RUN (NOT PREDICTED), (hhhhhhhh): A STATEMENT THAT GOES OUT ON A CHANGE HOLDS ITS TICK,
+  SO IT GOES OUT AT EACH TICK. Each row of a level carries the tick of its book. Two reliable lanes compare the encoded
+  rows with that tick inside, so while the universe clock runs each statement differs from the last one:
+  - THE STATIC ROSTER of a window ("stated once, never per tick", S10): one message to each window that holds a child
+    that never moves, at each tick;
+  - THE RELAY to the parent ("a static interior stays quiet"): one message with each child in range at each tick, also
+    where each child rests. The parent then sends each new relay on to each of its windows.
+  - THE DESIGN OF THE RELAY says that its change test reads the rows' values and not their ticks (`look_horizon.md`
+    §3.7), and the code never did that. The older gates of both lanes move the shard's own tick and hold the universe
+    tick, so none of them could see it.
+  - THE GATEWAY already reads both statements by their values: it stamps a static row, and a row of an older relayed
+    level, with the tick of the picture that it builds. So a quiet lane changes no picture.
+
+**3. The parts** (the track's decisions under PH30).
+- (a) ★ THE LEASES THAT A REALM WAITS FOR ASK AT A CADENCE, AND NO WALK FINDS THEM ((ccccccc), (dddddddd)). Beside its
+  leases the realm keeps the local tick of the next ask of each key that it asks for and does not hold: its own key, its
+  co-hosted realms' keys together, and one entry for each built child with no lease. Each key asks at once, and then
+  once in each retry interval (`StubConfig::realm_recheck_interval`, F7-9's cadence, 0.5 s in the shipped set; 0 asks at
+  each tick, as before). The children's entries are F7-9's index, made generic over its key (`waiting::Waiting`), so the
+  pass at each tick visits the due entries alone. An entry whose child holds its lease, or left the realm, leaves at its
+  due pass.
+  - WHERE A CHILD STARTS TO WAIT: the forest names each built child that it takes in (at its boot and at each adoption),
+    and the pass takes those names and makes an entry for each one with no lease; a pause makes an entry for each child
+    whose lease it takes; a head that drops a held lease makes one. No child asks while the realm is paused, and at the
+    first pass after the resume each one is due, as before.
+  - THE CHECK: after each step of each shard the harness asserts that each built child with no lease has an entry, or is
+    named and not taken yet. The old walk stays as that check's specification.
+- (b) ★ THE LANES THAT STATE THE CHILDREN WAIT FOR THE PAUSED CHILDREN ((vvvvvv)), AND A PAUSED PLAYER COUNTS
+  ((ffffffff)).
+  - After a resume the window frames and the relay to the parent send nothing while a child of the realm is still
+    paused, at most one cadence (the end that the frames have). The child's own head resumes it or releases it. So the
+    first statement after the wait holds each child that this realm holds, and no other. After the wait's end a child
+    with no answer is stated where it stands, as today.
+  - ★ CORRECTED after gate 5's first run (item 8): the first form held the static rosters too, and so it held the rows
+    of the children that never move for nothing. That wait is taken out. FOUND BY READING with it: the first form
+    returned before the windows that ran out in the pause left, so one membership could go to such a window. The windows
+    leave first now, as before F8-13.
+  - The observers of the interest fold are the copies that this shard HOLDS (`Authority::holds`: owned or paused), with
+    the hand-overs in flight as before. So a paused player keeps its demand, its window keeps its realms, and its realm
+    never reports `Empty`. The players' frames keep F8-3's wait.
+  - REFUSED: one wait of all lanes for the copies too (this draft's first form). The place of a planet or a ship does
+    not depend on a player's head, so that wait would hold the picture of each child for nothing.
+- (c) ONE PASS AT THE RENEWAL BEAT ((uuuuuuu)): one pass reads each copy once and fills three lists (the renewals, the
+  silent copies' asks, the picture copies' asks), and the lists go out in today's order. The two rules stay in their
+  modules; each one becomes a test of one copy.
+- (d) THE BERTH ROW FOLLOWS THE LEASE ((iiiiiii)): where a head changes the fence of the child's lease here (given or
+  raised), the row takes the lease's fence. A head that changes nothing reads no row, as today. ★ CORRECTED by item 9
+  (a): the realm compares with its own last write of the row, and it reads the store only for a row of an earlier life.
+  - THE REGISTERED CURE IS REFUSED ("a re-stamp never lowers a row"): after a lost store of the orchestrator each fence
+    starts at 1 again, so a row that never goes down would keep an old copy of a child against its newer holder.
+- (e) ★ A LINEAGE IS SAID AGAIN AT A CADENCE THAT GROWS ((vvvvvvv)): a realm states an owed lineage at once to a node
+  that it did not tell yet. To the same node it states it again only when its wait is over: one retry interval after the
+  first statement, and twice the last wait after each later one, at most the max self-fence grace (5 s in the shipped
+  set). A live bit of the child that names another parent proves that the child speaks and did not hear, so the wait
+  goes back to one interval. The realm's own new lease states each owed lineage at once (F8-5's part (a2)), as before.
+  - THE CAP is the max self-fence grace because it bounds the one case that needs a second statement: a child whose
+    process died and started again under the same number, and that says nothing. The vd-tests profile has the grace 0,
+    so there the wait stays one interval, as before F8-13.
+- (f) ★ ADDED after gate 5's second run, before its code: A STATEMENT IS COMPARED WITHOUT ITS TICK ((hhhhhhhh)).
+  - The roster: the shard keeps the tick that the rows of the last roster hold, and stamps the rows of this tick with it
+    before it compares. Where they differ, the roster goes out with the tick of its own book, as today. So the digest
+    that the gateway states back (`static_held`) still agrees with the shard's, and no byte on the wire changes its
+    meaning.
+  - The relay: its change test reads the rows with one constant tick, the bodies and the interior. Where they do not
+    change, the relay goes out at the re-assert alone, as a childless realm's relay does today. ★ CORRECTED by item 9
+    (b) and (c): a realm that moved house forgets its last relay, and a relay is quiet only where each of its rows is at
+    rest.
+  - THE RE-ASSERT FOLLOWS THE UNIVERSE CLOCK TOO: it is due at the shard's own beat, as today, or when the universe
+    clock moved one cadence since the last relay. The parent drops a relay that is older than two beats, so a shard that
+    runs at a third of its rate would restate its picture too late by its own beat alone. Today the relay at each tick
+    hides this. ★ Three beats since item 9 (d).
+  - REFUSED: rows with no tick on the wire (a new form of an existing message, SL6), and a digest that both ends take
+    without the tick (a gateway and a shard of two builds would send the roster again at each keep-alive).
+
+**4. The gates** (each one written before its run, with its prediction on the scaffold: the build with its behaviour
+switched off, so today's behaviour). Two shard kinds where a shard runs (HR4).
+- 1. G-LEASE-CADENCE (vd-sim, exact): with a retry interval of 10 ticks and an orchestrator that does not answer, a
+  realm sends 20 asks for its own key in the 200 ticks from its first ask (scaffold: 200), and none after the answer.
+  The same counts hold for a built child with no lease and for a co-hosted realm. With an interval of 0 each count is
+  200, as before.
+- 2. G-CHILD-NO-WALK (vd-sim, exact): 1 000 built children hold their leases; over 100 ticks the index has no entry and
+  no child asks. One head with no record drops one lease at tick T (★ CORRECTED, item 9 (h): a late head of another node
+  in the first form): that child alone asks at T+1, T+11, T+21, T+31 and T+41 (scaffold: at each of the 41 ticks), and
+  not after its answer.
+- 3. G-CHILD-AT-RESUME (vd-sim, exact): a realm with three built children pauses and resumes at tick R, with a retry
+  interval of 2. No child asks while the realm is paused; over the 20 ticks after R each child asks 10 times, first at
+  R+1 (scaffold: 20 times); after its own head each child holds its lease and asks no more.
+- 4. G-LEASES-INDEXED (vd-harness, the control): a node whose check says "a child with no lease has no entry" stops the
+  harness at that tick. Scaffold: FAILS (no check).
+- 5. G-PICTURE-CHILDREN (vd-sim, exact, two shard kinds; ★ CORRECTED after its first run): a realm holds a city that
+  never moves, a ship that flies and a ship that rests. It resumes at tick R with both ships paused; the gateway opens a
+  window at R, and a window from before the pause ran out. At R the roster states the city, the frame and the relay say
+  nothing, and the old window is gone. (i) At R+1 both heads name this shard: the frame states both ships, the relay
+  both and the city. (ii) At R+1 both heads name another holder at a newer fence: the frame speaks and states no ship,
+  the relay states the city alone. (iii) No head comes: the frame and the relay speak at R+2 (one cadence) and state
+  both ships where they stand. Scaffold: FAILS in each case (the frame and the relay state both ships at R). THE FIRST
+  FORM expected the ship that rests in the roster, and it FAILED, NOT PREDICTED, on the build and on the scaffold alike.
+- 6. G-PAUSED-COUNTS (vd-sim, exact, two shard kinds): a realm holds one player beside one child in the player's
+  interest, with one open window, and pauses for two ticks. At the resume's tick R: no `Empty` report, the child is
+  demanded, and no membership leaves (scaffold: FAILS: one `Empty`, no demand, the child `removed`; at R+1, after the
+  player's head, the child `added` again). Its control: with no player the realm reports `Empty` at R.
+- 7. G-ONE-BEAT-PASS (vd-sim): over 200 drawn books of copies in each state, the one pass gives the three lists of the
+  three older passes, entry for entry and in the same order, with the same schedule kept in each copy. The older passes
+  stay as the specification in the test. Scaffold: PASSES (the older passes run).
+- 8. G-ROW-FOLLOWS (vd-sim, exact): the chain of (iiiiiii): a lease at fence 9, a late head of another node at fence 8,
+  a late head of this shard at fence 6, then this shard's head at fence 9. The row reads 9 after the last head. A head
+  that changes nothing writes nothing. Scaffold: FAILS (the row stays at 6).
+- 9. G-LINEAGE-CADENCE (vd-sim, exact): with an interval of 4 and a grace of 100 ticks, replies about an owed child's
+  head come each 4 ticks for 400 ticks: the realm states the lineage at the ticks 0, 4, 12, 28, 60, 124, 224 and 324, so
+  8 times (scaffold: 101). A misrouted live bit at tick 130 brings the next statement to the next reply. A child on
+  another node is told at once. The child's facts end the statements.
+- 10. M16b (the matrix, NEW): M16's tape on the shipped cloud D-3 set at 20 Hz (an interval of 10 ticks, a max grace of
+  100). Each claim of M16 holds, and in its cut of 400 ticks the galaxy states the hull's lineage at most 8 times
+  (scaffold: FAILS, about 40). M16 itself keeps its count of about 101, because its profile has the grace 0.
+- 11. G-IDENTICAL and the older gates of the modules that F8-13 touches, whole: vd-sim, vd-node, vd-harness,
+  vd-connection-plane, vd-tests; the matrix; the sweep's run 41 (600 seeds). PREDICTED: two older gates FAIL as written,
+  because they state today's ask at each tick of a pause, and each one is corrected to the cadence: G-PAUSE-KEEPS (50
+  asks in 100 paused ticks, at its interval of 2) and G-PAUSE-NONE (b) (one ask in the two ticks after the first head).
+  Fewer messages move the test network's draws, so the sweep's red seeds are 3 ± 8, each one with a registered item, and
+  none by a part of F8-13.
+- 12. THE COST (release): G-CHILD-LEASE-COST, the pass with 10 000 built children that hold their leases, before and
+  after; G-BEAT-COST, one beat beside 10 000 copies, before (three passes) and after (one).
+- 13. ★ ADDED with part (f), before its code: G-STATED-ONCE (vd-sim, exact, two shard kinds; the universe clock runs): a
+  realm holds a city that never moves and a ship at rest, one window is open, and the parent's node is known.
+  - (i) Over 100 ticks, with a keep-alive each 10 ticks that states the digest of the roster that the gateway holds: 1
+    roster (scaffold: 100), 11 relays, the first one and one at each beat of 10 ticks (scaffold: 100), and the window's
+    frame at each tick.
+  - (ii) A keep-alive that states no digest brings the roster once, with the tick of that statement; the city moved 10 m
+    brings it once. (Scaffold: the same two rosters, and one more at each other tick.)
+  - (iii) The ship flies for 20 ticks: a relay at each of them (scaffold: the same).
+  - (iv) A shard at a third of its rate (the universe clock moves 3 ticks at each step, the ship at rest): after the
+    first relay the next ones go out at the steps 4, 8, 12, 16, 18, 22, 26, 28, 32, 36 and 38 of 40, so at most 12
+    universe ticks apart (scaffold: at each step; by the shard's own beat alone: at 8, 18, 28 and 38, so 30 apart).
+- 14. ★ ADDED with part (f), before its code: M18 (the matrix, the real path): a player walks out of System 7 and stands
+  still in the galaxy beside it; a ship is parked in System 7, so the player's picture of the ship comes by System 7's
+  relay, through the galaxy. Over 200 ticks: the client's row of the ship is at most 4 ticks old at each tick, and its
+  place is the same bit for bit; the galaxy states no roster (scaffold: FAILS, 200); System 7 sends at most 102 relays,
+  two at each beat of 4 ticks (its own re-assert, and the one of the ship's own shard, which it carries sealed) and two
+  for the edge (scaffold: FAILS, 200); the gateway refuses no row for its instant and misses no relay. Then the ship
+  flies for 40 ticks: its row is at most 4 ticks old at each tick, and its place changes at each one. ★ CORRECTED by
+  item 9 (c) and (d): the rig's shards have the beat of a cluster's shards (10 ticks), so System 7 sends at most 42
+  relays; and the flight compares the drawn place with the ship's place in System 7's own book.
+
+**5. The cost, and what a crash loses.**
+- Memory: one entry (about 40 to 60 bytes) for each built child that waits for its lease, none in the steady state; one
+  small record for each owed lineage. No new row, no message.
+- PREDICTED (release): (dddddddd)'s pass at 10 000 children 0.3 to 1.5 ms a tick before and under 0.001 ms after; one
+  beat at 10 000 copies 0.06 to 0.15 ms before and 0.03 to 0.1 ms after.
+- Part (f): the steady state encodes the roster and the relay once at each tick, as today, and sends neither. READ IN
+  THE CODE: each window that holds a static child loses 20 to 50 reliable messages a second, and each realm whose
+  children rest loses all but 2 of its relays a second, with each forward of them.
+- An orchestrator that starts again within a pause answers the realm's next ask, which comes at most one retry interval
+  later (0.5 s): the resume can come that much later than today. The track reads that price as right: 10 000 realms that
+  wait then send 20 000 asks in one second, and not 500 000 at 50 Hz.
+- WHAT A CRASH LOSES: nothing new. Each part keeps its state in the shard's memory, and a new life fills it from its own
+  boot.
+
+**6. The controls** (each one predicted before its run).
+- Part (a): (1) the forest names no built child: gate 1 FAILS (its built child asks nothing), and so does gate 4's check
+  in the scenarios with a hull; (2) a dropped lease makes no entry: gate 2 FAILS; (3) the pause makes no entry: gate 3
+  FAILS.
+- Part (b): (4) the frames and the relay do not wait: gate 5 FAILS; (5) ★ RESTATED BEFORE ITS RUN (the first form took
+  the rosters' wait out, and that wait is gone): the wait has no end: gate 5 (iii) FAILS; (6) the observers are the
+  copies that simulate: gate 6 FAILS.
+- Part (c): (7) the one pass skips the silent copies: gate 7 FAILS.
+- Part (d): (8) a raised lease does not write: gate 8 FAILS.
+- Part (e): (9) the wait does not grow: gates 9 and 10 FAIL; (10) a misrouted bit does not bring the wait back: gate 9
+  FAILS.
+- Part (f): (11) the roster is compared at its own tick: gates 13 (i) and 14 FAIL, and so does gate 5 (i) (the roster at
+  R+1); (12) the relay is compared at its own tick: gates 13 (i) and 14 FAIL, and ★ (added before its run) gate 13 (iv)
+  FAILS too (a relay at each step); (13) the re-assert follows the shard's own beat alone: gate 13 (iv) FAILS.
+
+**7. What stays registered.** The renewals (aaaaaaaa): each leased child and each copy still sends its own renewal at
+each beat; a cure needs a new message form (SL6). A bodied child's charter goes out again at each reply about its head
+(`told::tell_charter`), at the retry interval, so it stacks on a cut link too, once each interval (read in the code, NOT
+RUN; new, class 4: registered at the runs). ★ ADDED with part (f), both on the relay lane, read in the code, NOT RUN,
+new, class 4, registered at the runs:
+- The relay of a realm whose children move (a star system with its planets) goes out at each tick on the reliable lane,
+  by its design, so on a cut link the relays stack, one at each tick.
+- A realm sends its whole relay again at each re-assert of each live child that it carries, because it cannot open the
+  child's sealed statement to see that nothing changed. The beats of the children are not in step, so a realm with many
+  live children sends it at each tick again: a planet with 100 parked ships, each with its own shard.
+
+**8. The runs of F8-13** (written after the runs; COMMITTED AND PUSHED on PH84's word).
+
+- HOW THE RED RUN AND THE CONTROLS RAN (RUN, debug): one build of vd-sim, vd-harness and the matrix behind a switch that
+  a run names: the build, the scaffold and the thirteen controls. The switch is a test variant and never in the tree;
+  after the runs each file is the build's again, byte for byte. Three rounds ran, because each of the first two rounds
+  found something.
+- THE FIRST ROUND (parts (a) to (e), gates 1 to 10):
+  - The scaffold, as predicted: gates 1 (200 asks for each key), 2, 3, 5, 6, 8 and 9 (101 statements) FAILED, gate 4's
+    control FAILED, M16b FAILED (41 statements in the cut) and M16 PASSED (101).
+  - ★ NOT PREDICTED: gate 5 FAILED on the build. Its first form expected a ship at rest in the static roster, and a
+    built child's row is never a static row. The test is CORRECTED (a city takes that place), and the rosters' wait is
+    taken out of part (b), because it held the city's row for nothing.
+  - ★ NOT PREDICTED: gate 7 FAILED on the build and on the scaffold in its own reach bound only (99 asks of picture
+    copies, and it wants 100). The draws of the test are CORRECTED.
+- ★ THE SECOND ROUND: each gate and each control as predicted, but gate 5 FAILED again, NOT PREDICTED, at one claim: at
+  R+1 the static roster stated the city a second time. The cause is (hhhhhhhh), older than F8-13: the comparison of the
+  last statement with the next one read the tick of each row. Part (f) is its cure, with the gates 13 and 14 and the
+  controls (11) to (13), each one written before its run.
+- ★ THE THIRD ROUND (parts (a) to (f)), each result as predicted:
+  - THE BUILD: gates 1 to 3 and 5 to 10, 13 and 14 PASS, and gate 4's control PASSES. The vd-sim gates run on a star
+    system's and a planet's shard with the same values (HR4).
+  - THE SCAFFOLD: gates 1, 2, 3, 5, 6, 8, 9, 13 (i) (100 rosters and 100 relays) and 13 (iv) (a relay at each step)
+    FAILED, gate 4's control FAILED, M16b FAILED (41) and M18 FAILED at its two counts alone (200 rosters, 200 relays).
+    Gate 7 and M16 PASSED (their older behaviour runs there).
+  - THE CONTROLS: each of the thirteen FAILED at its own gate. (1), (2) and (3) ran twice: with the check of item 3 (a)
+    each one stops at that check, and with the check off each one fails at its own claim (the built child asks 0 times
+    in place of 20; the dropped lease asks at no tick; no ship asks after the resume). (4) states both ships at R. (5)
+    states nothing at R+2. (6) reports one `Empty` and takes the child out of the window. (7) loses the silent copies'
+    asks. (8) keeps the row at fence 6. (9) states the lineage 101 times, and 40 times in M16b. (10) keeps the long wait
+    after the misrouted bit. (11) states 100 rosters, and 200 in M18. (12) sends 100 relays, 200 in M18, and one at each
+    step in 13 (iv). (13) sends the relay at the steps 0, 8, 18, 28 and 38 only, 30 universe ticks apart.
+- WHAT THE GATES READ ON THE REAL PATH (the matrix, debug):
+
+| Cell | Reading | Scaffold | Build |
+|---|---|---|---|
+| M18 | rosters of the galaxy over 200 ticks beside a parked ship | 200 | 0 |
+| M18 | relays of System 7 over the same 200 ticks | 200 | 40 |
+| M18 | the oldest row of the ship at the client, in ticks | 3 | 3 |
+| M18 | rows that the gateway composed; refused; relays missed | 200; 0; 0 | 200; 0; 0 |
+| M16b | statements of the hull's lineage in a cut of 400 ticks | 41 | 7 |
+| M16 | the same with the profile whose grace is 0 | 101 | 100 |
+
+  So a client sees the parked ship at the same age with a fifth of the relays, and the row stands at one place, bit for
+  bit. While the ship flies, its row is at most 3 ticks old and moves at each tick. In M16b the crate's own claims hold
+  as in M16 (System 7 refused 60 batches, the hull's realm kept the crate 59 times, the galaxy alone holds it from tick
+  588). In M18 System 7's 40 relays are two at each beat of 10 ticks: its own, and the one that the parked ship's own
+  shard causes ((jjjjjjjj)). (The scaffold's column and the third round are of M18's first form, where the rig's shards
+  beat each 4 ticks: 100 relays on the build; item 9 (d) gives the rig a cluster's beat.)
+- THE OLDER SUITES ON THE BUILD (RUN, debug): vd-core 427, vd-harness 127, vd-node 318 (313 and the 5 of
+  `spike0a_virtual`), vd-io-prod 179 and its eight integration programs, vd-connection-plane 323 and vd-wire 119 (112
+  and 7) PASS, each whole. vd-sim 1 009 PASS and 3 FAILED at the first run. TWO OF THE THREE AS PREDICTED: G-PAUSE-KEEPS
+  and G-PAUSE-NONE each counted one ask for the realm's lease at each tick of the pause, and part (a) asks at once and
+  then at the interval; CORRECTED, both read the cadence now. ★ ONE NOT PREDICTED: the seal gate G-STRUCTURAL-SEAL (no
+  production code of vd-sim opens a sealed statement). Its scan takes the text above a file's `#[cfg(test)]` line as
+  production code, and a file of the `tests` folder has no such line of its own, because `stub.rs` declares the folder's
+  module under one; so it refused gate 5's new helper, which opens a batch to read its rows, as the gate's own text
+  permits to a test. No production code calls such a function. CORRECTED: the scan checks that declaration and reads a
+  file of that folder as test code; its control (a production file with such a call) FAILED as it must. After the
+  corrections vd-sim 1 012 PASS (1 002 before, and the ten new gates). vd-tests whole 244 PASS and 3 red by design (M4
+  (f) and `frame_conversion_e2e`'s two registered reds; 242 before, and the two new cells); the matrix 67 PASS and M4
+  (f) among them. The harness and the matrix ran once more on the text before the review (item 9), with the same counts.
+- ★ THE SWEEP's RUN 41 (RUN, release, run 40's 600 seeds): 2 red seeds, N3 in each (the registered loss (eeeee)), and 3
+  in run 40; one of run 40's three is green (0x5eed0001b), and no seed is new. The prediction (3 ± 8, each with a
+  registered item) holds.
+- THE COST (RUN, release; two series of ten readings each, medians; programs of other sessions ran beside them, at a
+  load of 12 and at a load of 28 on 14 cores): G-CHILD-LEASE-COST, beside 10 000 built children that hold their leases:
+  the older walk 0.98 ms a tick, the due entries 0.04 µs a tick. G-BEAT-COST, beside 10 000 copies: the three older
+  passes 0.124 ms a beat, the one pass 0.095 ms a beat. At the load of 28 the same four readings are 1.58 ms, 0.04 µs,
+  0.196 ms and 0.148 ms. The predictions hold at the load of 12 (the walk 0.3 to 1.5 ms, then under 0.001 ms; the beat
+  0.06 to 0.15 ms, then 0.03 to 0.1 ms); at the load of 28 three of the four FAILED AS WRITTEN at their upper end. So
+  the one pass saves about a quarter of the beat's reading.
+- THE FORMAT AND CLIPPY. rustfmt is clean on each changed file. Clippy's first run on the final text FAILED with two
+  findings of form in the new code (NOT PREDICTED; a closure where a value serves in `stub/beat.rs`, and a field set
+  after a default in the tests of `stub/lease_asks.rs`), both CORRECTED; its second run is clean on the nine crates with
+  warnings as errors.
+- REGISTERED (DEFERRED's D-PHYS-1): (ccccccc), (dddddddd), (vvvvvv), (uuuuuuu), (iiiiiii) and (vvvvvvv) CURED. NEW and
+  CURED here: (ffffffff) A PAUSED PLAYER DOES NOT COUNT AT A RESUME and (hhhhhhhh) A STATEMENT THAT GOES OUT ON A CHANGE
+  HOLDS ITS TICK. NEW, class 4, each one read in the code and NOT RUN, unless it says RUN: (gggggggg) a bodied child's
+  charter goes out again at each reply about its head; (iiiiiiii) the relay of a realm whose children move goes out at
+  each tick on the reliable lane; (jjjjjjjj) a realm sends its whole relay again at each re-assert of each live child
+  (RUN in M18: 40 relays in place of 20). FOR THE CLUSTER SESSION: the process gate G-RELAY-STAMP bounds the age of a
+  relayed row at a window by half a second and one tick; with a quiet relay the age reaches one beat and the ticks in
+  flight, so that bound can be too small there (read in the code, NOT RUN). Owed: HR5's coverage of F8-13, and the
+  cluster gates (B74).
+
+**9. ★ The review of F8-13's code, and its cures** (ADDED 2026-12-22, written with the runs; COMMITTED AND PUSHED on
+PH84's word).
+
+- WHY. After the third round an independent reader read the code of the parts (a) to (f) before the report to the owner.
+  The reader found six defects, each one proven in the code, and none of the gates 1 to 14 shows one of them. Each cure
+  has its own gate, and each gate was written with its prediction before its red run. The cures send no new message,
+  they add no field, arm or row, and they add no pass at a tick.
+- (a) ★ A BERTH ROW WAS COMPARED WITH THE ROW ON THE DISK (part (d), and F1b's re-stamp before it; (rrrrrrrr)). The
+  store shows a write only when its batch is on the disk. So a second head of the same ship inside that time read the
+  row of the time before, with two results: the row stayed at an older fence than the lease; and after a restart two old
+  answers released a ship that the directory gives to this realm. THE CURE: the realm keeps its own last write of each
+  row that this life wrote (`BerthsWritten`), and it reads the store only for a row that an earlier life left. The
+  harness checks after each step of each shard that each such row states the fence of its child's lease, and its control
+  stops the topology. G-ROW-OWN-WRITES, three cases on two shard kinds: FAILED as predicted (the row at 6 and the lease
+  at 9 in two cases, the ship released in the third), then PASSES.
+- (b) ★ A REALM THAT MOVED HOUSE SAID ITS PICTURE AT THE NEXT BEAT (part (f)). Since part (f) a relay goes out on a
+  change or at a beat, and the realm's new name is no change of its rows. The new parent refuses each picture that still
+  names the old parent, so it had no picture of the realm for up to one beat (0.5 s). THE CURE: an applied lineage
+  forgets the last picture that went out, as it forgets the stated facts and the reach, so the picture goes out in the
+  same tick. G-RELAY-NEW-HOUSE: FAILED as predicted (the ticks 2 and 10 alone), then PASSES (2, 5, 7 and 10).
+- (c) ★ A QUIET ROW WITH A VELOCITY RUNS AWAY IN THE PICTURE (part (f)). The gateway moves a relayed row on by its
+  velocity from the tick of its relay. A paused ship keeps its velocity in the book and does not move, so its row is the
+  same at each tick, and part (f) sent it once in each beat. THE CURE: a relay is quiet only where each of its rows is
+  at rest. G-RELAY-MOVING-ROW: FAILED (none at the ticks 3 to 8; the prediction said 4 to 8, so it FAILED AS WRITTEN at
+  its first tick), then PASSES. ★ M18's FLIGHT CORRECTED: its first form read the tick of the client's row, which is the
+  tick of the composer's own fold, so it could not see an old relay. Now the ship flies a circle, and the place that the
+  client draws is compared with the ship's place in System 7's own book. RUN: at most 3.0 cm beside it (the bound 24 cm;
+  a relay of one beat before stands at least 1.46 m beside it).
+- (d) ★ A QUIET PICTURE HAD LESS TIME LEFT WHEN A COMPUTER STOPS (part (f)). The parent and the gateway each let a
+  picture go after two beats and one tick without a word. While a picture came at each tick, all of that time was left
+  for a stop. Now up to one beat of it is over when the stop begins. THE CURE: one beat more for the parent's held relay
+  (`relay_ttl_ticks`) and for the gateway's looks (`WindowTuning::look_ttl_ticks`): 31 ticks at 20 Hz and 76 at 50 Hz.
+  ITS PRICE: a realm that stopped for good leaves the picture one beat later. G-RELAY-HITCH, at the parent and at the
+  gateway: FAILED as predicted (21 and 51 ticks), then PASS.
+  - ★ M19, the matrix's new cell: a ship is parked in System 7, a player floats beside System 7 in the galaxy, and
+    System 7's computer says nothing to the galaxy's for 6 to 24 ticks. Before the cure the ship left the player's
+    picture for 4, 6 and 10 ticks at the stops of 18, 20 and 24 ticks, and it stayed at the stops of 6, 10 and 14. The
+    prediction (about 1, 5 and 9 ticks at 10, 14 and 18) FAILED AS WRITTEN: the player sees a picture that is about 3
+    ticks old, so the limit comes 3 ticks later there and not 3 ticks sooner. After the cure the ship stays at each of
+    the six stops.
+  - M19's FIRST RUN showed no gap at any stop, NOT PREDICTED: its client keeps a realm's last row for ever, and the
+    rig's shards beat each 4 ticks and not each 10. Both CORRECTED, and M18 has the beat of a cluster's shards too.
+- (e) ★ A NEW NAME COULD WAIT UP TO 5 s FOR ITS SECOND STATEMENT (part (e)). A realm that crossed holds the statement of
+  its new lineage until the directory names its new parent. The first answer about ANY ship's key ended that wait, so an
+  answer about a ship that is docked in the realm, or an old answer about the realm itself, dropped the statement.
+  Before part (e) the parent said it again half a second later; with part (e) the waits grow. THE CURE: only the answer
+  about the realm's own key decides, and an answer that names another node keeps the statement for as long as the parent
+  can take to say it again (the max self-fence grace). G-LINEAGE-WAITS, four cases on two shard kinds: (i) to (iii)
+  FAILED and (iv) PASSED as predicted, then all PASS. Two older tests of `tests/containment.rs` stated the older rule
+  and are CORRECTED.
+- (f) ★ AFTER A PAUSE THE REALM SAID "SOMEBODY IS HERE" ONE BEAT LATE (older, since F8-3; (ssssssss)). In a pause that
+  is longer than two beats the parent forgets that somebody is in the realm, and the children forget that somebody looks
+  at them. The realm says both at its beat, and a resume was no beat. THE CURE: the tick at which a realm resumes is a
+  beat for both words. G-OCCUPIED-AT-RESUME: its first form failed for a wrong reason (it planted no regions, so the
+  realm said nothing at any tick) and read one word only, CORRECTED; then it FAILED as predicted (nothing at the
+  resume's tick), then PASSES on two shard kinds.
+- ★ A SECOND READER read the six cures, and did not see the first reader's work as an answer. Its result: each cure does
+  what it says, and the reader found no way to lose a ship or a player in the game as it runs today. It found six points
+  more, each one proven in the code, and each one is cured here, (g) to (m). Each cure that a run can show has its own
+  gate, written with its prediction before its red run. These cures too send no new message, and they add no field, arm
+  or row and no pass at a tick.
+- (g) ★ THE FIRST NEW PICTURE AFTER A STOP TOOK THE OLD ONE AWAY (of part (f) and cure (d)). The gateway keeps the last
+  pictures of a realm's inside in a ring, and a new picture removed each one that was more than two beats and one tick
+  older. Since part (f) a realm at rest says its picture once in each beat, and since cure (d) that picture may live for
+  three beats and one tick. So after a stop of 22 ticks or more the new picture came and the old one went, while the
+  gateway's own newest frame was still older than the new picture. For each tick that the window still held there was no
+  picture, and the ships in that realm blinked. THE CURE: the ring keeps the newest picture at or before the oldest tick
+  that its window still holds, and each picture after it, and none that is older than a look may be. A realm whose ships
+  move costs the same 22 pictures as before (52 at 50 Hz). G-RELAY-GAP: FAILED as predicted (from a stop of 22 ticks on,
+  with 21 empty ticks, at 20 Hz; from 52 ticks on, with 51, at 50 Hz), then PASSES at each stop up to a look's life. Its
+  reading of a moving realm is CORRECTED before the green run: the window's own frame comes first and the picture
+  second, because the ring is measured against the window's newest frame now. The ring's older unit test stated the
+  older limit and is CORRECTED.
+- (h) ★ A LATE ANSWER OF ANOTHER NODE TOOK A LEASE THAT THE REALM HOLDS (older, since the ruler switch; (wwwwwwww)). The
+  fences of a key only grow (F7-3), so an answer that names another node at a fence that is not newer than the held
+  lease is an old answer. The realm dropped the lease on it until the next answer. Where the ship came in in the same
+  tick, the end of its arrival found no lease and wrote no berth row, and nothing wrote that row later. So a restart of
+  the realm lost the ship's berth. And where the file still showed the row of an older stay, the next old answer was
+  compared with that row, and the realm RELEASED a ship that the directory gives to it.
+  - THE CURE has two halves. An answer of another node that is not newer than the held lease changes nothing; an answer
+    with no record still takes the lease, because then the directory lost the key. And the realm knows of each ship that
+    came in that its row is still owed: the next lease writes the whole row, no row of an older stay speaks for the
+    ship, and a late order to let the ship go is refused also while the lease is gone.
+  - G-BERTH-OWED (five cases, with a file and with none), G-ROW-FOLLOWS (its heads RESTATED by the new rule) and
+    G-ROW-OWN-WRITES (the same, and one case more), each on two shard kinds: each one FAILED as predicted, then PASSES.
+    The lane that brings the directory's answers keeps their order, so no player met this defect in the game as it runs
+    today.
+  - ★ TWO OLDER GATES FAILED at the green run, NOT PREDICTED: G-CHILD-NO-WALK (gate 2 above) and G-STALE-LEASE (F7-4),
+    cases (c) and (d). Both stated the older rule, that a late head of another node takes the lease. CORRECTED: in the
+    first one a head with no record takes it, and in the second one the realm keeps it.
+- (i) ★ EACH SHIP THAT CAME IN OR LEFT COST ITS OWN COMMIT OF THE FILE (older; (xxxxxxxx)). A commit waits until the
+  batch before it is on the disk, about 4 ms (F1b). So 10 ships that cross in one tick made the realm's tick wait for
+  about 36 ms. THE CURE: the rows of one pass are staged, and the pass commits once, as F1b's re-stamps do.
+  G-ONE-COMMIT, on two shard kinds: FAILED as predicted (3 commits for three ships that come in, and 3 for three that
+  leave), then PASSES (1 and 1, and none in a quiet tick).
+- (j) ★ AN OLDER NAME COULD REPLACE A NEWER ONE (of cure (e)). A statement that waits for the directory's word stayed
+  after a newer one was applied, and each later statement took the place of the waiting one, whatever its tick. THE
+  CURE: a statement carries its parent's tick already, so an applied statement ends the wait, and a statement from a
+  node that the directory does not name is dropped and counted (`lineage_late`) where it is older than the last one that
+  was applied or that waits. Such a statement still asks the directory, and a parent that is right although its clock
+  runs behind says it again. G-LINEAGE-NEWEST, three cases on two shard kinds: FAILED as predicted, then PASSES.
+- (k) ★ THE HARNESS'S CHECK COULD NOT SEE A ROW THAT IS MISSING (of cure (a)). It compared the rows that a realm wrote
+  with the leases, so a ship that came in and got no row was no fault to it. THE CURE: a row that is still owed beside a
+  held lease is a fault too, with a file and with none, and vd-sim's rig asserts the check after each tick, as the
+  harness does after each step. G-ROW-CHECK reads the check's eight answers and PASSES; its control (the check compares
+  the fence of an owed row) FAILED at the owed row, as predicted.
+- (l) ★ A PIXEL GATE BECAME LOOSER THAN ITS LAW (of cure (d)). G-SHEAR holds the rows of one drawn picture to the
+  composer's hold, two beats and one tick. It read that number from a look's life, and cure (d) made a look's life one
+  beat longer. CORRECTED: it reads the hold. The gate runs in the cluster session (B74).
+- (m) SEVEN COMMENTS stated what cures (d) and (f) had changed (`rlm_demand_login.rs`, `vd_wire::intershard`,
+  `stub::config`, `stub::pause`, `stub::window` and two tests). CORRECTED. REGISTERED from the reader's notes:
+  (yyyyyyyy), a paused ship is drawn a little ahead of its place.
+- THE SUITES ON THE FINAL TEXT (RUN, debug): vd-core 427, vd-harness 128 (and the 3 of `physics_step1_gates`), vd-node
+  318 (313 and the 5 of `spike0a_virtual`), vd-io-prod 179 and its eight integration programs, vd-connection-plane 325,
+  vd-wire 119 (112 and 7) and vd-sim 1 023 PASS, each whole. vd-tests whole 245 PASS and 3 red by design (M4 (f) and
+  `frame_conversion_e2e`'s two registered reds); the matrix 68 PASS and M4 (f) among them. ★ TWO RESULTS NOT PREDICTED
+  on the way there. (i) `crate_isolation` FAILED once: SL4's text fence refused a COMMENT of `stub/exterior.rs`, because
+  the comment named a step of the law. CORRECTED: the comment's words, and no code. (ii) `mesh_snapshot_latency`
+  measures a real time of the mesh, and F8-13 changes no code of the mesh. The other programs of this machine decide its
+  result: it FAILED in the suite run before the last one and in 4 of 10 runs alone, and it PASSED in the other 6 and in
+  the last suite run. It needs a machine that does nothing else (the cluster session).
+- ★ THE SWEEP's RUNS 42 AND 43 (RUN, release, the same 600 seeds): the same 2 red seeds as in run 41, N3 in each; no
+  seed is new, gone or changed. Run 42 ran on the text of the cures (a) to (f), and run 43 on the text of the cures (a)
+  to (m).
+- THE FORMAT AND CLIPPY on the final text. rustfmt is clean on each changed file. Clippy's first run FAILED with one
+  finding, NOT PREDICTED: the two values of `OwnBerth` (item (h)) differ too much in their size. CORRECTED: the larger
+  one stands in a box, and no behaviour changes. Then clippy is clean on the nine crates with warnings as errors. The
+  suites above ran on that text.
+- REGISTERED: (rrrrrrrr), (ssssssss), (wwwwwwww) and (xxxxxxxx), NEW and CURED here. (yyyyyyyy) NEW, class 4, a look,
+  read in the code and NOT RUN: the gateway moves a paused ship's row on by its velocity, so the ship is drawn ahead of
+  its place by the way of one or two ticks. (qqqqqqqq) NEW, class 4, a look, read in the code and NOT RUN: after an
+  outage that pauses the whole cluster the pictures of children can leave a player's picture for up to one beat, because
+  each holder counts the pause as silence. Its cure is a later part.
+
+### 3.115 PH83: F8-14, the orchestrator; its first slice, F8-14a: one row for one realm, at the place that the directory gives (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH47, PH48, PH55, PH57, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. F8-14 holds the items of D-PHYS-1 that are left at the orchestrator.
+It is built in three slices, each one with its own design, gates, red run and build:
+- F8-14a, this section: ONE ROW FOR ONE REALM. It cures (xxxx), (zzzzzzz) and (vvvvvvvv), and it gives F8-14b one path
+  for each launch in flight.
+- F8-14b, its own section: the launcher works off the orchestrator's tick. (cccccccc), (kkkkkkkk), (llllllll),
+  (mmmmmmmm), (tttttttt), (uuuuuuuu), (eeeeeeee), the older D-RLM-5.
+- F8-14c, its own section: the horizon of an anchor and the clock's message. (ttttttt), (oooooooo).
+
+Items 1 to 6 are the design and its gates. They were written before any run of the build. Where the build of the code
+changed the design, the text says so: "AMENDED AT THE BUILD", and each such change was made before the first run. Where
+the review of the code changed it, the text says "ADDED AFTER THE REVIEW", and each such change has its own gate,
+written before its run. Item 7 holds the runs, and item 8 the review. Each fact is read in the code on F8-13's text and
+NOT RUN, unless it says RUN. An independent reader read the revision before this one, with all three slices in one, and
+found that one realm could still get two shards, because the realm manager reads a launch in flight by the path of its
+row, and a hull can have two paths. So this slice comes first. F8-14a adds no field, no arm and no minor on the wire, no
+message between machines, and no row in a store. No new data crosses a realm. So the track reads no part as an SL6 ask.
+
+**1. The owner's conditions, and how F8-14a meets them.**
+- PH55, "extremely generic": one rule places each realm whose parent can change, by a fact of the key space (a realm
+  that has an exterior key). No rule names a kind of realm, of thing or of machine.
+- PH47, PH48, PH61 and PH83, "robust" and "scalable": the place of a realm is READ from the directory, which has one
+  writer and one record for each key. It is never derived from the order of messages. No tick passes over the rows, the
+  launches or the children. A move costs its own rows and the rows under it.
+- PH83, "doesn't break ground rules and laws". The ruling of 2026-08-15, item 11, says: "the demand is processed
+  UNCHANGED — the warm-ahead path must never eat a blind window. Refusal is deferred to cloud deployment". F8-14a
+  refuses no demand and does not read its sender. Each demand keeps its realm, its verb, its tick and its fence. Only
+  the row that holds it is the realm's one row. ★ The track's reading, NOT RULED: this keeps the ruling. (xxxx) said
+  that its cure needs the owner's word, because the cure that it named was a refusal. This cure refuses nothing.
+- SL1: the parent stays the only writer of a placement. The orchestrator reads WHICH realm holds a hull (a name of the
+  tree), never where the hull is.
+
+**2. The facts that the design reads.**
+- (a) The realm manager keeps one row for each PATH (a lineage from the root to the realm), and each demand names the
+  path that its sender holds. A hull's path changes at each crossing, and three senders name the old path for a while
+  after it: the old parent until its order to let the hull go, the hull itself until it hears its new lineage, and each
+  realm inside the hull.
+- (b) (xxxx), RUN in F4: one tick after the commit of a crossing the old parent's last keep-alive makes a row under the
+  old path again. No `Empty` report ever reaches that row, so the ship's live head desires it for as long as the ship's
+  shard runs, and the old star system, which stands above the row, does not stop in that time. Example: a pilot flies a
+  ship from System 7 to System 8, an hour away. The empty System 7's computer runs for that hour. ★ CORRECTED after the
+  red run: (xxxx) and this item said that the hull's realm never stops too. RUN: it stops, because the hull's new row
+  hears its `Empty`, and no teardown reads another row of the same realm.
+- (c) A launch in flight is read by the path of its row. A hull with two rows whose shard died is desired at both paths,
+  no head is up and no launch stands at either path, so one sweep orders two starts of one realm.
+- (d) (zzzzzzz): the move of a hull's row is tried once, in the tick of the commit. Where the ledger holds no row of the
+  hull or of the new parent, or the directory no head of the hull's realm, the move is counted and dropped, and no
+  gateway hears that the hull moved.
+- (e) (vvvvvvvv): the move takes the hull's own rows alone. A realm inside the hull keeps its row and its launch record
+  under the old path. Example: a carrier with a small ship in its bay flies from System 7 to System 8. The small ship's
+  row keeps System 7 awake for as long as the small ship's shard runs.
+- (f) A crash of the orchestrator between the commit and the rewrite of the launch record leaves the record under the
+  old path. The next life seeds its launches from the records, so it holds a launch under a path that is not the hull's.
+- (g) THE DIRECTORY KNOWS THE ANSWER, IN THE SAME PROCESS AND THE SAME TICK. The exterior key of a hull is held by the
+  shard that authors the hull's placement, so by its parent. The directory's index by holder (F8-9) names each realm
+  that a shard holds. A shard of a demand-spawned cluster holds one realm.
+- (h) A realm with no exterior key (a star system, a planet, a station, a galaxy) has the parent that the seed gives it,
+  for ever. So the path of such a realm is the one that its sender names.
+- (i) ADDED AFTER THE REVIEW. THE NOTE TO THE GATEWAYS DIES WITH THE ORCHESTRATOR (older). A gateway learns only from
+  the note "this hull stands there now" where a hull went, and the note waits in the memory of the orchestrator's
+  process until the gateway has it. The shipped orchestrator keeps no messages on its disk, and nothing says the note
+  again. Example: the orchestrator's computer loses its power in the moment in which a ship leaves System 7. The pilot
+  flies in the galaxy and sees the star system around the ship, until the ship crosses again.
+
+**3. The design.**
+
+(a) ★ THE PLACE OF A PATH (`DemandLedger::placed`, the new module `vd_sim::rlm::place`). A path is read from its root.
+At each level whose realm has an exterior key:
+- where the holder of that key also holds the realm of the level above, the level stands where the path says;
+- else the hull's parent is the one realm that the holder holds, and the path of that realm replaces everything above
+  the hull. The reading then starts again from the new root, because a parent can have moved too. The path of that realm
+  is the one in the launch record of the holder's node (exact by node), else the one that the ledger names. (AMENDED AT
+  THE BUILD: the ledger names each path that a row stands at OR UNDER. A star system with no row of its own is named by
+  the row of a ship in it. The index of these paths takes the place of F8-12's pass over the cells.);
+- where the key has no holder, or the holder holds no realm or more than one, or nothing names the parent's path, or two
+  realms would stand inside each other, the directory gives NO PLACE: the path is open.
+
+A path with no such level costs no lookup in the directory. A hull costs two lookups at its level. The answer is the
+path, or "open".
+
+ADDED AFTER THE REVIEW: where the new parent's shard holds more than one realm (an anchor), the directory does not say
+which of them is the parent. Then the first path that a row or a launch record names for the hull, and that stands under
+a realm of that shard, says it. Example: one shard holds Systems 10 and 11, a ship crosses to that shard, and the first
+keep-alive of System 11 names `System 11 / ship`: the ship stands there. A demand-spawned shard holds one realm, so the
+game's clusters never read this rule.
+
+(b) ★ EACH PATH THAT ENTERS THE LEDGER IS PLACED FIRST. The two ways in are a demand (`RlmReconcilerRes::record_demand`)
+and the row that F8-12 makes for a waited realm (`cells_for_waits`). A known place: the demand goes into the row there.
+An open place: the demand goes into the row that the realm has. ADDED AFTER THE REVIEW: where the realm has no row
+(after a restart no row stands), it goes to the path that the launch record of the realm names. Only a realm with
+neither takes the path that the sender names. So one realm has one row at every moment, whatever the order of the
+messages. AMENDED AT THE BUILD: a demand moves no row. The settling of (c), in the same tick and before the sweep, is
+the one place that moves rows. A demand whose place is open puts each realm on its path that has a held exterior key
+into the map of (c), so the row goes to its place as soon as the directory names it. That is not counted as a missed
+move.
+
+**Example.** A ship flew from System 7 into the galaxy at tick 100. At tick 101 System 7's last keep-alive names
+`System 7 / ship`. The directory says that the galaxy holds the ship, so the keep-alive goes into the row
+`galaxy / ship`. When the pilot has logged out, the ship reports itself empty, and its one row lets the realm stop.
+
+(c) ★ A HULL'S ROW FOLLOWS THE DIRECTORY, NOT THE CROSSING (`RlmReconcilerRes::settle_moves`). The directory names each
+realm whose exterior key took a holder since the last call (`take_moved_exteriors`, beside F8-9b's `take_moved_realms`),
+and whether the key came from another holder (a commit) or from none (a grant). At each tick, before the sweep, the
+realm manager puts each one into a small map: the realm, the tick of the change, and whether a commit made it. A newer
+change replaces an older one, and it keeps the older one's owed note (AMENDED AT THE BUILD). Each entry is tried at each
+tick until it lands or ends:
+- it LANDS where the place of the realm is known. Everything that stands at another path of the realm moves under the
+  new one: the rows, the launches in flight, the streaks of failed launches and the launch records of the realm AND of
+  each realm under it (a range of the ordered map, so the cost is the moved rows alone, and one pass over the launches
+  in flight). Two rows that meet become one (`one_row`, F4). All launch records that move in one tick go to the disk in
+  ONE commit (AMENDED AT THE BUILD: before F8-14a each one was a commit and a flush of its own);
+- it ENDS with nothing to do where the key lost its holder (the next holder makes a new entry), or where no commit moved
+  it and nothing here names it (a parked hull that nobody runs);
+- else it WAITS, counted once, at its first miss (`reparents_unresolved`). So a ring of realms, or a hull that would
+  stand inside itself, waits and is counted. The map is empty in the steady state.
+
+ADDED AFTER THE REVIEW: a streak of failed launches goes with the row of its realm, in the sweep that lets the row go.
+Before that it stayed for ever, at a path that the hull leaves with its next crossing.
+
+This replaces the note of the saga runtime (`pending_reparents`) and its reading of the new parent (`committed_home`):
+one source for a crossing, a re-home, a grant after a parent's death, and any later way in which an exterior key can
+move.
+
+(d) ★ AFTER A RESTART THE SAME RULE HEALS (f) AND (i). A restored directory names each realm whose exterior key has a
+holder, so the first tick compares each launch record of a hull with the place of the hull, once, and moves the record
+that is behind. ADDED AFTER THE REVIEW: that first tick also tells each gateway that holds a session where each hull
+stands whose realm a shard runs. A gateway that heard it before changes nothing. A parked hull that no shard runs has
+nobody aboard, and nobody hears about it. No second rule for a boot.
+
+(e) THE GATEWAYS HEAR EACH MOVE ONCE, WHEN IT LANDS (and once more in the first tick after a restart, (d)): one
+`ExteriorMoved` to each gateway that holds a session, for each entry that a commit made or that moved something. It
+names the hull's new path, the holder of its exterior key and THE TICK OF THE CHANGE, because a gateway refuses a note
+that is older than the one it holds for that hull. The note does not wait for the parent's realm key: the holder of the
+exterior key is the parent's node. `reparents_applied` counts these moves (AMENDED AT THE BUILD: before it counted the
+rows that moved).
+
+(f) A REALM THAT HEARS A NEW ANCESTRY OWES IT TO THE CHILDREN THAT IT LEASES (the shard's side;
+`stub::lineage::tell_leased_children`). Where a statement of a lineage changes the realm's own coordinate, the realm
+owes its lineage to each child whose exterior lease it holds, by the machinery of F8-5 and F8-13: the debt, the cadence
+that grows, the child's facts as the proof. A child whose node the realm knows is told in the same tick; for another one
+the child's realm head is read, and the answer tells it. The arm exists and carries the same words. ADDED AFTER THE
+REVIEW: the child's facts pay the debt only where they name this realm by its WHOLE new lineage, because a child that
+did not hear still names the same parent; and a child drops a statement of the parent that it knows where that statement
+is older than the last one that it applied (`lineage_late`), because one parent can now state two names. A statement
+goes one hop, from a parent to its child, as SL1 clause 4 needs. The walk over the leased children runs once for each
+new ancestry. Example: the carrier hears that it stands in System 8, and it tells the small ship in its bay
+`System 8 / carrier / small ship`.
+
+(g) THE HARNESS CHECKS THE RULE after each step of each orchestrator (`one_row_each`; one pass, never in the game): no
+realm with an exterior key stands at two paths, and each row whose place is known stands there, unless an entry of the
+map waits on its path. ADDED AFTER THE REVIEW: the same for each launch in flight, each streak and each launch record.
+Its limit: no rig of vd-tests runs an armed sweep beside a hull that crosses, so on the real path it reads the rows and
+the records of M20 and M21, and the launches in the gates of vd-node.
+
+**4. The gates, written before their runs.** The orchestrator has one build for each cluster, so HR4's second shard kind
+enters at the shard's side (gate 8) and at the matrix (gate 9). The red run is on F8-13's text, in a copy of the
+sources, with a scaffold that notes each committed crossing as the saga runtime of that text does.
+- Gate 1, G-ONE-ROW: a hull with a small ship in its bay moves from System 7 into the galaxy; then come, in each of
+  their 120 orders, the old parent's late keep-alive, the hull's own keep-alive and its `Empty` under the old path, the
+  new parent's keep-alive, and a keep-alive of the small ship under the old path. Required after each one: one row of
+  the hull and one of the small ship, each at its place; the ticks of each row are the newest of all of them. Predicted
+  on today's code: FAILS (two rows after the first late keep-alive).
+- Gate 2, G-HULL-SHUTS: after a crossing with such a late keep-alive the hull flies on with its pilot for 100 ticks,
+  while the old star system and another empty one say `Empty`; then the pilot logs out. Required: the two star systems
+  are stopped in the same tick, and the hull's shard as many ticks after its last keep-alive. Predicted on today's code:
+  FAILS (the old star system runs for as long as the hull's shard). ★ CORRECTED after the red run: the gate's first form
+  let the hull say `Empty` at once, and said that neither shard ever stops there. It FAILED there for another reason
+  than its prediction: the hull stopped after 11 ticks, the old star system after 14, and the other one after 13 (item 2
+  (b)). The new form FAILED there as its prediction says: 116 ticks for System 7, 13 for System 9 and 13 for the hull.
+- Gate 3, G-ONE-START: a hull crossed with such a late keep-alive, and then its shard dies. Required: one start in the
+  next sweep, and none more while the launch is in flight. Predicted on today's code: FAILS (two starts in one sweep).
+- Gate 4, G-MOVE-WAITS: the crossing commits (i) while nothing names the new parent's path, (ii) while the hull's own
+  shard is dead, (iii) while an older move of the same hull still waits; (iv) a parked hull that nobody runs is granted
+  to a parent. Required: each move lands in the first tick in which the place is known, with one row; the parked hull
+  leaves the map with no row; the map is empty at the end. Predicted on today's code: (i) and (ii) FAIL (the move is
+  dropped), (iii) and (iv) PASS. ADDED AFTER THE REVIEW: (v) a crossing to a shard that holds two realms lands in the
+  tick of the first keep-alive that names one of them. Predicted on the first text: FAILS (two rows, and the hull waits
+  for ever).
+- Gate 5, G-MOVE-UNDER: a carrier with a small ship in its bay crosses, and the small ship has a row, a launch in
+  flight, a streak and a launch record. Required: all of it stands under the new path in the tick of the commit, and
+  nothing under the old one; the old star system's shard stops. Predicted on today's code: FAILS (the small ship stays).
+- Gate 6, G-MOVE-BOOT: the orchestrator ends between the commit and the rewrite of the launch record, and starts again
+  on what its disks held. Required: after the first tick the launcher's file names the hull's shard at the hull's place,
+  and no second start is ordered where the hull is wanted. Predicted on today's code: FAILS. ADDED AFTER THE REVIEW: (b)
+  the orchestrator and the new parent's shard end together, and the old parent's keep-alive comes first in the next
+  life: the hull's row stands where its launch record stands, and no second shard starts. Predicted on the first text:
+  FAILS.
+- Gate 7, G-MOVE-NOTE: gates 4 and 6 with two gateways. Required: each gateway hears each move once, with the new path,
+  the holder of the exterior key and the tick of the change; a newer crossing of the same hull is never followed by the
+  note of an older one; a grant with nothing to move sends none. Predicted on today's code: FAILS (no note for a move
+  that was dropped). ADDED AFTER THE REVIEW: the case (v) of gate 4, and a restart after the whole tick of the crossing:
+  one note in the first tick of the next life for the hull that runs, and none for a parked one. Predicted on the first
+  text: both FAIL.
+- Gate 8, G-LINEAGE-DOWN, on two shard kinds: a realm that leases two children hears a new ancestry. Required: each
+  child is told once, in that tick or at the answer that names its node, and again only by F8-13's cadence until its
+  facts come; a statement that changes nothing owes nothing; a statement that waits for the directory owes its children
+  in the tick in which the directory names its sender; a realm with no lease of its own tells them at its own lease.
+  Predicted on today's code: FAILS (no child is told). ADDED AFTER THE REVIEW: (iv) facts of a child under the old name
+  pay nothing. Predicted on the first text: FAILS.
+- Gate 9, M20, in the matrix of real crossings: a pilot flies a hull out of System 7 into the galaxy, back, and out
+  again. Required at each of the 120 ticks from each commit on: one row, at the hull's place; at the end of each reading
+  the pilot's chain of realms names the same place. The harness's check of item 3 (g) runs in each older scenario too.
+  Predicted on today's code: FAILS after the first crossing.
+- Gate 10, G-MOVE-COST (a timing reading): 10 000 rows, a tenth of the hulls with a launch record, 100 hulls that move
+  in one tick. The tolerance, stated before the run: at most 20 µs a move at 10 000 rows, and at most twice the cost at
+  1 000 rows; a quiet tick under 1 µs. ADDED AFTER THE REVIEW: each of the 100 hulls has a small ship in its bay, and 50
+  of those ships have a launch in flight and a streak.
+- Gate 11, G-EXTERIORS-MOVED: the directory names exactly the realms whose exterior key took a holder, one call after
+  the other and over 20 000 drawn calls. It has no red run: the call is new.
+- G-PACE-CHAIN (F8-9b's gate, extended): 50 drawn runs with hulls that move between star systems, planets and other
+  hulls, up to two moves a tick, with demands under old paths one time in three (this text said 200 runs before the
+  review; the gate runs 50). Required: the paced sweep gives the answer of the older kernel at each sweep, and each
+  realm has one row at its place.
+- ADDED AFTER THE REVIEW, each one written before its run:
+  - Gate 12, G-MOVE-TOGETHER: a carrier flies to System 8 in the tick in which the small ship leaves its bay into System
+    7; in both orders of the two keys all that stands for each one lands at its place. A file of an older build that
+    names two shards of one hull gives one place, and the longer streak stays. Predicted on the first text: PASSES.
+  - Gate 13, G-LINEAGE-ONE-PARENT, on two shard kinds: an older name from the parent that the child knows, which comes
+    late, is dropped and counted. Predicted on the first text: FAILS.
+  - Gate 14, G-STREAK-GOES: each launch of a hull dies, and then nobody wants the hull: no streak stands without a row
+    of its realm at any tick. Predicted on the first text: FAILS.
+  - Gate 15, M21, in the matrix of real crossings, on the shipped mesh: the orchestrator dies 2 ticks after the commit
+    of a hull's crossing while its link to the gateway is cut, and it starts again 2 ticks later. Required: the pilot's
+    chain of realms names the galaxy above the hull within 40 ticks (2 s) of the restart. Predicted on the first text:
+    FAILS (it names System 7 until the hull crosses again).
+- The older gates of vd-sim, vd-node, vd-harness, vd-connection-plane and vd-tests, and the sweep. The tests that name
+  the old form change with it, by name: the tests of `reparent`, `rekey` and `coord_of_realm`, and the tests of the saga
+  runtime that read `pending_reparents`.
+- Controls: (1) a demand goes into the path that its sender names; (2) the move of the hull's own rows alone; (3) an
+  entry dropped at its first miss; (4) the note with the tick of its landing; (5) the restored directory names no hull;
+  (6) the children not owed. ADDED AFTER THE REVIEW: (7) a restored key tells no gateway; (8) the launch record places
+  no statement; (9) a child's facts pay by the direct parent alone; (10) the place read by the realm's level alone; (11)
+  a late name of the known parent is applied; (12) a streak stays when its row goes. Each one FAILS at its own gate.
+
+**5. What F8-14a does not cure.**
+- (uuuuuuuu) a second shard of one realm that is already there is not stopped: F8-14b.
+- THE ALIAS OF ONE SYSTEM SEED IN TWO GALAXIES (older; read in the code): `RealmId::System(seed)` does not name the
+  galaxy, so two galaxies with one system of the same seed share one realm key. The rows stay keyed by path, so F8-14a
+  does not make it worse. Its cure is a change of the key space (class 2 where two galaxies run; today one galaxy is
+  reachable, the galaxy ruling of 2026-08-27).
+- A MOVE BETWEEN TWO REALMS OF ONE SHARD changes no holder, so the directory does not name it. No launcher of today
+  starts one shard for two realms; a rig or an anchor can. There nothing names the move, and the row stays where it
+  stood, as before.
+- A move waits for the disk on the tick, as today, until F8-14b ((mmmmmmmm)).
+- THE GATEWAY'S SIDE OF THE NOTE (older; found by the review; read in the code, NOT RUN; F8-15). A gateway keeps the
+  tick of the newest note about a hull and not the ancestry of that note, and it never lets an entry go. So a passenger
+  whose arrival in a hull reaches the gateway after the hull's note keeps the hull's old ancestry, and a note about an
+  inner hull that comes again can put an older ancestry above a carrier that moved later.
+
+**6. What a crash loses, and the cost.**
+- A crash of the orchestrator loses the map of the waiting moves, every row, and each note that a gateway did not have
+  yet. The restored directory gives the map and the notes back in the first tick, and the realms' reports give the rows
+  back within one beat, as before.
+- A crash of a shard changes nothing here.
+- The cost: a demand for a realm with no exterior key on its path costs nothing more; a demand for a hull two lookups. A
+  crossing costs its own rows, the rows under the hull, one pass over the launches in flight and one commit of the
+  launch store. A quiet tick costs one empty read. A realm that hears a new ancestry sends one message to each child
+  that it leases, once. A restart of the orchestrator costs one message for each hull that a shard runs to each gateway
+  that holds a session, once: with 1 000 flying ships and 20 gateways, 20 000 small messages in the first tick of the
+  new life. F8-15 can take a gateway's own question in its place.
+
+**7. The runs (2026-12-22; each prediction was written before its run).**
+- THE FIRST TEXT. Every suite of the nine crates ran on it three times (the last one at 06:34): vd-sim 1 025, vd-core
+  428, vd-wire 113 and 7, vd-node 320, vd-harness 129, vd-connection-plane 325 and vd-io-prod 179 PASS, vd-tests whole
+  with the matrix 69 and M4 (f) as registered. `mesh_snapshot_latency` FAILED: it follows the load of the machine
+  (known).
+- THE RED RUN, on F8-13's text with a scaffold that notes each crossing as that text does: gates 1 to 7 FAILED, gate 8
+  FAILED and M20 (gate 9) FAILED, each for the reason of its prediction, with one exception. Gate 2's first form FAILED
+  for ANOTHER reason: item 2 (b) and (xxxx) said that the hull's realm never stops, and it stops after 11 ticks; the old
+  star system is the one that runs on. The text, the gate and the registry are CORRECTED, and the new form FAILED as
+  predicted: 116 ticks for System 7, 13 for System 9 and 13 for the hull. Gate 1: two rows after the first late
+  keep-alive. Gate 3: two starts in each of five sweeps. Gate 6: a second start.
+- FAULTS OF THE TESTS, found by their own first runs, NOT PREDICTED, each one CORRECTED: three gates ran without a shard
+  of the Universe above their galaxy; gate 11 let a first grant start at fence 1 and not past the directory's water
+  (F7-3); and G-MOVE-COST FAILED AS WRITTEN (3.9 µs a move at 1 000 rows and 16.5 at 10 000; a quiet tick 1.2 µs) by two
+  faults of the reading: it read the launcher of the test rigs, which passes over all its records for each move, and the
+  time of the quiet tick held the release of the notes of the tick before it. The tolerance stands.
+- THE RED RUN OF THE ADDED GATES, on the first text: G-MOVE-WAITS (v), G-MOVE-BOOT (b), G-MOVE-NOTE, G-LINEAGE-DOWN (iv)
+  and G-LINEAGE-ONE-PARENT FAILED, and G-MOVE-TOGETHER and G-MOVE-BOOT PASSED, as predicted.
+- THE CURED TEXT, a full run of the 40 programs (07:23 to 07:42): vd-sim 1 026, vd-core 428, vd-wire 113 and 7, vd-node
+  323, vd-harness 129, vd-connection-plane 325 and vd-io-prod 179 PASS; vd-tests: the matrix 70 and M4 (f),
+  `frame_conversion_e2e` with its 2 registered reds, the other files whole. Two failures on the way, NOT PREDICTED: M21
+  FAILED at its own fixture claim (it compared the pilot's whole chain, and the chain of a login also names the
+  Universe; CORRECTED, then PASS), and `p1_volume_dense_hundreds_walk_under_invariants` FAILED at a machine load over
+  100, because it reads wall time (alone it PASSES in 21.2 s).
+- THE TWELVE CONTROLS on the cured text: each one FAILED at its own gate, as predicted. (1) G-ONE-ROW, G-HULL-SHUTS,
+  G-ONE-START, G-MOVE-UNDER, G-MOVE-BOOT (b) and G-PACE-CHAIN; (2) G-ONE-ROW, G-MOVE-UNDER and G-PACE-CHAIN; (3)
+  G-MOVE-WAITS, G-MOVE-NOTE and G-PACE-CHAIN; (4) G-MOVE-NOTE; (5) G-MOVE-BOOT, G-MOVE-NOTE and G-EXTERIORS-MOVED; (6)
+  G-LINEAGE-DOWN; (7) G-MOVE-NOTE, and M21 at its second claim alone; (8) G-MOVE-BOOT (b); (9) G-LINEAGE-DOWN (iv); (10)
+  G-MOVE-WAITS and G-MOVE-NOTE; (11) G-LINEAGE-ONE-PARENT; (12) G-STREAK-GOES.
+- THE SWEEP (600 seeds, release). Run 44, the first text: 2 red seeds, N3 in each, the same as F8-13's run 43. Run 45,
+  the cured text: 3 red seeds, one of them NEW and NOT PREDICTED (hull seed 0x5eed00032, two rows of a finished
+  hand-over at the count). READ with the trace of that seed: A FAULT OF THE TOOL. The settle phase cannot bring this
+  hull to rest (its pilot's stick moves nothing, the registered seat's interim (hhh)), so it coasts at 0.57 m/s, and it
+  crosses from System 7 into System 8 at tick 2 795, 59 ticks before the count; its two rows live 256 ticks. CORRECTED
+  as H31: the count comes W + 16 ticks after the last tick at which a hand-over was open, at most 1 088 ticks after T +
+  B_end, and a hand-over that never ends stays red. H31's first form read the counters of G-COUNT, which a hull's
+  hand-over does not move, so run 46 was the same as run 45 (its prediction FAILED AS WRITTEN). Run 47, with H31's
+  second form: 2 red seeds, N3 in each, as in run 44; every other seed as in run 45.
+- THE COST (release, five runs, machine load 58): a move 6.6 to 7.4 µs at 1 000 rows and 6.7 to 7.5 µs at 10 000 (the
+  tolerance 20 µs, and at most twice); a quiet tick 0.014 µs. PASS. The prediction for the richer world (at most 6 µs)
+  FAILED AS WRITTEN: each hull takes a small ship, its launch, its streak and its record with it. The first text's
+  poorer world gave 3.0 to 3.4 µs.
+- THE FORMAT AND CLIPPY. Clippy's first run on the first text FAILED with one finding, NOT PREDICTED: a type of M20's
+  reading in the matrix was too complex. CORRECTED: the type has a name, and no behaviour changes. On the final text,
+  with H31, clippy is clean on the nine crates with warnings as errors, and rustfmt is clean on each changed file.
+
+**8. The review of the code, and its cures (2026-12-22).** An independent reader read the first text and named ten
+points. The track checked each one in the code. Each cure has its gate, red before it and green after it (item 7).
+- (a) TRUE, older: THE NOTE TO THE GATEWAYS DIES WITH THE ORCHESTRATOR (item 2 (i)). CURED: the first tick after a
+  restart tells each gateway where each running hull stands (item 3 (d); gates 7 and 15).
+- (b) TRUE, older: after a restart a statement whose place is open went to the path of its sender, although a launch
+  record named another one, so a second start could follow. CURED: the launch record comes before the sender (item 3
+  (b); gate 6 (b)).
+- (c) TRUE, new in F8-14a: facts of a child under the old ancestry paid the debt, because the check read the direct
+  parent alone, and the ancestry changes above it. CURED: the whole lineage pays (item 3 (f); gate 8 (iv)).
+- (d) TRUE, new, for a rig or an anchor: a crossing into a shard that holds two realms never landed. CURED by the paths
+  that the rows and the records name (item 3 (a); gates 4 (v) and 7).
+- (e) TRUE: the harness's check read the rows alone. EXTENDED to the launches, the streaks and the records (item 3 (g)),
+  and with it a streak with no row was found and CURED (item 3 (c); gate 14).
+- (f) TRUE, new: one parent can now state two names to one child, and an older one that comes late was applied. CURED
+  (item 3 (f); gate 13). The shipped lane keeps the order of one sender, so only a lane without that order can show it.
+- (g) TRUE: gate 10 and G-PACE-CHAIN read a poorer world than the text said. Both EXTENDED (item 4), and the count of
+  G-PACE-CHAIN's runs in the text corrected (50).
+- (h) TRUE, older, at the gateway: item 5's last point (F8-15).
+- (i) SOUND, with no gate before: a carrier and the ship that leaves its bay cross in one tick. Gate 12 holds it now.
+- Read and found sound: a statement keeps its realm on each path; two rows that meet keep the newest of each tick; a
+  ring of hulls waits and is counted once; a repeated note does no harm; a crash between the launcher's write and the
+  directory's; a renewal, a lock and an abort name no exterior key; the paced kernel hears both paths of a move; a quiet
+  tick is two empty reads.
+
+### 3.116 PH83: F8-14b, the launcher works off the orchestrator's tick (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH52, PH55, PH57, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. The second slice of F8-14 (§3.115). It takes the items of D-PHYS-1
+that are left at the launcher: (cccccccc), (eeeeeeee) for the launcher's and the realm manager's sets, (kkkkkkkk),
+(llllllll), (mmmmmmmm), (tttttttt), (uuuuuuuu), the older D-RLM-5, and (eeeeeeeee), found in this work. Items 1 to 6 are
+the design and its gates. They were written before any run of the build. Where the build of the code changed the design,
+the text says so: "AMENDED AT THE BUILD", and each such change was made before the first run of its part. Item 7 holds
+the runs. Each fact is read in the code on F8-14a's text and NOT RUN, unless it says RUN. An independent reader read
+three of the five revisions before this one. The reader found that a shard could still be read as ended while it runs,
+that a stop could be lost, that a wait for a word could stay with no end and no report, that one realm could get two
+shards, that a dead writer of the launch ledger was silent, and that a shard whose file is gone could not be stopped.
+Item 3 names each cure. ★ A SECOND INDEPENDENT READER read the finished code and found thirteen points. Item 8 holds
+that review, its cures and their runs, and each place in items 1 to 6 that it changed says "CORRECTED BY ITEM 8". The
+cures stand in the text that this slice shares with F8-14c (§3.117), so the two slices are one commit. F8-14b adds no
+field, no arm and no minor on the wire, and no message between machines, and no new data crosses a realm. It adds to the
+orchestrator's OWN store one family of rows (the stops, item 3 (d)) and a second copy of the launcher's records (item
+8), and one small file for each shard on the machine that runs it (item 3 (c)). So the track reads no part as an SL6
+ask.
+
+**1. The owner's conditions, and how F8-14b meets them.**
+- PH83, "robust and scalable solutions … doesn't break ground rules and laws": no start, no stop, no question about a
+  process and no wait for the launcher's disk holds the orchestrator's tick. In the steady state no sweep asks, compares
+  or copies the launched shards. The launcher stays behind its seam (HR1), and only the realm manager orders a stop.
+- PH55, "extremely generic": the seam names a node and nothing else, and no rule names a kind of realm or of machine. A
+  cloud launcher, whose order is a request over the network, answers through the same words.
+- PH52, "With players we should not kill shard": the LAUNCHER gives up a shard only on a certain word that its process
+  ended, never on a late or a missing answer. (The latch of the wire, three notices that a node cannot be reached, still
+  ends a shard, as today: item 5.)
+- PH35, durability: "the record is on the disk, then the process starts" stands (RLM 5e's rule). Item 6 states what a
+  crash loses.
+
+**2. The facts that the design reads.**
+- (a) (cccccccc): at each sweep the launcher asks its backend about each shard that it launched
+  (`SpawnCore::live_nodes`, one `is_alive` each) and gives a copy of its live set. The realm manager compares that copy
+  with the one of the sweep before, and the lifecycle system copies the set again into the clock's peers.
+- (b) (llllllll): A START HOLDS THE TICK FOR A QUARTER OF A SECOND. The process launcher starts the shard and then
+  watches it for 250 ms (`EARLY_DEATH_WINDOW`) on the thread of the tick, before it calls the start good. A healthy
+  shard runs out the whole time. The starts of one sweep come one after another, and nothing limits their count. The
+  orchestrator answers no renewal in that time. S0 measured that an orchestrator that is silent for about 2.5 s stops
+  the whole cluster, and since F8-3 each realm pauses there. Example: a player flies into a star system with ten
+  planets, and the orchestrator starts ten computers in one sweep. Each player in the game stands still for some
+  seconds.
+- (c) (mmmmmmmm): A START WAITS FOR THE DISK TWICE AND A STOP ONCE, ON THE TICK, and a tick in which hulls move makes
+  one commit of its own (F8-14a). A commit waits for the one before it. F1b measured about 4 ms for one commit on this
+  Mac.
+- (d) (kkkkkkkk): A SHARD WHOSE PAGE DOES NOT ANSWER IN TIME IS CALLED ENDED. After a restart of the orchestrator a
+  shard of its earlier life has no process handle, so the launcher asks the shard's admin page for its cookie. Each
+  other result (no answer in 500 ms, a refused connection, an error) reads as "it ended": the launch record goes, the
+  reaper takes the shard's keys, and nobody stops the shard, which runs on. A shard serves that page only just before
+  its tick loop, so a shard that repairs its store at its boot refuses each question (the project's notes: about 14
+  minutes for the home planet's store).
+- (e) D-RLM-5 (registered with the launcher itself): a process that was started, while its launch record does not name
+  its number yet, is dropped by a restart. It runs on, and no record names it.
+- (f) A stop deletes the launch record first and signals the process after that. A crash of the orchestrator between the
+  two, or in the time between the soft and the hard signal, leaves a running shard that no record names.
+- (g) (tttttttt): THE LAUNCHER KILLS A SHARD WHILE IT CLOSES ITS STORE. A stop sends the soft signal, waits 3 s
+  (`VD_REALM_DRAIN_GRACE_MS`; nothing sets another value) and then sends the hard one. The project's notes MEASURED that
+  the home planet's shard needs up to 11 s to close its store, and that a store that was not closed costs about 14
+  minutes of repair at the next start.
+- (h) (uuuuuuuu): A SECOND SHARD OF ONE REALM IS NEVER STOPPED, AND A NEW ONE STARTS BESIDE A STOPPING ONE. When a
+  realm's head is up, the realm manager forgets each launch of that realm (`reconcile_launches`), also a launched shard
+  that does not hold the head. That shard keeps its process, its record and its clock messages for ever. A new shard can
+  also start in the sweep after a stop's order, while the old one still closes its store. Where the shards have a store
+  the new one ends at its lock, and that counts as a failed launch (RUN in item 7: one realm's store opens for one shard
+  alone). Where they have none (k3d, (sssssss)), both run.
+- (i) (eeeeeeee): the launcher's `killed` and `dead` keep each node that ever ended, and so does the in-process
+  launcher's `killed`; and after a restart one pass over the launches in flight prunes the re-seeded launches at each
+  sweep.
+- (j) A NODE THAT THE ORCHESTRATOR STOPPED READS "RETIRED" AT ONCE TODAY, while its process still closes. Three rules
+  read that word: the realm manager (is the holder dead), the reapers (take its keys), and a hand-over that waits for it
+  (F7-7, F8-2). They must keep their timing.
+- (k) ★ FOUND AT THE BUILD, (eeeeeeeee): IN A POD A STOPPED SHARD NEVER GETS THE SOFT SIGNAL. The launcher sent its
+  signals by the program `kill` and hid a failure, and the server image has no such program (`docker/server.Dockerfile`;
+  read, NOT RUN). So in a pod each stopped shard ran on for 3 s and was then ended by force in the middle of its work.
+
+**3. The design.**
+
+(a) ★ THE TICK GIVES ORDERS AND READS WORDS.
+- THE SEAM (`RealmSpawner`). `spawn_realm` gives the node's id at once: an order. `kill_realm` is an order. `take_ended`
+  names each node whose PROCESS ENDED since the last call, once, with the reason. `send_orders` ends the launcher's work
+  of the tick. `live_nodes` reads the launcher's memory alone.
+- ONE MEANING OF "RETIRED" AT THE LAUNCHER: minted here, and its process ended. The launcher's record goes, `retired`
+  becomes true and `take_ended` names the node in one step. That step is the FIRST call of the lifecycle system at each
+  tick, also where the realm manager is off. So `retired` never changes inside a sweep.
+- THE READERS OF FACT (j) KEEP THEIR TIMING: the realm manager's own word about a node (`RlmReconcilerRes::retired`) is
+  "the launcher says that it ended, or its stop is ordered". So a stopped node reads dead from the order on, and its
+  keys go at the next sweep, as today. Only the realm's next START waits for the word (item (d)).
+- THE CORE (`SpawnCore`) ONLY STAGES in `spawn_realm`, `kill_realm`, `move_realms` and `take_ended`. `send_orders` runs
+  at each tick as its own step after the lifecycle system, with no early return. It asks whether the disk has the core's
+  last commit: a question to the store's writer, never a wait (`DurabilityHandle::all_on_disk`). Where the writer has
+  died, the question stops the orchestrator, loud, as the main store's barrier does: "not yet" would be the answer for
+  ever, and no shard would start again. Where the disk has the commit, its starts go to the backend, and what was staged
+  since then becomes the next commit. Where it has not, all of it stays until a later tick. So a tick with 10 starts and
+  100 moves costs one commit and no wait, and a process starts only when its record is on the disk. A stop's order goes
+  to the backend at once: its process has a record until its word comes.
+- THE BACKEND'S CALLS RETURN AT ONCE. `start(spec)` and `stop(node)` are orders. `take_words` gives what the backend
+  learned: `Runs(number)` and `Ended(reason)`. `adopt` judges the recorded nodes of an earlier life, once, at the boot.
+  `forget(node)` says that the disk has no record of an ended node any more.
+
+(b) THE PROCESS BACKEND IS ONE THREAD OF ITS OWN (`vd-launcher`). It takes the orders from a channel, starts one process
+after another, asks each child of this process with `try_wait` ten times a second (which also takes a dead child away),
+sends the signals, and says each word through a second channel. So no blocking call reaches the tick or the threads of
+the mesh, and one start at a time bounds the starts of a crowded sweep. A failed start gives `Ended` with its reason.
+Where the thread itself ended, the next call of the core fails loud and the orchestrator stops. An orchestrator that
+ends waits until the thread has obeyed each order that it has, and lets its shards run on (CORRECTED BY ITEM 8: the text
+said "the order in hand"; it is harmless, because each start has its record).
+
+(c) ★ A SURVIVOR IS JUDGED BY A LOCK, NOT BY A QUESTION ((kkkkkkkk), D-RLM-5).
+- Each launched shard has ONE SMALL FILE OF ITS OWN beside its log, `realm-<node>.pid`. The launcher creates it, takes
+  the operating system's lock on it (`File::try_lock`) and gives it to the shard as its STANDARD INPUT. The lock belongs
+  to the open file, which the shard holds, so it lives as long as the shard lives and goes with it, whatever ends it.
+  The log is not the lock, because a hand or a tool can rotate or delete a log.
+- THE SHARD'S FIRST STEP writes its process number and an end mark into that file, through its standard input and not
+  through a name, so the number always stands in the locked file. Only a shard that a launcher started does it (the word
+  `VD_LAUNCHED` in its environment). A shard that cannot write it ends at once, with the reason in its log.
+- AT A RESTART the launcher opens the file of each record. ONLY A FREE LOCK SAYS "ENDED". A held lock says "OUR process
+  runs": no page, no time-out and no cookie takes part, and a shard that repairs its store for 14 minutes reads "it
+  runs". A missing file says "ended" where the record names no number (the file is made inside the start, so the start
+  never came that far), or where no process of our shard program has that number. Each other answer reads "it runs":
+  told loud once, and asked again.
+- THE NUMBER OF A SURVIVOR is the record's. Where the orchestrator ended before the record named it, the launcher's
+  thread reads it from the file and says `Runs(number)`, as for a child, and the core stages it into the record. So each
+  running shard has a record that names it, and the tools that read the records find it.
+- A SIGNAL to a survivor goes only where the lock is held at that look, so never to another program that took the
+  number. A FILE CAN GO MISSING while its shard runs (macOS deletes the files of its temporary folder after some days):
+  the launcher keeps the file of each own child open and reads through it, and a survivor with no file gets a signal
+  only after its admin page answered with its cookie. That answer is a certain yes, and a silent page is no answer.
+  (CORRECTED BY ITEM 8: the answer names the process that had the number before the question, by its start, so another
+  program that gets the number later gets no signal; a file that did not open is opened again at each look; and one pass
+  asks pages for half a second at most.)
+- The survivors' locks are read again once a second.
+- THE FILE GOES WITH THE RECORD: after the disk has the delete of an ended node's record the core says `forget`, and at
+  a boot each file of a node with no record goes. A file that a process still holds stays, and it is told loud: a shard
+  runs that no record names. (CORRECTED BY ITEM 8: `forget` obeys the same rule, and such a shard keeps its number and
+  its realm.)
+- THE SIGNALS GO BY THE SYSTEM CALL and not by the program `kill` ((eeeeeeeee)). The numbers 0 and 1 are refused,
+  because the system reads them as "my own group" and "every process". (The crate `libc` stands in the shard program
+  since B91; its use for the signals is the track's decision under PH30.)
+
+(d) ★ ONE PROCESS FOR ONE REALM, AND A STOP IS NEVER LOST ((uuuuuuuu), (tttttttt), fact (f)).
+- A LAUNCH IS IN FLIGHT from its start's order until its realm's head names it, and again from its stop's order until
+  its word. While one is in flight the kernel starts no second shard of the realm. A launch leaves the flight by its
+  registration or by its word AND BY NOTHING ELSE. (AMENDED AT THE BUILD: the older rule that let a launch go when its
+  keys were revoked is gone, because it could give one realm two starts.) A word finds its launch by the NODE, so a hull
+  that moves between its stop and its word is found at its new place.
+- THE STOP IS A ROW OF THE ORCHESTRATOR'S STORE (`StoreKey::RlmStop`, the family 9), one for each node that a stop waits
+  for, written in the same commit as the directory's revoke that goes with it and deleted at the word. So a restart sees
+  the revoke and the stop, or neither. It orders each written stop again before its first sweep, so a shard that hangs
+  and holds no key is ended, and it does not hold its realm down for ever. A row whose launch record is gone is deleted.
+- WHERE A REALM'S HEAD NAMES A SHARD THAT RUNS, EACH OTHER SHARD OF THAT REALM IN FLIGHT IS STOPPED. The holder's launch
+  leaves the flight, as today.
+- THE TWO TIMES OF A STOP. A shard that is asked to stop writes the word "closing" into its file AT ONCE, on the task
+  that takes the signal, and then it ends its work and closes its store. A shard that has not written it 3 s after the
+  soft signal (`VD_REALM_DRAIN_GRACE_MS`, as today) hangs: it gets the hard signal, again each 3 s. A shard that wrote
+  it has 30 s (`VD_REALM_CLOSE_GRACE_MS`: the slowest close measured, 11 s, and room for a larger store). What cannot be
+  read is taken as "closing". So a shard that hangs holds its realm down no longer than today's 3 s, and a shard that
+  closes a large store is left alone.
+- THE GATEWAY'S WAIT FOR A LOGIN (`bootstrap_ttl_from_rlm`) gets the time of a stop added, because the realm that the
+  player wants can be closing. One function reads the times for the orchestrator and the gateway (`realm_budget`). A
+  configuration derivation; no message.
+- ONE RULE FOR A STOP FROM OUTSIDE (`stop_every_shard`; CORRECTED BY ITEM 8, before it `stop_launched`): the cluster
+  tool's `down`, its `up` that fails, and an orchestrator that is about to DELETE a refused store for a new world stop
+  each shard of the cluster by the same locks and the same two times, at most 36 s. Before, they sent the hard signal at
+  once, or nothing. An orchestrator that refuses a store and deletes nothing LEAVES its shards: they pause with their
+  players, and an orchestrator of their own world finds them again (PH52).
+
+(e) ★ EACH WAIT FOR A WORD ENDS IN A REPORT. A start that has not registered after the launch limit (`launch_ttl_ticks`,
+as today), and a stop whose word has not come after the two times of (d) and 10 s more (`stop_ttl_ticks`, 860 ticks at
+20 Hz), is counted (`launches_overdue`) and told once, loud, with the node and the realm. Nothing else happens: never a
+second shard, because only the word says that the process ended. The report names each case that the reader found: a
+launcher's thread that a hung disk holds, a survivor with no readable number, a process that the hard signal does not
+end, and a boot that hangs ((nnnnnnnn), whose cure is its own design).
+
+(f) A LAUNCH THAT ENDS BEFORE ITS REALM REGISTERED, AND THAT NOBODY STOPPED, IS A FAILED LAUNCH AT ONCE: counted in
+`spins_failed` and in the streak at the word, with its reason in the log line. So the back-off holds as before, and the
+launch limit is no judge of life any more. A launch of an earlier life is not counted.
+
+(g) BOUNDED SETS ((eeeeeeee)), AND NO QUESTION IN THE STEADY STATE ((cccccccc)).
+- The launcher's `killed` and `dead` go: a stop of a node with no record answers `UnknownNode` outside the mint band and
+  `AlreadyKilled` inside it, and the count of the nodes that ended is a number. A re-seeded launch is a mark on its
+  launch in flight, so no pass prunes a set.
+- The realm manager keeps its live set by its own starts, its own stops and the words, from one read of `live_nodes` at
+  its birth. A build with debug assertions compares it with the launcher's memory after each sweep. The clock's peers
+  are copied only in a sweep in which the set changed.
+
+**4. The gates, written before their runs.** On the kernels of vd-node (one launcher seam; no shard kind enters) and
+with the real shard program for the backend.
+- Gate 1, G-LAUNCH-ONE-COMMIT: one tick orders 10 starts, one stop and one move on a store that counts and whose disk
+  the test holds. Required: that tick makes one commit and no wait, and hands no start over; while the disk is held, a
+  second tick with 5 starts makes no commit and hands nothing over; when the disk has the first commit, the 10 starts go
+  in the order of their orders, and the 5 become the second commit; a tick that orders nothing makes no commit and asks
+  nothing. Predicted on F8-14a's text: FAILS (22 commits and 21 waits in the first tick).
+- Gate 2, G-LAUNCH-WORDS: the words for a started child, for a start that failed, for a stopped node, for a node that is
+  stopped before its start left, for a survivor whose number comes late, and for a node that no launch names. Required:
+  `take_ended` names each node that ended once; its record and `retired` change in that call and in no other; the number
+  stands in the record; a late word changes nothing; `forget` comes after the disk has the record's delete.
+- Gate 3, G-ENDED-NOT-ASKED: 1 000 launched and registered star systems, 100 quiet ticks. Required: the realm manager
+  reads the launcher's live set 0 times outside the check of a debug build, and writes the clock's peers 0 times. Then a
+  crash, a stop, the word of that stop, a start and a quiet tick, each in its own tick: the crash, the stop and the
+  start write the set once each, the word copies nothing (its order did), and after each tick the set equals the
+  launcher's. Predicted on F8-14a's text: FAILS (each quiet tick asks once and copies 1 000 nodes).
+- Gate 4, G-LAUNCH-FAILS-ONCE: a star system is wanted at each tick, and each shard that starts for it ends before it
+  registers. Required: each end is one failure, in the tick that reads the word, and the streak grows by one with it;
+  the starts stand 4, 8, 16 and 32 ticks apart; a shard that registers clears the streak and not the count; a shard that
+  is stopped counts nothing; the next failure is the first of a new streak. Predicted on F8-14a's text: FAILS (it counts
+  a failure only after the launch limit).
+- Gate 5, G-ONE-PROCESS: (a) an empty star system is stopped, a player comes back at once, and its process closes for 40
+  ticks: no start before the word, one start in its tick, never two processes; (b) the same where the shard is cut off,
+  latched dead and force-reaped; (c) a launched shard of a realm whose key another shard took is stopped in the next
+  sweep, the holder is not, and its end is no failure; (d) a late commit gives a realm's key once more to the shard that
+  crashed while the next shard boots: no other start; (e) a hull moves while its shard closes: one start, in the tick of
+  the word, at the hull's new place. Predicted on F8-14a's text: FAILS at each one.
+- Gate 6, G-STOP-SURVIVES: the orchestrator ends at each tick of a life of a star system's shard (start, stop, a close
+  of three ticks, a player who comes back meanwhile, the next start), and it starts again on what its two disks held and
+  on the machine as it stood. Each of the two disks holds its commit of that tick or only the one before it (four
+  cases), and after the restart somebody wants the realm or nobody does. Required for each restart: at each tick each
+  process has a record on the disk, and the realm never has two processes; each stop that a row names is ordered again
+  before the first sweep, where its process still runs; at the end no such row is left, and each record names a process
+  with its number; where the realm is wanted one shard runs and holds its key, and where it is not nothing of it is
+  left. Predicted on F8-14a's text: FAILS (a restart after a start whose number was not written drops the process; a
+  restart after a stop does not order the stop again).
+- Gate 7, G-LATE-WORD: a shard starts and registers only after 100 ticks; then it is stopped, and no signal ends it for
+  100 ticks more, while a player wants its realm. Required: each of the two waits is counted and told once, at its
+  bound; no other shard starts; the count stays when the shard registers and when its word comes; the next start comes
+  in the tick of that word. Predicted on F8-14a's text: it has no such count.
+- Gate 8, G-SETS-BOUNDED: 1 000 star systems start and register, half of them are stopped and the shards of the other
+  half crash; then 1 000 others each start twice and end before they register. Required: each set of the launcher and of
+  the realm manager, each family of rows on the two disks and the launcher's files are as long at the end as before the
+  first start. Predicted on F8-14a's text: FAILS (the launcher keeps each node that ever ended).
+- Gate 9, G-SURVIVOR-LOCK (the real shard program): a launcher that starts again judges each shard of its earlier life
+  by the lock. Required: (a) a shard whose admin page does not answer yet reads "it runs" for as long as it runs, and
+  its end is a word within 2 s; (b) a record with no process has ended at the boot: its lock is free, or its start never
+  left, or another program has its number, and that program gets no signal; (c) a record with no number gets the shard's
+  own number as a word, and a stop ends the shard by it; (d) a start never takes the file of a running shard; (e) the
+  file of a forgotten node goes, a free one with no record goes at the boot, and a held one stays; (g) a shard whose
+  file is gone reads "it runs", and a stop ends it only after its page answered with its cookie. Predicted on F8-14a's
+  text: FAILS (ended at the first silent page).
+- Gate 10, G-LAUNCH-OFF-TICK (the real shard program): eight shards are ordered in one tick. Required: (a) the eight
+  orders take less than 50 ms together, and each start is a word (before: at least 2 000 ms); (b) a shard that is killed
+  from outside is a word that it ended; (c) a shard that needs 5 s to close ends by itself, with the exit status 0; (d)
+  a shard that does not answer is ended after 3 s; (e) no dead process is left, and a stop of a shard that still boots
+  ends it at once.
+- Gate 11, the older gates of vd-node, vd-sim, vd-harness, vd-io-prod, vd-connection-plane and vd-tests, and the sweep.
+  The tests that name the old form change with it, by name: `GhostSpawner`'s two tests (a launch that is accepted and
+  never lives), the launch limit's test, the gateway's derivation of its wait, `rlm_proc_spawn_smoke` and
+  `rlm_kill9_spawn` (the backend's calls), `realm_lifecycle_e2e` and `arrival_race_e2e` (the wait's third part; the
+  realm manager's own set), `look_pixels` (its wait for serial starts). `rlm_proc_spawn_smoke` and `rlm_kill9_spawn` run
+  here; the gates that need a whole cluster run in the cluster session (B74).
+- Controls: (1) a start leaves before its commit is on the disk; (2) a word acts outside `take_ended`; (3) the live set
+  not changed by a word; (4) a stopping node leaves the flight at its order; (5) the stop's row not written; (6) the
+  other shard of a realm not stopped; (7) a failed launch not counted at the word; (8) the lock not taken; (9) the word
+  "closing" not read; (10) the report not made; (11) `forget` not said; (12) a new life orders no written stop again.
+  Each one FAILS at its own gate.
+
+**5. What F8-14b does not cure.**
+- (nnnnnnnn) A LAUNCH THAT RUNS AND NEVER REGISTERS HOLDS ITS REALM DOWN (class 3). A process that hangs in its boot
+  runs for the launcher, so the realm manager starts no other one; item 3 (e) reports it. A stop after a fixed time
+  would end a slow but healthy boot again and again (a store's repair), so the cure needs a word of the shard itself
+  about its boot. Its own design.
+- THE LATCH OF THE WIRE STILL ENDS A SHARD WITH ITS PLAYERS (as today). Three notices that a node cannot be reached make
+  it dead for the kernel, whose force-reap stops its process. A shard behind a cut link pauses (F8-3), and the
+  force-reap can end it there. Its cure is the liveness signal of (uuuuuu).
+- THE LIVENESS TRACKER still keeps an entry for each shard that crashed, and an anchor's head still goes at the latch:
+  F8-14c.
+- (pppppppp) the mesh never forgets a booked peer, and (zzzzzzzz) the launcher's ports never come back: F8-15.
+- (ccccccccc), NEW: THE LOG, THE OUTBOX AND THE BOOT FOLDER OF AN ENDED SHARD STAY ON THE DISK (read in the code; older;
+  class 4), because a node's number never comes again. (ddddddddd), NEW: A NEW SHARD OF A REALM NEVER READS THE OUTBOX
+  OF THE ONE BEFORE IT (read in the code, NOT RUN; older), because the outbox's file has the node's number in its name.
+  Both to F8-15 or F8-16.
+- A SHARD OF AN OLDER BUILD holds no lock. The shards are stopped before this build starts for the first time (the
+  cluster tool's `down` does it, and a new pod has no old shard). A survivor of an older build reads "it runs" by its
+  number, and its stop goes by its page.
+- THE LAUNCHER'S FILES stand on a local disk. A network volume with no lock refuses each start, loud, with the reason.
+
+**6. What a crash loses, and the cost.**
+- A crash of the orchestrator loses the orders whose commit was not on the disk (no process ran for them), and nothing
+  of a shard that runs: each record is judged by its lock before the first tick. Each stop that was decided with a
+  revoke goes on. (ITEM 8: the loss of one of the two store files loses nothing; the loss of both leaves the running
+  shards with no record, each one keeps its realm, and only `vd-devcluster down` stops it.)
+- A crash of a shard is a word at the orchestrator within 100 ms and one tick; a crash of a survivor within 1 s and one
+  tick.
+- The cost of a quiet tick: one empty read of the words and one test. The cost of a tick with orders: one commit of the
+  launcher's store, whatever their count, and the same rows once more in the tick's one commit of the orchestrator's
+  store (item 8). A start leaves one tick later than its order (50 ms at 20 Hz) and holds the tick for nothing, in place
+  of 250 ms. The launcher's own thread asks its children ten times a second (one system call each) and its survivors
+  once a second (two each).
+- A realm that is wanted again while its shard closes waits for the close: up to 11 s for the home planet today. Before
+  F8-14b the new shard found the store locked, ended, and came again after the back-off, or it repaired for 14 minutes
+  the store that the launcher had cut off.
+
+**7. The runs (2026-12-22, debug builds; each prediction was written before its run).**
+- (a) THE RED RUN of the gates 1 and 3 to 8 on F8-14a's text, with a scaffold that adds no behaviour: 11 of 11 FAILED
+  with the predicted numbers (one tick with 12 orders makes 22 commits and 21 waits for the disk; each of 100 quiet
+  ticks reads and copies 1 000 nodes; the starts of a failing shard stand at the ticks 0, 7, 15 and 31, and no failure
+  is counted; one realm has two processes in gate 5 (a), (b), (d) and (e); the launcher keeps 2 500 ended nodes). Gate
+  6's prediction FAILED AS WRITTEN: it failed at its fixture's own claim, because on that text one life already has two
+  processes. Without that claim 150 of 288 restarts end wrong, as predicted. Of the process gates, 2 of 2 FAILED as
+  predicted: the second launcher called a running shard ended after 0.45 ms, eight orders held the tick for 2.115 s, and
+  a shard that closes for 5 s was killed after 3.03 s.
+- (b) THE BUILD. Each gate of vd-node passed at its first run (gate 6: 288 restarts, 20 written stops ordered again
+  before a first sweep). The gates 9 and 10 FAILED at their first run, NOT PREDICTED, by a fault of the test: its eight
+  shards were shards of one planet, and one realm's store opens for one shard alone. CORRECTED (each shard has its own
+  star system), they pass: eight orders take 0.27 ms, the eighth shard runs after 84 ms, a crash is a word after 102 ms,
+  a shard that closes for 5 s ends by itself after 5.21 s with the status 0, a shard that hangs ends after 3.19 s, and
+  the end of a survivor is a word after 0.94 s.
+- (c) THE OLDER GATES, all of them on the text before the review (40 test programs): as predicted by count. Three
+  programs that read a real time of this Mac FAILED under its load. Two of them were named before as possible, and each
+  one passes alone. The third, `outbox_retained_cost`, was NOT PREDICTED. It ran four times on the build and four times
+  on F8-14a's text in turn, and it failed 2 of 4 on each, so it follows the machine and not the build. Clippy's first
+  run FAILED on three comments (NOT PREDICTED), CORRECTED. The counts of the final text are in item 8 (d).
+- (d) THE TWELVE CONTROLS ran on the final text of both slices, in a copy: each one FAILED a gate of its part, and nine
+  of the twelve FAILED each gate that their prediction names. (6) did not build at its first run (its own text),
+  CORRECTED. NOT PREDICTED by name: (1) also fails G-LAUNCH-FAILS-ONCE and §3.117's G-ANCHOR-HORIZON, (4) also
+  G-SETS-BOUNDED, (8) also the smoke test and G-PAGE-BOUND, (11) also an older test of the restart. FAILED AS WRITTEN,
+  in the names of the gates: under (1) the test of an order that the disk never had passes; (2) fails G-LAUNCH-WORDS
+  alone, and more gates were named; under (8) the part (h) of gate 9 passes, because its files do not open, so it reads
+  no lock before the end.
+- (e) THE SWEEP ran once for both slices, on the final text (§3.117 item 7).
+- OWED: HR5's coverage, the cluster gates and the runs in a pod (B74; (eeeeeeeee) is read and NOT RUN there).
+
+**8. THE REVIEW OF THE CODE, AND ITS CURES (2026-12-22; the cures and their gates were designed before their code, and
+each prediction was written before its run).** An independent reader who had seen neither the runs nor the predictions
+read the finished code of F8-14b and found thirteen points. The track checked each one in the code, and each one is
+true. The track found two more: the fourteenth below, and one more place of point 2.
+
+(a) THE FACTS.
+- 1. A LOST LAUNCH LEDGER GIVES UP RUNNING SHARDS (class 1 and 3; rare; older in its root). `launch.redb` stands beside
+  the files that a cleaner of old temporary files can delete. Where it is gone and the main store is whole, the ids
+  start again at 1000, so the next start gets the id of a shard that runs. The lock refuses that start, the word "ended"
+  retires the id, and the reaper takes the keys of the shard that runs, again and again. Nobody can stop that shard, and
+  the order "forget" deletes the file that it holds.
+- 2. and 12. THE CLUSTER TOOL REMOVES THE FOLDER ALTHOUGH A SHARD STILL RUNS: where the end of a shard is not certain,
+  where the ledger cannot be read (it asked for this build's label, so a build of another world cannot read it), and
+  where the runfile is missing. It used the default times of a stop and not the cluster's own. ★ An `up` that fails
+  deletes the folder with no word to a shard either (found by the track).
+- 3. ONE FAILED OPEN OF A SHARD'S FILE AT THE BOOT IS KEPT FOR EVER: the end of that shard is never a word, so its realm
+  waits until the next restart.
+- 4. AN ORCHESTRATOR THAT REFUSES ITS STORES: it opened the main store first, so where both are refused it left the
+  recorded shards with no word about them; and with `VD_STORE_ALLOW_GENESIS=1` it deleted the refused store, and the
+  shards that it named ran on.
+- 5. A SHARD WITH NO FILE THAT HANGS SLOWS THE LAUNCHER'S ONE THREAD FOR EVERY REALM: each question to its admin page
+  takes half a second, and with two such shards one order is obeyed between two passes. The connection has no time
+  limit.
+- 6. A PAGE'S ANSWER IS KEPT FOR EVER: a later hard signal can go to another shard that got the number.
+- 7. to 10. and 13. FIVE GATES CHECK LESS THAN THEY CLAIM (the ADOPT arm of the kill-9 test can end before a wrong start
+  shows; gate 9 (d) does not read the file after the refused start; gate 10 (e) checks no time; gate 6 holds no shard
+  that hangs over a restart and no disk that is more than one tick behind; gate 1 does not count the questions to the
+  disk).
+- 11. An orchestrator that ends obeys each order that it has. The text said "the order in hand". It is harmless.
+- 14. THE TRACK'S OWN: THE ORCHESTRATOR HOLDS ONE OPEN FILE FOR EACH SHARD, and nothing raised its limit. A shell of
+  macOS gives 256, so a cluster of about 200 shards would refuse each further start.
+
+(b) THE CURES.
+- 1. THE LAUNCHER'S RECORDS STAND ON TWO DISKS. The orchestrator's own store holds a copy of each launch record and of
+  the largest id and port, under the same keys, written in the tick's one commit (`RealmSpawner::send_orders` gives the
+  rows of the tick). At a boot the two copies become one (`join_copies`): each record that either store holds is in
+  both, and the id and the port are the larger ones. Then the backend judges each record as before. So no rule has to
+  know which store is right: a record too many is judged as ended, and no record is missing. It covers a lost file, an
+  old copy of it and a crash with either store ahead. The main store is an argument that no caller can leave out.
+- ★ A SHARD THAT NO RECORD NAMES (both stores were lost) IS NEVER TAKEN FOR ONE OF OURS. The backend finds it by its own
+  held file and tells it loud. The next id stands above it, `retired` is never true for it, and its keys follow the rule
+  of a shard that the launcher did not start (§3.117). The order "forget" looks at the lock first and never deletes a
+  held file. Refused: one store for everything (one lost file would lose all, and the crash order of each start
+  changes); a lowest id from the ids that the directory names (it keeps the ids and not the shards); to refuse to boot
+  (a cluster that is down for a missing file).
+- 2., 4. and 12. ONE STOP FOR A WHOLE CLUSTER, `stop_every_shard`. It reads the launch records of both stores whatever
+  world their labels name, stops each recorded shard and each other shard that runs from the folder, and names each one
+  whose end is not certain. The cluster tool uses it with the times that its environment states, for `down` (also with
+  no runfile) and for an `up` that failed. Where a store does not open, or an end is not certain, the tool fails and
+  KEEPS the folder, which holds the only words about those shards.
+- ★ ONE RULE FOR A REFUSED STORE, the main one and the ledger: A REFUSAL DELETES NOTHING AND LEAVES THE SHARDS (PH52:
+  "With players we should not kill shard, even if they are stale"). They pause with their players, and an orchestrator
+  of their own world finds them again. A WIPE ENDS THEM FIRST (`open_or_wipe`), and where the end of one is not certain
+  nothing is deleted and the new world does not begin.
+- 3. and 6. WHO HAS THE NUMBER IS ONE QUESTION TO THE SYSTEM (`process_of`): no process of the shard program has it, or
+  one has it that started at this moment, or the system does not say (then the shard counts as running). A file that did
+  not open is opened again at each look; a file that is gone is never looked for again. A page's answer names the
+  process that had the number before the question. Later the same start is the same process, with no question, and
+  another start says that our shard ended. A signal goes only where the lock is held or the start is the known one, and
+  it counts as sent only when the system took it.
+- 5. A PASS ASKS PAGES FOR HALF A SECOND AND THEN NO MORE, and the next pass begins after the last shard that was asked,
+  so each one is asked in its turn. An order asks no page. The next look counts from the end of a pass. One time bounds
+  a whole question: the connection, the question and the whole answer.
+- 14. THE LIMIT IS RAISED at the orchestrator's boot to what the system allows (on macOS at most 10 240).
+- The crate `libc` serves the signals, the limit of open files and the question about a process (`proc_pidinfo` on
+  macOS; on Linux the file system answers). It stands in the shard program since B91. Its use here is the track's
+  decision under PH30.
+
+(c) THE GATES (each one is red on the text before the cures, unless its line says otherwise).
+- G-LOST-LEDGER (a whole orchestrator of vd-node): the shards of Systems 7 and 8 run, and the orchestrator starts again
+  (i) without the launcher's disk, (ii) without its own disk, (iii) without both, (iv) with a copy of the launcher's
+  disk of before System 8's start. A player wants System 9 too. Required for each: both shards keep their keys at the
+  same fence; each realm has one process; System 9's shard gets an id that no process has or had; a stop reaches System
+  7's shard (not in (iii), where nobody can stop it). Then the orchestrator starts once more, and the same holds. The
+  rig itself checks after each tick that the two disks hold the same records.
+- G-STOP-SURVIVES (gate 6) with a disk that is three ticks behind, and (b) a shard that hangs over the restart: its stop
+  is ordered again before the first sweep, it is told overdue once, and nothing starts beside it. Gate 1 counts the
+  questions to the disk: at most one a tick, and none in a tick with nothing on its way. (All three pass before the
+  cures; they make the claims whole.)
+- Process gates: 9 (d) reads the refused shard's file (its number, its lock, its name), also after a "forget"; 9 (e)
+  names the stranger; 9 (h) the file of a running shard cannot be opened at the boot, and its crash is a word within 2 s
+  all the same; 10 (e) each booting shard ends within 3 s and by the soft signal; G-PAGE-BOUND, eight starts leave
+  within 3 s beside two hanging shards with no file, 3 s after a stop was ordered for each of the two; G-STOP-EVERY, the
+  tool itself on a ledger of another world with a record, a record that does not decode, a shard with no record, a shard
+  that nobody can end and a store that does not open.
+- The kill-9 gate with the real orchestrator: the ADOPT arm waits until ten ticks passed; LOST-LEDGER, the same with
+  `launch.redb` deleted; REFUSED, a boot with another universe seed refuses and leaves the shard, and the same boot with
+  `VD_STORE_ALLOW_GENESIS=1` ends it before the new world begins.
+- Unit tests: a signal that did not go stays due; the process of a number and its start; a later process with a shard's
+  number; one pass asks at most two of six silent pages, and six passes ask each one; the time of a question; the limit
+  of open files; the join of the two copies; the wipe that waits.
+
+(d) THE RUNS.
+- THE RED RUN, on the text of both slices before the cures: as predicted in each gate. G-LOST-LEDGER (i) and (iii): five
+  starts, two ids given a second time, two processes of a star system, and neither one holds its realm's key; (iv) one
+  id given a second time. Gate 9 (d): the file of the running shard is gone. Gate 9 (h): no word in 10 s. G-PAGE-BOUND:
+  9.08 s against 3 s. G-STOP-EVERY: the tool says that it is done, the four shards run on, and the folder is gone.
+  LOST-LEDGER: the survivor stands in no record. REFUSED (b): the old world's shard runs on beside the new world. The
+  other gates pass there, as predicted.
+- THE BUILD. In vd-node two older tests FAILED at the first run, NOT PREDICTED: they counted the waits for the disk from
+  nought, and the join at the boot waits once for each disk. CORRECTED, the count begins after the boot. ★ The kill-9
+  gate's D1 arm FAILED twice, NOT PREDICTED, both times by a fault of the test. First it waited for the shard with the
+  first id. But a start that never left stands in the second copy now, so the next life takes the record away and starts
+  the realm once under the next id (a number never comes twice). Then the arm that had failed left its shard running,
+  and this shard held the ports of the next run. CORRECTED: the arm reads both copies and the next id, and the test ends
+  each shard of its folder also where an arm fails. Each other gate passed at its first run: vd-node 348, vd-io-prod
+  182, vd-bins' tests of the changed modules 23, the tool's own 4, the 7 process gates, the cluster tool's smoke 4, the
+  kill-9 gate 6 (85 s). Eight starts beside two silent pages take 0.03 s. Clippy (nine crates, warnings as errors) and
+  rustfmt are clean.
+- ALL OF THE OLDER GATES on the final text (40 test programs): as predicted by count. vd-core 428, vd-wire 113 and 7,
+  vd-sim 1 029, vd-node 348, vd-harness 129, vd-connection-plane 325 and vd-io-prod 182 pass, and so do the sweep's 40
+  pins, `arrival_race_e2e` 12 and `realm_lifecycle_e2e` 12. The matrix has 70 PASS and M4 (f) as registered, and
+  `frame_conversion_e2e` its 2 registered reds. One reading of the real time, `mesh_snapshot_latency`, FAILED under this
+  Mac's load. It was named before as possible, and it passes alone, three times of three.
+- THE CONTROLS of the cures, in a copy: each one FAILED a gate of its part. As predicted, each one its named gates
+  alone: (14), (17), (18), (20) to (24). (13) and (15) fail their gates of vd-node as predicted, and at the kill-9 gate
+  they fail LOST-LEDGER as predicted and the D1 arm too (NOT PREDICTED by name: since its correction this arm reads the
+  second copy). (16) also fails G-STOP-SURVIVES (a) (NOT PREDICTED by name). (19), the older pass of the launcher's
+  thread, fails the pass's unit test as predicted, and G-PAGE-BOUND PASSED under it at the first run. So its prediction
+  FAILED AS WRITTEN, and the gate was weaker than its claim: its two stops and its eight starts came before the first
+  look at the two silent shards. THE GATE IS STRONGER NOW: the starts come 3 s after the stops. On the build the eight
+  shards run after 0.03 s, and under (19) after 7.05 s (8 to 9 s were predicted).
+- ★ ONE PROGRAM WAS MISSED (found on 2026-12-23, after these runs). `crates/bins/tests/outbox_tick_pace.rs` calls
+  `spawn_node_grouped`, which got the child's standard input as a new parameter in this slice. No build list of the
+  track named that program, so nobody saw that it did not compile any more. CORRECTED (one line: the child inherits the
+  standard input, as before). It PASSES on the text of §3.120 (debug programs, 61 s). After that, every program and
+  every test of vd-bins was compiled with its features: no other one was missed.
+
+(e) REGISTERED, (fffffffff): AFTER THE LOSS OF BOTH STORES THE RUNNING SHARDS ARE STRANGERS (class 3; rare). They run on
+with no clock, and nobody but `vd-devcluster down` stops them (in a pod they end with the container). A realm whose
+store such a shard holds starts nowhere else, and an empty realm that such a shard holds loses its key and is asked for
+again. Its cure belongs to a new world's own beginning (P7: which records may name an older world).
+
+### 3.117 PH83: F8-14c, a holder's horizon, the tracker's bounded set and the clock's message (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. The last slice of F8-14 (§3.115). It takes the items of D-PHYS-1 that
+are left at the orchestrator: (ttttttt), (oooooooo) and the tracker's part of (eeeeeeee). Items 1 to 6 are the design
+and its gates. They were written before any run of the build. Item 7 holds the runs. This slice shares its final text,
+its sweep and its commit with F8-14b, because the review of F8-14b (§3.116 item 8) changed files of both. Each fact is
+read in the code on F8-14b's text and NOT RUN, unless it says RUN. F8-14c adds no field, no arm and no minor on the
+wire, no message between machines and no row of a store. No new data crosses a realm. So the track reads no part as an
+SL6 ask.
+
+**1. The owner's conditions, and how F8-14c meets them.**
+- PH83, "robust and scalable solutions … doesn't break ground rules and laws": a realm is taken from a computer that is
+  only cut off after D-3's bound and never before it; the orchestrator keeps no entry for a shard that ended; the
+  clock's message is written once a tick, whatever the count of the shards.
+- PH55, "extremely generic": each rule reads a node, a latch, a word and a tick. No rule names a kind of thing or of
+  realm.
+- PH35, durability: item 6 states what a crash loses.
+
+**2. The facts that the design reads.**
+- (a) (ttttttt): the realm manager reads a holder as dead at its LATCH (three notices that it cannot be reached). For a
+  shard that the launcher started this is safe: the sweep that takes the realm's key also stops the shard, and the realm
+  starts again only after the word that its process ended (F8-14b). For A SHARD THAT THE LAUNCHER DID NOT START, an
+  anchor, nothing stops it. It can run on behind a cut link, and D-3 gives it `lease_ttl + max_self_fence_grace` (140
+  ticks, 7 s, in the cloud set at 20 Hz) to pause its realm. Every other rule waits for that bound: the lease reaper,
+  and since F8-1 each dead-shard rule of a hand-over. The realm manager does not: it takes the anchor's realm key and,
+  since F7-8, its hulls' keys at the latch, and starts a second shard of the realm.
+- (b) No shipped shape has such an anchor: a launcher beside a static set of realms is refused at the boot. The rigs of
+  the tests have them.
+- (c) (eeeeeeee), the tracker's part: `LivenessTracker` keeps one entry for each node that ever failed to answer. Only
+  the node's next message removes it. A launched node's number never comes back (F2), so the entry of each shard that
+  ended stays until the orchestrator restarts: 365 000 entries after one year with 1 000 ended shards a day.
+- (d) ★ FOUND BY THIS READING: A HAND-OVER WAITS D-3's HORIZON FOR A PROCESS THAT IS KNOWN TO HAVE ENDED. F8-2 made the
+  launcher's word a death "as if a run of notices had latched it now", because the word could be wrong then. Since
+  F8-14b the word is certain: a child that the system says ended, or a survivor whose lock is free. The horizon gives a
+  holder that is ALIVE behind a cut link the time to pause its realm. A process that ended holds nothing. So today a
+  player whose destination's computer crashed waits 7 s more than anything needs.
+- (e) A crossing's start reads the latch alone: a request toward a shard whose process ended, before any notice latched
+  it, starts a hand-over that can only wait for its deadline.
+- (f) (oooooooo): `advance_and_broadcast_clock` encodes the same message once for each peer at each tick, and so do the
+  notes that go to every gateway (the roster, a hull's move).
+
+**3. The design.**
+
+(a) ★ ONE READING OF A HOLDER THAT IS GONE, for the sweep, its gauges and the realms that a hand-over waits for (F7-7).
+A holder is gone where one of these is true:
+- the launcher says that its process ended, or its stop is ordered (F8-14b's `retired`);
+- it is latched, and this launcher runs it, because the same sweep then stops it, and nothing starts beside it before
+  the word of its end;
+- it is latched, and D-3's reassign horizon of that death has passed (`LivenessTracker::past_reassign_horizon`, F8-1's
+  own rule: `now > F + horizon`, F the first notice of the run that latched it; 0 where the renewals are off).
+So an anchor keeps its realm's key and its hulls' keys until it has paused by D-3's own bound, and an anchor that
+answers again before that keeps them for good. THE SECOND SHARD OF A REALM (F8-14b item 3 (e)) keeps its reading: a
+launched shard is stopped only where another shard holds the realm AND is not latched. Beside a holder that is latched
+it waits, and it takes the key in the tick in which the holder's key goes.
+
+(b) THE PACED KERNEL HEARS THE END OF THE HORIZON (F8-9b: a sweep decides only what a change named). The tracker keeps
+each latched node whose horizon's end it has not named yet, in the order of the first notices, and `take_changed` also
+gives each node of them whose horizon has passed. An entry goes when it is named, when the node answers and when the
+node is forgotten. In the steady state the call is two empty reads.
+
+(c) THE TRACKER KNOWS NOTHING ABOUT A PROCESS THAT ENDED.
+- At the word of an end the tracker forgets the node. A notice about a node whose process ended is counted and not
+  recorded. The mesh dials such a node for ever ((pppppppp)), so these notices come.
+- So the tracker holds at most one entry for each configured peer and for each launched shard that runs or closes.
+
+(d) ★ A HAND-OVER READS THE WORD ITSELF. Each dead-shard rule of a hand-over reads one struct (`Deaths`): a party is
+dead where it is latched or its process ended; its death is OVER where D-3's horizon passed or its process ended. The
+abort budget stays: a rule that destroys a copy still gives a restart its chance, and a node with a fixed number can
+come back. So past the budget the thing goes to its next holder at once, 7 s sooner. A party whose stop is ordered and
+whose process still closes keeps F8-2's reading: it is latched at the first deadline that sees it, and its horizon runs
+from there, or the word comes first.
+- A node whose process ended is never the target of a re-home, and no crossing starts toward it (a player, a hull and a
+  loose thing; counted `crossing_dest_dead`, as a latched one is).
+
+(e) THE CLOCK'S MESSAGE IS ENCODED ONCE. The outbox gets one more push, `push_flow_to`: one message, one encoding, many
+peers, the bytes shared (`Bytes` is counted by reference). The clock's broadcast, the shard roster and a hull's note to
+the gateways use it. The checks of a push (a lossy carrier, a message with no producer) stand in one function that both
+pushes call.
+
+**4. The gates, written before their runs.** No shard kind enters in the gates of vd-node and vd-sim.
+- Gate 1, G-ANCHOR-HORIZON (the orchestrator's whole schedule, the real launcher core): System 7's shard is an anchor
+  and System 8's one is launched; each one holds its realm's key and the key of a hull that is parked there, and a
+  player wants both systems. Both stop to answer at one tick. Run with the shipped cloud set and with the renewals off
+  (a horizon of 0). Required, exact:
+  - System 8's two keys go in the first sweep that reads its latch;
+  - System 7's two keys stand until the first notice's tick plus the horizon, and go at the next tick, and one new shard
+    of System 7 starts after that;
+  - an anchor that answers again 100 ticks after its first notice keeps both keys for 200 ticks more, and nothing
+    starts;
+  - at each tick the paced kernel gives the answer of its specification (the check of a debug build), and the audit
+    corrects nothing.
+  PREDICTED on the code before F8-14c: FAILS (all four keys go at the latch).
+- Gate 2, G-ENDED-PARTY (the deadline scan of a hand-over, the shipped horizon of 140 ticks): a player's hand-over past
+  its commit, its bytes landed at the orchestrator, its destination launched.
+  - (a) The destination's process ends at tick 10: the re-home goes at the first deadline past the abort budget, and
+    never waits for the horizon.
+  - (b) The destination's stop is ordered at tick 10 and its process closes for the whole test: the re-home goes at the
+    first deadline past the budget and the horizon, as before.
+  - (c) Its stop is ordered at tick 10 and its process ends at tick 60: the re-home goes at the first deadline past the
+    budget that reads the word.
+  - (d) The source's process ends while the hand-over waits for its demote: the destination is promoted at the next
+    deadline.
+  - (e) The realm that would take the thing back names a node whose process ended: no re-home goes to it, and when
+    another shard takes that realm in tick 100, the re-home goes there at the next deadline.
+  - (f) A player, a hull and a crate ask to cross into a realm whose holder's process ended and whose key still stands:
+    nothing starts, and each request is counted.
+  The loose lane, the same: a crate's hand-over with a dead destination, and one with a dead source, ends at its budget.
+  - (g) (ADDED before its run) The launcher itself, a whole orchestrator: a shard whose stop is ordered and whose
+    process closes for 40 ticks reads "dead" and not "ended" until its word, and both after it.
+  - (ADDED before its run) At the end of each of (a) to (e) the tracker holds no entry of the party that ended.
+  PREDICTED on the code before F8-14c: (a), (c), (d), (e) and the loose lane FAIL (each step comes in tick 160, past the
+  horizon of the latch in tick 16), (f) FAILS (nothing latched the node, so three hand-overs start), (b) PASSES.
+  (CORRECTED before the run: the first text said that (e) fails because a re-home goes to the ended node. The older scan
+  latches that node too, so only the time is wrong.)
+- Gate 3, G-TRACKER-BOUNDED: 1 000 launched shards end one after another, each with notices before its word, in the tick
+  of its word and after it, while a gateway of a fixed number is latched. Required, exact: no entry and no waiting
+  horizon of a node that ended; the gateway's latch with its first notice as at the start. PREDICTED on the code before
+  F8-14c: FAILS (1 001 entries). The same reading joins F8-14b's gate 8 (G-SETS-BOUNDED): after its thousands of shards
+  the tracker knows nobody.
+- G-HORIZON-NAMED, the tracker alone: a latched node is named once at its latch and once at its horizon's end; a node
+  that answers and a node that is forgotten are never named for a horizon.
+- Gate 4, G-CLOCK-ONCE: one tick of an orchestrator with 1 000 peers. Required, exact: 1 000 messages to 1 000 peers,
+  one buffer, and its bytes are the message's own encoding. The roster and a hull's note to two gateways: one buffer
+  each. PREDICTED on the code before F8-14c: FAILS (1 000 buffers).
+- Gate 5, G-ENDED-DEST (vd-tests, `arrival_race_e2e.rs`): the orchestrator's whole chain of a tick with the shipped
+  cloud D-3 set, its launcher in the process, and the frames of the shards modelled, as in the older gates of that file.
+  A player walks into a planet whose shard was launched, and that shard's process ends right after the hand-over's
+  commit. Required: the planet starts again within 3 ticks of the end, and the hand-over re-homes the player to the
+  planet's next shard within 33 ticks of it (8 to the next deadline, 24 of the budget, 1 for the word). PREDICTED: the
+  start in tick 1 and the re-home in tick 32; on the code before F8-14c the re-home in tick 152. (CORRECTED before the
+  run: the first text claimed real shards.)
+- Gate 6, the older gates of vd-node, vd-sim, vd-harness and vd-tests, and the sweep. A gate that states the older
+  timing of a death that the launcher's word gives (F8-2 part (c)) changes, by name, with its reason.
+- Controls: (1) an anchor is gone at its latch; (2) the horizon's end is not named; (3) it is named one tick early; (4)
+  a notice about an ended node is recorded; (5) the word of an end forgets nothing; (6) a hand-over does not read the
+  word; (7) a crossing's start does not read it; (8) an ordered stop reads as an end; (9) a message to many peers is
+  encoded for each one; (10) (ADDED) a party whose process ended is latched too. Each one FAILS at its own gate: (1),
+  (2) and (3) at gate 1, (4) and (5) at gate 3, (6) at gate 2 (a), (c), (d) and (e), its loose lane and gate 5, (7) at
+  gate 2 (f), (8) at gate 2 (b) and (g), (9) at gate 4, (10) at gate 2 (a) to (e).
+
+**5. What F8-14c leaves.** The latch itself still ends a launched shard after three notices (D-3's own rule). The mesh
+keeps a lane to each node that ended and dials it for ever ((pppppppp), F8-15). The clock's message still goes to each
+shard at each tick; its count is the renew traffic's question ((aaaaaaaa)). D-3's lease reaper keeps its own bound (the
+lease's life and the grace) also for the keys of a process that ended: those keys are a session's and a player's leases,
+which their own machinery ends. A player who stands in a shard that ended comes back with P7's records. A running shard
+that no record names (§3.116 item 8) is a holder that the launcher did not start: its keys go by the same bound, and
+nobody stops it ((fffffffff)).
+
+**6. What a crash loses, and the cost.** The tracker is in memory alone, as before: a restarted orchestrator latches
+nobody until new notices come (D-6), and it knows from its launcher which processes ended. The cost: at each sweep two
+empty reads; at each notice one lookup in the launcher's records; at a hand-over's deadline one more lookup for each of
+its parties. The clock: one encoding and one shared pointer for each peer. HR5's coverage is owed (B74).
+
+**7. The runs (2026-12-22, debug builds; each prediction was written before its run).**
+- (a) THE RED RUN, on the code before F8-14c behind the new signatures: each gate FAILED with its predicted numbers.
+  Gate 1: an anchor's keys go two ticks after its first notice and not after 140. Gate 2: each step of a hand-over comes
+  in tick 160, past the horizon of a process that ended long before; three hand-overs start toward a node that ended.
+  Gate 3: 1 001 entries. Gate 4: 1 000 buffers for 1 000 peers. Gate 5: the re-home in tick 152. The tracker's own gate
+  passes there, because its text is the new one.
+- (b) THE BUILD, each gate at its first run, as predicted. Gate 1: the anchor's keys go in tick 143, one tick after the
+  first notice's tick and 140 more, and the new shard starts in tick 145; an anchor that answers in tick 102 keeps both
+  keys; the audit corrects nothing. Gate 2: the re-homes go in the ticks 40, 160 (a process that still closes), 64, 16
+  and 104. Gate 3: one entry, the gateway's. Gate 4: 1 002 messages with one buffer for each message. Gate 5: the
+  player's planet starts again one tick after its shard's end, and the player re-homes in tick 32 and not in 152: SIX
+  SECONDS SOONER.
+- (c) THE OLDER GATES, all of them (40 test programs), as predicted by count, first on this slice's own text and then on
+  the final text (§3.116 item 8 (d)). One prediction for older gates: F7-7's, F7-8's and F8-12's gates in
+  `arrival_race_e2e` read a start two ticks after the latch where it was one, inside their bound of three.
+- (d) THE TEN CONTROLS, in a copy: (1), (4) to (8) and (10) FAILED as predicted, each number. (2) and (3) FAILED gate 1
+  and the tracker's own gate as predicted; (2) also fails G-TRACKER-BOUNDED (NOT PREDICTED by name); and both
+  predictions for `arrival_race_e2e` FAILED AS WRITTEN: it passes, because its ledger holds fewer rows than the audit's
+  64, so the audit decides each row in each sweep. (9) did not build at its first run (its own text called a private
+  function), CORRECTED, then as predicted.
+- (e) THE SWEEP of random faults over the real crossing path, once for both slices, on the final text (run 48, 600
+  seeds): as predicted, the 2 red seeds of run 47 (N3) and no other one. Each of the 8 608 lines is the same as in run
+  47, but for the time that a seed took.
+- (f) Clippy (nine crates, warnings as errors) and rustfmt are clean.
+- OWED: HR5's coverage, the cluster gates (B74).
+
+### 3.118 PH83: F8-15a, the link between two computers (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. The first slice of F8-15 (the gateway and the mesh, §3.114). It goes
+into one commit with F8-15b (§3.119). "The mesh" is the real network between the programs (`vd-io-prod`): the in-memory
+network of the harness has none of these faults, so no sweep and no matrix cell can show them. Items 1 to 6 are the
+design and its gates. They were written before any code of a cure, and ★ marks what was corrected or added while the
+code was written, each time before the run of its gate. ★★ marks what two reviews of the finished code found, with its
+cure: parts (n) to (q) of item 3. Item 7 holds the runs. Each fact is read in the code on F8-14's text and NOT RUN,
+unless it says RUN. F8-15a adds no field, no arm and no minor on the wire, no message between machines and no row of a
+store. No new data crosses a realm. One thing changes in the handshake, before any message: the text of the tag that two
+programs must agree on (item 3 (a)). So the whole cluster and its clients start again once with this build.
+
+**1. The owner's conditions, and how F8-15a meets them.**
+- PH83, "robust and scalable solutions … doesn't break ground rules and laws": no message is lost and none comes twice
+  when a cable is cut for any time (within item 6's bounds); a computer that goes silent is noticed; each kept set has a
+  bound; no count of connections stops a node.
+- PH55, "extremely generic": one link for each pair of programs, whatever they run. No rule names a kind of realm, of
+  shard or of thing. It names two roles: a computer of the cluster, which has an address, and a client, which has none.
+- PH52, "with players we should not kill shard": a running shard is stopped at D-3's horizon and never at the first sign
+  of a cut link, and an orchestrator that hears nobody stops nobody (item 3 (h), (i)).
+- D-RLM-6 (mechanism C, the owner's word of 2026-07-25): an address is asked for after a miss, never pushed.
+
+**2. The facts that the design reads.** A node A "books" a node B where it holds B's address. A booked peer is DIALED. A
+peer that is not booked is answered over the connection that it dialed itself (a "learned" lane). In the demand cluster
+the gateway answers each launched shard so, and each parent shard its launched children.
+- (R1) After a cut longer than the idle time-out (20 s) the answering side starts its lane again at the number 0. The
+  dialing side remembers the last number N that it took, for the life of the process, and drops each frame until N + 1
+  as a copy. The two talk past each other for as long as the first life of the link had lasted. Class 3.
+- (R1b) At the loss of the connection the answering side forgets what it took. A frame whose acknowledgement was lost
+  comes twice. Class 2.
+- (R1c) The frames that the answering side had not got acknowledged are lost with the connection. Class 1 for a message
+  with no producer (a crate's batch, a band's end), class 3 for the others.
+- (R2) The dialing side can lose the connection first and dial again while the answering side still believes in the old
+  one. The answering side keeps the old one ("the same process: keep it"), and no later stream teaches it the new one.
+  Each answer is refused for ever. Class 3.
+- (R3) The table of the learned connections is never emptied. Past 4 096 different peers a new one gets no answer for
+  the life of the process. Class 3.
+- (R6) A frame does not name its receiver, and the handshake does not either. Where a port or a pod's address comes back
+  to another program, a sender that still knows the old address gives its frames to the wrong program. Today no port
+  comes back ((zzzzzzzz)), so nothing shows it; F8-15b gives the ports back.
+- (R7) A frame that was written but not acknowledged when a long cut began is never sent again while its lane stays
+  quiet: nothing watches the connection's end, and a lane with an open stream does not count as owing. Class 3. RUN
+  (item 7 (a)).
+- ★ (R8) A COMPUTER THAT GOES SILENT IS NEVER NOTICED. The lane counts a failure only when its timer dials. Each new
+  frame wakes the lane before its timer does, dials again and counts nothing. The orchestrator sends its clock at each
+  tick, so its timer never runs. RUN: 170 s of silence, and not one notice. So D-3's reaper, F8-1's dead-shard rules,
+  the force-reap of an anchor and F7-6's end of a dead gateway's sessions never act where the launcher has no word: a
+  computer without power, a cut cable, a pod's node that is gone. Class 3 for each player there.
+- (R9) A node serves at most 256 connections at once. The 257th waits until one ends, and every later one waits behind
+  it. At a gateway that is 256 players and shards together; at the orchestrator 256 shards. Class 3.
+- ★ (R10) ONE SLOW STREAM STOPS EVERYTHING TOWARD ITS PEER. One task writes all that a node says to one peer. Where the
+  peer's line is slow, a stream takes no more bytes until the line carried the last ones, and that task waits. The poses
+  and the words behind it wait too. The gateway sends the ground's tiles at 5 MiB a second. On the slowest line that the
+  game is made for (10 Mbit a second, ruling B86) a player's picture stops for up to seconds at a time. Class 5. RUN
+  (item 7 (a)): of 120 poses 99 came, the oldest 2.2 s late; of 12 words on `Control` 6 came, the oldest 4.0 s late.
+- (C1) A client that loses its connection does not say so. Its picture stands still for ever, and its program goes on.
+  Class 3.
+- (O1) ★ WHAT R8 HID IN F8-14c: the realm manager reads a shard that ITS LAUNCHER started as gone at the latch, and the
+  same sweep stops its process. While no notice ever came, that rule never acted on a running shard. With notices, a cut
+  of about 6.6 s between the orchestrator and a planet's computer would stop the computer with its players. D-3 gives it
+  more: a shard pauses its realm 3 s after its last confirmation, and another computer may take the realm only about
+  12.4 s after the last word. (★ CORRECTED: the first text said that the realm pauses at 5 s.)
+- (O2) ★ An orchestrator whose OWN cable is cut hears nobody. Past the horizon it would take each key and stop each
+  shard that it can reach. A cut alone does not take a realm down for lack of demand, but the time AFTER the heal can: a
+  parent's demands come back as late as its link does (★ CORRECTED: the first text named the cut itself).
+- ★ FOUND WHILE THE CODE WAS WRITTEN, on the way of the messages above the mesh:
+  - (G1) The flush holds back every message toward a peer when one class toward it is full. So R10's cure in the mesh
+    alone would do nothing for a player's poses. Class 5.
+  - (G2) What the gateway has staged toward a client outlives the client's connection, so the refusal of an old session
+    can reach the client's next process. Class 3.
+  - (G3) The orchestrator answers "where does computer 1 007 listen?" for the shards of its launcher alone. A node that
+    asks about a computer of the start-up list gets no answer for ever. Class 3.
+  - (G4) A dial toward an old address lasts up to 5 s although the new address is known. Class 5.
+  - (G5) A star system states its planets' charters on `Control` and its level on `RealmSnapshot`, and no lane keeps an
+    order between two classes. The gateway drops a charter that comes before the level that names its planet, as
+    "mis-authored" (23 of them in one login), and it reads the newest level alone, so a level of another part refuses it
+    too. The statement comes again with the next beat, so the cost is a planet's surface up to one beat late. Class 5,
+    older (since B140).
+  - (G6) An orchestrator with single lease keys (a cluster whose shards are launched) refuses its own boot, because it
+    takes the directory's grace for a self-fence of its own. So no cluster with launched shards could arm D-3. Class 3
+    for such a cluster; no shipped profile does it.
+  - (G7) A REGRESSION OF F8-9 (`641be61b`, pushed): the crash test `sigkill_mid_fsync_loses_at_most_one_batch…` reads
+    the admin view of an orchestrator whose tick waits for a paused writer. Since F8-9 a view is built on an ask only,
+    so the test reads the last build. The test was not run at F8-9. No fault of the game.
+- ★★ FOUND BY TWO REVIEWS OF THE FINISHED CODE (two readers who did not write it; each finding was read again in the
+  code before its cure):
+  - (V1) MY OWN FAULT IN PART (c): the gateway's serve of the ground had no brake any more. The older lane threw a frame
+    of a full window away, and the serve sent the refused tiles again after a pause, so the thrown frames were the
+    brake. Part (c) keeps every frame, so the whole planet would go into the staging of one player, and past 4 096
+    frames the oldest reliable ones go: words of the session too. Class 1. The shard's own sending of the tiles had no
+    brake in any build.
+  - (V2) THE TILES AND THE WORDS SHARED ONE LANE (older). The game sends the ground's parts on `Control`, the class of
+    the session's words. So the word "you stand on the planet now" waits behind each tile that went before it, whatever
+    the lanes do. The gate G-SLOW-LINE did not show it: it sent its tiles on `Bulk`, a class that no program of the game
+    used. Class 5.
+  - (V3) THE WINDOW VANISHED (older, seen since part (e)): the client's program closes its window when its core stops,
+    so the player never read why. Class 3 for that player.
+  - (V4) A NOTICE STAYS COUNTED for ever where the computer is reached again and has nothing to say. Three such notices
+    of three old cuts latch a healthy computer. Class 3.
+  - (V5) A COMPUTER THAT MOVED AND SPEAKS FIRST IS NEVER ASKED FOR: its own link makes the mesh say "up", so the
+    question of F8-15b closes, and this node dials the old address for ever. Class 3.
+  - (V6) The first word of a restarted computer ends this node's link also where that link leads to the new process
+    already, and the pace of the dials was not reset: up to 5 s with no clock. Class 5.
+  - (V7) The evidence of a silence stayed where nothing was owed any more, so the next short outage gave a notice at
+    once.
+  - (V8) A frame could be read before the notice that belongs in front of it, and a burst of notices could push the
+    oldest ones out of their room. Class 3 for each hand-over that waits for one.
+  - (V9) A client that took the name of a computer that the node did not know yet got that computer's messages for ever.
+    Class 3.
+  - (V10) A cut of MINUTES between two computers that both reach the orchestrator: the staging of one peer holds 4 096
+    frames, then it throws the oldest reliable ones away, and the receiver sees no gap. Class 1, older. NOT CURED here:
+    item 5.
+
+**3. The design.** THE PRINCIPLE: what two programs remember about each other lives exactly as long as the program at
+the other end (a computer), or as the one connection (a client). Whoever has something to say can dial.
+
+(a) THE TAG ON THE DOOR. The handshake's tag holds today the unit of the positions and the world. It gets two more
+words: who dials (`node` or `client`) and which node is dialed (`to-42`). A program lists its own two tags and no other.
+So TLS itself refuses a wrong door (R6), and the serving side knows the role before the first frame. The refusal names
+the tag that was offered, as today.
+
+(b) A COMPUTER IS NEVER ANSWERED OVER ITS OWN DIAL. Each direction between two computers is one dialed lane for the life
+of the two programs, with one receive book for each sender. A connection is a detail under it: when it ends, the lane
+dials again and sends each frame again that has no acknowledgement, and the receiver's book drops the copies. That is
+today's rule between two booked nodes; R1, R1b, R1c, R2 and R3 are all faults of the other form, which goes. A node with
+no address for a peer gets `UnknownPeer`, keeps the frame and asks the orchestrator, as it does since the ruler switch
+(about 3 ticks more, once for each new pair).
+- ★ A computer that starts again under its number is heard before it is known: the first word of its new process ends
+  this node's own link to the old process, and the lanes dial again at once. Else what this node says would wait on the
+  old link for its idle time.
+- Refused: one lasting lane over whatever connection the other side dialed (a quiet dialer never dials again, so an
+  answer would wait for ever); a first message that states the numbers (a new message); a number for each lane inside
+  the epoch (it hides a loss); an answer to the address that the packets came from (a relay's address is not a door).
+
+(c) ONE TASK FOR THE LINK, ONE FOR EACH LANE (R7, R8, R10). Today one task does all of it for one peer, one thing after
+another: it dials (for up to 20 s), it waits for the disk, it writes to a slow stream. The new form has one task for the
+link and one for each reliable class toward that peer (a "lane"), so nothing waits for a thing that is not its own:
+- THE LINK dials, says the notices and sends the datagrams, which never wait. A datagram that finds no link waits for
+  the running dial, at most one queue's length, and goes away with a dial that fails, counted.
+- A LANE has its own queue, its own numbers, its own disk round and its own stream. Where a frame has no
+  acknowledgement, it goes again over the next link. ★★ CORRECTED: the first text said that a lane takes a frame out of
+  its queue only when its window has room (4 MiB), "so a full window slows its producer and loses nothing". The lane did
+  lose nothing, but no producer read that word (V1), and the queue in front of the window hid how much waits. Now the
+  lane has ONE bound, in bytes, and it stands at the lane's door: what the game gave and the peer did not take yet,
+  wherever it waits. A frame that passes the bound goes back to the game, and the game keeps it. An empty lane takes
+  each frame, so none waits for ever. The producer of much data asks first (part (n)).
+- The game's thread hears `QueueFull` for one class toward one peer, and it holds back that class alone (item 3 (k)).
+  The transport promises an order inside one class only, so this is lawful.
+- THE PACE of the dials, a pure rule: the next dial starts no sooner than the last one did plus
+  `min(50 ms · 2^(i−1), 5 s)`, where i counts the dials since the last progress (an acknowledgement, or a link that
+  lived longer than 5 s). One dial lasts at most 5 s, and each dial reads the peer's address again.
+- THE EVIDENCE of a death, a pure rule: the time since when this node owes the peer something and has no link. The k-th
+  notice (`NodeUnreachable`) comes at that time plus the sum of the first `N − 1 + k` steps of the same series (N = 3
+  today): 0.35 s, 0.75 s, 1.55 s, 3.15 s, 6.35 s, then one each 5 s. That is the schedule that a refused dial gives
+  today, so the rule that ties the orchestrator's window to it (`LivenessTuning::validate_against`) stays true. It is
+  one notice for the peer, where it was one for each lane. A link that is up takes the evidence back.
+- A frame that no acknowledgement covered is owed whenever there is no link, so a lone frame goes again by itself (R7).
+- The disk rounds of all lanes together have a bound, half of the outbox's queue. So a count of peers cannot stop the
+  program, and the boot check on that count goes.
+
+(d) HOW LONG A SILENT LINK LIVES. The dialing side states the idle time, and the shorter one of the two ends counts. A
+client keeps 20 s, and so does a cluster that renews no lease. Between two computers of a cluster with D-3 it is the
+lease's life plus the grace of the self-fence (5 s in the cloud set, read from the resolved D-3 set). A shard behind a
+cut has paused its realm at 3 s, so nobody says that it is gone before it paused. The keep-alive is a quarter of the
+idle time. So a computer without power is noticed 5.35 s after its last word, it is latched dead at 6.55 s, and another
+computer takes its realm at about 12.4 s.
+
+(e) A CLIENT'S SESSION LIVES EXACTLY AS LONG AS ITS CONNECTION. A client has no address, so it is answered over its own
+connection, and only a client is.
+- The serving side: a client's first frame names it. Its entry holds the connection and its own receive book, and
+  nothing of it is older than the connection. A name of a booked node, a lower process number and a full table are
+  refused, with the reason and a count. A second connection of the same client ends the first one, and waits until the
+  consumer's queue holds the first one's end. ★ The newest connection wins also within one process of the client: the
+  order is the process's number, then the number of the accept. An older test that kept the first connection states the
+  new rule.
+- When the connection ends, its readers stop, its datagrams leave the queue, and one word `PeerReset` goes into the
+  queue of the reliable frames, after the client's last frame.
+- The answering lane is known to the game's thread from that same queue. So no frame of the old session can go to the
+  new process, and an ended client leaves nothing.
+- The client's side: it has no door of its own. When its connection ends, it forgets its lanes and hears one `PeerReset`
+  after the last frame. A client that was in the game stops and says why ("the connection to the gateway ended; log in
+  again to come back"; ★★ in its window since part (p), because the first form closed the window in that moment); one
+  that was still at the login says `Hello` again. It does not log in again by itself from the game: that is P7's resume
+  (D-11). A cut shorter than 20 s keeps the connection, the session and the player's place.
+
+(f) NO COUNT OF CONNECTIONS STOPS A NODE (R9). The bound of 256 holds for the handshakes that run, each for at most 5 s.
+A served connection holds none of it. The clients have their own bound (the table, 4 096), and the gateway's own
+`VD_MAX_SESSIONS` answers politely before it.
+
+(g) An address that is told again and did not change closes no connection. ★ A dial that runs toward an old address ends
+at the word of the new one, and the next dial waits for nothing (G4).
+
+(h) ★ A RUNNING SHARD IS STOPPED AT D-3's HORIZON (O1; amends F8-14c, §3.117 item 3 (a)). A holder is gone where the
+launcher says that its process ended or its stop is ordered, or where the horizon of its latched death passed. The case
+"latched, and this launcher runs it" goes. So a launched shard and an anchor follow one rule. Its price: where a
+launched shard hangs and its launcher does not know it, its realm is down for 7 s plus its stop, and not for about 1.6
+s.
+
+(i) ★ AN ORCHESTRATOR THAT HEARS NOBODY JUDGES NOBODY (O2). Where at least two nodes are told the clock and EACH of them
+has evidence against it, the orchestrator itself is cut off. As long as that holds, no horizon passes, no lease is
+reaped and no realm is taken down. (★★ The evidence of an old cut counted here for ever: V4, cured by part (o).) When
+the first node is heard again, each death that still stands starts its horizon again, and two freezes run: no lease is
+reaped and no realm is taken down for the grace of a restart or for D-3's horizon, the longer one. The renewals and the
+demands need that time to come back. The launcher's word stays certain in all of it. With one node alone nobody can tell
+the two cases apart, and today's rule stays. One such state at the start of each cluster is healthy: no other computer
+runs yet. The log says each change once.
+
+(j) AN ACKNOWLEDGEMENT HAS NO CLOCK. The task that writes the acknowledgements woke 20 times a second for each
+connection, also where nobody spoke. Each frame wakes it already, so the clock goes.
+
+★ (k) ABOVE THE MESH (G1, G2, G3), added while the code was written:
+- The flush holds back a full class of one peer alone. Its other classes go out in the same tick, and the class keeps
+  its order. A peer with no address waits whole, because its first lane decides where it listens.
+- At the word that a client's connection ended, the gateway drops what it has staged toward that client. Refused: the
+  same rule in the node runtime for each peer (a computer's messages must outlive its connection).
+- The orchestrator answers `PeerLocate` from the launcher's ledger, else from its own address book, which holds the
+  operator's computers. A stranger gets no answer, because a wrong address is worse than none.
+
+★ (l) A CHILD'S STATEMENT WAITS FOR THE ROSTER (G5). The gateway keeps the newest statement of each kind for a child
+that no roster of the window names yet, as it kept a marker already, and applies it when a level or a static roster
+names the child. A child is named where ANY of the newest rows names it: the newest level of each part, and the static
+roster. So the fold takes each charter, and the line "mis-authored" is an alarm again.
+
+★ (m) THE LEASE KEYS OF A CLUSTER WITH LAUNCHED SHARDS (G6). The orchestrator reads its own D-3 keys as the directory's,
+and it states that it has no self-fence of its own. Each program refuses a wrong set and names the key's file.
+
+★★ (n) THE GROUND HAS A LANE OF ITS OWN, AND IT WAITS FOR THE LINE (V1, V2):
+- Every part of the ground goes on `Bulk`, from the shard to the gateway and from the gateway to the player: the tiles,
+  the far copies, the rock's record, the planet's wind and the star field. The words stay on `Control`. No new arm and
+  no new minor: each message says what it is, whatever class carries it. Between two streams that both wait for the line
+  the words go first (QUIC's own priority of a stream).
+- THE BRAKE IS A QUESTION AND NOT A LOSS: the transport answers how many bytes wait in a lane (`Transport::waiting`). A
+  producer of the ground makes the next part only while less than 2.5 MiB wait for that player, in the mesh and in the
+  staging together. That is two seconds of the slowest line, and more than one round trip of a fast one. So a player's
+  ground comes at the pace of the player's own line, and what the player needs NOW stands behind two seconds of it at
+  most. The serve's own pace (about 5 MiB a second) stays as the bound of the gateway's work. The sending again of
+  refused parts goes, because nothing is refused.
+- The shard brakes the same way toward each gateway, for the tiles, the far world and the plants.
+- WHAT THE PLAYER HOLDS. A word can now overtake a tile, so the client may hear that a realm left its picture while
+  parts of that realm's ground still come. It keeps the ground of such a realm for 20 s, the idle time of its link: a
+  part that still comes inside that time extends it, and a realm that comes back finds its ground. A realm that a new
+  level does not name starts no such clock. A head of a tile that the client holds whole is answered with what it holds.
+  The gateway counts a client's word "I hold this ground" only where it served that ground in this session and did not
+  forget it since, or where the client names the same ground by its digest.
+- Refused: a pause with a clock at the serve (it is wrong for each line but one); a smaller window for every lane (a
+  hand-over's words need it whole); a class for each kind of ground (four more lanes for each player, and nothing
+  gained); a number on each statement of the client (a new field: an SL6 question with no need).
+- Example: a player lands on a planet over a line of 10 Mbit a second. The hills under the player come first, the word
+  that the player stands on the planet comes between two of their parts, and when the player turns to a moon, the moon's
+  ground comes after two seconds and not after a minute.
+
+★★ (o) A NOTICE IS TAKEN BACK (V4). Where a link stands again after at least one notice named its peer, the mesh says
+one word to its own game, `NodeReachable`. The orchestrator then forgets what it counted against that computer, a latch
+too, as at the computer's own first word. The harness's network says the same word. It is a word inside one program:
+nothing crosses a machine. A game that hangs behind a living mesh is not noticed, with or without this word; (uuuuuu),
+the signal of life, stays open for that.
+
+★★ (p) THE WINDOW SAYS WHY (V3). When the client's core ends the session, the window stays: the last picture, the reason
+over it, a free cursor, and "Close the window to end the game." It closes at once only where the player left. A headless
+capture ends as before.
+
+★★ (q) THE OTHER FAULTS OF THE LINK (V5 to V9):
+- A node that has something for a peer and no link of its own says that the link is down, whatever link the peer dialed
+  itself. And each dial that fails names the peer as lost, so the question about its address stays open until the new
+  address is there.
+- A link that a new word ends (a new process, a new address) counts as a progress: the next dial waits for nothing.
+- The evidence of a silence stands only while the peer is owed something and has no link.
+- The notices have a room without a bound in it. Time bounds it: a peer that stays away gives one notice each 5 s. The
+  game counts the frames that are there, reads the notices, and then takes only so many frames, so a notice always
+  stands before its frame. The counter of reliable frames that a full room dropped is gone, because nothing drops one
+  any more.
+- A name is a computer's where this node has its address or heard its first word. A client with that name goes then, and
+  none takes it later.
+
+**4. The gates, written before their runs.** The new file `mesh_cut_link.rs` has two or three real nodes over real QUIC,
+with a relay for the packets between them that can be cut in each direction. No shard kind enters: the mesh knows none.
+"In time" is 20 s after a heal unless a gate states another bound.
+- G-CUT, a cable that is cut and healed, both ways at once, 10 numbered frames before the cut, 10 during it and 10 after
+  it in each direction; the receiving game's thread must read each of the 60 frames once, in its order:
+  - (a) a cut of 3 s. PREDICTED on the code before F8-15a: passes.
+  - (b) a cut longer than the idle time; one node has the other's address and the other one asks for it. PREDICTED:
+    FAILS (the answers after the cut are dropped as copies, those of the cut are lost).
+  - (c) the direction of the answers alone is cut, so frames arrive and their acknowledgements do not. PREDICTED: FAILS
+    (the 10 frames of the cut come twice).
+  - (d) the dialing side alone loses the link and dials again at once. PREDICTED: FAILS (no answer comes back).
+- G-LONE-FRAME: one frame is written in the moment of a long cut, and nothing else is ever sent (from each side).
+  PREDICTED: FAILS (it never comes).
+- G-SILENT-COMPUTER: a node that is sent a frame each tick goes silent: (a) its cable is cut, (b) nothing listens there
+  from the start. Required: the notices come at the series' times after the link's end, each within 0.25 s, and the
+  tracker's rule (three in 1.5 s) holds at most 1.7 s after it; and no notice where the peer answers. PREDICTED: FAILS
+  (no notice at all).
+- G-CLIENTS: (a) with room for two clients, five come one after another and each gets its answer. PREDICTED: FAILS at
+  the third. (b) With two in the game a third is refused with its reason, and the two go on. PREDICTED: FAILS. (c) A
+  client's cable is cut for longer than the idle time: the client's game hears one `PeerReset` after its last frame, and
+  so does the gateway's. PREDICTED: FAILS (the client hears nothing). (d) A client that ends without a word and comes
+  back as a new process: the gateway's game reads the old frames, one `PeerReset`, then the new ones; no frame of the
+  old session reaches the new process. PREDICTED: PASSES. (e) A client that names a booked node is refused. PREDICTED:
+  FAILS (its frames are delivered under the node's name).
+- G-MANY-LINKS: a node that allows 2 handshakes at once serves 12 nodes at the same time. PREDICTED (with the old bound
+  at 2): FAILS at the third.
+- G-WRONG-DOOR: a node dials the address of node 42 and node 43 listens there. No frame arrives at node 43, and the
+  sender hears the notices of a silent computer. PREDICTED: FAILS (node 43 takes the frames).
+- ★ G-ADDRESS: a dial hangs toward an old address, and the word of the new one comes. The frame is there within 0.5 s of
+  the word. PREDICTED: FAILS (about 2 s). ★★ CORRECTED after the controls: a dial that nobody answers lasts three
+  seconds there, and the word came after three seconds too, so in one run of three it fell between two dials and showed
+  nothing. Now the word comes after one second, and the gate checks that the first dial runs.
+- ★★ The same address again (part (g); vd-io-prod's `the_same_address_again_ends_no_link`): the link stands, and another
+  address ends it. The controls showed that no gate held this rule.
+- G-SLOW-LINE: a player lands over a line of 10 Mbit a second with a router's queue of 64 KiB. The gateway sends 256 KiB
+  of tiles and one pose at each tick of 50 ms, and one word on `Control` at each tenth tick, for 6 s. Required: nine
+  poses of ten come, each at most 0.25 s old; each word comes, at most 0.5 s old; the tiles fill at least half of the
+  line. PREDICTED on the code before: FAILS.
+- G-FLUSH-CLASS (vd-node): a transport refuses one class toward one peer. The frames of the other classes toward that
+  peer go out in the same tick, the refused class keeps its order, and a peer with no address holds all of its classes.
+  PREDICTED on the code before: FAILS (the other classes wait).
+- ★ G-LINK-END (vd-connection-plane): what is staged toward a client at the end of its connection never goes to its next
+  process; what is staged toward a computer stays. PREDICTED: FAILS (the refusal of the old process goes to the new
+  one).
+- ★ G-BOOKED-ANSWER (vd-node): a shard asks about a computer of the operator, about a launched shard and about a
+  stranger. Required: two addresses (the launched shard's is the launcher's, also where the transport still holds an
+  older one), and one ask counted as unanswered. PREDICTED: FAILS (one).
+- G-PACE and G-EVIDENCE, the two pure rules: the exact series, the reset by a progress, no more than one dial in 5 s at
+  the end of the series; the notices' exact times for N = 1, 3 and 5; and that `LivenessTuning::validate_against`'s
+  spread is the spread of the same series.
+- G-SHARD-HORIZON (vd-node, the orchestrator's whole schedule; it takes the place of G-ANCHOR-HORIZON of §3.117): a
+  launched shard and an anchor stop to answer at one tick. The keys of both stand until the first notice's tick plus the
+  horizon and go at the next tick; the launched one's process is stopped then, and its realm starts again after the word
+  of its end. A launched shard that answers again 100 ticks after its first notice keeps its keys and its process.
+  PREDICTED on the code before: FAILS (the launched shard's keys go at the latch).
+- G-ISOLATED-ORCHESTRATOR (vd-node, the same rig with four shards, a gateway and the cloud set): (a) every node goes
+  silent at one tick for 400 ticks and comes back. No key goes, no process is stopped, no lease is reaped, and no realm
+  is taken down for lack of demand in the freeze after it. (b) Two nodes stay silent: their keys go one horizon after
+  the first word of the others, not before. (c) One node alone goes silent: its keys go at its own horizon, as before.
+  PREDICTED on the code before: (a) and (b) FAIL. ★ G-HEARS-NOBODY, the tracker's rule alone, exact by its table: 0, 1
+  and 2 named nodes, one of them heard, a launched one and a fixed one.
+- G-SILENT-SHARD (vd-bins, real programs, the cloud set): the process of a planet's shard is stopped with `SIGSTOP`, so
+  its computer is silent and its launcher has no word. ★ Its bounds, written before its run in place of "within 30 s":
+  (a) a silence of 8.5 s takes nothing; (b) in a silence without an end the key goes 12 to 14 s after the last word, the
+  planet runs again in a new process within the build's own boot budget, and the old process is ended; (c) a player on
+  another planet plays on. PREDICTED on the code before: (a) passes, (b) FAILS (the planet names the silent shard for
+  ever).
+- ★ G-CLIENT-LINK-END (vd-client): the word of the link's end in each phase of a login and in the game. A login says
+  `Hello` again and reaches the game; a player reads the cause and says no input after it. PREDICTED: FAILS (each phase
+  stays as it is).
+- ★ G-CHARTER-FIRST (vd-connection-plane): a charter, a second newer one and a marker come before the level; then the
+  level names the first child, the static roster the second one; for both authors of a window. Required: each charter is
+  applied once its child is named, the newer one wins, nothing is refused. PREDICTED: FAILS at each charter.
+- ★ G-LEASES-BY-KEYS (vd-io-prod's boot): the lease keys of a cluster with launched shards give the three programs one
+  set, each with its own part. PREDICTED: FAILS at the orchestrator.
+- ★ THE ORDER ACROSS CLASSES. The harness's older network delivers in one order across classes where no fault acts, so
+  it hides G5's kind of fault. The key `VD_FABRIC_LANES=1` gives a whole run of vd-tests the lanes of the transport's
+  contract (S0's lanes: an order inside one class alone, the seed draws the rest). Each closing run of vd-tests runs
+  twice, with the key and without it. PREDICTED: a scenario that goes red names an exact tick of the older network, or
+  it is a consumer that needs an order across classes: a defect of the game.
+- The older gates of vd-io-prod, vd-bins' mesh and process tests, vd-client, vd-node, vd-sim, vd-harness and vd-tests,
+  and the sweep. A test that builds a mesh by hand and is answered over its own dial states the role `client`; a test of
+  the old learned table goes or states the new rule, by name, with its reason. The sweep's prediction: the same 2 red
+  seeds, because the in-memory network keeps its rules; parts (h) and (i) can move a seed.
+- ★★ THE GATES OF PARTS (n) TO (q):
+  - G-BULK-ROOM (vd-sim): the room toward a peer is 2.5 MiB less what its lane and the staging hold; a small part counts
+    as 1 KiB. Control: the room is always whole; FAILS.
+  - G-SHIP-ROOM (vd-sim, two shard kinds): a shard sends what the lane takes, and each message once. PREDICTED on the
+    code before: FAILS at the first tick (everything goes).
+  - G-TILE-BRAKE (vd-connection-plane): a tile's head and 384 parts over a line of 625 000 bytes a beat with two dead
+    beats. Required: at most 2.5 MiB and one part wait, each part once, nothing at the dead beats. PREDICTED on the code
+    before: FAILS (10 MB wait).
+  - G-SKY-ROOM (vd-connection-plane): the star field waits for the line, and the beat of the sky does not. PREDICTED:
+    FAILS.
+  - G-LATE-HELD (vd-connection-plane): a client's word about a realm that was forgotten counts nothing. Control: the
+    rule always says yes; FAILS.
+  - G-GROUND-KEPT (vd-client): the ground of a realm that left the picture stays 20 s, a late part extends it, the realm
+    that comes back ends the clock, and a new level starts none. PREDICTED: FAILS.
+  - G-SLOW-LINE, ★★ CORRECTED: its first form sent whole tiles of 256 KiB as fast as the lane took them, which the game
+    never does. Now it gives parts of 32 KiB while `waiting` allows it, as the game does, and it also reads the age of
+    the ground that comes. Each fourth part is one of the rock's record, 512 KiB, which alone takes 0.4 s on this line
+    (added after the controls: with small parts alone, one turn for all classes did not show). Required beside the first
+    form's bounds: each of the 24 words comes within 0.25 s, no part is refused, at most 2.5 MiB and one such part wait,
+    and each part is at most 3 s old. PREDICTED on the code before: FAILS (a part is refused).
+  - G-WAITING (vd-io-prod): a lane says what waits in it, another lane and another peer nothing, and a message that no
+    stream can carry leaves nothing behind. PREDICTED: FAILS.
+  - G-SILENT-COMPUTER (a) goes on after the heal: one word takes the notices back, and no other one comes. PREDICTED:
+    FAILS (none comes). In vd-node: the orchestrator counts no notice of the first cut at the second one.
+  - G-CLOSING-WORDS (vd-client) and G-WINDOW-SAYS-WHY (vd-client-render): the reason of each end, and which end keeps
+    the window. PREDICTED: FAILS.
+  - G-OLD-DOOR (vd-io-prod): a computer that moved speaks first, while this node still dials its old door. Required: the
+    link is called down, the computer is named as lost, and with the new address the message arrives. PREDICTED: FAILS.
+  - G-NEW-PROCESS (vd-io-prod): the first word of a new process, where the next dial would wait 2 s. Required: datagrams
+    arrive again within 0.5 s. PREDICTED: FAILS (2 s).
+  - The unit gates of the evidence, of the notices' room and order, of the door's bound and of the names (vd-io-prod).
+- ★ H32, A CORRECTION OF THE SWEEP'S TOOL, found by reading after the gates above were green: the rigs' network said the
+  older mesh's notices (one for each lane, from the first held message on; S0's H20). Now it says the shipped link's:
+  one notice for the peer, and a link that stood outlives its peer's silence by its idle time (100 ticks in the cloud
+  set). So a death is noticed 107 ticks after it, latched at 131, and a dead-shard rule acts from 247 on; B_end is 739
+  ticks (639). A pinned tape keeps the network of its day.
+- Controls, in a copy: (1) the tag does not name the dialed node; (2) a dial blocks the datagrams and the notices; (3)
+  the evidence starts at a dial's failure; (4) a link that is up keeps the evidence; (5) a lone frame with an open
+  stream is not owed; (6) the pace is not reset; (7) the receive book of a computer goes with its connection; (8) an
+  ended client's `PeerReset` goes into the notices' queue; (9) an ended client keeps its entry; (10) a new client does
+  not wait for the old one's end; (11) a served connection keeps its place among the handshakes; (12) a latched launched
+  shard is gone; (13) the cut-off orchestrator is not frozen; (14) its standing deaths keep their first notices; (15)
+  the unchanged address closes the connection; (16) one turn for all classes of a peer; (17) the flush holds back the
+  whole peer; ★ (18) a computer's restart leaves this node's own link; (19) a running dial does not hear of a new
+  address; (20) what is staged toward a client outlives its link; (21) a computer of the operator is not located; (22)
+  one silent computer alone freezes the orchestrator; (23) the client does not read the end of its link; (24) only a
+  marker waits for the roster; (25) the admission reads the newest level alone; (26) one slot for all kinds of a child's
+  statements; (27) the orchestrator reads a self-fence of its own; ★★ (28) the room of the ground is always whole; (29)
+  the mesh says that nothing waits; (30) the gateway counts each word "I hold this ground"; (31) the client forgets the
+  ground with its realm; (32) the word that takes a notice back is not read; (33) the mesh does not say it; (34) the
+  window closes with its core; (35) the mesh calls the link up where the peer's own link stands; (36) a failed dial
+  names nobody; (37) a link that a new word ends is no progress; (38) the evidence stays where nothing is owed; (39) the
+  notices are read before the frames are counted; (40) the door counts nothing; (41) a client keeps the name of a
+  computer. Each one FAILS at its own gate.
+
+**5. What F8-15a leaves.** A computer that ended is dialed for ever, each 5 s, and its ports never come back: F8-15b
+(§3.119), in the same commit. The gateway's picture chain and its notes: F8-15e. A client's own login after a loss from
+the game: P7. A name is a claim under one shared key: the check of a certificate for each node stays with the clouds'
+mTLS (M6). ★★ TO F8-16: V10, the reliable frames that a cut of minutes between two living computers throws away (an
+audit of which words are said again, then a cure for the others). ★★ TO F8-15e: the words of one player's session have
+no bound in bytes, so a line that cannot carry them loses words said once after 4 096 frames; such a session must end
+instead. ★ TO REGISTER: an orchestrator that still hears ONE computer judges all the others, so a cut that leaves it
+with a minority still takes realms (a cut between two halves of a cluster; class 3; it needs a quorum); a parent behind
+a cut states no demand, so its empty children stop after 4 s (class 5; F8-16).
+
+**6. What a crash loses, and the cost.**
+- A crash of a computer loses what it lost before: the frames that only its memory held, except the durable rows of its
+  outbox. A cut of a cable loses no reliable frame between two computers inside this bound, where it lost up to a whole
+  window before: 4 MiB for each class in the lane, and 4 096 staged frames for each peer. ★★ CORRECTED: the first text
+  said "of any length". Past the bound the oldest unreliable frames go first, and then the OLDEST RELIABLE ones, counted
+  and said in the log (V10): at one frame of a hand-over a tick that is about seven minutes. A client's session ends
+  with its connection.
+- The cost: between two computers two connections where there was one for each launched shard and its parent, and for
+  each launched shard and the gateway. Each connection sends one small packet each 1.25 s in the cloud set (5 s before).
+  The writer does the same work for a frame as before, and each reliable class toward a peer has its own small task
+  (about five for each peer that hears all of them). A dead address costs one handshake packet a second at most, until
+  F8-15b forgets it. Part (i) costs one compare a tick. After a restart of the orchestrator its computers come back
+  within about 2 s behind a silent address, and within 5 s after refused dials.
+- HR5's coverage is owed (B74).
+
+**7. The runs (2026-12-22, debug builds; each prediction was written before its run).** The closing runs, the controls,
+the sweep and the reviews ran once for F8-15a and F8-15b together, on the text of both, and they stand here.
+- (a) THE RED RUNS, on the code before each part.
+  - Red run 1, the cells of `mesh_cut_link.rs` on F8-14's text: 14 FAILED and 1 PASSED, as predicted but for one: a
+    client's new process read a frame of its old session (G-CLIENTS (d), NOT PREDICTED: the answering lane was made
+    again over the new link before the game heard of the end).
+  - Red run 2, G-SLOW-LINE: FAILED as predicted. Of 120 poses 99 came, the oldest 2.235 s late; of 12 words 6 came, the
+    oldest 4.037 s late; 6 656 KiB of tiles in 6 s.
+  - Red run 3, G-FLUSH-CLASS, G-BOOKED-ANSWER, G-LINK-END and G-ADDRESS: FAILED as predicted, value for value.
+    G-ADDRESS's number FAILED AS WRITTEN: the frame came 3.004 s after the word of the new address (about 2 s
+    predicted).
+  - Red run 4, G-SHARD-HORIZON and G-ISOLATED-ORCHESTRATOR: FAILED as predicted, value for value. The launched shard's
+    keys go in tick 4, and an orchestrator that hears nobody takes each key and stops each process that it can.
+  - Red run 5, G-CLIENT-LINK-END; red run 6, G-CHARTER-FIRST for both authors of a window; red run 8, G-LEASES-BY-KEYS:
+    each FAILED as predicted, value for value.
+  - Red run 7, G-SILENT-SHARD with F8-14's real programs: (a) PASSES and (b) FAILED, as predicted: the planet names the
+    hung process past its bound. The first try stopped before it began, because the orchestrator refused the gate's
+    lease keys. That is G6, so the red run's orchestrator has that one key changed.
+  - The red runs of parts (n) to (q): each gate FAILED as predicted. With a room that is always whole, the shard's three
+    gates of the brake fail at their first reading, G-TILE-BRAKE finds 10 089 952 bytes in front of one player, and
+    G-SKY-ROOM finds the whole star field in its first beat. On the mesh before its part, G-WAITING reads that nothing
+    waits, G-OLD-DOOR hears of no lost computer, G-NEW-PROCESS stands still for about 1.9 s, no word takes a notice
+    back, and the game of G-SLOW-LINE gives part after part until the lane refuses one. The older window closes in the
+    moment in which it should say why.
+- (b) THE BUILD. Each gate PASSES. The same landing over the line of 10 Mbit a second, now with the ground as the game
+  sends it: in three runs 119, 120 and 119 poses of 120, the oldest 0.063 s late; 24 words of 24, the oldest 0.056 s
+  late; 6 688 KiB of the ground, each part at most 2.6 s old, and at most 3 041 KiB wait for the line. G-ADDRESS: the
+  frame is there 0.006 to 0.008 s after the word. G-SILENT-SHARD: the hung shard's key goes between 12 s and 14 s after
+  its last word, a new process runs the planet, the hung one is ended, and the player on the other planet stays in the
+  game. Four older tests FAILED on the way, NOT PREDICTED, and each one was a fault of the test, CORRECTED: a quarter of
+  the smallest window is the longest frame itself, so nothing fitted; two tests of vd-node latched a launched shard in
+  the tick of their sweep, which is not past a horizon; a test read an admin view that nobody had asked for (G7). Two
+  rigs of the new gates FAILED too, NOT PREDICTED, each one a fault of the rig, CORRECTED: the line of G-SKY-ROOM held
+  bytes toward a client to which no ground ever went, and a gate of G-CLIENTS asked for an order between the words of
+  two players, which no rule gives.
+- (c) THE ORDER ACROSS CLASSES (`VD_FABRIC_LANES=1`, all of vd-tests): 17 of 19 programs PASS, and two cells of the
+  matrix went red beside the registered ones. Each was read to its cause, and NEITHER is a consumer that needs the order
+  of two classes. G-LOST-GRANT's own fixture is a message that overtakes an older one of its class, as the stand-in for
+  a grant that was lost; it takes the older network by name now. G-FORMER-HOLDER's text counted no late word of the
+  galaxy; on lanes that keep their order the galaxy says one, the gateway refuses it as F4 rules, and two shards hold
+  the player in 0 of 600 ticks. So no scenario of the game needs an order that the transport does not promise.
+- (d) H32, the sweep's tool with the shipped link's silence: the sweep program's 40 (its self-check with 107, 131, 140
+  and 739, every pin, every aimed cell), vd-harness 130 and the matrix with M4 (f) alone, as predicted, with the lane
+  order and without it. No cell that names the ticks of a death changed.
+- (e) THE CLOSING RUNS. ★ On the final text, after the reviews' cures: vd-wire 113, vd-core 428, vd-sim 1 034, vd-node
+  363, vd-connection-plane 327, vd-io-prod 210 with mesh_cut_link 17 and its other programs, vd-harness 132, vd-devproto
+  31, and vd-tests with M4 (f) and `frame_conversion_e2e`'s two registered reds alone, plain and with the lane order;
+  vd-client 586 and vd-client-render 66, each with one red of the terrain track that was registered before. (My counts
+  for vd-node, 362, and for vd-io-prod, 205, FAILED AS WRITTEN: each holds more new tests.) Before the cures, the same
+  on the text of both slices, 41 test programs: vd-core 428, vd-wire 113 and 7, vd-sim 1 031, vd-node 361, vd-harness
+  129 (130 with H32's), vd-connection-plane 328, vd-io-prod 199 and its nine programs, vd-tests with M4 (f) and
+  `frame_conversion_e2e`'s two registered reds alone; the same with the lane order. Two things NOT PREDICTED:
+  `realm_lifecycle_e2e` builds a gateway's world by hand and held no `EndedPeers` (the fixture CORRECTED), and
+  `outbox_retained_cost` passed its budget of 2 ms while other programs loaded this Mac. Read again in turn, five times
+  each: F8-14's program FAILED 4 of 5 and this one 1 of 5, so that red is the machine.
+- (f) THE REAL PROGRAMS, on the final text: rlm_kill9_spawn 6, dev_cluster_smoke 4, orchestrator_crash 2,
+  login_after_kill 1, process_parity 1, rlm_proc_spawn_smoke 8, boot_mesh_and_replay 1, peer_resolver_wiring 4,
+  outbox_sigkill_restart 2, boot_guard 6, client_load 2, boot_counter_crashloop 1, sigterm_drain 1, shard_outbox_replay
+  2, probe_endpoints 5, and vd-bins' own unit tests of the launcher and the addresses 70 and 4: all PASS, as predicted.
+  THE DEMAND LOGIN, seven tests, each one with this build and with F8-14's programs in turn. The first one, a login that
+  wakes its star system, PASSES with both (36 s and 41 s). ★ The six others FAIL with both, each with the same text, so
+  they are older failures and not this build's: two flights never reach their planet, one looks for its neighbour star
+  at the home star's own place, one gives up its fixture's steering, one never leaves the home star system (4 128 s and
+  4 155 s), and one expects 5 running realms where today's world wakes 12. `dev_control_nav` FAILS with both at the same
+  line. They were NOT RUN since the walker went under the law (S1.6), and DEFERRED holds them there.
+- (g) THE CONTROLS, in a copy: 41 parts of F8-15a, each taken away alone. 38 FAILED: 37 at the gate that was named
+  before the run, and (8), for which I had named none, at four unit gates of a client's end. ★ THREE FAILED AS WRITTEN:
+  no gate went red, so each of these parts had no gate that shows its loss. The same address again (15): no test said it
+  to the book itself; it has its own gate now. One turn for all classes (16): the parts of G-SLOW-LINE were too small to
+  show it; with the rock's record among them the control FAILS (23 words of 24, the oldest 0.418 s). A dial that does
+  not hear of a new address (19): the gate gave the word between two dials in one run of three; now it comes while the
+  first dial runs, and the control FAILS (2.009 s). With these three gates each of the 41 controls FAILS.
+- (h) THE SWEEP of random faults over the real crossing path (600 seeds). Run 49, the text before the reviews' cures
+  with the older tool: 2 red seeds (N3, registered), run 48 seed for seed and line for line. Run 50, the final text with
+  H32's network: the same two seeds, both N3, no new kind of line. The prediction was 0 to 6.
+- (i) TWO INDEPENDENT REVIEWS of the code, by two readers who did not write it and who only read. They found V1 to V10
+  (item 2); the worst one, V1, was my own fault of the same day: part (c) took the only brake of the ground away. V1 to
+  V9 are cured by parts (n) to (q), V10 stands in F8-16. They also named wrong comments, which are corrected, and some
+  small older items, which stand in the registry with (bbbbbbbbbb).
+- (j) Clippy (nine crates, warnings as errors) FAILED at its first run on the final text, NOT PREDICTED, on a list item
+  in a comment that my own wrap tool had broken (two more such places in vd-client), CORRECTED; then it is clean, and so
+  is rustfmt. vd-client's three findings are the terrain track's.
+- (k) THE MEMORY OF THE UNIT TESTS (another session on this Mac saw the peak): four tests of vd-sim built all 3.5
+  million bodies. Three of them build what a shard boots with now: together 1.8 GB and 32 s, where one of them alone
+  took 7.0 GB and 40 s ("under 1.5 GB and under 20 s" FAILED AS WRITTEN). The number of the union's over-draw (D-LOOK-2)
+  counts the bodies inside each system now, 258 and 12 rows, where it counted one row for each system. The fourth one is
+  a pin on every child of the world and stays (9.9 GB, 268 s).
+- OWED: HR5's coverage, the cluster gates (B74).
+
+### 3.119 PH83: F8-15b, a computer that ended is forgotten, and its ports come back (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. The second slice of F8-15 (the gateway and the mesh, §3.114). It
+cures D-PHYS-1 (pppppppp) and (zzzzzzzz), and it goes into one commit with F8-15a (§3.118). Items 1 to 6 are the design
+and its gates. They were written before any code of a cure, and ★ marks what was corrected or added while the code was
+written, each time before the run of its gate. Item 7 holds the runs. Each fact is read in the code on F8-15a's text and
+NOT RUN, unless it says RUN. F8-15b adds no field, no arm and no minor on the wire, and no row of a store. One message
+says one thing more: the answer to the question "where does computer 1 007 listen?" can now be "it ended" (item 3 (b)).
+
+**1. The owner's conditions, and how F8-15b meets them.**
+- PH83 and PH61, "robust and scalable": a node keeps something about another computer only while that computer runs. No
+  kept set grows with the computers that ended, and no tick passes over the computers that a node knows.
+- PH52, "with players we should not kill shard": F8-15b stops nothing. A computer is forgotten only on the certain word
+  of its launcher that its process ended. Silence is never that word.
+- PH55, "extremely generic": the rule names a computer by its number and nothing else. No kind of realm, of shard or of
+  thing enters.
+- D-RLM-6 (mechanism C, the owner's word of 2026-07-25): each node asks after a miss. The orchestrator pushes no list of
+  the ended computers to anybody.
+
+**2. The facts that the design reads.**
+- (E1) Each launched shard has a number that never comes again. The mesh of each node that spoke with it keeps for ever:
+  its address, one task for the link and one for each class that was used, the receive book, and each frame that it did
+  not acknowledge (up to 4 MiB a class). Where something is owed, the mesh dials it each 5 s for ever. (pppppppp), class
+  4. Example: a ship's computer starts and ends 50 times an hour; after a month the gateway holds the lanes of 36 000
+  computers that do not exist.
+- (E2) The rows of the durable outbox toward such a computer stay on the disk for ever, because only its acknowledgement
+  releases them. Class 4.
+- (E3) The orchestrator learns of an end by the word of the launcher (F8-14b), and it tells nobody. ★ CORRECTED BY ITS
+  RUN: a node that asks "where does 1 007 listen?" about an ended computer gets the computer's OLD address, because the
+  orchestrator's own mesh keeps each address that the launcher gave it (RUN, red run 9: the old doors of two ended
+  shards, and of one that still closed its store). So the frames go to a door where nobody listens, for ever. After a
+  restart of the orchestrator the address is gone too. Then no answer comes, the frames wait, and the node asks again
+  for ever.
+- (E4) The gateway keeps the number of each shard that ever greeted it (`announced_shards`). A shard greets the
+  computers of its start-up list as long as they are silent, also one that ended. Class 4.
+- (E5) The launcher gives each start the next two ports and takes none back, and the mark of the next port is on the
+  disk. When the band is used up, each start fails, also after a restart of the orchestrator. The band of a dev slot has
+  64 ports by default, so 32 starts use it up; the band of 1 000 ports lasts for 500. (zzzzzzzz), class 3. Example: 50
+  ships with their computers start each hour, and after ten hours no star system, planet or ship can start.
+- (E6) A port could not come back before F8-15a: a sender with the old address would have given its frames to the next
+  program on that port. Now the tag on the door names the dialed node (§3.118 item 3 (a)), so the new program refuses
+  such a dial before any message.
+- (E7) A node that is told to stop runs on until its store is closed, up to 11 s and more. In that time it has a slot at
+  the launcher and no address for a new sender (`addr_of`). So "stopping" is neither an address nor an end.
+- ★ (E8), found while the code was written. The runtime took an answer to `PeerLocate` from ANY sender, and the clock of
+  a node followed ANY sender: a clock message of a player's program moved the gateway's clock, and a clock never goes
+  back (RUN, red runs 9b and 9d). Before F8-15b such an answer could book a wrong address. With the answer "it ended" it
+  could make a node forget a computer that runs. Class 3, older.
+- ★ (E9), four small ones, found while the code was written. The resolver of the names compared an address with what it
+  had said itself last, so after an old address of another writer it found nothing new for ever (RUN, red run 9e; class
+  3, older). Each booking of one address copied the whole table of the addresses (class 4). One shared table held the
+  last dial failure of each computer for ever (class 4). A shard's greeting remembered each computer that ever spoke to
+  it (RUN, red run 9; class 4).
+
+**3. The design.** THE PRINCIPLE: the launcher alone knows that a computer ended. Whoever lost a computer asks, and the
+answer decides.
+
+(a) WHO ASKS, AND WHEN. A node has a question about a computer in three moments: a frame for it has no address (as
+today); the mesh says that it cannot be reached (`NodeUnreachable`); the link with it ended, whichever side dialed
+(`Transport::take_lost_links`). All three open one question for that computer in the node runtime (`PeerBook`). A
+question that is due looks at the mesh first (`Transport::peer_link`: a link stands, no link stands, or the mesh holds
+nothing of the computer). It closes without a message where a link stands again, and where the mesh holds nothing of the
+computer and no frame waits for it. Else the node asks the orchestrator with `PeerLocate`, and asks again after 1, 2, 4
+and so on up to 1 024 ticks (51 s at 20 Hz). The questions stand in the order of their next tick, so a tick visits the
+due ones alone. Nobody asks about the orchestrator. ★ An address is no proof that the computer runs there, because it
+can be an old one: the question stays open until a link stands, and its next ask waits its whole wait from the answer
+on. ★★ CORRECTED AFTER THE REVIEW (§3.118 item 2 (V5)): a link that the OTHER computer dialed does not close the
+question where this node has something for that computer and no link of its own; and each dial that fails names the
+computer as lost, not only the end of a link.
+
+(b) THE ANSWER. The orchestrator answers with the address of a computer that runs, as today. Where the launcher started
+that number and its process ended, the answer is "it ended": the port 0, which no computer listens on. Where it knows
+neither (a shard that is closing its store, a stranger, a wrong number) it answers nothing, and counts it. ★ An answer
+counts only from the orchestrator that the node's boot names (part (g)). An address counts only where a question about
+that computer is open, so a late answer books nothing; an end counts always. And an address cuts no link that stands: a
+standing link is the better proof of where the computer listens. So "it ended" is always certain, also after a restart
+of the orchestrator, because the launcher's mark of the numbers is on the disk.
+
+(c) WHAT "IT ENDED" DOES at the node that asked. The node drops the frames that wait for that computer, and counts them.
+Its mesh forgets the computer (`Transport::forget_peer`): the lanes with their windows, the link and a running dial, the
+address, the receive book, and the rows of its outbox that these lanes hold. Each lane takes its own rows from the disk,
+in parts, and each part has its place among the disk rounds of all lanes, so an ended computer holds up no other one.
+The runtime remembers the end for 1 024 ticks, so a frame for the ended computer goes nowhere and asks nothing. After
+that the memory goes too: one more frame asks once more. (A memory for ever would grow, and it would hurt after a loss
+of both stores of the orchestrator, where the numbers start again.) The game above hears the end once (`EndedPeers`):
+the gateway takes the number out of `announced_shards`, and a shard greets that computer no more.
+
+(d) THE ORCHESTRATOR asks itself. The launcher's word (`hear_ended`) is the answer for its own mesh in the same tick. A
+question of its own mesh about a number whose end it heard long ago is answered from the launcher's ledger, in the first
+lines of the realm manager's sweep. ★ So nothing leaves the orchestrator toward a computer that ended: a promote and an
+order to demote for it are dropped and counted (G-RETIRED-DEATH's two numbers are corrected: before, the two messages
+left toward nobody).
+
+(e) NOTHING IS LOST BY IT. A frame for an ended computer can never arrive. What it said before its end is still
+delivered: the connection over which it spoke ends by itself, with its readers, and is not closed by the forget.
+
+(f) THE PORTS GO ROUND. A start takes the first free pair of ports behind the last one that was given, round the band. A
+pair is free where no launched shard holds it: from the order of its start to the word of its end. So the band bounds
+the shards that run at one time, and not their number over the years. ★ A pair comes back only after each free pair
+behind it was given, so a port rests for one round of the band. The mark on the disk stays as it is; a mark at the end
+of the band starts again at its first pair. Only a band where every pair is held refuses a start, loud, and the realm
+manager tries again.
+
+★ (g) THE ORCHESTRATOR THAT THE BOOT NAMES DRIVES A NODE'S CLOCK AND ANSWERS ITS QUESTIONS, and nobody else (added while
+the code was written, because the answer "it ended" gives its sender a new power). Each program knows the orchestrator's
+number from its boot's configuration, as the game's own dispatch does already. A message on the clock's class from
+another node is refused and counted, and the first one is said. Before, the last sender of a clock message was the
+orchestrator to the runtime. What this leaves: a program that holds the cluster's certificates and says that it is node
+1 is believed (D-RLM-8, the trust per node, P7).
+
+Refused: a word of the orchestrator to every node at each end (10 000 nodes times 50 ends a minute is 8 000 messages a
+second, and D-RLM-6 refuses the push); a time after which a silent computer is forgotten (a cut of an hour would lose
+the frames of the hour, which F8-15a keeps); a new arm "this computer ended" (the question and its answer exist); an
+index of the ended numbers for ever; a fence of the ports by a waiting time (the tag on the door is exact).
+
+**4. The gates, written before their runs.**
+- G-ENDED-ANSWER (vd-node, the orchestrator's whole schedule): one ask about each of six numbers: a shard that runs, one
+  whose stop is ordered and that still closes, one that ended, one that ended in an earlier life of the orchestrator, a
+  number never given, and an anchor with an address. Required: an address, nothing, "ended", "ended", nothing, an
+  address. PREDICTED on the code before (★ after E3's correction, before the run): the second and the third get their
+  old addresses, and the fourth nothing.
+- G-ASK-LOST (vd-node, the runtime alone): a transport says that computer 7 cannot be reached, then that a link with 8
+  ended, and it has no link with either. Required: one ask for each in that tick, then after 1, 2, 4 and so on up to 1
+  024 ticks and never more; none where the link stands again; none about the orchestrator. The answer "ended": the
+  transport is told once to forget, the waiting frames are dropped and counted, `EndedPeers` names the computer in one
+  tick; a frame for it in the next 1 024 ticks goes nowhere with no ask, and one after that asks once. ★ Two more were
+  added before their code: an answer of another computer than the orchestrator counts for nothing, and a late answer
+  that nobody waits for books nothing. PREDICTED on the code before: no ask at all; the two others book what they hear.
+- G-ORCH-FORGETS (vd-node): the launcher says that a shard ended. In that tick the orchestrator's transport forgets it
+  and the frames that wait for it are dropped. A frame for it 2 000 ticks later is dropped again, with no question that
+  stays. PREDICTED: FAILS (nothing is forgotten).
+- G-FORGET-PEER (vd-io-prod, real QUIC and a real store): node 1 speaks on three classes, one of them kept on the disk,
+  with node 2, which runs, and with node 3, whose process is gone. The mesh forgets node 3. Required: no dial goes
+  toward it over ten longest steps; the rows toward it leave the store, also after the store is opened again, and the
+  rows toward node 2 stay; the address and the receive book are gone, and a new frame is answered with "no address"; the
+  count of the runtime's tasks is the one from before the first frame for node 3; node 2 gets every frame once, in its
+  order. PREDICTED on the code before: does not compile against the new call, so the red run has the default of the
+  seam, which does nothing: FAILS.
+  ★ Two more forms: the kept rows of a computer that is only silent stay, also for the next process; and the last words
+  of the ended computer still come, once each, also those that were on their way at the word of its end.
+- G-LOST-LINK (vd-io-prod): two computers, each one dialed the other. One process ends. Required: the other one's mesh
+  names it as lost, once or twice and never again, and `peer_link` says that no link stands; a cut that heals gives the
+  link again. The same where only the other one dialed. PREDICTED: FAILS.
+- G-GREET-ENDED (vd-sim) and G-ANNOUNCED-ENDED (vd-connection-plane): the word `EndedPeers` ends the greeting toward
+  that computer, and takes it out of the gateway's set; the others stay. PREDICTED: FAIL.
+- G-PORTS (vd-node, the launcher's kernel): 10 000 starts and ends in a band of 8 pairs, with 0 to 7 shards that run at
+  one time, drawn from a seed. Required at each start: the first pair behind the last one given, round the band, that no
+  running, starting or closing shard holds; no refusal. With 8 at one time the ninth start is refused and says so, and
+  one end later a start succeeds. A new life of the orchestrator goes on behind the last pair. A mark from an older
+  build at the end of the band starts at the first free pair. PREDICTED on the code before: FAILS at the ninth start.
+- G-PORTS-PROC (vd-bins, real shard programs): a launcher with a band of two pairs starts and stops one realm five
+  times. Required: each new process serves its own page at the pair it got, and at least three of the five got a pair
+  that an earlier one had. A node of the test that still holds the address of the first shard, and frames for it, gives
+  none of them to the later ones. PREDICTED on the code before: FAILS at the third start.
+- ★ G-CLOCK-SOURCE (vd-node): a player's program says a time a million ticks ahead, before the orchestrator's first word
+  and after it, and a planet's computer says garbage on the clock's class. Required: the clock follows the orchestrator
+  alone and refuses none of its words; each foreign word is counted. PREDICTED on the code before: FAILS (the node stays
+  a million ticks ahead for good).
+- ★ The two writers of the address book (vd-io-prod): an answer that comes while the link stands books nothing and cuts
+  nothing; the resolver of the names puts the right address back after another writer. PREDICTED on the code before:
+  both FAIL.
+- ★ The older tests that the new gates replace, by name. The launcher's ports:
+  `dev_port_exhaustion_is_loud_and_changes_nothing`, `a_bounded_band_exhausts_loudly_at_its_own_end_not_u16_max`,
+  `a_recovered_water_below_the_band_floor_is_rejected` and `a_recovered_water_above_the_band_ceiling_is_rejected` stated
+  the band that ends (G-PORTS). The node runtime: `a_send_to_an_unknown_peer_waits_and_asks_…` and
+  `a_peer_that_stays_unknown_is_asked_with_a_doubling_backoff_…` (G-ASK-LOST), and
+  `the_clock_source_is_remembered_from_the_sync_that_drove_it` (G-CLOCK-SOURCE). Three tests of the dial's failures
+  moved with their code to `mesh/peer.rs`.
+- G-IDENTICAL: the runtime's rule runs above the seam for a star system's and a planet's shard and for the gateway (the
+  matrix and the sweep run the shipped runtime). The sweep's prediction: the asks are messages, so they move the
+  fabric's draws, and single seeds can come or go; each red seed has a registered item, and the count stays at 2, plus
+  or minus 2.
+- Controls, in a copy: (1) a closing shard is answered "ended"; (2) the question never closes at a standing link; (3) no
+  memory of an end; (4) a memory for ever; (5) the forget leaves the rows; (6) the forget takes the rows of another
+  peer; (7) the forget keeps the receive book; (8) an ended link is not said; (9) the ports skip nobody; (10) the ports
+  skip only the shards that run and not the closing ones; (11) the first pair is always tried first; (12) the
+  orchestrator does not forget at the word; ★ (13) an answer counts from any sender; (14) an address is booked with no
+  open question; (15) the clock follows any sender. Each one FAILS at its own gate.
+
+**5. What F8-15b leaves.**
+- A program that holds the cluster's certificates is believed by its name: D-RLM-8, the trust per node (P7).
+- The files of an ended shard ((ccccccccc)) and the outbox that only it could read ((ddddddddd)): F8-16.
+- ★ TO REGISTER: a static shard that starts again finds rows in its outbox toward launched shards, whose addresses are
+  on no start-up list. The boot replay keeps such rows and sends none of them in that life ("quarantine"; read in
+  `replay_outbox`; older; class 3 where no producer says the message again). F8-16 gives the outbox to the realm, and
+  the replay asks as every other sender does.
+- A number that no launcher gave and that never answers (an anchor that an operator took away) is dialed each 5 s for
+  ever. Their count is the operator's list.
+- Read and not gated: where a computer is forgotten while its link still stands, the task of the link says no loss of it
+  (`Owed::ended`). No gate reads that line alone.
+
+**6. What a crash loses, and the cost.**
+- A crash of a node forgets its questions and its memories of ends. The next frame or the next lost link opens the
+  question again. A crash of the orchestrator loses nothing: the launcher's records and the mark are on the disk, and
+  the asks wait on their lanes.
+- The cost: one ask and one answer (about 15 bytes each) when a link ends, and a few more while it stays away, at most
+  one each 51 s for each lost computer. No message in the steady state, and no pass over the computers: a tick looks at
+  the first due question. ★ A computer that runs, that nobody owes anything and that has no link is asked about once
+  each 51 s until a link stands. The end of a computer takes a time that grows with the frames that its own lanes held.
+- HR5's coverage is owed (B74).
+
+**7. The runs (2026-12-22, debug builds; each prediction was written before its run).** The closing runs, the real
+programs, the sweep and the reviews stand in §3.118 item 7, because they ran once for both slices.
+- (a) THE RED RUNS, on a scaffold that has the new calls and the older behaviour. Red run 9: each of the predicted gates
+  FAILED with its predicted cause: a link that is lost asks nothing; a closing shard and two ended ones are located at
+  their old doors; 34 tasks, 20 packets in one second and three rows of the disk stay behind an ended computer; both
+  computers are greeted again; the ninth start in a band of eight pairs is refused, and with real shard programs the
+  third start in a band of two. Two gates were added before their code, each red first: an answer that another computer
+  gave is believed (9b), and a late answer that nobody waits for is booked (9c). Red run 9d: a player's program moves
+  the clock of a node a million ticks ahead, for good. Red run 9e: an answer cuts a link that stands, and the resolver
+  finds nothing wrong for ever; this second one PASSED at its first run, NOT PREDICTED, by a race of its own rig, and
+  FAILED after the rig was CORRECTED.
+- (b) THE BUILD. Each gate PASSES: the nine of G-ASK-LOST, G-ENDED-ANSWER, G-ORCH-FORGETS, the four of G-PORTS, the
+  three of G-FORGET-PEER, the two of G-LOST-LINK, G-GREET-ENDED on two shard kinds, G-ANNOUNCED-ENDED, G-CLOCK-SOURCE,
+  the two of the address book, and G-PORTS-PROC with real shard programs. Two things NOT PREDICTED on the way:
+  G-RETIRED-DEATH's two numbers (a promote and an order to demote go nowhere now, because their computer ended;
+  CORRECTED), and G-PORTS's rig never wrote the second copy of the launch records, so three ended shards came back at
+  its next life (CORRECTED).
+- (c) THE CONTROLS, in a copy: 15 parts of F8-15b, each taken away alone, and each one FAILED at the gate that was named
+  before the run.
+- (d) ★ A GATE THAT WAS WRONG UNDER LOAD, found by the runs of the next slice (NOT PREDICTED): with a load of 40 to 50
+  on this Mac G-FORGET-PEER's first test read one task LESS than before (-1). Its number from before counted the last
+  task of the dead computer's link, and that task ends a little after the link. The mesh was right. CURED: the number
+  from before is read once 40 looks in 0.2 s are the same, and the gate counts the tasks beyond it. The gate then PASSED
+  40 times of 40 under load, and the library 210 of 210 three times. Two controls show that each of its readings still
+  lives: a forgotten computer's lanes that are dropped and not ended leave their three rows on the disk; its record
+  leaked, five tasks and the three rows stay.
+- OWED: HR5's coverage, the cluster gates (B74).
+
+### 3.120 PH83: F8-15c, the gateway's cost follows its players and what they see (2026-12-22; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH84's word. The third slice of F8-15 (the gateway and the mesh, §3.114). At each
+tick the gateway made passes whose cost is the players times the open windows. F8-15c takes them away. It cures D-PHYS-1
+(mmmmmmmmmm), an older fault that its own gate found, and it closes (bbbbbbbb) by a measurement. A review of the code by
+a second reader found one fault of this slice that lost ground for good, and gates that were too weak; all of it is
+cured (parts (e), (i), (j) and item 4). Items 1 to 6 are the design and its gates. ★ marks what was corrected or added
+while the code was written, each time before the run of its gate. Item 7 holds the runs. Each fact is read in the code
+and NOT RUN, unless it says RUN. F8-15c adds no field, no arm and no minor on the wire, and no row of a store. Each
+message to a client and to a shard has the bytes that it had, but for the seven changes of behaviour that item 3 names.
+
+THE SPLIT of the gateway's work (the track's decision; the measurement gives the reason): F8-15c is the passes over the
+windows and the pictures. F8-15d is the ground for a crowd, the largest cost that the measurement found (item 5). F8-15e
+is what is wrong in the picture's chain: (bbbbbbbbb), (gggggggggg), (mmmmmmm), (kkkkkkk), (ffffffffff) and item 5's two.
+
+**1. The owner's conditions, and how F8-15c meets them.**
+- PH83 and PH61, "robust and scalable". THE RULE OF THIS SLICE: what one tick costs the gateway follows its sessions and
+  what they see (a look into an ordered index is allowed), and never the sessions times the windows. More players than
+  one gateway can carry are served by more gateways.
+- PH55, "extremely generic": no part names a kind of realm or of thing. A window is a place, a look is a bag of bytes, a
+  row is a row. A moon, a ship and a station go through the same lines.
+- PH44, "seamless": a picture is the same picture, byte for byte (the replay of item 4). Where the older picture was
+  wrong at a boarding, part (g) cures it.
+- SL9: a parent's children have no bound. A child that does not move is stated once, held once, and no tick copies it.
+
+**2. The facts that the design reads.** S is the number of the sessions, W of the open windows, D of the realms that one
+session draws, H of the hops of its chain. Example: 1 000 pilots fly in 1 000 ships of System 7; then S is 1 000, W is
+about 2 000 (each ship's own window, and its place in System 7), and H is 4.
+
+MEASURED FIRST (G-GATEWAY-COST, a release build on this Mac beside other work, on F8-15b's text). A tick of the game is
+50 ms. One tick with 1 000 players who each see 20 planets cost 41 to 88 ms, and the tick of the keep-alive beat, twice
+a second, 0.3 s more. With 2 000 players the beat's tick cost 1.1 s. So one gateway carried about 800 players in their
+own ships, and with 1 000 it stood still for 0.3 s twice a second for each of them.
+- (F1) THE WINDOW PASS: for the prune of the realm heads it searched every window for each realm that each session draws
+  (S × D × W); each wanted window searched all the wanted ones before it (S × H × W); each open window searched the
+  whole list of the wanted ones (W × W). RUN: 18 to 35 ms a tick with 1 000 players, and 220 to 324 ms on the beat.
+- (F2) THE PICTURE PASS: each hop of each chain searched every window (S × H × W); at each tick each session made the
+  looks of its whole picture again, with a parse and some copies for each realm, only to find that nothing changed (S ×
+  D); each session encoded each of its rows two times, once to measure it and once to send it, also where a second
+  player of the same ship sends the same rows. RUN: 18 to 47 ms.
+- (F3) EACH MESSAGE OF A CLIENT asked "is the sender a shard?" and walked over every window (S × W). RUN: 4 ms a tick
+  with 1 000 players, 17 to 42 ms with 2 000.
+- (F4) EACH LEVEL OF EACH WINDOW took a copy of every child that does not move, and each copy searched all the rows
+  before it. RUN: 10 players beside 10 000 parked ships, 0.5 to 0.8 s for the frames of one tick.
+- (F5) A session kept each fold of one ring span, its own copy of each: 21 pictures, of which the newest alone has a
+  reader. RUN: 1.36 GB in the reading's largest case.
+- (F6) A login that waits for the directory, or for its shard, asked again at each tick. Example: the link to the
+  orchestrator is cut for five seconds while 1 000 players log in; 100 000 asks wait for the link.
+- (F7) THE GROUND: one beat of the ground's serve names every tile in the reach of every player again. RUN
+  (G-GROUND-BEAT, 2 m over the ground; ★ CORRECTED, item 7 (a)): 1 player 1.4 to 1.8 ms, 100 players on one planet 0.11
+  s, 1 000 players 1.1 s. This is F8-15d's.
+- ★ (F8), found by G-TOLD while the code was written, RUN, older, in both texts: A LEVEL THAT NAMES THE WRONG REALM. At
+  each beat the gateway restates each client's whole picture. A player who changes the realm keeps the older picture
+  until the new chain is whole (at most one hold, 21 ticks at 20 Hz). A beat inside that time restated the older picture
+  under the NAME of the new realm. The client takes the named realm as its own, forgets its tracks and the place of its
+  sky, and draws the older rows as if they stood in the new frame. Example: a walker on the third planet steps aboard a
+  hull on the beat; the planet's whole surroundings stand round the hull for some ticks, in another place. D-PHYS-1
+  (mmmmmmmmmm), class 5. In the story of item 4 it struck about one in five of the walker's crossings.
+
+**3. The design.** THE PRINCIPLE: ask an index where a question names a thing; make a thing again only where one of its
+sources changed; hold one copy of what many read. What a session wants is still derived from its state at each tick, so
+no change can be missed.
+
+(a) THE WINDOW BOOK (`gateway/window_book.rs`). The open windows stand in one book: the map by their number, and one
+index of the PLACES that they look at (the shard, and the child that the window asks round, or none). Only the book's
+`open` and `close` change which windows stand there, and each keeps the index. "Is this place open?" and "do I hold a
+window on this shard?" are each one look into the index. The few passes over every window have a name
+(`WindowBook::all`, `all_mut`), and a fence lists their four callers. THE CATALOG (`window::Catalog`) is made once at
+each picture pass: each author's own window, the hop above each child, and the children whose hop is not confirmed yet.
+Each chain asks it one question for each hop. Where two windows would answer, the one that opened first does, as before.
+The realm heads that a session's own subscriptions name are refreshed at each tick, and the heads that nobody names
+leave at the beat. ★ ONE CHAIN FOR EACH REALM (asked for by the review): the chain of windows up from a realm, and the
+newest tick that they share, follow from the realm and the windows alone, so a pass makes them once for each realm that
+players stand in. Example: a thousand players stand on the home planet; the chain planet, star system, galaxy, universe
+is found once a tick.
+
+(b) EACH LOOK ONCE (`look.rs`). A realm's look is a bag of bytes, and many windows and sessions hold the same bag. The
+gateway holds each distinct bag of a realm once and shares it, so to compare two looks is to compare two pointers. What
+the gateway itself reads in a look (the digest of the ground, the air, the terrain's body) is read once for each
+distinct look. At the beat the table lets go of each look that nobody holds.
+
+(c) WHAT A CLIENT WAS TOLD (`scene.rs`). Each session keeps the looks that its client was told and what they were made
+from: the chain's windows, each with the number of its last change of looks, and the drawn realms. Where both are the
+same, the pass says nothing and makes nothing. A window's number moves with each change of what a picture reads there
+beside the poses: a look, a charter, the verdict of the realms in range, a grandchild's picture that came or aged out.
+Else the looks are made again, each one from its two bags, and only what the client does not know is told. The shelf
+that carries a look through a hand-over now knows up to which tick a look was live, so a picture that stood still for a
+minute still carries its looks for exactly one hold. ★ The shelf's clock is the newest tick of any pass and never goes
+back (the review): a picture can, where a player steps into a realm whose computer stopped some ticks ago, and a look
+that had aged out came back there. In each debug build each kept picture is compared with the full making
+(`window::scene_bag`), which stays as the specification.
+
+(d) THE NEWEST FOLD ALONE. Each session points at the newest fold of its picture, and the sessions that stand in one
+realm share it. The folds of the ring span go.
+
+(e) THE STILL CHILDREN APART (`still.rs`, `window::Roster`). The children that do not move stand once in the window, in
+the order of the realms, and a level names only the ones that move. A reader of a level reads both as one list; a child
+that the level states wins over its still row, as before. The digest of the still rows, which each keep-alive states, is
+made once, where the rows land. ★ CORRECTED after the review: A STILL CHILD STANDS FROM THE TICK OF THE STATEMENT THAT
+BROUGHT IT TO THE TICK OF THE ONE THAT ENDS IT. A picture can stand some ticks behind the newest word of one of its
+windows. The first form kept the newest list alone, so a hull that flew off stood in no list of an older level, and the
+picture of that tick lacked it (RUN, red, on the late line of item 4). A row that a later statement ended stays as long
+as a held level can ask for it: a handful of rows. The verdict acts at once, on these too.
+
+(f) EACH ROW ENCODED ONCE (`vd_wire::channels::realm_datagram_tails`). The rows of one picture and the place of its sky
+are encoded once and cut into the datagrams' tails. Each player's datagram is a head of some bytes (its frame number,
+its epoch) and a copy of the tail. The sessions that see one fold, and hold nothing beside it, share the tails.
+
+★ (g) NOTHING IS RESTATED WHILE A SWAP WAITS (the cure of (F8)). A beat restates a picture only where the picture stands
+in the realm that the level would name. Else the client keeps what it has, and the swap's own level comes within one
+hold.
+
+★ (h) A LOGIN THAT WAITS ASKS AT A CADENCE, as F7-9 did for the copies of a shard. Its first ask leaves where the login
+comes. After it one ask leaves in each recheck interval (half a second at 20 Hz), at the session's own tick in that
+interval (`session_turn`, by the session's id), so 1 000 logins do not ask in one tick. A cadence of 0 is each tick, as
+in the unit rig. F8-15d can use the same turn for each session's own place in the beat.
+
+★ (i) THE GROUND'S BODY IS THE REALM'S, AND NOT THE VIEWER'S (found by the review; a fault of change (2) below; RUN,
+red). The gateway serves the ground by what a client was told. At a landing the told look of the planet lacks its
+charter for some ticks, because the star system's computer, which states it, is heard later. Without the charter the
+terrain's body is not known, so the pilot's view named no tiles at that beat. Where another player's view of the same
+planet named some, the gateway let go of each tile that the pilot alone read. The planet's computer counts a tile as
+sent, so 334 tiles under the hull never came again, at one phase of the beat in five. Now the cache of a realm's ground
+keeps the look that states the body, from whichever client was told one (`GatewayArtifact::body`), and each view is read
+by it. And A FINE TILE STAYS SIX HOLDS after the last beat that read it (`FINE_KEPT_HOLDS`), with its plants: the
+planet's computer counts a tile as sent for one hold after the last word of a view, and a word is late by five holds at
+most, the link's idle time. That cures an older fault too: a view that stood elsewhere for one beat lost 1 000 tiles for
+good where the computer heard the words of that beat and of the next one together (RUN, red on the older rule). While no
+client was told the body, nothing goes. F8-15d puts the open places in the place of this count.
+
+★ (j) A SWAP THAT WAITS HAS ITS OWN HOLD (older; found by the review). A crossing's swap waits at most one hold for the
+new chain. The count of its ticks started again only at a swap, so a crossing that was taken back used up the wait of
+the next one. Now it starts again where the picture stands in its realm. Example: a pilot steps to a hull's door and
+back; a minute later the pilot walks aboard, and the star stays drawn until the hull's window is heard.
+
+THE SEVEN CHANGES OF BEHAVIOUR, and no other one:
+- (1) a realm head that nobody names any more leaves at the next beat, and not in the tick after the last player;
+- (2) THE GROUND AND THE WEATHER FOLLOW WHAT THE CLIENT WAS TOLD. A planet's ground is asked for and served only where
+  the client's picture draws the planet's look: an author of the chain, a realm that the parent's verdict names, or a
+  grandchild whose picture came through its parent. Before, a look that any window held was enough. The weather's ask
+  goes on while the client still draws a planet whose window let go of its look;
+- (3) ★ CORRECTED (the review): a verdict acts at once on the still children of the levels that are held, and not with
+  the next level. A statement of still children acts from its own tick on in the held levels too: before, a child that
+  it named joined every held level, and one that it dropped stayed in them;
+- (4) part (g);
+- (5) part (h);
+- (6) the frame of an author is known from any of its still rows, whatever the verdict names: before, a chain ended at
+  an author with no moving child whose still ones the verdict left out, and the picture had no sky;
+- (7) parts (i) and (j).
+
+Refused: a growing pause between two restated levels (2 389 bytes a client each half second with 20 planets; no
+measurement asks for it, and the restatement heals a client that refused a level); an incremental book of what each
+session wants (the whole derivation costs 0.4 to 0.6 ms for 1 000 players, and a derived set cannot go stale); a
+parallel pass (9 to 10 ms a tick for 1 000 players do not need it); the freshest confirmed tick kept beside the
+sessions, (bbbbbbbb): it is one of six passes over the sessions alone that cost 0.03 to 0.05 ms together for 1 000
+players, and the picture pass reads the same sessions.
+
+**4. The gates, written before their runs.**
+- THE INDEX EQUALS THE WINDOWS: the unit rig compares the book's index with its windows after each tick of each gateway
+  test.
+- G-ROSTER (`window.rs`): 1 024 drawn rosters of moving and still children, with and without a verdict; the rows and
+  each row's look-up are the ones of the older merge, which the test holds as its specification.
+- THE SHARED TAIL (vd-wire): a head and a shared tail are byte for byte the encoded datagram, for no row, one row and
+  200 rows, with and without a sky, under three budgets.
+- THE REPLAY, a run and not a standing test: one story of many computers against the old and the new gateway, each
+  message compared byte for byte. The story (`tests/story.rs`): the universe, a galaxy, two star systems, a star, six
+  planets, a moon, ten hulls that fly or stand parked, seven players in five realms; players board, land and cross
+  between the star systems; on the bad line frames are lost, late and in parts, and computers stop for up to three
+  seconds. PREDICTED: the same messages, but for the changes (1), (2) and (4).
+- G-TOLD (`tests/told.rs`): a model client applies each message of that story, on a calm and on a bad line. After each
+  tick that tells it something, its looks, its rows, its sky and the realm that it stands in are the ones that the plain
+  making gives from what the windows hold. PREDICTED: PASSES; ★ it FAILED at (F8), NOT PREDICTED, and PASSES with part
+  (g). ★ STRONGER AFTER THE REVIEW, which showed that the plain making read the same windows as the build: each realm
+  that the story's own world asks for stands in the picture, and each drawn realm stands where the world had it at the
+  picture's tick, also one that a relay alone told; a third line, on which each computer is heard at its own delay;
+  three draws; and a player who logs in beside another one who holds a part of an older picture. PREDICTED on the text
+  before part (e)'s correction: the late line FAILS at a hull that flies off, and it did.
+- G-GROUND-TOLD: a planet states its solved ground and the verdict does not name it: no beat asks for its computer; then
+  the verdict names it, a frame comes, and the next beat asks once. PREDICTED on the older text: FAILS at the first
+  beat.
+- G-LOOKS-LET-GO: a planet states 20 looks in 20 ticks; after the next beat one look is held, and after the player's
+  log-out none.
+- G-WAITING-LOGIN: three logins wait 100 ticks for a grant that does not come, at a recheck interval of 10 ticks: 10
+  asks each; a grant that comes is taken in its tick; and 1 000 sessions have their turns spread over the interval.
+  PREDICTED on the older text: 100 asks each. ★ RESTATED before its run with the build: "three logins, three different
+  ticks" was wrong, because an id is a draw and no count.
+- G-WINDOW-WALKS: the crate's own sources pass over every window at four named places and nowhere else.
+- ★ G-GROUND-LANDS (the review; `tests/ground.rs`): the story's planet gets a computer that sends its ground by the
+  rules of `fine_ship.rs`, and the tiles that a pilot never gets are counted. Four gates: the landing, at five phases of
+  the beat; the star system's computer silent for a second round the landing, with a control where nobody else is at the
+  gateway; a view that stands elsewhere for one beat; a second player over the same ground. PREDICTED before part (i):
+  the first, the second and the fourth FAIL, and the third where the words of two beats are heard together; PASS after
+  it.
+- ★ G-PASS-WORK (the review; `tests/fleet.rs`, `tally.rs`): it counts what a tick makes, and not how long it takes. Two
+  players in one hull, fifty in one hull and fifty in fifty hulls: one catalog a tick, one chain, one fold and one set
+  of encoded rows for each hull that holds a player, three walks over the windows and a fourth one on the beat, and no
+  looks where none changed. PREDICTED on the text with a chain for each session: FAILS at two chains.
+- ★ EACH CHANGE OF A LOOK MOVES THE NUMBER OF THE LOOKS (the review): fourteen steps of one window, nine of them change
+  what a look is made from. THE AGE: each debug build holds at each prune that nothing in the window is older than the
+  window says. THE WAITING SWAP: a crossing that is taken back leaves the next one its whole hold (red before part (j)).
+  THE DRAWN GROUND: one digest for each realm.
+- ★ SEVEN MORE GATES, written after the controls found no gate for a part (item 7 (d)), each one before its run. (1)
+  G-SHARED-HELD: two players stand in one realm, and one of them holds a realm that left the picture; that player's rows
+  are not the shared ones, in both orders of the two players. (2) Where two windows look at one place, the first one
+  answers. (3) No view is stated of a ground that is not the one that the client was told. (4) A realm that stands in
+  two held levels has one row. (5) A window that already holds the look of a ship is told by the carrier's forward that
+  the ship is its neighbour now: the picture shows the ship. (6) A look, an admission and a relayed level each go one
+  hold after they came, also when each one is the only thing of its window. (7) A late part of a tick puts its realms in
+  their order.
+- G-GATEWAY-COST, a reading in a release build with its tolerance: with 1 000 players and 20 planets the window pass at
+  most 3 ms and at most 20 ms on the beat, the picture pass at most 15 ms, one message of each client at most 0.2 ms;
+  with 2 000 players at most 2.5 times each.
+- G-GROUND-BEAT, a reading for F8-15d: the same as before within its spread.
+- G-IDENTICAL: the gateway is one program for every kind of shard. The matrix of real crossings and the sweep run it
+  between star systems, planets, the galaxy and hulls. The sweep's PREDICTION: part (h) and the asks at the beat take
+  messages away, so they move the fabric's draws and single seeds can come or go; each red seed has a registered item,
+  and the count stays at 2, plus or minus 2.
+- The controls: each part taken away alone in a copy; each one FAILS at a gate (item 7).
+
+**5. What F8-15c leaves.**
+- F8-15d, THE GROUND FOR A CROWD (F7), D-PHYS-1 (nnnnnnnnnn), class 4, at the gateway (RUN) and at the planet's shard,
+  which names the tiles of each view on its own tick (`vd_sim::stub::fine_ship::emit_fine`; read, NOT RUN). The cost
+  must follow the PLACES where players stand, and not the players.
+- TO REGISTER, the picture's rows: (oooooooooo) a star system states its whole list of the realms in range to each
+  ship's window, so 1 000 ships that see each other make a million rows a tick at one computer (read, NOT RUN; class 4);
+  (pppppppppp) a row costs about 105 bytes in each client's datagram at each tick: 20 planets are 350 kbit/s, 200 realms
+  3.2 Mbit/s, 1 000 parked ships 17 Mbit/s, which is more than the slowest line of 10 Mbit/s (RUN in the reading; class
+  4). A parked ship does not move in its star system's frame, so its row says the same thing at each tick. Each cure can
+  change the wire, so it is asked first.
+- TO REGISTER, the shard's side: (qqqqqqqqqq) the window relay compares every held relay with every open window at each
+  tick (`stub/relay.rs::emit_window_relays`: children × windows; read, NOT RUN; class 4).
+- TO REGISTER for F8-15e: (rrrrrrrrrr) when the last realm leaves a verdict, the window reads the empty verdict as "none
+  came yet" and draws all still children again until the next roster (`StillChildren::judge`; read, NOT RUN; older;
+  class 5); (ssssssssss) a realm whose PARENT alone changed is told again only at the next beat, because a delta
+  compares the looks: a pilot's hull that crossed from System 7 into the galaxy stands under System 7 in the client's
+  picture for up to half a second (read, NOT RUN; older; class 5).
+- ★ (tttttttttt), what the review found beside this slice, for F8-15e; each one read in the code, NOT RUN, and older:
+  (1) a mover that stops leaves the frame of that tick at once, while the statement that names it among the still
+  children still rides the reliable lane, so it can leave the picture for the difference of the two lanes (class 5;
+  latent: today's shards keep each ship among the movers); (2) at a landing the told look loses its charter until the
+  star system's computer is heard (class 5: a look keeps its parent's charter through the change of the chain); (3) a
+  row that is too far to count in the hull's own step is left out and summed into no counter
+  (`Composed::cross_tier_refused`; class 5); (4) each window keeps its own copy of its author's still rows, and a
+  verdict walks them all: 1 000 windows on 10 000 parked ships would hold about 1.6 GB (class 4; the cure is one shared
+  list by its digest, as the looks have); (5) a statement that waits for the roster that names its child has no age; a
+  realm that leaves the picture through a whole level keeps its ground at the client and the record of it at the gateway
+  (class 4, small); (6) a swap that is forced before the client ever had a picture states its level at the tick 0 (class
+  5, small).
+- With 1 000 players who each see 200 moving realms a tick still costs 47 to 94 ms: 200 000 rows of 105 bytes. That is
+  (pppppppppp), and not a pass over the windows.
+
+**6. What a crash loses, and the cost.**
+- A crash of the gateway loses nothing new: the book, the looks, the pictures and the turns are made again from the
+  sessions, as before. No other computer holds anything of F8-15c.
+- The cost at each tick: item 7 (b). The memory: each distinct look once, one fold and one chain for each realm that a
+  session stands in, no copy of a still child in a level. The fine ground of a planet stays about five seconds longer at
+  a gateway (part (i)). No new message; fewer asks (part (h)) and fewer restated levels (part (g)).
+- HR5's coverage is owed (B74).
+
+**7. The runs (2026-12-22; each prediction was written before its run; "old" is F8-15a and F8-15b's text).**
+- (a) G-GATEWAY-COST ON THE OLD TEXT (release, before any code): with 1 000 players and 20 planets one tick costs 1.1 to
+  2.6 ms for the frames that come in, 19 to 35 ms for the window pass, 18 to 47 ms for the picture pass and 3.7 to 3.9
+  ms for one message of each client; the window pass on the beat 324 ms. A tick of the game is 50 ms. The predictions
+  were too high for the window pass and the picture pass, and the beat was not named (FAILED AS WRITTEN on the good
+  side). G-GROUND-BEAT: 2.3 ms for each player who stands on one planet, so 2.1 s in one tick for 1 000 players; its
+  call names 4 012 tiles for one view, where 70 to 200 were predicted (FAILED AS WRITTEN). ★ CORRECTED on 2026-12-23:
+  that reading stood 58 km over the ground, and not 2 m. The terrain cuts a body's stated radius to whole nodes, so the
+  round planet of the gateway's tests, 6 400 km, is one of 6 341.7 km. The flights of G-GROUND-LANDS ended 58 km up by
+  the same fault. The tests take the terrain's own radius now, and each one PASSES as before. At the true 2 m one view
+  names 2 180 tiles of the 128 m level and 454 of the 16 m level, and a player costs 1.4 to 1.8 ms: 100 players 0.11 s
+  and 1 000 players 1.1 s in one tick, twice a second. That is F8-15d.
+- (b) THE PAIR (release, old and new in turn, twice each, under the load of other work). ms a tick: the frames in / the
+  window pass / the picture pass / one message of each client; then the window pass and the picture pass on the beat. 1
+  000 players and 20 planets: OLD 1.3 to 1.7 / 17.6 to 18.1 / 25.9 to 41.7 / 3.7 to 4.0, on the beat 219 to 227 and
+  38.5; NEW 1.1 to 1.6 / 0.43 to 0.61 / 6.9 to 7.4 / 0.025, on the beat 1.7 and 11.5. 2 000 players: OLD 2.2 to 3.3 / 82
+  to 127 / 59 to 108 / 17 to 42, on the beat 875; NEW 2.2 to 3.4 / 1.1 to 1.3 / 14 to 15 / 0.06, on the beat 3.9 and 23.
+  100 players beside 1 000 parked hulls: the frames in 23 to 62 before, 0.2 after. 10 players beside 10 000 parked
+  hulls: 519 to 660 before, 0.03 after. THE TOLERANCE PASSES, for 2 000 players at its edge in the two smallest steps.
+  The largest memory 1.36 GB before, 0.65 to 0.70 GB after. The messages and the bytes are the same on both sides. The
+  passes over the sessions alone cost 0.03 to 0.05 ms for 1 000 players ((bbbbbbbb): no cure needed). AGAIN ON THE FINAL
+  TEXT, after the review's cures and on a calm machine, twice: 1 000 players 1.1 to 1.3 / 0.46 to 0.53 / 7.3 to 7.9 /
+  0.02 to 0.03, on the beat 1.9 and 11.7, so the whole tick 9 to 10 ms and the tick of the beat 15 ms (the prediction of
+  13 ms on the beat FAILED AS WRITTEN, low by 2 ms); 2 000 players 19 to 21 ms and 30 to 31 ms; 1 000 players in ONE
+  hull 0.5 to 1.0 ms and 5.5 ms. The tolerance PASSES, for 2 000 players at its edge in the same two steps.
+- (c) THE REPLAY (9 600 ticks of the story on both texts, 213 285 messages): on the calm line each message is byte for
+  byte the same. On the bad line five messages of 80 200 are new, each one an ask for the weather of a planet whose
+  computer stands still (the stated change (2)); all messages to the clients are the same. With part (g) the new text
+  leaves out 53 restated levels, each one at a beat inside a waiting swap; the other 213 227 messages are the same. The
+  replay's tool was taken out of the text after its last run.
+- (d) THE GATES. G-TOLD FAILED twice at its first runs, NOT PREDICTED: once in its own model, and once by an older
+  defect of the game, D-PHYS-1 (mmmmmmmmmm); with part (g) it PASSES on both lines. G-WAITING-LOGIN: 100 asks each on
+  the old text, 10 with the build; one clause of its first form FAILED AS WRITTEN (three logins in three different
+  ticks: an id is a draw), restated. G-GROUND-TOLD FAILED on the old text as predicted and PASSES. G-LOOKS-LET-GO,
+  G-ROSTER, G-WINDOW-WALKS and the shared tail PASS. Seven older tests FAILED at the first run, NOT PREDICTED, each one
+  by a stated change: two looked for a map that is empty in the tick after a log-out (the heads leave at the next beat),
+  and five let a planet state its look with no verdict that names it, or before its first frame. CORRECTED: a real
+  parent states both.
+- (e) THE CONTROLS, in a copy: each part taken away alone. At the first round six of 47 found no gate that fails, or
+  only the function's own test; seven gates were written for them (item 4), with two controls more, and each of the 49
+  FAILED at a gate. After the review there are 66. 65 FAILED at a gate. ★ One FAILED AT NO GATE, so its prediction
+  FAILED AS WRITTEN: "a view reads by its own look alone", because the six holds of part (i) hide the loss. Two longer
+  flights of G-GROUND-LANDS are its gate (the star system's computer is silent for seven holds, with another player and
+  alone). They PASS on the text, and now each of the 66 FAILS.
+- (f) THE WIDER RUNS, before the review and again after its cures. vd-connection-plane 342 PASS, then 355 (3 readings
+  ignored), vd-wire 114, vd-node 363, vd-harness 132, vd-sim 1 034 (before the review; after it two comments of it
+  changed), each as predicted. vd-io-prod: 209 PASS and one gate of F8-15b FAILED under load, NOT PREDICTED (§3.119 item
+  7 (d), cured there). vd-tests in both forms of the fabric: the matrix 70 PASS and M4 (f) as registered, the sweep's
+  own tests 40, p1_gates 12, frame_conversion_e2e 16 PASS and its two registered reds, all others PASS. After the review
+  one test was red once, NOT PREDICTED: a crowd test of p1_gates by its own wall clock (31.8 s against 27.6 s), while
+  other work loaded this Mac (a load average of 88). EXPLAINED: the older text misses that clock under such a load too
+  (27.7 s), and the new one needs less CPU time (11.5 to 12.1 s against 12.1 to 12.9 s for the same messages); on a
+  calmer machine it PASSES. THE PROCESS PROGRAMS with this build's gateway, 18 programs and the library's process tests,
+  every test PASS: the demand login's first test, dev_cluster_smoke 4, rlm_kill9_spawn 6, rlm_proc_spawn_smoke 8,
+  boot_counter_crashloop 1, boot_guard 6, boot_mesh_and_replay 1, peer_resolver_wiring 4, probe_endpoints 5,
+  process_parity 1, sigterm_drain 1, client_load 2, login_after_kill 1, orchestrator_crash 2, outbox_sigkill_restart 2,
+  shard_outbox_replay 2, vd_devcluster 4, and 70 tests of vd-bins' library. Five of these programs ran no test at first,
+  because the build had left out their two features (`dev-control`, `store-test-hooks`); they were built again with them
+  and run. After the review all of them ran again, every test PASS; the demand login's first test was red once, because
+  a program outside this build held the ports from 45 000 on, and PASSED alone. Clippy FAILED on two calls in the
+  slice's own reading (NOT PREDICTED), CORRECTED, then clean on the nine crates; the three client crates compile.
+- (g) THE SWEEP, run 51: 3 red seeds of 600 (2 in run 50): the two of N3 as before, and one new, in the form of N4: a
+  player's picture copy stands 16.3 m from the seam. ★ EXPLAINED, and not made by this slice: the gateway of that seed
+  is cut from the orchestrator just after a commit, and the hand-over waits for the gateway's answer for the whole cut,
+  while the planet's shard steps the walker on; at the promote the walker stands 13.45 m back. This is D-PHYS-1
+  (bbbbbbb). An aimed reading on six seeds shows it on both texts alike: no step for a cut of up to 50 ticks, 10.1 to
+  10.3 m for 100 ticks, 20.1 to 20.3 m for 200 ticks. In run 50 the same seed was green, because each message less moves
+  the fabric's draws, and there the walker asked four ticks earlier. Its cure is F8-16's. Run 52, on the text after the
+  review: the same three red seeds and no other, as predicted.
+- (h) THE REVIEW, by a second reader who had no part in the build. It made nine points; each was read again and judged,
+  and each fault had a red run before its cure. (1) ★ GROUND LOST FOR GOOD at a landing: RUN (334 tiles at one phase of
+  the beat in five; 1 872 and 1 884 where the star system's computer is silent for a second), a fault of this slice,
+  CURED (part (i)); an older loss of 1 000 tiles went with it. (2) The list of the changes did not name what a roster
+  does to the held levels, and one part of it was wrong: a hull that flies off was missing in the picture of an older
+  tick. RUN, red, CURED (part (e)). (3) Gates that were too weak, at seven places: they hold each drawn row against the
+  story's own world now. (4) The clock of the shelf of looks could go back: CURED (part (c)). (5) The sweep's new seed:
+  (bbbbbbb), as (g) says. (6) Lines that no test ran: each has a test now, or is gone. (7) Comments that said more than
+  the code: CORRECTED. (8) The chain was made for each player and not for each realm: CURED (part (a)). (9) Older faults
+  beside the slice: the wait of a swap is CURED (part (j)), the others are registered as (tttttttttt).
+- NOT RUN: HR5's coverage; the cluster gates (B74). Of the demand login's tests only the first ran with this build; the
+  others fail with the older builds too (§3.118 item 7 (f)).
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

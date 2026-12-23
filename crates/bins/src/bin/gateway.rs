@@ -35,7 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // once, opens+wraps the durable outbox, spawns the mesh WITH the sink, replays retained rows before
     // build_app. HR3 uniformity: the gateway opens one iff VD_OUTBOX_PATH is set (empty until it has a
     // producer-less flow). `control` (Arc-wrapped below for the auto-resolver) + `runtime` stay bound.
-    let (transport, control) = vd_bins::boot_mesh_and_replay(&env, runtime.handle(), &trust)?;
+    let (transport, control) =
+        vd_bins::boot_mesh_and_replay(&env, runtime.handle(), &trust, d3.link_idle)?;
     let mut node = build_app(
         NodeConfig {
             node_id: local,
@@ -44,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transport,
     );
     let (world, schedule) = node.parts_mut();
-    register_clock_follower(world, schedule);
+    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?);
     let shard = env.node_id("VD_SHARD")?;
     // D-3 Slice 5b: the proactive self-fence cadence is a node-side knob whose split-brain safety
     // (armed ⇒ a recheck channel exists AND grace >= 2 recheck cycles) is validated inside `resolve_d3`
@@ -85,19 +86,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::validate_tick_pair(tick_hz, tick_dt)?;
     // RLM 5f-3d — the DYNAMIC-HOME ROUTE budget. The gateway holds a login in `AwaitingHomeRealm` while its
     // demanded home shard boots, re-seeding the demand on a backed-off cadence; both the cadence and the
-    // bounded bootstrap TTL are DERIVED from the SAME `resolve_rlm_tuning(tick_hz, boot_p99, settle)` the
+    // bounded bootstrap TTL are DERIVED from the SAME `realm_budget` the
     // ORCHESTRATOR reconciles with (HR3 — ONE derivation, so the gateway's hold can never be tighter than
     // the boot the reconciler itself allows, and its re-seed can never lapse before arm-A's `demand_ttl`).
     // The SAME env keys the orchestrator reads, so a ConfigMap tunes both nodes at once. UNARMED ⇒
     // `RlmTuning::default()` ⇒ both windows 0 ⇒ INERT (and `validate` is vacuous), byte-identical.
-    let boot_ticks_p99: u64 = env.parse_or("VD_BOOT_TICKS_P99", 0)?;
-    let settle_ticks: u64 = env.parse_or("VD_REALM_SETTLE_TICKS", 0)?;
-    let rlm = vd_node::rlm_runtime::resolve_rlm_tuning(
-        demand_armed,
-        tick_hz,
-        boot_ticks_p99,
-        settle_ticks,
-    );
+    let (rlm, _) = vd_bins::realm_budget(&env, demand_armed, tick_hz)?;
     // THE WORLD, from the SAME scale the shards boot. This was hardcoded to walk-scale, so a visual-scale
     // cluster placed its logins by the geometry of a different universe than the one it then simulated.
     // THE SAME world the shards build — not "the same function with whatever value each was handed",
@@ -173,6 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         demand_ttl_ticks: rlm.demand_ttl_ticks,
         bootstrap_ttl_ticks: SeedInjectorConfig::bootstrap_ttl_from_rlm(
             rlm.launch_ttl_ticks,
+            rlm.stop_ttl_ticks,
             rlm.demand_ttl_ticks,
         ),
     };

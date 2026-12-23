@@ -56,6 +56,7 @@ fn g_reap_owned_the_launchers_reaper_leaves_a_key_that_a_live_hand_over_owns() {
     world.insert_resource(DirectoryRes(DirectoryCore::new(DirectoryTuning::default())));
     world.insert_resource(SagaRuntimeRes::with_tuning(SagaTuning::default()));
     world.insert_resource(crate::orchestrator::DynamicClockPeers::default());
+    world.insert_resource(crate::peer_book::PeerBook::default());
     world.insert_resource(OutboundBox::default());
     world.insert_resource(RlmReconcilerRes::new(
         RlmTuning::cloud(20),
@@ -147,6 +148,14 @@ fn retired_run(thing: &Thing, dead: &[NodeId]) -> (Firsts, Option<(AuthorityRef,
 /// the galaxy died with that pod. No message can reach that computer, so no death is ever seen on the wire. The
 /// launcher's word that the computer is gone ends the wait: about 1.6 s later System 7 lands the player again from its
 /// bytes.
+///
+/// ★ AMENDED by F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): the process ENDED here, so the deadline at
+/// t0 + 8 reads the word itself and latches nothing; the budget starts at that deadline as before, and each tick above is
+/// the same.
+///
+/// ★ CORRECTED by F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (d)): the orchestrator forgets a computer whose
+/// end it heard, so neither the promote nor the order to demote leaves toward it any more (before: at t0 + 8 and t0 +
+/// 32). The re-home and the head are the same.
 #[test]
 fn g_retired_death_a_hand_over_reads_the_launchers_word() {
     for thing in [player(), hull()] {
@@ -154,9 +163,9 @@ fn g_retired_death_a_hand_over_reads_the_launchers_word() {
             retired_run(&thing, &[DEST]),
             (
                 Firsts {
-                    promote: Some(8),
+                    promote: None,
                     rehome: Some(32),
-                    demote: Some(32),
+                    demote: None,
                 },
                 Some((AuthorityRef::Shard(SOURCE), Fence(3)))
             ),
@@ -167,7 +176,7 @@ fn g_retired_death_a_hand_over_reads_the_launchers_word() {
             retired_run(&thing, &[SOURCE, DEST]),
             (
                 Firsts {
-                    promote: Some(8),
+                    promote: None,
                     rehome: None,
                     demote: None,
                 },
@@ -394,6 +403,9 @@ fn g_index_the_index_follows_each_start_and_end_of_a_hand_over() {
 /// **Example.** The galaxy's computer died with the cloud's pod after a player's crossing into the galaxy committed. The
 /// hand-over waits about 7.6 s, as it waits for a death that a run of notices latched, then System 7 lands the player
 /// from its bytes.
+///
+/// ★ AMENDED by F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): this is the reading of a node whose STOP is
+/// ordered and whose process still closes. A process that ended waits for no horizon (G-ENDED-PARTY, [`ended`](super::ended)).
 #[test]
 fn g_retired_horizon_the_launchers_word_waits_for_the_reassign_horizon() {
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
@@ -442,6 +454,7 @@ fn g_retired_horizon_the_launchers_word_waits_for_the_reassign_horizon() {
             EpochId(1),
             UniverseTick(t),
             &|node| node == DEST,
+            &|_node| false,
         );
         promotes.extend(flows_to_node(&outbox, DEST).contains(&promote).then_some(t));
         rehomes.extend(

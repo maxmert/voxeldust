@@ -8,7 +8,7 @@ use std::sync::Arc;
 use vd_io_prod::admin::MeshMetrics;
 use vd_io_prod::mesh::{MeshConfig, spawn_mesh};
 use vd_io_prod::runtime::{EnvConfig, TickPacer};
-use vd_io_prod::store::{RedbStore, StoreTuning};
+use vd_io_prod::store::{RedbStore, RefusedRows, StoreError, StoreTuning};
 use vd_io_prod::trust::ClusterTrust;
 use vd_node::app::{NodeConfig, TickPrologue, build_app};
 use vd_node::orchestrator::{OrchestratorConfig, admin_snapshot, register_orchestrator_with_store};
@@ -22,40 +22,70 @@ use vd_core::{Fence, UniverseTick};
 #[cfg(feature = "store-test-hooks")]
 use vd_node::orchestrator::DirectoryRes;
 use vd_sim::capability::NodeKind;
+use vd_sim::io::Store as _;
 #[cfg(feature = "store-test-hooks")]
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey};
 
-/// Stop the children recorded in a launch ledger we have REFUSED to open.
-///
-/// Reads the refused file through the narrow read-only door and signals each recorded process group.
-/// Returns how many were signalled — zero means the rows could not be decoded, which is a real answer
-/// and is reported as such rather than as success.
-///
-/// Nothing here adopts anything: no store is opened, nothing is written, and the refusal that brought us
-/// here still stands.
-fn reap_refused_children(ledger: &std::path::Path) -> usize {
-    let Ok(rows) = vd_io_prod::store::scan_refused_for_reaping(
-        ledger,
-        &vd_node::saga_runtime::rlm_launch_prefix(),
-    ) else {
-        return 0;
-    };
-    let mut reaped = 0usize;
-    for (_k, v) in rows {
-        let Ok(intent) = postcard::from_bytes::<vd_node::rlm_spawn::LaunchIntent>(&v) else {
-            continue; // a row we cannot read cannot name a child — counted by its absence
-        };
-        if let Some(pid) = intent.pid {
-            vd_bins::signal_group(pid, "KILL");
-            reaped += 1;
+/// ★ THE SHARDS OF A STORE THAT THIS ORCHESTRATOR DOES NOT TAKE (the step 1 plan's §3.116 item 8). One rule for its two
+/// stores: a refusal deletes nothing and leaves the shards, and a wipe ends them first.
+struct OldWorld {
+    /// The launched shards' folder.
+    workdir: PathBuf,
+    /// The host that they bind.
+    host: std::net::Ipv4Addr,
+    times: vd_bins::proc_launch::StopTimes,
+}
+
+impl OldWorld {
+    /// A refused store is about to be deleted, because the operator allows a new world. The shards that the two stores name
+    /// (`copies`), and each other shard that runs from the folder, end first: nothing would name them after the wipe, and
+    /// they would hold their ports and their realms' stores for ever. Where the end of one is not certain, the new world does
+    /// not begin.
+    fn end(&self, copies: &[RefusedRows]) -> Result<(), StoreError> {
+        let stopped = vd_bins::proc_launch::stop_every_shard(
+            &self.workdir,
+            self.host,
+            vd_bins::launched::SHARD_PROGRAM,
+            copies,
+            self.times,
+        );
+        tracing::warn!(
+            ?stopped,
+            "a new world begins here: each shard of the old one was asked to stop"
+        );
+        if stopped.left.is_empty() {
+            return Ok(());
         }
+        Err(StoreError::Open(format!(
+            "the end of the old world's shard(s) {:?} (the node, the process number) is not certain. Nothing is deleted. \
+             End them by hand, then start again",
+            stopped.left
+        )))
     }
-    reaped
+
+    /// The store is refused and stays. So do its shards: they pause with their players, and an orchestrator of their own
+    /// world finds them again (ruling PH52: "With players we should not kill shard").
+    ///
+    /// **Example.** The operator starts yesterday's build by mistake. The home planet's players wait, and today's build finds
+    /// the planet's shard and goes on.
+    fn stays(&self, error: &StoreError) {
+        tracing::error!(
+            %error,
+            shards = ?vd_bins::proc_launch::running_shards(&self.workdir),
+            "REFUSING to start. Nothing is deleted, and the `shards` (the node, the process number) run on: an orchestrator \
+             of their own world finds them again"
+        );
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::init_tracing();
     let env = EnvConfig::from_process_env();
+    // This process holds one open file for each shard that it starts, so the shell's own limit is no bound for a cluster.
+    match vd_bins::raise_open_files() {
+        Ok(files) => tracing::info!(files, "the limit of open files"),
+        Err(error) => tracing::warn!(%error, "each shard needs one open file here"),
+    }
     // Cloud-ready k3d Slice 2: run the footgun preflight FIRST — before ANY durable action (the M3 boot-counter
     // increment inside resolve_process_incarnation, the store open). DevTest = a no-op passthrough; Cloud fails
     // LOUD on an ephemeral escape / a manual VD_PROCESS_INCARNATION / a missing-or-under-temp VD_STORE_DURABLE_
@@ -71,18 +101,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     let trust = ClusterTrust::from_der_dir(std::path::Path::new(&env.string("VD_TRUST_DIR")?))?;
+    // D-3 lease-liveness config (cloud-ready k3d Slice 2): ONE resolution (HR3) for this `profile`. DevTest =
+    // the INERT defaults (byte-identical to before — dev/test/in-process rigs unbroken); Cloud = the DERIVED
+    // active split-brain set (`DirectoryTuning::cloud` + `LivenessTuning::cloud`, whose window dominates the
+    // confirmed-dead run) + the inert-D-3 rejection. `resolve_d3` runs `directory.validate` +
+    // `liveness.validate` + `validate_against` (the R-4c cross-check, against the SAME DEFAULT redial backoff
+    // the mesh dials with — now shared consts, so `mesh_cfg`'s values equal them) + `validate_self_fence_cadence`
+    // internally — those individual validates MOVED there. `profile` was resolved by `enforce_cloud_preflight`
+    // at the top (before any durable action). ★ F8-15a: it stands before the mesh, because the leases say how long a
+    // silent link lives.
+    let tick_hz: u32 = env.parse("VD_TICK_HZ")?;
+    let d3 = vd_io_prod::boot::resolve_d3(
+        &env,
+        profile,
+        vd_io_prod::boot::NodeRole::Orchestrator,
+        tick_hz,
+    )
+    .map_err(|e| e.to_string())?;
+    let directory = d3.directory;
+    let liveness = d3.liveness;
     // Named so R-4c can cross-validate the SAME transport redial backoff the mesh runs with (below).
-    let mesh_cfg = MeshConfig::new(
-        local,
-        env.parse("VD_BIND")?,
-        env.peer_book("VD_PEERS")?,
-        env.parse("VD_OUTBOUND_CAP")?,
-        // R-2b: per-process incarnation stamped on reliable frames (default 0; R-6 durable counter).
-        // R-6a: the DURABLE MONOTONE process incarnation (VD_PROCESS_INCARNATION explicit wins for dev/test;
-        // else the VD_BOOT_STATE_DIR boot-counter that survives a CrashLoop / clock rewind).
-        vd_bins::resolve_process_incarnation(&env)?,
-        vd_bins::world_generation(),
-    );
+    let mesh_cfg = MeshConfig {
+        idle_timeout: d3.link_idle,
+        ..MeshConfig::new(
+            local,
+            env.parse("VD_BIND")?,
+            env.peer_book("VD_PEERS")?,
+            env.parse("VD_OUTBOUND_CAP")?,
+            // R-2b: per-process incarnation stamped on reliable frames (default 0; R-6 durable counter).
+            // R-6a: the DURABLE MONOTONE process incarnation (VD_PROCESS_INCARNATION explicit wins for dev/test;
+            // else the VD_BOOT_STATE_DIR boot-counter that survives a CrashLoop / clock rewind).
+            vd_bins::resolve_process_incarnation(&env)?,
+            vd_bins::world_generation(),
+        )
+    };
     // R-4d M4: RETAIN the MeshControl (was discarded) so the admin `/metrics` endpoint can read
     // the live mesh reliability counters (`MeshControl::stats()` — a pure atomic load off the hot path).
     // R-6d3a: `spawn_mesh` takes an optional durable outbox; the orchestrator wires `None` — its saga flows
@@ -98,6 +150,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transport,
     );
     let (world, schedule) = node.parts_mut();
+    // ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (b)): this node's own mesh answers for the computers that
+    // the operator started. The launcher answers for those that it started itself.
+    let addresses = Arc::clone(&control);
+    world.insert_resource(vd_node::orchestrator::BookedAddresses(Box::new(
+        move |node| addresses.booked_address(node),
+    )));
     // Slice 2a saga deadline budget: defaults to the documented dev values, overridable per
     // deployment per the false-timeout formula (a present-but-bad value fails loud). `validate`
     // rejects a 0 / abort-below-redrive override at boot — LOUD config error, never a silent
@@ -113,24 +171,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?,
     };
     saga.validate()?;
-    // D-3 lease-liveness config (cloud-ready k3d Slice 2): ONE resolution (HR3) for this `profile`. DevTest =
-    // the INERT defaults (byte-identical to before — dev/test/in-process rigs unbroken); Cloud = the DERIVED
-    // active split-brain set (`DirectoryTuning::cloud` + `LivenessTuning::cloud`, whose window dominates the
-    // confirmed-dead run) + the inert-D-3 rejection. `resolve_d3` runs `directory.validate` +
-    // `liveness.validate` + `validate_against` (the R-4c cross-check, against the SAME DEFAULT redial backoff
-    // the mesh dials with — now shared consts, so `mesh_cfg`'s values equal them) + `validate_self_fence_cadence`
-    // internally — those individual validates MOVED there. `profile` was resolved by `enforce_cloud_preflight`
-    // at the top (before any durable action).
-    let tick_hz: u32 = env.parse("VD_TICK_HZ")?;
-    let d3 = vd_io_prod::boot::resolve_d3(
-        &env,
-        profile,
-        vd_io_prod::boot::NodeRole::Orchestrator,
-        tick_hz,
-    )
-    .map_err(|e| e.to_string())?;
-    let directory = d3.directory;
-    let liveness = d3.liveness;
     // D-6 Slice D: the DURABLE redb Store (Store A — directory + saga WAL + clock ceiling). HR1: durable
     // state lives on a PERSISTENT volume keyed by path, NEVER under /tmp (the old /tmp/{shard_id} data-loss
     // bug). VD_STORE_PATH is REQUIRED (no silent in-memory fallback) and a temp path is REJECTED LOUD at
@@ -219,10 +259,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // file and starts a new world here; unset (the default) the refusal simply stands. It is named in
     // the refusal's own message, so an operator reading a log has the next step in front of them.
     let allow_genesis = vd_bins::parse_bool_env(&env, "VD_STORE_ALLOW_GENESIS")?;
-    let (store, durability) =
-        vd_io_prod::store::open_allowing_genesis(&store_path, allow_genesis, |p| {
-            RedbStore::open(p, store_tuning.clone(), store_stamp)
-        })?;
+    // The host that a launched shard binds, and the realm manager's times: a wipe below needs both to end the old world's
+    // shards first.
+    let launch_store_path = store_path.with_file_name(vd_bins::LAUNCH_STORE_NAME);
+    let fork_host: std::net::Ipv4Addr = env.parse_or(
+        "VD_RLM_BIND_HOST",
+        vd_node::rlm_spawn::SpawnTuning::dev().bind_host,
+    )?;
+    let demand = vd_bins::parse_bool_env(&env, "VD_DEMAND")?;
+    let (rlm, stop_times) = vd_bins::realm_budget(&env, demand, tick_hz)?;
+    let old_world = OldWorld {
+        workdir: vd_bins::realm_workdir(&launch_store_path),
+        host: fork_host,
+        times: stop_times,
+    };
+    let (mut store, durability) = vd_io_prod::store::open_or_wipe(
+        &store_path,
+        allow_genesis,
+        || {
+            old_world.end(&[
+                vd_bins::launch_rows_of_any_world(&launch_store_path)?,
+                vd_bins::launch_rows_of_any_world(&store_path)?,
+            ])
+        },
+        |p| RedbStore::open(p, store_tuning.clone(), store_stamp),
+    )
+    .inspect_err(|error| old_world.stays(error))?;
     // The Store is now durable. THE DURABLE OUTBOX HAS LANDED, so this line states what is true now,
     // not what was owed: the transport is at-least-once for a source that stays up (R-1..R-5 + M3), and a
     // shard's producer-less flows now survive the shard's own crash through its durable outbox (R-6d —
@@ -244,17 +306,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the depth-1 D-6 writer core). 5f arms `RlmTuning` + adds the `--demand` launcher that assembles the
     // COMPLETE shard boot-env; the anchors here are the subset the orchestrator's own env carries (unused
     // while inert — the 5e kill-9 gate builds its own full anchors).
-    let launch_store_path = store_path.with_file_name(vd_bins::LAUNCH_STORE_NAME);
+    //
+    // ★ The main store holds a second copy of each launch record, written in the tick's own commit (the step 1 plan's
+    // §3.116 item 8), so a lost `launch.redb` gives up no running shard.
     vd_io_prod::boot::check_durable_path(&launch_store_path, durable_root.as_deref(), ephemeral_ok)
         .map_err(|e| e.to_string())?;
     // The launch ledger is low-write-rate (one write-ahead + one confirm per spawn), so the default writer
     // channel depth suffices — no need to mirror the saga WAL's tuned depth.
     //
     // RLM 5e-5 kill-9 gate (store-test-hooks, ABSENT from release): `VD_RLM_TEST_LAUNCH_PAUSE` parks the
-    // launch.redb writer just before it fsyncs the FIRST batch carrying a launch-intent key (the v1
-    // write-ahead) and drops a `.paused` marker. `spawn_realm` blocks in `flush()` — which sits STRICTLY
-    // before `backend.launch()` — so the test can SIGKILL in the pre-fork window: no child forks, and the
-    // v1 batch is not durable, so rehydrate is clean (no orphan, no F2 id-reuse).
+    // launch.redb writer just before it fsyncs the FIRST batch carrying a launch-intent key (the
+    // write-ahead record) and drops a `.paused` marker. A start leaves only when the disk has its record (F8-14b), so
+    // the test can SIGKILL in the pre-fork window: no child forks, and the batch is not durable, so rehydrate is clean
+    // (no orphan, no F2 id-reuse).
     #[cfg(feature = "store-test-hooks")]
     let launch_tuning = if vd_bins::parse_bool_env(&env, "VD_RLM_TEST_LAUNCH_PAUSE")? {
         StoreTuning {
@@ -267,59 +331,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(feature = "store-test-hooks"))]
     let launch_tuning = StoreTuning::default();
-    // ★ THE LAUNCH LEDGER'S REFUSAL IS NOT LIKE THE OTHERS, and this is the whole reason it is called
-    // out here rather than sharing the line above.
-    //
-    // Children are started into their OWN process group and are NOT killed when this process drops them.
-    // This ledger is the only record of which ones exist. So an orchestrator that refuses to open it and
-    // exits ORPHANS every shard it ever started — they keep running, keep holding their ports, and
-    // nothing left alive knows they are there.
-    //
-    // Refusing is still right; exiting silently is not. The refusal is therefore reported with what an
-    // operator must do about the children, and the reaping half is owed with the supervisor work in this
-    // same slice — it is NOT done by this line, and saying so here is cheaper than discovering it during
-    // an incident.
     let launch_stamp = vd_bins::durable_stamp(
         &env,
         vd_core::store_stamp::StoreRole::LaunchLedger,
         vd_core::EpochId(0),
     )?;
-    let (launch_store, _launch_durability) = match vd_io_prod::store::open_allowing_genesis(
+    let (launch_store, launch_durability) = vd_io_prod::store::open_or_wipe(
         &launch_store_path,
         allow_genesis,
+        || {
+            old_world.end(&[
+                vd_bins::launch_rows_of_any_world(&launch_store_path)?,
+                store
+                    .scan(&vd_node::saga_runtime::rlm_launch_prefix())
+                    .into_iter()
+                    .map(|(key, row)| (key, row.to_vec()))
+                    .collect(),
+            ])
+        },
         |p| RedbStore::open(p, launch_tuning.clone(), launch_stamp),
-    ) {
-        Ok(v) => v,
-        Err(e) => {
-            // THE REFUSAL STANDS — nothing is adopted and this process still exits. But it does NOT
-            // exit leaving orphans behind: children run in their own process group and are not killed
-            // when this process drops them, and this ledger is the only record of which ones exist. So
-            // they are reaped on the way out, from a narrow read-only look at the very file we refuse.
-            //
-            // Best effort, and honest about it: if the rows cannot be decoded either, the count is zero
-            // and the operator is told to stop them by hand. A file whose shape is genuinely unknown
-            // cannot name its children, and pretending otherwise would be worse than saying so.
-            let reaped = reap_refused_children(&launch_store_path);
-            tracing::error!(
-                error = %e,
-                ledger = %launch_store_path.display(),
-                reaped,
-                "REFUSING the launch ledger. Any shard recorded in it has been stopped on the way out. \
-                 If `reaped` is zero and shards are still running, the ledger could not be decoded \
-                 either — stop them by hand, or the next boot will collide with their ports."
-            );
-            return Err(e.into());
-        }
-    };
+    )
+    .inspect_err(|error| old_world.stays(error))?;
     // RLM 5f — ARM the reconciler when `--demand` (VD_DEMAND) is set; otherwise the fully-INERT default
     // (byte-identical boot). ONE value selection on `OrchestratorConfig.rlm` (HR3 — not a per-kind fork).
     // `VD_DEMAND` XOR `VD_STATIC_FOREST` fail-loud: an armed sweep would reap the pre-spawned static-forest
-    // heads (they have no demand cell), so the two boot modes are mutually exclusive. `VD_BOOT_TICKS_P99`
-    // floors the launch-TTL so a slow real fork is never re-spun mid-boot (default 0 ⇒ the ~3s cloud
-    // default; 5f-4 bakes the measured value). `settle` is a small post-boot margin (default 0). `validate`
-    // rejects a mis-ordered budget LOUD at boot, mirroring `saga.validate()?` above. Resolved HERE, ahead of
-    // the child spawn-env below, because the hand-off budget that env carries needs it.
-    let demand = vd_bins::parse_bool_env(&env, "VD_DEMAND")?;
+    // heads (they have no demand cell), so the two boot modes are mutually exclusive. The times came from
+    // `realm_budget` above (`VD_BOOT_TICKS_P99` and its siblings, the gateway reads the same). `validate`
+    // rejects a mis-ordered budget LOUD at boot, mirroring `saga.validate()?` above.
     let static_forest = vd_bins::parse_bool_env(&env, "VD_STATIC_FOREST")?;
     if demand & static_forest {
         return Err(
@@ -328,10 +366,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
-    let boot_ticks_p99: u64 = env.parse_or("VD_BOOT_TICKS_P99", 0)?;
-    let settle_ticks: u64 = env.parse_or("VD_REALM_SETTLE_TICKS", 0)?;
-    let rlm =
-        vd_node::rlm_runtime::resolve_rlm_tuning(demand, tick_hz, boot_ticks_p99, settle_ticks);
     rlm.validate().map_err(|e| e.to_string())?;
     // RLM 5f — the env a demand-spawned shard inherits (single-sourced + unit-tested in vd_bins). Each key
     // is carried only if present + non-empty ⇒ byte-identical child env; the set is unused while inert.
@@ -348,10 +382,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ANCESTOR closure is computed per-spawn by SpawnCore; only these static anchors are held here.
     // ★ Booked at the address a child can DIAL: in a pod this orchestrator binds every interface, so
     // its children dial the fork host (the pod's IP, the same `VD_RLM_BIND_HOST` the shards bind).
-    let fork_host: std::net::Ipv4Addr = env.parse_or(
-        "VD_RLM_BIND_HOST",
-        vd_node::rlm_spawn::SpawnTuning::dev().bind_host,
-    )?;
     let mut anchor_peers: Vec<(vd_core::NodeId, std::net::SocketAddr)> = vec![(
         local,
         vd_bins::reachable_at(env.parse("VD_BIND")?, fork_host),
@@ -362,30 +392,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = vd_bins::proc_launch::ProcLaunchBackend::new(
         Arc::clone(&control),
         vd_bins::proc_launch::ProcSpawnTuning {
-            exe: "vd-shard",
-            workdir: store_path.with_file_name("realm-logs"),
-            // Operational param (env-overridable, ONE default) — the SIGTERM→SIGKILL teardown grace.
-            drain_grace: std::time::Duration::from_millis(
-                env.parse_or("VD_REALM_DRAIN_GRACE_MS", 3_000)?,
-            ),
+            exe: vd_bins::launched::SHARD_PROGRAM,
+            workdir: old_world.workdir,
+            host: fork_host,
+            stop: stop_times,
             anchors: spawn_anchors,
-            // RLM 5e-4 adopted-orphan liveness (env-overridable, ONE default each): the slow cookie-probe
-            // cadence + the bounded probe read timeout, so a rehydrated survivor's `/whoami` guard never
-            // storms or stalls the reconcile sweep.
-            orphan_probe_interval: std::time::Duration::from_millis(
-                env.parse_or("VD_REALM_ORPHAN_PROBE_MS", 1_000)?,
-            ),
-            probe_timeout: std::time::Duration::from_millis(
-                env.parse_or("VD_REALM_PROBE_TIMEOUT_MS", 500)?,
-            ),
         },
+    )?;
+    // ★ F8-14b: the ledger with the one question that the tick may ask its disk: is the last commit written? It fails
+    // loud where the ledger's writer died, as the main store's barrier does.
+    let launch_store = vd_node::rlm_spawn::LaunchStore::new(
+        Box::new(launch_store),
+        Box::new(move || launch_durability.all_on_disk()),
     );
-    // RLM 5f-4g: the F2 allocator's id base + port band — real operational params (env-overridable, ONE
-    // default each = the `dev()` single-host loopback bases). A demand LAUNCHER passes the orchestrator its
-    // per-slot band (`VD_RLM_FIRST_PORT` / `VD_RLM_PORT_LIMIT`, derived from the devproto SlotPorts) so each
-    // slot's monotone allocator stays inside its own reserved ports; unset, the whole-u16-space `dev()`
-    // default applies (byte-identical to pre-5f-4g). This is NOT a shard-kind fork — the same knobs configure
-    // every orchestrator (HR3). The kill-9 subtests set disjoint bands through these same knobs.
+    // RLM 5f-4g: the F2 allocator's id base + port band — real operational params (env-overridable, ONE default each =
+    // the `dev()` single-host loopback bases). A demand LAUNCHER passes the orchestrator its per-slot band
+    // (`VD_RLM_FIRST_PORT` / `VD_RLM_PORT_LIMIT`, derived from the devproto SlotPorts), so the ports of the slot's
+    // shards go round inside its own band (F8-15b); unset, the whole-u16-space `dev()` default applies. This is NOT a
+    // shard-kind fork — the same knobs configure every orchestrator (HR3). The kill-9 subtests set disjoint bands
+    // through these same knobs.
     let dev_tuning = vd_node::rlm_spawn::SpawnTuning::dev();
     let spawn_tuning = vd_node::rlm_spawn::SpawnTuning {
         first_node: env.parse_or("VD_RLM_FIRST_NODE", dev_tuning.first_node)?,
@@ -404,14 +429,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "store-test-hooks")]
     let spawn_core = if vd_bins::parse_bool_env(&env, "VD_RLM_TEST_REHYDRATE_DISABLE")? {
         vd_node::rlm_spawn::SpawnCore::water_only(
-            Box::new(launch_store),
+            launch_store,
+            &mut store,
             backend,
             spawn_tuning,
             anchor_peers,
         )
     } else {
         vd_node::rlm_spawn::SpawnCore::new(
-            Box::new(launch_store),
+            launch_store,
+            &mut store,
             backend,
             spawn_tuning,
             anchor_peers,
@@ -419,14 +446,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(feature = "store-test-hooks"))]
     let spawn_core = vd_node::rlm_spawn::SpawnCore::new(
-        Box::new(launch_store),
+        launch_store,
+        &mut store,
         backend,
         spawn_tuning,
         anchor_peers,
     );
-    // RLM 5e-5 (store-test-hooks): drive ONE real spawn over launch.redb at boot — the reconciler is inert,
-    // so the kill-9 gate needs this hook to produce a killable launch. Idempotent by `coord.path()` (a
-    // rehydrated survivor already in the live set is NOT re-spawned — the crash-recovery guard, in the flesh).
+    // RLM 5e-5 (store-test-hooks): ORDER ONE real spawn over launch.redb at boot — the reconciler is inert,
+    // so the kill-9 gate needs this hook to produce a killable launch. The first ticks write its record and start it
+    // (F8-14b). Idempotent by `coord.path()` (a rehydrated survivor already in the live set is NOT re-spawned — the
+    // crash-recovery guard, in the flesh).
     #[cfg(feature = "store-test-hooks")]
     if let Some(hex) = env
         .string("VD_RLM_TEST_SPAWN_COORD")
@@ -587,6 +616,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dir.0
                     .grant(*key, AuthorityRef::Shard(SHARD), Fence(1), UniverseTick(0));
                 sentinel_injected = true;
+                // ★ The next tick waits for the paused writer for ever, so it answers no reader. The view of this tick
+                // is the last one, and the crash test reads both grants from it (since F8-9 a view is built on an ask
+                // only).
+                cell.ask();
             }
         }
         // Advance: run this tick's schedule (commit() submits this tick's batch); park its seq for next tick.

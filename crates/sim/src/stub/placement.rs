@@ -147,7 +147,8 @@ pub(crate) fn step_children(
 ///
 /// **Example.** A hull leaves a station's realm and falls into the home planet's realm. The planet's shard adopts the
 /// hull's record of tick 96 in its inbound of tick 100. This system takes the hull four steps on by the planet's field and
-/// turn, and the berth row stores where the hull is at tick 100.
+/// turn, and the berth row stores where the hull is at tick 100. ★ F8-13: the rows of all the hulls that came in in one
+/// tick reach the store in one commit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn live_arrivals(
     config: Res<StubConfig>,
@@ -155,7 +156,8 @@ pub(crate) fn live_arrivals(
     mut regions: ResMut<RealmRegions>,
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
     mut standing: ResMut<crate::stub::stand::Standing>,
-    exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
+    // ★ F8-13: mutable for the berth row that this life writes last (`BerthsWritten`).
+    mut exterior: ResMut<crate::stub::realm_head::ExteriorAuthority>,
     mut store: ResMut<crate::stub::exterior::RealmStore>,
     mut stats: ResMut<StubStats>,
     (field, turn, level, ground, _, medium): RealmFacts,
@@ -182,6 +184,7 @@ pub(crate) fn live_arrivals(
         u64::from(super::placement_window_ticks(&config)),
         &|child, state| place_of(&regions, ground, child, state),
     );
+    let mut staged = false;
     for arrival in caught {
         arrival.gap.count(&mut stats);
         let Some(motion) = driven.motion_of(arrival.child) else {
@@ -192,13 +195,23 @@ pub(crate) fn live_arrivals(
         } else {
             regions.arrived_at(arrival.child, motion.place(), motion.orient());
         }
-        if let (Some(region), Some(&fence)) = (
-            regions.direct_child(config.realm, arrival.child),
-            exterior.0.get(&arrival.child),
-        ) {
-            crate::stub::exterior::put_berth(&mut store, arrival.child, &motion, region, fence);
+        // A child whose lease was lost in this drain keeps its row owed: its next lease writes it (F8-13; the step 1
+        // plan's §3.114 item 9 (h)).
+        let crate::stub::realm_head::ExteriorAuthority(leases, _, written) = &mut *exterior;
+        if let Some(&fence) = leases.get(&arrival.child) {
+            crate::stub::exterior::put_berth(
+                arrival.child,
+                fence,
+                config.realm,
+                (&driven, &regions),
+                &mut store,
+                written,
+                &mut staged,
+            );
         }
     }
+    // ★ F8-13 (§3.114 item 9 (i)): one commit for all the hulls that came in in this tick.
+    crate::stub::exterior::commit_staged_berths(&mut store, staged);
 }
 
 /// WHAT THIS REALM IS MADE OF, for the children flying inside it (D-MOVE-1 M2a: *"the realm holds its

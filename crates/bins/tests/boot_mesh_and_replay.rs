@@ -48,8 +48,13 @@ fn boot_mesh_and_replay_wires_a_live_outbox_and_returns() {
 
     // THE Some-path glue: open + wrap + spawn_mesh(Some) + replay (empty ⇒ no-op) + return. If the glue
     // mis-ordered replay after build_app, passed `None`, or hung, this would fail/hang.
-    let (transport, control) =
-        boot_mesh_and_replay(&env, rt.handle(), &trust).expect("boot with a live outbox");
+    let (transport, control) = boot_mesh_and_replay(
+        &env,
+        rt.handle(),
+        &trust,
+        vd_io_prod::mesh::DEFAULT_IDLE_TIMEOUT,
+    )
+    .expect("boot with a live outbox");
     assert!(
         outbox_path.exists(),
         "the durable outbox was opened by the glue"
@@ -61,6 +66,6 @@ fn boot_mesh_and_replay_wires_a_live_outbox_and_returns() {
     );
 
     drop((transport, control));
-    drop(rt); // stop the peer-writer tasks so the outbox store writer joins + releases the file
+    drop(rt); // stop the lanes' tasks so the outbox store writer joins + releases the file
     let _ = std::fs::remove_file(&outbox_path);
 }

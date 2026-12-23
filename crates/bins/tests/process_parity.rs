@@ -21,7 +21,7 @@ use vd_core::{AccountId, EntityId, EpochId, NodeId, SessionId, TickId};
 use vd_devproto::CLIENT_NODE_BASE;
 use vd_io_prod::mesh::{MeshConfig, MeshTransport, spawn_mesh};
 use vd_io_prod::runtime::TickPacer;
-use vd_io_prod::trust::ClusterTrust;
+use vd_io_prod::trust::{ClusterTrust, LinkRole};
 use vd_sim::io::{Inbound, MsgClass, Transport};
 use vd_wire::channels::{
     ClientControlMsg, EventMsg, FrameOrder, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
@@ -155,7 +155,8 @@ impl ProcessClient {
                 Inbound::Wire { from, class, bytes } => {
                     assert_eq!(from, GATEWAY, "one connection target, ever");
                     match class {
-                        MsgClass::Control => self.on_control(&bytes),
+                        // The game's words, and the ground on a lane of its own (F8-15a): one message type.
+                        MsgClass::Control | MsgClass::Bulk => self.on_control(&bytes),
                         MsgClass::Snapshot => self.on_snapshot(&bytes),
                         // THE REALM LANE — where a star system's children are, this tick. The
                         // mechanism is ESTABLISHED (audit :774 — this arm used to tolerate the lane
@@ -187,6 +188,8 @@ impl ProcessClient {
                 Inbound::PeerReset { .. } => {
                     // The gateway never restarts in this test; present for Inbound exhaustiveness.
                 }
+                // The gateway is up now, after an early frame that did not reach it.
+                Inbound::NodeReachable { .. } => {}
             }
         }
         self.tick += 1;
@@ -422,14 +425,17 @@ fn p1_parity_real_binaries_over_quic() {
         let (t, _c) = spawn_mesh(
             rt.handle(),
             &trust,
-            &MeshConfig::new(
-                id,
-                bind,
-                client_book.clone(),
-                64,
-                0,
-                vd_bins::world_generation(),
-            ),
+            &MeshConfig {
+                role: LinkRole::Client,
+                ..MeshConfig::new(
+                    id,
+                    bind,
+                    client_book.clone(),
+                    64,
+                    0,
+                    vd_bins::world_generation(),
+                )
+            },
             None,
         )
         .expect("client mesh");
@@ -481,7 +487,18 @@ fn p1_parity_real_binaries_over_quic() {
         world_census > 0,
         "this shard states stars, or the gate is vacuous"
     );
-    let spawn_pos = vd_core::pose::LatticePos::from_metres(spawn_m, vd_core::pose::Tier::Fine);
+    // ★ AS THE RECORD HOLDS IT (the physics track's S1.6, ruling PH19): the law writes a player's place on the record's
+    // grid of one micrometre at each step, so a player that stands still stands at the world's spawn written once on
+    // that grid, and it stays there bit for bit.
+    let spawn_pos = vd_core::law::MotionRecord::write(
+        vd_core::pose::LatticePos::from_metres(spawn_m, vd_core::pose::Tier::Fine),
+        vd_core::glam::DVec3::ZERO,
+        vd_core::glam::DQuat::IDENTITY,
+        vd_core::glam::DVec3::ZERO,
+        vd_core::pose::Tier::Fine,
+        0,
+    )
+    .place();
 
     // ---- drive the scenario at real tick rate --------------------------------
     let started = Instant::now();
@@ -614,7 +631,7 @@ fn p1_parity_real_binaries_over_quic() {
     assert_eq!(
         idle.poses[&idle_own].pos, spawn_pos,
         "the idle dot never moved: it must still sit exactly where THE world's own login standoff \
-         put it ({spawn_m:?} m, the T2 spawn clearing)",
+         put it, on the record's grid ({spawn_m:?} m, the T2 spawn clearing)",
     );
     // THE REALM LANE, measured (audit :774): the home System shard authors per-tick rows for every
     // one of its movers and the gateway fans them to every subscribed session — so by convergence

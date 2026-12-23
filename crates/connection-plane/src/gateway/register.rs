@@ -17,7 +17,7 @@ use super::{
 };
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
 use vd_sim::io::{Inbound, MsgClass};
-use vd_sim::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
+use vd_sim::runtime::{ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox};
 use vd_wire::intershard::InterShardFlow;
 
 /// Install the gateway's systems and resources onto a node's world and schedule.
@@ -40,6 +40,7 @@ pub fn register_gateway(
     schedule.add_systems(
         (
             process_gateway_inbound,
+            forget_ended_shards,
             self_fence_lapsed_sessions,
             // RLM 5f-3d: the bounded dynamic-home bootstrap reaper. AFTER `process_gateway_inbound` so a
             // home head (or a `SessionAttached`) applied THIS tick pre-empts a spurious expiry — the same
@@ -65,6 +66,17 @@ pub fn register_gateway(
         )
             .chain(),
     );
+}
+
+/// ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (c)): the greeting of a shard that ended goes. It stands
+/// behind the inbound pass, because the last greeting of that shard can come in the tick of the word. The word comes
+/// from the launcher that started the shard, so no shard that runs is ever forgotten here.
+///
+/// **Example.** Fifty ships land in an hour, and their computers end. The gateway held their fifty numbers for ever.
+fn forget_ended_shards(ended: Res<EndedPeers>, mut sessions: ResMut<GatewaySessions>) {
+    for node in &ended.0 {
+        let _ = sessions.announced_shards.remove(node);
+    }
 }
 
 /// ---------------------------------------------------------------------------
@@ -95,6 +107,11 @@ fn process_gateway_inbound(
             // THE TRANSPORT'S WORD ON A PEER (2026-09-05, the vanished-client wedge). A dialed-in
             // connection died, or a new process speaks for a node id: if that node holds a session,
             // the session ends. A notice about a shard is not a session fact and changes nothing here.
+            // ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (e)): a client's connection IS its session, so
+            // `ConnectionLost` names a client, and it stands behind the client's last word and before the first word of
+            // the next connection of that client. What is staged toward the client at this place is for nobody, also
+            // where no session stands. Example: a login with a wrong ticket is answered, and the player's link drops in
+            // that tick. The answer must not wait here for the player's next login and end it.
             Inbound::PeerReset { node, cause } => {
                 on_peer_gone(
                     *node,
@@ -104,10 +121,15 @@ fn process_gateway_inbound(
                     &mut stats,
                     &mut outbox,
                 );
+                if *cause == vd_sim::io::PeerResetCause::ConnectionLost {
+                    outbox.forget_peer(*node);
+                }
                 continue;
             }
-            // A reliable frame toward a CLIENT could not be delivered: that client is gone. Toward a
-            // shard it is the saga runtime's business (liveness), not a session's.
+            // A reliable frame toward a CLIENT could not be delivered: that client is gone. Toward a shard it is the
+            // saga runtime's business (liveness), not a session's. The io-prod mesh says it never about a client
+            // (F8-15a): it dials no client, and the end of a client's link is a `PeerReset`. The harness's fabric still
+            // can.
             Inbound::NodeUnreachable { to, .. } => {
                 on_peer_gone(
                     *to,
@@ -119,12 +141,10 @@ fn process_gateway_inbound(
                 );
                 continue;
             }
-            // A local shed says nothing about anybody's liveness. ★ But toward a CLIENT it says a
-            // part may be lost (2026-09-27): the session's artifact serve re-drives.
-            Inbound::SendShed { to, .. } => {
-                super::artifact::note_send_shed(*to, clock.local_tick, &mut sessions, &mut stats);
-                continue;
-            }
+            // A local shed says nothing about anybody's liveness, and a link that stands again is no word of a session.
+            // ★ F8-15a (the step 1 plan's §3.118 item 3 (n)): a full lane sheds nothing any more. What the lane does
+            // not take waits, and the ground's serve asks for room first, so there is nothing to send again.
+            Inbound::SendShed { .. } | Inbound::NodeReachable { .. } => continue,
         };
         // Node-class dispatch (FORK 5): orchestrator → routable-shard → client-fallthrough. The orderING
         // (orchestrator first) keeps a shard NodeId from ever colliding with the orchestrator role; node
@@ -180,15 +200,17 @@ fn process_gateway_inbound(
         } else if matches!(class, MsgClass::Saga) {
             // RLM 5f RG-3: the ONLY non-orchestrator `Saga` frame is a demand-spawned shard's reactive
             // greeting (`ShardPresence`) — a routable shard sends Control/Snapshot/RealmSnapshot and a client
-            // Control/Input, never Saga. It has NO routing effect (the mesh already learned the return
-            // connection below the app seam on this same reliable frame; the gateway makes the shard reachable
-            // by REPLYING over that learned lane). Hoisted ABOVE `is_routable_shard` because a greeting arrives
-            // BEFORE the shard is on the runtime roster (it becomes routable only when a session's home
-            // resolves), so it would otherwise fall to the client arm and be miscounted `undecodable`.
+            // Control/Input, never Saga. It names no route: the gateway asks the orchestrator for the shard's
+            // address when it first has something to say to it. Hoisted ABOVE `is_routable_shard` because a
+            // greeting arrives BEFORE the shard is on the runtime roster (it becomes routable only when a
+            // session's home resolves), so it would otherwise fall to the client arm and be miscounted
+            // `undecodable`.
             on_shard_presence(from, bytes, &mut sessions, &mut stats);
         } else if is_routable_shard(&config, &sessions, from) {
             match class {
-                MsgClass::Control => on_shard_control(
+                // ★ Both lanes carry the same message type (F8-15a): on the Bulk lane come the answers to this
+                // gateway's wants of the ground.
+                MsgClass::Control | MsgClass::Bulk => on_shard_control(
                     from,
                     bytes,
                     &config,

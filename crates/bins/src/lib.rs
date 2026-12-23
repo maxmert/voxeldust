@@ -40,6 +40,9 @@ pub mod drainage_gates;
 // ★ THE GRID'S SCRATCHES, AS NUMBERS (ruling B2 step 3; gate G-GRID): the cone, the rotation and
 // the long-axis histogram that measure what the square grid does to a river and to a lake.
 pub mod grid_bias;
+// ★ THE FILE OF A LAUNCHED SHARD (F8-14b, ruling PH83): its lock says that the shard runs, and the shard writes its number and
+// "closing" into it.
+pub mod launched;
 pub mod proc_launch;
 // ★ THE WASHBOARD'S TWO CURES, AS A WHAT-IF (ruling B10 item 2): the seeded spread of the drain
 // direction (Rho8) and the two-neighbour split (D∞) over a routed state, and the slope-facing reading
@@ -94,7 +97,7 @@ pub mod pixel;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::SigningKey;
 use vd_core::NodeId;
@@ -135,11 +138,24 @@ pub fn install_shutdown_flag_with_health(
     runtime: &tokio::runtime::Handle,
     health: vd_io_prod::probe::HealthCell,
 ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    install_shutdown_flag_and_say(runtime, health, || {})
+}
+
+/// [`install_shutdown_flag_with_health`] for a program that SAYS its stop to somebody (F8-14b: a launched shard writes
+/// "closing" into its own file). `say` runs first, on the signal's own task: a main loop that is in the middle of a long
+/// tick does not delay it.
+#[must_use]
+pub fn install_shutdown_flag_and_say(
+    runtime: &tokio::runtime::Handle,
+    health: vd_io_prod::probe::HealthCell,
+    say: impl FnOnce() + Send + 'static,
+) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     let flag = Arc::new(AtomicBool::new(false));
     let set = Arc::clone(&flag);
     spawn_signal_watcher(runtime, move || {
+        say();
         vd_io_prod::probe::publish_draining(&health);
         set.store(true, Ordering::Relaxed);
     });
@@ -260,8 +276,8 @@ pub const GALAXY_SEED: u64 = 1;
 /// RLM RG-4 — the deterministic port band a [`Demand`](ClusterShape::Demand) cluster mints its
 /// demand-spawned shards' QUIC + probe + admin ports from (`VD_RLM_FIRST_PORT`/`VD_RLM_PORT_LIMIT`). The
 /// spawner mints ports deterministically off `first_port` (the k-th spawn's probe = `first_port + 2k + 1`)
-/// for crash-recovery determinism, so it needs a FIXED band, not OS-assigned ports. Chosen ABOVE the
-/// `rlm_kill9` bands (42000–45000) so the two process-tier test binaries never collide when run in parallel.
+/// for crash-recovery determinism, so it needs a FIXED band, not OS-assigned ports. Chosen BESIDE the
+/// `rlm_kill9` bands (42000–45000 and 46000–48000) so the two process-tier test binaries never collide when run in parallel.
 pub const RLM_DEMAND_FIRST_PORT: u32 = 45_000;
 /// The exclusive upper bound of [`RLM_DEMAND_FIRST_PORT`]'s band (1000 ports ⇒ ~500 demand shards).
 pub const RLM_DEMAND_PORT_LIMIT: u32 = 46_000;
@@ -285,9 +301,9 @@ pub const RLM_DEMAND_PORT_LIMIT: u32 = 46_000;
 ///   source==dest degenerate case never arises).
 /// - [`Demand`](ClusterShape::Demand): RLM RG-4 — orchestrator + gateway ONLY, with NO shard pre-booked. The
 ///   ONLY way a player reaches a world is the armed demand reconciler spinning one up on the fly at login
-///   (`VD_DEMAND=1`, mutually exclusive with the static forest). The gateway reaches that just-spawned shard
-///   with NO pre-booked address via the reactive greeting (RG-0..3). This is the shape the demand-login e2e
-///   (`crates/bins/tests/rlm_demand_login.rs`) stands up.
+///   (`VD_DEMAND=1`, mutually exclusive with the static forest). No book names that just-spawned shard: it
+///   greets the gateway (RG-0..3), and the gateway asks the orchestrator for its address. This is the shape the
+///   demand-login e2e (`crates/bins/tests/rlm_demand_login.rs`) stands up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClusterShape {
     Single,
@@ -1365,23 +1381,6 @@ pub fn durable_stamp(
     ))
 }
 
-/// R-6d3b-2b: THE one node boot sequence shared by `shard.rs` + `gateway.rs` (HR3 — no per-kind fork). It
-/// (1) resolves the process incarnation EXACTLY ONCE (finding C — a second [`resolve_process_incarnation`]
-/// would double-increment the durable BootCounter), (2) opens the durable outbox (`Some` iff `VD_OUTBOX_PATH`
-/// is set) + wraps it as the cloneable `SharedOutbox`, (3) spawns the mesh WITH the sink (the
-/// durable-before-send gate LIVE), then (4) REPLAYS the retained rows BEFORE the transport is handed to
-/// `build_app`. Returns the transport + `MeshControl`; the caller MUST keep the control AND the owning tokio
-/// runtime alive for the whole tick loop (dropping control closes the endpoint; dropping the runtime stops the
-/// peer-writer tasks).
-///
-/// The replay fences on DURABILITY (block A submit), NOT DELIVERY (block C QUIC send) — so it does NOT hang
-/// on peers down at boot; their rows are RETAINED + the R-4a retransmit timer re-drives on reconnect. A poison
-/// or roster-gone row is QUARANTINED (RETAINED + loud-counted) and the boot PROCEEDS (RC-2a) — one bad row
-/// never wedges the node; only a transient wedge (`LaneStuck`/`LaneDead`/`FenceTimeout`) refuses to boot.
-///
-/// # Errors
-/// A bad incarnation source; an unopenable/non-durable outbox path; a `spawn_mesh` failure; or a replay that
-/// hits a transient wedge.
 /// Cloud-ready k3d Slice 2 — the shared shard/gateway D-3 boot step (HR3: ONE place, so the two node bins
 /// cannot drift on the footgun preflight or the derived config). Runs `enforce_cloud_preflight` (fail-loud on
 /// ephemeral escapes / manual incarnation / a bad durable root / the dev auth key) then `resolve_d3`. MUST be
@@ -1448,10 +1447,30 @@ pub fn resolve_admin(env: &EnvConfig) -> Result<Option<SocketAddr>, Box<dyn std:
     Ok(Some(env.parse("VD_ADMIN_ADDR")?))
 }
 
+/// R-6d3b-2b: THE one node boot sequence shared by `shard.rs` + `gateway.rs` (HR3 — no per-kind fork). It
+/// (1) resolves the process incarnation EXACTLY ONCE (finding C — a second [`resolve_process_incarnation`]
+/// would double-increment the durable BootCounter), (2) opens the durable outbox (`Some` iff `VD_OUTBOX_PATH`
+/// is set) + wraps it as the cloneable `SharedOutbox`, (3) spawns the mesh WITH the sink (the
+/// durable-before-send gate LIVE), then (4) REPLAYS the retained rows BEFORE the transport is handed to
+/// `build_app`. Returns the transport + `MeshControl`; the caller MUST keep the control AND the owning tokio
+/// runtime alive for the whole tick loop (dropping control closes the endpoint; dropping the runtime stops the
+/// tasks of the links and their lanes).
+///
+/// The replay fences on DURABILITY (block A submit), NOT DELIVERY (block C QUIC send) — so it does NOT hang
+/// on peers down at boot; their rows are RETAINED, and their lanes send them when a link stands. A poison
+/// or roster-gone row is QUARANTINED (RETAINED + loud-counted) and the boot PROCEEDS (RC-2a) — one bad row
+/// never wedges the node; only a transient wedge (`LaneStuck`/`LaneDead`/`FenceTimeout`) refuses to boot.
+///
+/// # Errors
+/// A bad incarnation source; an unopenable/non-durable outbox path; a `spawn_mesh` failure; or a replay that
+/// hits a transient wedge.
+///
+/// `link_idle`: how long a silent link to another computer lives ([`vd_io_prod::boot::ResolvedD3::link_idle`]).
 pub fn boot_mesh_and_replay(
     env: &EnvConfig,
     runtime: &tokio::runtime::Handle,
     trust: &vd_io_prod::trust::ClusterTrust,
+    link_idle: Duration,
 ) -> Result<
     (
         vd_io_prod::mesh::MeshTransport,
@@ -1474,18 +1493,21 @@ pub fn boot_mesh_and_replay(
     let (mut transport, control) = spawn_mesh(
         runtime,
         trust,
-        &MeshConfig::new(
-            local,
-            env.parse("VD_BIND")?,
-            peers.clone(),
-            env.parse("VD_OUTBOUND_CAP")?,
-            new_incarnation,
-            world_generation(),
-        ),
+        &MeshConfig {
+            idle_timeout: link_idle,
+            ..MeshConfig::new(
+                local,
+                env.parse("VD_BIND")?,
+                peers.clone(),
+                env.parse("VD_OUTBOUND_CAP")?,
+                new_incarnation,
+                world_generation(),
+            )
+        },
         shared.clone(),
     )?;
 
-    // Boot replay BEFORE `build_app` consumes the transport (the peer-writer tasks are already live).
+    // Boot replay BEFORE `build_app` consumes the transport (a lane starts with its first frame).
     if let Some(sh) = shared.as_ref() {
         let counts = vd_io_prod::outbox::replay_outbox(sh, &mut transport, &peers)?;
         if counts.replayed > 0 || counts.quarantined > 0 {
@@ -1627,6 +1649,54 @@ pub fn crossing_redrive_env(saga: &vd_sim::saga::SagaTuning) -> [(&'static str, 
     ]
 }
 
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d) and (e)): THE REALM MANAGER'S TIMES, read once for the two
+/// programs that hold them. The orchestrator decides with them, and the gateway keeps a login waiting by them
+/// (`SeedInjectorConfig::bootstrap_ttl_from_rlm`), so the gateway never gives up a login while the orchestrator still waits
+/// for the shard that closes. The two times of a stop are the launcher's own, and the bound for the stop's word counts
+/// them.
+///
+/// The keys: `VD_BOOT_TICKS_P99` (the MEASURED boot of a shard floors the launch limit; 0: the ~3 s default),
+/// `VD_REALM_SETTLE_TICKS` (a small margin after a boot; 0), `VD_REALM_DRAIN_GRACE_MS` (how long a stopped shard may take
+/// to say that it closes; 3 s) and `VD_REALM_CLOSE_GRACE_MS` (how long it may take to close then; 30 s). The orchestrator
+/// and the gateway must read the same values. Without `demand` the tuning is the INERT default.
+///
+/// # Errors
+/// A key that is present and does not parse.
+pub fn realm_budget(
+    env: &EnvConfig,
+    demand: bool,
+    tick_hz: u32,
+) -> Result<(vd_sim::rlm::RlmTuning, proc_launch::StopTimes), ConfigError> {
+    let stop = stop_times(env)?;
+    let mut rlm = vd_node::rlm_runtime::resolve_rlm_tuning(
+        demand,
+        tick_hz,
+        env.parse_or("VD_BOOT_TICKS_P99", 0)?,
+        env.parse_or("VD_REALM_SETTLE_TICKS", 0)?,
+    );
+    if demand {
+        rlm.stop_ttl_ticks = vd_sim::rlm::stop_ttl_ticks(tick_hz, stop.answer, stop.close);
+    }
+    Ok((rlm, stop))
+}
+
+/// The two times of a stop, as this process's environment states them (the keys: [`realm_budget`]). The orchestrator and
+/// the cluster tool stop a shard by the same two.
+///
+/// # Errors
+/// A key that is present and does not parse.
+pub fn stop_times(env: &EnvConfig) -> Result<proc_launch::StopTimes, ConfigError> {
+    let ms = |key: &str, default: Duration| {
+        let default = u64::try_from(default.as_millis()).unwrap_or(u64::MAX);
+        env.parse_or(key, default).map(Duration::from_millis)
+    };
+    let default = proc_launch::StopTimes::default();
+    Ok(proc_launch::StopTimes {
+        answer: ms("VD_REALM_DRAIN_GRACE_MS", default.answer)?,
+        close: ms("VD_REALM_CLOSE_GRACE_MS", default.close)?,
+    })
+}
+
 /// RLM RG-4: the shard-spawn boot anchors a DEMAND orchestrator carries in its OWN env — the 5 must-parse
 /// params a forked shard consumes inside `spawn_realm` (a shard refuses to boot without them). The
 /// orchestrator's [`spawn_anchors_from_env`] harvest forwards each to every demand-spawned child. In a static
@@ -1667,8 +1737,8 @@ pub fn static_handoff_hold_env(p: &DevClusterParams) -> (&'static str, String) {
 /// only shard is demand-spawned at runtime), NO `VD_STATIC_FOREST` and NO `VD_ROSTER` (nothing static to
 /// re-home onto), and the reconciler is ARMED (`VD_DEMAND=1`, mutually exclusive with the static forest). It
 /// carries every [`shard_spawn_anchor_env`] param + the universe seed + the predictive boot horizon + the RLM
-/// port band in its OWN env, so its [`spawn_anchors_from_env`] harvest can boot a demand-spawned shard the
-/// gateway then reaches with NO pre-booked address via the reactive greeting (RG-0..3).
+/// port band in its OWN env, so its [`spawn_anchors_from_env`] harvest can boot a demand-spawned shard. The
+/// gateway asks this orchestrator for that shard's address.
 fn demand_orchestrator_env(
     a: &ClusterAddrs,
     p: &DevClusterParams,
@@ -1779,8 +1849,8 @@ pub fn orchestrator_env(
 }
 
 /// RLM RG-4 — the DEMAND gateway's env. Books ONLY the orchestrator — NO shard, because the home shard is
-/// demand-spawned at runtime and the gateway learns its return connection via the reactive greeting
-/// (RG-0..3), never a pre-booked address. NO CLIENT either: a client is a LEARNED peer, never a booked one
+/// demand-spawned at runtime: it greets the gateway (RG-0..3), and the gateway asks the orchestrator for its
+/// address the first time that it has something to say to it. NO CLIENT either: a client has no address
 /// (see [`gateway_env`]). `VD_DEMAND=1` arms the gateway's dynamic-home login route (a login emits a
 /// `RealmDemand`, waits for the just-spawned home head, and routes to the dynamically-minted node).
 /// `VD_SHARD` stays [`SHARD`] as the login-home DEFAULT id — the dynamic-home resolve supersedes it
@@ -1790,7 +1860,7 @@ fn demand_gateway_env(
     auth_pubkey_hex: &str,
     p: &DevClusterParams,
 ) -> Vec<(&'static str, String)> {
-    let peers = vec![(ORCH, a.orchestrator)]; // NO shard booked — the reactive greeting learns it.
+    let peers = vec![(ORCH, a.orchestrator)]; // NO shard booked — the orchestrator answers for its address.
     let mut env = vec![
         str_pair("VD_NODE_ID", GATEWAY.0),
         str_pair("VD_BIND", a.gateway),
@@ -1834,12 +1904,12 @@ fn world_env(p: &DevClusterParams) -> [(&'static str, String); 2] {
     ]
 }
 
-/// The gateway's node-specific env. NO CLIENT IS EVER BOOKED HERE. A client is a LEARNED peer: CA-1
-/// reply-on-connection means the gateway takes a client's return path from the connection that client
-/// dialed IN on. A booked (dialed) lane re-dials a restarted client at the same address and REPLAYS the
-/// dead process's retained frames — an old Welcome and old subscriptions — into the new process, which is
-/// half of the vanished-client wedge. The client still binds its own QUIC port, because it needs an
-/// endpoint to dial FROM; nobody dials it.
+/// The gateway's node-specific env. NO CLIENT IS EVER BOOKED HERE. A client has no address: the gateway
+/// answers it over the connection that the client itself dialed, and all that the gateway holds for it ends
+/// with that connection (the step 1 plan's §3.118 item 3 (e)). A booked (dialed) lane would find a restarted
+/// client at the same address and would send the dead process's frames — an old Welcome and old subscriptions
+/// — into the new process, which is half of the vanished-client wedge. The mesh refuses a client that names a
+/// booked computer. The client still binds its own QUIC port, because it needs an endpoint to dial FROM.
 #[must_use]
 pub fn gateway_env(
     a: &ClusterAddrs,
@@ -2223,6 +2293,14 @@ pub const ORCH_STORE_NAME: &str = "orchestrator.redb";
 /// (zero edits to the depth-1 D-6 writer core).
 pub const LAUNCH_STORE_NAME: &str = "launch.redb";
 
+/// The directory of the launched shards' logs, own files and outboxes, beside the launch ledger `ledger` (or beside the
+/// orchestrator's store, its sibling): ONE place builds it, so the launcher and a tool that reads the ledger look at the
+/// same files.
+#[must_use]
+pub fn realm_workdir(ledger: &std::path::Path) -> PathBuf {
+    ledger.with_file_name("realm-logs")
+}
+
 /// ★ WHERE ONE NODE'S UNDELIVERED FRAMES GO (R-6d) — the ONE place the outbox filename is built.
 ///
 /// Named by the NODE, in the slot's own work directory, so `down` reaps it with everything else and
@@ -2453,60 +2531,162 @@ pub fn sibling_binary(name: &str) -> Result<PathBuf, String> {
     ))
 }
 
-/// Send `sig` to the process GROUP led by `pid` (the NEGATIVE `-pid` target) via the POSIX `kill` tool.
-/// Best-effort; a "No such process" on an already-dead group is expected and silenced.
-pub fn signal_group(pid: u32, sig: &str) {
-    let _ = Command::new("kill")
-        .arg(format!("-{sig}"))
-        .arg(format!("-{pid}"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+/// A signal that these programs send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signal {
+    /// The soft one: the process is asked to end its work.
+    Term,
+    /// The hard one: the process ends at once.
+    Kill,
 }
 
-/// Send `sig` to the SINGLE process `pid` (the POSITIVE target) via the POSIX `kill` tool — the
-/// one-process twin of [`signal_group`], for a child spawned WITHOUT its own process group.
-/// Best-effort; a "No such process" on an already-exited child is expected and silenced.
-pub fn signal_pid(pid: u32, sig: &str) {
-    let _ = Command::new("kill")
-        .arg(format!("-{sig}"))
-        .arg(pid.to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+/// Send `signal` to the process GROUP led by `pid`, and say whether the system took it. A group that is already gone is
+/// expected and silenced.
+///
+/// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (c)): by the system call. Before, this started the program
+/// `kill` for each signal and hid its failure, and the server image has no such program (`docker/server.Dockerfile`), so
+/// in a pod the soft signal never reached a shard: each stopped shard was ended by force 3 s later, in the middle of its
+/// work.
+pub fn signal_group(pid: u32, signal: Signal) -> bool {
+    send_signal(pid, true, signal)
 }
 
-/// Is `pid` still a live process? (`kill -0` is the POSIX existence probe.)
+/// Send `signal` to the SINGLE process `pid` — the one-process twin of [`signal_group`], for a child spawned WITHOUT its
+/// own process group.
+pub fn signal_pid(pid: u32, signal: Signal) -> bool {
+    send_signal(pid, false, signal)
+}
+
+/// What the system call names for the process `pid` or for its group. The numbers 0 and 1 are refused: to the system, 0 means
+/// this process's own group, and minus 1 means every process of the machine.
+fn signal_target(pid: u32, group: bool) -> Option<libc::pid_t> {
+    let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1)?;
+    Some(if group { -pid } else { pid })
+}
+
+/// The one place that sends a signal.
+fn send_signal(pid: u32, group: bool, signal: Signal) -> bool {
+    let Some(target) = signal_target(pid, group) else {
+        return false;
+    };
+    let number = match signal {
+        Signal::Term => libc::SIGTERM,
+        Signal::Kill => libc::SIGKILL,
+    };
+    // SAFETY: a system call with two numbers; it reads and writes no memory of this process.
+    if unsafe { libc::kill(target, number) } == 0 {
+        return true;
+    }
+    let error = std::io::Error::last_os_error();
+    // On macOS a group whose only process has ended and is not read yet answers EPERM.
+    let gone = (error.raw_os_error() == Some(libc::ESRCH))
+        | (cfg!(target_os = "macos") & (error.raw_os_error() == Some(libc::EPERM)));
+    if !gone {
+        tracing::warn!(pid, ?signal, %error, "a signal did not leave");
+    }
+    false
+}
+
+/// ★ Let this process hold as many open files as the system allows it (the step 1 plan's §3.116 item 8), and give the
+/// limit that stands now. The orchestrator holds one open file for each shard that it started ([`launched`]), and a shell
+/// of macOS gives a program 256.
+///
+/// **Example.** On a machine whose shell gives 256 files, the 240th star system got no shard, because the launcher could
+/// not open that shard's own file.
+///
+/// # Errors
+/// The system refuses. The older limit stands.
+pub fn raise_open_files() -> Result<u64, String> {
+    /// macOS takes no greater soft limit (its manual, `setrlimit(2)`: "use min(OPEN_MAX, rlim_max)").
+    #[cfg(target_os = "macos")]
+    const ALLOWED: libc::rlim_t = 10_240;
+    #[cfg(not(target_os = "macos"))]
+    const ALLOWED: libc::rlim_t = libc::rlim_t::MAX;
+
+    let refused = |what: &str| format!("{what}: {}", std::io::Error::last_os_error());
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the system writes the two numbers of `limit`, which lives through the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(refused("the limit of open files cannot be read"));
+    }
+    let stands = limit.rlim_cur;
+    limit.rlim_cur = stands.max(limit.rlim_max.min(ALLOWED));
+    // SAFETY: the system reads the two numbers of `limit`, which lives through the call.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(refused(&format!("the limit of open files stays {stands}")));
+    }
+    Ok(limit.rlim_cur)
+}
+
+/// Is `pid` still a live process? (The signal 0 is the POSIX existence probe: it asks and sends nothing.)
 ///
 /// NOTE (RLM 5e): this is PID-REUSE-UNSAFE for an ADOPTED orphan after an orchestrator restart — a
 /// recycled pid answers "alive". Owned-slot liveness uses [`std::process::Child::try_wait`] (a real
-/// `waitpid` on a handle we own); the orphan path (5e) gates `pid_alive` behind an incarnation-cookie
-/// probe, never `kill -0` alone.
+/// `waitpid` on a handle we own); a shard of another process is judged by the lock of its own file
+/// ([`crate::launched`], F8-14b), never by this probe alone.
 #[must_use]
 pub fn pid_alive(pid: u32) -> bool {
-    Command::new("kill")
-        .arg("-0")
-        .arg(pid.to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    // SAFETY: a system call with two numbers; it reads and writes no memory of this process.
+    let there = unsafe { libc::kill(pid, 0) } == 0;
+    there || (std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
-/// Reopen a `launch.redb` read-only and decode the durable RLM launch rows to `(node, coord, pid)` — reading
+/// [`launch_records`] as `(node, coord, pid)`. ★ F8-14b: where a record names no number (the orchestrator died between the
+/// start and the word of it), the number is the one that the shard wrote into its own file, so a caller that ends the
+/// shards of a cluster finds that one too.
+///
+/// # Panics
+/// As [`launch_records`].
+#[must_use]
+pub fn launch_rows(
+    path: &std::path::Path,
+) -> Vec<(NodeId, vd_core::realm_coord::RealmCoord, Option<u32>)> {
+    let workdir = realm_workdir(path);
+    launch_records(path)
+        .into_iter()
+        .map(|record| {
+            let written = || {
+                let file = std::fs::File::open(launched::own_file_path(&workdir, record.node));
+                launched::Said::read(&file.ok()?).ok()?.pid
+            };
+            (record.node, record.coord, record.pid.or_else(written))
+        })
+        .collect()
+}
+
+/// ★ The launch rows of the store at `path`, whatever world its label names (the step 1 plan's §3.116 item 8): a store of
+/// another world names shards that run all the same. The rows are bytes, and nothing of them is adopted. A store that is
+/// not there holds none.
+///
+/// # Errors
+/// The store does not open: it is damaged, or an orchestrator holds it.
+pub fn launch_rows_of_any_world(
+    path: &std::path::Path,
+) -> Result<vd_io_prod::store::RefusedRows, vd_io_prod::store::StoreError> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    vd_io_prod::store::scan_refused_for_reaping(path, &vd_node::saga_runtime::rlm_launch_prefix())
+}
+
+/// Reopen a `launch.redb` read-only and decode the durable RLM launch records — reading
 /// back through the SAME frozen postcard shape the spawner wrote. DROPS the store (joins its writer, releases
 /// the redb process-exclusive lock) before returning, so a subsequent boot can open it. The caller MUST ensure
 /// NO orchestrator holds the file (kill + reap first). Shared by the kill-9 crash gate + the demand-login e2e
-/// (RLM RG-4) — both reap the shards the ORCHESTRATOR forked, which its own process-group reap never reaches.
+/// (RLM RG-4) — both reap the shards the ORCHESTRATOR forked, which its own process-group reap never reaches. (The
+/// cluster tool and an orchestrator that wipes a store read past the label: [`launch_rows_of_any_world`].)
 ///
 /// # Panics
 /// If `launch.redb` cannot be reopened or a row fails to decode (a corrupt durable ledger is a hard test
 /// failure, not a tolerated state).
 #[must_use]
-pub fn launch_rows(
-    path: &std::path::Path,
-) -> Vec<(NodeId, vd_core::realm_coord::RealmCoord, Option<u32>)> {
+pub fn launch_records(path: &std::path::Path) -> Vec<vd_node::rlm_spawn::LaunchIntent> {
     use vd_sim::io::Store as _;
     let (store, _durability) = vd_io_prod::store::RedbStore::open(
         path,
@@ -2522,17 +2702,13 @@ pub fn launch_rows(
         .expect("the launch ledger's label"),
     )
     .expect("reopen launch.redb");
-    let rows: Vec<(NodeId, vd_core::realm_coord::RealmCoord, Option<u32>)> = store
+    let records = store
         .scan(&vd_node::saga_runtime::rlm_launch_prefix())
         .into_iter()
-        .map(|(_, v)| {
-            let i: vd_node::rlm_spawn::LaunchIntent =
-                postcard::from_bytes(&v).expect("decode LaunchIntent");
-            (i.node, i.coord, i.pid)
-        })
+        .map(|(_, v)| postcard::from_bytes(&v).expect("decode LaunchIntent"))
         .collect();
     drop(store);
-    rows
+    records
 }
 
 /// The launch ledger's durable high-water `(next_node, next_port)` — `None` on a virgin ledger. A
@@ -2556,13 +2732,14 @@ pub fn launch_water(path: &std::path::Path) -> Option<(u64, u32)> {
     water
 }
 
-/// SIGKILL + poll-until-gone every forked shard named by a durable launch row's confirmed pid (a row with no
-/// pid — its v2 confirm not yet durable — has no reapable handle here). Shared by the kill-9 crash gate + the
-/// demand-login e2e (RLM RG-4) to clean up the demand-spawned shards the orchestrator forked.
+/// SIGKILL + poll-until-gone every forked shard named by a launch row's number (a row with no number names a shard
+/// that never started). Shared by the kill-9 crash gate + the demand-login e2e (RLM RG-4) to clean up the
+/// demand-spawned shards the orchestrator forked. ★ F8-14b: for a test whose world is thrown away; the cluster tool
+/// stops its shards and lets them close their stores ([`proc_launch::stop_every_shard`]).
 pub fn reap_forked(rows: &[(NodeId, vd_core::realm_coord::RealmCoord, Option<u32>)]) {
     for (_, _, pid) in rows {
         if let Some(pid) = pid {
-            signal_group(*pid, "KILL");
+            signal_group(*pid, Signal::Kill);
             let start = std::time::Instant::now();
             while start.elapsed() < std::time::Duration::from_secs(5) && pid_alive(*pid) {
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -2575,7 +2752,9 @@ pub fn reap_forked(rows: &[(NodeId, vd_core::realm_coord::RealmCoord, Option<u32
 /// and (unix) making the child LEAD ITS OWN PROCESS GROUP (`process_group(0)` ⇒ child pid == pgid) so a
 /// later [`signal_group`] reaches the whole subtree and a recycled bare pid can't be hit by accident.
 /// `exe` is a resolved path (via [`sibling_binary`]); `log` is a PARAMETER (each caller names its own
-/// per-node log file). The grouped+logged spawn the dev-cluster launcher AND the realm spawner share.
+/// per-node log file). `input` is the child's standard input: its own file for a shard of the realm spawner
+/// ([`crate::launched`], F8-14b), this process's own for a node of the dev-cluster launcher. The grouped+logged spawn that
+/// both share.
 ///
 /// # Errors
 /// Propagates the OS spawn error (e.g. the binary is missing) or a `log` handle-clone failure.
@@ -2583,6 +2762,7 @@ pub fn spawn_node_grouped(
     exe: &std::path::Path,
     common: &[(&'static str, String)],
     node_env: &[(&'static str, String)],
+    input: std::process::Stdio,
     log: std::fs::File,
 ) -> std::io::Result<Child> {
     let err = log.try_clone()?;
@@ -2590,7 +2770,7 @@ pub fn spawn_node_grouped(
     for (k, v) in common.iter().chain(node_env.iter()) {
         cmd.env(k, v);
     }
-    cmd.stdout(log).stderr(err);
+    cmd.stdin(input).stdout(log).stderr(err);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -2599,25 +2779,36 @@ pub fn spawn_node_grouped(
     cmd.spawn()
 }
 
-/// One blocking HTTP/1.1 GET of an admin path — the SINGLE place the request framing
-/// lives (was hand-inlined in the launcher + two tests). Returns the response BODY on
-/// a `200`, else `None` (unreachable / non-200 / malformed). `read_timeout` bounds the
-/// read so a wedged endpoint can't hang the launcher's readiness poll.
-#[must_use]
-pub fn admin_get_body(
-    addr: SocketAddr,
-    path: &str,
-    read_timeout: Option<Duration>,
-) -> Option<String> {
+/// One blocking HTTP/1.1 GET: the whole answer, or `None` where nobody answers in time — the SINGLE place the request
+/// framing lives. ★ `within` bounds ALL of it (the step 1 plan's §3.116 item 8): the connection, the question and the whole
+/// answer. So a page that takes the question and is silent, or that says one byte a second, holds the caller no longer.
+fn http_get(addr: SocketAddr, path: &str, within: Option<Duration>) -> Option<String> {
     use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(addr).ok()?;
-    if let Some(timeout) = read_timeout {
-        stream.set_read_timeout(Some(timeout)).ok()?;
-    }
+    let until = within.map(|within| Instant::now() + within);
+    let left = || until.map(|until| until.saturating_duration_since(Instant::now()));
+    let mut stream = match left() {
+        Some(left) => std::net::TcpStream::connect_timeout(&addr, left).ok()?,
+        None => std::net::TcpStream::connect(addr).ok()?,
+    };
+    stream.set_write_timeout(left()).ok()?; // no time left is an error, so the answer is none
     let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).ok()?;
+    let (mut answer, mut part) = (Vec::new(), [0_u8; 4096]);
+    loop {
+        stream.set_read_timeout(left()).ok()?;
+        match stream.read(&mut part) {
+            Ok(0) => return String::from_utf8(answer).ok(),
+            Ok(count) => answer.extend_from_slice(&part[..count]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The BODY of an admin page on a `200`, else `None` (unreachable / non-200 / malformed / not whole `within` the time).
+#[must_use]
+pub fn admin_get_body(addr: SocketAddr, path: &str, within: Option<Duration>) -> Option<String> {
+    let response = http_get(addr, path, within)?;
     if !response.starts_with("HTTP/1.1 200") {
         return None;
     }
@@ -2645,22 +2836,9 @@ pub fn resolve_shutdown_linger(env: &EnvConfig) -> Result<Duration, Box<dyn std:
 /// [`admin_get_body`] collapses every non-200 to `None` and so cannot distinguish a Ready `/readyz` (200) from
 /// a NotReady one (503). ONE shared status-parsing client (HR3), used by the probe process test.
 #[must_use]
-pub fn http_get_status(
-    addr: SocketAddr,
-    path: &str,
-    read_timeout: Option<Duration>,
-) -> Option<u16> {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(addr).ok()?;
-    if let Some(timeout) = read_timeout {
-        stream.set_read_timeout(Some(timeout)).ok()?;
-    }
-    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).ok()?;
+pub fn http_get_status(addr: SocketAddr, path: &str, within: Option<Duration>) -> Option<u16> {
     // "HTTP/1.1 200 OK" → 200
-    response
+    http_get(addr, path, within)?
         .lines()
         .next()?
         .split_whitespace()
@@ -2980,7 +3158,7 @@ pub const PRESENCE_REANNOUNCE_SECS: f64 = 1.0;
 /// for a STATIC shard (⇒ no greeting ⇒ byte-identical). The trigger is `VD_INCARNATION_COOKIE`, which ONLY
 /// the demand spawner sets on a forked child (`proc_launch::child_env`); a static dev-cluster/k3d shard never
 /// carries it. The greet set is EVERY booked peer (`VD_PEERS` = the ancestor closure ∪ {orchestrator,
-/// gateway}) — the cloud-completeness widening (a parent must reach a just-spawned child for a crossing-in),
+/// gateway}) — the cloud-completeness widening (a parent must hear a just-spawned child for a crossing-in),
 /// not the gateway alone. The cadence is `PRESENCE_REANNOUNCE_SECS` scaled to ticks by the live `tick_dt`,
 /// overridable by `VD_PRESENCE_INTERVAL_TICKS`; a zero override fails LOUD ([`PresenceAnnounce::new`]).
 ///
@@ -4221,7 +4399,7 @@ impl Cluster {
             .iter()
             .rposition(|(n, _)| *n == name)
             .unwrap_or_else(|| panic!("Cluster has no child named {name} to SIGTERM"));
-        signal_pid(self.children[idx].1.id(), "TERM");
+        signal_pid(self.children[idx].1.id(), Signal::Term);
     }
 
     /// Block until the most-recently-pushed child labelled `name` EXITS ON ITS OWN, then remove it
@@ -5212,6 +5390,125 @@ mod incarnation_tests {
     }
 
     // ---- RLM 5f: the spawned-child anchor env ----------------------------------------------------
+
+    /// ★ F8-14b: the realm manager's times are read once for the orchestrator and the gateway, and the bound for a stop's
+    /// word counts the two times that the launcher holds. Without a demand cluster the tuning is the inert default.
+    #[test]
+    fn the_two_times_of_a_stop_are_in_the_realm_managers_bound() {
+        use crate::proc_launch::StopTimes;
+        let bounds = |pairs: &[(&str, &str)], demand: bool| {
+            let (rlm, stop) = realm_budget(&env(pairs), demand, 20).expect("a budget");
+            (rlm.launch_ttl_ticks, rlm.stop_ttl_ticks, stop)
+        };
+        let secs = |answer, close| StopTimes {
+            answer: Duration::from_secs(answer),
+            close: Duration::from_secs(close),
+        };
+        let own = [
+            ("VD_BOOT_TICKS_P99", "500"),
+            ("VD_REALM_DRAIN_GRACE_MS", "5000"),
+            ("VD_REALM_CLOSE_GRACE_MS", "60000"),
+        ];
+        assert_eq!(
+            [bounds(&[], true), bounds(&own, true), bounds(&own, false)],
+            [
+                (60, 860, secs(3, 30)),    // 3 s for a boot; 3 + 30 + 10 s for a stop
+                (500, 1_500, secs(5, 60)), // 5 + 60 + 10 s
+                (0, 0, secs(5, 60)),       // the inert default: no sweep, no wait
+            ]
+        );
+        let bad = realm_budget(&env(&[("VD_REALM_CLOSE_GRACE_MS", "long")]), true, 20);
+        assert!(bad.is_err(), "a wrong value is loud, never the default");
+    }
+
+    /// ★ F8-14b: a signal never names this process's own group (0) or every process of the machine (minus 1).
+    #[test]
+    fn a_signal_names_one_process_or_its_group_and_never_all() {
+        let targets = [0, 1, 2, 4_711, u32::MAX]
+            .map(|pid| [false, true].map(|group| signal_target(pid, group)));
+        assert_eq!(
+            targets,
+            [
+                [None, None],
+                [None, None],
+                [Some(2), Some(-2)],
+                [Some(4_711), Some(-4_711)],
+                [None, None],
+            ]
+        );
+    }
+
+    /// The existence probe asks and sends nothing: this process lives, and a process that ended and was read does not.
+    #[test]
+    fn the_existence_probe_tells_a_living_process_from_an_ended_one() {
+        let mut ended = Command::new("true").spawn().expect("a short process");
+        let _ = ended.wait();
+        assert_eq!(
+            [std::process::id(), ended.id(), u32::MAX].map(pid_alive),
+            [true, false, false]
+        );
+    }
+
+    /// ★ The limit of open files rises to what the system allows, and it never sinks (the step 1 plan's §3.116 item 8).
+    #[test]
+    fn the_limit_of_open_files_rises_and_never_sinks() {
+        let limit = || {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: the system writes the two numbers of `limit`, which lives through the call.
+            let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
+            assert_eq!(read, 0);
+            (limit.rlim_cur, limit.rlim_max)
+        };
+        let (before, most) = limit();
+        let raised = raise_open_files();
+        let (after, _) = limit();
+        assert_eq!([raised, raise_open_files()], [Ok(after), Ok(after)]);
+        assert!(after >= before.max(most.min(10_240)));
+    }
+
+    /// ★ The time of a question bounds all of it (the step 1 plan's §3.116 item 8): a page that takes the question and says
+    /// nothing, and one that says one byte each 50 ms, hold the caller no longer than that time. A whole answer comes whole.
+    #[test]
+    fn a_question_to_a_page_ends_within_its_time() {
+        use std::io::{Read, Write};
+        fn silent(_: &mut std::net::TcpStream) {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        fn slow(caller: &mut std::net::TcpStream) {
+            let words = "HTTP/1.1 200 OK\r\n\r\nthis answer needs three seconds";
+            for byte in words.bytes().cycle().take(60) {
+                let _ = caller.write_all(&[byte]);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        fn whole(caller: &mut std::net::TcpStream) {
+            let _ = caller.write_all(b"HTTP/1.1 200 OK\r\n\r\nthe cookie");
+        }
+        let asked = [silent, slow, whole].map(|talk| {
+            let door = std::net::TcpListener::bind("127.0.0.1:0").expect("a page");
+            let page = door.local_addr().expect("its address");
+            std::thread::spawn(move || {
+                let (mut caller, _) = door.accept().expect("a caller");
+                let _ = caller.read(&mut [0_u8; 512]);
+                talk(&mut caller);
+            });
+            let begin = Instant::now();
+            let answer = admin_get_body(page, "/whoami", Some(Duration::from_millis(300)));
+            (answer, begin.elapsed() < Duration::from_millis(1_500))
+        });
+        assert_eq!(
+            asked,
+            [
+                (None, true),
+                (None, true),
+                (Some("the cookie".to_owned()), true)
+            ],
+            "(the answer, whether the caller was free in time) of a silent page, a slow one and a good one"
+        );
+    }
 
     #[test]
     fn spawn_anchors_forward_the_5f4_keys_and_stay_byte_identical_when_absent() {

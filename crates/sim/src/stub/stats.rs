@@ -283,6 +283,9 @@ pub struct StubStats {
     pub frames_held_for_copies: u64,
     /// ★ F8-3 (§3.92 item 8): the picture's waits that ended one cadence after the resume while a copy still waited.
     pub picture_wait_ended_unanswered: u64,
+    /// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (b)): the ticks after a resume whose window lanes waited for
+    /// the paused children's own heads (no placement of a child and no relay left the shard).
+    pub windows_held_at_resume: u64,
     /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): the reads of a paused thing's own head that a released
     /// realm sent (at the release, and again at each recheck until the thing's answer came).
     pub release_heads_asked: u64,
@@ -734,7 +737,8 @@ pub struct StubStats {
     /// ★ F1b (CORRECTED by the step 1 plan's §3.43) — a berth row whose fence this realm wrote again at a lease that it
     /// did not hold before the reply, when the release's test would read the new fence differently (the write is
     /// staged; the drain commits once). Example: a lease granted again at fence 1 after a revoke, over a row at fence
-    /// 9. The first lease of a hull built in place (a row at fence 0, a lease at fence 1) writes nothing.
+    /// 9. The first lease of a hull built in place (a row at fence 0, a lease at fence 1) writes nothing. ★ F8-13 (the
+    /// step 1 plan's §3.114 item 9 (h)): or a row that an adoption still owed, written whole at the child's next lease.
     pub berth_restamped: u64,
     /// The ruler switch, slice 2 — promotes acked for an exterior (adopted at its envelope). ★ CORRECTED by F7-1 (ruling
     /// PH60): counted only where this realm holds the hull as its child at the promote's fence or a newer one.
@@ -749,14 +753,23 @@ pub struct StubStats {
     pub lineage_held_unattested: u64,
     /// The ruler switch, slice 3 — a held statement discarded: the directory named another node.
     pub lineage_discarded: u64,
+    /// ★ F8-13 (the step 1 plan's §3.114 item 9 (j)) — a statement from a node that the directory does not name as this
+    /// realm's parent, older than the one that this realm applied last or holds: dropped.
+    pub lineage_late: u64,
     /// ★ F8-5, part (a) (ruling PH69; the step 1 plan's §3.99 item 4): leases that a child's `Ship` head gave newly, each
     /// of which owes the child its lineage and reads the child's realm head. Example: a new life's first head of a ship
     /// that it planted again from its file.
     pub lineage_owed_at_lease: u64,
     /// ★ F8-5, part (a2): lineage statements sent at the realm's own lease, to owed children whose node it knew.
     pub lineage_stated_at_affirm: u64,
+    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (f)): children that this realm owed their lineage because its own
+    /// ancestry changed. Example: a carrier with two ships in its bay crosses once: 2.
+    pub lineage_owed_at_ancestry: u64,
     /// ★ F8-5, part (c): reads of an owed child's realm head at a misrouted live bit of that child.
     pub lineage_misroute_reads: u64,
+    /// ★ F8-13, part (e) (ruling PH83; the step 1 plan's §3.114): statements of an owed lineage that waited, because
+    /// the same node was told within the wait of the last statement.
+    pub lineage_held_back: u64,
     /// ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 4 (d); D-PHYS-1 (jjjjjj), N12): the reads of a stale stick as
     /// released — one for each walker stepped and each hull's drive stated at a tick past its stick's life (SL1 clause 6:
     /// "past its derived bound a consumer degrades and says so"). Example: a player holds `W` and the gateway's link to

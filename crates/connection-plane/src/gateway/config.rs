@@ -179,10 +179,21 @@ impl SeedInjectorConfig {
     /// `RlmTuning::cloud_with_boot`, the 5f-1 boot-floor discipline — PLUS one full demand cadence of slack
     /// for the demand ingest, the spawn decision, the realm lease grant, the head round-trip and the
     /// attach. So a REAL slow boot never trips the TTL, while a genuinely failed boot still Closes loudly
-    /// inside a bounded window.
+    /// inside a bounded window. ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d)): PLUS the time of a stop
+    /// (`RlmTuning::stop_ttl_ticks`), because the home that the player wants can be closing: its new shard starts only
+    /// when the old one's process has ended.
+    ///
+    /// **Example.** The last player leaves the home planet, its computer closes its store for 11 seconds, and a player logs
+    /// in during that time. The player waits on the loading screen for the planet and is not sent away.
     #[must_use]
-    pub fn bootstrap_ttl_from_rlm(launch_ttl_ticks: u64, demand_ttl_ticks: u64) -> u64 {
-        launch_ttl_ticks.saturating_add(demand_ttl_ticks)
+    pub fn bootstrap_ttl_from_rlm(
+        launch_ttl_ticks: u64,
+        stop_ttl_ticks: u64,
+        demand_ttl_ticks: u64,
+    ) -> u64 {
+        launch_ttl_ticks
+            .saturating_add(stop_ttl_ticks)
+            .saturating_add(demand_ttl_ticks)
     }
 
     /// Reject a mis-tuned ARMED injector at boot (fail-LOUD, mirroring `RlmTuning::validate`). Every check

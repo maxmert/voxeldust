@@ -621,6 +621,43 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   and proceed with all fixes and optimisations. We need robust and scalable solutions, but at the same time the one that
   doesn't break ground rules and laws."): F8-9 COMMITTED and PUSHED; the whole list goes on, the optimisations with it;
   NEXT: F8-9b, its design first (the step 1 plan's §3.113), then its red run.
+- ★ PH83's BUILD, F8-9b (the step 1 plan's §3.113; NOT A RULING; COMMITTED AND PUSHED on PH84's word): (tttttt)'s second
+  part, so (tttttt) is cured: the reconcile kernel decides only what changed. Each event names its realms, each row
+  waits for the next tick at which a test of time can change it, and each sweep decides 64 more paths with no event (the
+  audit). The old kernel stays as the specification, and each debug build compares the two at each sweep. At 10 000
+  realms one sweep costs 0.18 ms in the mean (11.9 ms for the old kernel in the same runs). NEXT: the rest of class 4,
+  its design first (§3.114).
+- ★ PH83's BUILD, F8-13 (the step 1 plan's §3.114; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the shard's last
+  costs of class 4. (ccccccc) and (dddddddd): a realm asks for the leases that it does not hold at a cadence, from an
+  index and not from a walk of its children. (vvvvvv) and (ffffffff): after a resume the lanes that state the ships wait
+  for the paused ships' own heads, and a paused player counts as an observer. (uuuuuuu): one pass over the copies at the
+  renewal beat. (iiiiiii): the berth row follows the lease. (vvvvvvv): a lineage is said again at a cadence that grows.
+  (hhhhhhhh), found by the build's own gate: a statement that goes out on a change is compared without its tick, so a
+  parked ship costs its parent 2 relays a beat and not one at each tick. NEXT: F8-14, the orchestrator's items, its
+  design first (§3.115).
+- ★ PH83's BUILD, F8-14a (the step 1 plan's §3.115; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the first slice
+  of the orchestrator's items. (xxxx), (zzzzzzz) and (vvvvvvvv): the realm manager reads a hull's place in the
+  directory, so one realm has one row, a move waits until it can land, and it takes everything under the hull. A realm
+  that hears a new ancestry tells the children that it leases. (aaaaaaaaa), found by the review: after a restart of the
+  orchestrator each session gateway hears again where each running hull stands. NEXT: F8-14b, the launcher off the tick
+  (§3.116), then F8-14c.
+- ★ PH83's BUILD, F8-14b and F8-14c (the step 1 plan's §3.116–§3.117; NOT A RULING; COMMITTED AND PUSHED on PH84's word;
+  one commit): the last two slices of the orchestrator's items. The launcher works off the tick, a shard is given up
+  only on a certain word, a stop is never lost, a realm has one process, a shard may close its store; a realm is taken
+  from a cut-off shard only past D-3's horizon, and a hand-over reads the launcher's word. A review found thirteen
+  points, each cured (the launcher's records stand on two disks). NEXT: F8-15, the gateway's and the mesh's items.
+- ★ PH83's BUILD, F8-15a and F8-15b (the step 1 plan's §3.118–§3.119; NOT A RULING; COMMITTED AND PUSHED on PH84's word;
+  one commit): the link between two computers. A cut cable loses and doubles nothing inside a stated bound, a silent
+  computer is noticed, the ground's tiles stop no pose and no word, a client that loses its connection says why, a
+  running shard is stopped only at D-3's horizon, and an orchestrator that hears nobody judges nobody. A computer that
+  ended is forgotten by everybody, and its ports come back. NEXT: F8-15c, the gateway's passes over all sessions and
+  windows; its picture chain after them (F8-15e).
+- ★ PH83's BUILD, F8-15c (the step 1 plan's §3.120; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the gateway's
+  cost follows its players and what they see, and no more its players times its open windows (1 000 players: 9 to 10 ms
+  a tick, where a tick of the beat cost 0.3 s before). An older seam at a boarding is cured ((mmmmmmmmmm)). NEXT:
+  F8-15d, the ground for a crowd, (nnnnnnnnnn). ★ PH84 (2026-12-23, "Commit and push all at once"): F8-9b, F8-13,
+  F8-14a, F8-14b with F8-14c, F8-15a with F8-15b, and F8-15c COMMITTED in one commit and PUSHED; the whole list goes on
+  (PH83); NEXT: F8-15d (the step 1 plan's §3.121).
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -865,6 +902,25 @@ These are not the physics track's code. They are listed so that nothing is lost:
    ★ PH82's BUILD, F8-9 (the step 1 plan's §3.112; NOT A RULING; COMMITTED AND PUSHED on PH83's word): (tttttt) cured in
    its first part (the orchestrator reads its keys by their holder). NEXT: F8-9b (the reconcile kernel). ★ PH83
    ("Commit, push and proceed with all fixes and optimisations."): F8-9 COMMITTED and PUSHED.
+   ★ PH83's BUILD, F8-9b (the step 1 plan's §3.113; NOT A RULING; COMMITTED AND PUSHED on PH84's word): (tttttt) cured
+   in its second part (the reconcile kernel decides only what changed). NEXT: the rest of class 4 (§3.88 section 9 item
+   6).
+   ★ PH83's BUILD, F8-13 (the step 1 plan's §3.114; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the shard's
+   items of class 4 cured ((ccccccc), (dddddddd), (iiiiiii), (uuuuuuu), (vvvvvv), (vvvvvvv), and the new (ffffffff) and
+   (hhhhhhhh)). NEXT: F8-14, the orchestrator's (§3.88 section 9 item 6).
+   ★ PH83's BUILD, F8-14a (the step 1 plan's §3.115; NOT A RULING; COMMITTED AND PUSHED on PH84's word): one row for one
+   realm ((xxxx), (zzzzzzz), (vvvvvvvv), and the new (aaaaaaaaa)). NEXT: F8-14b, the launcher off the orchestrator's
+   tick (§3.116).
+   ★ PH83's BUILD, F8-14b and F8-14c (the step 1 plan's §3.116–§3.117; NOT A RULING; COMMITTED AND PUSHED on PH84's
+   word): the launcher off the orchestrator's tick, and a holder's horizon ((cccccccc), (eeeeeeee), (kkkkkkkk) to
+   (mmmmmmmm), (oooooooo), (ttttttt), (tttttttt), (uuuuuuuu), D-RLM-5, the new (eeeeeeeee)). F8-14 IS COMPLETE. NEXT:
+   F8-15, the gateway's and the mesh's items.
+   ★ PH83's BUILD, F8-15a and F8-15b (the step 1 plan's §3.118–§3.119; NOT A RULING; COMMITTED AND PUSHED on PH84's
+   word): the link between two computers, and a computer that ended is forgotten ((pppppppp), (zzzzzzzz), [H1→R-5'], the
+   new (ggggggggg) to (yyyyyyyyy), (dddddddddd), (eeeeeeeeee), (iiiiiiiiii) to (llllllllll)). NEXT: F8-15c.
+   ★ PH83's BUILD, F8-15c (the step 1 plan's §3.120; NOT A RULING; COMMITTED AND PUSHED on PH84's word): the gateway's
+   passes ((mmmmmmmmmm) and (bbbbbbbb); (bbbbbbb) amended; (nnnnnnnnnn) to (ssssssssss) registered). NEXT: F8-15d.
+   ★ PH84 ("Commit and push all at once"): the six parts F8-9b to F8-15c COMMITTED and PUSHED.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -20,13 +20,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
+use vd_core::realm_path::RealmPath;
 use vd_core::taxonomy::ProfileKind;
 use vd_core::{EpochId, MsgId, NodeId, TickId, UniverseTick};
 
 use super::{
-    BoundedInbox, Bytes, Clock, Entropy, Inbound, MsgClass, RealmSpawner, SendError, SpawnError,
-    Store, Transport,
+    BoundedInbox, Bytes, Clock, EndedNode, Entropy, Inbound, MsgClass, PeerLink, RealmSpawner,
+    SendError, SpawnError, Store, Transport,
 };
 
 /// ★ The test twin of the entropy seam: the same draw every time (a harness fixes a planet's weather epoch with it), or
@@ -208,6 +210,8 @@ struct NodeQueues {
     next_msg_id: u64,
     /// Dead nodes stop receiving; sends toward them become `NodeUnreachable`.
     alive: bool,
+    /// What this node's runtime told its transport to forget (F8-15b), for a test to read.
+    forgotten: Vec<NodeId>,
 }
 
 #[derive(Debug, Default)]
@@ -273,6 +277,7 @@ impl MemHub {
                 inbound: BoundedInbox::new(inbound_capacity),
                 next_msg_id: 0,
                 alive: true,
+                forgotten: Vec::new(),
             },
         );
         MemTransport {
@@ -303,6 +308,7 @@ impl MemHub {
             inbound: BoundedInbox::new(outbound_capacity.saturating_mul(8).max(64)),
             next_msg_id: 0,
             alive: true,
+            forgotten: Vec::new(),
         };
         MemTransport {
             local: id,
@@ -326,6 +332,15 @@ impl MemHub {
     /// reconciler's spawn/kill churn.
     pub fn deregister(&self, id: NodeId) {
         self.lock().nodes.remove(&id);
+    }
+
+    /// The nodes that the runtime of `id` told its transport to forget since the last call, in their order (F8-15b).
+    #[must_use]
+    pub fn take_forgotten(&self, id: NodeId) -> Vec<NodeId> {
+        let mut inner = self.lock();
+        let node = inner.nodes.get_mut(&id);
+        node.map(|node| std::mem::take(&mut node.forgotten))
+            .unwrap_or_default()
     }
 
     /// The number of registered (not-yet-deregistered) nodes — the accretion assertion for RLM churn.
@@ -453,6 +468,21 @@ impl Transport for MemTransport {
     fn local_id(&self) -> NodeId {
         self.local
     }
+
+    /// The hub reaches each node that is registered and alive.
+    fn peer_link(&self, node: NodeId) -> PeerLink {
+        let inner = self.hub.lock();
+        let alive = inner.nodes.get(&node).is_some_and(|n| n.alive);
+        if alive { PeerLink::Up } else { PeerLink::Down }
+    }
+
+    fn forget_peer(&mut self, node: NodeId) {
+        let mut inner = self.hub.lock();
+        let own = inner.nodes.get_mut(&self.local);
+        own.expect("registered node present in hub")
+            .forgotten
+            .push(node);
+    }
 }
 
 impl MemTransport {
@@ -473,9 +503,25 @@ impl MemTransport {
 /// real-process spawner (Step 5), like [`MemStore`]/[`MemHub`]. Mints monotone `NodeId`s (F2: never
 /// reused), plants each node's transport in a shared [`MemHub`], and records `(ProfileKind, at_tick)`
 /// per live node. No wall clock, no RNG; all state `BTreeMap`/`BTreeSet` (deterministic order).
+///
+/// ★ F8-14b: a stopped node's process ends at once here, and the word of the end is said by the next
+/// [`take_ended`](RealmSpawner::take_ended), as a crash's word is. No set grows with the nodes that ended.
 #[derive(Clone, Debug)]
 pub struct MemSpawner {
     inner: Arc<Mutex<SpawnerInner>>,
+}
+
+/// One node of the in-process launcher, from its spawn until the word of its end.
+#[derive(Debug)]
+struct MemNode {
+    kind: ProfileKind,
+    at_tick: UniverseTick,
+    /// ★ F8-14a: the path of the node's realm: its launch record.
+    path: RealmPath,
+    /// Its process runs: neither a stop nor a crash ended it.
+    runs: bool,
+    /// Its stop was ordered.
+    stopped: bool,
 }
 
 #[derive(Debug)]
@@ -484,9 +530,28 @@ struct SpawnerInner {
     /// The first id of the mint band: a node below it was never minted here (an anchor, a static peer).
     first_node: u64,
     next_node: u64,
-    live: BTreeMap<NodeId, (ProfileKind, UniverseTick)>,
-    killed: BTreeSet<NodeId>,
+    nodes: BTreeMap<NodeId, MemNode>,
+    /// ★ F8-14b: the ends that no `take_ended` said yet, in their order.
+    ended: Vec<EndedNode>,
     outbound_capacity: usize,
+}
+
+impl SpawnerInner {
+    /// Minted here (inside the band already handed out) — bitwise so every operand is a covered region (HR5).
+    fn minted(&self, node: NodeId) -> bool {
+        (node.0 >= self.first_node) & (node.0 < self.next_node)
+    }
+
+    /// The process of `node` ends now, where it still runs: its word waits for the next `take_ended`.
+    fn end(&mut self, node: NodeId, reason: &str) {
+        let runs = self.nodes.get_mut(&node).map(|n| &mut n.runs);
+        if runs.is_some_and(std::mem::take) {
+            self.ended.push(EndedNode {
+                node,
+                reason: reason.to_owned(),
+            });
+        }
+    }
 }
 
 impl MemSpawner {
@@ -500,8 +565,8 @@ impl MemSpawner {
                 hub,
                 first_node: first_node.0,
                 next_node: first_node.0,
-                live: BTreeMap::new(),
-                killed: BTreeSet::new(),
+                nodes: BTreeMap::new(),
+                ended: Vec::new(),
                 outbound_capacity,
             })),
         }
@@ -511,22 +576,25 @@ impl MemSpawner {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The live nodes' `(ProfileKind, at_tick)` witnesses — the reconciler reads this to compare
-    /// desired-vs-actual (the `at_tick` says WHEN a realm was spawned), and the harness reads it to
-    /// build the spawned node.
+    /// The `(ProfileKind, at_tick)` witnesses of the nodes whose process runs — the harness reads it to
+    /// build the spawned node (the `at_tick` says WHEN a realm was spawned).
     #[must_use]
     pub fn live(&self) -> BTreeMap<NodeId, (ProfileKind, UniverseTick)> {
-        self.lock().live.clone()
+        let g = self.lock();
+        let running = g.nodes.iter().filter(|(_, node)| node.runs);
+        running
+            .map(|(id, node)| (*id, (node.kind, node.at_tick)))
+            .collect()
     }
 
-    /// The crash model of the real launcher's orphan prune: the node's PROCESS is gone (it died with
-    /// its launcher's pod, or on its own) — it leaves the live set with no `kill_realm`, no marker and
-    /// no wire notice, exactly as `SpawnCore::live_nodes` drops a child the backend reports dead. Its
-    /// transport stays registered but dead in the hub, so a frame toward it still surfaces as
+    /// The crash model: the node's PROCESS is gone (it died with its launcher's pod, or on its own), with no
+    /// `kill_realm`, no marker and no wire notice. ★ F8-14b: the launcher says it with the next
+    /// [`take_ended`](RealmSpawner::take_ended), as `SpawnCore` does when its backend says that a child ended. The
+    /// node's transport stays registered but dead in the hub, so a frame toward it still surfaces as
     /// unreachable to whoever sends one — and nobody does, which is the point. A no-op on an unknown id.
     pub fn crash(&self, node: NodeId) {
         let mut g = self.lock();
-        g.live.remove(&node);
+        g.end(node, "crashed");
         g.hub.kill(node);
     }
 }
@@ -541,33 +609,74 @@ impl RealmSpawner for MemSpawner {
         // `MemHub::transport_for`); monotone ids mean `register` never sees a duplicate.
         let cap = g.outbound_capacity;
         let _transport = g.hub.register(id, cap);
-        g.live.insert(id, (kind, at_tick));
+        let spawned = MemNode {
+            kind,
+            at_tick,
+            path: coord.path().clone(),
+            runs: true,
+            stopped: false,
+        };
+        let _ = g.nodes.insert(id, spawned);
         Ok(id)
     }
 
     fn kill_realm(&self, node: NodeId) -> Result<(), SpawnError> {
         let mut g = self.lock();
-        if g.killed.contains(&node) {
-            Err(SpawnError::AlreadyKilled(node))
-        } else if !g.live.contains_key(&node) {
-            Err(SpawnError::UnknownNode(node))
-        } else {
-            g.live.remove(&node);
-            g.killed.insert(node);
-            g.hub.deregister(node); // F-B: remove, not flag — no hub accretion under churn
-            Ok(())
+        let minted = g.minted(node);
+        let ordered = g
+            .nodes
+            .get_mut(&node)
+            .map(|n| std::mem::replace(&mut n.stopped, true));
+        match ordered {
+            Some(false) => {
+                g.end(node, "stopped");
+                g.hub.deregister(node); // F-B: remove, not flag — no hub accretion under churn
+                Ok(())
+            }
+            None if !minted => Err(SpawnError::UnknownNode(node)),
+            _ => Err(SpawnError::AlreadyKilled(node)), // its stop was ordered, or it ended
         }
     }
 
     fn live_nodes(&self) -> BTreeSet<NodeId> {
-        self.lock().live.keys().copied().collect()
+        let g = self.lock();
+        let kept = g.nodes.iter().filter(|(_, node)| !node.stopped);
+        kept.map(|(id, _)| *id).collect()
     }
 
-    /// Minted here (inside the band already handed out) and not live — bitwise so every operand is a
-    /// covered region (HR5).
+    fn take_ended(&self) -> Vec<EndedNode> {
+        let mut g = self.lock();
+        let ended = std::mem::take(&mut g.ended);
+        for end in &ended {
+            let _ = g.nodes.remove(&end.node);
+        }
+        ended
+    }
+
+    fn path_of(&self, node: NodeId) -> Option<RealmPath> {
+        self.lock().nodes.get(&node).map(|n| n.path.clone())
+    }
+
+    /// One pass over the nodes: a test rig has a few. The process launcher reads an index.
+    fn paths_of(&self, realm: RealmId) -> BTreeSet<RealmPath> {
+        let g = self.lock();
+        g.nodes
+            .values()
+            .filter_map(|node| node.path.down_to(realm))
+            .collect()
+    }
+
+    fn move_realms(&self, landed: &BTreeMap<RealmId, RealmPath>) {
+        for node in self.lock().nodes.values_mut() {
+            if let Some(place) = node.path.moved(landed) {
+                node.path = place;
+            }
+        }
+    }
+
     fn retired(&self, node: NodeId) -> bool {
         let g = self.lock();
-        (node.0 >= g.first_node) & (node.0 < g.next_node) & !g.live.contains_key(&node)
+        g.minted(node) & !g.nodes.contains_key(&node)
     }
 }
 
@@ -578,8 +687,11 @@ mod tests {
     const A: NodeId = NodeId(1);
     const B: NodeId = NodeId(2);
 
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a)): ONE MEANING OF "RETIRED": minted here, and the word of
+    /// its end is taken. An ordered stop takes the node out of the live set at once; a crash changes nothing before its
+    /// word. Each node that ended is named once, also where it crashed first and was stopped after that.
     #[test]
-    fn a_minted_node_no_longer_live_is_retired_and_a_booked_anchor_never_is() {
+    fn a_minted_node_retires_with_the_word_of_its_end_and_a_booked_anchor_never_does() {
         let sp = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
         let a = sp
             .spawn_realm(&spawn_coord(RealmKindTag::System, 7), UniverseTick(1))
@@ -588,18 +700,31 @@ mod tests {
             .spawn_realm(&spawn_coord(RealmKindTag::Planet, 7), UniverseTick(1))
             .expect("spawn b");
         // Live: not retired. Below the band (the gateway): never. Not minted yet: not either.
-        assert!(!sp.retired(a));
-        assert!(!sp.retired(b));
-        assert!(!sp.retired(NodeId(2)));
-        assert!(!sp.retired(NodeId(1002)));
-        // Torn down on purpose ⇒ retired.
+        let retired = |sp: &MemSpawner| [a, b, NodeId(2), NodeId(1002)].map(|n| sp.retired(n));
+        assert_eq!(retired(&sp), [false; 4]);
+        // One is stopped, one dies with its launcher's pod: no word is taken yet.
         sp.kill_realm(a).expect("kill a");
-        assert!(sp.retired(a));
-        // Died with its launcher's pod: no kill, no marker ⇒ retired all the same; the hub knows.
         sp.crash(b);
-        assert!(sp.retired(b));
-        assert_eq!(sp.live_nodes(), BTreeSet::new());
         sp.crash(NodeId(77)); // unknown: a no-op
+        assert_eq!(
+            (sp.live_nodes(), sp.live().len(), retired(&sp)),
+            (BTreeSet::from([b]), 0, [false; 4]),
+            "a stopped node leaves the live set at its order, a crashed one with its word"
+        );
+        assert_eq!(sp.kill_realm(b), Ok(()), "a stop of a crashed node");
+        assert!(sp.path_of(a).is_some(), "its record stays until the word");
+        // The words, each once.
+        let word = |node, reason: &str| EndedNode {
+            node,
+            reason: reason.to_owned(),
+        };
+        assert_eq!(sp.take_ended(), [word(a, "stopped"), word(b, "crashed")]);
+        assert_eq!(sp.take_ended(), []);
+        assert_eq!(
+            (sp.live_nodes(), sp.path_of(a), retired(&sp)),
+            (BTreeSet::new(), None, [true, true, false, false])
+        );
+        assert_eq!(sp.kill_realm(b), Err(SpawnError::AlreadyKilled(b)));
         assert!(!sp.retired(NodeId(77)));
     }
 

@@ -580,7 +580,7 @@ pub(super) fn hull_envelope(
 }
 
 /// The Demote of the hand-over `transfer` that takes the hull out of [`OWN_REALM`] at `fence`.
-fn hull_demote(entity: EntityId, transfer: TransferId, fence: Fence) -> Inbound {
+pub(super) fn hull_demote(entity: EntityId, transfer: TransferId, fence: Fence) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,

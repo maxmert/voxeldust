@@ -101,13 +101,15 @@ impl<T: Transport> TracerNode<T> {
                 // A tracer is a bare connectivity probe: a peer-unreachable, a local send-shed
                 // (R-4d M3) and a peer reset (the peer's connection died, or a new process took its
                 // id) ALL mean "the ping did not get through", so it records them identically (one
-                // arm — a new Inbound variant still forces this to be reconsidered). The mem
-                // transport this Tier-A tracer runs on never sheds and never resets, so distinct
+                // arm — a new Inbound variant still forces this to be reconsidered). So does a notice
+                // that is taken back (F8-15a): it says that a ping before it did not get through. The mem
+                // transport this Tier-A tracer runs on never says the last three, so distinct
                 // events would be uncoverable regions; the real-mesh paths are proven in io-prod
                 // (Tier-B).
                 Inbound::NodeUnreachable { .. }
                 | Inbound::SendShed { .. }
-                | Inbound::PeerReset { .. } => {
+                | Inbound::PeerReset { .. }
+                | Inbound::NodeReachable { .. } => {
                     self.trace.push(TraceEvent::PeerUnreachable);
                 }
             }

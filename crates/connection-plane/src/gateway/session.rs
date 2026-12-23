@@ -8,7 +8,9 @@
 //! the subscription table, and both live in `routing`; keeping them there is what makes "who can
 //! mutate the hot plane" answerable by grep rather than by care.
 
-use super::{GatewayConfig, GatewayStats, publish_subs, push_control, session_target};
+use super::{GatewayConfig, GatewayStats, WindowBook, publish_subs, push_control, session_target};
+use crate::look::LookTable;
+use crate::scene::SentScene;
 use crate::window;
 use arc_swap::ArcSwap;
 use bevy_ecs::prelude::Resource;
@@ -23,9 +25,7 @@ use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId}
 use vd_sim::io::LifeDraw;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
-use vd_wire::intershard::InteriorRelay;
 use vd_wire::seams::transfer_control::TransferControlAck;
-use vd_wire::session_flow::{BodyStmt, WindowId, WindowScope};
 
 /// The WRITE-plane route a session's input follows (authority + the transfer cut).
 ///
@@ -296,7 +296,7 @@ pub struct SubEntry {
 /// (`assert_eq!`), never `assert!(matches!(…))` whose false arm is uncoverable (HR5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SessionPhase {
-    /// Session-key grant sent; awaiting the directory head (retried every tick —
+    /// Session-key grant sent; awaiting the directory head (asked again at the recheck cadence, `liveness.rs` —
     /// idempotent by fence).
     AwaitingDirectory,
     /// RLM 5f-3d — the DYNAMIC-HOME hold: the session's lease is COMMITTED (the client is already
@@ -389,30 +389,6 @@ pub(crate) struct SessionEye {
     pub(crate) wanted: bool,
 }
 
-/// ★ THE ARTIFACT DELIVERY'S RE-DRIVE (2026-09-27, the solved-world walk). The gateway sends each
-/// artifact part and tile to a session once, and the transport may SHED a reliable send when the
-/// client's retry buffer is full — a shed part was never sent again, so a pyramid stayed short for
-/// good (MEASURED: 452 sends shed in four seconds, three far pyramids never whole for that client in
-/// 900 s). A shed toward the client arms this record: the serve holds that client for a beat, then
-/// sends again what the client may lack, and the client drops what it already holds.
-///
-/// **Example.** A pilot logs in behind a gateway that holds five planets' artifacts. A beat's parts
-/// outrun the link and the transport sheds some. The gateway sends that pilot nothing for a beat;
-/// then every planet the pilot has not stated whole gets one more pass from its head, and every
-/// tile the pilot was sent from a realm's cache goes out again, paced like the first time.
-///
-/// ★ ONE PATH (ruling B88): every tile a session is sent comes from a realm's cache by its view, so the
-/// re-drive sends the cache's tiles again; the record of tiles a shard shipped to named sessions is gone
-/// with that second path.
-#[derive(Debug, Default)]
-pub(crate) struct ArtifactRedrive {
-    /// The tick of the newest shed toward this client, until the serve acts on it.
-    pub(crate) shed_at: Option<vd_core::TickId>,
-    /// The realms whose pass starts again from the head once it ends: those the client had not
-    /// stated whole when the re-drive came.
-    pub(crate) repass: std::collections::BTreeSet<vd_core::pose::RealmId>,
-}
-
 /// One session's cold record (the hot part is the shared `Arc<SessionHot>`).
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -500,20 +476,10 @@ pub(crate) struct Session {
         vd_core::pose::RealmId,
         std::collections::BTreeMap<super::artifact::FineTile, u8>,
     >,
-    /// ★ THE FINE LEVELS THIS SESSION'S CLIENT STATED IT HOLDS per realm (ruling B81 Q3,
-    /// `ClientControlMsg::FineHeld`): what a re-drive after a shed send keeps, so only the levels the client lacks go
-    /// again.
-    pub(crate) fine_acked: std::collections::BTreeMap<
-        vd_core::pose::RealmId,
-        std::collections::BTreeMap<super::artifact::FineTile, u8>,
-    >,
     /// ★ THE EYE IN THE REALM THIS SESSION STANDS IN (ruling B88): the avatar and where the realm's own snapshot
     /// last put it ([`SessionEye`]) — what the ground's pieces of that realm are chosen from, by the same call as every
     /// other realm's.
     pub(crate) eye: SessionEye,
-    /// ★ THE ARTIFACT DELIVERY'S RE-DRIVE (2026-09-27): what this session is sent again after the
-    /// transport shed a send toward its client ([`ArtifactRedrive`]).
-    pub(crate) artifact_redrive: ArtifactRedrive,
     /// ★ A SHARD'S BULK FOR THIS SESSION, HELD UNTIL IT IS ACTIVE (2026-09-22, the on-foot ground):
     /// the realm's shard holds the occupant's dot — and ships the tiles under it — from the first
     /// tick of the attach, a tick before this gateway marks the session Active. Those bytes used to
@@ -534,14 +500,14 @@ pub(crate) struct Session {
     /// staleness gate is ONE counter (single author) plus the epoch. Chunks of one tick share
     /// one id (the sibling-chunk rule); a fresh tick increments it.
     pub(crate) realm_feed_frame_id: u64,
-    /// The reliable scene lane's send-on-change baseline: the (realm → bag) content of the last
+    /// The reliable scene lane's send-on-change baseline: each realm with the look of the last
     /// level/delta emitted at the CURRENT epoch. Reset (to the full level) on every epoch bump;
-    /// diffed per tick into `RealmSceneDelta`s at a stable epoch. Poses deliberately absent —
+    /// at a stable epoch a changed look goes out as a `RealmSceneDelta`. Poses deliberately absent —
     /// position changes ride the unreliable per-tick datagram, never the reliable lane.
-    pub(crate) scene_sent: BTreeMap<RealmId, Vec<u8>>,
-    /// THE LOOK SHELF (2026-09-04): the last look emitted per realm, carried through a window
-    /// churn for one hold so a hand-over never blanks a drawn realm (`window::LookShelf`).
-    pub(crate) look_shelf: window::LookShelf,
+    ///
+    /// It holds the look shelf too (2026-09-04, [`crate::scene::LookShelf`]), and what the ground and the weather are
+    /// served by ([`SentScene::grounds`], [`SentScene::aired`]).
+    pub(crate) scene: SentScene,
     /// WHERE THIS LOGIN'S AVATAR GOES, measured from its home realm's own centre and stamped with that
     /// realm's frame. Resolved ONCE, in the same descent that resolves the home lineage, and then repeated
     /// verbatim on every `AttachSession` (including the retries) so a re-attach cannot land the player
@@ -679,11 +645,8 @@ pub struct GatewaySessions {
     /// class last as long as one hand-off, so a running shard went mute the moment its hand-off ended,
     /// or never spoke at all if no hand-off ever named it.
     ///
-    /// ⚠ REMOVAL IS OWED, and rides with the reaper: nothing takes a node OUT of this set today, so a
-    /// long-lived cluster with realm churn accumulates ids. Bounded by nodes ever spawned, which is fine
-    /// at the tier this runs at and is NOT fine in a real deployment. The signal to remove on is the same
-    /// one the reaper needs — the orchestrator tearing a realm down — so the two land together rather
-    /// than growing two half-answers to one lifecycle question.
+    /// A shard leaves this set at the word that its process ended (`forget_ended_shards`, F8-15b), so the set holds
+    /// the shards that run, and those whose end this gateway did not hear yet.
     pub(crate) announced_shards: BTreeSet<NodeId>,
     /// The nodes the OWNERSHIP RECORD shows holding a realm — the authoritative answer to whose frames
     /// this router may read, pushed by the orchestrator as a whole level (`on_shard_roster`).
@@ -724,7 +687,10 @@ pub struct GatewaySessions {
     /// from the Active sessions' own routing state ([`desired_windows`]) and diffed — so zero
     /// sessions structurally means zero window state (the design's teardown test), and a crossing
     /// re-derives the set with no bespoke hook. Empty on every pre-window rig ⇒ byte-identical.
-    pub(crate) windows: BTreeMap<WindowId, GatewayWindow>,
+    pub(crate) windows: WindowBook,
+    /// ★ EACH DISTINCT LOOK ONCE (the physics track's F8-15c): the windows and the sessions share them; swept at the
+    /// keep-alive beat.
+    pub(crate) looks: LookTable,
     /// The monotone [`WindowId`] mint for `windows` (starts at 1 — id 0 is never issued, so a
     /// zero-initialized forgery is never a live window).
     pub(crate) next_window: u64,
@@ -734,7 +700,7 @@ pub struct GatewaySessions {
     /// `Realm` head replies (the EXISTING `HeadRead`/`Head` pair, re-polled on the window
     /// keep-alive cadence for lineage ancestors the sessions never subscribed to — e.g. the
     /// galaxy above a logged-in system). NEVER a world model: every entry is a directory answer
-    /// or a live subscription, and the map is PRUNED each tick to the realms the Active
+    /// or a live subscription, and the map is PRUNED on the keep-alive beat to the realms the Active
     /// sessions' lineages + subs actually name — zero sessions ⇒ empty (the teardown truth).
     pub(crate) realm_heads: BTreeMap<RealmId, NodeId>,
     /// ★ THE ARTIFACTS HELD FOR THE REALMS THE SESSIONS DRAW (the far-view ship): one per realm,
@@ -781,40 +747,6 @@ pub(crate) struct HomeWait {
     /// `Empty`). Reset to `false` whenever a NEW member joins, so one lost reply cannot wedge that joiner —
     /// the poll simply resumes on the next cadence tick.
     pub(crate) resolved: bool,
-}
-
-/// ONE open window as the gateway holds it: where it points (the shard node the gateway
-/// resolved as the stating realm's head when it derived the window), what it asks for, which
-/// realm is its lawful AUTHOR — the attestation context every inbound row for this window is
-/// checked against ([`on_window_row`]) — and, since Slice B, the composer's ingest state (the
-/// level ring, the latest bodies, the membership verdict). Closing the window drops the ingest
-/// whole: zero windows structurally means zero composer state (§2.6.1 guard 4).
-#[derive(Debug, PartialEq)]
-pub(crate) struct GatewayWindow {
-    /// The shard node this window was opened on — the head the gateway's OWN routing state named
-    /// for the author realm (a directory-head answer: `home_shard`/the session's subs/the
-    /// window-lane `Realm` head poll). A row from any other sender is forged or stale and is
-    /// dropped + counted (fail-closed).
-    pub(crate) shard: NodeId,
-    pub(crate) scope: WindowScope,
-    /// The realm whose statements this window carries — [`WindowScope::Occupants`] ⇒ the realm
-    /// the sessions stand in; [`WindowScope::Child`] ⇒ that child's PARENT (the hop author).
-    pub(crate) author_realm: RealmId,
-    /// Slice B: every attested row this window admitted, decoded once (`docs/design/
-    /// window_lane.md` §2.6.2) — the ONLY write path is [`on_window_row`] AFTER attestation
-    /// (§2.6.1 guard 2: the composer consumes only admitted rows).
-    pub(crate) ingest: window::WindowIngest,
-    /// Statements that raced the author's FIRST roster (Slice C1 — load-bearing since the flag
-    /// day made bodies pixels): a marker (or a relayed batch) whose vouching roster has not
-    /// arrived is PARKED — newest per subject/child, bounded by the roster size by construction —
-    /// and re-admitted through the SAME predicates when a level lands. Send-on-change lanes send
-    /// ONCE, so a fail-closed drop here would be a permanently invisible body; parking keeps the
-    /// drop fail-closed (nothing is served un-attested) without the permanence.
-    pub(crate) parked_bodies: BTreeMap<RealmId, (BodyStmt, vd_core::UniverseTick)>,
-    /// The parked Q2 relays, newest child-fence wins — drained exactly like the bodies. Since
-    /// look horizon slice 3 the parked tuple carries the sealed interior forward too, so a
-    /// first-roster race never silently drops a grandchild's picture.
-    pub(crate) parked_relays: BTreeMap<RealmId, (Fence, Vec<u8>, Vec<InteriorRelay>)>,
 }
 
 impl GatewaySessions {
@@ -989,11 +921,10 @@ impl GatewaySessions {
 
     /// RLM 5f-3d — the cadence ANCHOR a pre-`Active` session's `AwaitingAttach` retry rides, fed to
     /// [`attach_retry_due`]: `Some(since)` of the [`HomeWait`] it belongs to for a DYNAMIC session (so its
-    /// attach retry is coalesced onto the SAME backed-off cadence as that realm's re-drive — a mass login
-    /// must not re-attach every session every tick at a freshly booted shard), `None` for a STATIC session
-    /// (`home_rid` is `None` ⇒ the byte-identical per-tick retry).
+    /// attach retry is coalesced onto the SAME backed-off cadence as that realm's re-drive), `None` for a STATIC
+    /// session (`home_rid` is `None`), which asks again at the recheck cadence.
     ///
-    /// Both `?` arms are total and FAIL-SAFE: `None` means "retry every tick", i.e. the pre-5f-3d behaviour —
+    /// Both `?` arms are total and FAIL-SAFE: `None` means "ask again at the recheck cadence" —
     /// never a wedge. The second arm (a `home_rid` with no live wait) cannot occur on the live path — every
     /// path that drops a member either removes the session (`Bye`, the TTL Close) or leaves `AwaitingAttach`
     /// (the `Active` promote) — so it is proven directly by a unit test rather than through a system.

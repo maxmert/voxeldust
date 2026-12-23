@@ -38,33 +38,52 @@ pub struct CopyIndexes {
     pub(crate) tombs: Tombstones,
 }
 
-/// ★ THE COPIES THAT WAIT FOR THE DIRECTORY (part (a)): each one with the local tick of its next ask, in the order of
-/// those ticks. An entry of a copy that waits no more, or that left the book, leaves at its next due pass.
-#[derive(Debug, Default)]
-pub struct WaitingCopies {
-    due: Lives<SessionId>,
+/// ★ WHAT WAITS FOR THE DIRECTORY (part (a)): each one, by its key, with the local tick of its next ask, in the order
+/// of those ticks. An entry of one that waits no more, or that left, leaves at its next due pass. ★ F8-13 (ruling PH83;
+/// the step 1 plan's §3.114 part (a)): one index for each kind of key, the copies by their session ([`WaitingCopies`])
+/// and the children that want a lease by their realm (`crate::stub::lease_asks`).
+#[derive(Debug)]
+pub struct Waiting<K> {
+    due: Lives<K>,
 }
 
-impl WaitingCopies {
-    /// The copy of `session` waits: its next ask is at the local tick `at`, or at the tick that it holds already where
-    /// that one is earlier (a new wait never delays an ask; an attach that comes again never brings one forward).
-    pub(crate) fn join(&mut self, session: SessionId, at: u64) {
-        let due = self.due.since(session).map_or(at, |held| held.min(at));
-        self.due.start(session, due);
+/// ★ THE COPIES THAT WAIT, each one by its session.
+pub type WaitingCopies = Waiting<SessionId>;
+
+impl<K> Default for Waiting<K> {
+    fn default() -> Self {
+        Waiting {
+            due: Lives::default(),
+        }
+    }
+}
+
+impl<K: Copy + Ord> Waiting<K> {
+    /// The one of `key` waits: its next ask is at the local tick `at`, or at the tick that it holds already where that
+    /// one is earlier (a new wait never delays an ask; an attach that comes again never brings one forward).
+    pub(crate) fn join(&mut self, key: K, at: u64) {
+        let due = self.due.since(key).map_or(at, |held| held.min(at));
+        self.due.start(key, due);
     }
 
-    /// Whether the copy of `session` has an entry.
-    pub(crate) fn is_indexed(&self, session: SessionId) -> bool {
-        self.due.since(session).is_some()
+    /// Whether the one of `key` has an entry.
+    pub(crate) fn is_indexed(&self, key: K) -> bool {
+        self.due.since(key).is_some()
     }
 
-    /// The entries due at the local tick `now`, each one taken out of the index (the caller puts back each copy that
+    /// ★ F8-13: how many wait (a gate's reading).
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.due.len()
+    }
+
+    /// The entries due at the local tick `now`, each one taken out of the index (the caller puts back each one that
     /// still waits, at its next ask).
-    pub(crate) fn take_due(&mut self, now: u64) -> Vec<SessionId> {
+    pub(crate) fn take_due(&mut self, now: u64) -> Vec<K> {
         let mut due = Vec::new();
-        while let Some((_, session)) = self.due.first().filter(|(at, _)| *at <= now) {
-            self.due.end(session);
-            due.push(session);
+        while let Some((_, key)) = self.due.first().filter(|(at, _)| *at <= now) {
+            self.due.end(key);
+            due.push(key);
         }
         due
     }

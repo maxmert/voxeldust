@@ -14,17 +14,18 @@
 //! - CONSERVATION: every accepted send is at all times exactly one of {acked,
 //!   in flight, awaiting redelivery, returned unreachable} — asserted by tests and
 //!   the oracle every step; nothing can leak.
-//! - ★ THE TRANSPORT'S CONTRACT AND NOTHING MORE ([`FaultFabric::with_lane_order`]; S0, the physics track's step 1
-//!   plan §3.87 section 5): one lane (a sender, a receiver and a class) delivers in the order of its sends through a
-//!   cut, a crash of its receiver, a dropped attempt and a delay, and the seed draws the order between two lanes. A
-//!   fabric made by [`FaultFabric::new`] keeps today's delivery: one order for all classes, and each message retries on
-//!   its own (so a cut can reorder a lane). Every existing scenario keeps today's fabric.
+//! - ★ THE TRANSPORT'S CONTRACT AND NOTHING MORE ([`FaultFabric::with_lane_order`]; S0, the physics track's step 1 plan
+//!   §3.87 section 5): one lane (a sender, a receiver and a class) delivers in the order of its sends through a cut, a
+//!   crash of its receiver, a dropped attempt and a delay, and the seed draws the order between two lanes. A fabric
+//!   made by [`FaultFabric::new`] keeps today's delivery: one order for all classes, and each message retries on its
+//!   own (so a cut can reorder a lane). A run with `VD_FABRIC_LANES=1` gives every scenario the contract's lanes: the
+//!   audit of the order across classes (the step 1 plan's §3.118).
 
 use std::collections::{BTreeMap, VecDeque};
 
 use vd_core::rng::SplitMix64;
 use vd_core::{MsgId, NodeId, TickId};
-use vd_sim::io::{Bytes, Inbound, MsgClass, Reliability, SendError, Transport};
+use vd_sim::io::{Bytes, Inbound, MsgClass, PeerLink, Reliability, SendError, Transport};
 
 /// Per-link fault policy. Default: a perfect link (no faults, next-tick delivery).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,6 +99,10 @@ enum TrackedKind {
         dead: NodeId,
         undelivered: MsgId,
     },
+    /// ★ F8-15a: a notice taken back: the sender's lanes reach `peer` again.
+    Reached {
+        peer: NodeId,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -157,24 +162,36 @@ pub struct FabricStats {
     pub dropped_with_sender: u64,
 }
 
-/// ★ THE SHIPPED MESH'S RE-DIALS (S0's H20; the physics track's step 1 plan, §3.88): when a sender's lanes cannot reach a
-/// peer (the link is cut, or the peer is crashed or dead), its transport dials the peer again at these ticks after its
-/// first attempt that did not reach it. From the re-dial `first_notice` on, each re-dial gives the sender one
-/// `NodeUnreachable` notice for each of its reliable lanes toward the peer that holds a message, as the io-prod mesh does
-/// for each lane with an unacked window (`vd_io_prod::mesh`, the notice after its confirmation retries). The messages stay
-/// on their lanes; a delivery toward the peer starts the count again.
+/// ★ THE SHIPPED MESH'S RE-DIALS (S0's H20; the physics track's step 1 plan, §3.88; ★ H32, F8-15a, §3.118 item 3 (c)
+/// and (d)): when a sender holds a message for a peer (the link is cut, or the peer is crashed or dead) and no link to
+/// it stands, its transport dials the peer again at these ticks after the first such attempt. From the re-dial
+/// `first_notice` on, each re-dial gives the sender one `NodeUnreachable` notice for the peer, with the head of its
+/// first reliable lane that holds a message (`vd_io_prod::mesh`, the evidence of a link). The messages stay on their
+/// lanes; a delivery toward the peer starts the count again, and the sender hears one `NodeReachable` where at least
+/// one notice named the peer.
 ///
-/// **Example.** At 20 ticks a second, the mesh's backoff of 50 ms that doubles up to 5 s dials again 1, 3, 7, 15, 31, 63,
-/// 127 and 227 ticks after System 7's first held message to a galaxy that a cut hides, and then every 100 ticks. From the
-/// third re-dial on, System 7 gets a notice for each held reliable lane: at 7, 15, 31, ... ticks.
+/// A cut cable says nothing by itself: a link that stood lives on for `link_lives` ticks after its peer went silent,
+/// and no re-dial comes in that time. Toward a peer without a link the re-dials count from the first held attempt.
+///
+/// **Example.** At 20 ticks a second on the shipped cloud set, a cut hides the galaxy from System 7, which has a word
+/// for it at each tick. The link lives on for 100 ticks. Then the mesh's backoff of 50 ms that doubles up to 5 s dials
+/// again after 1, 3, 7, 15, 31, 63, 127 and 227 ticks, and then every 100 ticks. From the third re-dial on System 7
+/// gets one notice for each: about 107, 115 and 131 ticks after the cut, and so on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Redial {
-    /// The ticks of the re-dials after the first held attempt, first to last; each is larger than the one before it.
+    /// The ticks of the re-dials after the first held attempt with no link, first to last; each is larger than the one
+    /// before it.
     pub fires: Vec<u64>,
     /// The spacing of the re-dials after the last of `fires` (the backoff's cap); at least 1.
     pub then_every: u64,
     /// The first re-dial, counted from 1, that gives notices (the mesh's confirmation retry).
     pub first_notice: usize,
+    /// ★ H32: the ticks for which a link that stood lives on after its peer went silent (the transport's idle time).
+    /// `0`: a cut is known at the first held attempt, as this fabric had it before F8-15a.
+    pub link_lives: u64,
+    /// ★ H32: whether each reliable lane that holds a message gets its own notice, as the mesh gave it before F8-15a,
+    /// which took no notice back either. `false`: one notice for the peer.
+    pub each_lane: bool,
 }
 
 impl Redial {
@@ -234,9 +251,22 @@ struct Lanes {
     /// ★ S0's H20 ([`FaultFabric::with_lane_order_and_redial`]): the shipped mesh's re-dials. `None`: a peer that cannot
     /// be reached gives no notice, and a dead peer bounces each message once (the lanes before H20).
     redial: Option<Redial>,
-    /// ★ S0's H20: each sender and peer whose lanes cannot reach it now — the tick of the first held attempt, and how
-    /// many re-dials gave their notices.
-    unreachable: BTreeMap<(NodeId, NodeId), (TickId, usize)>,
+    /// ★ S0's H20: each sender and peer whose lanes cannot reach it now and that have no link (H32).
+    unreachable: BTreeMap<(NodeId, NodeId), OutOfReach>,
+    /// ★ H32: each sender and peer with a link, and the tick at which the sender heard the peer last. A link stands
+    /// from the first message that the peer took. Empty where a link has no life of its own ([`Redial::link_lives`] is
+    /// nought).
+    links: BTreeMap<(NodeId, NodeId), TickId>,
+    /// ★ H32: the peers whose links a silence ended, for each sender that has not read them yet
+    /// ([`Transport::take_lost_links`]).
+    lost: BTreeMap<NodeId, Vec<NodeId>>,
+}
+
+impl Lanes {
+    /// How long a link that stood lives on after its peer went silent; nought without a redial (H32).
+    fn link_lives(&self) -> u64 {
+        self.redial.as_ref().map_or(0, |redial| redial.link_lives)
+    }
 }
 
 /// What one attempt of a lane's head did.
@@ -246,7 +276,7 @@ enum LaneAttempt {
     /// The attempt did not deliver (a drop, a full receiver or a flap): the lane waits for its retry.
     Held,
     /// ★ S0's H20: the attempt did not reach the peer (the link is cut, or the peer is crashed, or dead in the redial):
-    /// the lane waits for its retry, and the re-dials count from the first such attempt.
+    /// the lane waits for its retry, and the re-dials count from the first such attempt without a link (H32).
     Unreachable,
     /// The receiver takes this many copies of the message (two when the link duplicates it).
     Delivered(usize),
@@ -275,15 +305,54 @@ struct FabricInner {
     lanes: Option<Lanes>,
 }
 
+/// ★ S0's H20: a peer that a sender's lanes cannot reach now, and to which no link stands (H32).
+#[derive(Clone, Copy, Debug)]
+struct OutOfReach {
+    /// The tick of the first held attempt without a link: the re-dials count from it.
+    since: TickId,
+    /// How many of the re-dials gave their notices.
+    given: usize,
+    /// ★ F8-15a: whether at least one notice went to the sender, so a delivery takes it back.
+    told: bool,
+}
+
 /// The fabric: cloneable handle (one shared instance per topology).
 #[derive(Clone, Debug)]
 pub struct FaultFabric {
     inner: std::sync::Arc<std::sync::Mutex<FabricInner>>,
 }
 
+/// ★ THE AUDIT OF THE ORDER ACROSS CLASSES (the physics track's F8-15a; the step 1 plan's §3.118; D-PHYS-1): with this
+/// environment key set, each [`FaultFabric::new`] of the run gives the transport's contract alone.
+const LANES_KEY: &str = "VD_FABRIC_LANES";
+
 impl FaultFabric {
+    /// The fabric that most scenarios run on. On a link with no fault it delivers every message of a sender in the
+    /// order of the sends, also across two classes: that is more than the transport's contract, which keeps the order
+    /// inside one class only.
+    ///
+    /// ★ So a consumer that needs the order of two classes stays green here and fails on the real mesh.
+    /// `VD_FABRIC_LANES=1` is the audit: each fabric of the run is [`with_lane_order`](Self::with_lane_order)'s, which
+    /// draws the order between two classes from its seed. A scenario that goes red then depends on an order that
+    /// nothing promises.
+    ///
+    /// **Example.** A star system states its planets' charters on `Control` and its level on `RealmSnapshot`. Here the
+    /// level always came first; on the real programs 23 charters came before it (G-CHARTER-FIRST).
     #[must_use]
     pub fn new(seed: u64, retry_delay_ticks: u64) -> FaultFabric {
+        let audit = std::env::var_os(LANES_KEY).is_some();
+        FaultFabric::build(seed, retry_delay_ticks, audit.then(Lanes::default))
+    }
+
+    /// ★ [`new`](Self::new)'s fabric in the audit too: after a cut each held message tries again on its own, so one can
+    /// overtake an older one of its own class. No real lane does that, and this harness loses no message. So a scenario
+    /// takes this fabric where its fixture IS such an overtaking, as the stand-in for a message that was lost.
+    ///
+    /// **Example.** The orchestrator dies between its store's write and the send of a crate's grant. Its next life asks
+    /// about that grant, and System 7 gets the question and never the grant. The scenario holds the grant back and lets
+    /// the question pass it (G-LOST-GRANT).
+    #[must_use]
+    pub fn with_own_retries(seed: u64, retry_delay_ticks: u64) -> FaultFabric {
         FaultFabric::build(seed, retry_delay_ticks, None)
     }
 
@@ -309,9 +378,9 @@ impl FaultFabric {
     /// after the heal or the restart. A dead peer is held the same way: the mesh keeps its window and dials again.
     ///
     /// **Example.** A cut hides the galaxy from the orchestrator for 400 ticks. With the shipped re-dials at 20 ticks a
-    /// second, the orchestrator gets a notice for each of its held reliable lanes toward the galaxy 7, 15, 31, 63, 127 and
-    /// 227 ticks after its first held message, then every 100 ticks. Its liveness counts each notice, so with two held
-    /// lanes it latches the galaxy dead at 15 ticks (the third notice), and with one held lane at 31 ticks.
+    /// second and a link that lives 100 ticks in a silence, the orchestrator gets one notice for the galaxy about 107,
+    /// 115, 131, 163, 227 and 327 ticks after the cut. It latches the galaxy dead at the third one, about 131 ticks
+    /// after the cut (H32; before F8-15a each held lane gave its own notices, and they came from the cut on).
     #[must_use]
     pub fn with_lane_order_and_redial(
         seed: u64,
@@ -644,6 +713,7 @@ impl FabricInner {
             .filter(|key| lanes.retry_at.get(key).is_none_or(|at| *at <= now))
             .filter(|key| !(hold_down_senders & self.is_down(key.0)))
             .collect();
+        self.keep_links(&mut lanes, now);
         let mut parts: BTreeMap<NodeId, Vec<VecDeque<(Tracked, usize)>>> = BTreeMap::new();
         let mut incoming: BTreeMap<NodeId, usize> = BTreeMap::new();
         for key in due {
@@ -677,6 +747,29 @@ impl FabricInner {
         released
     }
 
+    /// ★ H32 (F8-15a; the physics track's step 1 plan, §3.118 item 3 (d)): THE LINKS OF THIS TICK. A sender with a link
+    /// hears its peer at each tick at which neither direction is cut and the peer runs. The link ends
+    /// [`Redial::link_lives`] ticks after it heard the peer last, and the sender can read that it is lost.
+    ///
+    /// **Example.** The galaxy's computer loses its power at tick 400. System 7's link to it ends at tick 499.
+    fn keep_links(&self, lanes: &mut Lanes, now: TickId) {
+        let lives = lanes.link_lives();
+        let cut = |from: NodeId, to: NodeId| {
+            self.policies
+                .get(&(from, to))
+                .is_some_and(|policy| policy.partitioned)
+        };
+        lanes.links.retain(|(from, to), heard| {
+            let silent = cut(*from, *to) | cut(*to, *from) | self.is_down(*to);
+            *heard = if silent { *heard } else { now };
+            let stands = now.0.saturating_sub(heard.0) < lives;
+            if !stands {
+                lanes.lost.entry(*from).or_default().push(*to);
+            }
+            stands
+        });
+    }
+
     /// One lane's due messages of this tick, in the order of its sends: its head is tried while it is due, and an
     /// attempt that does not deliver holds the lane until its retry. `collected` counts the copies that the receiver
     /// takes from all its lanes this tick (the receiver's bound counts them).
@@ -694,6 +787,8 @@ impl FabricInner {
             .unwrap_or_default();
         let mut part = VecDeque::new();
         let hold_the_dead = lanes.redial.is_some();
+        let pair = (key.0, key.1);
+        let links_live = lanes.link_lives() > 0;
         let queue = lanes.waiting.entry(key).or_default();
         while let Some(&(seq, ready_at)) = queue.front() {
             if ready_at > now {
@@ -718,12 +813,24 @@ impl FabricInner {
                     lanes
                         .retry_at
                         .insert(key, TickId(now.0 + self.retry_delay_ticks));
-                    lanes.unreachable.entry((key.0, key.1)).or_insert((now, 0));
+                    if !lanes.links.contains_key(&pair) {
+                        lanes.unreachable.entry(pair).or_insert(OutOfReach {
+                            since: now,
+                            given: 0,
+                            told: false,
+                        });
+                    }
                     break;
                 }
                 LaneAttempt::Delivered(copies) => {
                     queue.pop_front();
-                    lanes.unreachable.remove(&(key.0, key.1));
+                    let was = lanes.unreachable.remove(&pair);
+                    if was.is_some_and(|was| was.told) {
+                        self.say_reached_again(&msg);
+                    }
+                    if links_live {
+                        lanes.links.insert(pair, now);
+                    }
                     lanes.landed.entry(key).or_default().push_back(seq);
                     *collected += copies;
                     part.push_back((msg, copies));
@@ -737,25 +844,26 @@ impl FabricInner {
         part
     }
 
-    /// ★ S0's H20: THE NOTICES OF THIS TICK'S RE-DIALS ([`Redial`]). For each sender and peer that its lanes cannot reach,
-    /// each re-dial from `first_notice` on that fell since the last notices gives the sender one notice for each of its
-    /// reliable lanes toward the peer that holds a message; the notice names the lane's head. Nothing without a redial.
+    /// ★ S0's H20: THE NOTICES OF THIS TICK'S RE-DIALS ([`Redial`]). For each sender and peer that its lanes cannot
+    /// reach, each re-dial from `first_notice` on that fell since the last notices gives the sender one notice for the
+    /// peer, with the head of the first reliable lane that holds a message (H32; one for each such lane with
+    /// [`Redial::each_lane`]). Nothing without a redial.
     ///
-    /// **Example.** The orchestrator holds a promote and a clock beat for a galaxy that a cut hides since tick 400. At
-    /// tick 407 (the third re-dial) it gets one notice for each of its two reliable lanes toward the galaxy, and two more
-    /// at ticks 415 and 431.
+    /// **Example.** The orchestrator holds a promote and a clock beat for the galaxy, and its link to the galaxy ended
+    /// at tick 500. At tick 507 (the third re-dial) it gets one notice for the galaxy, and one more at each of the
+    /// ticks 515 and 531.
     fn redial_notices(&mut self, lanes: &mut Lanes, now: TickId) {
         let Some(redial) = lanes.redial.clone() else {
             return;
         };
-        let pairs: Vec<((NodeId, NodeId), TickId, usize)> = lanes
+        let pairs: Vec<((NodeId, NodeId), OutOfReach)> = lanes
             .unreachable
             .iter()
-            .map(|(pair, (since, given))| (*pair, *since, *given))
+            .map(|(pair, was)| (*pair, *was))
             .collect();
-        for (pair, since, given) in pairs {
-            let fired = redial.fired_within(now.0.saturating_sub(since.0));
-            let first = given.max(redial.first_notice.saturating_sub(1));
+        for (pair, was) in pairs {
+            let fired = redial.fired_within(now.0.saturating_sub(was.since.0));
+            let first = was.given.max(redial.first_notice.saturating_sub(1));
             let heads: Vec<u64> = lanes
                 .waiting
                 .iter()
@@ -765,6 +873,7 @@ impl FabricInner {
                         & (class.reliability() == Reliability::Reliable)
                 })
                 .filter_map(|(_, queue)| queue.front().map(|(seq, _)| *seq))
+                .take(if redial.each_lane { usize::MAX } else { 1 })
                 .collect();
             for _ in first..fired {
                 for seq in &heads {
@@ -779,8 +888,38 @@ impl FabricInner {
                     self.bounce_unreachable(&msg, notice_seq);
                 }
             }
-            lanes.unreachable.insert(pair, (since, fired.max(given)));
+            let told_now = (first < fired) & !heads.is_empty() & !redial.each_lane;
+            let is = OutOfReach {
+                given: fired.max(was.given),
+                told: was.told | told_now,
+                ..was
+            };
+            lanes.unreachable.insert(pair, is);
         }
+    }
+
+    /// ★ F8-15a (the physics track's step 1 plan, §3.118 item 3 (o)): A NOTICE IS TAKEN BACK. The sender of `msg`,
+    /// which is delivered now, hears that its peer is reached again.
+    ///
+    /// **Example.** The orchestrator's cable is out for six seconds, and it hears twice that the gateway is not
+    /// reached. Its next clock beat lands, and it hears that the gateway is reached.
+    fn say_reached_again(&mut self, msg: &Tracked) {
+        let global_seq = self.next_global_seq;
+        self.next_global_seq += 1;
+        let sender = self
+            .endpoints
+            .get_mut(&msg.from)
+            .expect("a sender that delivers is registered");
+        sender.delivered_total += 1;
+        sender.inbound.push_back(Tracked {
+            from: msg.to,
+            to: msg.from,
+            class: msg.class,
+            bytes: vd_sim::io::bytes(Vec::new()),
+            msg_id: msg.msg_id,
+            global_seq,
+            kind: TrackedKind::Reached { peer: msg.to },
+        });
     }
 
     /// One attempt of a lane's head: the faults of [`deliver_attempt`](Self::deliver_attempt), in its order and with its
@@ -871,6 +1010,8 @@ impl FabricInner {
             return;
         };
         lanes.unreachable.retain(|(from, _), _| *from != id);
+        lanes.links.retain(|(from, _), _| *from != id);
+        lanes.lost.remove(&id);
     }
 
     /// ★ S0's H22: A PROCESS THAT DIES TAKES ITS HELD MESSAGES WITH IT (the transport's contract, with a [`Redial`]):
@@ -903,6 +1044,7 @@ impl FabricInner {
             }
         }
         lanes.unreachable.retain(|(from, _), _| *from != id);
+        lanes.links.retain(|(from, _), _| *from != id);
     }
 
     /// Is `id` down now: crashed, or killed.
@@ -1096,6 +1238,37 @@ impl Transport for FabricTransport {
     fn local_id(&self) -> NodeId {
         self.local
     }
+
+    /// As the mesh reads its links: none with a node that is down, and none over a link that a fault cuts in one of its
+    /// two directions.
+    fn peer_link(&self, node: NodeId) -> PeerLink {
+        let inner = self.fabric.lock();
+        let Some(endpoint) = inner.endpoints.get(&node) else {
+            return PeerLink::Unknown;
+        };
+        let cut = |from: NodeId, to: NodeId| {
+            let policy = inner.policies.get(&(from, to)).copied().unwrap_or_default();
+            let flaps = policy
+                .flap_until_tick
+                .is_some_and(|until| inner.now < until);
+            policy.partitioned | flaps
+        };
+        if endpoint.crashed | cut(self.local, node) | cut(node, self.local) {
+            PeerLink::Down
+        } else {
+            PeerLink::Up
+        }
+    }
+
+    /// ★ H32: as the mesh says them, each link of this node that a silence ended since the last call. Nothing where a
+    /// link has no life of its own.
+    fn take_lost_links(&mut self) -> Vec<NodeId> {
+        let mut inner = self.fabric.lock();
+        let lanes = inner.lanes.as_mut();
+        lanes
+            .and_then(|lanes| lanes.lost.remove(&self.local))
+            .unwrap_or_default()
+    }
 }
 
 /// Reconstruct the typed Inbound from a tracked record.
@@ -1111,6 +1284,7 @@ fn decode_tracked(t: Tracked) -> Inbound {
             class: t.class,
             undelivered,
         },
+        TrackedKind::Reached { peer } => Inbound::NodeReachable { node: peer },
     }
 }
 
@@ -1436,8 +1610,10 @@ mod tests {
                     // The FaultFabric has no retry buffer, so it never sheds (R-4d M3) — a SendShed
                     // cannot arise. Folded with the delivered-normally arm (the B->A message): neither
                     // is a flap-notice, and a new Inbound variant still forces reconsideration.
-                    Inbound::Wire { .. } | Inbound::SendShed { .. } | Inbound::PeerReset { .. } => {
-                    }
+                    Inbound::Wire { .. }
+                    | Inbound::SendShed { .. }
+                    | Inbound::PeerReset { .. }
+                    | Inbound::NodeReachable { .. } => {}
                 }
             }
             assert!(
@@ -1720,8 +1896,9 @@ mod tests {
             vec![first.clone(), second.clone()],
             "the lane's order"
         );
+        // By its name, so that the audit's key (`VD_FABRIC_LANES`) does not change the control.
         assert_eq!(
-            order_across_a_cut(&FaultFabric::new(11, 5)),
+            order_across_a_cut(&FaultFabric::with_own_retries(11, 5)),
             vec![second, first],
             "today's fabric reorders the lane"
         );
@@ -2013,12 +2190,14 @@ mod tests {
     // ★ S0's H20: THE SHIPPED MESH'S RE-DIALS (the physics track's step 1 plan, §3.88).
 
     /// The re-dials of the tests: 1, 3, 7 and 15 ticks after the first held attempt, then every 10 ticks; the notices
-    /// from the third re-dial on.
+    /// from the third re-dial on. A cut is known at the first held attempt, and the peer gets one notice.
     fn test_redial() -> Redial {
         Redial {
             fires: vec![1, 3, 7, 15],
             then_every: 10,
             first_notice: 3,
+            link_lives: 0,
+            each_lane: false,
         }
     }
 
@@ -2053,7 +2232,7 @@ mod tests {
         let redial = Redial {
             fires: vec![1, 3, 7],
             then_every: 100,
-            first_notice: 3,
+            ..test_redial()
         };
         let counts: Vec<usize> = [0, 1, 2, 3, 6, 7, 106, 107, 307]
             .iter()
@@ -2064,17 +2243,124 @@ mod tests {
             fires: Vec::new(),
             then_every: 0,
             first_notice: 1,
+            ..test_redial()
         };
         assert_eq!((bare.fired_within(0), bare.fired_within(5)), (0, 5));
     }
 
-    /// ★ A CUT IN THE REDIAL: from the third re-dial on, the sender gets one notice for each reliable lane that holds a
-    /// message, and the notice names the lane's head (the snapshot's lane gives none); the messages stay and land after
-    /// the heal, each lane in its order; a delivery starts the count again. The control: the lanes without a redial
-    /// give no notice.
+    /// ★ H32 (F8-15a; the physics track's step 1 plan, §3.118 item 3 (c) and (d)): A LINK THAT STOOD OUTLIVES THE
+    /// SILENCE OF ITS PEER, AND THE PEER GETS ONE NOTICE FOR ALL ITS LANES. A cut shorter than the link's life gives no
+    /// notice. Where the silence ended the link, the re-dials count from the next held attempt; a crashed peer is as
+    /// silent as a cut one. ★ And part (o): the first delivery after a notice takes the notice back, once.
+    #[test]
+    fn a_link_that_stood_outlives_the_silence_of_its_peer() {
+        let redial = Redial {
+            link_lives: 20,
+            ..test_redial()
+        };
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, redial);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        assert_eq!(fabric.pump(TickId(1)), 1, "the link stands");
+        fabric.set_policy(A, B, cut());
+        a.send(B, MsgClass::Saga, vec![2].into()).expect("accepted");
+        let control = a
+            .send(B, MsgClass::Control, vec![3].into())
+            .expect("accepted");
+        let notice = |undelivered| Inbound::NodeUnreachable {
+            to: B,
+            class: MsgClass::Control,
+            undelivered,
+        };
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 2, 48),
+            vec![
+                (29, notice(control)),
+                (37, notice(control)),
+                (47, notice(control))
+            ],
+            "the link ends at tick 21, the next attempt at tick 22; the re-dials 7, 15 and 25 ticks after it"
+        );
+        assert_eq!(
+            (
+                a.take_lost_links(),
+                a.take_lost_links(),
+                b.take_lost_links()
+            ),
+            (vec![B], vec![], vec![]),
+            "the lost link is said once, to the one that had it"
+        );
+        fabric.set_policy(A, B, LinkPolicy::default());
+        assert_eq!(fabric.pump(TickId(49)), 0, "the retry is not due");
+        assert_eq!(fabric.pump(TickId(50)), 2, "the link stands again");
+        let reached = || vec![Inbound::NodeReachable { node: B }];
+        assert_eq!(a.drain_inbound(), reached(), "the notices are taken back");
+        fabric.ack_survivor(A);
+        assert_eq!(b.drain_inbound().len(), 3);
+        fabric.ack_survivor(B);
+        fabric.set_policy(B, A, cut());
+        a.send(B, MsgClass::Control, vec![4].into())
+            .expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 51, 60),
+            vec![],
+            "the way back is cut: the message lands, and nobody is told"
+        );
+        assert_eq!(b.drain_inbound().len(), 1);
+        fabric.ack_survivor(B);
+        fabric.set_policy(B, A, LinkPolicy::default());
+        fabric.pump(TickId(61));
+        fabric.crash(B);
+        let last = a
+            .send(B, MsgClass::Control, vec![5].into())
+            .expect("accepted");
+        assert_eq!(
+            notices_of_a(&fabric, &mut a, 62, 89),
+            vec![(89, notice(last))],
+            "a crashed peer: the link ends at tick 81, the next attempt at tick 82"
+        );
+        fabric.resurrect(B);
+        assert_eq!(fabric.pump(TickId(90)), 1);
+        assert_eq!(a.drain_inbound(), reached());
+        fabric.ack_survivor(A);
+        assert_eq!(b.drain_inbound().len(), 1);
+        fabric.ack_survivor(B);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ NO NOTICE, NO WORD THAT TAKES IT BACK (F8-15a, part (o)): a cut that ends before the third re-dial gave no
+    /// notice, and poses alone, which are lost and never missed, give none however long the cut is. The delivery after
+    /// either says nothing to the sender.
+    #[test]
+    fn a_peer_that_no_notice_named_is_not_said_to_be_reached_again() {
+        for (class, length) in [(MsgClass::Saga, 6), (MsgClass::Snapshot, 40)] {
+            let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+            let mut a = fabric.register(A);
+            let mut b = fabric.register(B);
+            fabric.set_policy(A, B, cut());
+            a.send(B, class, vec![1].into()).expect("accepted");
+            assert_eq!(notices_of_a(&fabric, &mut a, 1, length), vec![]);
+            fabric.set_policy(A, B, LinkPolicy::default());
+            assert_eq!(
+                notices_of_a(&fabric, &mut a, length + 1, length + 3),
+                vec![]
+            );
+            assert_eq!(b.drain_inbound(), vec![wire(A, class, 1)], "it landed");
+        }
+    }
+
+    /// ★ A CUT IN THE REDIAL, IN THE FORM BEFORE F8-15a ([`Redial::each_lane`]): from the third re-dial on, the sender
+    /// gets one notice for each reliable lane that holds a message, and the notice names the lane's head (the
+    /// snapshot's lane gives none); the messages stay and land after the heal, each lane in its order; a delivery
+    /// starts the count again. The control: the lanes without a redial give no notice.
     #[test]
     fn a_cut_in_the_redial_notices_each_held_reliable_lane_and_holds_its_messages() {
-        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, test_redial());
+        let each_lane = Redial {
+            each_lane: true,
+            ..test_redial()
+        };
+        let fabric = FaultFabric::with_lane_order_and_redial(11, 2, each_lane);
         let mut a = fabric.register(A);
         let mut b = fabric.register(B);
         fabric.set_policy(A, B, cut());
@@ -2121,7 +2407,7 @@ mod tests {
         assert_eq!(
             notices_of_a(&fabric, &mut a, 28, 60),
             vec![],
-            "a delivery ends the re-dials"
+            "a delivery ends the re-dials, and that form took no notice back"
         );
         fabric.set_policy(A, B, cut());
         let again = a.send(B, MsgClass::Saga, vec![5].into()).expect("accepted");
@@ -2166,6 +2452,8 @@ mod tests {
         );
         fabric.resurrect(B);
         assert_eq!(fabric.pump(TickId(9)), 1, "the retry at tick 9 delivers");
+        assert_eq!(a.drain_inbound(), vec![Inbound::NodeReachable { node: B }]);
+        fabric.ack_survivor(A);
         assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 1)]);
         fabric.ack_survivor(B);
         assert!(fabric.conservation_holds());

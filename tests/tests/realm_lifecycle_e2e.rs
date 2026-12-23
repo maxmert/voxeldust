@@ -550,12 +550,13 @@ impl Gw {
         // synced = false: the REAL clock follower arms it off the orchestrator's broadcast, so the MF3
         // pre-sync hold is exercised by the boot itself rather than hand-set.
         world.insert_resource(ClockSample::default());
+        world.insert_resource(vd_sim::runtime::EndedPeers::default());
         world.insert_resource(NodeIdentity {
             node_id: GATEWAY,
             kind: NodeKind::Gateway,
         });
         let mut schedule = vd_sim::schedule::tick_schedule();
-        register_clock_follower(&mut world, &mut schedule);
+        register_clock_follower(&mut world, &mut schedule, ORCH);
         // The ARMED injector — the ONLY difference from the default cluster gateway config: the
         // `GatewayConfig` FIELD SET is untouched, just its `seed_injector`. Both windows come from the SAME
         // `resolve_rlm_tuning` the orchestrator above reconciles with.
@@ -580,6 +581,7 @@ impl Gw {
             demand_ttl_ticks: rlm.demand_ttl_ticks,
             bootstrap_ttl_ticks: SeedInjectorConfig::bootstrap_ttl_from_rlm(
                 rlm.launch_ttl_ticks,
+                rlm.stop_ttl_ticks,
                 rlm.demand_ttl_ticks,
             ),
         };
@@ -921,7 +923,11 @@ fn the_login_re_seed_keeps_the_reconciler_from_reaping_the_home_it_is_attaching_
     // for a reap. `login_tick` is measured a few ticks AFTER the lease committed, so this is the pessimistic
     // side of the real deadline; the empirical proof is `home_bootstrap_timeouts == 0` below.
     let bootstrap_deadline = login_tick
-        + SeedInjectorConfig::bootstrap_ttl_from_rlm(rlm.launch_ttl_ticks, rlm.demand_ttl_ticks);
+        + SeedInjectorConfig::bootstrap_ttl_from_rlm(
+            rlm.launch_ttl_ticks,
+            rlm.stop_ttl_ticks,
+            rlm.demand_ttl_ticks,
+        );
     assert!(
         hold_until < bootstrap_deadline,
         "the reap window ({hold_until}) must fall strictly inside the bootstrap window \

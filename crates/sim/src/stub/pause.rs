@@ -50,6 +50,10 @@ pub struct RealmPause {
     /// The universe tick of the last resume (nought before the first): a loose thing counts its gap from it, so it does
     /// not catch up the paused time (item 3 (e)).
     pub resumed_at: UniverseTick,
+    /// ★ The shard's local tick of the last resume, `None` before the first (F8-13, ADDED after the review of its code;
+    /// the step 1 plan's §3.114 item 9 (f)): at that tick the realm says what it says at a beat
+    /// ([`resumes_at`](Self::resumes_at)).
+    pub resumed_tick: Option<TickId>,
     /// ★ The picture's wait after the last resume (item 8): the paused copies that have had no answer of their head.
     pub picture: PictureWait,
     /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): the keys of the paused things of a released realm
@@ -69,6 +73,14 @@ pub struct RealmPause {
 /// **Example.** The galaxy's computer comes back after an outage of 6 s with 40 players paused. Their 40 heads answer
 /// one round trip later; until then each client keeps the picture of the pause, and then the 40 players move on
 /// together.
+///
+/// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (b); D-PHYS-1 (vvvvvv)): THE WINDOW FRAMES AND THE RELAY WAIT
+/// FOR THE PAUSED CHILDREN ([`lanes_wait`](Self::lanes_wait)), at most the same one cadence. The realm's window frames
+/// and its relay to its parent state where each child that can be paused is. Before F8-13 they stated a paused child
+/// before its own head answered, so a realm whose child had moved to another realm drew it for one round trip beside
+/// its new holder.
+/// Example: the orchestrator brought a ship back to System 7 while the galaxy was cut off; at the heal the galaxy sends
+/// no window frame until the ship's head names System 7, and then none of its frames holds the ship.
 #[derive(Debug, Default)]
 pub struct PictureWait {
     /// The paused copies that have had no answer of their own head since the resume.
@@ -96,6 +108,14 @@ impl PictureWait {
         stats.picture_wait_ended_unanswered += 1;
         false
     }
+
+    /// ★ F8-13: whether the window frames and the relay wait at the shard's local tick `now`: a child is still paused
+    /// (its own head has not resumed or released it), and the wait has not ended. After the wait's end they state a
+    /// paused child where it stands, as before F8-13. In the steady state the wait's end is past, so this reads two
+    /// words.
+    pub(crate) fn lanes_wait(&self, now: TickId, driven: &MovingChildren) -> bool {
+        (now < self.until) & driven.has_paused()
+    }
 }
 
 /// ★ THE MARK OF A PAUSED REALM (§3.92 item 3 (a)): the lease that this shard held when it paused, the shard's own tick
@@ -115,6 +135,17 @@ impl RealmPause {
     #[must_use]
     pub fn is_paused(&self) -> bool {
         self.mark.is_some()
+    }
+
+    /// ★ A RESUME IS A BEAT (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (f)): whether the
+    /// realm resumed at the shard's local tick `now`. A pause longer than two beats is longer than the realm's parent and
+    /// its children keep its word (the occupancy bit up, the interest down), so the realm says both at its first tick,
+    /// not up to one beat later.
+    ///
+    /// **Example.** The home planet's computer comes back after an outage of 6 s with a player beside a city. At its first
+    /// tick the planet tells its star system that somebody is there, and it tells the city that somebody looks at it.
+    pub(crate) fn resumes_at(&self, now: TickId) -> bool {
+        self.resumed_tick == Some(now)
     }
 
     /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94): whether a head that names another holder released this paused
@@ -177,6 +208,9 @@ pub(crate) fn pause_realm(
     }
     for (child, lease) in std::mem::take(&mut side.exterior.0) {
         side.driven.pause_child(child, lease);
+        // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): the child waits for its lease, and asks at the
+        // first pass after the resume.
+        side.exterior.1.child_waits(child, since.0);
         stats.hulls_paused += 1;
     }
     side.cohosted.0.clear();
@@ -223,6 +257,7 @@ pub(crate) fn resume_realm(
 ) {
     if pause.mark.take().is_some() {
         pause.resumed_at = now;
+        pause.resumed_tick = Some(local);
         // ★ F7-2 (the step 1 plan's §3.94 item 3 (b)): after a resume each paused thing asks by F8-3's rule.
         pause.asking.clear();
         pause.picture = PictureWait {

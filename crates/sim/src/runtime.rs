@@ -6,6 +6,8 @@
 //! (`vd-connection-plane`) share one vocabulary without depending on `vd-node`
 //! (dependency law: bins → node → sim → wire → core).
 
+use std::collections::BTreeMap;
+
 use bevy_ecs::prelude::Resource;
 use vd_core::{EpochId, NodeId, TickId, UniverseTick};
 
@@ -15,6 +17,14 @@ use crate::io::{Bytes, Inbound, MsgClass};
 /// Messages drained from the transport this tick, readable by systems.
 #[derive(Resource, Debug, Default)]
 pub struct InboundBox(pub Vec<Inbound>);
+
+/// ★ THE COMPUTERS WHOSE END THIS NODE HEARD IN THIS TICK (F8-15b, ruling PH83; the step 1 plan's §3.119 item 3 (c)).
+/// The node runtime writes it before the schedule runs, and the game drops what it kept about them. The word is
+/// certain: the launcher that started the process says that it ended, and its number never comes again.
+///
+/// **Example.** A ship's computer ended. The gateway takes it off the list of the computers whose words it reads.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+pub struct EndedPeers(pub Vec<NodeId>);
 
 /// Messages systems want sent; flushed to the transport at tick end. A refusal
 /// (`QueueFull`) is never a loss — the refused payload is returned and stays queued
@@ -31,21 +41,48 @@ pub struct InboundBox(pub Vec<Inbound>);
 /// forget a dead peer's backlog sat in this box until the cap shed it, and the shed took every other
 /// peer's reliable frames with it. Written through [`OutboundBox::forget_peer`], taken by the flush
 /// for its report.
+///
+/// ★ The third field counts THE BULK BYTES THAT WAIT FOR EACH PEER (F8-15a, ruling PH83; the step 1 plan's §3.118
+/// item 3 (n)): what the transport still held at the last flush, and what was staged since. [`OutboundBox::push_bulk`]
+/// adds to it, the flush writes it again ([`OutboundBox::count_bulk`]), and a producer of tiles reads it
+/// ([`OutboundBox::bulk_room`]). A peer for which nothing waits has no row.
 #[derive(Resource, Debug, Default)]
 pub struct OutboundBox(
     pub Vec<(NodeId, MsgClass, Bytes, crate::io::Durability)>,
     pub usize,
+    pub BTreeMap<NodeId, usize>,
 );
 
-/// Hard ceiling on the [`OutboundBox`] backlog a node carries across ticks under
-/// sustained per-peer back-pressure. Beyond it the flush sheds OLDEST-first but
-/// UNRELIABLE-first: latest-wins Snapshot/Input frames are the disposable casualties;
-/// a RELIABLE Saga/Control/Membership frame is shed only when the unreliable backlog
-/// is exhausted and the backlog is STILL over cap, and that reliable loss is a
-/// distinct `error!`-level ALERT. This is the BoundedInbox ROB-2 reliability-aware
-/// discipline applied outbound — a shed is a loud overload signal, never a silent
-/// unbounded grow. A peer congested long enough to overflow this is genuinely
-/// unreachable; the lease/self-fence machinery reassigns its authority.
+/// ★ HOW MUCH OF THE BULK LANE MAY WAIT FOR ONE PEER, in bytes (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3
+/// (n)): two and a half megabytes, what one beat of half a second carries at the ruled pace of about 5 MiB a second for
+/// a session (ruling B86 item 8). A producer fills the lane up to this number and no further, so the one number is the
+/// pace on a fast line and the brake on a slow one. On a line of 10 Mbit a second, the slowest one of that ruling, it
+/// is 2.1 s of tiles. The mesh's window of one lane (4 MiB) has room for it and for one more message.
+///
+/// **Example.** A player lands over the slowest line. The gateway has 100 MB of ground for the player. At each beat it
+/// adds what the line carried since the last one, about 0.6 MB, and never more than 2.5 MiB wait.
+pub const BULK_AHEAD_BYTES: usize = 80 * 32 * 1024;
+
+/// ★ What the smallest Bulk frame counts for while it waits. [`OutboundStagingCap`] counts frames and not bytes, and a
+/// part of a tile can be some hundred bytes long. With this floor at most 2 560 frames of tiles wait for one peer, and
+/// the cap holds 4 096.
+pub const BULK_FRAME_FLOOR_BYTES: usize = 1024;
+
+/// What a Bulk frame of `len` bytes counts for while it waits.
+#[must_use]
+pub fn bulk_weight(len: usize) -> usize {
+    len.max(BULK_FRAME_FLOOR_BYTES)
+}
+
+/// The most frames for ONE PEER that a node carries over from tick to tick (per peer since 2026-09-05), while a lane of
+/// that peer takes no more. Past it the flush drops that peer's oldest droppable frames first: a newer snapshot or
+/// input takes the place of an older one. A RELIABLE frame goes only where no droppable one is left, and that loss has
+/// its own `error!` line and its own count. This is the reliability-aware rule of [`crate::io::BoundedInbox`] applied
+/// to what goes out: a loud sign of overload, never a silent growth.
+///
+/// ★ F8-15a: the ground's tiles never bring a peer here, because their producers ask for room
+/// ([`OutboundBox::bulk_room`]). So a peer that reaches the cap takes none of the game's own words for a long time: it
+/// is silent, and the lease machinery and the end of its link judge it.
 ///
 /// Operational param with ONE home (this `Default`, never an inline literal at the
 /// flush site — HR "no magic numbers"); it folds into `TransportTuning` when that
@@ -79,6 +116,39 @@ impl OutboundBox {
         self.1 += before - self.0.len();
     }
 
+    /// ★ THE ONE DOOR OF THE BULK LANE (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): stage one message of
+    /// the ground, the stars or the weather toward `to`, and count it with what waits there. A producer that has more
+    /// than one message asks [`bulk_room`](Self::bulk_room) before each of them.
+    pub fn push_bulk(&mut self, to: NodeId, bytes: Bytes) {
+        *self.2.entry(to).or_default() += bulk_weight(bytes.len());
+        let durability = crate::io::Durability::Ephemeral;
+        self.0.push((to, MsgClass::Bulk, bytes, durability));
+    }
+
+    /// ★ HOW MANY BYTES MORE the Bulk lane toward `to` takes now: [`BULK_AHEAD_BYTES`] less what waits for `to`. A
+    /// message that starts inside the room still goes whole, so what waits passes the number by less than one message.
+    ///
+    /// **Example.** Two megabytes of tiles wait for a player on a slow line, so the room is half a megabyte. For the
+    /// player beside, on a fast line, nothing waits, and the room is two and a half.
+    #[must_use]
+    pub fn bulk_room(&self, to: NodeId) -> usize {
+        BULK_AHEAD_BYTES.saturating_sub(self.2.get(&to).copied().unwrap_or_default())
+    }
+
+    /// ★ WHAT WAITS IS COUNTED AGAIN: the node's flush calls it after the tick's frames went out. `held` says what the
+    /// transport holds on a peer's Bulk lane, and the frames that stay staged come on top.
+    pub fn count_bulk(&mut self, held: &dyn Fn(NodeId) -> usize) {
+        let peers = std::mem::take(&mut self.2).into_keys();
+        let mut waits: BTreeMap<NodeId, usize> = peers.map(|peer| (peer, held(peer))).collect();
+        for (to, class, bytes, _) in &self.0 {
+            if *class == MsgClass::Bulk {
+                *waits.entry(*to).or_insert_with(|| held(*to)) += bulk_weight(bytes.len());
+            }
+        }
+        waits.retain(|_, bytes| *bytes > 0);
+        self.2 = waits;
+    }
+
     /// Encode one `InterShardFlow` and enqueue it to `to` on `class` — the ONE
     /// encode-and-push for every shard-bound flow (DRY-1: was hand-rolled at four sites —
     /// the saga runtime, the stub, and two orchestrator inlines). `class` is a PARAMETER,
@@ -107,39 +177,26 @@ impl OutboundBox {
         flow: &vd_wire::intershard::InterShardFlow,
         durability: crate::io::Durability,
     ) {
-        // R-6d2b HARDENING (post-impl review): with `send`/`push_flow` defaulting `Ephemeral`, a producer-less
-        // reliable flow (`FlowDurabilityClass::ProducerLessReliable`) pushed WITHOUT `Retained` is silently
-        // lost on a source crash (D-6 #1). This fires at the push site on EVERY such push in EVERY debug/test
-        // build — so a forgotten marker (incl. on a future P9-Signal / P6-BlockEdit producer-less flow) fails
-        // LOUD immediately, not on manual test-authoring discipline. Debug-only (release hot path untouched);
-        // it forces the CORRECT durability, a guard stronger than the vetted explicit-4-arg (which forced only
-        // that SOME value be stated). The compile-time nested tripwires (`intershard_closed.rs`) are the twin.
-        debug_assert!(
-            !(flow.durability_class()
-                == vd_wire::intershard::FlowDurabilityClass::ProducerLessReliable
-                && matches!(durability, crate::io::Durability::Ephemeral)),
-            "producer-less-reliable flow pushed Ephemeral (needs Retained — D-6 #1 silent-loss): {flow:?}"
-        );
-        // interplay-01 (2026-07-11 holistic audit): the SYMMETRIC half of the HR1 send seam. The durability guard
-        // above forbids a producer-less-reliable flow riding `Ephemeral`; THIS forbids a SIDE-EFFECTING flow
-        // (authority-gating, non-idempotent — Transfer/Saga/SagaAck/side-effecting Directory ops) riding an
-        // UNRELIABLE carrier (Snapshot/Input/GhostDelta), where datagram loss would SILENTLY drop an
-        // authority-gating message with a green suite. FireAndForget flows (ghost pose deltas) MAY ride Unreliable
-        // — loss is correct there. Debug-only (release hot path untouched); it fires at EVERY offending push, so a
-        // future P9-Signal / P6-BlockEdit / PvP-fire push on the wrong class fails LOUD the moment it is written —
-        // the send-time twin of the compile-time `intershard_closed.rs` classifiers.
-        debug_assert!(
-            !(matches!(
-                flow.effect_class(),
-                vd_wire::intershard::EffectClass::SideEffecting { .. }
-            ) && class.reliability() == crate::io::Reliability::Unreliable),
-            "side-effecting flow pushed on an Unreliable carrier (needs a Reliable MsgClass — datagram loss \
-             would silent-drop an authority-gating message): class={class:?} flow={flow:?}"
-        );
-        let bytes = crate::io::bytes(
-            postcard::to_allocvec(flow).expect("closed wire enums serialize infallibly"),
-        );
+        let bytes = encoded(class, flow, durability);
         self.0.push((to, class, bytes, durability));
+    }
+
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (e)): ONE MESSAGE TO MANY PEERS, ENCODED ONCE. Each peer of
+    /// `peers` gets what [`push_flow_durable`](Self::push_flow_durable) gives it, and all of them share the one encoding
+    /// (`Bytes` is counted by reference), so a peer costs a pointer.
+    ///
+    /// **Example.** The orchestrator tells 1 000 shards the tick. It writes the message once, and 1 000 sends carry the
+    /// same bytes. Before, it wrote the message 1 000 times, 20 times a second.
+    pub fn push_flow_to(
+        &mut self,
+        peers: &mut dyn Iterator<Item = NodeId>,
+        class: MsgClass,
+        flow: &vd_wire::intershard::InterShardFlow,
+        durability: crate::io::Durability,
+    ) {
+        let bytes = encoded(class, flow, durability);
+        let sends = peers.map(|to| (to, class, bytes.clone(), durability));
+        self.0.extend(sends);
     }
 
     /// D-3 lease-liveness heartbeat: push one `LeaseRenew{key, fence}` per held key toward the
@@ -161,6 +218,44 @@ impl OutboundBox {
             );
         }
     }
+}
+
+/// The one encoding of a flow, with the two checks that stand at each push (F8-14c: the two pushes share it).
+fn encoded(
+    class: MsgClass,
+    flow: &vd_wire::intershard::InterShardFlow,
+    durability: crate::io::Durability,
+) -> Bytes {
+    // R-6d2b HARDENING (post-impl review): with `send`/`push_flow` defaulting `Ephemeral`, a producer-less
+    // reliable flow (`FlowDurabilityClass::ProducerLessReliable`) pushed WITHOUT `Retained` is silently
+    // lost on a source crash (D-6 #1). This fires at the push site on EVERY such push in EVERY debug/test
+    // build — so a forgotten marker (incl. on a future P9-Signal / P6-BlockEdit producer-less flow) fails
+    // LOUD immediately, not on manual test-authoring discipline. Debug-only (release hot path untouched);
+    // it forces the CORRECT durability, a guard stronger than the vetted explicit-4-arg (which forced only
+    // that SOME value be stated). The compile-time nested tripwires (`intershard_closed.rs`) are the twin.
+    debug_assert!(
+        !(flow.durability_class()
+            == vd_wire::intershard::FlowDurabilityClass::ProducerLessReliable
+            && matches!(durability, crate::io::Durability::Ephemeral)),
+        "producer-less-reliable flow pushed Ephemeral (needs Retained — D-6 #1 silent-loss): {flow:?}"
+    );
+    // interplay-01 (2026-07-11 holistic audit): the SYMMETRIC half of the HR1 send seam. The durability guard
+    // above forbids a producer-less-reliable flow riding `Ephemeral`; THIS forbids a SIDE-EFFECTING flow
+    // (authority-gating, non-idempotent — Transfer/Saga/SagaAck/side-effecting Directory ops) riding an
+    // UNRELIABLE carrier (Snapshot/Input/GhostDelta), where datagram loss would SILENTLY drop an
+    // authority-gating message with a green suite. FireAndForget flows (ghost pose deltas) MAY ride Unreliable
+    // — loss is correct there. Debug-only (release hot path untouched); it fires at EVERY offending push, so a
+    // future P9-Signal / P6-BlockEdit / PvP-fire push on the wrong class fails LOUD the moment it is written —
+    // the send-time twin of the compile-time `intershard_closed.rs` classifiers.
+    debug_assert!(
+        !(matches!(
+            flow.effect_class(),
+            vd_wire::intershard::EffectClass::SideEffecting { .. }
+        ) && class.reliability() == crate::io::Reliability::Unreliable),
+        "side-effecting flow pushed on an Unreliable carrier (needs a Reliable MsgClass — datagram loss \
+         would silent-drop an authority-gating message): class={class:?} flow={flow:?}"
+    );
+    crate::io::bytes(postcard::to_allocvec(flow).expect("closed wire enums serialize infallibly"))
 }
 
 /// This node's identity + kind, readable by systems.
@@ -296,6 +391,139 @@ mod tests {
         assert_eq!(outbox.0.len(), 2);
         assert_eq!(outbox.0[1].0, gone);
         assert_eq!(outbox.1, 2, "a later frame is never counted as forgotten");
+    }
+
+    /// ★ G-BULK-ROOM (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4): what waits for a peer is what the
+    /// transport holds and what is staged, each small frame counted as 1 KiB, and each peer by itself.
+    ///
+    /// Example: 100 000 bytes of the ground and one short part of 100 bytes go out for the player 9 001. The line takes
+    /// 40 000 of them until the next tick, and then all of them.
+    #[test]
+    fn g_bulk_room_is_what_neither_the_transport_nor_the_box_holds() {
+        let (player, other) = (NodeId(9_001), NodeId(9_002));
+        let tile = |len: usize| crate::io::bytes(vec![7; len]);
+        let mut outbox = OutboundBox::default();
+        let waits = |b: &OutboundBox| [player, other].map(|to| BULK_AHEAD_BYTES - b.bulk_room(to));
+        assert_eq!(waits(&outbox), [0, 0]);
+        outbox.push_bulk(player, tile(100_000));
+        outbox.push_bulk(player, tile(100));
+        assert_eq!(waits(&outbox), [101_024, 0]);
+        // The flush: both went out, and the line did not carry 60 100 bytes of them yet.
+        let staged = std::mem::take(&mut outbox.0);
+        outbox.count_bulk(&|_| 60_100);
+        assert_eq!(waits(&outbox), [60_100, 0]);
+        // The next flush: the lane takes nothing, so the two frames stay staged. A frame that came past the door counts
+        // too, and a frame of another class does not.
+        outbox.0 = staged;
+        outbox.0.push((
+            other,
+            MsgClass::Bulk,
+            tile(2_000),
+            crate::io::Durability::Ephemeral,
+        ));
+        outbox.0.push((
+            other,
+            MsgClass::Control,
+            tile(5_000),
+            crate::io::Durability::Ephemeral,
+        ));
+        outbox.count_bulk(&|to| usize::from(to == player) * 60_100);
+        assert_eq!(waits(&outbox), [161_124, 2_000]);
+        // All of it arrived: no peer has a row.
+        outbox.0.clear();
+        outbox.count_bulk(&|_| 0);
+        assert_eq!((waits(&outbox), outbox.2.len()), ([0, 0], 0));
+        // Past the number there is no room, and no less than none.
+        outbox.push_bulk(player, tile(BULK_AHEAD_BYTES + 1));
+        assert_eq!(outbox.bulk_room(player), 0);
+        // The frames that a full lane leaves staged stand under the cap of one peer, also where each is a few bytes
+        // long.
+        let most = (BULK_AHEAD_BYTES + BULK_FRAME_FLOOR_BYTES) / bulk_weight(1);
+        assert!(most < OutboundStagingCap::default().0, "{most} frames");
+    }
+
+    /// The clock's message of one tick.
+    fn clock_message() -> vd_wire::intershard::InterShardFlow {
+        use vd_wire::seams::directory::DirectoryOp;
+        vd_wire::intershard::InterShardFlow::Directory(DirectoryOp::ClockSync {
+            universe_tick: UniverseTick(41),
+            epoch: EpochId(7),
+        })
+    }
+
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (e)): one push to three peers gives each of them what the
+    /// push to one peer gives, in one buffer, and a push to nobody gives nothing.
+    #[test]
+    fn push_flow_to_gives_each_peer_the_one_encoding() {
+        let (flow, class) = (clock_message(), MsgClass::Membership);
+        let durability = crate::io::Durability::Ephemeral;
+        let peers = [NodeId(2), NodeId(3), NodeId(9)];
+        let (mut once, mut each) = (OutboundBox::default(), OutboundBox::default());
+        once.push_flow_to(&mut peers.into_iter(), class, &flow, durability);
+        once.push_flow_to(&mut std::iter::empty(), class, &flow, durability);
+        for to in peers {
+            each.push_flow_durable(to, class, &flow, durability);
+        }
+        let one = once.0[0].2.as_ptr();
+        let shared = once.0.iter().filter(|sent| sent.2.as_ptr() == one).count();
+        assert_eq!(
+            (&once.0, shared),
+            (&each.0, 3),
+            "(the sends, the shared buffer)"
+        );
+    }
+
+    /// ★ F8-14c: the push to many peers stands under the same two checks as the push to one ([`encoded`]).
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "producer-less-reliable flow pushed Ephemeral")]
+    fn push_flow_to_rejects_a_producer_less_reliable_flow() {
+        use vd_wire::intershard::{GhostFlow, InterShardFlow};
+        let mut ob = OutboundBox::default();
+        ob.push_flow_to(
+            &mut std::iter::once(NodeId(2)),
+            MsgClass::GhostReliable,
+            &InterShardFlow::Ghost(GhostFlow::Despawn {
+                entity: vd_core::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 7, 1),
+                source_fence: vd_core::Fence(1),
+            }),
+            crate::io::Durability::Ephemeral,
+        );
+    }
+
+    /// ★ G-CLOCK-ONCE, the cost (F8-14c; the step 1 plan's §3.117 item 6): a timing reading. The clock's message to 10 000
+    /// peers, encoded once and encoded for each peer.
+    /// `cargo test --release -p vd-sim --lib g_clock_once_cost -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore = "a timing reading: run in a release build on the owner's word"]
+    #[allow(clippy::disallowed_methods)] // a wall-time reading of the test
+    fn g_clock_once_cost_of_a_tick_with_ten_thousand_peers() {
+        const PEERS: u64 = 10_000;
+        let (flow, class) = (clock_message(), MsgClass::Membership);
+        let durability = crate::io::Durability::Ephemeral;
+        let mut outbox = OutboundBox::default();
+        let mut least = |push: &mut dyn FnMut(&mut OutboundBox)| {
+            let mut ms = f64::MAX;
+            for _ in 0..200 {
+                outbox.0.clear();
+                let start = std::time::Instant::now();
+                push(&mut outbox);
+                ms = ms.min(start.elapsed().as_secs_f64() * 1_000.0);
+                assert_eq!(outbox.0.len() as u64, PEERS, "(one message a peer)");
+            }
+            ms
+        };
+        let once = least(&mut |outbox| {
+            outbox.push_flow_to(&mut (0..PEERS).map(NodeId), class, &flow, durability);
+        });
+        let each = least(&mut |outbox| {
+            for to in 0..PEERS {
+                outbox.push_flow_durable(NodeId(to), class, &flow, durability);
+            }
+        });
+        println!(
+            "  reading [G-CLOCK-ONCE] {PEERS} peers: {once:.3} ms once, {each:.3} ms for each"
+        );
     }
 
     #[test]

@@ -60,8 +60,17 @@ pub struct CoHostedAuthority(pub BTreeMap<RealmId, Fence>);
 /// Example: System 7 boots with the hull's berth in its store. Its forest holds the hull as a direct
 /// child, so it requests `Ship(hull)` at genesis, and from the reply on it renews it beside
 /// `Realm(System 7)`. The hull, meanwhile, reads `Ship(hull)` to learn who its parent is.
+///
+/// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): the second field holds the next ask of each key that this
+/// realm asks for and does not hold ([`crate::stub::lease_asks`]); each place that takes a child's lease from the map
+/// names the child there. The third field holds the berth rows as this life last wrote them
+/// ([`crate::stub::exterior::BerthsWritten`]), because a child's row follows its lease (part (d)).
 #[derive(Resource, Debug, Default)]
-pub struct ExteriorAuthority(pub BTreeMap<RealmId, Fence>);
+pub struct ExteriorAuthority(
+    pub BTreeMap<RealmId, Fence>,
+    pub(crate) crate::stub::lease_asks::LeaseAsks,
+    pub(crate) crate::stub::exterior::BerthsWritten,
+);
 
 impl ExteriorAuthority {
     /// ★ Whether this realm holds `child`'s exterior lease at `fence` or a newer one (slice 2's D1, the state guards;
@@ -70,9 +79,14 @@ impl ExteriorAuthority {
     ///
     /// Example: the galaxy holds the hull at fence 9 after the hull came back from System 7. A late copy of the
     /// envelope at fence 7, which first brought the hull here, is late, and the hull is not moved back.
+    ///
+    /// ★ F8-13 (the step 1 plan's §3.114 item 9 (h)): or this life knows that the child stands here since that fence
+    /// ([`crate::stub::exterior::BerthsWritten`]), although a head with no record took the lease. Example: the directory's
+    /// record of the ship is lost, System 7 asks for the ship again, and a late order to let the ship go comes in that
+    /// time: System 7 keeps the ship.
     #[must_use]
     pub fn holds_at_or_past(&self, child: RealmId, fence: Fence) -> bool {
-        self.0.get(&child).is_some_and(|held| *held >= fence)
+        self.0.get(&child).is_some_and(|held| *held >= fence) | self.2.held_at_or_past(child, fence)
     }
 
     /// ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 8): [`holds_at_or_past`](Self::holds_at_or_past), or this realm
@@ -120,8 +134,8 @@ pub struct ParentRealmNode(pub Option<NodeId>);
 /// written by the SAME realm-Head reply arm. This is the up-lanes' ADMISSION authority: a `ChildLive`
 /// bit / `RealmObservation` / `RealmShapeObservation` is believed ONLY when its sender matches the
 /// directory's record for that child — the same head the fence CAS already trusts, resolved locally.
-/// The learned frame sender stays the ROUTE (`ChildLiveEntry::home` — the mesh routes only to
-/// booked-or-learned peers, so a directory-derived NodeId may be unroutable); the two are DELIBERATELY
+/// The frame's sender stays the ROUTE (`ChildLiveEntry::home` — the node that spoke last is the node that
+/// listens now, while the directory's record can name one that starts later); the two are DELIBERATELY
 /// different jobs. Absent entry = fail closed (refuse and count; a refusal arms a lazy re-read).
 /// Keys on the LOSSY `lowered()` `RealmId`, exactly like the directory and [`ParentRealmNode`] — all
 /// three migrate to `path()`-keying together (DEFERRED, D-RLM-10). EMPTY at walk/static (no read is
@@ -139,8 +153,9 @@ pub(crate) fn request_pending_grants(
     clock: Res<ClockSample>,
     authority: Res<RealmAuthority>,
     cohosted: Res<CoHostedAuthority>,
-    exterior: Res<ExteriorAuthority>,
-    regions: Res<RealmRegions>,
+    // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): mutable for the next asks and the forest's new names.
+    mut exterior: ResMut<ExteriorAuthority>,
+    mut regions: ResMut<RealmRegions>,
     // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): mutable for each silent copy's schedule of asks.
     mut dots: ResMut<Dots>,
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92 item 3 (b)): while the realm is paused it asks for its own lease alone.
@@ -153,31 +168,42 @@ pub(crate) fn request_pending_grants(
     mut outbox: ResMut<OutboundBox>,
 ) {
     let paused = pause.is_paused();
-    // ★ THE EXTERIOR KEYS OF MY BUILT CHILDREN (the ruler switch, slice 0): request each until it is
-    // affirmed, exactly like a co-hosted child's realm key. INERT for a realm with no built children —
-    // `exterior_keys_wanted` yields nothing — so every seeded-only rig is byte-identical. ★ F8-3: not while the realm
-    // is paused; after the resume each paused hull asks here for its lease, as at a boot, until its head answers.
-    for (_child, key) in exterior_keys_wanted(&config, &regions, &exterior)
-        .into_iter()
-        .filter(|_| !paused)
-    {
-        outbox.push_flow(
-            config.orchestrator,
-            MsgClass::Saga,
-            &InterShardFlow::Directory(DirectoryOp::LeaseGrant {
-                key,
-                owner: AuthorityRef::Shard(identity.node_id),
-                fence: Fence::GENESIS.next(),
-            }),
-        );
+    let retry = config.realm_recheck_interval;
+    // ★ THE EXTERIOR KEYS OF MY BUILT CHILDREN (the ruler switch, slice 0): request each until it is affirmed, exactly
+    // like a co-hosted child's realm key. INERT for a realm with no built children, so every seeded-only rig is
+    // byte-identical. ★ F8-3: not while the realm is paused; after the resume each paused hull asks here for its lease,
+    // as at a boot, until its head answers. ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): THE CHILDREN THAT
+    // WAIT ASK FROM THEIR INDEX, at the retry interval; the pass reads the due entries alone, where it walked every
+    // built child at each tick (D-PHYS-1 (dddddddd)). Example: 10 000 ships stand parked on the home planet with their
+    // leases held; this pass reads none of them.
+    if !paused {
+        let ExteriorAuthority(leases, asks, _) = &mut *exterior;
+        for key in asks.due_asks(&config, &mut regions, leases, clock.local_tick.0) {
+            outbox.push_flow(
+                config.orchestrator,
+                MsgClass::Saga,
+                &InterShardFlow::Directory(DirectoryOp::LeaseGrant {
+                    key,
+                    owner: AuthorityRef::Shard(identity.node_id),
+                    fence: Fence::GENESIS.next(),
+                }),
+            );
+        }
     }
     // Co-hosting (the un-hosted-child cure): keep requesting the head of every co-hosted CHILD realm not
     // yet affirmed (the un-affirmed child self-grants at `GENESIS.next`, exactly like the primary realm's
     // `None` arm; a re-request of an already-held child is idempotent by fence). INERT for a single-realm
     // shard — `cohosted_realms()` is empty, so this loop never bodies (byte-identical). A BRANCHLESS shim:
-    // the sole branch is the `contains_key` membership, covered by both a held and an un-held child.
-    for realm in config.cohosted_realms() {
-        if !cohosted.0.contains_key(&realm) & !paused {
+    // the sole branch is the `contains_key` membership, covered by both a held and an un-held child. ★ F8-13: at the
+    // retry interval, so a co-hosted realm with no answer asks once in each interval and not at each tick.
+    let missing = config
+        .cohosted_realms()
+        .any(|realm| !cohosted.0.contains_key(&realm));
+    let cohosted_ask = exterior
+        .1
+        .cohosted_ask(missing & !paused, clock.local_tick.0, retry);
+    for realm in config.cohosted_realms().filter(|_| cohosted_ask) {
+        if !cohosted.0.contains_key(&realm) {
             outbox.push_flow(
                 config.orchestrator,
                 MsgClass::Saga,
@@ -189,18 +215,27 @@ pub(crate) fn request_pending_grants(
             );
         }
     }
+    // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a); D-PHYS-1 (ccccccc)): the realm's own key asks at once
+    // and then once in each retry interval, at a boot, in a pause and after a release; before it asked at each tick.
+    // Example: the launcher gave System 7 to the spare while the old computer was cut off; after the heal the old
+    // computer asks for System 7's lease twice in a second, not at each step of its clock.
+    let own_asks = exterior
+        .1
+        .own_asks(authority.0.is_none(), clock.local_tick.0, retry);
     match authority.0 {
         None => {
-            let op = DirectoryOp::LeaseGrant {
-                key: DirectoryKey::Realm(config.realm),
-                owner: AuthorityRef::Shard(identity.node_id),
-                fence: Fence::GENESIS.next(),
-            };
-            outbox.push_flow(
-                config.orchestrator,
-                MsgClass::Saga,
-                &InterShardFlow::Directory(op),
-            );
+            if own_asks {
+                let op = DirectoryOp::LeaseGrant {
+                    key: DirectoryKey::Realm(config.realm),
+                    owner: AuthorityRef::Shard(identity.node_id),
+                    fence: Fence::GENESIS.next(),
+                };
+                outbox.push_flow(
+                    config.orchestrator,
+                    MsgClass::Saga,
+                    &InterShardFlow::Directory(op),
+                );
+            }
             // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at each recheck, each paused thing of a
             // released realm whose answer has not come asks again (the list is empty in the steady state).
             if crate::directory::due_this_tick(config.realm_recheck_interval, clock.local_tick.0) {
@@ -244,6 +279,23 @@ pub(crate) fn request_pending_grants(
                 // The primary realm + every CO-HOSTED child realm this shard actually holds + every
                 // granted non-departing Entity. The co-host chain is EMPTY for a single-realm shard
                 // (`cohosted.0` is never populated), so the renewal set is byte-identical there.
+                // ★ F8-13, ONE PASS AT THE BEAT (ruling PH83; the step 1 plan's §3.114 part (c); D-PHYS-1 (uuuuuuu)):
+                // the read of each copy for its renewal also answers F7-6's question (A SILENT COPY ASKS FOR ITS
+                // SESSION'S HEAD) and F8-7's (A PICTURE COPY ASKS FOR ITS THING'S HEAD), so the beat passes over the
+                // book once and not three times. The asks leave after the renewals, in the order of before. A paused
+                // realm holds no lease here, so it asks nothing. Examples: the gateway of a player on the planet dies;
+                // the player's copy asks here, and the head with no record ends it as a log-out ends it. A player
+                // stands still in System 7, 3 m from the planet's seam; the planet's copy of the player asks once in
+                // each 5 s.
+                let Dots(book, indexes) = &mut *dots;
+                let view = crate::stub::beat::BeatView {
+                    in_flight: &in_flight,
+                    holds: &holds,
+                    tombs: &indexes.tombs,
+                    config: &config,
+                    now: clock.local_tick,
+                };
+                let mut asks = crate::stub::beat::BeatAsks::default();
                 let renewals = std::iter::once((DirectoryKey::Realm(config.realm), realm_fence))
                     .chain(
                         cohosted
@@ -253,49 +305,16 @@ pub(crate) fn request_pending_grants(
                     )
                     // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (d)): not a ghost of a holder at a newer
                     // fence, whose lease the directory gave to another holder.
-                    .chain(
-                        dots.0
-                            .values()
-                            .filter(|d| d.granted && !d.departing && d.renews_its_lease())
-                            .map(|d| (DirectoryKey::Entity(d.entity), d.entity_fence)),
-                    )
+                    .chain(book.iter_mut().filter_map(|(session, dot)| {
+                        crate::stub::beat::read_copy(*session, dot, &view, &mut asks)
+                    }))
                     // The exterior leases of my built children ride the same heartbeat: a lapsed
                     // exterior would let the reaper forget who authors the hull's placement.
                     .chain(exterior.0.iter().filter_map(|(child, fence)| {
                         DirectoryKey::exterior_of(*child).map(|key| (key, *fence))
                     }));
                 outbox.push_renewals(renewals, config.orchestrator);
-                // ★ F7-6, A SILENT COPY ASKS FOR ITS SESSION'S HEAD (ruling PH71; the step 1 plan's §3.101 item 3 (a)):
-                // at the same beat, each copy whose input stopped and that is due asks the directory whether its session
-                // still lives; the answer's arm is `silent_copy::on_session_head`. A paused realm holds no lease here, and
-                // its copies are paused, so it asks nothing. Example: the gateway of a player on the planet dies; the
-                // player's copy asks here, and the head with no record ends it as a log-out ends it.
-                for op in crate::stub::silent_copy::silent_session_reads(
-                    &mut dots.0,
-                    &in_flight,
-                    &config,
-                    clock.local_tick,
-                    &mut stats,
-                ) {
-                    outbox.push_flow(
-                        config.orchestrator,
-                        MsgClass::Saga,
-                        &InterShardFlow::Directory(op),
-                    );
-                }
-                // ★ F8-7, A PICTURE COPY ASKS FOR ITS THING'S HEAD (ruling PH77; the step 1 plan's §3.107 item 3 (a)): at
-                // the same beat, each thing whose picture copy here is due is asked for once; the answer's rule is
-                // `stale_picture::picture_at_head`. A paused realm holds no lease here, so it asks nothing (its link to
-                // the orchestrator is the fault). Example: a player stands still in System 7, 3 m from the planet's seam;
-                // the planet's copy of the player asks once in each 5 s.
-                for op in crate::stub::stale_picture::picture_head_reads(
-                    &dots.0,
-                    &dots.1.tombs,
-                    &holds,
-                    &config,
-                    clock.local_tick,
-                    &mut stats,
-                ) {
+                for op in asks.into_ops(&mut stats) {
                     outbox.push_flow(
                         config.orchestrator,
                         MsgClass::Saga,
@@ -564,6 +583,9 @@ pub(crate) fn update_parent_node(
 
 /// The exterior keys this realm should be leasing but is not yet: every direct child that has one and
 /// is absent from [`ExteriorAuthority`]. Monomorphic; a realm with no built children yields nothing.
+///
+/// ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): THE SPECIFICATION of the children that ask. It walks the
+/// built children, so no pass at a tick calls it: the harness's check and the tests do.
 pub(crate) fn exterior_keys_wanted(
     config: &StubConfig,
     regions: &RealmRegions,
@@ -575,9 +597,10 @@ pub(crate) fn exterior_keys_wanted(
     regions
         .built_children()
         .iter()
-        .filter(|c| regions.parent_of(**c) == Some(config.realm))
-        .filter(|c| !exterior.0.contains_key(c))
-        .filter_map(|c| DirectoryKey::exterior_of(*c).map(|key| (*c, key)))
+        .filter_map(|child| {
+            crate::stub::lease_asks::wants_lease(*child, config, regions, &exterior.0)
+                .map(|key| (*child, key))
+        })
         .collect()
 }
 
@@ -599,6 +622,13 @@ pub(crate) fn parent_head_key(config: &StubConfig) -> Option<DirectoryKey> {
 ///   it, so nothing is ever sent to a node the directory no longer names);
 /// - **the parent:** if the key names one of my DIRECT CHILDREN, affirm the lease when the directory
 ///   names ME, else drop it (the child is somebody else's now, or nobody's yet).
+///
+/// ★ F8-13 (the step 1 plan's §3.114 item 9 (h); D-PHYS-1 (wwwwwwww)): A LATE HEAD OF ANOTHER NODE TAKES NOTHING. A key's
+/// fences only grow (F7-3), so a head whose fence is not newer than the lease that this realm holds is older than that
+/// lease. Before, it took the lease for a moment, and a hull that came in in the same tick got no berth row.
+///
+/// **Example.** A ship flies from the galaxy into System 7 and takes fence 9. An old answer that names the galaxy at
+/// fence 8 comes a moment later: System 7 still holds the ship at fence 9.
 ///
 /// Monomorphic: all branching here (HR5). A `Ship` head for a realm that is neither is ignored.
 pub(crate) fn resolve_exterior_head(
@@ -625,15 +655,19 @@ pub(crate) fn resolve_exterior_head(
         return;
     }
     if regions.parent_of(child) == Some(config.realm) {
+        let held = exterior.0.get(&child).copied();
         match record {
             Some(r) if r.authority == AuthorityRef::Shard(self_node) => {
                 // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 8): a head that names this shard never lowers a
                 // held lease (a key's fences only grow, F7-3). Else a late head of this shard at an older fence, then a
                 // late head of another node, would let the stale holder's rule release a hull that the directory names
                 // here.
-                let held = exterior.0.get(&child).copied().unwrap_or(r.fence);
-                exterior.0.insert(child, held.max(r.fence));
+                exterior
+                    .0
+                    .insert(child, held.unwrap_or(r.fence).max(r.fence));
             }
+            // ★ F8-13: a head of another node that is not newer than the held lease is late.
+            Some(r) if held.is_some_and(|held| r.fence <= held) => {}
             _ => {
                 exterior.0.remove(&child);
             }
@@ -652,7 +686,7 @@ pub(crate) fn resolve_exterior_head(
 /// own roster. Monomorphic (all branching HERE, HR5): the roster-membership yes/no + the Shard /
 /// non-Shard / None record resolve. `Some(Shard)` inserts (OVERWRITE — a re-home's new owner replaces the
 /// old); anything else REMOVES (a revoked/absent record fails the up-lanes closed — refuse, never believe
-/// a node the directory no longer names). This is the ADMISSION side only; the learned frame sender stays
+/// a node the directory no longer names). This is the ADMISSION side only; the frame's sender stays
 /// the ROUTE (`ChildLiveEntry::home` — see [`ChildRealmNodes`]). A no-op for any non-child realm ⇒ purely
 /// additive to `affirm_realm_head`/`update_parent_node` (byte-identical). Keys on the LOSSY `lowered()`
 /// `RealmId`, exactly like the directory itself (D-RLM-10).
@@ -723,11 +757,12 @@ pub(crate) fn on_directory_reply(
     driven: &mut crate::stub::authored::MovingChildren,
     child_liveness: &mut crate::stub::aoi::ChildLiveness,
     store: &mut crate::stub::exterior::RealmStore,
-    // ★ F1b (the step 1 plan's §3.43 (c)): set when a `Ship` head staged a berth row's re-stamp; the drain's caller
-    // commits the staged rows once after its loop (`exterior::commit_staged_berths`).
+    // ★ F1b (the step 1 plan's §3.43 (c)): set when a `Ship` head staged a berth row's re-stamp, ★ or (F8-13, §3.114
+    // item 9 (i)) a release staged a row's delete; the drain's caller commits the staged rows once after its loop
+    // (`exterior::commit_staged_berths`).
     berths_staged: &mut bool,
     // The ruler switch, slice 3 — the lineage stores on both sides of a statement.
-    lineage: crate::stub::lineage::LineageSide<'_>,
+    mut lineage: crate::stub::lineage::LineageSide<'_>,
     // The per-child tables a release must clear (the hull's rows in each).
     tables: crate::stub::exterior::ChildTables<'_>,
     // Slice C1 — the Q2 relay holder the `WindowRelay` receive writes (held sealed, unopened).
@@ -781,15 +816,27 @@ pub(crate) fn on_directory_reply(
         }
         // The ruler switch, slice 3 — my parent tells me where I now stand in the tree.
         Ok(InterShardFlow::LineageStated(ls)) => {
+            let coord_before = config.own_coord.clone();
             crate::stub::lineage::on_lineage_stated(
                 ls,
                 from,
+                clock.local_tick,
                 config,
                 regions,
                 parent_node,
-                (lineage.stated, lineage.reach),
-                lineage.was_occupied,
-                lineage.pending,
+                &mut lineage,
+                stats,
+                outbox,
+            );
+            // ★ F8-14a (the step 1 plan's §3.115 item 3 (f)): a new ancestry goes on to the children.
+            crate::stub::lineage::tell_leased_children(
+                &coord_before,
+                &exterior.0,
+                &child_nodes.0,
+                config,
+                authority.0,
+                (clock.universe_tick, clock.local_tick),
+                lineage.owed,
                 stats,
                 outbox,
             );
@@ -937,6 +984,7 @@ pub(crate) fn on_directory_reply(
                     child_liveness,
                     relay_held,
                     store,
+                    staged: berths_staged,
                     tables,
                     owed: lineage.owed,
                 },
@@ -1168,7 +1216,7 @@ pub(crate) fn on_directory_reply(
                     &child_nodes.0,
                     config,
                     realm_fence,
-                    clock.universe_tick,
+                    (clock.universe_tick, clock.local_tick),
                     lineage.owed,
                     stats,
                     outbox,
@@ -1184,13 +1232,13 @@ pub(crate) fn on_directory_reply(
             // cache its node as the up-lanes' admission authority (same reply arm, same cadence, HR3).
             update_child_node(realm, record.as_ref(), config, regions, child_nodes);
             // The ruler switch, slice 3 — an adopted child's node is known: state its lineage to it
-            // (again on every read, until its facts arrive).
+            // (again at a cadence that grows, until its facts arrive; F8-13).
             crate::stub::lineage::state_lineage_if_owed(
                 realm,
                 child_nodes.0.get(&realm).copied(),
                 config,
                 authority.0,
-                clock.universe_tick,
+                (clock.universe_tick, clock.local_tick),
                 lineage.owed,
                 outbox,
                 stats,
@@ -1240,6 +1288,7 @@ pub(crate) fn on_directory_reply(
                             child_liveness: &mut *child_liveness,
                             relay_held: &mut *relay_held,
                             store: &mut *store,
+                            staged: &mut *berths_staged,
                             tables,
                             owed: &mut *lineage.owed,
                         },
@@ -1273,6 +1322,7 @@ pub(crate) fn on_directory_reply(
                         child_liveness: &mut *child_liveness,
                         relay_held: &mut *relay_held,
                         store: &mut *store,
+                        staged: &mut *berths_staged,
                         tables,
                         owed: &mut *lineage.owed,
                     },
@@ -1281,9 +1331,10 @@ pub(crate) fn on_directory_reply(
                 return;
             }
             let parent_before = parent_node.0;
-            // ★ F1b: whether this realm held the child's lease BEFORE this head. The lease's own rule below drops a
-            // lease that the head does not name, so after it every child looks unheld.
-            let held_before = exterior.0.contains_key(&RealmId::Ship(entity));
+            // ★ F1b: the child's lease that this realm held BEFORE this head, if any. The lease's own rule below drops
+            // a lease that the head does not name, so after it every child looks unheld.
+            let lease_before = exterior.0.get(&RealmId::Ship(entity)).copied();
+            let held_before = lease_before.is_some();
             resolve_exterior_head(
                 entity,
                 record.as_ref(),
@@ -1293,12 +1344,19 @@ pub(crate) fn on_directory_reply(
                 parent_node,
                 exterior,
             );
+            // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): a head that dropped a held lease: the child
+            // asks for it at the next pass. A child that waited already keeps its next ask.
+            if held_before & !exterior.0.contains_key(&RealmId::Ship(entity)) {
+                exterior
+                    .1
+                    .child_waits(RealmId::Ship(entity), clock.local_tick.0);
+            }
             // ★ F1b (the step 1 plan's §3.40) — this realm's own berth row of the child: re-stamped at an affirm, or the
             // stale copy that a restart re-planted released whole.
             crate::stub::exterior::settle_berth_at_head(
                 entity,
                 record.as_ref(),
-                held_before,
+                lease_before,
                 authority.0.is_some(),
                 identity.node_id,
                 config,
@@ -1310,10 +1368,10 @@ pub(crate) fn on_directory_reply(
                     child_liveness: &mut *child_liveness,
                     relay_held: &mut *relay_held,
                     store: &mut *store,
+                    staged: &mut *berths_staged,
                     tables,
                     owed: &mut *lineage.owed,
                 },
-                berths_staged,
                 stats,
             );
             // ★ F8-5, PART (a) (ruling PH69; the step 1 plan's §3.99 item 4): a lease that this head gave newly owes the
@@ -1329,15 +1387,28 @@ pub(crate) fn on_directory_reply(
             );
             forget_old_parent(parent_before, parent_node.0, outbox);
             // The ruler switch, slice 3 — my exterior's holder is known: a held lineage statement from
-            // that node is applied, one from any other node discarded.
+            // that node is applied. ★ F8-13 (§3.114 item 9 (e)): only the head of my OWN key says who holds me.
+            let coord_before = config.own_coord.clone();
             crate::stub::lineage::apply_pending_lineage(
+                DirectoryKey::Ship(entity),
+                clock.local_tick,
                 config,
                 regions,
                 parent_node,
-                (lineage.stated, lineage.reach),
-                lineage.was_occupied,
-                lineage.pending,
+                &mut lineage,
                 stats,
+            );
+            // ★ F8-14a (the step 1 plan's §3.115 item 3 (f)): a new ancestry goes on to the children.
+            crate::stub::lineage::tell_leased_children(
+                &coord_before,
+                &exterior.0,
+                &child_nodes.0,
+                config,
+                authority.0,
+                (clock.universe_tick, clock.local_tick),
+                lineage.owed,
+                stats,
+                outbox,
             );
         }
         DirectoryReply::Head {

@@ -560,10 +560,11 @@ pub enum ShardToGateway {
     /// ★ BULK BYTES FOR AN AUDIENCE (the voxel foundation, slice 4; SL6 row R-3, owner YES, ruling
     /// V6): a realm's `BulkMsg` (chunk rows, a manifest), already encoded, for ONE audience — the
     /// sessions it names (the ones that hold the chunk) OR every holder of a window, never both and
-    /// never nobody, by the shape of [`BulkAudience`]. Slice 9's gateway WILL re-emit the bytes on
-    /// each session's bulk lane (`MsgClass::Bulk`) and NEVER decode them (it holds no chunk); TODAY
-    /// the gateway counts one (`bulk_for_unrouted`) and drops it, and no shard sends one. Stated on
-    /// the Control class, like every shard→gateway statement. Not a realm boundary: the connection
+    /// never nobody, by the shape of [`BulkAudience`]. ★ On the Bulk class since F8-15a (ruling PH83; before, on the
+    /// Control class): a shard answers a gateway's wants of a realm's ground with it, and sends only what the lane has
+    /// room for. The gateway keeps the parts in the realm's cache and sends each client the same bytes in
+    /// [`ServerControlMsg::ArtifactPart`](crate::channels::ServerControlMsg::ArtifactPart). It reads of them only what
+    /// tells one part from another. Not a realm boundary: the connection
     /// plane is not a realm (SL2, 2026-08-24). APPENDED (discriminant 16, minor 31).
     BulkFor {
         realm_fence: Fence,

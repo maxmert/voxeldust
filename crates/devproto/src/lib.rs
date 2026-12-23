@@ -121,13 +121,12 @@ pub const WORKTREE_SLOT_CEILING: u16 = 64;
 /// exact per-slot isolation the fixed 42000 default lacked. Matches `SpawnTuning::dev`'s historic 42000.
 pub const SPAWN_REGION_BASE: u16 = 42_000;
 
-/// Default per-slot demand-spawn capacity (LIFETIME spawns, not concurrent — the F2 allocator is monotone
-/// and frees nothing). Modest by design: each spawn takes TWO ports (bind + probe), so the band width
-/// (`2·this`) is the lifetime spawn budget; [`DevPortScheme::validate`] fails LOUD if the ceiling slot's band
-/// would run past the u16 port space, which is what keeps a small default safe to raise. (RLM RG-4/RG-5: a
-/// demand-spawned shard is reached via the reactive greeting, NOT a pre-booked address, so the band bounds
-/// deterministic spawn PORTS — for crash-recovery + per-slot isolation — never gateway boot lanes.)
-pub const DEFAULT_MAX_LIFETIME_SPAWNS_PER_SLOT: u16 = 32;
+/// How many launched shards one slot runs AT ONE TIME by default. Each one holds two ports (the mesh's and its page's),
+/// so the slot's band is `2·this` ports wide. ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (f)): a pair comes
+/// back when its shard ended; before, the band was the budget of the slot's whole life, and the 33rd start was refused
+/// for ever. [`DevPortScheme::validate`] fails LOUD if the ceiling slot's band would run past the u16 port space, which
+/// is what keeps a small default safe to raise.
+pub const DEFAULT_MAX_SPAWNS_PER_SLOT: u16 = 32;
 
 /// The deterministic dev-cluster port scheme (HR6). ONE reviewed source of truth;
 /// no port literal is ever inlined in a script or a binary.
@@ -141,9 +140,9 @@ pub struct DevPortScheme {
     /// `K` — the maximum simultaneous dev-control client windows per worktree slot.
     /// P2's two-client visual scenario needs `>= 2`; the default leaves headroom.
     pub max_clients_per_worktree: u16,
-    /// RLM 5f-4g: the per-slot demand-spawn capacity (LIFETIME spawns). The slot's spawn band is
-    /// `2·this` ports wide (QUIC + probe per spawn), based at [`SPAWN_REGION_BASE`] + `slot·2·this`.
-    pub max_lifetime_spawns_per_slot: u16,
+    /// RLM 5f-4g: how many launched shards one slot runs at one time. The slot's spawn band is `2·this` ports wide
+    /// (QUIC + probe per shard), based at [`SPAWN_REGION_BASE`] + `slot·2·this`.
+    pub max_spawns_per_slot: u16,
 }
 
 /// A typed, loud failure — the scheme never silently aliases two roles onto one
@@ -213,13 +212,13 @@ pub struct SlotPorts {
     pub probe_area: u16,
     /// The gateway's own admin/metrics bind (see [`ADMIN_GATEWAY_OFFSET`]).
     pub admin_gateway: u16,
-    /// RLM 5f-4g: this slot's DEMAND-SPAWN port band `[spawn_base, spawn_port_end)` — `2·max_lifetime`
-    /// ports wide, based at [`SPAWN_REGION_BASE`] + `slot·2·max_lifetime` so each slot's band is DISJOINT.
-    /// The launcher passes these as `VD_RLM_FIRST_PORT` / `VD_RLM_PORT_LIMIT`, so a demand cluster's
-    /// on-demand realm shards bind inside THIS slot's region and the F2 allocator refuses LOUDLY at
-    /// `spawn_port_end` instead of walking into the next slot (or wrapping u16).
+    /// RLM 5f-4g: this slot's DEMAND-SPAWN port band `[spawn_base, spawn_port_end)` — `2·max_spawns_per_slot` ports
+    /// wide, based at [`SPAWN_REGION_BASE`] + `slot·2·max_spawns_per_slot`, so each slot's band is DISJOINT. The
+    /// launcher passes these as `VD_RLM_FIRST_PORT` / `VD_RLM_PORT_LIMIT`, so a demand cluster's realm shards bind
+    /// inside THIS slot's region: their ports go round it, and a start is refused LOUDLY while a running shard holds
+    /// each pair (F8-15b).
     pub spawn_base: u16,
-    /// Exclusive end of the spawn band (the first port the allocator must refuse).
+    /// Exclusive end of the spawn band: the first port behind it.
     pub spawn_port_end: u16,
     /// First dev-control port (`agent` 0); private — go through [`SlotPorts::dev_control`].
     dev_control_base: u16,
@@ -234,7 +233,7 @@ impl DevPortScheme {
         base: 7000,
         block_size: 32,
         max_clients_per_worktree: 4,
-        max_lifetime_spawns_per_slot: DEFAULT_MAX_LIFETIME_SPAWNS_PER_SLOT,
+        max_spawns_per_slot: DEFAULT_MAX_SPAWNS_PER_SLOT,
     };
 
     /// Internal consistency: the block must hold the node ports plus both client
@@ -251,7 +250,7 @@ impl DevPortScheme {
         // into two guards (no short-circuit) so each arm is covered.
         let slots = u32::from(WORKTREE_SLOT_CEILING);
         let node_top = u32::from(self.base) + slots * u32::from(self.block_size);
-        let spawn_block = 2 * u32::from(self.max_lifetime_spawns_per_slot);
+        let spawn_block = 2 * u32::from(self.max_spawns_per_slot);
         let spawn_top = u32::from(SPAWN_REGION_BASE) + slots * spawn_block;
         let invalid = || PortSchemeError::SpawnRegionInvalid {
             spawn_base: SPAWN_REGION_BASE,
@@ -289,7 +288,7 @@ impl DevPortScheme {
         // RLM 5f-4g: this slot's disjoint demand-spawn band. `validate` already proved slots `0..CEILING`
         // fit; this per-slot range-check keeps a caller-supplied `slot >= CEILING` (off the contract) loud
         // rather than wrapping u16 into another region.
-        let spawn_block = 2 * u32::from(self.max_lifetime_spawns_per_slot);
+        let spawn_block = 2 * u32::from(self.max_spawns_per_slot);
         let spawn_base_u32 = u32::from(SPAWN_REGION_BASE) + u32::from(slot) * spawn_block;
         let spawn_end_u32 = spawn_base_u32 + spawn_block;
         if spawn_end_u32 > u32::from(u16::MAX) {
@@ -441,7 +440,7 @@ mod tests {
             base: 7000,
             block_size: 18,
             max_clients_per_worktree: 4,
-            max_lifetime_spawns_per_slot: DEFAULT_MAX_LIFETIME_SPAWNS_PER_SLOT,
+            max_spawns_per_slot: DEFAULT_MAX_SPAWNS_PER_SLOT,
         };
         assert_eq!(
             scheme.validate(),
@@ -463,7 +462,7 @@ mod tests {
             base: 7000,
             block_size: 26,
             max_clients_per_worktree: 4,
-            max_lifetime_spawns_per_slot: DEFAULT_MAX_LIFETIME_SPAWNS_PER_SLOT,
+            max_spawns_per_slot: DEFAULT_MAX_SPAWNS_PER_SLOT,
         };
         assert_eq!(exact.validate(), Ok(()));
         assert_eq!(
@@ -531,7 +530,7 @@ mod tests {
             base: 7000,
             block_size: 600,
             max_clients_per_worktree: 4,
-            max_lifetime_spawns_per_slot: 32,
+            max_spawns_per_slot: 32,
         };
         assert_eq!(
             overlap.validate(),
@@ -552,7 +551,7 @@ mod tests {
             base: 7000,
             block_size: 32,
             max_clients_per_worktree: 4,
-            max_lifetime_spawns_per_slot: 200,
+            max_spawns_per_slot: 200,
         };
         assert_eq!(
             overflow.validate(),

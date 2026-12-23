@@ -18,6 +18,8 @@
 //! `System` without lineage-in-seed-bits or a seed-forest locator — is the load-bearing owed
 //! piece, deferred to P4; do NOT assume this book generalizes for free.
 
+use std::collections::BTreeMap;
+
 use crate::pose::RealmId;
 use serde::{Deserialize, Serialize};
 
@@ -193,6 +195,33 @@ impl RealmPath {
         } else {
             None
         }
+    }
+
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115): the part of this path from the root down to `realm`, or `None`
+    /// where the path does not run through it. Example: the small ship's path
+    /// `Universe / Galaxy 1 / System 7 / carrier / small ship` down to the carrier is
+    /// `Universe / Galaxy 1 / System 7 / carrier`.
+    #[must_use]
+    pub fn down_to(&self, realm: RealmId) -> Option<RealmPath> {
+        let depth = self.0.iter().position(|at| at.to_realm_id() == realm)?;
+        Some(RealmPath(self.0[..=depth].to_vec()))
+    }
+
+    /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115): this path after each realm of `landed` moved to the place that
+    /// the map names for it. The deepest of them on the path decides, because its place is whole, from the root down: the
+    /// part down to it becomes its place, and what stands under it stays. `None` where the path stays as it is.
+    ///
+    /// **Example.** A carrier flies from System 7 to System 8 with a small ship in its bay. After the move the small
+    /// ship's path `Universe / Galaxy 1 / System 7 / carrier / small ship` is
+    /// `Universe / Galaxy 1 / System 8 / carrier / small ship`.
+    #[must_use]
+    pub fn moved(&self, landed: &BTreeMap<RealmId, RealmPath>) -> Option<RealmPath> {
+        let (depth, place) = self.0.iter().enumerate().rev().find_map(|(depth, level)| {
+            let place = landed.get(&level.to_realm_id())?;
+            Some((depth, place))
+        })?;
+        let (above, under) = self.0.split_at(depth + 1);
+        (above != place.levels()).then(|| RealmPath([place.levels(), under].concat()))
     }
 
     /// The lineage seeds root → leaf, fed to [`crate::rng::realm_stream`] for a per-realm
@@ -377,6 +406,53 @@ pub const ROSTER: [RealmId; 7] = [
 mod tests {
     use super::*;
     use crate::pose::{FrameRef, frame_for_realm};
+
+    /// ★ F8-14a (the step 1 plan's §3.115): a path after its realms moved. A carrier C flies from System 7 to System 8
+    /// with the small ship S in its bay; then S flies out of the bay into System 8. Required, exact: with C landed under
+    /// System 8, C and S stand there with C above S; with both landed, S stands at its own place; a path with no landed
+    /// realm, and one that stands at its place already, stay.
+    #[test]
+    fn a_path_moves_with_the_deepest_realm_on_it_that_landed() {
+        let ship = |n: u64| {
+            RealmLevel::for_ship(crate::EntityId::pack(
+                crate::entity_kind::EntityKind::Ship,
+                1,
+                n,
+                0,
+            ))
+        };
+        let (carrier, small) = (ship(1), ship(2));
+        let system = |n: u64| RealmLevel::new(RealmKindTag::System, n);
+        let path = |levels: &[RealmLevel]| RealmPath::from_levels(levels.to_vec());
+        let old = path(&[system(7), carrier, small]);
+        let at_8 = path(&[system(8), carrier]);
+        let one = BTreeMap::from([(carrier.to_realm_id(), at_8.clone())]);
+        let both = BTreeMap::from([
+            (carrier.to_realm_id(), at_8.clone()),
+            (small.to_realm_id(), path(&[system(8), small])),
+        ]);
+        assert_eq!(
+            [carrier, small, system(8)].map(|level| old.down_to(level.to_realm_id())),
+            [Some(path(&[system(7), carrier])), Some(old.clone()), None],
+            "the part of the small ship's path down to the carrier, to itself, and to a realm that is not on it"
+        );
+        assert_eq!(
+            vec![
+                path(&[system(7), carrier]).moved(&one),
+                old.moved(&one),
+                old.moved(&both),
+                at_8.moved(&one),
+                path(&[system(7)]).moved(&one),
+            ],
+            vec![
+                Some(at_8),
+                Some(path(&[system(8), carrier, small])),
+                Some(path(&[system(8), small])),
+                None,
+                None,
+            ]
+        );
+    }
 
     #[test]
     fn to_realm_id_covers_every_kind() {

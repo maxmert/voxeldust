@@ -45,6 +45,17 @@ use crate::view::DeliveredView;
 /// statement stays a few kilobytes on the reliable lane however many tiles land in one frame.
 pub const FINE_HELD_PER_MSG: usize = 512;
 
+/// ★ HOW LONG A REALM'S GROUND STAYS AFTER ITS ROW LEFT THE PICTURE, seconds (F8-15a, ruling PH83; the step 1 plan's
+/// §3.118 item 3 (n)). The ground has a lane of its own, so its parts and the words of the game keep no order between
+/// them: a part can come after the word that the realm left, and before the word that it is back. A shorter time lets a
+/// word of this client stand for a tile that it does not hold any more. So the time is never shorter than the one after
+/// which a silent link to the gateway ends (`vd_io_prod::mesh::DEFAULT_IDLE_TIMEOUT`; the client's program does not
+/// compile otherwise): past it no word of either side is still on its way.
+///
+/// **Example.** A pilot turns past a moon, and the moon is out of the picture for five seconds. Its ground is there
+/// when it comes back, and the gateway sends none of its 128 m tiles again.
+pub const GROUND_KEPT_S: f64 = 20.0;
+
 /// Where the client is in its session lifecycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientPhase {
@@ -56,12 +67,36 @@ pub enum ClientPhase {
     AwaitingSubscription,
     /// Live: assembling 20 Hz input, rendering interpolated snapshots.
     Active,
-    /// Closed (client-initiated `Bye` or gateway `Close`).
+    /// The session is over ([`CloseCause`]): the player left, the gateway ended it, or the link to the gateway ended.
     Closed,
     /// ★ THE WORLD REFUSED (slice 7): the gateway serves another world identity than this build
     /// computes — the declared half (update the build) or the measured half (this chip or this
     /// build computes a different hill). Terminal: nothing is drawn against the wrong recipe.
     WorldRefused,
+}
+
+/// Why a session ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseCause {
+    /// The player left.
+    Left,
+    /// The gateway ended the session, and this is its reason.
+    Gateway(String),
+    /// ★ The link to the gateway ended while the player was in the game (F8-15a, ruling PH83; the step 1 plan's §3.118
+    /// item 3 (e)). The link was the session, so the gateway ended it too.
+    LinkLost,
+}
+
+impl std::fmt::Display for CloseCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CloseCause::Left => f.write_str("the player left"),
+            CloseCause::Gateway(reason) => write!(f, "the gateway ended the session: {reason}"),
+            CloseCause::LinkLost => {
+                f.write_str("the connection to the gateway ended; log in again to come back")
+            }
+        }
+    }
 }
 
 /// What one step did (drained / sent counts), for the driver and tests.
@@ -92,6 +127,8 @@ pub struct ClientState {
     sent_input_count: u64,
     last_sent_input: Option<(SessionId, u64)>,
     closing: bool,
+    /// Why the session ended: there from the moment in which the phase is `Closed`.
+    close_cause: Option<CloseCause>,
     /// Whether the cluster tick rate has been learned from the wire (R1) — applied
     /// once; a duplicate `UniverseRate` must not reset the render cursor.
     tick_hz_learned: bool,
@@ -147,8 +184,16 @@ pub struct ClientState {
     /// replaced copy-on-write as a statement lands, so a snapshot's clone is a pointer bump.
     weather: Arc<crate::weather_book::WeatherBook>,
     /// THE STATEMENTS WAITING TO GO OUT (slice 8c stage C4c): the realms whose pyramid became
-    /// whole, with the digest held, each stated once as `ArtifactHeld` on the next send.
+    /// whole, with the digest held, each stated once as `ArtifactHeld` on the next send that the line takes.
     pending_artifact_held: Vec<(vd_core::pose::RealmId, [u64; 2])>,
+    /// ★ The 128 m tiles that wait to be stated as held, by realm: a send that the line refused is said again at the
+    /// next step (F8-15a, ruling PH83).
+    pending_fine_held: std::collections::BTreeMap<vd_core::pose::RealmId, Vec<(u8, u32, u32, u8)>>,
+    /// ★ THE REALMS THAT LEFT THE PICTURE, each with the moment since which nothing of its ground came (F8-15a, ruling
+    /// PH83): its ground and its weather stay for [`GROUND_KEPT_S`] more. Only the word that a realm left starts it. A
+    /// level that merely lacks a realm does not: the gateway keeps its record of what it sent of that realm, so its
+    /// return would bring this client no ground.
+    left: std::collections::BTreeMap<vd_core::pose::RealmId, f64>,
     /// How many fine tiles' held levels this client stated (ruling B81 Q3).
     pub fine_held_sent: u64,
     /// THE ORIGIN MARKER (§2.7): the realm the current scene is composed in, as the level stated
@@ -195,6 +240,7 @@ impl ClientState {
             sent_input_count: 0,
             last_sent_input: None,
             closing: false,
+            close_cause: None,
             tick_hz_learned: false,
             decode_errors: 0,
             ignored: 0,
@@ -207,6 +253,8 @@ impl ClientState {
             artifacts: ArtifactReceiver::default(),
             weather: Arc::default(),
             pending_artifact_held: Vec::new(),
+            pending_fine_held: std::collections::BTreeMap::new(),
+            left: std::collections::BTreeMap::new(),
             fine_held_sent: 0,
             sky_draw: None,
             sky_anchor: None,
@@ -242,7 +290,33 @@ impl ClientState {
         for msg in inbound {
             self.ingest(msg, now_s);
         }
+        self.forget_left_ground(now_s);
         received
+    }
+
+    /// ★ THE GROUND OF A REALM THAT LEFT THE PICTURE GOES [`GROUND_KEPT_S`] AFTER THE LAST THING THAT CAME OF IT
+    /// (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): its artifact, its tiles, its weather, and what this
+    /// client did not say of them yet.
+    fn forget_left_ground(&mut self, now_s: f64) {
+        let mut gone = Vec::new();
+        self.left.retain(|realm, since| {
+            let stays = now_s - *since < GROUND_KEPT_S;
+            gone.extend((!stays).then_some(*realm));
+            stays
+        });
+        for realm in gone {
+            self.artifacts.forget(realm);
+            Arc::make_mut(&mut self.weather).forget(realm);
+            self.pending_artifact_held.retain(|(r, _)| *r != realm);
+            self.pending_fine_held.remove(&realm);
+        }
+    }
+
+    /// The realms of `rows` are in the picture, so none of them loses its ground.
+    fn in_the_picture(&mut self, rows: &[vd_wire::channels::SceneRow]) {
+        for row in rows {
+            self.left.remove(&row.realm);
+        }
     }
 
     /// Advance the input tick and emit ONE outbound frame (Hello while connecting, a
@@ -254,10 +328,14 @@ impl ClientState {
     }
 
     fn ingest(&mut self, msg: Inbound, now_s: f64) {
-        let Inbound::Wire { from, class, bytes } = msg else {
-            // NodeUnreachable: the gateway will be redialed by the transport; the
-            // client just keeps trying (latest-wins input tolerates the gap).
-            return;
+        let (from, class, bytes) = match msg {
+            Inbound::Wire { from, class, bytes } => (from, class, bytes),
+            Inbound::PeerReset { node, .. } if node == self.gateway => {
+                self.link_ended();
+                return;
+            }
+            // The transport dials the gateway again by itself, and of the input the newest one counts.
+            _ => return,
         };
         // The ONE-connection invariant: the only peer a client ever hears is its
         // gateway. Anything else is ignored (a real client never crashes on it).
@@ -266,7 +344,9 @@ impl ClientState {
             return;
         }
         match class {
-            MsgClass::Control => self.on_control(&bytes),
+            // The words of the game, and on a lane of their own the ground, the stars and the weather (F8-15a): one
+            // message type.
+            MsgClass::Control | MsgClass::Bulk => self.on_control(&bytes, now_s),
             MsgClass::Snapshot => self.on_snapshot(&bytes, now_s),
             MsgClass::RealmSnapshot => self.on_realm_snapshot(&bytes, now_s),
             // No other class flows toward a client in P1.5.
@@ -274,7 +354,25 @@ impl ClientState {
         }
     }
 
-    fn on_control(&mut self, bytes: &[u8]) {
+    /// ★ THE LINK TO THE GATEWAY ENDED (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (e)). The link was the
+    /// session: the gateway heard the same word and ended it, and nothing that one of the two said before counts any
+    /// more. A login that was still on its way starts again. A player who was in the game stops and reads the cause: a
+    /// client that comes back into its session by itself is P7's (D-11).
+    fn link_ended(&mut self) {
+        match self.phase {
+            ClientPhase::AwaitingWelcome | ClientPhase::AwaitingSubscription => {
+                self.phase = ClientPhase::Connecting;
+                self.session = None;
+                self.world_stated = false;
+                self.held_subs.clear();
+            }
+            ClientPhase::Active => self.close(CloseCause::LinkLost),
+            // Nothing was said yet, or the session is over already.
+            ClientPhase::Connecting | ClientPhase::Closed | ClientPhase::WorldRefused => {}
+        }
+    }
+
+    fn on_control(&mut self, bytes: &[u8], now_s: f64) {
         let Ok(msg) = postcard::from_bytes::<ServerControlMsg>(bytes) else {
             self.decode_errors += 1;
             return;
@@ -313,9 +411,7 @@ impl ClientState {
             ServerControlMsg::OwnEntity { entity } => {
                 self.view.set_own_entity(entity);
             }
-            ServerControlMsg::Close { .. } => {
-                self.phase = ClientPhase::Closed;
-            }
+            ServerControlMsg::Close { reason } => self.close(CloseCause::Gateway(reason)),
             ServerControlMsg::UniverseRate { tick_hz } => {
                 self.set_tick_hz_from_wire(tick_hz);
             }
@@ -345,6 +441,7 @@ impl ClientState {
                     // blinking on the seventh flight (2026-09-04).
                     let same_origin = self.origin == Some(origin);
                     self.scene = Arc::new(scene);
+                    self.in_the_picture(&rows);
                     self.origin = Some(origin);
                     if !same_origin {
                         self.sky_anchor = None;
@@ -380,13 +477,13 @@ impl ClientState {
                     Ok(scene) => {
                         self.scene = Arc::new(scene);
                         // The realms that LEFT the drawn set take their tracks with them (the
-                        // same-origin swap keeps every track, so this is the only place one ends)
-                        // — and their artifacts (slice 8c stage C4c): a realm that returns is
-                        // served its head and pyramid again by its shard.
+                        // same-origin swap keeps every track, so this is the only place one ends).
+                        // ★ Their ground follows later (F8-15a): the gateway forgot in the same moment what it sent of
+                        // it, so a realm that comes back is served from its head again.
                         self.realm_view.forget(&removed);
-                        for realm in &removed {
-                            self.artifacts.forget(*realm);
-                        }
+                        self.left
+                            .extend(removed.iter().map(|realm| (*realm, now_s)));
+                        self.in_the_picture(&added);
                     }
                     Err(_) => self.decode_errors += 1,
                 }
@@ -438,24 +535,30 @@ impl ClientState {
             // refuses it by name; the moment a realm's pyramid is whole the client states so, and
             // the shard stops shipping those parts to this session.
             ServerControlMsg::ArtifactPart { bytes } => {
-                match postcard::from_bytes::<BulkMsg>(&bytes) {
-                    // ★ A WEATHER STATEMENT (ruling B147 WA1) rides the same relay: it goes to the weather book.
-                    Ok(BulkMsg::WeatherStatement(statement)) => {
-                        let _ = Arc::make_mut(&mut self.weather).accept(statement);
+                let Ok(msg) = postcard::from_bytes::<BulkMsg>(&bytes) else {
+                    self.decode_errors += 1;
+                    return;
+                };
+                // ★ While something of a realm's ground still comes, the realm's ground stays (F8-15a).
+                if let Some(since) = msg.realm().and_then(|realm| self.left.get_mut(&realm)) {
+                    *since = now_s;
+                }
+                // ★ A WEATHER STATEMENT (ruling B147 WA1) rides the same relay: it goes to the weather book.
+                if let BulkMsg::WeatherStatement(statement) = msg {
+                    let _ = Arc::make_mut(&mut self.weather).accept(statement);
+                    return;
+                }
+                // ★ THE ARTIFACT IS WHOLE when the pyramid AND the coast mask are here
+                // (2026-09-22, ruling W10): either the last pyramid part or the last coast
+                // part may be the one that finishes it, so both say so. ★ A head that comes again for an artifact that
+                // is whole says so too (F8-15a).
+                match self.artifacts.accept(msg) {
+                    ArtifactIngest::PyramidWhole { realm, digest }
+                    | ArtifactIngest::ArtifactWhole { realm, digest }
+                    | ArtifactIngest::HeldHead { realm, digest } => {
+                        self.pending_artifact_held.push((realm, digest));
                     }
-                    Ok(msg) => {
-                        // ★ THE ARTIFACT IS WHOLE when the pyramid AND the coast mask are here
-                        // (2026-09-22, ruling W10): either the last pyramid part or the last coast
-                        // part may be the one that finishes it, so both say so.
-                        match self.artifacts.accept(msg) {
-                            ArtifactIngest::PyramidWhole { realm, digest }
-                            | ArtifactIngest::ArtifactWhole { realm, digest } => {
-                                self.pending_artifact_held.push((realm, digest));
-                            }
-                            _ => {}
-                        }
-                    }
-                    Err(_) => self.decode_errors += 1,
+                    _ => {}
                 }
             }
             // Node-AWARE legacy control a pure-renderer client no longer acts on: `AuthorityChanged`
@@ -660,40 +763,44 @@ impl ClientState {
             let buf =
                 postcard::to_allocvec(&ClientControlMsg::Bye).expect("closed wire enums serialize");
             let _ = self.send_bytes(transport, MsgClass::Control, buf);
-            self.phase = ClientPhase::Closed;
+            self.close(CloseCause::Left);
             return 1;
         }
-        // THE HELD-SKY STATEMENT (S11), ahead of the phase machine: it is not part of the login
-        // handshake and must not wait on one. Taken, so a statement is sent once.
+        // THE HELD-SKY STATEMENT (S11), ahead of the phase machine: it is not part of the login handshake and must not
+        // wait on one. Taken, so a statement is sent once. ★ And a statement that the line refused is sent at the next
+        // step (F8-15a), like the two after it.
         if let Some(generation) = self.pending_sky_held.take() {
             let buf = postcard::to_allocvec(&ClientControlMsg::SkyHeld { generation })
                 .expect("closed wire enums serialize");
-            let _ = self.send_bytes(transport, MsgClass::Control, buf);
+            let sent = self.send_bytes(transport, MsgClass::Control, buf);
+            self.pending_sky_held = (!sent).then_some(generation);
         }
         // THE HELD-ARTIFACT STATEMENTS (slice 8c stage C4c), the same way: each once.
         for (realm, digest) in std::mem::take(&mut self.pending_artifact_held) {
             let buf = postcard::to_allocvec(&ClientControlMsg::ArtifactHeld { realm, digest })
                 .expect("closed wire enums serialize");
-            let _ = self.send_bytes(transport, MsgClass::Control, buf);
+            let sent = self.send_bytes(transport, MsgClass::Control, buf);
+            let again = (!sent).then_some((realm, digest));
+            self.pending_artifact_held.extend(again);
         }
         // ★ THE FINE TILES HELD (ruling B81 Q3: the client acknowledges held tiles), each tile's finest level once it
         // lands, by realm, in statements of at most `FINE_HELD_PER_MSG` tiles.
-        let mut by_realm: std::collections::BTreeMap<
-            vd_core::pose::RealmId,
-            Vec<(u8, u32, u32, u8)>,
-        > = std::collections::BTreeMap::new();
         for (realm, tile) in self.artifacts.take_fine_held() {
-            by_realm.entry(realm).or_default().push(tile);
+            self.pending_fine_held.entry(realm).or_default().push(tile);
         }
-        for (realm, tiles) in by_realm {
+        for (realm, tiles) in std::mem::take(&mut self.pending_fine_held) {
             for chunk in tiles.chunks(FINE_HELD_PER_MSG) {
                 let buf = postcard::to_allocvec(&ClientControlMsg::FineHeld {
                     realm,
                     tiles: chunk.to_vec(),
                 })
                 .expect("closed wire enums serialize");
-                let _ = self.send_bytes(transport, MsgClass::Control, buf);
-                self.fine_held_sent += chunk.len() as u64;
+                if self.send_bytes(transport, MsgClass::Control, buf) {
+                    self.fine_held_sent += chunk.len() as u64;
+                } else {
+                    let again = self.pending_fine_held.entry(realm).or_default();
+                    again.extend_from_slice(chunk);
+                }
             }
         }
         // ★ THE WORLD HELLO (slice 7; SL10 clause 3): once, right after `Welcome`, before the first
@@ -797,6 +904,12 @@ impl ClientState {
         self.closing = true;
     }
 
+    /// The session is over. The first cause stays.
+    fn close(&mut self, cause: CloseCause) {
+        self.phase = ClientPhase::Closed;
+        let _ = self.close_cause.get_or_insert(cause);
+    }
+
     // ---- input injection seam (Slice 2 dev-control + Slice 3 keyboard call these) --
     pub fn set_movement(&mut self, movement: [f32; 3]) {
         self.input.set_movement(movement);
@@ -826,6 +939,11 @@ impl ClientState {
     #[must_use]
     pub fn phase(&self) -> ClientPhase {
         self.phase
+    }
+    /// Why the session ended. `None` while it is not over.
+    #[must_use]
+    pub fn close_cause(&self) -> Option<&CloseCause> {
+        self.close_cause.as_ref()
     }
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {
@@ -899,6 +1017,7 @@ impl ClientState {
         // Where the galaxy is, as last stated — the one thing that places the sky (2026-09-02).
         .with_sky_anchor(self.sky_anchor)
         .with_sky_anchor_track(self.sky_anchor_track)
+        .with_close_cause(self.close_cause.clone())
     }
 
     /// Build the [`DevState`] diagnosis surface (HR6) from the DECODED DELIVERED view
@@ -1625,15 +1744,8 @@ mod tests {
         };
         let mut c = core();
         activate(&mut c);
-        c.transport.deliver(
-            GATEWAY,
-            MsgClass::Control,
-            postcard::to_allocvec(&ServerControlMsg::ArtifactPart {
-                bytes: postcard::to_allocvec(&BulkMsg::WeatherStatement(statement.clone()))
-                    .expect("fixture"),
-            })
-            .expect("fixture"),
-        );
+        let part = relayed(&BulkMsg::WeatherStatement(statement.clone()));
+        c.transport.deliver(GATEWAY, MsgClass::Bulk, part);
         c.step(0.0);
         assert_eq!(c.state().weather().newest(realm), Some(&statement));
         assert_eq!(c.state().weather().held, 1);
@@ -1645,8 +1757,16 @@ mod tests {
         assert_eq!(c.state().artifacts().counters.heads, 0);
     }
 
-    #[test]
-    fn artifact_parts_are_assembled_and_the_held_word_goes_out_once() {
+    /// One part of a realm's ground as the gateway relays it.
+    fn relayed(msg: &BulkMsg) -> Vec<u8> {
+        postcard::to_allocvec(&ServerControlMsg::ArtifactPart {
+            bytes: postcard::to_allocvec(msg).expect("fixture"),
+        })
+        .expect("fixture")
+    }
+
+    /// The home moon's realm and its solved artifact.
+    fn moon() -> (vd_core::pose::RealmId, vd_terrain::artifact::Artifact) {
         use vd_terrain::home::{HOME_SYSTEM_AGE_YR, home_moon, home_moon_solve_words};
         use vd_terrain::solve::Schedule;
         let moon = home_moon();
@@ -1658,65 +1778,78 @@ mod tests {
             vd_terrain::climate::climate(&moon, &lattice, &words, &state.z, Some(state.sea_view()));
         let artifact =
             vd_terrain::artifact::Artifact::of(&state, &facies, &climate, words.water_km3 > 0);
-        let realm = vd_core::pose::RealmId::Planet(moon.seed());
-        let part = |msg: &BulkMsg| {
-            postcard::to_allocvec(&ServerControlMsg::ArtifactPart {
-                bytes: postcard::to_allocvec(msg).expect("fixture"),
-            })
-            .expect("fixture")
+        (vd_core::pose::RealmId::Planet(moon.seed()), artifact)
+    }
+
+    /// The ground of `realm` as the gateway sends it: the head, then each level of the pyramid, the coarsest first.
+    fn ground_of(
+        realm: vd_core::pose::RealmId,
+        artifact: &vd_terrain::artifact::Artifact,
+    ) -> Vec<Vec<u8>> {
+        let head = BulkMsg::ArtifactHead {
+            realm,
+            world_tag: 9,
+            version: artifact.version,
+            edge: artifact.edge,
+            digest: artifact.digest(),
+            tiles_per_edge: artifact.tiles_per_edge(),
+            levels: artifact.pyramid.len() as u32,
+            sea_m: artifact.sea_m,
+            coast_parts: 0,
+            low_m: drawn_of(artifact).0,
+            high_m: drawn_of(artifact).1,
+            wind_parts: 0,
+            records: false,
         };
-        let held = |c: &ClientCore<MockTransport>| {
-            c.transport
-                .sent
-                .iter()
-                .filter(|(_, b)| {
-                    matches!(
-                        postcard::from_bytes::<ClientControlMsg>(b),
-                        Ok(ClientControlMsg::ArtifactHeld { .. })
-                    )
-                })
-                .count()
-        };
+        let levels = artifact.pyramid.iter().enumerate().rev();
+        let levels = levels.map(|(k, level)| BulkMsg::ArtifactPyramid {
+            realm,
+            level: k as u32 + 1,
+            part: 0,
+            parts: 1,
+            z_m: level.clone(),
+            water_m: artifact.pyramid_water[k].clone(),
+        });
+        let parts = std::iter::once(head).chain(levels);
+        parts.map(|msg| relayed(&msg)).collect()
+    }
+
+    /// The words of the game that the client said, in their order.
+    fn said(c: &ClientCore<MockTransport>) -> Vec<ClientControlMsg> {
+        let words = c.transport.sent.iter();
+        let words = words.filter(|(class, _)| *class == MsgClass::Control);
+        words
+            .map(|(_, b)| postcard::from_bytes(b).expect("decodes"))
+            .collect()
+    }
+
+    /// How many times the client said that it holds the artifact of `realm` at `digest`.
+    fn said_held(
+        c: &ClientCore<MockTransport>,
+        realm: vd_core::pose::RealmId,
+        digest: [u64; 2],
+    ) -> usize {
+        let word = ClientControlMsg::ArtifactHeld { realm, digest };
+        said(c).iter().filter(|w| **w == word).count()
+    }
+
+    #[test]
+    fn artifact_parts_are_assembled_and_the_held_word_goes_out_once() {
+        let (realm, artifact) = moon();
+        let ground = ground_of(realm, &artifact);
+        let held = |c: &ClientCore<MockTransport>| said_held(c, realm, artifact.digest());
         let mut c = core();
         activate(&mut c);
-        c.transport.deliver(
-            GATEWAY,
-            MsgClass::Control,
-            part(&BulkMsg::ArtifactHead {
-                realm,
-                world_tag: 9,
-                version: artifact.version,
-                edge: artifact.edge,
-                digest: artifact.digest(),
-                tiles_per_edge: artifact.tiles_per_edge(),
-                levels: artifact.pyramid.len() as u32,
-                sea_m: artifact.sea_m,
-                coast_parts: 0,
-                low_m: drawn_of(&artifact).0,
-                high_m: drawn_of(&artifact).1,
-                wind_parts: 0,
-                records: false,
-            }),
-        );
+        c.transport
+            .deliver(GATEWAY, MsgClass::Bulk, ground[0].clone());
         c.step(0.0);
         assert_eq!(c.state().artifacts().counters.heads, 1);
         assert_eq!(held(&c), 0);
         assert!(c.state().render_snapshot().artifact(realm).is_some());
         assert_eq!(c.state().render_snapshot().artifacts().len(), 1);
         // The two levels, coarsest first: the second completes the pyramid.
-        for (k, level) in artifact.pyramid.iter().enumerate().rev() {
-            c.transport.deliver(
-                GATEWAY,
-                MsgClass::Control,
-                part(&BulkMsg::ArtifactPyramid {
-                    realm,
-                    level: k as u32 + 1,
-                    part: 0,
-                    parts: 1,
-                    z_m: level.clone(),
-                    water_m: artifact.pyramid_water[k].clone(),
-                }),
-            );
+        for level in &ground[1..] {
+            c.transport.deliver(GATEWAY, MsgClass::Bulk, level.clone());
             c.step(0.0);
         }
         assert_eq!(held(&c), 1, "the held word went out once");
@@ -1725,8 +1858,8 @@ mod tests {
         // A tile lands; a torn part is counted.
         c.transport.deliver(
             GATEWAY,
-            MsgClass::Control,
-            part(&BulkMsg::ArtifactTile {
+            MsgClass::Bulk,
+            relayed(&BulkMsg::ArtifactTile {
                 realm,
                 face: 0,
                 tx: 0,
@@ -1736,7 +1869,7 @@ mod tests {
         );
         c.transport.deliver(
             GATEWAY,
-            MsgClass::Control,
+            MsgClass::Bulk,
             postcard::to_allocvec(&ServerControlMsg::ArtifactPart {
                 bytes: vec![0xFF, 0xFF, 0xFF],
             })
@@ -1752,7 +1885,7 @@ mod tests {
         assert_eq!(s.artifacts.levels, 2);
         assert_eq!(s.artifacts.tiles, 1);
         assert_eq!(s.artifacts.refused, 0);
-        // A scene, then a delta that removes the realm: the artifact leaves with it.
+        // A scene, then a delta that removes the realm: the artifact leaves too, some seconds later.
         let hull = vd_core::pose::RealmId::Station(1);
         c.transport.deliver(
             GATEWAY,
@@ -1772,8 +1905,171 @@ mod tests {
             .expect("fixture"),
         );
         c.step(0.0);
+        assert!(c.state().render_snapshot().scene().get(realm).is_none());
+        assert_eq!(c.state().artifacts().book().len(), 1);
+        c.step(GROUND_KEPT_S);
         assert!(c.state().render_snapshot().artifact(realm).is_none());
         assert_eq!(c.state().artifacts().book().len(), 0);
+    }
+
+    /// ★ G-GROUND-KEPT (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): the ground has a
+    /// lane of its own, so its parts and the words of the game keep no order between them. The client takes both
+    /// orders, and a realm's ground stays for [`GROUND_KEPT_S`] after the realm left the picture.
+    ///
+    /// Example: a pilot flies past a moon.
+    ///
+    /// 1. The moon's ground and its weather are there before the word that names the moon.
+    /// 2. The moon leaves the picture at second 10. At second 29 a part of its ground still comes, so the time starts
+    ///    again. The ground is there at second 48.9. At second 49 it is gone, and the weather too.
+    /// 3. The moon is back at second 60 and is served from its head. It leaves at second 70 and is back at second 80.
+    ///    The gateway serves the head once more, so the client says once more what it holds. No time runs any more.
+    /// 4. The moon leaves again, and a whole level brings it back.
+    /// 5. A level of a new chain lacks the moon. No time starts: the gateway keeps its record of what it sent.
+    #[test]
+    fn g_ground_kept_the_ground_stays_a_while_after_its_realm_left_the_picture() {
+        let (moon, artifact) = moon();
+        let hull = vd_core::pose::RealmId::Station(1);
+        let weather = BulkMsg::WeatherStatement(vd_wire::channels::WeatherStatement {
+            realm: moon,
+            generation: 1,
+            step: 4,
+            at: UniverseTick(40),
+            systems: Vec::new(),
+        });
+        let mut ground = ground_of(moon, &artifact);
+        let last = ground[ground.len() - 1].clone();
+        ground.push(relayed(&weather));
+        let row = || vec![scene_row(moon, Some(hull), 5.0)];
+        let left = || realm_scene_delta_at(1, vec![], vec![moon]);
+        let back = || realm_scene_delta_at(1, row(), vec![]);
+        // At one moment the client hears `ground` on the ground's lane, then `words`: is the moon in the picture, is
+        // its ground there, is its weather there, and how many times did the client say that it holds the moon?
+        let hear = |c: &mut ClientCore<MockTransport>,
+                    now_s: f64,
+                    ground: &[Vec<u8>],
+                    words: Option<Vec<u8>>| {
+            for part in ground {
+                c.transport.deliver(GATEWAY, MsgClass::Bulk, part.clone());
+            }
+            if let Some(word) = words {
+                c.transport.deliver(GATEWAY, MsgClass::Control, word);
+            }
+            c.step(now_s);
+            let seen = c.state().render_snapshot();
+            (
+                seen.scene().get(moon).is_some(),
+                seen.artifact(moon).is_some(),
+                c.state().weather().newest(moon).is_some(),
+                said_held(c, moon, artifact.digest()),
+            )
+        };
+        let mut c = core();
+        activate(&mut c);
+        // 1.
+        assert_eq!(hear(&mut c, 1.0, &ground, None), (false, true, true, 1));
+        let level = scene_level(hull, 1, row());
+        assert_eq!(hear(&mut c, 2.0, &[], Some(level)), (true, true, true, 1));
+        // 2.
+        let at_10 = hear(&mut c, 10.0, &[], Some(left()));
+        assert_eq!(at_10, (false, true, true, 1));
+        let late = [last];
+        assert_eq!(hear(&mut c, 29.0, &late, None), (false, true, true, 1));
+        assert_eq!(hear(&mut c, 48.9, &[], None), (false, true, true, 1));
+        assert_eq!(hear(&mut c, 49.0, &[], None), (false, false, false, 1));
+        // 3.
+        let at_60 = hear(&mut c, 60.0, &ground, Some(back()));
+        assert_eq!(at_60, (true, true, true, 2));
+        let at_70 = hear(&mut c, 70.0, &[], Some(left()));
+        assert_eq!(at_70, (false, true, true, 2));
+        let at_80 = hear(&mut c, 80.0, &ground[..1], Some(back()));
+        assert_eq!(at_80, (true, true, true, 3));
+        assert_eq!(hear(&mut c, 200.0, &[], None), (true, true, true, 3));
+        // 4.
+        let at_210 = hear(&mut c, 210.0, &[], Some(left()));
+        assert_eq!(at_210, (false, true, true, 3));
+        let level = scene_level(hull, 1, row());
+        assert_eq!(hear(&mut c, 220.0, &[], Some(level)), (true, true, true, 3));
+        assert_eq!(hear(&mut c, 300.0, &[], None), (true, true, true, 3));
+        // 5.
+        let chain = scene_level(hull, 2, vec![]);
+        let at_310 = hear(&mut c, 310.0, &[], Some(chain));
+        assert_eq!(at_310, (false, true, true, 3));
+        assert_eq!(hear(&mut c, 400.0, &[], None), (false, true, true, 3));
+    }
+
+    /// ★ A STATEMENT THAT THE LINE REFUSED GOES OUT AT THE NEXT STEP (F8-15a, ruling PH83), each once. Example: a
+    /// client's line is full while the stars, a planet's artifact and one tile become whole. The gateway hears of all
+    /// three one step later, so it sends none of them again. And a statement about a planet that is forgotten first
+    /// goes out never.
+    #[test]
+    fn a_statement_that_the_line_refused_goes_out_at_the_next_step() {
+        use crate::artifact_book::tests::{fine_record, stated_head};
+        let planet = vd_core::pose::RealmId::Planet(41);
+        let sky = ServerControlMsg::StarCatalogue {
+            generation: 0x1234,
+            part: 0,
+            parts: 1,
+            rows: vec![vd_core::look::StarRow {
+                realm: vd_core::pose::RealmId::System(1),
+                cell: vd_core::glam::I64Vec3::new(1_313_684_865_644_610_304, 7, -3),
+                class_code: 6,
+                luma_lsun: 0.25,
+            }],
+        };
+        let sky = postcard::to_allocvec(&sky).expect("fixture");
+        let head = relayed(&stated_head(planet, 0));
+        let tile = relayed(&BulkMsg::FineTilePart {
+            realm: planet,
+            level: 1,
+            face: 2,
+            tx: 0,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes: fine_record(5),
+        });
+        let parts = [sky, head.clone(), head, tile];
+        let refused = || {
+            let mut c = core();
+            activate(&mut c);
+            c.transport.refuse = true;
+            for part in &parts {
+                c.transport.deliver(GATEWAY, MsgClass::Bulk, part.clone());
+            }
+            c.step(0.0);
+            c.transport.refuse = false;
+            c
+        };
+        let mut c = refused();
+        let before = said(&c);
+        assert_eq!(c.state().fine_held_sent, 0);
+        c.step(0.1);
+        let words = [
+            ClientControlMsg::SkyHeld { generation: 0x1234 },
+            ClientControlMsg::ArtifactHeld {
+                realm: planet,
+                digest: [5, 6],
+            },
+            ClientControlMsg::FineHeld {
+                realm: planet,
+                tiles: vec![(2, 0, 0, 0)],
+            },
+        ];
+        assert_eq!(said(&c)[before.len()..], words);
+        assert_eq!(c.state().fine_held_sent, 1);
+        c.step(0.2);
+        assert_eq!(said(&c)[before.len()..], words);
+        // The planet left, and it is forgotten before the line takes a word.
+        let mut c = refused();
+        let before = said(&c);
+        c.transport.refuse = true;
+        let left = realm_scene_delta(vec![], vec![planet]);
+        c.transport.deliver(GATEWAY, MsgClass::Control, left);
+        c.step(1.0);
+        c.step(1.0 + GROUND_KEPT_S);
+        c.transport.refuse = false;
+        c.step(30.0);
+        assert_eq!(said(&c)[before.len()..], words[..1]);
     }
 
     #[test]
@@ -1851,13 +2147,13 @@ mod tests {
         // HALF A SKY SAYS NOTHING. Stating a sky the client cannot draw would tell the server to stop
         // sending the rest of it.
         c.transport
-            .deliver(GATEWAY, MsgClass::Control, part(0, 2, vec![star(1)]));
+            .deliver(GATEWAY, MsgClass::Bulk, part(0, 2, vec![star(1)]));
         c.step(10.0);
         assert_eq!(stated(&c), 0, "a partial sky is not a held sky");
 
         // THE LAST PART: the sky is whole, and the client says so.
         c.transport
-            .deliver(GATEWAY, MsgClass::Control, part(1, 2, vec![star(2)]));
+            .deliver(GATEWAY, MsgClass::Bulk, part(1, 2, vec![star(2)]));
         c.step(10.0);
         assert_eq!(stated(&c), 1, "the client answered, so the server can stop");
 
@@ -3188,6 +3484,238 @@ mod tests {
         c.step(0.0);
         assert_eq!(c.state().phase(), ClientPhase::Closed);
         assert_eq!(c.step(0.0).sent, 0, "nothing sent after a gateway Close");
+    }
+
+    /// ★ G-CLIENT-LINK-END (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): the client
+    /// hears that its link to the gateway ended, once in each phase of its life. Required, exact:
+    /// - at the login (its `Hello` went, or its `Welcome` came) it starts again: it holds nothing of the old session,
+    ///   it says `Hello` in the same step, and with the next `Welcome` it states its world again and goes into the
+    ///   game;
+    /// - in the game it stops, says nothing more, and names the cause;
+    /// - where nothing was said yet, where the session is over already, and where the world was refused, nothing
+    ///   changes;
+    /// - the word about another computer changes nothing.
+    ///
+    /// PREDICTED on the code before: FAILS (a login waits for ever, and a player's picture stands still for ever).
+    ///
+    /// **Example.** A player's line is out for half a minute. The gateway ended the session meanwhile. The player reads
+    /// "the connection to the gateway ended", and does not fly on in a picture that no computer sends any more.
+    #[test]
+    fn g_client_link_end_a_login_starts_again_and_a_player_in_the_game_reads_the_cause() {
+        let world = world();
+        let core = || {
+            let (rig, tuning) = (MockTransport::default(), ClientInterpTuning::DEFAULT);
+            ClientCore::new(rig, GATEWAY, ticket(), tuning, world)
+        };
+        let ended = |node| Inbound::PeerReset {
+            node,
+            cause: vd_sim::io::PeerResetCause::ConnectionLost,
+        };
+        let control = |msg: &ClientControlMsg| {
+            let bytes = postcard::to_allocvec(msg).expect("test fixture");
+            (MsgClass::Control, bytes)
+        };
+        let hello = control(&ClientControlMsg::Hello {
+            version: ProtoVersion::CURRENT,
+            login: ticket(),
+        });
+        let world_hello = control(&ClientControlMsg::HelloWorld {
+            declared: world.declared,
+            measured: world.measured,
+        });
+        let say = |c: &mut ClientCore<MockTransport>, msg: &ServerControlMsg| {
+            let bytes = postcard::to_allocvec(msg).expect("test fixture");
+            c.transport.deliver(GATEWAY, MsgClass::Control, bytes);
+            c.step(0.0);
+        };
+        let refusal = ServerControlMsg::WorldRefused {
+            ours: 1,
+            theirs: 2,
+            half: vd_wire::channels::WorldHalf::Declared,
+        };
+        let goodbye = ServerControlMsg::Close {
+            reason: "go away".to_owned(),
+        };
+        // Each phase, and how a client comes into it.
+        type Into<'a> = Box<dyn Fn(&mut ClientCore<MockTransport>) + 'a>;
+        let phases: [(ClientPhase, Into<'_>); 7] = [
+            (ClientPhase::Connecting, Box::new(|_| {})),
+            (
+                ClientPhase::AwaitingWelcome,
+                Box::new(|c| {
+                    c.step(0.0);
+                }),
+            ),
+            (
+                ClientPhase::AwaitingSubscription,
+                Box::new(|c| {
+                    c.step(0.0);
+                    c.transport.deliver(GATEWAY, MsgClass::Control, welcome());
+                    c.step(0.0);
+                }),
+            ),
+            (ClientPhase::Active, Box::new(activate)),
+            (
+                ClientPhase::Closed,
+                Box::new(|c| {
+                    activate(c);
+                    c.state_mut().request_close();
+                    c.step(0.0);
+                }),
+            ),
+            (
+                ClientPhase::Closed,
+                Box::new(|c| {
+                    activate(c);
+                    say(c, &goodbye);
+                }),
+            ),
+            (
+                ClientPhase::WorldRefused,
+                Box::new(|c| {
+                    activate(c);
+                    say(c, &refusal);
+                }),
+            ),
+        ];
+        let mut seen = Vec::new();
+        for (phase, into) in &phases {
+            for node in [OTHER, GATEWAY] {
+                let mut c = core();
+                into(&mut c);
+                assert_eq!(c.state().phase(), *phase, "[G-CLIENT-LINK-END] the fixture");
+                c.transport.sent.clear();
+                c.transport.inbound.push(ended(node));
+                c.pump_inbound(0.0);
+                seen.push((
+                    (*phase, node == GATEWAY),
+                    c.state().phase(),
+                    (c.state().session(), c.state().held_subs().len()),
+                    c.state().close_cause().cloned(),
+                ));
+            }
+        }
+        let same = |phase, session: Option<u128>, held, cause: Option<CloseCause>| {
+            let state = (phase, (session.map(SessionId), held), cause);
+            let row = |of_the_gateway| {
+                let (after, holds, cause) = state.clone();
+                ((phase, of_the_gateway), after, holds, cause)
+            };
+            [row(false), row(true)]
+        };
+        let mut wanted = [
+            same(ClientPhase::Connecting, None, 0, None),
+            same(ClientPhase::AwaitingWelcome, None, 0, None),
+            same(ClientPhase::AwaitingSubscription, Some(9), 0, None),
+            same(ClientPhase::Active, Some(9), 1, None),
+            same(ClientPhase::Closed, Some(9), 1, Some(CloseCause::Left)),
+            same(
+                ClientPhase::Closed,
+                Some(9),
+                1,
+                Some(CloseCause::Gateway("go away".to_owned())),
+            ),
+            same(ClientPhase::WorldRefused, Some(9), 1, None),
+        ];
+        // The three phases in which the word of the gateway's link changes something.
+        wanted[1][1].1 = ClientPhase::Connecting;
+        (wanted[2][1].1, wanted[2][1].2) = (ClientPhase::Connecting, (None, 0));
+        (wanted[3][1].1, wanted[3][1].3) = (ClientPhase::Closed, Some(CloseCause::LinkLost));
+
+        // A login that starts again, to the end; and a player whose session ended.
+        let mut login = core();
+        phases[2].1(&mut login);
+        login.transport.sent.clear();
+        login.transport.inbound.push(ended(GATEWAY));
+        login.step(0.0);
+        login
+            .transport
+            .deliver(GATEWAY, MsgClass::Control, welcome());
+        login.step(0.0);
+        say(
+            &mut login,
+            &ServerControlMsg::SubscriptionOpened {
+                sub: SubId(0),
+                frame: FrameRef::SystemSpace { system_seed: 1 },
+            },
+        );
+        let words: Vec<_> = login
+            .transport
+            .sent
+            .iter()
+            .filter(|(class, _)| *class == MsgClass::Control)
+            .cloned()
+            .collect();
+        let mut player = core();
+        activate(&mut player);
+        player.transport.sent.clear();
+        player.transport.inbound.push(ended(GATEWAY));
+        player.step(0.0);
+        player.step(0.0);
+        assert_eq!(
+            (
+                seen,
+                (words, login.state().phase()),
+                player.transport.sent.len()
+            ),
+            (
+                wanted.concat(),
+                (vec![hello, world_hello], ClientPhase::Active),
+                0
+            ),
+            "[G-CLIENT-LINK-END] for each phase and for the word about another computer and about the gateway: the \
+             phase after it, the session and the count of the subscriptions, and the cause; what a login says after \
+             the word and its phase at the end; how much a player in the game says after it"
+        );
+    }
+
+    /// ★ G-CLOSING-WORDS (ruling PH83; the step 1 plan's §3.118 item 3 (p)): the snapshot that the window draws carries
+    /// why the session ended, from the step in which it ended. A session that goes on says nothing, and a player who
+    /// left is not told that they left.
+    #[test]
+    fn g_closing_words_the_window_is_told_why_the_session_ended() {
+        let said = [
+            None,
+            Some(CloseCause::Left),
+            Some(CloseCause::Gateway("the world is full".to_owned())),
+            Some(CloseCause::LinkLost),
+        ]
+        .map(|cause| {
+            let mut c = core();
+            activate(&mut c);
+            if let Some(cause) = cause {
+                c.state_mut().close(cause);
+            }
+            c.state().render_snapshot().closing_words()
+        });
+        assert_eq!(
+            said,
+            [
+                None,
+                None,
+                Some("the gateway ended the session: the world is full".to_owned()),
+                Some("the connection to the gateway ended; log in again to come back".to_owned()),
+            ],
+            "[G-CLOSING-WORDS] a session that goes on; a player who left; a gateway that ended it; a link that ended"
+        );
+    }
+
+    #[test]
+    fn a_close_cause_is_a_text_that_a_player_can_read() {
+        let texts = [
+            CloseCause::Left,
+            CloseCause::Gateway("the world is full".to_owned()),
+            CloseCause::LinkLost,
+        ]
+        .map(|cause| cause.to_string());
+        assert_eq!(
+            texts,
+            [
+                "the player left",
+                "the gateway ended the session: the world is full",
+                "the connection to the gateway ended; log in again to come back",
+            ]
+        );
     }
 
     #[test]

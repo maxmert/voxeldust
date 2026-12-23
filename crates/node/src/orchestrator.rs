@@ -14,10 +14,13 @@ use vd_sim::io::mem::{MemHub, MemSpawner, MemStore};
 use vd_sim::io::{Inbound, MsgClass, RealmSpawner, Store};
 use vd_sim::rlm::RlmTuning;
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
-use vd_wire::intershard::InterShardFlow;
+use vd_wire::intershard::{InterShardFlow, PeerLocated};
 use vd_wire::seams::directory::{DirectoryOp, DirectoryReply};
 
-use crate::rlm_runtime::{RlmReconcilerRes, reconcile_realm_lifecycle, record_realm_demands};
+use crate::peer_book::PeerBook;
+use crate::rlm_runtime::{
+    RlmReconcilerRes, reconcile_realm_lifecycle, record_realm_demands, send_launcher_orders,
+};
 use crate::universe_clock::{CeilingClock, ClockAction};
 
 /// Orchestrator configuration (composer-provided; ONE struct, no inline literals).
@@ -69,6 +72,21 @@ struct ClockPeers(Vec<NodeId>);
 #[derive(Resource, Clone, Debug, Default)]
 pub struct DynamicClockPeers(pub(crate) std::collections::BTreeSet<NodeId>);
 
+/// ★ THE ADDRESSES THAT THIS NODE'S OWN TRANSPORT HOLDS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (b)),
+/// read only: the computers that the operator started and that the launcher did not. The orchestrator's program
+/// installs it from its mesh, so an address that the boot's resolver finds again is always the newest one. A rig has no
+/// addresses, so it installs nothing.
+///
+/// **Example.** The launcher starts the planet's shard. The gateway has a word for it and no address, and the planet
+/// has a word for the gateway. Both ask the orchestrator: the planet's address is in the launch records, the gateway's
+/// is here.
+#[derive(Resource)]
+pub struct BookedAddresses(pub BookedAddress);
+
+/// Where a node listens, as an IPv6 address (an IPv4 one is mapped) and a port. `None`: this program has no address of
+/// it.
+pub type BookedAddress = Box<dyn Fn(NodeId) -> Option<([u8; 16], u16)> + Send + Sync>;
+
 /// Orchestrator-side honesty counters — tolerated anomalies that must never be silent.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 pub struct OrchestratorStats {
@@ -77,13 +95,19 @@ pub struct OrchestratorStats {
     /// regression is observable rather than log-only (ROB-E2E-1; mirrors the gateway
     /// and stub `undecodable`). 0 in any healthy run.
     pub undecodable: u64,
-    /// `PeerLocate` asks answered from the launch ledger (the peer book).
+    /// `PeerLocate` asks answered: from the launch ledger, or (F8-15a) from the addresses of this node's own transport.
     pub peer_locates_answered: u64,
-    /// `PeerLocate` asks about a node this orchestrator never launched — unanswered, counted.
+    /// `PeerLocate` asks about a computer that neither of the two names, or whose stop is ordered and which still
+    /// closes (★ F8-15b): unanswered, counted.
     pub peer_locates_unknown: u64,
+    /// ★ F8-15b (ruling PH83; the step 1 plan's §3.119 item 3 (b)): `PeerLocate` asks answered with "it ended".
+    pub peer_ends_told: u64,
     /// ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (b)): the refused renewals answered with the key's head
     /// (D-3's net).
     pub renewals_answered: u64,
+    /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (i)): how many times this orchestrator began to hear
+    /// nobody ([`judge_own_link`]). One at the start of a cluster is healthy: no other computer runs yet.
+    pub heard_nobody: u64,
 }
 
 /// Install the orchestrator systems. Genesis-reserves the clock ceiling and
@@ -161,6 +185,11 @@ pub fn register_orchestrator_with_store(
     // D-37: seed the re-home target roster (RAM-only operational config — re-seeded on recover too, like
     // clock_peers; the dead-vs-slow tracker rebuilds empty but its config survives). Single-point wiring.
     runtime.set_roster(cfg.roster.clone());
+    // ★ F8-14b: what the realm manager's new life starts from, read before the clock and the store become resources.
+    let (now, stops) = (
+        clock.now(),
+        crate::saga_runtime::written_stops(store.as_ref()),
+    );
     world.insert_resource(UniverseClockRes(clock));
     world.insert_resource(DirectoryRes(directory));
     world.insert_resource(ClockPeers(cfg.clock_peers.clone()));
@@ -171,6 +200,7 @@ pub fn register_orchestrator_with_store(
     // nothing in any counter to explain why. That is precisely what happened when this line was absent.
     world.insert_resource(PublishedShardRoster::default());
     world.insert_resource(OrchestratorStats::default());
+    world.insert_resource(PeerBook::default());
     world.insert_resource(runtime);
     world.insert_resource(crate::saga_runtime::StoreRes(store));
     // RLM Step 3 — the realm-lifecycle reconciler. INERT by default (`cfg.rlm` zero ⇒ the sweep never
@@ -195,14 +225,19 @@ pub fn register_orchestrator_with_store(
     // is blocked until `now >= rlm_quiesced_until`, so a rebuilt orchestrator with an empty demand ledger
     // never reaps a still-occupied realm before its parent's `KeepAlive` (or a login demand) re-accrues.
     reconciler.arm_quiesce(rlm_quiesced_until);
+    // ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d)): the launches of an earlier life wait from now on, and
+    // each stop that it decided is ordered again before the first tick.
+    reconciler.resume(&world.resource::<DirectoryRes>().0, now, &stops);
     world.insert_resource(reconciler);
-    // RLM Step 3e chain. `record_realm_demands` folds this tick's re-asserted demands BEFORE `serve_directory`
-    // (so they are fresh). `drive_sagas_core` runs the saga FSMs + the reaper + rehome-arm (mutating the
-    // directory). `reconcile_realm_lifecycle` then reads the post-CAS heads + liveness and stages its
-    // grant/revoke into the SAME `dir.dirty` set. `commit_barrier` is the ONE fsync at the chain tail — it
-    // drains every mutation this tick and runs BEFORE the node's flush phase sends `outbox`
-    // (persist-before-effect; the D-6 + COMP-2 guarantees are preserved — the barrier was only MOVED out of
-    // `drive_sagas`, not reordered).
+    // RLM Step 3e chain. `record_realm_demands` folds this tick's re-asserted demands BEFORE `serve_directory` (so they
+    // are fresh). `drive_sagas_core` runs the saga FSMs + the reaper + rehome-arm (mutating the directory).
+    // `reconcile_realm_lifecycle` then reads the post-CAS heads + liveness and stages its grant/revoke into the SAME
+    // `dir.dirty` set. `commit_barrier` is the ONE fsync at the chain tail — it drains every mutation this tick and
+    // runs BEFORE the node's flush phase sends `outbox` (persist-before-effect; the D-6 + COMP-2 guarantees are
+    // preserved — the barrier was only MOVED out of `drive_sagas`, not reordered). ★ F8-14b: `send_launcher_orders`
+    // stands between the sweep and the barrier, so the row of a stop is in the commit of the revoke that goes with it.
+    // ★ F8-15a: `judge_own_link` stands behind the inbox of the tick, which `drive_sagas_core` reads, and before the
+    // sweep that acts on a death.
     schedule.add_systems(
         (
             advance_and_broadcast_clock,
@@ -210,12 +245,64 @@ pub fn register_orchestrator_with_store(
             serve_directory,
             serve_peer_locates,
             crate::saga_runtime::drive_sagas_core,
+            judge_own_link,
             reconcile_realm_lifecycle,
+            send_launcher_orders,
             publish_shard_roster,
             crate::saga_runtime::commit_barrier,
         )
             .chain(),
     );
+}
+
+/// ★ AN ORCHESTRATOR THAT HEARS NOBODY JUDGES NOBODY (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (i)). Where
+/// each computer that this node's clock names is silent at one time, the fault is this node's own cable, and the
+/// silence says nothing about any of them ([`LivenessTracker::judge_own_link`](crate::saga_runtime::LivenessTracker)).
+/// While that state holds, no death by silence counts, no lease is reaped and no realm is taken down. When a first word
+/// comes, each computer gets D-3's horizon again to say its own first word, and the takedowns wait at least as long as
+/// they do after a restart of this node, because the demands of a parent come back as late as its link does. A process
+/// that the launcher saw end is dead all the time: that word needs no cable.
+///
+/// Its cost in a cluster that works is one comparison a tick; while the state holds, one lookup for each named
+/// computer.
+///
+/// **Example.** Somebody pulls the cable of the orchestrator's computer and plugs it in again after 20 seconds. The
+/// players on the planets walked all the time and still do. Before, the orchestrator took each planet from its computer
+/// and stopped each computer that it had started.
+fn judge_own_link(
+    clock: Res<ClockSample>,
+    dir: Res<DirectoryRes>,
+    fixed: Res<ClockPeers>,
+    launched: Res<DynamicClockPeers>,
+    mut runtime: ResMut<crate::saga_runtime::SagaRuntimeRes>,
+    mut rlm: ResMut<RlmReconcilerRes>,
+    mut stats: ResMut<OrchestratorStats>,
+) {
+    let now = clock.universe_tick;
+    let Some(hears_nobody) = runtime.liveness.judge_own_link(&fixed.0, &launched.0, now) else {
+        return;
+    };
+    let lease = dir.0.tuning();
+    let horizon = lease.reassign_horizon_ticks();
+    let wait = |grace: u64| {
+        let until = now.0.saturating_add(grace.max(horizon));
+        UniverseTick(if hears_nobody { u64::MAX } else { until })
+    };
+    runtime.liveness_quiesced_until = wait(lease.recovery_grace_ticks);
+    let grace = rlm.tuning().recovery_grace_ticks;
+    rlm.arm_quiesce(wait(grace));
+    stats.heard_nobody += u64::from(hears_nobody);
+    if hears_nobody {
+        tracing::warn!(
+            named = fixed.0.len() + launched.0.len(),
+            "THIS ORCHESTRATOR HEARS NOBODY: each computer that its clock names is silent, so it judges none of them \
+             until one answers (healthy at the start of a cluster)"
+        );
+    } else {
+        tracing::warn!(
+            "this orchestrator hears a computer again: each of them has D-3's horizon to answer"
+        );
+    }
 }
 
 /// The last roster this orchestrator published, so an unchanged one is not re-sent every tick.
@@ -277,9 +364,12 @@ fn publish_shard_roster(
         nodes,
         at: clock.universe_tick,
     });
-    for gateway in dir.0.session_gateways() {
-        outbox.push_flow(gateway, MsgClass::Saga, &flow);
-    }
+    outbox.push_flow_to(
+        &mut dir.0.session_gateways().into_iter(),
+        MsgClass::Saga,
+        &flow,
+        vd_sim::io::Durability::Ephemeral,
+    );
 }
 
 /// Advance the authoritative clock one tick and broadcast `ClockSync` to every
@@ -304,10 +394,9 @@ fn advance_and_broadcast_clock(
     sample.universe_tick = now;
     sample.epoch = clock.0.epoch();
 
-    // The clock broadcast is a small Membership-class cold-path flow; route each peer
-    // through the ONE shared encode-and-push (DRY-1). Membership is re-derivable +
-    // loss-tolerated, so a per-peer re-encode is immaterial (if profiling ever shows it
-    // matters, restore the encode-once/clone-per-peer inline — this is not a hot path).
+    // The clock broadcast is a small Membership-class flow (re-derivable, loss-tolerated). ★ F8-14c (ruling PH83; the
+    // step 1 plan's §3.117 item 3 (e)): it is encoded ONCE a tick, and its bytes are shared by the peers (D-PHYS-1
+    // (oooooooo): a re-encode for each peer grew with the count of the shards, at each tick).
     let flow = InterShardFlow::Directory(DirectoryOp::ClockSync {
         universe_tick: now,
         epoch: clock.0.epoch(),
@@ -316,9 +405,12 @@ fn advance_and_broadcast_clock(
     // sorted). `dynamic` is empty in the inert default ⇒ byte-identical to the static-only broadcast; the
     // two are disjoint by construction (fresh F2 ids vs the static roster) so the chain never double-sends
     // — and a stray overlap would only cost a harmless duplicate Membership ClockSync (loss-tolerated).
-    for peer in peers.0.iter().chain(dynamic.0.iter()) {
-        outbox.push_flow(*peer, MsgClass::Membership, &flow);
-    }
+    outbox.push_flow_to(
+        &mut peers.0.iter().chain(dynamic.0.iter()).copied(),
+        MsgClass::Membership,
+        &flow,
+        vd_sim::io::Durability::Ephemeral,
+    );
 }
 
 /// Serve directory operations arriving on the Saga class; replies return to the
@@ -364,20 +456,34 @@ fn serve_directory(
     }
 }
 
-/// One directory operation → at most one reply. An applied renewal replies nothing; reads,
-/// side-effecting ops and ★ a refused renewal (F7-4) return the resulting head/outcome.
-/// ★ THE PEER BOOK'S ANSWER (D-RLM-6 mechanism C): a node with a frame for a node it has no lane to
-/// asks on the Membership class; the answer is the launch ledger's live slot, sent back to the asker
-/// on the same class. A node this orchestrator never launched (an anchor, a static shard, a stranger)
-/// gets no answer and the ask is counted — a wrong address is worse than none, and a static peer was
-/// booked at boot by the same hand that wrote its config.
+/// ★ THE PEER BOOK'S ANSWER (D-RLM-6 mechanism C): a node with a frame for a node it has no lane to asks on the
+/// Membership class; the answer goes back to the asker on the same class. A shard that the launcher started is found in
+/// the launch ledger's live slot. ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (b)): a computer that the
+/// operator started is found in the addresses that this node's own transport holds ([`BookedAddresses`]). A launched
+/// shard knows at its start its running ancestors and the fixed computers that the launcher was told of, and no other
+/// way teaches it an address. Before, a shard learned an address from the first connection that came in, which any
+/// program could dial. A stranger gets no answer, and the ask is counted: a wrong address is worse than none.
+///
+/// **Example.** The operator starts a second gateway, and a player comes to the planet through it. The planet's shard
+/// has no address for its first word to that gateway. It asks here, gets the address with the next message, and the
+/// player sees the ground.
+///
+/// ★ ONLY AN END IS TOLD AS AN END (F8-15b, ruling PH83; the step 1 plan's §3.119 item 3 (b)): where the launcher
+/// started the computer and its process ended, the answer is "it ended" ([`PeerLocated::ended`]). A shard whose stop is
+/// ordered and which still closes its store gets no answer: it has no address for a new sender, and it did not end yet.
+/// For these two this node's own transport is not asked, because it can still hold the address that the shard had.
+///
+/// **Example.** A ship's computer ended, and the gateway asks where it listens. It hears that the computer ended, and
+/// it forgets the ship. Before, it heard the ship's old address and dialed it for ever.
 fn serve_peer_locates(
     inbox: Res<InboundBox>,
     clock: Res<ClockSample>,
     rlm: Res<crate::rlm_runtime::RlmReconcilerRes>,
+    booked: Option<Res<BookedAddresses>>,
     mut stats: ResMut<OrchestratorStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let booked = |node: NodeId| booked.as_ref().and_then(|book| (book.0)(node));
     for msg in &inbox.0 {
         let Inbound::Wire { from, class, bytes } = msg else {
             continue;
@@ -387,31 +493,42 @@ fn serve_peer_locates(
         }
         let Ok(InterShardFlow::PeerLocate(ask)) = postcard::from_bytes::<InterShardFlow>(bytes)
         else {
-            continue; // the Membership class also carries ClockSync echoes and nothing this serves
+            continue; // this class carries other words too, and none of them is an ask
         };
-        let Some((ip, port)) = rlm.addr_of(ask.node) else {
-            stats.peer_locates_unknown += 1;
-            tracing::warn!(
-                asker = ?from,
-                node = ?ask.node,
-                "PEER LOCATE UNANSWERED: no launch record names that node",
-            );
-            continue;
+        let (node, at) = (ask.node, clock.universe_tick);
+        let (closes, ended) = (rlm.retired(node), rlm.ended(node));
+        let answer = match rlm.addr_of(node) {
+            Some(address) => Some(address),
+            None if closes => None,
+            None => booked(node),
         };
-        stats.peer_locates_answered += 1;
-        outbox.push_flow(
-            *from,
-            MsgClass::Membership,
-            &InterShardFlow::PeerLocated(vd_wire::intershard::PeerLocated {
-                node: ask.node,
-                ip,
-                port,
-                at: clock.universe_tick,
-            }),
-        );
+        let answer = match answer {
+            Some((ip, port)) => {
+                stats.peer_locates_answered += 1;
+                PeerLocated { node, ip, port, at }
+            }
+            None if ended => {
+                stats.peer_ends_told += 1;
+                PeerLocated::ended(node, at)
+            }
+            None => {
+                stats.peer_locates_unknown += 1;
+                tracing::warn!(
+                    asker = ?from,
+                    ?node,
+                    closes,
+                    "PEER LOCATE UNANSWERED: the computer still closes its store, or nobody here knows it",
+                );
+                continue;
+            }
+        };
+        let answer = InterShardFlow::PeerLocated(answer);
+        outbox.push_flow(*from, MsgClass::Membership, &answer);
     }
 }
 
+/// One directory operation → at most one reply. An applied renewal replies nothing; reads,
+/// side-effecting ops and ★ a refused renewal (F7-4) return the resulting head/outcome.
 fn apply_directory_op(
     dir: &mut DirectoryCore,
     op: DirectoryOp,
@@ -706,6 +823,78 @@ mod tests {
             (stats.peer_locates_answered, stats.peer_locates_unknown),
             (1, 1)
         );
+    }
+
+    /// ★ G-BOOKED-ANSWER (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): no computer is
+    /// answered over the connection that it dialed, so each one asks for the address of whoever it has a word for. The
+    /// orchestrator answers for the shards that it launched and for the computers that the operator started. For a
+    /// shard that it launched the launch record counts, whatever the transport's book still says.
+    #[test]
+    fn g_booked_answer_a_computer_that_the_operator_started_is_located_too() {
+        const LAUNCHED: NodeId = NodeId(1_007);
+        let hub = MemHub::new();
+        let mut orch = build_app(
+            NodeConfig {
+                node_id: ORCH,
+                kind: NodeKind::Orchestrator,
+            },
+            hub.register(ORCH, 64),
+        );
+        let (world, schedule) = orch.parts_mut();
+        register_orchestrator_with_store(
+            world,
+            schedule,
+            &OrchestratorConfig {
+                clock_peers: vec![],
+                ..cfg()
+            },
+            Box::new(MemStore::new()),
+            Box::new(OneLaunched(LAUNCHED)),
+            crate::rlm_runtime::LaunchSeed::new(),
+        );
+        let ip = |last: u8| [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 10, 0, 0, last];
+        let book = std::collections::BTreeMap::from([
+            (GATEWAY, (ip(9), 7_555)),
+            (LAUNCHED, (ip(1), 7_001)),
+        ]);
+        world.insert_resource(BookedAddresses(Box::new(move |node| {
+            book.get(&node).copied()
+        })));
+        let mut asker = hub.register(SHARD, 64);
+        for node in [GATEWAY, LAUNCHED, NodeId(2_222)] {
+            let ask = vd_wire::intershard::PeerLocate {
+                node,
+                at: UniverseTick(3),
+            };
+            let ask = postcard::to_allocvec(&InterShardFlow::PeerLocate(ask)).expect("encode");
+            asker
+                .send(ORCH, MsgClass::Membership, vd_sim::io::bytes(ask))
+                .expect("sent");
+        }
+        hub.pump();
+        let _ = orch.step_tick();
+        hub.pump();
+        let at = orch.world_mut().resource::<ClockSample>().universe_tick;
+        let answer = |node, ip, port| {
+            let answer = vd_wire::intershard::PeerLocated { node, ip, port, at };
+            let bytes = postcard::to_allocvec(&InterShardFlow::PeerLocated(answer));
+            Inbound::Wire {
+                from: ORCH,
+                class: MsgClass::Membership,
+                bytes: vd_sim::io::bytes(bytes.expect("encode")),
+            }
+        };
+        let stats = orch.world_mut().resource::<OrchestratorStats>();
+        let read = (
+            asker.drain_inbound(),
+            stats.peer_locates_answered,
+            stats.peer_locates_unknown,
+        );
+        let wanted = vec![
+            answer(GATEWAY, ip(9), 7_555),
+            answer(LAUNCHED, ip(5), 7_600),
+        ];
+        assert_eq!(read, (wanted, 2, 1));
     }
 
     /// A one-level lineage — the shape a spawner is asked to launch.
@@ -1032,6 +1221,76 @@ mod tests {
                 "every peer, static + dynamic, receives ClockSync"
             );
         }
+    }
+
+    /// ★ F8-14c, GATE 4, G-CLOCK-ONCE (ruling PH83; the step 1 plan's §3.117 item 4): one tick of an orchestrator whose
+    /// clock names 400 shards of a fixed number and 600 started ones, while two gateways hold sessions and one shard holds
+    /// its first realm. Required, exact: 1 000 clock messages, one to each shard in the order of the numbers, and two
+    /// messages of the roster, one to each gateway; each of the two is written ONCE, and its bytes are the message's own
+    /// encoding. PREDICTED on the code before F8-14c: FAILS (1 000 buffers and 2).
+    ///
+    /// **Example.** A thousand shards run, and each one hears the tick 20 times a second. The orchestrator writes that
+    /// message 20 times a second, and not 20 000 times.
+    #[test]
+    fn g_clock_once_a_message_to_a_thousand_shards_is_written_once() {
+        use std::collections::BTreeSet;
+        let fixed: Vec<NodeId> = (100..500).map(NodeId).collect();
+        let started: BTreeSet<NodeId> = (1_000..1_600).map(NodeId).collect();
+        let everybody: Vec<NodeId> = fixed.iter().chain(&started).copied().collect();
+        let gateways = [NodeId(5), NodeId(6)];
+        let mut orch = build_app(
+            NodeConfig {
+                node_id: ORCH,
+                kind: NodeKind::Orchestrator,
+            },
+            MemHub::new().register(ORCH, 64),
+        );
+        let (world, schedule) = orch.parts_mut();
+        let clock_peers = fixed.clone();
+        register_orchestrator(
+            world,
+            schedule,
+            &OrchestratorConfig {
+                clock_peers,
+                ..cfg()
+            },
+        );
+        world.insert_resource(DynamicClockPeers(started));
+        let dir = &mut world.resource_mut::<DirectoryRes>().into_inner().0;
+        let mut grant = |key, owner| dir.grant(key, owner, Fence(1), UniverseTick(0));
+        let _ = grant(
+            DirectoryKey::Realm(RealmId::System(7)),
+            AuthorityRef::Shard(fixed[0]),
+        );
+        for (session, gateway) in [(1, 0), (2, 1), (3, 1)] {
+            let key = DirectoryKey::Session(SessionId(session));
+            let _ = grant(key, AuthorityRef::Gateway(gateways[gateway]));
+        }
+        schedule.run(world);
+        let out = &world.resource::<OutboundBox>().0;
+        // Who gets `flow`, and in how many buffers.
+        let sent = |flow: &InterShardFlow| {
+            let written = postcard::to_allocvec(flow).expect("encode");
+            let of_it = || out.iter().filter(|sent| sent.2[..] == written[..]);
+            let peers: Vec<NodeId> = of_it().map(|sent| sent.0).collect();
+            let buffers: BTreeSet<*const u8> = of_it().map(|sent| sent.2.as_ptr()).collect();
+            (peers, buffers.len())
+        };
+        let clock = sent(&InterShardFlow::Directory(DirectoryOp::ClockSync {
+            universe_tick: UniverseTick(1),
+            epoch: EpochId(7),
+        }));
+        let roster = sent(&InterShardFlow::ShardRoster(
+            vd_wire::intershard::ShardRoster {
+                nodes: vec![fixed[0]],
+                at: UniverseTick(1),
+            },
+        ));
+        assert_eq!(
+            (out.len(), clock, roster),
+            (1_002, (everybody, 1), (gateways.to_vec(), 1)),
+            "[G-CLOCK-ONCE] (the messages of the tick; the peers and the buffers of the clock's one; those of the roster)"
+        );
     }
 
     /// Drive one directory op through a stepped orchestrator and return the raw

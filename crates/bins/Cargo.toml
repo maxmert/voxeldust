@@ -120,7 +120,8 @@ serde_json = { workspace = true }
 postcard = { workspace = true }
 # ★ THE SOLVE'S CLASS (ruling B91, 2026-10-12: the owner approved `libc` for the shard program): a solve thread lowers
 # its own scheduling class below the tick and the window (`thread_class`). Also the graceful-drain process test's
-# SIGTERM-send (sigterm_drain.rs, cloud-ready k3d Slice 1), which used it as a test-only dependency before.
+# SIGTERM-send (sigterm_drain.rs, cloud-ready k3d Slice 1), which used it as a test-only dependency before. ★ F8-14b:
+# also the signals of the launcher and the cluster tool (`signal_group`): the server image has no `kill` program.
 libc = { workspace = true }
 # ★ THE PLANET'S LIVE WEATHER (ruling B147): the storm list behind the shard's weather source (`weather_source`).
 vd-weather-shard = { workspace = true }

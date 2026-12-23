@@ -47,7 +47,7 @@ impl TileSource for Stated {
 /// The bulk bytes the shard sent to the gateway this tick with the audience given, in order.
 fn bulks(sent: &[(NodeId, MsgClass, Vec<u8>)], want: &BulkAudience) -> Vec<Vec<u8>> {
     sent.iter()
-        .filter(|(to, class, _)| *to == GATEWAY && *class == MsgClass::Control)
+        .filter(|(to, class, _)| *to == GATEWAY && *class == MsgClass::Bulk)
         .filter_map(
             |(_, _, bytes)| match postcard::from_bytes::<ShardToGateway>(bytes) {
                 Ok(ShardToGateway::BulkFor {
@@ -361,6 +361,58 @@ fn a_deep_basins_tiles_ship_by_the_byte_pace_with_their_parts_in_order() {
         order, want,
         "each tile's rows then its parts, every tile once, in order"
     );
+}
+
+/// One run of G-SHIP-ROOM on a shard of the kind `kind`: the first two bytes of each message that goes to the gateway,
+/// in each of the ticks whose lane has room for so many small messages as `rooms` says.
+fn room_run(kind: NodeKind, rooms: &[usize]) -> Vec<Vec<[u8; 2]>> {
+    use crate::runtime::{BULK_AHEAD_BYTES, BULK_FRAME_FLOOR_BYTES};
+    let realm = config().realm;
+    let mut rig = Rig::with_config_and_kind(config(), kind);
+    rig.grant_realm();
+    *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Stated::default())));
+    let mut asks = vec![want_msg(realm, DIGEST), view_msg(realm, DIGEST, 1_000.0)];
+    let mut run = Vec::new();
+    for room in rooms {
+        let waits = BULK_AHEAD_BYTES - room * BULK_FRAME_FLOOR_BYTES;
+        let _ = rig
+            .world
+            .resource_mut::<OutboundBox>()
+            .2
+            .insert(GATEWAY, waits);
+        let sent = rig.tick(std::mem::take(&mut asks));
+        let messages = bulks(&sent, &BulkAudience::Realm(realm));
+        let named = messages.iter().map(|b| [b[0], *b.get(1).unwrap_or(&0)]);
+        run.push(named.collect());
+    }
+    run
+}
+
+/// ★ G-SHIP-ROOM (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run), on two shard kinds
+/// (HR4): a shard sends a gateway no more of its ground than the lane toward it takes, in the order of its ship. It
+/// loses nothing and sends nothing twice. The head goes before its parts, and the parts before the tiles.
+///
+/// Example: the cable between the planet's computer and the gateway's is slow, and tiles of an earlier view fill its
+/// lane. The planet's shard keeps what the gateway asked for, and sends it as the lane empties.
+///
+/// PREDICTED for a lane that always says that it has room (the text before F8-15a, which asked nobody): FAILS at the
+/// first tick, where the head, eight parts and four tiles go into a full lane.
+#[test]
+fn g_ship_room_a_shard_sends_what_the_lane_takes() {
+    let rooms = [0, 1, 3, 9, 100, 100];
+    let part = |k: u8| [0xB0, k];
+    let tile = [0xC0, 2];
+    let want: Vec<Vec<[u8; 2]>> = vec![
+        Vec::new(),
+        vec![[0xA0, 0]],
+        (0..3).map(part).collect(),
+        (3..11).map(part).chain([tile]).collect(),
+        vec![tile; 4],
+        Vec::new(),
+    ];
+    let system = room_run(system_kind(), &rooms);
+    assert_eq!(system, want);
+    assert_eq!(system, room_run(planet_kind(), &rooms), "G-IDENTICAL");
 }
 
 /// ★ TWENTY TILES UNDER ONE VIEW SHIP FOUR A TICK, EACH ONCE: the queue drains over five ticks and

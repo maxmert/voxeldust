@@ -32,6 +32,9 @@ mod aoi_demand;
 mod artifact_ship;
 /// The realm lease and session admission, merged per reader 1's recommendation: boot requests the lease until granted, a foreign grant is refused, a lost lease self-fences, the holder re-reads and renews realm and entity leases on cadence, logout revokes at the recorded fence; then how a session's dot is admitted — spawn-pose resolution and the two-phase attach handshake through the directory, races, wrong-realm routing, idempotent re-attach.
 mod authority;
+/// ★ F8-13, ONE PASS AT THE RENEWAL BEAT (ruling PH83; the step 1 plan's §3.114): G-ONE-BEAT-PASS and the reading
+/// G-BEAT-COST.
+mod beat;
 /// ★ SLICE 2's PART 2g, THE ACCEPTANCE AT ONE SHARD (the step 1 plan's §3.75): G-INDEX, G-SAME-MESSAGES, G-BURST a and the
 /// timing readings c1, c2 and c4.
 mod burst;
@@ -60,8 +63,11 @@ mod late;
 /// ★ F8-8, A COPY WHOSE CROSSING LANDED FAR PAST ITS LINE (N4; ruling PH78; the step 1 plan's §3.108 item 4):
 /// G-LATE-LINE, G-LATE-UP, G-LATE-DOWN and G-LATE-REHOME.
 mod late_landing;
+/// ★ F8-13, THE LEASES THAT A REALM WAITS FOR (ruling PH83; the step 1 plan's §3.114): G-LEASE-CADENCE, G-CHILD-NO-WALK
+/// and the reading G-CHILD-LEASE-COST.
+mod lease_asks;
 /// ★ F8-5, N7's CURE AT ONE SHARD (ruling PH69; the step 1 plan's §3.99 item 6): G-LINEAGE-AT-LEASE,
-/// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY.
+/// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY; ★ F8-13 (§3.114): G-LINEAGE-CADENCE.
 mod lineage_lease;
 /// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
 mod loose;
@@ -93,6 +99,9 @@ mod refused_batch;
 mod regions_roster;
 /// ★ REST BY LAW (S1.5): G-REST items 1, 2 and 5 and G-SCALE through the stand and the placement writer, on the home planet's realm.
 mod rest;
+/// ★ F8-13, WHAT A REALM SAYS AT ITS RESUME (ruling PH83; the step 1 plan's §3.114): G-CHILD-AT-RESUME,
+/// G-PICTURE-CHILDREN and G-PAUSED-COUNTS.
+mod resume;
 /// ★ F7-6, (rrrrr)'s cure at one shard (ruling PH71; the step 1 plan's §3.101 item 4): G-SILENT-ASKS and
 /// G-SESSION-HEAD-ENDS.
 mod silent;
@@ -100,6 +109,8 @@ mod silent;
 /// G-STALE-COPY, G-STALE-HULL, G-RENEW-SET).
 mod stale;
 mod stand;
+/// ★ F8-13, A STATEMENT IS COMPARED WITHOUT ITS TICK (ruling PH83; the step 1 plan's §3.114 part (f)): G-STATED-ONCE.
+mod stated_once;
 /// ★ F8-6, THE STICK'S LIFE AT ONE SHARD (ruling PH70; the step 1 plan's §3.100 item 4): G-STICK-LIFE-WALK,
 /// G-STICK-LIFE-BRIDGE and G-STICK-LIFE-PILOT.
 mod stick_life;
@@ -132,7 +143,7 @@ use super::*;
 use crate::authority::Authority;
 use crate::capability::NodeKind;
 use crate::io::{Durability, Inbound, LifeDraw, MsgClass};
-use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
+use crate::runtime::{ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{Schedule, World};
 use glam::I64Vec3;
 use std::collections::{BTreeMap, BTreeSet};
@@ -317,6 +328,7 @@ impl Rig {
     fn with_life(cfg: StubConfig, kind: NodeKind, life: LifeDraw) -> Rig {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
+        world.insert_resource(EndedPeers::default());
         world.insert_resource(OutboundBox::default());
         world.insert_resource(NodeIdentity {
             node_id: SHARD,
@@ -356,10 +368,18 @@ impl Rig {
     fn tick_with_no_check(&mut self, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
         self.world.resource_mut::<InboundBox>().0 = inbound;
         self.schedule.run(&mut self.world);
-        std::mem::take(&mut self.world.resource_mut::<OutboundBox>().0)
+        self.take_sent()
             .into_iter()
             .map(|(to, class, bytes, _)| (to, class, bytes.to_vec()))
             .collect()
+    }
+
+    /// Everything that the tick sent. The rig's network delivers at once, so nothing waits on a lane (F8-15a).
+    fn take_sent(&mut self) -> Vec<(NodeId, MsgClass, crate::io::Bytes, Durability)> {
+        let mut outbox = self.world.resource_mut::<OutboundBox>();
+        let sent = std::mem::take(&mut outbox.0);
+        outbox.count_bulk(&|_| 0);
+        sent
     }
 
     /// Each index of the book of loose things holds exactly the entries of its copies. ★ F7-9 (ruling PH75; the step 1
@@ -382,6 +402,22 @@ impl Rig {
                 .copies_are_indexed_by_thing(),
             "a change of a player's copy left the book's index by the thing behind"
         );
+        // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): and each built child whose lease the realm does not
+        // hold waits in the index of the leases, or the forest names it for the next pass.
+        assert!(
+            crate::stub::lease_asks::children_are_asked_for(
+                self.world.resource::<StubConfig>(),
+                self.world.resource::<RealmRegions>(),
+                self.world.resource::<ExteriorAuthority>(),
+            ),
+            "a built child whose lease the realm does not hold waits nowhere"
+        );
+        // ★ F8-13 (the step 1 plan's §3.114 item 9 (k)): and each child that came in, or whose berth row the realm wrote,
+        // has its row at the fence of the lease that the realm holds.
+        assert!(
+            crate::stub::exterior::rows_follow_leases(self.world.resource::<ExteriorAuthority>()),
+            "a berth row does not state its child's lease"
+        );
     }
 
     /// Like [`tick`](Self::tick) but PRESERVES each frame's [`Durability`] — for the R-6d marker
@@ -393,7 +429,7 @@ impl Rig {
         self.world.resource_mut::<InboundBox>().0 = inbound;
         self.schedule.run(&mut self.world);
         self.assert_the_book_is_exact();
-        std::mem::take(&mut self.world.resource_mut::<OutboundBox>().0)
+        self.take_sent()
             .into_iter()
             .filter_map(|(to, class, bytes, dur)| {
                 postcard::from_bytes::<InterShardFlow>(&bytes)

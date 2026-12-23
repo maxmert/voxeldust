@@ -312,6 +312,12 @@ impl MovingChildren {
         self.book.4.iter().map(|(child, fence)| (*child, *fence))
     }
 
+    /// ★ F8-13: whether a child is paused here (`false` in the steady state).
+    #[must_use]
+    pub fn has_paused(&self) -> bool {
+        !self.book.4.is_empty()
+    }
+
     /// ★ F8-3, THE FREEZE (the step 1 plan's §3.92 item 3 (e)): while the realm is paused no child steps, and the book's
     /// clock follows the universe's, so no child catches up the paused time at the resume.
     pub fn hold_at(&mut self, now: UniverseTick) {

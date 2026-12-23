@@ -243,6 +243,28 @@ pub trait SteppableNode {
     fn holders_are_indexed(&mut self) -> bool {
         true
     }
+    /// ★ Whether each built child whose lease the node's realm does not hold waits in the node's index of the leases,
+    /// or is named for its next pass (F8-13; ruling PH83; the step 1 plan's §3.114 part (a)) (default: the node hosts
+    /// no realm).
+    fn child_leases_are_asked_for(&mut self) -> bool {
+        true
+    }
+    /// ★ Whether each berth row that the node's realm last wrote for a child states the fence of the lease that the
+    /// realm holds for that child (F8-13; ruling PH83; the step 1 plan's §3.114 part (d)) (default: the node hosts no
+    /// realm).
+    fn berth_rows_follow_leases(&mut self) -> bool {
+        true
+    }
+    /// ★ How many decisions of the node's realm manager only its audit changed (F8-9b; ruling PH83; the step 1 plan's
+    /// §3.113 item 3 (d)): each one shows an event that did not reach the realm manager (default: the node has none).
+    fn realm_corrections(&mut self) -> u64 {
+        0
+    }
+    /// ★ Whether each realm of the node's realm manager has one row, at the place that the directory gives, or waits for
+    /// its place (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (g)) (default: the node has no realm manager).
+    fn realms_have_one_row(&mut self) -> bool {
+        true
+    }
     /// Expose oracle ground truth (default: nothing to report).
     fn inspect(&mut self) -> InspectReport {
         InspectReport::default()
@@ -278,6 +300,18 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn holders_are_indexed(&mut self) -> bool {
         holders_of_are_indexed(self.world_mut())
+    }
+    fn child_leases_are_asked_for(&mut self) -> bool {
+        child_leases_of_are_asked_for(self.world_mut())
+    }
+    fn berth_rows_follow_leases(&mut self) -> bool {
+        berth_rows_of_follow_leases(self.world_mut())
+    }
+    fn realm_corrections(&mut self) -> u64 {
+        realm_corrections_of(self.world_mut())
+    }
+    fn realms_have_one_row(&mut self) -> bool {
+        realms_of_have_one_row(self.world_mut())
     }
     fn inspect(&mut self) -> InspectReport {
         inspect_world(self.world_mut())
@@ -333,6 +367,30 @@ fn copies_of_are_indexed_by_thing(world: &bevy_ecs::prelude::World) -> bool {
         .is_none_or(|dots| dots.0.copies_are_indexed_by_thing())
 }
 
+/// ★ Whether each built child whose lease one world's realm does not hold is asked for
+/// ([`vd_sim::stub::lease_asks::children_are_asked_for`], F8-13); so is a world that hosts no realm (the orchestrator,
+/// a gateway).
+fn child_leases_of_are_asked_for(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_sim::stub::ExteriorAuthority>()
+        .is_none_or(|exterior| {
+            vd_sim::stub::lease_asks::children_are_asked_for(
+                world.resource::<vd_sim::stub::StubConfig>(),
+                world.resource::<vd_sim::stub::RealmRegions>(),
+                exterior,
+            )
+        })
+}
+
+/// ★ Whether each child that came into one world's realm, or whose berth row that realm wrote, has its row at the fence of
+/// the lease that the realm holds for it ([`vd_sim::stub::exterior::rows_follow_leases`], F8-13), with a store or with
+/// none; so is a world that hosts no realm (the orchestrator, a gateway).
+fn berth_rows_of_follow_leases(world: &bevy_ecs::prelude::World) -> bool {
+    world
+        .get_resource::<vd_sim::stub::ExteriorAuthority>()
+        .is_none_or(vd_sim::stub::exterior::rows_follow_leases)
+}
+
 /// ★ Whether one world's index of its directory by holder is exact
 /// ([`vd_sim::directory::DirectoryCore::holder_index_is_exact`], F8-9); so is a world with no directory (a shard, a
 /// gateway).
@@ -340,6 +398,24 @@ fn holders_of_are_indexed(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_node::orchestrator::DirectoryRes>()
         .is_none_or(|dir| dir.0.holder_index_is_exact())
+}
+
+/// ★ How many decisions of one world's realm manager only its audit changed
+/// ([`vd_sim::rlm::PaceCounts::corrections`], F8-9b); nought in a world with no realm manager (a shard, a gateway).
+fn realm_corrections_of(world: &bevy_ecs::prelude::World) -> u64 {
+    world
+        .get_resource::<vd_node::rlm_runtime::RlmReconcilerRes>()
+        .map_or(0, |rlm| rlm.ledger().pace_counts().corrections)
+}
+
+/// ★ Whether each realm of one world's realm manager has one row, at the place that the directory gives
+/// ([`vd_node::rlm_runtime::RlmReconcilerRes::one_row_each`], F8-14a); so is a world with no realm manager (a shard, a
+/// gateway).
+fn realms_of_have_one_row(world: &bevy_ecs::prelude::World) -> bool {
+    let rlm = world.get_resource::<vd_node::rlm_runtime::RlmReconcilerRes>();
+    let dir = world.get_resource::<vd_node::orchestrator::DirectoryRes>();
+    rlm.zip(dir)
+        .is_none_or(|(rlm, dir)| rlm.one_row_each(&dir.0))
 }
 
 /// Monomorphic resource scrape: every node kind reports whatever oracle-relevant
@@ -748,6 +824,10 @@ impl Topology {
             let waiting_copies_are_indexed = node.waiting_copies_are_indexed();
             let copies_are_indexed_by_thing = node.copies_are_indexed_by_thing();
             let holders_are_indexed = node.holders_are_indexed();
+            let child_leases_are_asked_for = node.child_leases_are_asked_for();
+            let berth_rows_follow_leases = node.berth_rows_follow_leases();
+            let realm_corrections = node.realm_corrections();
+            let realms_have_one_row = node.realms_have_one_row();
             // The node SURVIVED its step: ack everything it drained (at-least-once
             // commit point).
             self.fabric.ack_survivor(id);
@@ -781,6 +861,31 @@ impl Topology {
             assert!(
                 holders_are_indexed,
                 "the index of the directory by holder at {id} is not exact at {tick}"
+            );
+            // ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (a)): no change of a realm's forest or of its leases,
+            // in any scenario, leaves a child with no lease outside the index of the leases that the realm waits for.
+            assert!(
+                child_leases_are_asked_for,
+                "a built child with no lease waits nowhere at {id} at {tick}"
+            );
+            // ★ F8-13 (the same section, part (d) and item 9 (k)): no change of a child's lease, in any scenario, leaves
+            // the berth row of a child that came in, or whose row the realm wrote, missing or at another fence.
+            assert!(
+                berth_rows_follow_leases,
+                "a berth row does not state its child's lease at {id} at {tick}"
+            );
+            // ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (d)): each change that a realm's decision reads, in
+            // any scenario, reaches the orchestrator's realm manager as an event, so its audit never finds one.
+            assert_eq!(
+                realm_corrections, 0,
+                "the realm manager's audit at {id} changed a decision with no event at {tick}"
+            );
+            // ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (g)): no crossing, no re-home, no late demand and no
+            // restart, in any scenario, leaves a realm with two rows, or a row away from the place that the directory
+            // gives.
+            assert!(
+                realms_have_one_row,
+                "a realm at {id} has two rows, or its row is not at its place, at {tick}"
             );
             self.trace.push(TraceEvent::Stepped {
                 tick,
@@ -1155,6 +1260,106 @@ mod tests {
         topo.step();
     }
 
+    /// ★ GATE 9, THE CONTROL OF THE CORRECTIONS' ASSERTION (F8-9b; ruling PH83; the step 1 plan's §3.113 item 4): an
+    /// orchestrator whose realm manager's audit changed a decision with no event stops the topology at that tick. The
+    /// count's own gate is in vd-sim (G-PACE-AUDIT). PREDICTED on the scaffold: FAILS (no check, so no panic).
+    #[test]
+    #[should_panic(expected = "the realm manager's audit at")]
+    fn an_orchestrator_whose_audit_corrected_a_decision_stops_the_topology() {
+        struct Corrected;
+        impl SteppableNode for Corrected {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn realm_corrections(&mut self) -> u64 {
+                1
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Corrected));
+        topo.step();
+    }
+
+    /// ★ THE CONTROL OF THE ONE ROW'S ASSERTION (F8-14a; ruling PH83; the step 1 plan's §3.115 item 3 (g)): an
+    /// orchestrator that holds two rows of one realm stops the topology at that tick. The check's own answers are gate 1's
+    /// in vd-node. PREDICTED on the scaffold: FAILS (no check, so no panic).
+    #[test]
+    #[should_panic(expected = "a realm at")]
+    fn an_orchestrator_with_two_rows_of_one_realm_stops_the_topology() {
+        struct TwoRows;
+        impl SteppableNode for TwoRows {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn realms_have_one_row(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(TwoRows));
+        topo.step();
+    }
+
+    /// ★ GATE 4, G-LEASES-INDEXED'S CONTROL (F8-13; ruling PH83; the step 1 plan's §3.114 item 4): a shard whose built
+    /// child has no lease and waits nowhere after a step stops the topology at that tick. The index's own gates are in
+    /// vd-sim (G-LEASE-CADENCE, G-CHILD-NO-WALK). PREDICTED on the scaffold: FAILS (no check, so no panic).
+    #[test]
+    #[should_panic(expected = "a built child with no lease waits nowhere at")]
+    fn a_shard_whose_child_with_no_lease_waits_nowhere_stops_the_topology() {
+        struct Forgotten;
+        impl SteppableNode for Forgotten {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn child_leases_are_asked_for(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Forgotten));
+        topo.step();
+    }
+
+    /// ★ G-ROW-OWN-WRITES' CONTROL (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (a)): a
+    /// shard whose last written berth row states another fence than its child's lease after a step stops the topology at
+    /// that tick. The row's own gates are in vd-sim (G-ROW-FOLLOWS, G-ROW-OWN-WRITES).
+    #[test]
+    #[should_panic(expected = "a berth row does not state its child's lease at")]
+    fn a_shard_whose_berth_row_is_behind_its_lease_stops_the_topology() {
+        struct Behind;
+        impl SteppableNode for Behind {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn berth_rows_follow_leases(&mut self) -> bool {
+                false
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Behind));
+        topo.step();
+    }
+
     #[test]
     fn ping_pong_runs_deterministically_for_many_ticks() {
         let fabric = FaultFabric::new(5, 2);
@@ -1460,7 +1665,7 @@ mod tests {
             fabric.register(B),
         );
         let (world, schedule) = shard.parts_mut();
-        vd_node::follower::register_clock_follower(world, schedule);
+        vd_node::follower::register_clock_follower(world, schedule, A);
         register_stub_shard(
             world,
             schedule,
@@ -1880,7 +2085,7 @@ mod tests {
                 fabric.register(id),
             );
             let (world, schedule) = shard.parts_mut();
-            vd_node::follower::register_clock_follower(world, schedule);
+            vd_node::follower::register_clock_follower(world, schedule, A);
             register_stub_shard(
                 world,
                 schedule,

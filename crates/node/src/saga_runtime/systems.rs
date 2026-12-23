@@ -109,7 +109,7 @@ fn start_each(
         );
         // Durable start = PrepareSubscribe (no EmitCrossing yet); transient start = the go-token
         // (collected by run_to_quiescence). `None` flush_pose is correct for both at start.
-        let (final_state, tombstone, rejected, batch_gos, _won_inside) = run_to_quiescence(
+        let (final_state, tombstone, rejected, batch_gos) = run_to_quiescence(
             &ctx,
             gateway,
             state,
@@ -511,9 +511,20 @@ pub fn drive_sagas_core(
     // launcher minted and that runs no more. D-3's reaper reads it beside the latch (2026-09-06), and ★ F8-2 part (c)
     // (ruling PH61; the step 1 plan's §3.91 item 3 (c)) the deadline scan latches each retired party of a hand-over.
     let retired = |node: NodeId| rlm.as_ref().is_some_and(|r| r.retired(node));
+    // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c) and (d)): and of those, each one whose process ended:
+    // a hand-over waits for nothing of it, and the tracker keeps nothing about it.
+    let ended = |node: NodeId| rlm.as_ref().is_some_and(|r| r.ended(node));
     // Slice 2a: fire due deadlines BEFORE the ack loop — a saga that loses its ack this tick still
     // gets its Timeout re-drive/abort next tick (the producer is the R1 backstop, never a wedge).
-    scan_deadlines_with(&mut runtime, &mut dir.0, &mut outbox, epoch, now, &retired);
+    scan_deadlines_with(
+        &mut runtime,
+        &mut dir.0,
+        &mut outbox,
+        epoch,
+        now,
+        &retired,
+        &ended,
+    );
     for msg in &inbox.0 {
         // `from` is the transport ORIGIN — carried past the class filter because the transient crossing
         // consumer (3f-C) replies to it (a transient has no directory `OwnerRecord`, so the connection it
@@ -531,8 +542,13 @@ pub fn drive_sagas_core(
             // tracker confirms `to` dead only after `n_consecutive_unreachable` within the window with no
             // intervening ack (so a recoverable blip never confirms a healthy peer); `scan_deadlines`
             // resolves a `BatchHandoff` whose source/dest is CONFIRMED dead.
+            // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c)): a notice about a node that ended can still
+            // come, because it was on its way before the mesh forgot the node (F8-15b); the launcher's word says all of
+            // it already.
             Inbound::NodeUnreachable { to, .. } => {
-                runtime.liveness.record_unreachable(*to, now);
+                if !ended(*to) {
+                    runtime.liveness.record_unreachable(*to, now);
+                }
                 runtime.liveness_notices += 1;
                 continue;
             }
@@ -550,6 +566,13 @@ pub fn drive_sagas_core(
             // so nothing here changes. Counted, never fed to the liveness tracker.
             Inbound::PeerReset { .. } => {
                 runtime.peer_resets += 1;
+                continue;
+            }
+            // ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (o)): a link to `node` stands again, so the
+            // notices that named it count no more. A node that has nothing to say would keep them until its next word,
+            // and this orchestrator would take them for a sign that its own cable is out.
+            Inbound::NodeReachable { node } => {
+                runtime.liveness.record_ack(*node);
                 continue;
             }
         };
@@ -722,7 +745,7 @@ pub fn drive_sagas_core(
             // crossing saga (or count the unresolved/subject-gone outcome). The subject/source/dest/session
             // all come from the directory; the id rides the WIRE fence so it matches the source latch.
             Ok(InterShardFlow::CrossingRequest(req)) => {
-                handle_crossing_request(&mut runtime, &dir.0, &mut outbox, req);
+                handle_crossing_request(&mut runtime, &dir.0, &mut outbox, req, &retired);
             }
             // Slice 3f-C: a TRANSIENT crossed a realm boundary — resolve the dest realm and GRANT it back to
             // the transport-origin `from` (a transient has no directory owner to look up).
@@ -740,11 +763,25 @@ pub fn drive_sagas_core(
                         SagaEvent::DestDropApplied,
                     );
                 }
-                handle_transient_crossing_request(&dir.0, &mut outbox, &mut runtime, req, from);
+                handle_transient_crossing_request(
+                    &dir.0,
+                    &mut outbox,
+                    &mut runtime,
+                    req,
+                    from,
+                    &retired,
+                );
             }
             // The ruler switch, slice 1: a parent asks to move its hull's EXTERIOR.
             Ok(InterShardFlow::ExteriorCrossingRequest(req)) => {
-                handle_exterior_crossing_request(&mut runtime, &dir.0, &mut outbox, req, from);
+                handle_exterior_crossing_request(
+                    &mut runtime,
+                    &dir.0,
+                    &mut outbox,
+                    req,
+                    from,
+                    &retired,
+                );
             }
             // ★ F8-10 (§3.109 part (b)): the source acknowledged the keep of a loose thing ([`keep_acknowledged`]): the
             // saga ends. Each other acknowledgement falls to the durable arm below.

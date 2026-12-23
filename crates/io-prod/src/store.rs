@@ -154,6 +154,12 @@ impl Default for StoreTuning {
     }
 }
 
+/// The refusal of a file that did not open, with the file's own name: one program can hold two stores, and "already
+/// open" alone does not tell which one another program holds.
+fn refused(path: &Path, error: &redb::DatabaseError) -> StoreError {
+    StoreError::Open(format!("{}: {error}", path.display()))
+}
+
 /// Errors opening the durable store — a typed door, never a silent data path.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -232,6 +238,23 @@ impl DurabilityHandle {
     pub fn writer_alive(&self) -> bool {
         self.writer_alive.load(Ordering::Acquire)
     }
+    /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a)): whether every batch that was submitted so far is on
+    /// the disk: a question, never a wait. Fails LOUD where the writer ended before it wrote them, because the answer
+    /// would be "not yet" for ever, and the caller would wait for a commit that never comes.
+    ///
+    /// The writer's flag is read first: a writer that is gone at that read wrote its last batch before it, so the count
+    /// that is read after it is final.
+    #[must_use]
+    pub fn all_on_disk(&self) -> bool {
+        let alive = self.writer_alive();
+        let submitted = self.last_submitted();
+        let on_disk = self.is_durable_through(submitted);
+        if !(alive | on_disk) {
+            writer_died_panic(submitted);
+        }
+        on_disk
+    }
+
     /// Block until every batch through `seq` is durable — THE persist-before-effect gate the bin calls
     /// before flushing a tick's outbox. Parks on the writer's notify (no hot-spin); fails LOUD if the writer
     /// died before reaching `seq` (a refusal is never a loss). At ~50Hz with the one-tick defer this is
@@ -249,7 +272,7 @@ impl DurabilityHandle {
     }
 
     /// R-6d3b F2: the ASYNC durable-before-send gate — awaits until every batch through `seq` is durable
-    /// WITHOUT parking a thread. The mesh `write_batch` phase 3 `.await`s this ONCE PER BATCH on a tokio worker, which is
+    /// WITHOUT parking a thread. A lane of the mesh `.await`s this ONCE FOR EACH STAGE on a tokio worker, which is
     /// RELEASED at each `.await` — so N concurrent producer-less durable sends yield N workers rather than
     /// parking N (the `worker_threads(2)` starvation the sync [`wait_durable_through`] would cause on the mesh
     /// I/O pool). ADDITIVE: the sync variant stays THE persist-before-effect gate for the orchestrator's
@@ -312,7 +335,7 @@ impl DurabilityHandle {
     }
 
     /// TEST-ONLY (R-6d4-B2 / R-6d4-A): a handle whose `last_submitted` / `last_durable` are DRIVEN BY THE
-    /// TEST via the returned atomics — modeling the real peer-writer re-mirror (a `send_durable` bumps
+    /// TEST via the returned atomics — modeling a real lane's re-mirror (a `send_durable` bumps
     /// `submitted`; the fsync later bumps `durable`) WITHOUT a real store/writer/fsync. `writer_alive` reads
     /// true, so `wait_durable_through(target)` genuinely PARKS while `durable < target` (the un-durable
     /// window B2's no-premature-gc pin asserts across); the test bumps `durable` to release it for cleanup.
@@ -588,14 +611,14 @@ pub type RefusedRows = Vec<(Vec<u8>, Vec<u8>)>;
 ///
 /// # Why this exists, and why it is not a hole
 ///
-/// Refusing a file is right. Refusing the ORCHESTRATOR'S LAUNCH LEDGER and then exiting is not, because
-/// children are started into their own process group and are NOT killed when their parent drops them.
-/// That ledger is the only record of which ones exist. An orchestrator that refuses it and exits
-/// therefore ORPHANS every shard it ever started: they keep running, keep holding their ports, and
-/// nothing left alive knows they are there.
+/// Refusing a file is right, and it loses nothing: the file stays, the shards that it names run on, and the
+/// orchestrator of their own world finds them again. DELETING a refused file is another thing. The shards are
+/// started into their own process group and do not end with their orchestrator, and the orchestrator's two stores
+/// are the only records of which ones exist. So a wipe that forgot them would leave them running, holding their
+/// ports and their realms' stores, and nothing left alive would know they are there.
 ///
-/// So the refusal stands — nothing is adopted, nothing is written, the process still exits — but the
-/// children are reaped on the way out, which needs their pids, which needs this read.
+/// So whoever deletes such a file — an orchestrator that may begin a new world, or the cluster tool — ends those
+/// shards first, which needs their records, which needs this read.
 ///
 /// It is safe because of what it is NOT: read-only, no writer thread, no store handle returned, and it
 /// hands back OPAQUE BYTES. A caller that cannot decode them gets nothing, which is the correct answer
@@ -605,7 +628,7 @@ pub type RefusedRows = Vec<(Vec<u8>, Vec<u8>)>;
 /// [`StoreError::Open`] or [`StoreError::Txn`] if the file cannot be read at all. A file with no table
 /// yet reads as empty — that is a file with no children in it.
 pub fn scan_refused_for_reaping(path: &Path, prefix: &[u8]) -> Result<RefusedRows, StoreError> {
-    let db = Database::create(path).map_err(|e| StoreError::Open(e.to_string()))?;
+    let db = Database::create(path).map_err(|e| refused(path, &e))?;
     let txn = db
         .begin_read()
         .map_err(|e| StoreError::Txn(e.to_string()))?;
@@ -672,6 +695,23 @@ pub fn open_allowing_genesis<T>(
     allow_genesis: bool,
     open: impl Fn(&Path) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
+    open_or_wipe(path, allow_genesis, || Ok(()), open)
+}
+
+/// ★ As [`open_allowing_genesis`], for a file that names something outside itself (the step 1 plan's §3.116 item 8):
+/// `before_wipe` runs just before the refused file is deleted, and only then. Where it fails, nothing is deleted.
+///
+/// **Example.** The orchestrator's store names the home planet's shard. The operator allows a new world, and the old
+/// planet's shard ends before the store that names it goes.
+///
+/// # Errors
+/// As [`open_allowing_genesis`], and the error of `before_wipe`.
+pub fn open_or_wipe<T>(
+    path: &Path,
+    allow_genesis: bool,
+    before_wipe: impl FnOnce() -> Result<(), StoreError>,
+    open: impl Fn(&Path) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     match open(path) {
         Ok(v) => Ok(v),
         Err(StoreError::Stamp { path: p, source }) => {
@@ -684,6 +724,7 @@ pub fn open_allowing_genesis<T>(
                 "the durable store was refused AND genesis is explicitly allowed — deleting it and \
                  starting a new world here"
             );
+            before_wipe()?;
             wipe_for_genesis(path)?;
             open(path)
         }
@@ -768,7 +809,7 @@ impl RedbStore {
         expected: StoreStamp,
     ) -> Result<(RedbStore, DurabilityHandle), StoreError> {
         let path = path.as_ref().to_path_buf();
-        let db = Arc::new(Database::create(&path).map_err(|e| StoreError::Open(e.to_string()))?);
+        let db = Arc::new(Database::create(&path).map_err(|e| refused(&path, &e))?);
         // THE LABEL, BEFORE ANYTHING ELSE — including before the table-ensure write below.
         //
         // The order here is load-bearing and was found by MEASUREMENT, not by reasoning: the ensure is a
@@ -902,19 +943,19 @@ impl RedbStore {
         self.wait_durable_through(self.last_submitted.load(Ordering::Acquire));
     }
 
-    /// R-6d3a: submit the staged batch to the writer WITHOUT the block-on-prior wait, returning the assigned
-    /// batch seq (the caller awaits it on a cloned [`DurabilityHandle`] OUTSIDE any shared lock — the MF-1
-    /// durable-before-send gate), or `None` if nothing was staged (MF-2). Distinct from [`Store::commit`],
-    /// which block-on-priors under the caller's lock — the cross-peer-serialization hazard when ONE store is
-    /// shared by N concurrent writer tasks (the outbox case). The seq-assign + `try_send` are ATOMIC here
-    /// (called under the caller's lock), so the writer drains in strict seq order and durability stays
-    /// monotone. The CALLER is responsible for bounding in-flight: the outbox sizes its channel
-    /// [`OUTBOX_WRITER_CHANNEL_DEPTH`](crate::outbox::OUTBOX_WRITER_CHANNEL_DEPTH) >> its peer count (each
-    /// peer-writer submits at most one un-durable batch before parking on the gate), so a `Full` here is an
-    /// impossible-capacity-violation tripwire, NEVER a load-reachable back-pressure path (blocking under the
-    /// shared lock is the very hazard this method exists to avoid). An un-fsynced in-channel batch is an
-    /// un-SENT frame (the gate holds the send until durable), re-emitted by the restarted source on crash —
-    /// so the outbox needs NO depth-1 crash-loss bound, only this per-send gate (MF-3).
+    /// R-6d3a: submit the staged batch to the writer WITHOUT the block-on-prior wait, returning the assigned batch seq
+    /// (the caller awaits it on a cloned [`DurabilityHandle`] OUTSIDE any shared lock — the MF-1 durable-before-send
+    /// gate), or `None` if nothing was staged (MF-2). Distinct from [`Store::commit`], which block-on-priors under the
+    /// caller's lock — the cross-peer-serialization hazard when ONE store is shared by N concurrent writer tasks (the
+    /// outbox case). The seq-assign + `try_send` are ATOMIC here (called under the caller's lock), so the writer drains
+    /// in strict seq order and durability stays monotone. The CALLER is responsible for bounding in-flight: the mesh
+    /// lets half of the outbox's channel depth
+    /// ([`OUTBOX_WRITER_CHANNEL_DEPTH`](crate::outbox::OUTBOX_WRITER_CHANNEL_DEPTH)) of disk rounds run at one time,
+    /// and each round has one un-durable batch, so a `Full` here is an impossible-capacity-violation tripwire, NEVER a
+    /// load-reachable back-pressure path (blocking under the shared lock is the very hazard this method exists to
+    /// avoid). An un-fsynced in-channel batch is an un-SENT frame (the gate holds the send until durable), re-emitted
+    /// by the restarted source on crash — so the outbox needs NO depth-1 crash-loss bound, only this per-send gate
+    /// (MF-3).
     pub(crate) fn submit_nonblocking(&mut self) -> Option<u64> {
         if self.staged.is_empty() {
             return None; // MF-2: an idle / release-only span produces no durable barrier
@@ -1156,6 +1197,35 @@ mod tests {
 
     fn open(path: &Path) -> (RedbStore, DurabilityHandle) {
         RedbStore::open(path, StoreTuning::default(), test_stamp()).expect("open store")
+    }
+
+    /// ★ F8-14b: the question to the writer never waits: "no" while a batch is on its way, "yes" when the disk has it,
+    /// also where the writer ended after its last batch.
+    #[test]
+    fn all_on_disk_answers_at_once_by_what_the_disk_has() {
+        let (handle, submitted, durable) = DurabilityHandle::controllable();
+        let mut answers = vec![handle.all_on_disk()]; // nothing was submitted
+        submitted.store(2, Ordering::Release);
+        answers.push(handle.all_on_disk());
+        durable.store(1, Ordering::Release);
+        answers.push(handle.all_on_disk());
+        durable.store(2, Ordering::Release);
+        answers.push(handle.all_on_disk());
+        handle.writer_alive.store(false, Ordering::Release);
+        answers.push(handle.all_on_disk());
+        assert_eq!(answers, [true, false, false, true, true]);
+    }
+
+    /// ★ F8-14b: a writer that died before it wrote the last batch is loud at the next question: "not yet" would be the
+    /// answer for ever.
+    #[test]
+    #[should_panic(expected = "the durable writer thread died before seq 3")]
+    fn all_on_disk_is_loud_where_the_writer_died_before_the_last_batch() {
+        let (handle, submitted, durable) = DurabilityHandle::controllable();
+        submitted.store(3, Ordering::Release);
+        durable.store(2, Ordering::Release);
+        handle.writer_alive.store(false, Ordering::Release);
+        let _ = handle.all_on_disk();
     }
 
     #[test]
@@ -1992,6 +2062,54 @@ mod stamp_gate {
         assert!(
             store.is_empty(),
             "the new world starts empty — the old one was deleted, which is what was asked for"
+        );
+    }
+
+    /// ★ What a store names outside itself is ended before the store goes. `before_wipe` runs once where the wipe is allowed
+    /// and due, with the file still there; where it fails the file stays; and it does not run where nothing is wiped.
+    #[test]
+    fn the_wipe_waits_for_what_must_end_before_it() {
+        let path = temp_path("before-wipe");
+        {
+            let (mut store, _dur) =
+                RedbStore::open(&path, StoreTuning::default(), stamp_for(1)).expect("first open");
+            store.put(b"k", &bytes(b"v".to_vec()));
+            store.commit();
+            store.flush_blocking();
+        }
+        let calls = std::cell::RefCell::new(Vec::new());
+        let open = |allow: bool, label: u64, fails: bool| {
+            let before_wipe = || {
+                calls.borrow_mut().push(path.exists());
+                if fails {
+                    return Err(StoreError::Open("a shard runs on".to_owned()));
+                }
+                Ok(())
+            };
+            open_or_wipe(&path, allow, before_wipe, |p| {
+                RedbStore::open(p, StoreTuning::default(), stamp_for(label))
+            })
+            .map(|(store, _)| store.is_empty())
+            .map_err(|error| error.to_string())
+        };
+        let its_own = open(true, 1, false);
+        let refused = open(false, 2, false);
+        assert_eq!((its_own, refused.is_err()), (Ok(false), true));
+        assert_eq!(
+            *calls.borrow(),
+            Vec::<bool>::new(),
+            "nothing is wiped, so nothing ends"
+        );
+        let failed = open(true, 2, true).expect_err("the shard runs on");
+        assert_eq!(
+            (failed.contains("a shard runs on"), path.exists()),
+            (true, true)
+        );
+        assert_eq!(open(true, 2, false), Ok(true), "the new world is empty");
+        assert_eq!(
+            *calls.borrow(),
+            [true, true],
+            "each time before the file goes"
         );
     }
 

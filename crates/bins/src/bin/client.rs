@@ -31,15 +31,15 @@ use vd_bins::GATEWAY;
 // `--bind` addr), which is itself feature-gated — so the import is too, else the default build sees it unused.
 #[cfg(feature = "dev-control")]
 use vd_bins::loopback;
-use vd_client::net::{ClientCore, ClientPhase, DevCounters};
+use vd_client::net::{ClientCore, DevCounters};
 use vd_client::render_snapshot::RenderSnapshot;
 use vd_client::tuning::ClientInterpTuning;
 use vd_connection_plane::tickets::mint_login;
 use vd_core::{AccountId, EpochId, NodeId};
 use vd_devproto::{CLIENT_NODE_BASE, DevState, InputAction};
-use vd_io_prod::mesh::{MeshConfig, MeshTransport, spawn_mesh};
+use vd_io_prod::mesh::{DEFAULT_IDLE_TIMEOUT, MeshConfig, MeshTransport, spawn_mesh};
 use vd_io_prod::runtime::{EnvConfig, TickPacer};
-use vd_io_prod::trust::ClusterTrust;
+use vd_io_prod::trust::{ClusterTrust, LinkRole};
 
 /// The dev-client account namespace — `AccountId(BASE + agent_index)`, matching the
 /// process-parity convention (`AccountId(1000)`/`1001`). Distinct per agent ⇒
@@ -107,6 +107,12 @@ impl RecordedTransport {
     }
 }
 
+/// ★ THE GROUND STAYS AT LEAST AS LONG AS A SILENT LINK LIVES (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3
+/// (n)).
+/// Example: this client says "I hold this tile", and the word waits in a line that stands still. While the word can
+/// still arrive, the tile is here.
+const _: () = assert!(vd_client::net::GROUND_KEPT_S >= DEFAULT_IDLE_TIMEOUT.as_secs() as f64);
+
 /// One artifact part as the gateway's relay carries it, from the gateway.
 fn relayed(part: Vec<u8>) -> vd_sim::io::Inbound {
     let encoded =
@@ -114,7 +120,7 @@ fn relayed(part: Vec<u8>) -> vd_sim::io::Inbound {
             .expect("closed wire enums serialize");
     vd_sim::io::Inbound::Wire {
         from: GATEWAY,
-        class: vd_sim::io::MsgClass::Control,
+        class: vd_sim::io::MsgClass::Bulk,
         bytes: vd_sim::io::bytes(encoded),
     }
 }
@@ -140,7 +146,7 @@ impl vd_sim::io::Transport for RecordedTransport {
             for msg in inbound {
                 let back = match &msg {
                     vd_sim::io::Inbound::Wire {
-                        class: vd_sim::io::MsgClass::Control,
+                        class: vd_sim::io::MsgClass::Bulk,
                         bytes,
                         ..
                     } => match postcard::from_bytes(bytes) {
@@ -195,7 +201,7 @@ impl vd_sim::io::Transport for RecordedTransport {
         if let Some(out) = self.out.as_mut() {
             for msg in &inbound {
                 if let vd_sim::io::Inbound::Wire {
-                    class: vd_sim::io::MsgClass::Control,
+                    class: vd_sim::io::MsgClass::Bulk,
                     bytes,
                     ..
                 } = msg
@@ -217,6 +223,22 @@ impl vd_sim::io::Transport for RecordedTransport {
 
     fn book_peer(&mut self, node: NodeId, ip: [u8; 16], port: u16) {
         self.inner.book_peer(node, ip, port);
+    }
+
+    fn peer_link(&self, node: NodeId) -> vd_sim::io::PeerLink {
+        self.inner.peer_link(node)
+    }
+
+    fn take_lost_links(&mut self) -> Vec<NodeId> {
+        self.inner.take_lost_links()
+    }
+
+    fn forget_peer(&mut self, node: NodeId) {
+        self.inner.forget_peer(node);
+    }
+
+    fn waiting(&self, to: NodeId, class: vd_sim::io::MsgClass) -> usize {
+        self.inner.waiting(to, class)
     }
 }
 
@@ -251,27 +273,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // STRUCTURAL one-connection invariant: the address book holds ONLY the gateway —
     // no other node is reachable, by construction (the client never re-homes).
     let peers = BTreeMap::from([(GATEWAY, args.gateway)]);
-    let (transport, control) = spawn_mesh(
-        runtime.handle(),
-        &trust,
-        &MeshConfig::new(
+    let mesh = MeshConfig {
+        // ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (e)): a client has no door. Its gateway answers over
+        // the connection that this program dials, and the session lives exactly as long as that connection.
+        role: LinkRole::Client,
+        ..MeshConfig::new(
             local,
             // The QUIC bind: loopback for the local dev cluster (default), 0.0.0.0 (`--bind 0.0.0.0`) for an
             // in-cluster agent so it can reach the gateway over the pod network (a loopback source can't route
-            // off-host). CA-1 reply-on-connection means the gateway learns this client's addr from the accepted
-            // connection, so no advertised/booked address is needed.
+            // off-host).
             std::net::SocketAddr::new(args.bind_ip, args.client_quic),
             peers,
             CLIENT_OUTBOUND_CAP,
             // R-2b: a fresh process per client launch. The launch stamp (wall-clock ms) is STRICTLY
-            // HIGHER on every restart, so the transport reads a restarted client as a new process
-            // (`Inbound::PeerReset { cause: Reincarnated }`) and drops the dead process's buffered
-            // frames instead of replaying them into the new one.
+            // HIGHER on every restart, so of two connections under this name the gateway serves the newer process.
             vd_bins::launch_incarnation(),
             vd_bins::world_generation(),
-        ),
-        None, // R-6d3a: the client has no producer-less durable flows — no outbox needed.
-    )?;
+        )
+    };
+    // R-6d3a: the client has no producer-less durable flows — no outbox needed.
+    let (transport, control) = spawn_mesh(runtime.handle(), &trust, &mesh, None)?;
     // ★ THIS BUILD'S WORLD IDENTITY (slice 7; SL10 clause 3): the declared half from the recipe's
     // version and the universe seed this launch was given, the measured half from the home planet's
     // golden chunks computed by this binary on this chip. A client that cannot compute them does not
@@ -555,9 +576,10 @@ fn run_render(
     //    close signal can never be lost (the old best-effort `try_send(Close)` could be —
     //    and then `join()` would hang the process forever).
     //  - `core_alive` (worker → window): a drop-guard flips it false when the worker loop
-    //    EXITS for ANY reason (a gateway Close, or a panic unwinding the thread); a Bevy
-    //    system emits AppExit when it sees false, so a server-initiated disconnect or a
-    //    dead core tears the window down too — no zombie frozen window.
+    //    EXITS for ANY reason (a gateway Close, a link that ended, or a panic unwinding the
+    //    thread). A capture ends then, and so does the window of a player who left or of a
+    //    core that died; a window with a cause to tell stays with it until the player closes
+    //    it (the step 1 plan's §3.118 item 3 (p)).
     let stop = Arc::new(AtomicBool::new(false));
     let core_alive = Arc::new(AtomicBool::new(true));
     let render_sink = render_published.clone();
@@ -571,11 +593,12 @@ fn run_render(
     let worker_probe = star_probe.clone();
     let worker_stamp = terrain_stamp.clone();
     let core_thread = std::thread::spawn(move || {
-        // Flip `core_alive` false on EXIT or PANIC so the window always learns.
+        // Flip `core_alive` false on EXIT or PANIC so the window always learns. `Release`: whoever reads the flag
+        // reads the core's last snapshot too, which holds why the session ended.
         struct AliveGuard(Arc<AtomicBool>);
         impl Drop for AliveGuard {
             fn drop(&mut self) {
-                self.0.store(false, Ordering::Relaxed);
+                self.0.store(false, Ordering::Release);
             }
         }
         let _alive = AliveGuard(worker_alive);
@@ -598,7 +621,7 @@ fn run_render(
         );
     });
     // Blocks on the main thread until the window closes — by the human, OR by the
-    // AppExit the render crate emits when `core_alive` goes false.
+    // AppExit the render crate emits when `core_alive` goes false and nothing is to be said.
     let exit = vd_client_render::run(vd_client_render::RenderHandles {
         world_declared,
         snapshot: render_published,
@@ -679,8 +702,8 @@ fn capture_run_dir(secs: u64, name: &str, agent_index: u64) -> std::path::PathBu
 /// The deterministic core loop (the sole owner of `core` — on the main thread for the
 /// headless client, or a worker thread for the windowed one): drain the dev-command
 /// mailbox, step, publish the decoded `DevState` (+ the `RenderSnapshot` if a render sink
-/// is wired), advance the step clock. Exits when the session closes (client `Close` or a
-/// gateway `Close`). `started_at` is the shared monotonic epoch — the windowed renderer
+/// is wired), advance the step clock. Exits when the session ends, and says the cause: the player left, the gateway
+/// closed it, or the link to the gateway ended. `started_at` is the shared monotonic epoch — the windowed renderer
 /// computes its display cursor in this SAME timeline so motion stays continuous.
 #[allow(clippy::too_many_arguments)]
 fn run_client_loop(
@@ -777,7 +800,8 @@ fn run_client_loop(
             sink.store(Arc::new(core.state().render_snapshot()));
         }
         step_seq.fetch_add(1, Ordering::Relaxed);
-        if core.state().phase() == ClientPhase::Closed {
+        if let Some(cause) = core.state().close_cause() {
+            tracing::info!(%cause, "the session ended");
             break;
         }
         pacer.wait();

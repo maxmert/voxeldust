@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
+use vd_core::NodeId;
 
 /// The fixed part of the tag that pins the inter-shard protocol on every cluster connection.
 ///
@@ -44,6 +45,82 @@ pub fn intershard_alpn(world_generation: u64) -> Vec<u8> {
         vd_core::store_stamp::coordinate_generation()
     )
     .into_bytes()
+}
+
+/// What the program that dials says about itself (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkRole {
+    /// A computer of the cluster. It has an address, so whoever has something to say to it dials it.
+    #[default]
+    Node,
+    /// A client. It has no address, so it is answered over its own connection, and that connection is its session.
+    Client,
+}
+
+/// ★ THE TAG ON A DOOR (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (a)): [`intershard_alpn`] with two more
+/// words, who dials and which node is dialed. A program answers to its own two tags and to no other, so the transport
+/// itself refuses a wrong door, and the serving side knows the role before the first frame.
+///
+/// **Example.** The planet's computer ended, and the galaxy's computer started at the same address. A star system that
+/// still has the old address dials it and asks for the planet. The galaxy's computer does not answer to that name, so
+/// the frame for the planet never reaches the galaxy.
+#[must_use]
+pub fn door_alpn(world_generation: u64, dials: LinkRole, to: NodeId) -> Vec<u8> {
+    let who = match dials {
+        LinkRole::Node => "node",
+        LinkRole::Client => "client",
+    };
+    let mut tag = intershard_alpn(world_generation);
+    tag.extend_from_slice(format!("+{who}+to-{}", to.0).as_bytes());
+    tag
+}
+
+/// Who dialed this connection, by the tag that both ends agreed on. `None` for a tag that is not of this door.
+pub(crate) fn dialed_by(
+    connection: &quinn::Connection,
+    world_generation: u64,
+    door: NodeId,
+) -> Option<LinkRole> {
+    let handshake = connection
+        .handshake_data()?
+        .downcast::<quinn::crypto::rustls::HandshakeData>()
+        .ok()?;
+    let tag = handshake.protocol?;
+    [LinkRole::Node, LinkRole::Client]
+        .into_iter()
+        .find(|dials| door_alpn(world_generation, *dials, door) == tag)
+}
+
+/// What a program dials with: its identity, its role, and the tag for each door.
+pub(crate) struct Dialer {
+    tls: rustls::ClientConfig,
+    world_generation: u64,
+    role: LinkRole,
+}
+
+impl Dialer {
+    /// The tag that this program offers at the door of `to`.
+    pub(crate) fn tag(&self, to: NodeId) -> Vec<u8> {
+        door_alpn(self.world_generation, self.role, to)
+    }
+
+    /// The configuration of one dial toward `to`.
+    ///
+    /// # Errors
+    /// [`TrustError::Tls`] on TLS-config assembly failure.
+    pub(crate) fn config(
+        &self,
+        to: NodeId,
+        transport: Arc<quinn::TransportConfig>,
+    ) -> Result<quinn::ClientConfig, TrustError> {
+        let mut tls = self.tls.clone();
+        tls.alpn_protocols = vec![self.tag(to)];
+        let quic = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
+            .map_err(|e| TrustError::Tls(e.to_string()))?;
+        let mut config = quinn::ClientConfig::new(Arc::new(quic));
+        config.transport_config(transport);
+        Ok(config)
+    }
 }
 
 /// Trust setup failures (operator/config errors — loud and typed).
@@ -198,6 +275,27 @@ impl ClusterTrust {
         &self,
         world_generation: u64,
     ) -> Result<quinn::ServerConfig, TrustError> {
+        self.server_config(vec![intershard_alpn(world_generation)])
+    }
+
+    /// The door of one node of the mesh: it answers to its own name, from a computer and from a client ([`door_alpn`]).
+    ///
+    /// # Errors
+    /// [`TrustError::Tls`] on TLS-config assembly failure.
+    pub(crate) fn door_config(
+        &self,
+        world_generation: u64,
+        door: NodeId,
+    ) -> Result<quinn::ServerConfig, TrustError> {
+        self.server_config(vec![
+            door_alpn(world_generation, LinkRole::Node, door),
+            door_alpn(world_generation, LinkRole::Client, door),
+        ])
+    }
+
+    /// A server that presents the node certificate, requires a client certificate of this cluster and answers to
+    /// `tags`.
+    fn server_config(&self, tags: Vec<Vec<u8>>) -> Result<quinn::ServerConfig, TrustError> {
         let tls_err = |e: rustls::Error| TrustError::Tls(e.to_string());
         let verifier = WebPkiClientVerifier::builder(Arc::new(self.roots()?))
             .build()
@@ -206,7 +304,7 @@ impl ClusterTrust {
             .with_client_cert_verifier(verifier)
             .with_single_cert(self.chain(), self.key())
             .map_err(tls_err)?;
-        tls.alpn_protocols = vec![intershard_alpn(world_generation)];
+        tls.alpn_protocols = tags;
         let quic = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
             .map_err(|e| TrustError::Tls(e.to_string()))?;
         Ok(quinn::ServerConfig::with_crypto(Arc::new(quic)))
@@ -221,15 +319,35 @@ impl ClusterTrust {
         &self,
         world_generation: u64,
     ) -> Result<quinn::ClientConfig, TrustError> {
-        let tls_err = |e: rustls::Error| TrustError::Tls(e.to_string());
-        let mut tls = rustls::ClientConfig::builder()
-            .with_root_certificates(self.roots()?)
-            .with_client_auth_cert(self.chain(), self.key())
-            .map_err(tls_err)?;
+        let mut tls = self.client_tls()?;
         tls.alpn_protocols = vec![intershard_alpn(world_generation)];
         let quic = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
             .map_err(|e| TrustError::Tls(e.to_string()))?;
         Ok(quinn::ClientConfig::new(Arc::new(quic)))
+    }
+
+    /// What a node of the mesh dials with.
+    ///
+    /// # Errors
+    /// [`TrustError::Tls`] on TLS-config assembly failure.
+    pub(crate) fn dialer(
+        &self,
+        world_generation: u64,
+        role: LinkRole,
+    ) -> Result<Dialer, TrustError> {
+        Ok(Dialer {
+            tls: self.client_tls()?,
+            world_generation,
+            role,
+        })
+    }
+
+    /// The side that dials: it verifies the server against the cluster CA and presents the node certificate.
+    fn client_tls(&self) -> Result<rustls::ClientConfig, TrustError> {
+        rustls::ClientConfig::builder()
+            .with_root_certificates(self.roots()?)
+            .with_client_auth_cert(self.chain(), self.key())
+            .map_err(|e| TrustError::Tls(e.to_string()))
     }
 }
 
@@ -329,6 +447,45 @@ mod tests {
         assert!(
             !handshake(&theirs, &ours),
             "a server from another cluster must be rejected"
+        );
+    }
+
+    /// One dial of `role` that asks for the node `asked` at the door of the node `stands`: who the door heard, or none.
+    fn dial_a_door(stands: NodeId, asked: NodeId, role: LinkRole) -> Option<LinkRole> {
+        const WORLD: u64 = 7;
+        let trust = ClusterTrust::generate("vd-test-cluster").expect("generate");
+        let rt = runtime();
+        rt.block_on(async move {
+            let bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
+            let door = trust.door_config(WORLD, stands).expect("the door");
+            let door = quinn::Endpoint::server(door, bind).expect("server endpoint");
+            let addr = door.local_addr().expect("addr");
+            let heard = tokio::spawn(async move {
+                let connection = door.accept().await?.await.ok()?;
+                dialed_by(&connection, WORLD, stands)
+            });
+            let caller = quinn::Endpoint::client(bind).expect("client endpoint");
+            let dialer = trust.dialer(WORLD, role).expect("the dialer");
+            let config = dialer.config(asked, Arc::default()).expect("the dial");
+            let dial = caller.connect_with(config, addr, "localhost");
+            let dialed = dial.expect("a dial").await;
+            let heard = heard.await.expect("the door's task");
+            dialed.ok().and(heard)
+        })
+    }
+
+    #[test]
+    fn a_door_answers_to_its_own_name_alone_and_knows_who_dials() {
+        let (planet, galaxy) = (NodeId(42), NodeId(43));
+        let dialed = [LinkRole::Node, LinkRole::Client].map(|role| {
+            (
+                dial_a_door(planet, planet, role),
+                dial_a_door(galaxy, planet, role),
+            )
+        });
+        assert_eq!(
+            dialed,
+            [(Some(LinkRole::Node), None), (Some(LinkRole::Client), None)]
         );
     }
 
@@ -436,5 +593,16 @@ mod alpn_carries_the_unit {
         // worlds must offer different tags, or the transport has nothing to refuse on. Without this the
         // test above passes for a tag that ignores its argument entirely.
         assert_ne!(intershard_alpn(7), intershard_alpn(8));
+    }
+
+    #[test]
+    fn the_tag_of_a_door_can_be_read_and_names_the_dialer_and_the_door() {
+        let tags = [LinkRole::Node, LinkRole::Client]
+            .map(|dials| String::from_utf8(door_alpn(7, dials, NodeId(42))).expect("text"));
+        let base = vd_wire::admin::coordinate_unit_tag(7);
+        assert_eq!(
+            tags,
+            [format!("{base}+node+to-42"), format!("{base}+client+to-42")]
+        );
     }
 }

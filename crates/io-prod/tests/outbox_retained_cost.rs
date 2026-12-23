@@ -14,7 +14,7 @@
 //! - offered one retained frame every 5 ms the writer fell behind by ~1 ms per frame and the backlog grew
 //!   for the whole run: p99 +231 ms on one run and +414 ms on another, on BOTH lanes.
 //!
-//! ★ WHAT IT READS NOW (the same three readings, after the batch rewrite in `peer_writer`):
+//! ★ WHAT IT READS NOW (the same three readings, after the batch rewrite of the writer):
 //!
 //! - the SNAPSHOT LANE IS FREE. Its p99 delta reads between −0.7 and +0.3 ms at BOTH cadences. The writer
 //!   sends its peer's datagrams BEFORE the barrier and keeps sending them THROUGH it, so a player's view

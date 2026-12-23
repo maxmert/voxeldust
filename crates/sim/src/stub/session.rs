@@ -248,7 +248,7 @@ pub(crate) fn on_gateway_msg(
                 // gateway retries attach. ★ F7-9, THE ATTACH'S OWN ASK (ruling PH75; the step 1 plan's §3.105 item 8a
                 // (i)): the attach that makes the copy asks at once, and the copy joins the index of the copies that wait
                 // at its next ask (`stub::waiting`, asked by `request_pending_grants`). An attach that comes again asks
-                // nothing: the gateway retries the attach of a static session at each tick, and the index asks at the
+                // nothing: the gateway says the attach again at its own cadence, and the index asks at the
                 // retry interval. Example: 500 logins during a cut of the link to the orchestrator ask 500 times at once,
                 // then 500 times at each retry interval, never at each tick.
                 if fresh {
@@ -494,7 +494,7 @@ fn ends_another_accounts_copy(
         return true;
     }
     if dot.granted {
-        // A granted copy departs once: a word that comes again (the gateway retries its attach at each tick) asks
+        // A granted copy departs once: a word that comes again (the gateway says its attach until it is answered) asks
         // nothing more, and the index asks for the revoke at the retry interval.
         if !dot.departing {
             dot.departing = true;

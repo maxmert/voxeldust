@@ -9,8 +9,8 @@
 //! is the same saga started by a different trigger (HR3).
 
 use super::{
-    LiveSaga, LivenessTracker, NoCopyRun, PendingReHome, SagaRuntimeRes, commit_result,
-    dead_budget_elapsed, run_to_quiescence,
+    Deaths, LiveSaga, NoCopyRun, PendingReHome, SagaRuntimeRes, commit_result, dead_budget_elapsed,
+    run_to_quiescence,
 };
 use std::collections::BTreeMap;
 use vd_core::pose::{RealmId, StampedPose};
@@ -140,37 +140,40 @@ pub(crate) fn reads_dest_death(phase: BatchHandoffPhase) -> bool {
 /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): WHAT A DEADLINE OF A HAND-OVER READS ABOUT ONE PARTY.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PartyDeath {
-    /// The party is not latched dead: no evidence, a run short of `n`, or an inbound that cleared it.
+    /// The party is not dead: no evidence, a run short of `n`, or an inbound that cleared it, and no word of its end.
     Alive,
-    /// The party is latched dead, but its abort budget or D-3's reassign horizon of its death has not passed.
+    /// The party is dead, but its abort budget or D-3's reassign horizon of its latched death has not passed.
     Waiting,
-    /// The party is latched dead, past both its budget and the horizon: a dead-shard rule acts.
+    /// The party is dead, past its budget, and nothing of it can act any more: a dead-shard rule acts.
     Past,
 }
 
 /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): THE ONE READING OF A PARTY'S DEATH at a hand-over's deadline,
-/// for every dead-shard rule, whatever the thing and the realms. The death is the LATCH (never a pulse), and a rule acts
-/// only where BOTH terms passed: the abort `budget` from the first deadline that saw the death (the anchor, kept by
-/// [`dead_budget_elapsed`]; D-37's cell 1 passes 0), and D-3's reassign `horizon` from the death's first notice
-/// ([`LivenessTracker::past_reassign_horizon`]; 0 where the renewals are off). The anchor is touched only for a latched
-/// party, as before. Bitwise `&` (HR5): both terms are always read.
+/// for every dead-shard rule, whatever the thing and the realms. The death is the LATCH (never a pulse), and a rule
+/// acts only where BOTH terms passed: the abort `budget` from the first deadline that saw the death (the anchor, kept
+/// by [`dead_budget_elapsed`]; D-37's cell 1 passes 0), and D-3's reassign `horizon` from the death's first notice
+/// ([`Deaths::over`]; 0 where the renewals are off). The anchor is touched only for a dead party, as before. Bitwise
+/// `&` (HR5): both terms are always read.
+///
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): THE LAUNCHER'S CERTAIN WORD NEEDS NO HORIZON. A party
+/// whose process ended is dead without a latch, and nothing of it can act, so only the budget is left. Before, the
+/// launcher's word waited for the horizon as a guess does (F8-2), 7 seconds in the cloud set.
 ///
 /// **Example.** The galaxy's shard dies. Its first notice comes at tick 1 007, its latch at tick 1 031: the deadlines from
 /// tick 1 032 read `Waiting`, and the first deadline after tick 1 147 reads `Past`.
 fn party_death(
-    liveness: &LivenessTracker,
+    deaths: &Deaths<'_>,
     anchor: &mut Option<(NodeId, UniverseTick)>,
     node: NodeId,
     now: UniverseTick,
     budget: u64,
-    horizon: u64,
 ) -> PartyDeath {
-    if !liveness.is_latched_dead(node) {
+    if !deaths.dead(node) {
         return PartyDeath::Alive;
     }
     let budget_passed = dead_budget_elapsed(anchor, node, now) >= budget;
-    let horizon_passed = liveness.past_reassign_horizon(node, now, horizon);
-    if budget_passed & horizon_passed {
+    let over = deaths.over(node, now);
+    if budget_passed & over {
         PartyDeath::Past
     } else {
         PartyDeath::Waiting
@@ -181,7 +184,7 @@ fn party_death(
 pub(crate) fn rehome_event_for(
     state: &SagaState,
     ctx: &SagaCtx,
-    liveness: &LivenessTracker,
+    deaths: &Deaths<'_>,
     dead_observed_since: &mut Option<(NodeId, UniverseTick)>,
     tuning: &SagaTuning,
     now: UniverseTick,
@@ -190,7 +193,6 @@ pub(crate) fn rehome_event_for(
     subject_owner: Option<NodeId>,
     pose_realm_owner: Option<NodeId>,
     dest_adopted: bool,
-    reassign_horizon: u64,
 ) -> SagaEvent {
     let budget = tuning.abort_deadline_ticks;
     match state {
@@ -227,14 +229,7 @@ pub(crate) fn rehome_event_for(
             } else {
                 // Keyed by ctx.source so a dest-dead-then-source-dead cause-switch re-anchors (does NOT
                 // measure the source's restart-race budget from the dest's stale first-dead observation).
-                party_death(
-                    liveness,
-                    dead_observed_since,
-                    ctx.source,
-                    now,
-                    budget,
-                    reassign_horizon,
-                )
+                party_death(deaths, dead_observed_since, ctx.source, now, budget)
             };
             match source {
                 PartyDeath::Past => {
@@ -262,22 +257,17 @@ pub(crate) fn rehome_event_for(
                 // The dest's death — the DESTRUCTIVE gate (a recoverable blip that clears in time never abandons a
                 // healthy dest). Reached for a post-adopt dest-death AND (via `defer_to_dest`) for the
                 // AwaitAdopt-adopted-then-dead double-crash: both abandon the source's retained copy + tombstone.
-                PartyDeath::Alive => match party_death(
-                    liveness,
-                    dead_observed_since,
-                    ctx.dest,
-                    now,
-                    budget,
-                    reassign_horizon,
-                ) {
-                    PartyDeath::Past => SagaEvent::DestUnreachable,
-                    // A cheap re-drive while the budget and the horizon accrue (a corpse won't ack).
-                    PartyDeath::Waiting => SagaEvent::Timeout,
-                    PartyDeath::Alive => {
-                        *dead_observed_since = None; // neither latched dead (or deferring to a LIVE dest) → re-drive
-                        SagaEvent::Timeout
+                PartyDeath::Alive => {
+                    match party_death(deaths, dead_observed_since, ctx.dest, now, budget) {
+                        PartyDeath::Past => SagaEvent::DestUnreachable,
+                        // A cheap re-drive while the budget and the horizon accrue (a corpse won't ack).
+                        PartyDeath::Waiting => SagaEvent::Timeout,
+                        PartyDeath::Alive => {
+                            *dead_observed_since = None; // neither latched dead (or deferring to a LIVE dest) → re-drive
+                            SagaEvent::Timeout
+                        }
                     }
-                },
+                }
             }
         }
         // D-37 CELL 1: a POST-commit `Demoting` saga whose SOURCE is confirmed dead self-promotes the
@@ -286,47 +276,37 @@ pub(crate) fn rehome_event_for(
         // budget. A live-but-slow source only re-drives (record_ack clears the evidence before confirmation).
         // ★ F8-1 (§3.89 item 3): no budget (0), but D-3's reassign horizon: the dest takes the thing only when the dead
         // source has fenced its realm by D-3's own bound (before F8-1 it acted inside the pulse: N10's mechanism).
-        SagaState::Demoting { .. } => match party_death(
-            liveness,
-            dead_observed_since,
-            ctx.source,
-            now,
-            0,
-            reassign_horizon,
-        ) {
-            PartyDeath::Past => {
-                *dead_observed_since = None;
-                SagaEvent::SourceUnreachable
+        SagaState::Demoting { .. } => {
+            match party_death(deaths, dead_observed_since, ctx.source, now, 0) {
+                PartyDeath::Past => {
+                    *dead_observed_since = None;
+                    SagaEvent::SourceUnreachable
+                }
+                PartyDeath::Waiting => SagaEvent::Timeout,
+                PartyDeath::Alive => {
+                    *dead_observed_since = None;
+                    SagaEvent::Timeout
+                }
             }
-            PartyDeath::Waiting => SagaEvent::Timeout,
-            PartyDeath::Alive => {
-                *dead_observed_since = None;
-                SagaEvent::Timeout
-            }
-        },
+        }
         // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (c)): a re-home of a run of "no copy" answers that
         // waits for its first destination's answer to the order to demote reads that destination's death as D-37's cell
         // 1 reads a dead source in `Demoting`: no budget, D-3's reassign horizon. Past it the dead shard has paused its
         // realm by D-3's own bound (F8-3), so no copy there steps, and the target adopts (`DestUnreachable`). A live
         // destination only re-drives the order.
-        SagaState::ReHomeDemoting { .. } => match party_death(
-            liveness,
-            dead_observed_since,
-            ctx.dest,
-            now,
-            0,
-            reassign_horizon,
-        ) {
-            PartyDeath::Past => {
-                *dead_observed_since = None;
-                SagaEvent::DestUnreachable
+        SagaState::ReHomeDemoting { .. } => {
+            match party_death(deaths, dead_observed_since, ctx.dest, now, 0) {
+                PartyDeath::Past => {
+                    *dead_observed_since = None;
+                    SagaEvent::DestUnreachable
+                }
+                PartyDeath::Waiting => SagaEvent::Timeout,
+                PartyDeath::Alive => {
+                    *dead_observed_since = None;
+                    SagaEvent::Timeout
+                }
             }
-            PartyDeath::Waiting => SagaEvent::Timeout,
-            PartyDeath::Alive => {
-                *dead_observed_since = None;
-                SagaEvent::Timeout
-            }
-        },
+        }
         // D-37 CELL 2: a POST-commit `Promoting` saga whose committed DEST is confirmed dead FORWARD
         // re-homes onto a live capability-matched target — the dead dest can never `PromoteAck`, and
         // (unlike CELL 1's Demoting source-death) there is no already-committed live owner to self-promote
@@ -355,17 +335,16 @@ pub(crate) fn rehome_event_for(
                 SagaEvent::Timeout
             }
             Some(owner) => match party_death(
-                liveness,
+                deaths,
                 dead_observed_since,
                 // Keyed by the owner (the committed dead dest); a Promoting saga only ever times this
                 // one participant, but the keyed anchor keeps the budget honest if the owner ever changes.
                 owner,
                 now,
                 budget,
-                reassign_horizon,
             ) {
                 PartyDeath::Past => {
-                    match select_rehome_target(req, pose_realm_owner, roster, liveness) {
+                    match select_rehome_target(req, pose_realm_owner, roster, deaths) {
                         Some(target) => SagaEvent::ReHomeTo { target },
                         None => SagaEvent::Timeout, // no capable live target → stay parked
                     }
@@ -412,11 +391,12 @@ pub(crate) fn select_rehome_target(
     req: &CapRequest,
     pose_realm_owner: Option<NodeId>,
     roster: &BTreeMap<NodeId, ShardProfile>,
-    liveness: &LivenessTracker,
+    deaths: &Deaths<'_>,
 ) -> Option<NodeId> {
     let node = pose_realm_owner?;
-    // ★ F8-1 (ruling PH59; §3.89 item 3): a node latched dead is never a target (the latch, never a pulse).
-    let alive = !liveness.is_latched_dead(node);
+    // ★ F8-1 (ruling PH59; §3.89 item 3): a node latched dead is never a target (the latch, never a pulse). ★ F8-14c
+    // (ruling PH83; §3.117 item 3 (d)): nor is a node whose process ended.
+    let alive = !deaths.dead(node);
     let capable = roster.get(&node).is_none_or(|p| p.satisfies(req));
     (alive & capable).then_some(node)
 }
@@ -541,7 +521,7 @@ pub(crate) fn process_rehome_starts(
         );
         // Parks immediately (start_rehome emits no actions); run_to_quiescence + commit_result PERSIST the
         // ReHoming snapshot so the armed re-home survives an orchestrator kill-9 (rehydrates parked).
-        let (final_state, tombstone, rejected, batch_gos, _won_inside) = run_to_quiescence(
+        let (final_state, tombstone, rejected, batch_gos) = run_to_quiescence(
             &ctx,
             dead_owner,
             state,

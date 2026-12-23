@@ -12,7 +12,7 @@
 
 use super::{
     ChildRealmNodes, OpenWindows, ParentRealmNode, StubConfig, StubStats, push_session_reply,
-    retain_ttl_ticks, ttl_alive,
+    relay_ttl_ticks, ttl_alive,
 };
 use crate::io::MsgClass;
 use crate::runtime::{ClockSample, OutboundBox};
@@ -34,13 +34,38 @@ use vd_wire::session_flow::ShardToGateway;
 /// the parent resolves or moves (the relay-subscription moment), or on the AoI-cadence
 /// re-assert. DEFAULT `None` ⇒ the first parent resolve ships.
 #[derive(Resource, Debug, Default)]
-pub struct RelayShip(pub(crate) Option<(NodeId, Vec<u8>)>);
+pub struct RelayShip(pub(crate) Option<RelaySent>);
+
+/// The last relay that this realm sent up.
+#[derive(Debug, PartialEq)]
+pub(crate) struct RelaySent {
+    /// The node that it went to.
+    pub(crate) parent: NodeId,
+    /// The universe tick at which it went.
+    pub(crate) at: UniverseTick,
+    /// ★ What it stated, encoded: the rows with no tick of their own (F8-13; ruling PH83; the step 1 plan's §3.114 part
+    /// (f); D-PHYS-1 (hhhhhhhh)), the bodies and the interior. Each row of a level carries the tick of its book, so
+    /// with the tick inside no two relays were equal while the clock ran, and a realm whose ships are all parked sent
+    /// one at each tick.
+    pub(crate) values: Vec<u8>,
+}
+
+impl RelaySent {
+    /// Whether the relay is due again at `now`, one `cadence` of the universe clock after this one. The shard's own
+    /// beat says so too, at the usual rate; this one holds where the shard runs slower than the clock, because the
+    /// parent drops a relay that is older than three beats. Example: a planet's shard runs at a third of its rate; its
+    /// parent still hears of the planet's parked ships each half second.
+    pub(crate) fn is_over(&self, now: UniverseTick, cadence: u64) -> bool {
+        self.at.0.saturating_add(cadence) <= now.0
+    }
+}
 
 /// THE Q2 RELAY HOLDER (PARENT side, same citation): the LATEST sealed statement blob per live
 /// direct child, held UNOPENED — the parent's whole lawful vocabulary is forward-or-drop (no
 /// store-merge, no read, no re-state; this crate deliberately never calls
 /// `open_relay_statements`, so a parent structurally cannot consult a value it never sees).
-/// Pruned on the derived retain TTL (2 cadences + 1 — owner law 3(a)); forwarded to every open
+/// Pruned on its own derived TTL ([`relay_ttl_ticks`](super::relay_ttl_ticks): 3 cadences + 1 — owner law 3(a) asks for
+/// at least two, and a picture at rest comes once in each cadence); forwarded to every open
 /// window's subscriber send-on-change (a fresh window is served everything currently held once).
 #[derive(Resource, Debug, Default)]
 pub struct RelayHeld(pub(crate) BTreeMap<RealmId, RelayHeldEntry>);
@@ -132,7 +157,7 @@ pub(crate) struct InterestEntry {
 pub struct InterestEmitLatch(pub(crate) BTreeSet<RealmId>);
 
 /// THE Q2 RELAY FORWARD (Slice C1 — the parent half; owner-approved 2026-08-16, cited on
-/// [`RelayHeld`]): prune the holder on the derived retain TTL, then forward every held sealed
+/// [`RelayHeld`]): prune the holder on its derived TTL, then forward every held sealed
 /// batch to every open window's subscriber, send-on-change per (window, child) — a fresh window
 /// is served everything currently held once. The bytes go out EXACTLY as received
 /// (forward-or-drop): same seal, same child fence; this shard adds only its own envelope fence.
@@ -147,7 +172,7 @@ pub(crate) fn emit_window_relays(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    let ttl = retain_ttl_ticks(config);
+    let ttl = relay_ttl_ticks(config);
     held.0
         .retain(|_, e| ttl_alive(e.seen, clock.local_tick, ttl));
     for ((gateway, window), w) in &mut windows.0 {

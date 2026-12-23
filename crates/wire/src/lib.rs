@@ -21,8 +21,8 @@
 //!    2's part 2f, `TransientReSolicit` took its place); Slice 3c the four
 //!    spatial transfer-trigger crossing arms — INERT, planted ahead of their consumer routes; Slice 3f the
 //!    `CrossingAbortedAck` latch-clear confirm that ack-gates the durable abort reply; RLM Step 1 the
-//!    `RealmDemand` level-triggered lifecycle verb; RLM 5f the `ShardPresence` reactive greeting that lets a
-//!    demand-spawned shard's minted node id become gateway-reachable without a pre-booked address). RESERVED
+//!    `RealmDemand` level-triggered lifecycle verb; RLM 5f the `ShardPresence` reactive greeting by which a
+//!    gateway hears a demand-spawned shard that no book names). RESERVED
 //!    future arms (added under review with their phases): `BlockEdit` (P6),
 //!    `Coupling` `EffectFree` ports (P8), `Signal` (P9). See `intershard.rs`'s header for the
 //!    per-phase breakdown + the G-SEALED effect-class invariant.

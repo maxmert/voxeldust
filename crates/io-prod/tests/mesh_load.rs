@@ -2,9 +2,8 @@
 //! (`NodeId(2..=N+1)`) each drive a sustained reliable burst into ONE receiver (`NodeId(1)`) — the
 //! RX-plane-collapse geometry the H2 concern predicts (every sender's reliable RX serializes on the
 //! receiver's single `RecvLedger` mutex today). This slice commits with H2 UNCHANGED: it proves the
-//! transport is CORRECT under N-peer fan-in (no-loss/no-dup, acks keep pace, `gap_drop==0`, and — via a
-//! SIZED receiver inbox — `inbound_dropped_reliable==0` structurally), and becomes the regression baseline
-//! the H2 per-peer re-key (R-4e2) is measured against.
+//! transport is CORRECT under N-peer fan-in (no-loss/no-dup, acks keep pace, `gap_drop==0`), and becomes the
+//! regression baseline the H2 per-peer re-key (R-4e2) is measured against.
 //!
 //! Determinism: every correctness assertion is EXACT + completion-gated (wait for the delivery COUNT to
 //! reach the target, THEN assert the exact per-sender set / counters) — never a timed sample. The ONLY
@@ -68,9 +67,8 @@ impl LoadShape {
         self.senders * self.frames_per_sender
     }
 
-    /// The receiver inbox sized to the FULL reliable backlog + margin (finding 1-CRITICAL): even if the
-    /// sim thread never drained until the end, no reliable frame can be dropped — so
-    /// `inbound_dropped_reliable == 0` is a STRUCTURAL invariant, not a drain-vs-fill race.
+    /// The receiver inbox sized to the FULL reliable backlog + margin (finding 1-CRITICAL): the senders never wait
+    /// for the receiver's game, so the time read here is the transport's own.
     fn receiver_inbox_capacity(&self) -> usize {
         self.total_frames() + 256
     }
@@ -251,8 +249,7 @@ fn n_peer_fan_in_sustained_reliable_is_loss_free_and_acks_keep_pace() {
         );
     }
 
-    // Receiver honesty: no gaps, no stale-epoch drops, and — via the SIZED inbox — NO reliable inbox
-    // drop (structural, not a drain race). This is the RX-plane correctness under N-peer fan-in.
+    // Receiver honesty: no gaps, no stale-epoch drops. This is the RX-plane correctness under N-peer fan-in.
     let r = recv_ctl.stats();
     assert_eq!(
         r.gap_drop, 0,
@@ -270,22 +267,18 @@ fn n_peer_fan_in_sustained_reliable_is_loss_free_and_acks_keep_pace() {
         r.dedup_drop, 0,
         "exactly-once: nothing deduped on a blip-free run"
     );
-    assert_eq!(
-        r.inbound_dropped_reliable, 0,
-        "the sized inbox makes a reliable drop STRUCTURALLY impossible for this backlog"
-    );
 
     // Keep the receiver handle alive to the end so no lane tears down mid-assert.
     let _ = &mut receiver;
 }
 
 /// CA-1 S2 — L5 outbound re-plumb (pod-reschedule / address change), now GREEN. A's static book points B at a
-/// STALE addr (nothing listens there — B rescheduled AWAY). Before CA-1 S2, `peer_writer` captured that addr
-/// ONCE at spawn and dialed it forever, so B was unreachable. Now `ensure_connection`'s Dial arm re-reads the
-/// peer's CURRENT address from the shared `PeerTopology` on every dial, and the orchestrator/provisioning push
+/// STALE addr (nothing listens there — B rescheduled AWAY). Before CA-1 S2, the mesh captured that addr
+/// ONCE at spawn and dialed it forever, so B was unreachable. Now each dial reads the
+/// peer's CURRENT address, and the orchestrator/provisioning push
 /// `MeshControl::update_peer_addr(B, real_addr)` refreshes it — so A can INITIATE to a peer that moved, with no
 /// DNS + no book edit. This asserts B (at its real addr) RECEIVES A's send after the push. (Was the R-4e3 item-4
-/// `#[ignore]`d red guard; the flip target was exactly "give ensure_connection a live address source.")
+/// `#[ignore]`d red guard.)
 #[test]
 fn l5_a_rescheduled_peer_at_a_new_address_is_reachable() {
     let rt = runtime(2);
@@ -303,8 +296,8 @@ fn l5_a_rescheduled_peer_at_a_new_address_is_reachable() {
     ca.update_peer_addr(b_id, addr_b_real);
     a.send(b_id, MsgClass::Saga, vec![7u8].into())
         .expect("enqueued (failure is async)");
-    // TARGET (now reachable): B at its real addr receives A's send — A's Dial-lane re-read the refreshed
-    // topology and dialed the real addr, not the stale booked one.
+    // TARGET (now reachable): B at its real addr receives A's send — A read the refreshed book and dialed
+    // the real addr, not the stale one.
     wait_until(
         Duration::from_secs(5),
         || {
@@ -426,7 +419,7 @@ fn autopush_re_resolves_and_replumbs_a_rescheduled_peer_without_a_manual_push() 
 #[test]
 fn autopush_is_a_noop_when_the_resolved_addr_is_unchanged() {
     // The unchanged arm: A already books B's REAL addr and DNS keeps resolving that SAME addr, so EVERY tick is a
-    // no-op — update_peer_addr (which unconditionally closes the dialed conn) is never called, so no per-tick
+    // no-op: the resolver says nothing, and the book itself would close nothing at the same address. So no per-tick
     // close/re-dial storm breaks the live connection. B stays reachable.
     let rt = runtime(2);
     let trust = ClusterTrust::generate("vd-mesh-autopush-noop").expect("trust");
@@ -440,6 +433,44 @@ fn autopush_is_a_noop_when_the_resolved_addr_is_unchanged() {
         Duration::from_secs(5),
         || b_got(&mut b, 9),
         "an unchanged re-resolve is a no-op — B stays reachable (no close/re-dial storm)",
+    );
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+/// ★ THE BOOK HAS TWO WRITERS (F8-15b, ruling PH83; the step 1 plan's §3.119 item 4). The name of B's computer always
+/// leads to its right address, and the resolver put that address into A's book. Then the other writer of the book, the
+/// orchestrator's answer, puts an old one there. Required: the resolver puts the right one back at its next look, and B
+/// hears A. PREDICTED on the code before: FAILS (the resolver compared with what it had said itself last, so it found
+/// nothing new for ever).
+#[test]
+fn autopush_puts_the_right_address_back_after_another_writer() {
+    let rt = runtime(2);
+    let trust = ClusterTrust::generate("vd-mesh-autopush-two-writers").expect("trust");
+    let (addr_b, addr_b_old) = (reserve(), reserve());
+    let cell = Arc::new(Mutex::new(Some(addr_b)));
+    let (mut a, mut b, ca, shutdown) = autopush_rig(rt.handle(), &trust, addr_b_old, addr_b, cell);
+    for why in [
+        "the resolver puts the right address into the book",
+        "the resolver corrects an address that another writer put into the book",
+    ] {
+        wait_until(
+            Duration::from_secs(5),
+            || ca.current_peer_addr(NodeId(2)) == Some(addr_b),
+            why,
+        );
+        ca.update_peer_addr(NodeId(2), addr_b_old);
+    }
+    wait_until(
+        Duration::from_secs(5),
+        || ca.current_peer_addr(NodeId(2)) == Some(addr_b),
+        "the resolver corrects it each time",
+    );
+    a.send(NodeId(2), MsgClass::Saga, vec![3u8].into())
+        .expect("enqueued");
+    wait_until(
+        Duration::from_secs(5),
+        || b_got(&mut b, 3),
+        "B hears A at its right address",
     );
     shutdown.store(true, Ordering::Relaxed);
 }

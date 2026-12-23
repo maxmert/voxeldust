@@ -10,7 +10,7 @@
 //! asks for the player's head every 5 s, and once the galaxy's record ran past its deadline the copy leaves.
 
 use super::*;
-use crate::stub::stale_picture::{is_due, picture_head_reads};
+use crate::stub::stale_picture::{asks_at_beat, is_due};
 
 /// The rig's renewal beat (ticks): the gates arm D-3's renewals at this cadence.
 const BEAT: u64 = 10;
@@ -405,9 +405,11 @@ fn g_picture_ask_the_schedule() {
     );
 }
 
-/// ★ G-PICTURE-COST (§3.107 item 4, the reading 10; written before its run): the ask's pass at one beat over a book of 10
-/// 000 copies: (i) all owned, (ii) all picture copies not yet due, (iii) all picture copies due. The mean of 100 passes, a
-/// release build. PREDICTED: (i) and (ii) at most 10 ns a copy; (iii) at most 200 ns a copy.
+/// ★ G-PICTURE-COST (§3.107 item 4, the reading 10; written before its run): the ask's pass at one beat over a book of
+/// 10 000 copies: (i) all owned, (ii) all picture copies not yet due, (iii) all picture copies due. The mean of 100
+/// passes, a release build. PREDICTED: (i) and (ii) at most 10 ns a copy; (iii) at most 200 ns a copy. ★ F8-13 (ruling
+/// PH83; the step 1 plan's §3.114 part (c)): the question is one copy's now, and the beat's one pass asks it; this
+/// reading asks it alone over the book.
 #[test]
 #[ignore = "a reading: run it alone in a release build"]
 #[allow(clippy::disallowed_methods)] // a reading of the wall clock in a test alone, never in the game's code
@@ -440,11 +442,16 @@ fn g_picture_cost_the_beat_s_pass() {
         ("(ii) not due", book_of(ghost), 110),
         ("(iii) due", book_of(ghost), 120),
     ] {
-        let mut stats = StubStats::default();
         let start = std::time::Instant::now();
         let mut asks = 0;
         for _ in 0..PASSES {
-            asks = picture_head_reads(&book, &tombs, &holds, &cfg, TickId(now), &mut stats).len();
+            let things: BTreeSet<EntityId> = book
+                .iter()
+                .filter_map(|(session, dot)| {
+                    asks_at_beat(*session, dot, &holds, &tombs, TickId(now), &cfg)
+                })
+                .collect();
+            asks = things.len();
         }
         let ns = start.elapsed().as_nanos() as f64 / f64::from(PASSES) / COPIES as f64;
         println!("[G-PICTURE-COST] {name}: {ns:.2} ns a copy, {asks} asks a pass");

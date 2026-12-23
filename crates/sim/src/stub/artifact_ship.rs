@@ -19,8 +19,10 @@
 //!    draws it. The tiles a view reaches go to the gateway's cache for this realm, a bounded number a tick, each once
 //!    per gateway; the gateway serves every session the ones its own view reaches. No tile goes to a session directly.
 //!
-//! Each goes out on the reliable Control lane to the asking gateway, which caches the bytes without
-//! decoding a tile. Nothing crosses UPWARD and no pose leaves this realm (SL2, SL7).
+//! Each goes out on the reliable Bulk lane to the asking gateway, which caches the bytes without decoding a tile. ★
+//! F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)): never more of them than that lane takes
+//! ([`OutboundBox::bulk_room`]); what has no room waits here, in its order, and nothing is lost. Nothing crosses UPWARD
+//! and no pose leaves this realm (SL2, SL7).
 //!
 //! **Example.** A pilot in a hull in orbit sees the home planet. Her gateway reads the planet's
 //! artifact digest off the planet's look bag (relayed through the star system's window), asks the
@@ -35,7 +37,7 @@ use vd_core::{Fence, NodeId};
 use vd_wire::session_flow::{ArtifactView, BulkAudience, ShardToGateway};
 
 use super::{RealmAuthority, StubConfig, StubStats};
-use crate::io::{Bytes, Durability, MsgClass};
+use crate::io::Bytes;
 use crate::runtime::OutboundBox;
 
 /// ★ THE PACE: how many tiles one tick ships to one gateway — four of 40 KB is 160 KB a tick, 3.2
@@ -190,7 +192,8 @@ pub(crate) fn emit_artifact(
             continue;
         }
         let parts = parts.get_or_insert_with(|| source.artifact_parts());
-        if !want.head_sent {
+        // ★ F8-15a: the head and each part ask the lane first; a want with no room goes on at a later tick.
+        if !want.head_sent & (outbox.bulk_room(*gateway) > 0) {
             push_bulk(
                 &mut outbox,
                 *gateway,
@@ -201,20 +204,21 @@ pub(crate) fn emit_artifact(
             want.head_sent = true;
             stats.artifact_heads_sent += 1;
         }
-        let first = want.parts_sent.min(parts.len());
-        let last = (first + PYRAMID_PARTS_PER_TICK).min(parts.len());
-        for part in &parts[first..last] {
+        let mut next = want.parts_sent.min(parts.len());
+        let last = (next + PYRAMID_PARTS_PER_TICK).min(parts.len());
+        while want.head_sent & (next < last) & (outbox.bulk_room(*gateway) > 0) {
             push_bulk(
                 &mut outbox,
                 *gateway,
                 realm_fence,
                 BulkAudience::Realm(config.realm),
-                part.clone(),
+                parts[next].clone(),
             );
             stats.artifact_pyramid_parts_sent += 1;
+            next += 1;
         }
-        want.parts_sent = last;
-        if last == parts.len() {
+        want.parts_sent = next;
+        if want.head_sent & (next == parts.len()) {
             done.push(*gateway);
         }
     }
@@ -235,8 +239,9 @@ pub(crate) fn emit_artifact(
             }
         }
         // ★ MESSAGE BY MESSAGE within the byte pace: a tile's rows and parts go in order, a deep basin's over several ticks.
+        // ★ F8-15a: and within what the lane toward the gateway takes.
         let (mut tiles, mut sent_bytes) = (0usize, 0usize);
-        while sent_bytes < TILE_BYTES_PER_TICK {
+        while (sent_bytes < TILE_BYTES_PER_TICK) & (outbox.bulk_room(*gateway) > 0) {
             if want.partial.is_empty() {
                 if tiles == TILES_PER_TICK {
                     break;
@@ -273,7 +278,7 @@ pub(crate) fn emit_artifact(
     }
 }
 
-/// One `BulkFor` to a gateway, on the reliable Control lane, ephemeral: a gateway that restarts
+/// One `BulkFor` to a gateway, on the reliable Bulk lane, ephemeral: a gateway that restarts
 /// asks afresh.
 pub(crate) fn push_bulk(
     outbox: &mut OutboundBox,
@@ -288,23 +293,19 @@ pub(crate) fn push_bulk(
         bytes: bytes.to_vec(),
     };
     let encoded = postcard::to_allocvec(&msg).expect("closed wire enums serialize infallibly");
-    outbox.0.push((
-        gateway,
-        MsgClass::Control,
-        crate::io::bytes(encoded),
-        Durability::Ephemeral,
-    ));
+    outbox.push_bulk(gateway, crate::io::bytes(encoded));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::io::{Durability, MsgClass};
     use vd_core::SessionId;
 
-    /// The push: one bulk on the Control lane to the gateway named, ephemeral, with the audience
-    /// and the bytes given.
+    /// The push: one bulk on the Bulk lane to the gateway named, ephemeral, with the audience
+    /// and the bytes given. ★ F8-15a moved it from the lane of the game's words.
     #[test]
-    fn a_bulk_goes_to_the_gateway_on_the_control_lane() {
+    fn a_bulk_goes_to_the_gateway_on_the_bulk_lane() {
         let mut outbox = OutboundBox::default();
         push_bulk(
             &mut outbox,
@@ -323,7 +324,7 @@ mod tests {
         let (to, class, bytes, durability) = &outbox.0[0];
         assert_eq!(
             (*to, *class, *durability),
-            (NodeId(2), MsgClass::Control, Durability::Ephemeral)
+            (NodeId(2), MsgClass::Bulk, Durability::Ephemeral)
         );
         assert_eq!(
             postcard::from_bytes::<ShardToGateway>(bytes).expect("decodes"),

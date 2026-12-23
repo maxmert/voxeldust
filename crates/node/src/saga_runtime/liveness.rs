@@ -9,6 +9,7 @@
 //! is a relationship between budgets, not a property of any one of them.
 
 use super::{PendingReHome, SagaRuntimeRes};
+use std::collections::BTreeSet;
 use vd_core::{Fence, NodeId, UniverseTick};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::saga::LivenessTuning;
@@ -38,18 +39,117 @@ struct UnreachEvidence {
 /// un-marks itself on its next inbound (clear-on-ack). RAM-only: rebuilt EMPTY on rehydrate (the D-6
 /// freeze — a restarted orchestrator confirms nobody dead until fresh post-restart notices re-accrue,
 /// so an orchestrator outage never mass-orphans). The default tuning (`n == 1`) is kill-equivalent.
+///
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c)): IT KNOWS NOTHING ABOUT A NODE WHOSE PROCESS ENDED. The
+/// launcher's word forgets the node here ([`forget`](LivenessTracker::forget)), and no notice about such a node is
+/// recorded, so the tracker holds at most one entry for each configured peer and for each launched shard that runs or
+/// closes (D-PHYS-1 (eeeeeeee): before, each shard that ever ended kept its entry until the orchestrator restarted).
 #[derive(Default)]
 pub(crate) struct LivenessTracker {
     seen: std::collections::BTreeMap<NodeId, UnreachEvidence>,
     tuning: LivenessTuning,
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): each node whose latch was set or cleared since the
+    /// last [`take_changed`](LivenessTracker::take_changed).
+    changed: BTreeSet<NodeId>,
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (b)): each latched node whose reassign horizon's end no
+    /// [`take_changed`](LivenessTracker::take_changed) has named yet, with its anchor, the oldest first.
+    horizons: BTreeSet<(UniverseTick, NodeId)>,
+    /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (i)): this node hears nobody
+    /// ([`judge_own_link`](LivenessTracker::judge_own_link)).
+    hears_nobody: bool,
 }
 
 impl LivenessTracker {
     pub(crate) fn new(tuning: LivenessTuning) -> LivenessTracker {
         LivenessTracker {
-            seen: std::collections::BTreeMap::new(),
             tuning,
+            ..LivenessTracker::default()
         }
+    }
+
+    /// ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (b)): the nodes whose latch was set or cleared since the
+    /// last call (the call clears the set). The realm manager decides the realms of these nodes again at its next
+    /// sweep, so it never passes over all the realms to find a death. ★ F8-14c (§3.117 item 3 (b)): and each node whose
+    /// D-3 `horizon` ended by `now`, once, because an anchor's realm goes only then.
+    ///
+    /// **Example.** The home planet's shard answers no more, and the third notice latches it dead. The next sweep
+    /// decides the home planet's realm again, and no other realm. Where the launcher did not start that shard, the sweep
+    /// 7 seconds after its first notice decides the realm once more, and takes its key.
+    pub(crate) fn take_changed(&mut self, now: UniverseTick, horizon: u64) -> BTreeSet<NodeId> {
+        let mut named = std::mem::take(&mut self.changed);
+        let judges = !self.hears_nobody;
+        let over = |entry: &&(UniverseTick, NodeId)| judges & horizon_over(entry.0, now, horizon);
+        while self.horizons.first().filter(over).is_some() {
+            named.extend(self.horizons.pop_first().map(|(_, node)| node));
+        }
+        named
+    }
+
+    /// `node` is latched dead from now on, with its anchor at `since`: named once now, and once at its horizon's end.
+    fn latched(&mut self, node: NodeId, since: UniverseTick) {
+        let _ = self.changed.insert(node);
+        let _ = self.horizons.insert((since, node));
+    }
+
+    /// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c)): the tracker knows nothing about `node` any more: its
+    /// process ended, by the launcher's word, or it answered. Says whether a latch stood.
+    pub(crate) fn forget(&mut self, node: NodeId) -> bool {
+        let latch = self.seen.remove(&node).and_then(|ev| ev.latched_since);
+        if let Some(since) = latch {
+            let _ = self.horizons.remove(&(since, node));
+        }
+        latch.is_some()
+    }
+
+    /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (i)): WHETHER THIS NODE HEARS NOBODY. `fixed` and
+    /// `launched` are the computers that its clock names at each tick, so each of them that nothing reaches has
+    /// evidence here, and any word of one of them removes its evidence. Where each of them has evidence at one time,
+    /// and there are two or more of them, the fault is this node's own cable: with one computer the two faults look
+    /// alike, and a dead computer must come back. Returns the new state where it changed.
+    ///
+    /// While the state holds, no horizon ends ([`past_reassign_horizon`](LivenessTracker::past_reassign_horizon)). At
+    /// each change of it, each piece of evidence counts from `now`, so a computer whose word comes a little later than
+    /// the first one is not judged by the time of the cut, and each latched node is named again
+    /// ([`take_changed`](LivenessTracker::take_changed)), because the reading of its death changes. The latches stay: a
+    /// latched node takes no crossing and no re-home. The first comparison is enough in a cluster that works.
+    ///
+    /// **Example.** The orchestrator's cable is out for 20 seconds. The planet's computer answers first, and the star
+    /// system's one 3 seconds later. Neither loses its realm. A computer that lost its power in the same time says
+    /// nothing, and 7 seconds after the planet's word it is judged.
+    pub(crate) fn judge_own_link(
+        &mut self,
+        fixed: &[NodeId],
+        launched: &BTreeSet<NodeId>,
+        now: UniverseTick,
+    ) -> Option<bool> {
+        let named = fixed.len() + launched.len();
+        let silent = |node: &NodeId| self.seen.contains_key(node);
+        let hears_nobody = if (named < 2) | (self.seen.len() < named) {
+            false
+        } else {
+            fixed.iter().chain(launched).all(silent)
+        };
+        if hears_nobody == self.hears_nobody {
+            return None;
+        }
+        self.hears_nobody = hears_nobody;
+        for evidence in self.seen.values_mut() {
+            evidence.first_unreachable_tick = now;
+            evidence.latched_since = evidence.latched_since.map(|_| now);
+        }
+        let latched = |(node, evidence): (&NodeId, &UnreachEvidence)| {
+            evidence.latched_since.map(|since| (since, *node))
+        };
+        self.horizons = self.seen.iter().filter_map(latched).collect();
+        self.changed
+            .extend(self.horizons.iter().map(|(_, node)| *node));
+        Some(hears_nobody)
+    }
+
+    /// How many nodes the tracker knows something about, and how many horizons it still waits for (the gate's reading).
+    #[cfg(test)]
+    pub(crate) fn lengths(&self) -> [usize; 2] {
+        [self.seen.len(), self.horizons.len()]
     }
 
     /// A `NodeUnreachable` toward `node` at `now`: EXTEND its consecutive run, or START a fresh run if
@@ -73,7 +173,11 @@ impl LivenessTracker {
         }
         if ev.consecutive >= self.tuning.n_consecutive_unreachable {
             // ★ F8-1: the FIRST latching run's anchor stays (a later run that reaches `n` again keeps it).
-            let _ = ev.latched_since.get_or_insert(ev.first_unreachable_tick);
+            if ev.latched_since.is_none() {
+                let since = ev.first_unreachable_tick;
+                ev.latched_since = Some(since);
+                self.latched(node, since); // ★ F8-9b, F8-14c: a new latch
+            }
         }
     }
 
@@ -81,7 +185,9 @@ impl LivenessTracker {
     /// (the whole entry is removed; idempotent). The clear-on-ack that makes a recoverable blip non-fatal
     /// and un-latches a peer that came back.
     pub(crate) fn record_ack(&mut self, node: NodeId) {
-        self.seen.remove(&node);
+        if self.forget(node) {
+            let _ = self.changed.insert(node); // ★ F8-9b: its latch is cleared
+        }
     }
 
     /// D-3 Strong-AND: is `node` PERSISTENTLY confirmed dead — the MONOTONE latch (set the first tick its
@@ -107,7 +213,8 @@ impl LivenessTracker {
 
     /// ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): whether `now` is STRICTLY past D-3's reassign horizon of
     /// `node`'s latched death — `now > F + horizon`, where F is [`latched_since`](LivenessTracker::latched_since), as
-    /// the reaper's strict `now > lease_expires + max`. `false` where `node` is not latched dead.
+    /// the reaper's strict `now > lease_expires + max`. `false` where `node` is not latched dead, and ★ F8-15a while
+    /// this node hears nobody ([`judge_own_link`](LivenessTracker::judge_own_link)).
     ///
     /// **Example.** The galaxy's shard dies; the first notice comes at tick 1 007 and the latch at tick 1 031. With
     /// the rigs' horizon of 140 ticks the rules may act from tick 1 148.
@@ -117,8 +224,10 @@ impl LivenessTracker {
         now: UniverseTick,
         horizon: u64,
     ) -> bool {
-        self.latched_since(node)
-            .is_some_and(|since| now.0 > since.0.saturating_add(horizon))
+        let passed = self
+            .latched_since(node)
+            .is_some_and(|since| horizon_over(since, now, horizon));
+        passed & !self.hears_nobody
     }
 
     /// ★ F8-2 PART (c) (ruling PH61; the step 1 plan's §3.91 item 3 (c)): THE LAUNCHER'S WORD IS A DEATH. Where the
@@ -127,9 +236,12 @@ impl LivenessTracker {
     /// latch that stands keeps its anchor. A word that was wrong is cleared by the node's next message
     /// ([`record_ack`](LivenessTracker::record_ack)), as each latch is.
     ///
-    /// **Example.** The orchestrator starts again after the cloud's pod went down, and the galaxy's computer died with
-    /// that pod. No message goes to it, so no notice comes. At the next deadline of a hand-over that names it, the
-    /// launcher's word latches it, and from then the hand-over's dead-shard rules act on it.
+    /// **Example.** The orchestrator stops the galaxy's computer, which still closes its store. At the next deadline of
+    /// a hand-over that names it, the launcher's word latches it, and from then the hand-over's dead-shard rules act on it.
+    ///
+    /// ★ AMENDED by F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): `retired` states a node whose stop is
+    /// ordered and whose process still closes. A node whose process ENDED needs no latch: the rules read that word itself
+    /// ([`Deaths`]).
     pub(crate) fn latch_retired(&mut self, node: NodeId, now: UniverseTick, retired: bool) {
         if retired {
             let evidence = self.seen.entry(node).or_insert(UnreachEvidence {
@@ -137,7 +249,10 @@ impl LivenessTracker {
                 first_unreachable_tick: now,
                 latched_since: None,
             });
-            let _ = evidence.latched_since.get_or_insert(now);
+            if evidence.latched_since.is_none() {
+                evidence.latched_since = Some(now);
+                self.latched(node, now); // ★ F8-9b, F8-14c: a new latch
+            }
         }
     }
 
@@ -145,6 +260,39 @@ impl LivenessTracker {
     /// needs a specific confirmation margin — e.g. the CSCALE-1 flap cells at `n = 3` — sets it here).
     pub(crate) fn set_tuning(&mut self, tuning: LivenessTuning) {
         self.tuning = tuning;
+    }
+}
+
+/// Whether `now` is strictly past the reassign `horizon` of a death anchored at `since`: the one test of it, for the rules
+/// that read it and for the tick at which the tracker names the node.
+fn horizon_over(since: UniverseTick, now: UniverseTick, horizon: u64) -> bool {
+    now.0 > since.0.saturating_add(horizon)
+}
+
+/// ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (d)): WHAT A HAND-OVER KNOWS ABOUT A DEATH. The wire gives a
+/// guess with a bound: three notices latch the node, and D-3's horizon later a holder that still runs behind a cut link
+/// has paused its realm. The launcher gives a certainty: this process ended, so it holds nothing and waits for nothing.
+///
+/// **Example.** A player walks into the planet, and the planet's computer crashes. The launcher says so after 60 ms, and
+/// the player goes back to the star system when the hand-over's budget passes. Before, the player waited 7 seconds more.
+pub(crate) struct Deaths<'a> {
+    pub(crate) liveness: &'a LivenessTracker,
+    /// The launcher's certain word: it started this node, and the node's process ended.
+    pub(crate) ended: &'a dyn Fn(NodeId) -> bool,
+    /// D-3's reassign horizon in ticks (0 where the renewals are off).
+    pub(crate) horizon: u64,
+}
+
+impl Deaths<'_> {
+    /// `node` is dead: latched, or its process ended.
+    pub(crate) fn dead(&self, node: NodeId) -> bool {
+        self.liveness.is_latched_dead(node) | (self.ended)(node)
+    }
+
+    /// Nothing of `node` can act any more: its process ended, or the horizon of its latched death passed.
+    pub(crate) fn over(&self, node: NodeId, now: UniverseTick) -> bool {
+        let passed = self.liveness.past_reassign_horizon(node, now, self.horizon);
+        passed | (self.ended)(node)
     }
 }
 

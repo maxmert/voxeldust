@@ -12,6 +12,11 @@ use vd_sim::stub::{RealmAuthority, RealmConfirmedAt, StubConfig, register_stub_s
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::init_tracing();
     let env = EnvConfig::from_process_env();
+    // ★ F8-14b (the step 1 plan's §3.116 item 3 (c)): THE FIRST STEP OF A LAUNCHED SHARD. Its number stands in its own
+    // file before anything slow, so an orchestrator that dies in this moment finds the shard again. A shard that nobody
+    // launched has no such file.
+    let launched = vd_bins::parse_bool_env(&env, vd_bins::launched::LAUNCHED_KEY)?;
+    let own_file = vd_bins::launched::OwnFile::take(launched)?;
     let local = env.node_id("VD_NODE_ID")?;
     // Cloud-ready k3d Slice 2: the footgun preflight + resolved D-3, BEFORE `boot_mesh_and_replay` (the
     // preflight must veto a manual incarnation / ephemeral escape before that resolves the durable M3 boot-
@@ -37,7 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the mesh WITH the sink (durable-before-send gate LIVE), replay retained rows BEFORE build_app. `control`
     // (Arc-wrapped below for the auto-resolver) + `runtime` stay bound for the whole tick loop (dropping either
     // tears down the endpoint / peer-writers).
-    let (transport, control) = vd_bins::boot_mesh_and_replay(&env, runtime.handle(), &trust)?;
+    let (transport, control) =
+        vd_bins::boot_mesh_and_replay(&env, runtime.handle(), &trust, d3.link_idle)?;
     // RLM Step 5a: the shard's OWN lineage coord + its DERIVED ShardProfile, resolved BEFORE build_app.
     // `VD_OWN_COORD` (the real spawner's UN-collapsed RealmPath, Step 5c) preserves a Galaxy/Universe level
     // that `RealmId` would collapse — so a Galaxy shard keeps `signal_relay` (uncorners P9 Signals). ABSENT
@@ -118,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transport,
     );
     let (world, schedule) = node.parts_mut();
-    register_clock_follower(world, schedule);
+    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?);
     // D-3 Slice 5: the proactive self-fence cadence is a NODE-side knob the orchestrator never sees, so
     // its split-brain-safety (armed ⇒ a confirmation channel exists AND the grace spans >= 2 recheck
     // cycles, so a healthy holder never self-fences between on-time replies) is validated HERE at boot —
@@ -481,8 +487,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     // RLM 5f RG-2: a DEMAND-spawned shard (it carries the spawner's VD_INCARNATION_COOKIE) greets its booked
-    // peers so they learn its return connection — its spawn-minted NodeId is reachable without any pre-booked
-    // address (the cloud-portable property). A STATIC shard carries no cookie ⇒ None ⇒ no greeting ⇒
+    // peers, so a gateway that no book told about this shard admits its words. A peer that has something to say
+    // to it asks the orchestrator for its address. A STATIC shard carries no cookie ⇒ None ⇒ no greeting ⇒
     // byte-identical. Inserted via the still-live `world` borrow before the RealmRegions plant below.
     if let Some(presence) = vd_bins::resolve_presence(&env, tick_dt)? {
         world.insert_resource(presence);
@@ -662,7 +668,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // VD_PROBE_ADDR is set (the in-process rigs stay byte-identical until they opt in).
     let health = vd_io_prod::probe::new_health_cell();
     let shutdown_linger = vd_bins::resolve_shutdown_linger(&env)?;
-    let shutdown = vd_bins::install_shutdown_flag_with_health(runtime.handle(), health.clone());
+    // ★ F8-14b: a launched shard also writes "closing" into its own file at that edge, so the launcher leaves it the time
+    // to close its store.
+    let shutdown =
+        vd_bins::install_shutdown_flag_and_say(runtime.handle(), health.clone(), move || {
+            own_file.say_closing();
+        });
     if let Some((probe_addr, probe_tuning)) = vd_bins::resolve_probe(&env)? {
         vd_bins::spawn_probe_server(
             runtime.handle(),

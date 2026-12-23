@@ -17,9 +17,10 @@ use crate::universe_clock::{FollowerClock, SyncOutcome};
 #[derive(Resource, Debug, Default)]
 pub struct FollowerState {
     pub clock: Option<FollowerClock>,
-    /// ★ WHO DRIVES MY CLOCK — the orchestrator, learned from the first `ClockSync`'s sender. The peer
-    /// book asks it where an unbooked node listens; nothing else names the orchestrator to a node.
-    pub source: Option<NodeId>,
+    /// ★ WHO DRIVES THIS NODE'S CLOCK, and who answers the questions of its peer book ([`crate::peer_book`]): the
+    /// orchestrator, by its number in the boot's configuration (F8-15b, ruling PH83; the step 1 plan's §3.119 item 3
+    /// (g)). Before, it was whoever had sent the last clock message. `None`: a rig whose node follows no clock.
+    pub orchestrator: Option<NodeId>,
     /// Backward-slew observations rejected by the clamp.
     pub rejected_backward: u64,
     /// Syncs carrying a different epoch than the one first observed (a wiped or
@@ -30,11 +31,17 @@ pub struct FollowerState {
     /// so the failure is observable rather than log-only (ROB-E2E-1). 0 in any
     /// healthy run.
     pub undecodable: u64,
+    /// The messages on the clock's class that another node than the orchestrator sent. Each one is refused: a clock
+    /// never goes back, so one foreign word would move this node ahead of the universe for good.
+    pub foreign: u64,
 }
 
-/// Install the clock-follower system (shards and gateways).
-pub fn register_clock_follower(world: &mut World, schedule: &mut Schedule) {
-    world.insert_resource(FollowerState::default());
+/// Install the clock-follower system (shards and gateways). `orchestrator` drives the clock of this node.
+pub fn register_clock_follower(world: &mut World, schedule: &mut Schedule, orchestrator: NodeId) {
+    world.insert_resource(FollowerState {
+        orchestrator: Some(orchestrator),
+        ..FollowerState::default()
+    });
     schedule.add_systems(observe_clock_syncs);
 }
 
@@ -50,6 +57,17 @@ fn observe_clock_syncs(
         if *class != MsgClass::Membership {
             continue;
         }
+        if Some(*from) != state.orchestrator {
+            state.foreign += 1;
+            if state.foreign == 1 {
+                tracing::error!(
+                    from = from.0,
+                    "A MESSAGE ON THE CLOCK'S CLASS came from a node that is not the orchestrator. It is refused, and \
+                     so is each later one (counted): the orchestrator alone drives the clock of this node"
+                );
+            }
+            continue;
+        }
         let Ok(InterShardFlow::Directory(DirectoryOp::ClockSync {
             universe_tick,
             epoch,
@@ -59,7 +77,6 @@ fn observe_clock_syncs(
             tracing::error!("undecodable membership-class message");
             continue;
         };
-        state.source = Some(*from);
         match &mut state.clock {
             None => {
                 state.clock = Some(FollowerClock::new(epoch, universe_tick));
@@ -93,6 +110,9 @@ mod tests {
     use bevy_ecs::prelude::World;
     use vd_core::{EpochId, MsgId, NodeId, UniverseTick};
 
+    /// The orchestrator, by its number in the boot's configuration.
+    const ORCH: NodeId = NodeId(1);
+
     fn sync_bytes(tick: u64, epoch: u64) -> Vec<u8> {
         postcard::to_allocvec(&InterShardFlow::Directory(DirectoryOp::ClockSync {
             universe_tick: UniverseTick(tick),
@@ -106,7 +126,7 @@ mod tests {
         world.insert_resource(InboundBox::default());
         world.insert_resource(ClockSample::default());
         let mut schedule = vd_sim::schedule::tick_schedule();
-        register_clock_follower(&mut world, &mut schedule);
+        register_clock_follower(&mut world, &mut schedule, ORCH);
         (world, schedule)
     }
 
@@ -116,24 +136,53 @@ mod tests {
     }
 
     fn wire(class: MsgClass, bytes: Vec<u8>) -> Inbound {
-        Inbound::Wire {
-            from: NodeId(1),
-            class,
-            bytes: bytes.into(),
-        }
+        wire_of(ORCH, class, bytes)
     }
 
+    fn wire_of(from: NodeId, class: MsgClass, bytes: Vec<u8>) -> Inbound {
+        let bytes = bytes.into();
+        Inbound::Wire { from, class, bytes }
+    }
+
+    /// ★ G-CLOCK-SOURCE (F8-15b, ruling PH83; the step 1 plan's §3.119 item 4): THE ORCHESTRATOR ALONE DRIVES A CLOCK.
+    /// A player's program says a time a million ticks ahead, once before the orchestrator's first word and once after
+    /// it, and a planet's computer says garbage on the clock's class. Required: this node stands at the orchestrator's
+    /// time after each of its words and refuses none of them; each foreign word is counted, and no other error is.
+    /// PREDICTED on the code before: FAILS (a clock never goes back, so this node stays a million ticks ahead of the
+    /// universe for good).
+    ///
+    /// **Example.** A player with a changed game client sends one clock message to the gateway. Before, the gateway
+    /// was 14 hours ahead of every star system from then on, and nobody could play over it.
     #[test]
-    fn the_clock_source_is_remembered_from_the_sync_that_drove_it() {
-        // The peer book asks the node that drives the clock; nothing else names the orchestrator.
+    fn g_clock_source_the_orchestrator_alone_drives_a_clock() {
+        const PLAYER: NodeId = NodeId(101);
+        const PLANET: NodeId = NodeId(1_007);
         let (mut world, mut schedule) = rig();
-        assert_eq!(world.resource::<FollowerState>().source, None);
-        observe(
-            &mut world,
-            &mut schedule,
+        let ahead = || wire_of(PLAYER, MsgClass::Membership, sync_bytes(1_000_000, 7));
+        let garbage = wire_of(PLANET, MsgClass::Membership, vec![0xFF, 0x00]);
+        let ticks = [
+            vec![ahead()],
             vec![wire(MsgClass::Membership, sync_bytes(10, 7))],
+            vec![ahead(), garbage],
+            vec![wire(MsgClass::Membership, sync_bytes(11, 7))],
+        ];
+        let stands = ticks.map(|inbound| {
+            observe(&mut world, &mut schedule, inbound);
+            let sample = world.resource::<ClockSample>();
+            (sample.synced, sample.universe_tick.0)
+        });
+        let state = world.resource::<FollowerState>();
+        assert_eq!(
+            (
+                stands,
+                state.foreign,
+                state.rejected_backward,
+                state.undecodable
+            ),
+            ([(false, 0), (true, 10), (true, 10), (true, 11)], 3, 0, 0),
+            "[G-CLOCK-SOURCE] (whether the clock runs, and its time, after each tick; the foreign words; the refused \
+             words of the orchestrator; the words that nobody can read)"
         );
-        assert_eq!(world.resource::<FollowerState>().source, Some(NodeId(1)));
     }
 
     #[test]

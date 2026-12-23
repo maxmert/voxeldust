@@ -50,7 +50,7 @@ use vd_core::{AccountId, EpochId, NodeId, TickId};
 use vd_devproto::{CLIENT_NODE_BASE, DevPortScheme};
 use vd_io_prod::mesh::{MeshConfig, MeshTransport, spawn_mesh};
 use vd_io_prod::runtime::TickPacer;
-use vd_io_prod::trust::ClusterTrust;
+use vd_io_prod::trust::{ClusterTrust, LinkRole};
 use vd_physics::worldgen::UniverseConfig;
 use vd_sim::io::{Inbound, MsgClass, Transport};
 use vd_wire::admin::AdminSnapshot;
@@ -354,7 +354,7 @@ fn a_dot_re_homes_home_to_galaxy_over_the_process_dual_shard_tier() {
     );
 
     // ---- THE CROSSING: a real client logs in; the bounded +Z leg fires the re-home AUTONOMOUSLY ------
-    // Load the launcher's mTLS trust bundle + bind at the client-0 QUIC port the gateway pre-booked
+    // Load the launcher's mTLS trust bundle + bind at the client-0 QUIC port of the slot
     // (`CLIENT_NODE_BASE` → client_quic(0)), then log in on the home shard. The avatar spawns at the
     // home star's centre; the bounded forward flight takes it out of the shell.
     let trust =
@@ -370,14 +370,17 @@ fn a_dot_re_homes_home_to_galaxy_over_the_process_dual_shard_tier() {
     let (transport, control) = spawn_mesh(
         rt.handle(),
         &trust,
-        &MeshConfig::new(
-            NodeId(CLIENT_NODE_BASE),
-            client_bind,
-            client_book,
-            64,
-            0,
-            vd_bins::world_generation(),
-        ),
+        &MeshConfig {
+            role: LinkRole::Client,
+            ..MeshConfig::new(
+                NodeId(CLIENT_NODE_BASE),
+                client_bind,
+                client_book,
+                64,
+                0,
+                vd_bins::world_generation(),
+            )
+        },
         None,
     )
     .expect("client mesh");

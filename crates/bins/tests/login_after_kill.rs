@@ -4,13 +4,16 @@
 //! session. The player starts the window again with the SAME name, so the SAME node id and the SAME
 //! QUIC port come back. The second login MUST land.
 //!
-//! Two facts in this crate make it land, and this gate flies both:
-//!   1. THE CLIENT STAMPS A REAL LAUNCH. Each client process reports a launch stamp that is strictly
-//!      higher than the dead process's, so the transport reads the second window as a NEW process
-//!      (`Inbound::PeerReset { cause: Reincarnated }`) and drops the dead one's buffered frames.
-//!   2. A CLIENT IS A LEARNED PEER, NEVER A BOOKED ONE. No cluster books a client any more, so the
-//!      gateway never DIALS one. A dialed lane would re-dial the second window at the same address
-//!      and replay the dead window's retained frames — an old Welcome, old subscriptions — into it.
+//! Two facts make it land, and this gate flies both (the step 1 plan's §3.118 item 3 (e)):
+//!   1. A CLIENT'S SESSION LIVES EXACTLY AS LONG AS ITS CONNECTION. The gateway hears the end of the dead
+//!      window's connection as one word, `Inbound::PeerReset { cause: ConnectionLost }`, behind that window's
+//!      last frame, and it drops all that it still held for it. The word comes at the latest when the second
+//!      window's connection arrives, because a new connection of one client ends the older one first. Each
+//!      client process also states a launch stamp that is higher than the dead process's, so a late packet of
+//!      the dead window opens nothing.
+//!   2. NOBODY DIALS A CLIENT. It has no address, no cluster books one, and it is answered over the connection
+//!      that it dialed itself. A dialed lane would find the second window at the same address and would send
+//!      the dead window's frames into it: an old Welcome, old subscriptions.
 //!
 //! The cluster is the SAME static single-shard cluster `dev_control_nav` flies.
 //!
@@ -33,9 +36,9 @@ use vd_wire::admin::{AdminSnapshot, GatewayView};
 /// How long a login may take, DERIVED from the cluster's own numbers — never a bare literal.
 ///
 /// Two things must finish before the second window is Active:
-///   1. THE GATEWAY MUST NOTICE THE DEAD ONE. Its lane toward the killed client re-dials with a
-///      backoff and declares the peer unreachable only after `confirm_unreachable_after_retries`
-///      failed replays, each spaced by at most `DEFAULT_REDIAL_BACKOFF_MAX`.
+///   1. THE GATEWAY MUST HEAR THE END OF THE DEAD ONE. The second window's own connection ends the dead
+///      window's one, so it needs one dial of the second window: at most the time between two dials,
+///      `DEFAULT_REDIAL_BACKOFF_MAX`, for each of `DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES` tries.
 ///   2. THE HOME MUST BE READY. That is one boot budget — `DEV.boot_ticks_p99` ticks at
 ///      `DEV.tick_hz`, the same number the gateway and the orchestrator wait on.
 fn login_deadline() -> Duration {

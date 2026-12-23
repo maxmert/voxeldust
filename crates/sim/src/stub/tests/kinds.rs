@@ -1724,6 +1724,370 @@ fn g_stale_hull_16_17_a_first_lease_over_fence_0_and_a_lease_already_held_write_
     );
 }
 
+/// What G-ROW-FOLLOWS reads after one head: the fence in the hull's berth row, the lease that the realm holds, and the
+/// re-stamps so far.
+type RowReading = (Option<Fence>, Option<Fence>, u64);
+
+/// One head of the hull's key in the gates of its berth row: the node that it names (none: the directory has no record of
+/// the key), and its fence.
+type RowHead = (Option<NodeId>, u64);
+
+/// One run of G-ROW-FOLLOWS on a shard of the kind `kind`: System 7 holds the hull's lease at fence 9 with its berth
+/// row at fence 9, and the hull's heads come one a tick. The reading at the start and after each head.
+fn row_follows_run(kind: NodeKind) -> Vec<RowReading> {
+    let (hull, entity) = re_homed_hull();
+    let file = crate::io::mem::MemStore::new();
+    put_stale_row(&file, hull, Fence(9));
+    let mut rig = restarted(kind, hull, Some(&file), true, Some(Fence(9)));
+    let read = |rig: &mut Rig, inbound: Vec<Inbound>| -> RowReading {
+        let sent = rig.tick(inbound);
+        let now = stale_outcome(rig, hull, entity, &sent);
+        let row = now.row.map(|row| {
+            crate::stub::built_store::decode_berth(&row)
+                .expect("the hull's own row reads back")
+                .fence
+        });
+        (row, now.lease, now.restamped)
+    };
+    let heads: [RowHead; 7] = [
+        (Some(OTHER_NODE), 8),
+        (None, 0),
+        (Some(SHARD), 10),
+        (Some(SHARD), 12),
+        (Some(SHARD), 12),
+        (Some(SHARD), 10),
+        (Some(OTHER_NODE), 11),
+    ];
+    let mut readings = vec![read(&mut rig, vec![])];
+    for (node, fence) in heads {
+        readings.push(read(&mut rig, vec![ship_head(entity, node, fence, false)]));
+    }
+    readings
+}
+
+/// ★ G-ROW-FOLLOWS (F8-13; ruling PH83; the step 1 plan's §3.114 gate 8, written before its run; D-PHYS-1 (iiiiiii)):
+/// the hull's berth row takes the fence of each lease that this realm takes, given or raised. System 7 holds the lease
+/// and the row at fence 9.
+/// - A late head of another node at fence 8 changes nothing.
+/// - A head with no record takes the lease; the row stays at 9. This shard's head at fence 10 gives the lease again, and
+///   the row takes 10. This shard's head at fence 12 raises the lease, and the row takes 12.
+/// - The same head again, a late one at fence 10, and a late head of another node at fence 11 change nothing.
+///
+/// On two shard kinds (HR4). Predicted on the scaffold: FAILS at the head that raises the lease (the row stays).
+///
+/// ★ THE HEADS CORRECTED after the second review of F8-13's code (§3.114 item 9 (h), written before its run): the first
+/// form took the lease with the late head of another node at fence 8 and gave it back at fence 6. A key's fences only
+/// grow, so that head is older than the lease that this realm holds, and it must take nothing. Predicted before that
+/// cure: FAILS after the heads of another node at fence 8 and at fence 11 (the lease is gone).
+///
+/// **Example.** A ship stands parked in System 7. Its key's record is lost and given again, and one old answer that names
+/// the galaxy comes late. After them System 7's own file says the fence of the lease that System 7 holds, so System 7's
+/// next restart keeps its ship and no older copy of it.
+#[test]
+fn g_row_follows_the_berth_row_takes_the_fence_of_each_lease_given_or_raised() {
+    let (nine, ten, twelve) = (Some(Fence(9)), Some(Fence(10)), Some(Fence(12)));
+    let wanted: Vec<RowReading> = vec![
+        (nine, nine, 0),
+        (nine, nine, 0),
+        (nine, None, 0),
+        (ten, ten, 1),
+        (twelve, twelve, 2),
+        (twelve, twelve, 2),
+        (twelve, twelve, 2),
+        (twelve, twelve, 2),
+    ];
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        assert_eq!(
+            row_follows_run(kind),
+            wanted,
+            "{name}: (the row's fence, the lease, the re-stamps) at the start; after another node's late head at 8; \
+             after a head with no record; after this shard's heads at 10, 12, 12 and 10; after another node's at 11"
+        );
+    }
+}
+
+/// The rows of a [`LateFile`] that no read shows yet: those staged since its last commit, and its last commit's own.
+#[derive(Default)]
+struct LateRows {
+    staged: Vec<(Vec<u8>, Option<crate::io::Bytes>)>,
+    flying: Vec<(Vec<u8>, Option<crate::io::Bytes>)>,
+}
+
+/// A file whose newest batch is not on the disk yet, as the production store's is right after each commit: a read shows
+/// the rows on the disk alone, and a commit first waits for the batch before it. The newest batch lands at the next
+/// commit, at a flush or at [`LateFile::land`]. Test code only.
+#[derive(Clone, Default)]
+struct LateFile {
+    disk: crate::io::mem::MemStore,
+    late: std::sync::Arc<std::sync::Mutex<LateRows>>,
+}
+
+impl LateFile {
+    /// The newest batch reaches the disk.
+    fn land(&self) {
+        let flying = std::mem::take(&mut self.late.lock().expect("one thread").flying);
+        let mut disk = self.disk.clone();
+        for (key, row) in flying {
+            match row {
+                Some(row) => crate::io::Store::put(&mut disk, &key, &row),
+                None => crate::io::Store::delete(&mut disk, &key),
+            }
+        }
+        crate::io::Store::commit(&mut disk);
+    }
+}
+
+impl crate::io::Store for LateFile {
+    fn put(&mut self, key: &[u8], value: &crate::io::Bytes) {
+        let row = (key.to_vec(), Some(value.clone()));
+        self.late.lock().expect("one thread").staged.push(row);
+    }
+
+    fn delete(&mut self, key: &[u8]) {
+        self.late
+            .lock()
+            .expect("one thread")
+            .staged
+            .push((key.to_vec(), None));
+    }
+
+    fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, crate::io::Bytes)> {
+        crate::io::Store::scan(&self.disk, prefix)
+    }
+
+    fn get(&self, key: &[u8]) -> Option<crate::io::Bytes> {
+        crate::io::Store::get(&self.disk, key)
+    }
+
+    fn range(&self, from: &[u8], to: &[u8], limit: usize) -> Vec<(Vec<u8>, crate::io::Bytes)> {
+        crate::io::Store::range(&self.disk, from, to, limit)
+    }
+
+    fn commit(&mut self) {
+        self.land();
+        let mut late = self.late.lock().expect("one thread");
+        late.flying = std::mem::take(&mut late.staged);
+    }
+
+    fn flush(&mut self) {
+        crate::io::Store::commit(self);
+        self.land();
+    }
+}
+
+/// What [`row_late_run`] reads at its end: the fence in the hull's berth row on the disk, the lease that the realm
+/// holds, whether the hull is on the roster, and the stale copies that the realm released.
+type LateReading = (Option<Fence>, Option<Fence>, bool, u64);
+
+/// One run of G-ROW-OWN-WRITES on a shard of the kind `kind`: System 7 comes back from a file that says fence `row`, it
+/// holds the hull's lease at `lease` (none: the boot's re-plant), and each of `drains` is the hull's heads that come in
+/// one tick. The file's newest batch lands after the last of them.
+fn row_late_run(
+    kind: NodeKind,
+    (row, lease): (u64, Option<Fence>),
+    drains: &[&[RowHead]],
+) -> LateReading {
+    let (hull, entity) = re_homed_hull();
+    let file = LateFile::default();
+    put_stale_row(&file.disk, hull, Fence(row));
+    let mut rig = restarted(kind, hull, Some(&file.disk), true, lease);
+    *rig.world
+        .resource_mut::<crate::stub::exterior::RealmStore>() =
+        crate::stub::exterior::RealmStore(Some(Box::new(file.clone())));
+    let mut sent = rig.tick(vec![]);
+    for heads in drains {
+        let heads = heads
+            .iter()
+            .map(|(node, fence)| ship_head(entity, *node, *fence, false))
+            .collect();
+        sent = rig.tick(heads);
+    }
+    file.land();
+    let now = stale_outcome(&rig, hull, entity, &sent);
+    let fence = now.row.map(|row| {
+        crate::stub::built_store::decode_berth(&row)
+            .expect("the hull's own row reads back")
+            .fence
+    });
+    (fence, now.lease, now.on_roster, now.stale_released)
+}
+
+/// ★ G-ROW-OWN-WRITES (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (a), written before its
+/// run): a realm reads its own last write of a berth row, although its file does not show that write yet (a read of the
+/// store shows only what is on the disk). On two shard kinds (HR4). Four cases:
+/// - (a) row and lease at fence 9; in one drain an old head with no record, this shard's late head at fence 6, and this
+///   shard's head at fence 9: the lease and the row both end at 9;
+/// - (b) the same heads, the last one a tick later, while the first tick's batch is not on the disk: the same end;
+/// - (c) a restart: the row at fence 6 and no lease; in one drain this shard's head at fence 9, then an old head with no
+///   record, then another node's late head at fence 8: System 7 keeps the hull, and the row says 9;
+/// - (d) the same restart; in one drain this shard's head at fence 9, then another node's late head at fence 8 twice:
+///   System 7 keeps the hull AND its lease, and the row says 9.
+///
+/// Predicted before the cure: (a) and (b) end with the lease at 9 and the row at 6; (c) RELEASES the hull and deletes its
+/// row, because the late head at 8 is compared with the 6 on the disk.
+///
+/// ★ THE HEADS CORRECTED after the second review of F8-13's code (§3.114 item 9 (h), written before its run): in (a) to
+/// (c) a head with no record takes the lease, because a late head of another node takes nothing now; (d) is ADDED, the
+/// first form's case (c), where the lease was lost. Predicted before that cure: (a) to (c) PASS, (d) FAILS (no lease).
+///
+/// **Example.** System 7 restarts with a parked ship, and the directory gives it the ship at fence 9. Two old answers
+/// that name the galaxy at fence 8 arrive in the same tick. System 7 wrote "fence 9" a moment ago, so both answers are
+/// old, and the ship stays parked in System 7.
+#[test]
+fn g_row_own_writes_a_realm_reads_its_own_last_write_of_a_berth_row() {
+    let nine = Some(Fence(9));
+    let (gone, here, there): (RowHead, RowHead, RowHead) =
+        ((None, 0), (Some(SHARD), 9), (Some(OTHER_NODE), 8));
+    let old_here: RowHead = (Some(SHARD), 6);
+    let runs = |kind: NodeKind| {
+        [
+            row_late_run(kind, (9, nine), &[&[gone, old_here, here]]),
+            row_late_run(kind, (9, nine), &[&[gone, old_here], &[here]]),
+            row_late_run(kind, (6, None), &[&[here, gone, there]]),
+            row_late_run(kind, (6, None), &[&[here, there, there]]),
+        ]
+    };
+    let system = runs(system_kind());
+    let planet = runs(planet_kind());
+    assert_eq!(
+        system,
+        [
+            (nine, nine, true, 0),
+            (nine, nine, true, 0),
+            (nine, None, true, 0),
+            (nine, nine, true, 0)
+        ],
+        "(the row's fence on the disk, the lease, on the roster, released) in the cases (a) to (d)"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard reads as a star system's shard reads"
+    );
+}
+
+/// What G-BERTH-OWED reads at the end of a run: the fence in the hull's berth row on the disk, the lease that the realm
+/// holds, whether the hull is on the roster, the stale copies that the realm released, and the harness's own check of the
+/// row ([`crate::stub::exterior::rows_follow_leases`]).
+type OwedReading = (Option<Fence>, Option<Fence>, bool, u64, bool);
+
+/// One run of G-BERTH-OWED on a shard of the kind `kind` that runs System 7, with a file or with none: each of `ticks` is
+/// what comes in one tick. The file's newest batch lands after the last of them.
+fn berth_owed_run(kind: NodeKind, with_file: bool, ticks: Vec<Vec<Inbound>>) -> OwedReading {
+    let (hull, entity) = re_homed_hull();
+    let file = LateFile::default();
+    let mut rig = hull_target(kind);
+    *rig.world
+        .resource_mut::<crate::stub::exterior::RealmStore>() = crate::stub::exterior::RealmStore(
+        with_file.then(|| Box::new(file.clone()) as Box<dyn crate::io::Store + Send + Sync>),
+    );
+    let mut sent = Vec::new();
+    for inbound in ticks {
+        sent = rig.tick(inbound);
+    }
+    file.land();
+    let now = stale_outcome(&rig, hull, entity, &sent);
+    let fence = now.row.map(|row| {
+        crate::stub::built_store::decode_berth(&row)
+            .expect("the hull's own row reads back")
+            .fence
+    });
+    (
+        fence,
+        now.lease,
+        now.on_roster,
+        now.stale_released,
+        crate::stub::exterior::rows_follow_leases(rig.world.resource::<ExteriorAuthority>()),
+    )
+}
+
+/// ★ G-BERTH-OWED (F8-13, ADDED after the second review of its code; the step 1 plan's §3.114 item 9 (h), written before
+/// its run): the berth row of a hull that came in is written although the hull's lease is lost before the end of the
+/// drain, and an older stay's row decides nothing about it. On two shard kinds (HR4), with a file and with none (the rows
+/// read `None` there). Each case begins with the hull's arrival at fence 9 (a re-home, then the head that names this
+/// shard):
+/// - (a) in the arrival's drain a late head of another node at fence 8; one tick later this shard's head at fence 9: the
+///   lease and the row at 9;
+/// - (b) in the arrival's drain an old head with no record; one tick later this shard's head at fence 10: the lease and
+///   the row at 10;
+/// - (c) the hull stood here before, at fence 6, with its row, and left at fence 8; the delete of that row is not on the
+///   disk yet. In the drain of its new arrival an old head with no record and then a late head of another node at fence 8:
+///   System 7 keeps the hull. One tick later this shard's head at fence 10: the lease and the row at 10;
+/// - (d) in the arrival's drain a head with no record; one tick later a head that names another node at fence 11: the
+///   directory gave the hull away after this realm held it at fence 9, so System 7 releases its copy;
+/// - (e) one tick after the arrival a head with no record, and then a late copy of the Demote at fence 8 that took the
+///   hull out of System 7 before: System 7 keeps the hull.
+///
+/// Predicted before the cure, with a file: (a) and (b) FAIL (the lease with no row, for this life), (c) FAILS (System 7
+/// RELEASES the hull: the head at 8 is newer than the 6 that the file still shows), (d) FAILS (the copy stays), (e) FAILS
+/// (the late Demote releases the hull). With no file: (d) and (e) FAIL, and (a) to (c) PASS (the lease comes back one tick
+/// later, and there is no row to miss).
+///
+/// **Example.** A ship flies from the galaxy back into System 7. In the same tick System 7 hears two old answers about the
+/// ship. System 7 keeps the ship, and its file says where the ship stands, so a restart of System 7 one minute later finds
+/// the ship at its berth.
+#[test]
+fn g_berth_owed_an_arrival_keeps_its_row_and_its_hull_when_its_lease_is_lost_on_two_shard_kinds() {
+    let (hull, entity) = re_homed_hull();
+    let arrives = |transfer: u128, fence: u64| {
+        hull_re_home_with_head(
+            transfer,
+            entity,
+            Fence(fence),
+            ReHomeState::PoseAndState {
+                pose: hull_pose(),
+                state: hull_bytes(hull),
+            },
+        )
+    };
+    let gone = || ship_head(entity, None, 0, false);
+    let at = |node: NodeId, fence: u64| ship_head(entity, Some(node), fence, false);
+    let demote = || super::late::hull_demote(entity, TransferId(70), Fence(8));
+    let and = |arrival: Vec<Inbound>, more: Vec<Inbound>| [arrival, more].concat();
+    let runs = |kind: NodeKind, with_file: bool| {
+        [
+            vec![
+                and(arrives(71, 9), vec![at(OTHER_NODE, 8)]),
+                vec![at(SHARD, 9)],
+            ],
+            vec![and(arrives(71, 9), vec![gone()]), vec![at(SHARD, 10)]],
+            vec![
+                arrives(69, 6),
+                vec![demote()],
+                and(arrives(71, 9), vec![gone(), at(OTHER_NODE, 8)]),
+                vec![at(SHARD, 10)],
+            ],
+            vec![and(arrives(71, 9), vec![gone()]), vec![at(OTHER_NODE, 11)]],
+            vec![arrives(71, 9), vec![gone(), demote()]],
+        ]
+        .map(|ticks| berth_owed_run(kind, with_file, ticks))
+    };
+    let (nine, ten) = (Some(Fence(9)), Some(Fence(10)));
+    let with_rows = |rows: [Option<Fence>; 3]| {
+        [
+            (rows[0], nine, true, 0, true),
+            (rows[1], ten, true, 0, true),
+            (rows[1], ten, true, 0, true),
+            (None, None, false, 1, true),
+            (rows[2], None, true, 0, true),
+        ]
+    };
+    let system = [runs(system_kind(), true), runs(system_kind(), false)];
+    let planet = [runs(planet_kind(), true), runs(planet_kind(), false)];
+    assert_eq!(
+        system,
+        [with_rows([nine, ten, nine]), with_rows([None; 3])],
+        "(the row's fence on the disk, the lease, on the roster, released, the harness's check) in the cases (a) to (e), \
+         with a file and with none"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard keeps the hull and its row as a star system's shard does"
+    );
+}
+
 /// The rig's file with a count of its commits (F1b's row 18, the step 1 plan's §3.43): each call passes through to the
 /// `MemStore`, and `commit` adds one to the shared count. Test code only.
 #[derive(Clone)]
@@ -1892,6 +2256,79 @@ fn g_stale_hull_18_two_leases_in_one_drain_re_stamp_both_rows_with_one_commit() 
     assert_eq!(
         planet, system,
         "G-IDENTICAL: a planet's shard commits as a star system's shard commits"
+    );
+}
+
+/// ★ G-ONE-COMMIT (F8-13, ADDED after the second review of its code; the step 1 plan's §3.114 item 9 (i), written before
+/// its run; D-PHYS-1 (xxxxxxxx)): hulls that cross in one tick cost the realm's file ONE commit, coming in or going out.
+/// Three hulls come into System 7 in one drain, and later the three leave it in one drain. Each arrival writes its berth
+/// row, each departure deletes its row, and a quiet tick commits nothing. The production store's commit waits until the
+/// batch before it is on the disk, about 4 ms (F1b's G-RESTAMP-WRITE, §3.43), so a commit for each hull made the realm's
+/// tick wait for each hull but the first. On two shard kinds (HR4). Predicted before the cure: FAILS, 3 commits for the
+/// arrivals and 3 for the departures.
+///
+/// **Example.** A fleet of 10 ships jumps out of the galaxy into System 7 in one tick. System 7 writes the 10 berths in
+/// one batch, and every player in System 7 plays on. Before the cure its tick waited about 36 ms for the disk.
+#[test]
+fn g_one_commit_hulls_that_cross_in_one_tick_cost_the_file_one_commit_on_two_shard_kinds() {
+    let hulls: Vec<EntityId> = (1..=3)
+        .map(|n| EntityId::pack(EntityKind::Ship, 1, n, 0))
+        .collect();
+    let run = |kind: NodeKind| {
+        let file = CountingFile::new();
+        let mut rig = hull_target(kind);
+        *rig.world
+            .resource_mut::<crate::stub::exterior::RealmStore>() =
+            crate::stub::exterior::RealmStore(Some(Box::new(file.clone())));
+        let mut commits = Vec::new();
+        let mut step = |rig: &mut Rig, inbound: Vec<Inbound>| {
+            let before = file.commits();
+            let _ = rig.tick(inbound);
+            commits.push((file.commits() - before, berth_rows(rig).len()));
+        };
+        step(&mut rig, vec![]);
+        let arrivals = hulls
+            .iter()
+            .zip(0u32..)
+            .flat_map(|(entity, n)| {
+                let pose = StampedPose::at_rest(
+                    config().frame,
+                    DVec3::new(300.0, 100.0 * f64::from(n), 0.0),
+                    UniverseTick(98),
+                );
+                hull_re_home_with_head(
+                    71 + u128::from(n),
+                    *entity,
+                    Fence(9),
+                    ReHomeState::PoseAndState {
+                        pose,
+                        state: hull_bytes(RealmId::Ship(*entity)),
+                    },
+                )
+            })
+            .collect();
+        step(&mut rig, arrivals);
+        step(&mut rig, vec![]);
+        let departures = hulls
+            .iter()
+            .zip(81u128..)
+            .map(|(entity, n)| super::late::hull_demote(*entity, TransferId(n), Fence(10)))
+            .collect();
+        step(&mut rig, departures);
+        step(&mut rig, vec![]);
+        commits
+    };
+    let system = run(system_kind());
+    let planet = run(planet_kind());
+    assert_eq!(
+        system,
+        vec![(0, 0), (1, 3), (0, 3), (1, 0), (0, 0)],
+        "(the commits of the file in the tick, the berth rows after it): a quiet tick, three hulls in, a quiet tick, \
+         three hulls out, a quiet tick"
+    );
+    assert_eq!(
+        planet, system,
+        "G-IDENTICAL: a planet's shard commits as a star system's shard does"
     );
 }
 

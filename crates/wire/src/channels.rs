@@ -306,6 +306,9 @@ pub enum ServerControlMsg {
     /// from the content and is identical across every part of one sky, so parts of two different skies
     /// cannot be spliced. A catalogue is drawn only once complete — never half a sky.
     ///
+    /// ★ On the Bulk class since F8-15a (ruling PH83): the stars wait for the line, and no word of the game waits for
+    /// them.
+    ///
     /// Appended trailing variant (postcard additive rule).
     StarCatalogue {
         generation: u64,
@@ -359,10 +362,11 @@ pub enum ServerControlMsg {
         half: WorldHalf,
     },
     /// ★ ONE PART OF A REALM'S ARTIFACT (slice 8c stage C4c): the gateway's relay of a shard's
-    /// `ShardToGateway::BulkFor` bytes to one named session — a [`BulkMsg`] the client decodes (the
-    /// head, a pyramid level's part, or a tile); the gateway never decodes it. On the Control class
-    /// with the sky's pacing, until the diff lane (slice 10) builds the client's bulk receiver and
-    /// the parts move to `MsgClass::Bulk` (ledgered). APPENDED (discriminant 19, minor 32).
+    /// `ShardToGateway::BulkFor` bytes to one named session — a [`BulkMsg`] the client decodes (the head, a pyramid
+    /// level's part, or a tile); the gateway never decodes it. ★ On the Bulk class since F8-15a (ruling PH83; before,
+    /// on the Control class): the ground waits for the line, and no word of the game waits for it. So a part and a word
+    /// keep no order between them: a part can come before the row of its realm, and after the row left. APPENDED
+    /// (discriminant 19, minor 32).
     ArtifactPart {
         bytes: Vec<u8>,
     },
@@ -606,6 +610,30 @@ pub enum BulkMsg {
         parts: u32,
         bytes: Vec<u8>,
     },
+}
+
+impl BulkMsg {
+    /// Whose ground, blocks or weather this message is; `None` for a blob, which names no realm (F8-15a, ruling PH83).
+    ///
+    /// **Example.** A part of a tile of the home planet names the home planet.
+    #[must_use]
+    pub fn realm(&self) -> Option<RealmId> {
+        match self {
+            BulkMsg::Blob { .. } => None,
+            BulkMsg::WeatherStatement(statement) => Some(statement.realm),
+            BulkMsg::ChunkRows { realm, .. }
+            | BulkMsg::ChunkManifest { realm, .. }
+            | BulkMsg::ArtifactHead { realm, .. }
+            | BulkMsg::ArtifactPyramid { realm, .. }
+            | BulkMsg::ArtifactTile { realm, .. }
+            | BulkMsg::ArtifactCoast { realm, .. }
+            | BulkMsg::FineTilePart { realm, .. }
+            | BulkMsg::ArtifactWind { realm, .. }
+            | BulkMsg::ArtifactLakes { realm, .. }
+            | BulkMsg::ArtifactRecordPart { realm, .. }
+            | BulkMsg::PlantsPart { realm, .. } => Some(*realm),
+        }
+    }
 }
 
 /// ★ ONE WEATHER STEP OF A REALM'S BODY (ruling B147 WA1; the weather design §4.1–§4.2).
@@ -1049,16 +1077,83 @@ pub fn partition_entities(entities: &[EntitySnap], budget_bytes: usize) -> Vec<V
     partition_rows(entities, budget_bytes, SNAPSHOT_HEADER_BUDGET)
 }
 
-/// Split a shard's authored REALM placements into datagram-sized chunks — the [`RealmSnapshotDatagram`]
-/// twin of [`partition_entities`] (D-45(a) FA-2c), sharing the SAME greedy MTU budget so a realm feed
-/// never exceeds the datagram MTU (audit GW-1). EMPTY in ⇒ EMPTY out (a walk-scale shard authors no
-/// moving child ⇒ no realm datagram is ever sent).
-#[must_use]
-pub fn partition_realms(realms: &[RealmSnap], budget_bytes: usize) -> Vec<Vec<RealmSnap>> {
+/// Split REALM placements into datagram-sized chunks — the [`RealmSnapshotDatagram`] twin of
+/// [`partition_entities`] (D-45(a) FA-2c), sharing the SAME greedy MTU budget so a realm feed
+/// never exceeds the datagram MTU (audit GW-1). EMPTY in ⇒ EMPTY out.
+///
+/// ★ THE SPECIFICATION of [`realm_datagram_tails`] since the physics track's F8-15c: the gateway cuts the encoded rows,
+/// and a test compares each datagram with the one that this cut makes.
+#[cfg(test)]
+fn partition_realms(realms: &[RealmSnap], budget_bytes: usize) -> Vec<Vec<RealmSnap>> {
     partition_rows(realms, budget_bytes, SNAPSHOT_HEADER_BUDGET)
 }
 
-/// Split a window frame's authored rows into the parts of one tick — [`partition_realms`] under the
+/// The first fields of a [`RealmSnapshotDatagram`]: what each session's frame says for itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct RealmDatagramHead {
+    pub sub: SubId,
+    pub frame_id: u64,
+    pub source_tick: TickId,
+    pub universe_tick: UniverseTick,
+    pub origin_epoch: u64,
+}
+
+impl RealmDatagramHead {
+    /// One [`RealmSnapshotDatagram`] as it goes to the client: this head, then one of [`realm_datagram_tails`].
+    #[must_use]
+    pub fn with_tail(&self, tail: &[u8]) -> Vec<u8> {
+        let bytes = Vec::with_capacity(SNAPSHOT_HEADER_BUDGET + tail.len());
+        let mut bytes = encoded_onto(self, bytes);
+        bytes.extend_from_slice(tail);
+        bytes
+    }
+}
+
+/// ★ ONE PICTURE'S REALM ROWS, EACH ONE ENCODED ONCE (the physics track's F8-15c, ruling PH83; the step 1 plan's §3.120
+/// item 3 (f)): the last two fields of each [`RealmSnapshotDatagram`] of one tick, the sky anchor and a chunk of the
+/// rows, each datagram within `budget_bytes`. A tail names no session, so the sessions that see the same picture share
+/// it.
+///
+/// Before, the gateway encoded each row of each session two times: once to measure it, once to send it.
+///
+/// **Example.** 1 000 players stand on the home planet: the rows of its star system are encoded once a tick, and each
+/// player's datagram is a head of some bytes and a copy.
+///
+/// No row and no anchor make no datagram. A picture with an anchor and no row makes one, because a pilot alone in a
+/// hull must still be told where the galaxy is.
+#[must_use]
+pub fn realm_datagram_tails(
+    sky_anchor: Option<&StampedPose>,
+    realms: &mut dyn Iterator<Item = RealmSnap>,
+    budget_bytes: usize,
+) -> Vec<Vec<u8>> {
+    let mut rows = Vec::new();
+    let mut ends = vec![0usize];
+    for realm in realms {
+        rows = encoded_onto(&realm, rows);
+        ends.push(rows.len());
+    }
+    let sizes: Vec<usize> = ends.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut chunks = chunk_boundaries(&sizes, budget_bytes, SNAPSHOT_HEADER_BUDGET);
+    if chunks.is_empty() & sky_anchor.is_some() {
+        chunks.push((0, 0));
+    }
+    let head = encoded_onto(&sky_anchor, Vec::new());
+    chunks
+        .into_iter()
+        .map(|(start, end)| {
+            let tail = encoded_onto(&((end - start) as u64), head.clone());
+            [&tail, &rows[ends[start]..ends[end]]].concat()
+        })
+        .collect()
+}
+
+/// `value` encoded behind the bytes that `onto` holds already. A closed type of this crate encodes infallibly.
+fn encoded_onto<T: Serialize>(value: &T, onto: Vec<u8>) -> Vec<u8> {
+    postcard::to_extend(value, onto).expect("a closed wire type encodes into a growing buffer")
+}
+
+/// Split a window frame's authored rows into the parts of one tick — the cut of [`realm_datagram_tails`] under the
 /// window frame part's own header ([`WINDOW_FRAME_HEADER_BUDGET`]), so each part, with its hop and
 /// its place in the tick, encodes within the datagram budget. EMPTY in ⇒ EMPTY out; the shard still
 /// sends one part with no rows, because the stamp itself is what the composer aligns chains on.
@@ -1909,6 +2004,9 @@ mod tests {
             ),
         ];
         for (msg, index) in bulk {
+            // Each of them names its realm; the blob, the first one, names none.
+            let realm = (index > 0).then_some(RealmId::Planet(7));
+            assert_eq!(msg.realm(), realm, "{msg:?}");
             let bytes = postcard::to_allocvec(&msg).expect("encode");
             assert_eq!(bytes[0], index, "{msg:?} sits at its declared index");
             assert_eq!(
@@ -2353,6 +2451,59 @@ mod tests {
         }
         assert_eq!(seen, realms.iter().map(|s| s.realm).collect::<Vec<_>>());
         assert_eq!(partition_realms(&realms, 100_000).len(), 1);
+    }
+
+    /// ★ THE CUT OF THE ENCODED ROWS IS THE CUT OF THE ROWS (the physics track's F8-15c): each datagram, made of a
+    /// session's head and a shared tail, is byte for byte the encoded [`RealmSnapshotDatagram`] of the same chunk.
+    #[test]
+    fn a_head_and_a_shared_tail_are_the_encoded_datagram() {
+        let at = UniverseTick(1_234_567);
+        let anchor = vd_core::pose::StampedPose::at_rest(
+            vd_core::pose::FrameRef::GalaxySpace { galaxy_seed: 9 },
+            DVec3::new(1.0e9, -2.0, 0.5),
+            at,
+        );
+        let realms: Vec<RealmSnap> = (0u32..200).map(realm_snap).collect();
+        for (count, budget, sky_anchor) in [
+            (0, 1_200, None),
+            (0, 1_200, Some(anchor)),
+            (1, 1_200, None),
+            (1, 1, Some(anchor)),
+            (40, 300, None),
+            (200, CONSERVATIVE_DATAGRAM_BUDGET, Some(anchor)),
+        ] {
+            let rows = &realms[..count];
+            let head = RealmDatagramHead {
+                sub: SubId(0),
+                frame_id: 300,
+                source_tick: TickId(70_000),
+                universe_tick: at,
+                origin_epoch: 3,
+            };
+            let mut chunks = partition_realms(rows, budget);
+            if rows.is_empty() & sky_anchor.is_some() {
+                chunks.push(Vec::new());
+            }
+            let whole: Vec<Vec<u8>> = chunks
+                .into_iter()
+                .map(|realms| {
+                    let datagram = RealmSnapshotDatagram {
+                        sub: head.sub,
+                        frame_id: head.frame_id,
+                        source_tick: head.source_tick,
+                        universe_tick: head.universe_tick,
+                        origin_epoch: head.origin_epoch,
+                        sky_anchor,
+                        realms,
+                    };
+                    postcard::to_allocvec(&datagram).expect("encodes")
+                })
+                .collect();
+            let tails =
+                realm_datagram_tails(sky_anchor.as_ref(), &mut rows.iter().copied(), budget);
+            let made: Vec<Vec<u8>> = tails.iter().map(|tail| head.with_tail(tail)).collect();
+            assert_eq!(made, whole, "{count} rows under {budget} bytes");
+        }
     }
 
     /// One window frame part with EVERY header field at its widest postcard encoding: maximal

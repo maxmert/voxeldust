@@ -7,9 +7,9 @@
 //!
 //! What it measures: the END-TO-END delivered-snapshot latency (enqueue -> receiver drain), on ONE monotonic
 //! clock (same process, loopback — no cross-host skew), while a sustained reliable `MsgClass::Saga` burst runs
-//! on the same per-peer lane. The transport routes ALL classes to a peer through ONE FIFO `peer_writer`, so
-//! this latency reflects the REAL, user-observed cost of bulk contention (both app-lane and wire), not an
-//! idealized stream/datagram-independence microbench.
+//! toward the same peer. Since F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (c)) each reliable class has its
+//! own task and its own queue, and the link's task sends the datagrams: so this latency is what the shared connection
+//! and the shared machine cost, and no longer a wait behind the burst in one queue.
 //!
 //! Determinism / non-flakiness (mirrors the SPIKE-2a release-gate discipline): gate on p99 (a robust tail,
 //! not max/mean); discard warmup snapshots (handshake / CC slow-start / cold code); a delivery-RATIO floor
@@ -48,9 +48,8 @@ struct LatencyShape {
     /// Bulk reliable frame size — the burst is `MsgClass::Saga` (reliable → ordered uni-stream + ack lane),
     /// pushed to saturate the shared connection for the whole window.
     bulk_frame_bytes: usize,
-    /// Leave the lane a drain margin at the END of each tick so the peer_writer clears a slot for the next
-    /// snapshot (the single per-peer FIFO lane is shared; without a margin the snapshot is perpetually shed —
-    /// which would measure lane starvation, a SEPARATE property from delivered-latency).
+    /// The burst pauses at the END of each tick. Before F8-15a the snapshot shared one queue with the burst, and
+    /// without a pause each snapshot was shed. The shape stays, so that the readings of both forms compare.
     tick_drain_margin: Duration,
     /// Delivery-ratio floor as an exact integer fraction (num/den): delivered_measured * den >= measured * num.
     min_delivered_num: usize,
@@ -236,8 +235,7 @@ fn snapshot_datagram_p99_stays_timely_under_a_bulk_reliable_burst() {
         }
 
         // Saturate the connection with bulk for MOST of the tick, then stop early (tick_drain_margin) and drain
-        // only — so the peer_writer clears a lane slot for the NEXT snapshot. Keeps the wire busy the whole
-        // window (reliable_acked climbs) without perpetually starving the snapshot of a lane slot.
+        // only. The wire stays busy the whole window (reliable_acked climbs).
         let bulk_until = next_tick.saturating_duration_since(Instant::now());
         let bulk_deadline = Instant::now() + bulk_until.saturating_sub(shape.tick_drain_margin);
         while Instant::now() < bulk_deadline {
@@ -248,7 +246,7 @@ fn snapshot_datagram_p99_stays_timely_under_a_bulk_reliable_burst() {
             }
             drain_snapshots(&mut receiver, &mut recv);
         }
-        // Drain-only margin: no bulk pushed, peer_writer clears the lane for the next snapshot.
+        // Drain-only margin: no bulk is pushed.
         while Instant::now() < next_tick {
             drain_snapshots(&mut receiver, &mut recv);
             std::thread::sleep(Duration::from_micros(200));

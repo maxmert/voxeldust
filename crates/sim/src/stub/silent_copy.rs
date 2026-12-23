@@ -5,7 +5,7 @@
 //! head with no record ends it as a log-out ends it, and a head with a record holds its next ask to the first beat past
 //! the session row's own reassign deadline.
 //!
-//! Owns: which copy is silent ([`is_silent`]), the asks at a renewal beat ([`silent_session_reads`]), and the answer
+//! Owns: which copy is silent ([`is_silent`]), its ask at a renewal beat ([`ask_at_beat`]), and the answer
 //! ([`on_session_head`]).
 //!
 //! Does NOT own: the end of a copy once it is departing (`realm_head::pending_grant_op` revokes its lease, and F6-2's
@@ -45,34 +45,28 @@ pub(crate) fn is_silent(
         & !dot.stick_is_held(now, life)
 }
 
-/// ★ THE ASKS AT A RENEWAL BEAT (§3.101 item 3 (a)): each silent copy that is due (its schedule at or before `now`)
-/// asks for its session's head, and its next ask moves one tick on, so a lost answer is asked again at the next beat.
-/// Counted by `session_heads_asked`. One pass over the copies at the beat that already walks them for their renewals.
+/// ★ THE ASK AT A RENEWAL BEAT (§3.101 item 3 (a)): a silent copy that is due (its schedule at or before `now`) asks
+/// for its session's head, and its next ask moves one tick on, so a lost answer is asked again at the next beat.
+/// Counted by `session_heads_asked`. ★ F8-13 (ruling PH83; the step 1 plan's §3.114 part (c)): one copy's question; the
+/// beat's one pass over the book asks it (`crate::stub::beat`).
 ///
 /// **Example.** A player's link to the planet's shard is cut. At the next beat the player's copy asks once; the answer
 /// names the gateway, so the copy waits until the session row's deadline before it asks again.
-pub(crate) fn silent_session_reads(
-    dots: &mut crate::stub::CopyBook,
+pub(crate) fn ask_at_beat(
+    session: SessionId,
+    dot: &mut Dot,
     in_flight: &RequestInFlight,
-    config: &StubConfig,
     now: TickId,
-    stats: &mut StubStats,
-) -> Vec<DirectoryOp> {
-    let life = stick_life_ticks(config);
-    let reads: Vec<DirectoryOp> = dots
-        .iter_mut()
-        .filter(|(_, dot)| {
-            is_silent(dot, in_flight, now, life, config.orchestrator) & (now >= dot.session_ask_at)
-        })
-        .map(|(session, dot)| {
-            dot.session_ask_at = TickId(now.0.saturating_add(1));
-            DirectoryOp::HeadRead {
-                key: DirectoryKey::Session(*session),
-            }
-        })
-        .collect();
-    stats.session_heads_asked += reads.len() as u64;
-    reads
+    life: u64,
+    orchestrator: NodeId,
+) -> Option<DirectoryOp> {
+    let asks = is_silent(dot, in_flight, now, life, orchestrator) & (now >= dot.session_ask_at);
+    asks.then(|| {
+        dot.session_ask_at = TickId(now.0.saturating_add(1));
+        DirectoryOp::HeadRead {
+            key: DirectoryKey::Session(session),
+        }
+    })
 }
 
 /// ★ THE ANSWER TO A SILENT COPY'S ASK (§3.101 item 3 (a)): the head `record` of the session `session`. A copy that is

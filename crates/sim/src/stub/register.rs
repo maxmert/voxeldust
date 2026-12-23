@@ -386,6 +386,9 @@ type VuAoiInbound<'w> = (
         // ★ F8-5, part (d) (ruling PH69; the step 1 plan's §3.99 item 4): the reach this realm stated, forgotten at the
         // apply of a lineage so that the new parent gets it.
         ResMut<'w, crate::stub::reach::StatedReach>,
+        // ★ F8-13 (the step 1 plan's §3.114 item 9 (b)): the picture this realm sent up, forgotten there for the same
+        // reason.
+        ResMut<'w, RelayShip>,
     ),
 );
 
@@ -401,6 +404,7 @@ fn took_child_facts(
     bytes: &[u8],
     from: vd_core::ids::NodeId,
     own_realm: vd_core::pose::RealmId,
+    own_coord: &vd_core::realm_coord::RealmCoord,
     integrates: bool,
     child_nodes: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::ids::NodeId>,
     driven: &mut crate::stub::drive::DrivenChildren,
@@ -411,9 +415,9 @@ fn took_child_facts(
     match postcard::from_bytes::<InterShardFlow>(bytes) {
         Ok(InterShardFlow::ChildFacts(cf)) => {
             // The ruler switch, slice 3: a child that states its facts has heard its lineage. ★ F8-5, part (b): only
-            // where its coord names this realm as its parent (a misrouted statement proves it did not hear).
+            // where its coord names this realm as its parent, by its whole lineage (F8-14a).
             let child = cf.child.lowered();
-            crate::stub::lineage::heard_by(&cf.child, own_realm, owed);
+            crate::stub::lineage::heard_by(&cf.child, own_coord, owed);
             crate::stub::drive::on_child_facts(
                 cf,
                 from,
@@ -428,7 +432,7 @@ fn took_child_facts(
         }
         // ★ THE REACH (2026-09-04): a child states how far it is seen; the table re-bands it.
         Ok(InterShardFlow::ReachStated(rs)) => {
-            crate::stub::lineage::heard_by(&rs.child, own_realm, owed);
+            crate::stub::lineage::heard_by(&rs.child, own_coord, owed);
             crate::stub::reach::on_reach_stated(rs, from, own_realm, child_nodes, regions, stats);
             true
         }
@@ -551,6 +555,7 @@ pub(crate) fn process_inbound(
             charters,
             mut told_row,
             mut stated_reach,
+            mut relay_ship,
         ),
     ) = vu_aoi;
     let (mut in_flight, mut progress, mut holds, mut pending_flushes) = crossing;
@@ -618,6 +623,7 @@ pub(crate) fn process_inbound(
                     bytes,
                     *from,
                     config.realm,
+                    &config.own_coord,
                     integrates_children(&identity),
                     &child_nodes.0,
                     driven.integrator_mut(),
@@ -662,6 +668,7 @@ pub(crate) fn process_inbound(
                     owed: &mut owed,
                     pending: &mut pending_lineage,
                     reach: &mut stated_reach,
+                    relay: &mut relay_ship,
                 },
                 crate::stub::exterior::ChildTables {
                     aoi: &mut aoi_rows,
@@ -696,9 +703,8 @@ pub(crate) fn process_inbound(
             // Membership (clock sync) is consumed by the node-level follower system;
             // Snapshot / RealmSnapshot are gateway→client render datagrams and never target a shard.
             MsgClass::Membership | MsgClass::Snapshot | MsgClass::RealmSnapshot => {}
-            // THE BULK LANE (the voxel foundation, slice 4 plant; R-3) is the GATEWAY→CLIENT class
-            // of the chunk rows. A shard states its rows to the gateway as `ShardToGateway::BulkFor`
-            // on the Control class and never sends or receives bytes on this class at all. Bytes on
+            // THE BULK LANE (the voxel foundation, slice 4 plant; R-3). A shard sends its ground to a
+            // gateway on it (`ShardToGateway::BulkFor`, ★ F8-15a) and never receives on it. Bytes on
             // it arriving here are a mis-route or a peer ahead of this build: COUNTED, never decoded.
             MsgClass::Bulk => stats.bulk_unrouted += 1,
             // The up-lanes' carrier. A malformed / mis-classed payload — and a frame of any
@@ -744,7 +750,7 @@ pub(crate) fn process_inbound(
                         cl,
                         clock.local_tick,
                         *from,
-                        (&child_nodes, &owed),
+                        (&child_nodes, &mut owed),
                         &mut stats,
                         &mut outbox,
                     );

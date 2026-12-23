@@ -314,8 +314,8 @@ pub struct RenderHandles {
     /// not on every frame; the headless capture assembles it on every frame whatever this says,
     /// because its picture carries its own frame's stamp.
     pub stamp_period_s: f64,
-    /// Liveness flag the core thread flips false when its loop EXITS (gateway Close /
-    /// panic). The window emits `AppExit` when it sees false — bidirectional shutdown.
+    /// Liveness flag the core thread flips false when its loop EXITS (gateway Close / a link that ended / panic). The
+    /// app ends when it sees false; a window that has the cause to tell stays with it ([`close_or_say_why`]).
     pub core_alive: Arc<AtomicBool>,
     /// The shared monotonic epoch the core anchored its render clock on (so this
     /// thread computes the display cursor in the same timeline).
@@ -364,6 +364,22 @@ struct Net {
     stamp_reads: Arc<AtomicU64>,
     core_alive: Arc<AtomicBool>,
     started_at: Instant,
+}
+
+impl Net {
+    /// Whether the core's loop runs. The core publishes its last snapshot before it lowers the flag, so whoever reads
+    /// `false` here reads that snapshot after it.
+    fn core_runs(&self) -> bool {
+        self.core_alive.load(Ordering::Acquire)
+    }
+
+    /// Why the session ended, for the player ([`RenderSnapshot::closing_words`]); `None` while the core runs.
+    fn closing_words(&self) -> Option<String> {
+        if self.core_runs() {
+            return None;
+        }
+        self.snapshot.load().closing_words()
+    }
 }
 
 /// The LOCAL first-person camera state (turns immediately on mouse-look; the entity
@@ -2090,7 +2106,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             )
                 .chain(),
         )
-        .add_systems(Update, (input_system, cursor_grab, exit_when_core_stops))
+        .add_systems(Update, (input_system, cursor_grab, close_or_say_why))
         // ★ THE FRAME CAP (the player's setting, 60 by default): the frame's last system.
         .insert_resource(FrameCap::from_env())
         .add_systems(Last, cap_frame_rate)
@@ -2568,8 +2584,10 @@ fn input_system(
 /// can click away or close the window) and a left-click RE-GRABS it (locked + hidden). The
 /// window starts locked (set in `WindowPlugin`), so mouse-look has unbounded delta from the
 /// first frame and never sticks at the window edge. `Single` silently skips the system if the
-/// window is gone (shutdown) — no panic.
+/// window is gone (shutdown) — no panic. A session that ended lets the cursor go for good, so the player can close
+/// the window ([`close_or_say_why`]).
 fn cursor_grab(
+    net: Res<Net>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
@@ -2579,7 +2597,7 @@ fn cursor_grab(
         return;
     }
     let mut cursor = cursor.into_inner();
-    if keys.just_pressed(KeyCode::Escape) {
+    if !net.core_runs() | keys.just_pressed(KeyCode::Escape) {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     } else if buttons.just_pressed(MouseButton::Left) {
@@ -3582,6 +3600,7 @@ fn hud_primary(
     draw_loading(ctx, terrain.as_deref());
     draw_hud(ctx, &net);
     draw_pilot_panel(ctx, &net, &camera, &keys);
+    draw_closing_words(ctx, &net);
     Ok(())
 }
 
@@ -3796,14 +3815,57 @@ fn stamp_lines(t: &vd_devproto::DevTerrainStamp) -> Vec<String> {
     ]
 }
 
-/// Close the window when the core loop has stopped — a gateway `Close` drove the session
-/// to `Closed`, or the worker thread died/panicked (its drop-guard flips `core_alive`).
-/// The worker->window half of the bidirectional shutdown, so a server-initiated
-/// disconnect tears the window down instead of leaving a frozen zombie window.
+/// End the headless capture when the core loop has stopped — a gateway `Close` drove the session
+/// to `Closed`, the link to the gateway ended, or the worker thread died/panicked (its drop-guard
+/// flips `core_alive`). The worker->app half of the bidirectional shutdown: nobody looks at this app,
+/// and its log holds the cause.
 fn exit_when_core_stops(net: Res<Net>, mut exit: MessageWriter<AppExit>) {
-    if !net.core_alive.load(Ordering::Relaxed) {
+    if !net.core_runs() {
         exit.write(AppExit::Success);
     }
+}
+
+/// ★ THE WINDOW CLOSES OR SAYS WHY (ruling PH83; the step 1 plan's §3.118 item 3 (p)): when the core loop has stopped,
+/// the window ends where the player left and where the core died with nothing to tell. Where the gateway or the link
+/// ended the session, the last picture stays with the cause ([`draw_closing_words`]) until the player closes it.
+///
+/// **Example.** The gateway's computer loses its power while a player walks on a moon. Before, the window vanished five
+/// to twenty seconds later, as if the game had crashed. Now the moon stays on the screen under the words "the
+/// connection to the gateway ended; log in again to come back".
+fn close_or_say_why(net: Res<Net>, mut exit: MessageWriter<AppExit>) {
+    if !net.core_runs() & net.closing_words().is_none() {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Draw why the session ended ([`close_or_say_why`]): a dark layer over the last picture, over every other panel.
+fn draw_closing_words(ctx: &egui::Context, net: &Net) {
+    let Some(words) = net.closing_words() else {
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("vd_closing_words"),
+    ));
+    let screen = ctx.viewport_rect();
+    painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(200));
+    let bright = egui::Color32::from_gray(225);
+    let galley = painter.layout(
+        words,
+        egui::FontId::proportional(24.0),
+        bright,
+        screen.width() * 0.8,
+    );
+    let size = galley.size();
+    let corner = screen.center() - egui::vec2(size.x * 0.5, size.y + 8.0);
+    painter.galley(corner, galley, bright);
+    painter.text(
+        screen.center() + egui::vec2(0.0, 24.0),
+        egui::Align2::CENTER_CENTER,
+        "Close the window to end the game.",
+        egui::FontId::proportional(14.0),
+        egui::Color32::from_gray(160),
+    );
 }
 
 /// A player-facing label for the client lifecycle phase.
@@ -4849,7 +4911,7 @@ fn receive_image_from_buffer(
 #[cfg(test)]
 mod frame_moment_tests {
     use super::*;
-    use vd_client::net::ClientPhase;
+    use vd_client::net::{ClientPhase, CloseCause};
     use vd_client::realm_scene::RealmScene;
     use vd_client::render_clock::RenderClock;
     use vd_client::tuning::ClientInterpTuning;
@@ -4902,6 +4964,45 @@ mod frame_moment_tests {
             core_alive: Arc::new(AtomicBool::new(true)),
             started_at: Instant::now(),
         }
+    }
+
+    /// ★ G-WINDOW-SAYS-WHY (ruling PH83; the step 1 plan's §3.118 item 3 (p)): the window stays only where it has a
+    /// cause to tell: the gateway or the link ended the session. It ends where the player left and where the core died.
+    /// A headless capture ends in each of these cases, so of the two systems below both ask for the end, the capture's
+    /// alone, or none.
+    #[test]
+    fn g_window_says_why_only_a_cause_to_tell_keeps_the_window() {
+        let rows = [
+            (true, None),
+            (false, None),
+            (false, Some(CloseCause::Left)),
+            (
+                false,
+                Some(CloseCause::Gateway("the world is full".to_owned())),
+            ),
+            (false, Some(CloseCause::LinkLost)),
+        ];
+        let seen = rows.map(|(runs, cause)| {
+            let last = RenderSnapshot::new(
+                DeliveredView::default(),
+                RenderClock::new(ClientInterpTuning::DEFAULT),
+                ClientPhase::Closed,
+            );
+            let net = net_holding(last.with_close_cause(cause));
+            net.core_alive.store(runs, Ordering::Release);
+            let speaks = net.closing_words().is_some();
+            let mut app = App::new();
+            app.insert_resource(net)
+                .add_systems(Update, (close_or_say_why, exit_when_core_stops));
+            app.update();
+            (speaks, app.world().resource::<Messages<AppExit>>().len())
+        });
+        assert_eq!(
+            seen,
+            [(false, 0), (false, 2), (false, 2), (true, 1), (true, 1)],
+            "[G-WINDOW-SAYS-WHY] for a core that runs, one that died, a player who left, a gateway that ended the \
+             session and a link that ended: whether the window has words, and how many of the two apps end"
+        );
     }
 
     /// ★ THE BOXES ARE PLACED FROM THE FRAME'S MOMENT (2026-10-02, G-CROSSING at the boarding): the

@@ -63,8 +63,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build()?;
             let trust =
                 ClusterTrust::from_der_dir(std::path::Path::new(&env.string("VD_TRUST_DIR")?))?;
-            let (_transport, _control) =
-                vd_bins::boot_mesh_and_replay(&env, runtime.handle(), &trust)?;
+            let (_transport, _control) = vd_bins::boot_mesh_and_replay(
+                &env,
+                runtime.handle(),
+                &trust,
+                vd_io_prod::mesh::DEFAULT_IDLE_TIMEOUT,
+            )?;
             // The "boot done" signal (mesh up, incarnation minted, retained rows re-driven) — the
             // anti-theater twin polls this before reading the counter + killing (no seed ⇒ no `.seeded`).
             let ready =

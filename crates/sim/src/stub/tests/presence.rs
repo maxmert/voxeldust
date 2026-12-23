@@ -159,6 +159,55 @@ fn presence_new_rejects_a_zero_interval() {
     );
 }
 
+/// ★ G-GREET-ENDED (F8-15b, ruling PH83; the step 1 plan's §3.119 item 4): A SHARD GREETS NO COMPUTER THAT ENDED. A
+/// star system's shard greets the gateway and its parent's computer while they are silent. In tick 51 its node hears
+/// that the parent's computer ended, and in each tick a stranger speaks. Required: both are greeted in tick 1, and the
+/// gateway alone from tick 51 on; the shard remembers a contact with the gateway alone. The same on a planet's shard
+/// (HR4).
+/// PREDICTED on the code before: FAILS (both are greeted each time, and the memory grows with each stranger).
+///
+/// **Example.** The galaxy's computer started again under a new number. The star system stops to greet the old one.
+#[test]
+fn g_greet_ended_a_shard_greets_no_computer_that_ended() {
+    let planet = {
+        let mut cfg = config();
+        cfg.realm = RealmId::Planet(7);
+        cfg.held_realms = StubConfig::single_realm(RealmId::Planet(7));
+        cfg.own_coord = StubConfig::root_coord(RealmId::Planet(7));
+        Rig::with_config_and_kind(cfg, planet_kind())
+    };
+    let greeted = |mut rig: Rig| {
+        rig.world
+            .insert_resource(presence(&[GATEWAY, ANCESTOR], 50));
+        let looks = [
+            (1, vec![]),
+            (51, vec![ANCESTOR]),
+            (101, vec![]),
+            (151, vec![]),
+        ];
+        let looks = looks.map(|(tick, ended)| {
+            rig.set_local_tick(tick);
+            rig.world.insert_resource(crate::runtime::EndedPeers(ended));
+            let stranger = benign_contact(NodeId(900 + tick));
+            let greetings = presence_ticks(&rig.tick_raw(vec![stranger]));
+            greetings.into_keys().collect::<BTreeSet<NodeId>>()
+        });
+        (looks, rig.world.resource::<PresenceAnnounce>().contacts())
+    };
+    let alone = BTreeSet::from([GATEWAY]);
+    let both = BTreeSet::from([GATEWAY, ANCESTOR]);
+    let wanted = ([both, alone.clone(), alone.clone(), alone], 1);
+    assert_eq!(
+        [
+            greeted(Rig::with_config_and_kind(config(), system_kind())),
+            greeted(planet)
+        ],
+        [wanted.clone(), wanted],
+        "[G-GREET-ENDED] a star system's and a planet's shard: (whom it greets in the ticks 1, 51, 101 and 151; how \
+         many contacts it remembers)"
+    );
+}
+
 #[test]
 fn greeting_is_g_identical_across_shard_kinds() {
     // HR4: the SAME greeting fixture on a SYSTEM shard and a PLANET shard — each under its REAL

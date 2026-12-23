@@ -46,8 +46,8 @@ use vd_wire::admin::{AdminSnapshot, GatewayView};
 use vd_wire::session_flow::ShardToGateway;
 
 /// How long the replayed notice may take to reach the gateway: one boot budget for the shard (the same
-/// number the gateway and the orchestrator wait on) plus the mesh's own confirm window, because the shard
-/// replays the row while the gateway may still be booting and the retransmit timer re-drives it.
+/// number the gateway and the orchestrator wait on) plus some of the mesh's longest steps, because the shard
+/// replays the row while the gateway may still be booting, and its link dials the gateway until it answers.
 fn replay_deadline() -> Duration {
     let confirm_window = vd_io_prod::mesh::DEFAULT_REDIAL_BACKOFF_MAX
         * vd_io_prod::mesh::DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES;
@@ -264,7 +264,7 @@ fn plant_one_retained_notice(rig: &Rig) {
         }
         drop(control);
         drop(transport);
-        drop(runtime); // ends the peer-writer tasks, releasing their handles on the sink
+        drop(runtime); // ends the lanes' tasks, releasing their handles on the sink
         drop(shared); // closes the file — the shard is about to open it
     }
 

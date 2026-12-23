@@ -6,8 +6,9 @@
 //!
 //!   login → the gateway's dynamic-home route emits a `RealmDemand` → the orchestrator's ARMED reconciler
 //!   spawns the home realm shard in a fresh process → that shard greets its booked peers (the reactive
-//!   greeting, RG-0..3) so the gateway learns its return connection with NO pre-booked address → the gateway
-//!   routes the login onto the spawn-minted node → the client goes Active and receives snapshots.
+//!   greeting, RG-0..3), so the gateway hears it → the gateway routes the login onto the spawn-minted node, asks
+//!   the orchestrator for that node's address (it books no shard) and dials it → the client goes Active and
+//!   receives snapshots.
 //!
 //! The proof is read from the gateway's `/admin/snapshot` (the RG-4a observability): a nonzero
 //! `dynamic_shards` means a login routed to a spawn-minted node (not a static `config.shard`), a nonzero
@@ -25,18 +26,27 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use vd_bins::flight::{cross_leg, rendezvous_into_planet};
+use vd_bins::launched::{Said, own_file_path};
 use vd_bins::{
     Cluster, ClusterAddrs, ClusterShape, DEV, DevClusterParams, admin_get_body, common_env,
     dev_auth_pubkey_hex, dev_auth_signing_key_hex, dev_roundtrip, gateway_env, launch_rows,
-    orchestrator_env, reap_forked, reserve_tcp_addr, reserve_udp_addr, world_roster,
+    orchestrator_env, pid_alive, realm_workdir, reap_forked, reserve_tcp_addr, reserve_udp_addr,
+    world_roster,
 };
+use vd_core::NodeId;
 use vd_core::flight::{
     FlightTuning, TRAVERSE_S, approach_ceiling_mps, leg_time_s, realm_speed_cap_mps,
 };
 use vd_core::glam::DVec3;
-use vd_core::pose::frame_for_realm;
+use vd_core::pose::{RealmId, frame_for_realm};
 use vd_devproto::{DevEntityRow, DevPhase, DevRequest, DevResponse, DevState};
+use vd_io_prod::mesh::{
+    DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES, DEFAULT_REDIAL_BACKOFF_MAX,
+    DEFAULT_REDIAL_BACKOFF_MIN,
+};
 use vd_io_prod::trust::ClusterTrust;
+use vd_sim::directory::DirectoryTuning;
+use vd_sim::saga::LivenessTuning;
 use vd_wire::admin::{AdminSnapshot, GatewayView, RlmView};
 
 /// Demand: the login must SPAWN a real shard process THEN converge — a longer budget than a static login.
@@ -172,14 +182,23 @@ fn await_active(devctl_port: u16, gateway_admin: SocketAddr, deadline: Duration)
 
 /// Push a fresh demand gateway onto `cluster` — the SAME env each time, so a restart re-binds the SAME addrs.
 fn push_demand_gateway(cluster: &mut Cluster, f: &Fixture, a: &ClusterAddrs, p: &DevClusterParams) {
+    push_demand_gateway_with(cluster, f, a, p, &[]);
+}
+
+/// [`push_demand_gateway`] with more keys. A key of `extra` wins over the cluster's own one.
+fn push_demand_gateway_with(
+    cluster: &mut Cluster,
+    f: &Fixture,
+    a: &ClusterAddrs,
+    p: &DevClusterParams,
+    extra: &[(&'static str, String)],
+) {
+    let mut env = gateway_env(a, &dev_auth_pubkey_hex(), p, ClusterShape::Demand);
+    env.extend_from_slice(extra);
     cluster.push(
         "vd-gateway",
-        vd_bins::spawn_node(
-            env!("CARGO_BIN_EXE_vd-gateway"),
-            &f.common,
-            &gateway_env(a, &dev_auth_pubkey_hex(), p, ClusterShape::Demand),
-        )
-        .expect("spawn gateway"),
+        vd_bins::spawn_node(env!("CARGO_BIN_EXE_vd-gateway"), &f.common, &env)
+            .expect("spawn gateway"),
     );
 }
 
@@ -192,17 +211,28 @@ fn boot_demand_login(
     client_quic: SocketAddr,
     devctl_port: u16,
 ) -> Cluster {
+    boot_demand_login_with(f, a, p, client_quic, devctl_port, &[])
+}
+
+/// [`boot_demand_login`] with more keys for the orchestrator and the gateway. A key of `extra` wins over the cluster's
+/// own one, and each launched shard gets it from the orchestrator's environment.
+fn boot_demand_login_with(
+    f: &Fixture,
+    a: &ClusterAddrs,
+    p: &DevClusterParams,
+    client_quic: SocketAddr,
+    devctl_port: u16,
+    extra: &[(&'static str, String)],
+) -> Cluster {
     let mut cluster = Cluster::new();
+    let mut env = orchestrator_env(a, p, &f.store_str, ClusterShape::Demand);
+    env.extend_from_slice(extra);
     cluster.push(
         "vd-orchestrator",
-        vd_bins::spawn_node(
-            env!("CARGO_BIN_EXE_vd-orchestrator"),
-            &f.common,
-            &orchestrator_env(a, p, &f.store_str, ClusterShape::Demand),
-        )
-        .expect("spawn orchestrator"),
+        vd_bins::spawn_node(env!("CARGO_BIN_EXE_vd-orchestrator"), &f.common, &env)
+            .expect("spawn orchestrator"),
     );
-    push_demand_gateway(&mut cluster, f, a, p);
+    push_demand_gateway_with(&mut cluster, f, a, p, extra);
     cluster.push(
         "client",
         spawn_client(f, a.gateway, client_quic.port(), devctl_port),
@@ -273,10 +303,10 @@ fn a_gateway_restart_re_learns_the_running_demand_shard_via_the_reactive_greetin
     // FIRST statement: hold the process tier for the whole body, so it outlives the cluster reap
     // that frees the ports. See `vd_bins::cluster_tier`.
     let _tier = vd_bins::cluster_tier();
-    // The reactive greeting's SELF-HEAL property (RG-1): the connection between a demand-spawned shard and the
-    // gateway is learned (not pre-booked), so it must survive a GATEWAY restart with no manual re-plumb. This
-    // is the SERVER-side re-heal — the client's session does NOT resume (reconnect-without-replay is D-11,
-    // deferred), but the still-running shard must re-teach a FRESH gateway where it is.
+    // The reactive greeting's SELF-HEAL property (RG-1): no book names a demand-spawned shard, so a GATEWAY
+    // that starts again must hear from the running shard with no manual re-plumb. This is the SERVER-side
+    // re-heal — the client's session does NOT resume (reconnect-without-replay is D-11, deferred), but the
+    // still-running shard must tell a FRESH gateway that it is there.
     let f = fixture("reheal");
     let gw_admin = reserve_tcp_addr();
     let a = demand_addrs(gw_admin);
@@ -286,12 +316,12 @@ fn a_gateway_restart_re_learns_the_running_demand_shard_via_the_reactive_greetin
     let _reaper = ForkedReaper(f.launch_path.clone());
     let mut cluster = boot_demand_login(&f, &a, &DEV, client_quic, devctl_port);
 
-    // The login spawned a home shard + the gateway learned it via the reactive greeting.
+    // The login spawned a home shard + the gateway heard its reactive greeting.
     await_active(devctl_port, gw_admin, DEADLINE);
     let before = gateway_view(gw_admin).expect("gateway view");
     assert!(
         before.presence_announces >= 1 && before.dynamic_shards >= 1,
-        "the demand shard is up + learned before the restart: {before:?}",
+        "the demand shard is up + announced before the restart: {before:?}",
     );
 
     // SIGKILL + reap the gateway, then boot a FRESH one on the SAME addrs (a fresh process ⇒ its
@@ -302,10 +332,10 @@ fn a_gateway_restart_re_learns_the_running_demand_shard_via_the_reactive_greetin
     push_demand_gateway(&mut cluster, &f, &a, &DEV);
     let _cluster = cluster;
 
-    // THE re-heal proof: the fresh gateway RE-LEARNS the still-running shard via the greeting ALONE. The shard
-    // greets-on-silence (RG-1) — having stopped hearing from the old gateway it re-dials the SAME booked
-    // address + re-sends its ShardPresence, so the fresh gateway learns the return connection with NO
-    // pre-booked address + NO re-login. `presence_announces` climbs from 0 back to >= 1.
+    // THE re-heal proof: the fresh gateway hears the still-running shard via the greeting ALONE. The shard
+    // greets-on-silence (RG-1) — having stopped hearing from the old gateway it dials the SAME booked
+    // address + sends its ShardPresence again, with NO re-login. `presence_announces` climbs from 0 back to
+    // >= 1. The shard's address comes from the orchestrator when the gateway first has something to say to it.
     let started = Instant::now();
     loop {
         if let Some(gw) = gateway_view(gw_admin)
@@ -315,11 +345,203 @@ fn a_gateway_restart_re_learns_the_running_demand_shard_via_the_reactive_greetin
         }
         assert!(
             started.elapsed() < DEADLINE,
-            "the restarted gateway never re-learned the demand shard via the reactive greeting: {:?}",
+            "the restarted gateway never heard the demand shard's reactive greeting: {:?}",
             gateway_view(gw_admin),
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// D-3's cloud set at this cluster's tick rate, as the keys that the programs read. The cloud profile itself refuses a
+/// cluster that launches its own shards, so the keys state the set one by one.
+fn cloud_leases(p: &DevClusterParams) -> Vec<(&'static str, String)> {
+    let leases = DirectoryTuning::cloud(p.tick_hz);
+    let liveness = LivenessTuning::cloud(
+        p.tick_hz,
+        DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES,
+        DEFAULT_REDIAL_BACKOFF_MIN,
+        DEFAULT_REDIAL_BACKOFF_MAX,
+    );
+    let recheck = u64::from(p.tick_hz) / 2;
+    [
+        ("VD_LEASE_TTL", leases.lease_ttl_ticks),
+        ("VD_LEASE_RENEW_INTERVAL", leases.lease_renew_interval_ticks),
+        (
+            "VD_MIN_RENEWS_BEFORE_LAPSE",
+            u64::from(leases.min_renews_before_lapse),
+        ),
+        ("VD_SELF_FENCE_GRACE", leases.self_fence_grace_ticks),
+        ("VD_MAX_SELF_FENCE_GRACE", leases.max_self_fence_grace_ticks),
+        ("VD_REAPER_INTERVAL", leases.reaper_interval_ticks),
+        ("VD_RECOVERY_GRACE", leases.recovery_grace_ticks),
+        (
+            "VD_LIVENESS_N",
+            u64::from(liveness.n_consecutive_unreachable),
+        ),
+        ("VD_LIVENESS_WINDOW", liveness.unreachable_window_ticks),
+        ("VD_LIVENESS_RETRY_HINT", liveness.retry_delay_ticks_hint),
+        ("VD_REALM_RECHECK", recheck),
+        ("VD_SESSION_RECHECK", recheck),
+    ]
+    .map(|(key, value)| (key, value.to_string()))
+    .to_vec()
+}
+
+/// The node that the directory names for `realm`, `Some(None)` where no node holds it, and `None` where the
+/// orchestrator's page gave no answer.
+fn holder(admin_addr: SocketAddr, realm: RealmId) -> Option<Option<NodeId>> {
+    let key = realm.to_string();
+    let snapshot = admin(admin_addr)?;
+    let row = snapshot.directory.iter().find(|row| row.key == key);
+    Some(row.and_then(|row| {
+        let node = row.authority.strip_prefix("shard:node-")?;
+        node.parse().ok().map(NodeId)
+    }))
+}
+
+/// The process number that the launched shard `node` wrote into its own file.
+fn pid_of(f: &Fixture, node: NodeId) -> Option<u32> {
+    let file = std::fs::File::open(own_file_path(&realm_workdir(&f.launch_path), node)).ok()?;
+    Said::read(&file).ok()?.pid
+}
+
+/// Send `signal` to one process, as an operator does.
+fn signal(signal: &str, pid: u32) {
+    let sent = Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status();
+    assert!(sent.expect("the kill program").success(), "{signal} {pid}");
+}
+
+/// Read again and again until `read` gives a value, at most for `limit`.
+fn within<T>(limit: Duration, what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(value) = read() {
+            return value;
+        }
+        assert!(started.elapsed() < limit, "not within {limit:?}: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// ★ G-SILENT-SHARD (F8-15a; the step 1 plan's §3.118 items 3 (c), (d), (h) and 4): a launched shard hangs. Its process
+/// stands still (`SIGSTOP`), so it says nothing, and its launcher has no word of an end. With D-3's cloud set:
+/// (a) a silence that ends between the latch of its death and the horizon takes nothing from it: its realm stays its
+/// own, in
+///     the silence and after it;
+/// (b) a longer silence ends it: its realm's key goes when the link's idle time and the horizon are over, never sooner
+/// and at most 2 s later (the first notice, one sweep, this test's own look), a new process runs the realm, and the
+/// hung one
+///     has ended;
+/// (c) the player in the star system beside it plays on.
+///
+/// Predicted on the text before F8-15a: (b) FAILS. The orchestrator never notices the silence, so the realm names the
+/// hung process for ever.
+///
+/// **Example.** The computer of the sun stops to answer for eight seconds, because its disk is busy. The sun keeps its
+/// computer. A week later the same computer hangs for good. Twelve seconds later the star system asks for a new one,
+/// and the player beside the sun sees it come back.
+#[test]
+fn g_silent_shard_a_hung_computer_keeps_its_realm_for_its_bound_and_no_longer() {
+    // FIRST statement: hold the process tier for the whole body, so it outlives the cluster reap
+    // that frees the ports. See `vd_bins::cluster_tier`.
+    let _tier = vd_bins::cluster_tier();
+    let f = fixture("silent");
+    let gw_admin = reserve_tcp_addr();
+    let a = demand_addrs(gw_admin);
+    let client_quic = reserve_udp_addr();
+    let devctl_port = reserve_tcp_addr().port();
+    let leases = DirectoryTuning::cloud(DEV.tick_hz);
+    let seconds = |ticks: u64| Duration::from_millis(ticks * 1_000 / u64::from(DEV.tick_hz));
+    let idle = seconds(leases.lease_ttl_ticks + leases.self_fence_grace_ticks);
+    let horizon = seconds(leases.reassign_horizon_ticks());
+    let boot = DEADLINE + seconds(DEV.boot_ticks_p99);
+
+    let _reaper = ForkedReaper(f.launch_path.clone());
+    let _cluster =
+        boot_demand_login_with(&f, &a, &DEV, client_quic, devctl_port, &cloud_leases(&DEV));
+    await_active(devctl_port, gw_admin, boot);
+
+    // The first child of the player's star system that runs, and its process.
+    let home = world_roster(&DEV).home;
+    let held = std::collections::BTreeSet::from([home]);
+    let (regions, _) = vd_bins::boot_regions_and_movers(
+        DEV.universe_seed,
+        &held,
+        home,
+        DEV.move_speed,
+        DEV.tick_dt,
+    );
+    let (realm, node, pid) = within(boot, "a child of the player's star system runs", || {
+        regions
+            .iter()
+            .filter(|region| region.parent == Some(home))
+            .find_map(|region| {
+                let node = holder(a.admin, region.realm)??;
+                Some((region.realm, node, pid_of(&f, node)?))
+            })
+    });
+
+    // ---- (a) a silence that ends before the horizon ----
+    let mut holders = std::collections::BTreeSet::new();
+    let mut watch = |from: Instant, long: Duration| {
+        while from.elapsed() < long {
+            holders.extend(holder(a.admin, realm));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    signal("-STOP", pid);
+    watch(Instant::now(), idle + horizon / 2);
+    signal("-CONT", pid);
+    watch(Instant::now(), idle + horizon);
+    assert_eq!(
+        holders,
+        std::collections::BTreeSet::from([Some(node)]),
+        "(a) {realm} keeps its computer through a silence of {:?}",
+        idle + horizon / 2,
+    );
+
+    // ---- (b) a silence with no end ----
+    let before = poll_state(devctl_port).expect("the player's client answers");
+    signal("-STOP", pid);
+    let silent = Instant::now();
+    let gone_after = within(
+        idle + horizon * 2,
+        "(b) the hung process loses its realm",
+        || {
+            let now = holder(a.admin, realm)?;
+            (now != Some(node)).then(|| silent.elapsed())
+        },
+    );
+    assert!(
+        gone_after >= idle + horizon,
+        "(b) no sooner than the link's idle time and the horizon: {gone_after:?}"
+    );
+    assert!(
+        gone_after <= idle + horizon + Duration::from_secs(2),
+        "(b) no later than 2 s after them: {gone_after:?}"
+    );
+    let next = within(boot, "(b) a new process runs the realm", || {
+        holder(a.admin, realm)?.filter(|now| *now != node)
+    });
+    let next_pid = pid_of(&f, next).expect("the new shard wrote its number");
+    assert_eq!(
+        (pid_alive(next_pid), pid_alive(pid)),
+        (true, false),
+        "(b) {realm} runs in process {next_pid} of {next}, and the hung process {pid} of {node} has ended"
+    );
+
+    // ---- (c) the player ----
+    let after = within(DEADLINE, "(c) the player still gets its picture", || {
+        poll_state(devctl_port).filter(|now| now.snapshots_applied > before.snapshots_applied)
+    });
+    assert_eq!(
+        (after.phase, after.own_entity),
+        (DevPhase::Active, before.own_entity),
+        "(c) the player plays on, in the same body"
+    );
+    eprintln!("[silent] {realm}: {node} lost it after {gone_after:?}, {next} runs it");
 }
 
 /// REPRO (frozen-planet bug): after a demand login lands at the star, the client MUST receive the shard's
@@ -2049,12 +2271,14 @@ fn a_flying_occupant_streams_a_neighbour_system_in_ahead_then_the_vacated_realm_
     // 2026-08-17, battery run 5): at the exit crossing the gateway re-opens its galaxy windows
     // and the re-served relay (reliable lane) can outrun the level datagrams (lossy BY DESIGN)
     // by one tick — ONE fold then sees a member child whose FRESH ring holds only a future
-    // stamp, exactly §3.6's "bounded, counted" transient. STRUCTURALLY that is the ONLY
-    // reachable miss class: once a ring has served any stamp, the C6 head-anchored prune never
-    // drops a stamp its own head still retains, so an established ring can never go
-    // future-only again — a first-service transient is bounded by the windows opened, while
-    // the D-WINDOW-6(2) storm this gate discharges was 50-87 refusals per run with ZERO opens
-    // in the window. The skew gauge (≤ one beat) keeps measuring every real lag.
+    // stamp, exactly §3.6's "bounded, counted" transient. That is the ONLY reachable miss
+    // class of a child that keeps speaking: a ring that served a stamp keeps the newest level at
+    // or before each tick that its window holds (★ CORRECTED by the physics track's F8-13, the
+    // step 1 plan's §3.114 item 9 (g): a quiet child's levels are one beat apart), so it goes
+    // future-only again only after a silence longer than a look's life — a first-service
+    // transient is bounded by the windows opened, while the D-WINDOW-6(2) storm this gate
+    // discharges was 50-87 refusals per run with ZERO opens in the window. The skew gauge
+    // (≤ one beat) keeps measuring every real lag.
     while flight_started.elapsed() < Duration::from_secs(60) {
         let gw = gateway_view(gw_admin).expect("the gateway serves its admin snapshot");
         assert!(
