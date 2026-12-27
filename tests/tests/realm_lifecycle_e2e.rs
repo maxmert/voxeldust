@@ -481,7 +481,7 @@ fn the_crash_freeze_releases_and_a_truly_abandoned_realm_is_reaped() {
 use vd_tests::{AUTH_SIGNING_KEY, GATEWAY, ORCH, SHARD as LOGIN_SHARD, auth_verifying_key};
 
 use vd_connection_plane::gateway::{
-    GatewayConfig, GatewaySessions, GatewayStats, SeedInjectorConfig, TransportTuning,
+    AskTuning, GatewayConfig, GatewaySessions, GatewayStats, SeedInjectorConfig, TransportTuning,
     register_gateway,
 };
 use vd_connection_plane::tickets;
@@ -551,6 +551,7 @@ impl Gw {
         // pre-sync hold is exercised by the boot itself rather than hand-set.
         world.insert_resource(ClockSample::default());
         world.insert_resource(vd_sim::runtime::EndedPeers::default());
+        world.insert_resource(vd_sim::runtime::LostWords::default());
         world.insert_resource(NodeIdentity {
             node_id: GATEWAY,
             kind: NodeKind::Gateway,
@@ -621,6 +622,7 @@ impl Gw {
                 tuning: TransportTuning {
                     max_sessions: 4,
                     max_buffered_inputs: TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS,
+                    asks: AskTuning::derive(&vd_sim::saga::SagaTuning::default()),
                 },
             },
             // ★ F8-4: one life, the draw 0 (its session ids as before F8-4).

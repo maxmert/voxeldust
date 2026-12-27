@@ -88,6 +88,9 @@ pub struct RlmReconcilerRes {
     /// ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3 (c)): each realm whose place in the tree can be new and is
     /// not known yet ([`RlmReconcilerRes::settle_moves`]). Empty in the steady state.
     moving: BTreeMap<RealmId, Moving>,
+    /// ★ F8-15e (ruling PH83; the step 1 plan's §3.123 item 3 (a)): each key by which a gateway asked for a place in this
+    /// tick, with the gateways that asked. [`RlmReconcilerRes::answer_places`] empties it in the same tick.
+    asked_places: BTreeMap<DirectoryKey, BTreeSet<NodeId>>,
     /// The ruler switch, slice 4 — MONOTONE count of the moves that landed and were told: a commit moved the realm's
     /// exterior key, or something here stood at another place.
     pub reparents_applied: u64,
@@ -96,6 +99,12 @@ pub struct RlmReconcilerRes {
     pub reparents_unresolved: u64,
     /// `ExteriorMoved` statements pushed to session gateways (one per gateway per applied reparent).
     pub exterior_moves_told: u64,
+    /// ★ F8-15e: MONOTONE count of the places told to a gateway that asked for one. A gateway asks for a share of its
+    /// driven realms at each beat, so this grows in a healthy run. The orchestrator's memory only, as the next one.
+    pub places_told: u64,
+    /// ★ F8-15e: MONOTONE count of the places that a gateway asked for and that the directory does not name: nothing
+    /// holds the realm, or the place of its parent is not known yet. The gateway asks again.
+    pub places_unknown: u64,
     // ---- honesty counters (0 on a quiescent run; surfaced in the admin snapshot) ----
     /// `SpinUp` intents executed.
     pub spins_requested: u64,
@@ -211,9 +220,12 @@ impl RlmReconcilerRes {
             spawner,
             rlm_quiesced_until: UniverseTick(0),
             moving: BTreeMap::new(),
+            asked_places: BTreeMap::new(),
             reparents_applied: 0,
             reparents_unresolved: 0,
             exterior_moves_told: 0,
+            places_told: 0,
+            places_unknown: 0,
             spins_requested: 0,
             spins_failed: 0,
             launches_overdue: 0,
@@ -399,8 +411,9 @@ impl RlmReconcilerRes {
         own.or_else(below_side).or_else(by_key)
     }
 
-    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (a)): the place that the directory gives to `realm`, a realm with an
-    /// exterior key ([`DemandLedger::placed`]). `None` where it names none.
+    /// ★ F8-14a (the step 1 plan's §3.115 item 3 (a)): the place that the directory gives to `realm`
+    /// ([`DemandLedger::placed`]). `None` where it names none. A realm with no exterior key stands where the seed put it,
+    /// so a path that a row or a launch record names for it is its place (F8-15e); the rest is about the others.
     ///
     /// The realm's level alone is enough where its parent's shard holds one realm. ★ ADDED after the review of its code:
     /// where that shard holds more than one (an anchor), the directory does not say which of them is the parent; then the
@@ -413,9 +426,10 @@ impl RlmReconcilerRes {
         named: &BTreeSet<RealmPath>,
         dir: &DirectoryCore,
     ) -> Option<RealmPath> {
-        let alone = RealmPath::from_levels(vec![level_of(realm)]);
+        let alone =
+            DirectoryKey::exterior_of(realm).map(|_| RealmPath::from_levels(vec![level_of(realm)]));
         let by_node = |node| self.spawner.path_of(node);
-        std::iter::once(&alone).chain(named).find_map(|path| {
+        alone.iter().chain(named).find_map(|path| {
             let place = self.ledger.placed(path, dir, &by_node)?;
             Some(place.into_owned())
         })
@@ -523,8 +537,7 @@ impl RlmReconcilerRes {
             let parent = DirectoryKey::exterior_of(realm)
                 .and_then(|key| dir.head(key))
                 .map(|record| record.authority.node());
-            let mut paths = self.spawner.paths_of(realm);
-            paths.extend(self.ledger.paths_of(realm).cloned());
+            let paths = self.paths_of(realm);
             if parent.is_none() | (paths.is_empty() & !moving.owed) {
                 continue; // it ends: no parent holds it, or nothing here names it
             }
@@ -562,6 +575,70 @@ impl RlmReconcilerRes {
         self.reparents_applied += told.len() as u64;
         self.move_realms(&landed);
         told
+    }
+
+    /// Each path that the launch records and the rows name for `realm`.
+    fn paths_of(&self, realm: RealmId) -> BTreeSet<RealmPath> {
+        let mut paths = self.spawner.paths_of(realm);
+        paths.extend(self.ledger.paths_of(realm).cloned());
+        paths
+    }
+
+    /// ★ A GATEWAY ASKS WHERE A REALM STANDS (F8-15e; ruling PH83; the step 1 plan's §3.123 item 3 (a)): `from` reads the
+    /// head of `key`. Two keys ask for a place: the exterior key of a realm asks for that realm's, and the key of a player
+    /// asks for the place of the realm that the player is in, also where nothing drives that realm. Where `from` holds
+    /// sessions, the place is owed to it, and [`RlmReconcilerRes::answer_places`] says it after this tick's commits. A
+    /// shard that reads such a key asks who holds itself, its child or a thing, and the head alone answers that.
+    pub fn asks_for_place(&mut self, from: NodeId, key: DirectoryKey, dir: &DirectoryCore) {
+        let names_a_place = key.exterior_realm().is_some() | matches!(key, DirectoryKey::Entity(_));
+        if names_a_place & dir.is_session_gateway(from) {
+            let _ = self.asked_places.entry(key).or_default().insert(from);
+        }
+    }
+
+    /// Where the realm stands that a read of `key` asks for, dated `at`. `None` where the directory does not name it.
+    fn place_asked(
+        &self,
+        key: DirectoryKey,
+        dir: &DirectoryCore,
+        at: UniverseTick,
+    ) -> Option<ExteriorMoved> {
+        let holder = |key| dir.head(key).map(|record| record.authority.node());
+        let is_in = || holder(key).and_then(|node| dir.one_realm_of(node));
+        let realm = key.exterior_realm().or_else(is_in)?;
+        let place = self.place_of(realm, &self.paths_of(realm), dir)?;
+        let child = RealmCoord::from_path(place).expect("a place has a leaf");
+        let round = DirectoryKey::Realm(child.parent()?.lowered());
+        Some(ExteriorMoved {
+            parent_node: holder(round)?,
+            child,
+            at,
+        })
+    }
+
+    /// ★ THE ANSWERS (F8-15e): one note for each key by which a place was asked for in this tick, and the gateways that
+    /// asked. It is the note of a crossing, because it says the same thing, dated now: the directory's place of this tick.
+    /// A realm whose place the directory does not name gets no note, and its gateway asks again. So a note that a cut or a
+    /// crash lost is said again to whoever misses it, and to nobody else.
+    ///
+    /// **Example.** The cable between the orchestrator and a gateway is cut for a minute while a hull leaves System 7. The
+    /// gateway missed the note. It asks for the hull's place, hears `galaxy / hull`, and the pilot sees the galaxy.
+    pub fn answer_places(
+        &mut self,
+        dir: &DirectoryCore,
+        now: UniverseTick,
+    ) -> Vec<(BTreeSet<NodeId>, ExteriorMoved)> {
+        let asked = std::mem::take(&mut self.asked_places);
+        let count = |asked: usize| asked as u64;
+        let all: u64 = asked.values().map(|gateways| count(gateways.len())).sum();
+        let answers: Vec<(BTreeSet<NodeId>, ExteriorMoved)> = asked
+            .into_iter()
+            .filter_map(|(key, gateways)| Some((gateways, self.place_asked(key, dir, now)?)))
+            .collect();
+        let told: u64 = answers.iter().map(|(to, _)| count(to.len())).sum();
+        self.places_told += told;
+        self.places_unknown += all - told;
+        answers
     }
 
     /// ★ F8-14a (the step 1 plan's §3.115 item 3 (c)): everything here that stands at an old path of a realm of `landed`,
@@ -1309,7 +1386,8 @@ pub fn revoke_holder_keys(
 /// the SAME `dir.dirty` set the barrier drains (persist-before-effect). INERT by default
 /// (`reconcile_interval_ticks == 0` ⇒ returns immediately ⇒ byte-identical to a build without RLM); when
 /// active it sweeps every `reconcile_interval_ticks` universe ticks (the scale cadence — a knob to bound
-/// the orchestrator's per-tick reconcile cost under heavy realm churn).
+/// the orchestrator's per-tick reconcile cost under heavy realm churn). At EACH tick, also where the sweep is inert, it
+/// says where the driven realms stand: the moves of this tick, and the places that a gateway asked for.
 pub fn reconcile_realm_lifecycle(
     clock: Res<vd_sim::runtime::ClockSample>,
     mut dir: ResMut<crate::orchestrator::DirectoryRes>,
@@ -1333,20 +1411,17 @@ pub fn reconcile_realm_lifecycle(
     // sweep cadence, so a cell is never swept under a stale path. ★ F8-14a (ruling PH83; the step 1 plan's §3.115 item 3
     // (c)): the directory names each realm that moved, and a move waits until its place is known.
     for note in rlm.settle_moves(&mut dir.0, now) {
-        // ★ THE SKY FOLLOWS THE HULL (slice 5): every session gateway hears the child's new coord, so
-        // a session aboard re-derives its chain. Addressed from the record (the gateways holding
-        // sessions, like the shard roster); a producer-less one-shot, so `Retained`: the lane keeps it
-        // until the gateway has it, in this process's memory. ★ F8-14a: a crash loses it there, so the first
-        // tick of the next life says each running hull's place again (`settle_moves`).
-        let flow = InterShardFlow::ExteriorMoved(note);
+        // ★ THE SKY FOLLOWS THE HULL (slice 5): every session gateway hears the child's new coord, so the chain
+        // of a session aboard follows. Addressed from the record (the gateways holding sessions, like the shard
+        // roster).
         let gateways = dir.0.session_gateways();
         rlm.exterior_moves_told += gateways.len() as u64;
-        outbox.push_flow_to(
-            &mut gateways.into_iter(),
-            MsgClass::Saga,
-            &flow,
-            vd_sim::io::Durability::Retained,
-        );
+        say_place(note, &mut gateways.into_iter(), &mut outbox);
+    }
+    // ★ WHO ASKS, HEARS IT AGAIN (F8-15e; ruling PH83; the step 1 plan's §3.123 item 3 (a)): after the commits and the
+    // moves of this tick, so an answer never names a place that a hull just left.
+    for (gateways, note) in rlm.answer_places(&dir.0, now) {
+        say_place(note, &mut gateways.into_iter(), &mut outbox);
     }
     let interval = rlm.tuning().reconcile_interval_ticks;
     // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (a)): D-3's reassign horizon, 0 where the renewals are off.
@@ -1395,6 +1470,22 @@ pub fn reconcile_realm_lifecycle(
     if rlm.take_live_change() {
         dynamic_peers.0.clone_from(rlm.live_nodes_seen());
     }
+}
+
+/// Where a realm stands, said to `gateways`. A producer-less one-shot, so `Retained`: the lane keeps it until the
+/// gateway has it, in this process's memory. ★ F8-14a: a crash loses it there, so the first tick of the next life says
+/// each running hull's place again ([`RlmReconcilerRes::settle_moves`]); ★ F8-15e: and a gateway that misses it asks.
+fn say_place(
+    note: ExteriorMoved,
+    gateways: &mut dyn Iterator<Item = NodeId>,
+    outbox: &mut vd_sim::runtime::OutboundBox,
+) {
+    outbox.push_flow_to(
+        gateways,
+        MsgClass::Saga,
+        &InterShardFlow::ExteriorMoved(note),
+        vd_sim::io::Durability::Retained,
+    );
 }
 
 /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (a) and (d)): THE LAUNCHER'S WORK OF A TICK, chained right after

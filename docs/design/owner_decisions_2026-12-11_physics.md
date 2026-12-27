@@ -5305,6 +5305,61 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   player's picture stood still twice a second, and the pilot's ground waited for all of theirs. Now the thousand cost
   next to nothing, and the pilot's ground comes at the pilot's own pace.
 
+### PH83's build: F8-15e, the chain that makes a client's picture (2026-12-23; NOT A RULING; COMMITTED AND PUSHED on PH86's word)
+
+- The track's build under PH83's PROCEED. The step 1 plan's §3.123. The track's decisions under PH30, PH35, PH47, PH55,
+  PH61 and PH83. It is the last slice of F8-15, the items of the gateway and of the mesh, and it stands on F8-15d. No
+  new arm, field or minor of the wire. No kind of thing or realm is named: who stands in whom is one rule for a planet,
+  a hull and a small ship in a hull's bay.
+- ★ ONE BOOK OF WHO STANDS IN WHOM, for the whole gateway, in place of a chain of realms in each session. A note that a
+  hull moved is one entry, also with a thousand passengers. Where a word was lost or came late, the gateway asks the
+  orchestrator again: a tenth of the driven realms at each beat, by a read that exists, and the note that exists answers
+  it.
+- ★ THE NEWEST FENCE SAYS WHERE THE PLAYER IS, whether a hand-over's commit or the directory's head brings it (it amends
+  F4's rule, §3.77 item 5). Before, a player's stick could stay with a dead computer until the next crossing.
+- ★ WHAT A CLIENT IS TOLD is the gateway's own picture: a realm that a whole level left out is said to leave one hold
+  later; a new parent is told at once; a list of the realms in range that names nobody is a list; a charter stands until
+  its parent's next one; and only a picture takes the place of a picture, so a player who steps into a realm whose
+  computer says nothing does not stand in the dark.
+- ★ A NEW PICTURE TAKES THE PLACE OF THE OLD ONE WHEN IT IS WHOLE (found by a reader of the finished text; RUN red on
+  the real path). The words that open a window come one after the other, and the gateway made the picture from the first
+  one on, so a star system went out for a moment for a player who flew out of it. Now the shard says the last word last,
+  a window counts once it said it (or after about one second), and each part of the old picture stays until the new one
+  has it.
+- ★ AN AGE COUNTS WHAT CAME, AND NEVER A SILENCE (found by a third reader, who read the cures; RUN red). Where the
+  orchestrator is out for some seconds, or where a computer hangs for more than a second, the first words after the
+  silence made all older ones too old at once: the planet, the star and the galaxy left a player's picture for up to
+  half a second. Now the old picture stands until the new one is whole, and nothing goes dark.
+- ★ A PLAYER WHOSE LINE CANNOT CARRY THE GAME'S WORDS IS LOGGED OUT AND READS WHY: "the connection could not keep up
+  with the game". Before, such a player played on with a picture that nothing put right. And a whole picture waits for
+  the words before it, so one slow client costs the gateway one picture and 64 KiB, and not up to 400 MB. A picture of
+  thousands of ships goes in parts; before, a picture of more than 1 MiB never arrived, and the player saw the old one
+  stand still for good.
+- ★ OLDER DEFECTS FOUND AND CURED: (xxxxxxxxxxx) the stick and three faults beside it; (yyyyyyyyyyy) three faults of the
+  lists of the realms in range; (zzzzzzzzzzz) two words that put a player into the wrong realm; (aaaaaaaaaaaa) and
+  (bbbbbbbbbbbb) the star system that blinked; (cccccccccccc) the picture that was too long to arrive; (hhhhhhhhhhhh)
+  what a silence made old. With (bbbbbbbbb), (gggggggggg), (kkkkkkk), (mmmmmmm), (ffffffffff), (rrrrrrrrrr),
+  (ssssssssss) and four of the six points of (tttttttttt).
+- THE RUNS: the gateway's library 474 PASS, the shard's 1 092, the node's 371; all scenario programs with the 3
+  registered reds alone; 190 flights of two clients over good and slow lines, and no realm left a picture for one tick;
+  the sweep of 600 seeds with F8-15c's three red seeds; the process programs as before.
+- THE CONTROLS: 141 rules, each one taken away alone in a copy: each one FAILS a gate. In the rounds before the last
+  one, eighteen of them found no gate, so gates were written or made stronger.
+- ★ THREE INDEPENDENT READERS IN TWO ROUNDS: they had no part in the build and read the text before any commit. They
+  named some twenty points: about half of them are older than this slice (the star system that blinked beside a second
+  player, the picture that was too long to arrive, what a silence made old), the others were faults of the track's own
+  new text. Each true point is CURED with a red run first, or registered. The first form of one cure was wrong, and two
+  older gates showed it at its first run.
+- WHAT A CRASH LOSES: what it lost before (PH35). A gateway that starts again makes its book from the next logins, notes
+  and crossings.
+- Registered, not cured: (dddddddddddd) the reason of a log-out stands behind the older words of the line;
+  (eeeeeeeeeeee) a realm's own words can be longer than a frame of the mesh; (ffffffffffff) a crowd of thousands that
+  leaves a player's reach in one tick; (iiiiiiiiiiii) the inside of a far realm comes up to a second later than the rest
+  after an outage.
+- Owed: HR5's coverage and the cluster gates (B74). NEXT: F8-16, the ends of a hand-over.
+- Example: a pilot flies a hull out of System 7 into the galaxy while a passenger runs through its door. Before, that
+  passenger saw System 7 round the hull until the hull crossed again. Now the passenger sees the galaxy.
+
 ## PH86. THE REPAIRS GO ON, EXTREMELY ROBUST AND SCALABLE; THREE COMMITS (2026-12-28)
 
 - The owner asked: "This session is ongoing for several weeks without stop. Where are you in our plan? Whats left?" The

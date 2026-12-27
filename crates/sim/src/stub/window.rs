@@ -56,8 +56,12 @@ pub(crate) struct OpenWindow {
     /// ★ A DIGEST SINCE S10, not the whole bag — see [`statement_digest`] for the cost this removes
     /// and for the collision argument, which the relay baseline below already relies on.
     sent_bodies: BTreeMap<RealmId, u64>,
-    /// Send-on-change: the last SL7 membership verdict shipped (ids only).
+    /// Send-on-change: the last list of the realms in range that this window was told (SL7; ids only).
     pub(crate) membership_sent: BTreeSet<RealmId>,
+    /// ★ Whether the whole list is due (F8-15e part (d)): at the open and at each keep-alive, also where it names nobody.
+    membership_due: bool,
+    /// ★ Whether a list was said since the open (F8-15e part (h)): the still children wait for the first one.
+    is_listed: bool,
     /// Send-on-change: the (child fence, sealed bytes) last FORWARDED per live child on the Q2
     /// relay leg (`ShardToGateway::WindowRelayed`). Resets with the window — a re-opened window
     /// is re-served everything currently held, exactly what a fresh subscriber needs.
@@ -85,6 +89,8 @@ impl OpenWindow {
             last_refresh: now,
             sent_bodies: BTreeMap::new(),
             membership_sent: BTreeSet::new(),
+            membership_due: true,
+            is_listed: false,
             sent_relays: BTreeMap::new(),
             sent_static: None,
             static_at: UniverseTick(0),
@@ -103,12 +109,16 @@ impl OpenWindow {
     /// replacement with no TTL — so clearing it bought nothing and cost the whole roster, twice a
     /// second, for ever. At the S12 census that is 28.4 MB/s per window on the reliable lane.
     ///
+    /// ★ THE LIST OF THE REALMS IN RANGE IS SAID AGAIN AND NOT FORGOTTEN (F8-15e part (d)). Before, this forgot it, so
+    /// the next statement held no word of a realm that left in that very tick, and the gateway kept that realm in its
+    /// list until it came into the range again.
+    ///
     /// The roster is instead compared against the digest the SUBSCRIBER states on its open
     /// (`GatewayToShard::WindowOpen::static_held`), because the subscriber is the only party that
     /// knows what it holds — the same lesson that deleted `SkyStatedTo` from the sky lane.
     fn reset_baselines(&mut self) {
         self.sent_bodies.clear();
-        self.membership_sent.clear();
+        self.membership_due = true;
         self.sent_relays.clear();
     }
 }
@@ -409,6 +419,17 @@ fn window_admitted(
 /// runs AFTER the range fold of the tick, so a freshly opened window is served the children in its
 /// range on the tick it opened. Each window gets its own body set and its own roster, send-on-change
 /// on both (a digest per subject; a digest over the whole roster).
+///
+/// ★ THE STILL CHILDREN ARE THE LAST WORD OF A WINDOW'S OPENING (F8-15e part (h), a review's finding): behind what the
+/// children say of themselves, the list of the realms in range and the looks. Where a realm judges what is in range, they
+/// wait for the first list, which waits for the window's own looker ([`window_verdict`]). So a gateway that heard them
+/// has heard the whole opening, also where nobody stands still. ★ A realm that goes on after a pause waits for its paused
+/// children before it says what the children say of themselves ([`emit_realm_frames`]), so the still children wait too
+/// (F8-15e part (i), a second review's finding).
+///
+/// **Example.** A pilot's hull flies out of System 7, and the gateway opens a window at the galaxy round the hull. The
+/// galaxy takes the hull over some ticks later. Before, it said "nobody stands still in the hull's range" at once, and the
+/// star systems one word later. Now it says the star systems first, and the pilot's picture waits for them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_window_rosters(
     config: Res<StubConfig>,
@@ -420,13 +441,14 @@ pub(crate) fn emit_window_rosters(
     mut outbox: ResMut<OutboundBox>,
     lane: RosterLane,
 ) {
-    let (mut windows, child_luma, driven, charters) = lane;
+    let (mut windows, child_luma, driven, charters, pause) = lane;
     let Some(realm_fence) = authority.0 else {
         return;
     };
     if windows.0.is_empty() {
         return;
     }
+    let children_wait = pause.picture.lanes_wait(clock.local_tick, &driven);
     let head = placements
         .0
         .head(config.realm)
@@ -465,6 +487,11 @@ pub(crate) fn emit_window_rosters(
             );
             held.sent_bodies.insert(subject, digest);
             stats.window_bodies_sent += 1;
+        }
+        // ★ Not before the first list (F8-15e part (h)): with a live band the roster is what that list names. And not before
+        // the children's own words, which wait after a resume (part (i)).
+        if (admitted.is_some() & !held.is_listed) | children_wait {
+            continue;
         }
         // The static roster of this window: the admitted set less the movers (each one lookup),
         // or — with no live band — every static child, as before.
@@ -631,7 +658,7 @@ pub(crate) fn emit_realm_frames(
     stats.windows_open = windows.0.len() as u64;
     // ★ F8-13 (§3.114 part (b); D-PHYS-1 (vvvvvv)): after a resume no window frame and no relay leaves until each
     // paused child's own head answered, at most one cadence: a paused child may stand in another realm by now. The
-    // static rosters do not wait: only a built child can be paused, and a built child's row is never a static one.
+    // static rosters wait with them ([`emit_window_rosters`]): they are the last word of a window's opening.
     // Example: the orchestrator brought a ship back to System 7 while the galaxy was cut off; at the heal the galaxy
     // sends no window frame until the ship's head says so, and then none of them holds the ship.
     if pause.picture.lanes_wait(clock.local_tick, &driven) {
@@ -796,6 +823,8 @@ type RosterLane<'w> = (
     Res<'w, ChildLuma>,
     Res<'w, crate::stub::authored::MovingChildren>,
     Res<'w, ChildCharters>,
+    // F8-15e part (i): the picture's wait after a resume.
+    Res<'w, crate::stub::pause::RealmPause>,
 );
 
 type WindowLaneStores<'w> = (
@@ -817,43 +846,60 @@ type WindowLaneStores<'w> = (
 /// filtered to the one gateway the window belongs to); for a [`WindowScope::Child`] window, the
 /// occupied child's own in-band set (the SL7 proxy fold, ids only). Monomorphic —
 /// every arm a covered region (HR5).
+///
+/// ★ NONE WHERE THIS FOLD JUDGED NOBODY FOR THE WINDOW (F8-15e part (d)): none of `lookers` is one of the window's. That
+/// is not "nobody is in range". A window can open before its looker is here, and a player whom this computer handed
+/// over is drawn from it for some ticks more where the word of the next computer is late. **Example.** A pilot's hull flies
+/// out of System 7, and the gateway opens a window at the galaxy round the hull before the galaxy took the hull over.
+/// Until then the galaxy says no list, because an empty one would take the star systems out of the pilot's sky.
 fn window_verdict(
     scope: WindowScope,
     opener: NodeId,
+    lookers: &BTreeSet<ObserverId>,
     render_routes: &BTreeMap<ObserverId, (AccountId, NodeId)>,
     in_band: &BTreeMap<ObserverId, BTreeSet<RealmId>>,
-) -> BTreeSet<RealmId> {
-    match scope {
+) -> Option<BTreeSet<RealmId>> {
+    let own: Vec<ObserverId> = match scope {
         WindowScope::Occupants => render_routes
             .iter()
             .filter(|(_, (_, gateway))| *gateway == opener)
-            .filter_map(|(obs, _)| in_band.get(obs))
-            .flat_map(|ids| ids.iter().copied())
+            .map(|(looker, _)| *looker)
             .collect(),
-        WindowScope::Child(child) => in_band
-            .get(&ObserverId::Child(child))
-            .cloned()
-            .unwrap_or_default(),
-    }
+        WindowScope::Child(child) => vec![ObserverId::Child(child)],
+    };
+    let judged = own.iter().any(|looker| lookers.contains(looker));
+    let in_range = own.iter().filter_map(|looker| in_band.get(looker));
+    judged.then(|| in_range.flatten().copied().collect())
 }
 
 /// Ship each open window its membership DIFF (`added`/`removed` vs what THAT window already
 /// holds), reliable on the session-reply lane — send-on-change, so a stable verdict ships
-/// nothing and a fresh window is served its full set as one `added` batch. The scope note the
-/// wire contract states holds here by construction: the verdict gates BODIES and interiors
-/// downstream, never the placement/marker rows (those always ship the full roster).
+/// nothing. The scope note the wire contract states holds here by construction: the verdict gates
+/// BODIES and interiors downstream, never the placement/marker rows (those always ship the full roster).
+///
+/// ★ AT THE OPEN AND AT EACH KEEP-ALIVE THE WHOLE LIST IS SAID (F8-15e part (d)), also where it names nobody, with the
+/// word of who left since the last statement.
 pub(crate) fn emit_window_membership(
     windows: &mut OpenWindows,
+    lookers: &BTreeSet<ObserverId>,
     render_routes: &BTreeMap<ObserverId, (AccountId, NodeId)>,
     in_band: &BTreeMap<ObserverId, BTreeSet<RealmId>>,
     outbox: &mut OutboundBox,
     stats: &mut StubStats,
 ) {
     for ((gateway, window), held) in &mut windows.0 {
-        let verdict = window_verdict(held.scope, *gateway, render_routes, in_band);
-        let added: Vec<RealmId> = verdict.difference(&held.membership_sent).copied().collect();
+        let verdict = window_verdict(held.scope, *gateway, lookers, render_routes, in_band);
+        let Some(verdict) = verdict else {
+            continue;
+        };
+        held.is_listed = true;
+        let is_due = std::mem::replace(&mut held.membership_due, false);
+        let added = verdict
+            .iter()
+            .filter(|r| is_due | !held.membership_sent.contains(*r));
+        let added: Vec<RealmId> = added.copied().collect();
         let removed: Vec<RealmId> = held.membership_sent.difference(&verdict).copied().collect();
-        if !added.is_empty() | !removed.is_empty() {
+        if is_due | !added.is_empty() | !removed.is_empty() {
             push_session_reply(
                 outbox,
                 *gateway,

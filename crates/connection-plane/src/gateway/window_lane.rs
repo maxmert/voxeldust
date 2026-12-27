@@ -1,7 +1,7 @@
 //! THE WINDOW LANE, gateway side: which windows to hold open, what may be admitted through them,
 //! and the fold that becomes a client's scene.
 //!
-//! Owns: the per-tick derivation of the wanted window set from the Active sessions' own lineages,
+//! Owns: the per-tick derivation of the wanted window set from the chains that the Active sessions stand in,
 //! the keep-alive that re-asserts them, the admission rules every arriving statement must pass
 //! (sender is the head, subject is on the author's own attested roster, newest-wins), the park-and-
 //! drain for statements that raced their author's first roster, and the composer pass.
@@ -11,24 +11,23 @@
 //! relay, and never invents a row for a realm that is not running (SL3).
 
 use super::{
-    GatewayConfig, GatewaySessions, GatewayStats, GatewayWindow, SessionPhase, SubState,
-    WindowBook, child_of, push_bulk, push_control, push_directory, push_to_shard, session_target,
-    window_keepalive_cadence, window_tuning,
+    Chain, GatewayConfig, GatewaySessions, GatewayStats, GatewayWindow, Parents, SessionPhase,
+    SubState, WindowBook, child_of, push_bulk, push_control, push_directory, push_picture,
+    push_to_shard, session_target, turn_of, window_keepalive_cadence, window_tuning,
 };
 use crate::look::LookTable;
-use crate::scene::Picture;
+use crate::scene::{Picture, change_in_parts, in_parts};
 use crate::window;
 use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 use vd_core::UniverseTick;
 use vd_core::pose::{FrameRef, RealmId};
-use vd_core::{Fence, NodeId};
+use vd_core::{EntityId, Fence, NodeId};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_wire::channels::{
-    CONSERVATIVE_DATAGRAM_BUDGET, RealmDatagramHead, RealmSnap, ServerControlMsg, SubId,
+    CONSERVATIVE_DATAGRAM_BUDGET, RealmDatagramHead, RealmSnap, SceneRow, ServerControlMsg, SubId,
     realm_datagram_tails,
 };
 use vd_wire::intershard::InteriorRelay;
@@ -71,17 +70,18 @@ impl Wanted {
 /// - an [`WindowScope::Occupants`] window on every ACTIVE subscription's shard (the realm the
 ///   sub's own frame names — and during a crossing hand-off BOTH ends, the §2.7 "hold both
 ///   chains through the overlap" posture riding the existing dual-sub pattern for free), and
-/// - a [`WindowScope::Child`] window per adjacent LINEAGE pair (parent P ⊃ child C), opened on
-///   the node [`GatewaySessions::realm_heads`] names for P — the session's own history (login
-///   descent + crossings) says WHICH realms, the gateway's routing state + the directory's
+/// - a [`WindowScope::Child`] window per adjacent pair of each chain (parent P ⊃ child C), opened on
+///   the node [`GatewaySessions::realm_heads`] names for P — the gateway's one book ([`super::Parents`]) says
+///   WHICH realms, the gateway's routing state + the directory's
 ///   `Realm` heads say WHERE. A parent whose node is not resolved yet simply gets no window (the
-///   head poll in [`drive_windows`] keeps asking); nothing is guessed.
+///   head poll in [`drive_windows`] keeps asking); nothing is guessed. ★ F8-15e (ruling PH83; the step 1 plan's §3.123
+///   item 3 (a)): each chain is read once for each realm that holds a player.
 ///
 /// Zero Active sessions derive the empty set — zero window state, structurally. ★ Its cost follows the sessions and
 /// what they stand in, never the windows (the physics track's F8-15c, ruling PH83; the step 1 plan's §3.120 item 3
 /// (a)): before, each wanted place searched all the places before it, 1 000 sessions some millions of compares at each
 /// tick.
-fn desired_windows(sessions: &GatewaySessions) -> Wanted {
+fn desired_windows(sessions: &GatewaySessions, chains: &[Chain]) -> Wanted {
     let mut out = Wanted::default();
     for session in sessions.by_session.values() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
@@ -94,13 +94,13 @@ fn desired_windows(sessions: &GatewaySessions) -> Wanted {
             // A frame always names its realm since S9 — the skip this used to need could not fire.
             out.want(*node, WindowScope::Occupants, record.frame.realm());
         }
-        for pair in session.lineage.windows(2) {
-            let (parent, child) = (pair[0], pair[1]);
-            let Some(parent_node) = sessions.realm_heads.get(&parent) else {
-                continue; // no resolved head yet — the cadence poll keeps asking
-            };
-            out.want(*parent_node, WindowScope::Child(child), parent);
-        }
+    }
+    for pair in chains.iter().flat_map(|chain| chain.realms.windows(2)) {
+        let (parent, child) = (pair[0], pair[1]);
+        let Some(parent_node) = sessions.realm_heads.get(&parent) else {
+            continue; // no resolved head yet — the cadence poll keeps asking
+        };
+        out.want(*parent_node, WindowScope::Child(child), parent);
     }
     out
 }
@@ -125,20 +125,24 @@ fn refresh_realm_heads(sessions: &mut GatewaySessions) {
     }
 }
 
-/// Let go of each realm head that no session names any more: by its lineage, by its subs, or by a ground that its
-/// picture names (★ THE FAR-VIEW SHIP: a planet seen from orbit is nobody's lineage ancestor, and a want must still be
-/// addressed). Zero sessions ⇒ an empty map, the structural teardown truth.
+/// Let go of each realm head that no session names any more: by the chain it stands in (`chained`), by its subs, or by a
+/// ground that its picture names (★ THE FAR-VIEW SHIP: a planet seen from orbit is nobody's lineage ancestor, and a want
+/// must still be addressed). Zero sessions ⇒ an empty map, the structural teardown truth.
 ///
 /// At the keep-alive beat (the physics track's F8-15c): a head that nobody names is read by nobody, so it may stand one
 /// beat longer. Before, this ran at each tick, and to find the grounds it searched each window for each realm that each
 /// session draws.
-fn prune_realm_heads(sessions: &mut GatewaySessions, grounds: &BTreeMap<RealmId, [u64; 2]>) {
+fn prune_realm_heads(
+    sessions: &mut GatewaySessions,
+    grounds: &BTreeMap<RealmId, [u64; 2]>,
+    chained: &BTreeSet<RealmId>,
+) {
     let mut named: BTreeSet<RealmId> = grounds.keys().copied().collect();
+    named.extend(chained);
     for session in sessions.by_session.values() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
         }
-        named.extend(session.lineage.iter().copied());
         let active = session.subs.values();
         let active = active.filter(|record| record.state == SubState::Active);
         named.extend(active.map(|record| record.frame.realm()));
@@ -275,7 +279,8 @@ pub(crate) fn drive_windows(
 ) {
     let sessions = &mut *sessions;
     refresh_realm_heads(sessions);
-    let desired = desired_windows(sessions);
+    let chains = sessions.chains();
+    let desired = desired_windows(sessions, &chains);
     let stale: Vec<WindowId> = sessions
         .windows
         .all()
@@ -334,7 +339,12 @@ pub(crate) fn drive_windows(
         emit_sky(&config, sessions, &mut stats, &mut outbox);
         // The digest of each ground that a picture names, for the prune of the heads and for the serve below.
         let drawn_artifacts = super::artifact::drawn_artifacts(sessions);
-        prune_realm_heads(sessions, &drawn_artifacts);
+        let chained = chains.iter().flat_map(|chain| &chain.realms);
+        let chained: BTreeSet<RealmId> = chained.copied().collect();
+        // (What stands round a player whose session pauses stays too.)
+        let mut stays = sessions.round_the_paused();
+        stays.extend(&chained);
+        prune_realm_heads(sessions, &drawn_artifacts, &stays);
         sessions.looks.sweep();
         for (id, held) in sessions.windows.all() {
             push_to_shard(
@@ -353,18 +363,11 @@ pub(crate) fn drive_windows(
             stats.window_keepalives_sent += 1;
         }
         // ---- Slice B: the lineage-ancestor head poll, on the SAME beat (§2.6.2) ----
-        // For every Active session's lineage PARENT, re-read `HeadRead{Realm(p)}` — the EXISTING
+        // For every realm round a chain's own one, re-read `HeadRead{Realm(p)}` — the EXISTING
         // directory pair, no new wire arm. Re-polled even when resolved (a re-homed ancestor's
         // head answer self-heals the window's pointing within one beat); deduped across sessions.
-        let mut parents: BTreeSet<RealmId> = BTreeSet::new();
-        for session in sessions.by_session.values() {
-            if !matches!(session.phase, SessionPhase::Active { .. }) {
-                continue;
-            }
-            for pair in session.lineage.windows(2) {
-                parents.insert(pair[0]);
-            }
-        }
+        let round = chains.iter().flat_map(|chain| chain.realms.windows(2));
+        let mut parents: BTreeSet<RealmId> = round.map(|pair| pair[0]).collect();
         // ★ THE FAR-VIEW SHIP: the realms whose artifact a picture names and whose head this
         // gateway has not resolved are polled on the same beat, and some of the others again.
         for realm in drawn_artifacts.keys() {
@@ -372,7 +375,11 @@ pub(crate) fn drive_windows(
                 parents.insert(*realm);
             }
         }
-        parents.extend(holders_turn(&mut sessions.holder_asked, &drawn_artifacts));
+        parents.extend(holders_turn(
+            &mut sessions.holder_asked,
+            &drawn_artifacts,
+            config.tuning.asks.turns,
+        ));
         // ★ THE ARTIFACTS: asked for and kept here (`artifact.rs`), served below.
         super::artifact::ask_for_artifacts(
             &config,
@@ -384,13 +391,16 @@ pub(crate) fn drive_windows(
         );
         // ★ THE WEATHER (ruling B147 WA1): asked each beat, kept once, relayed per session (`weather.rs`).
         super::weather::serve_weather(sessions, &mut stats, &mut outbox);
-        for parent in parents {
+        // ★ WHERE THE REALMS STAND (F8-15e, `parents.rs`): the driven ones, a share of them each beat, and those that
+        // nobody placed, on the same pair. The orchestrator answers a read of a realm's exterior key, and of a player's
+        // key, with the note of a place.
+        let places = ask_for_places(&config, sessions, &chains, (chained, stays), &clock);
+        let heads = parents.into_iter().map(DirectoryKey::Realm).chain(places);
+        for key in heads {
             push_directory(
                 &mut outbox,
                 config.orchestrator,
-                DirectoryOp::HeadRead {
-                    key: DirectoryKey::Realm(parent),
-                },
+                DirectoryOp::HeadRead { key },
             );
             stats.window_head_reads_sent += 1;
         }
@@ -399,13 +409,58 @@ pub(crate) fn drive_windows(
     super::ground::serve_grounds(&config, &clock, sessions, &mut stats, &mut outbox);
 }
 
-/// In how many beats each drawn ground's holder is asked for again.
-const HOLDER_TURNS: usize = 10;
+/// ★ THE BOOK OF PARENTS AT ITS BEAT (F8-15e): what no chain names leaves the book, and the keys by which this beat asks
+/// for a place come back. `chained` are the realms of the chains, and `stays` are these with the realms round the paused
+/// players; a login that still waits for its home names its home's path too.
+fn ask_for_places(
+    config: &GatewayConfig,
+    sessions: &mut GatewaySessions,
+    chains: &[Chain],
+    (mut chained, mut stays): (BTreeSet<RealmId>, BTreeSet<RealmId>),
+    clock: &ClockSample,
+) -> Vec<DirectoryKey> {
+    let (asks, now) = (&config.tuning.asks, clock.local_tick);
+    let homes = sessions.home_bootstraps.values();
+    let homes = homes.flat_map(|wait| wait.coord.lineage_realms());
+    let homes: Vec<RealmId> = homes.collect();
+    chained.extend(&homes);
+    stays.extend(&homes);
+    let heads = &sessions.realm_heads;
+    sessions.parents.let_go(&stays, heads, now, asks);
+    let mut keys = sessions.parents.turn(&chained, asks);
+    let open = sessions.parents.open_turn(chains, asks);
+    let beat = now.0 / window_keepalive_cadence(config);
+    keys.extend(players_in(sessions, &open, beat));
+    keys
+}
 
-/// ★ WHO STILL HOLDS THE GROUNDS (F8-15d): the realms of the drawn grounds whose holder this beat asks for again, a
-/// [`HOLDER_TURNS`]th of them, going round by their names. Another computer can take a realm over, and nobody tells a
-/// gateway so whose sessions see the realm from outside alone: before, that gateway said its views to the dead computer
-/// for as long as anybody drew the realm.
+/// One player in each realm of `stood`, by the player's own key, and at the next `beat` the next one: where the
+/// directory's record of one player names a computer that left, that player's key gets no answer.
+fn players_in(
+    sessions: &GatewaySessions,
+    stood: &BTreeSet<RealmId>,
+    beat: u64,
+) -> Vec<DirectoryKey> {
+    if stood.is_empty() {
+        return Vec::new(); // the steady state: no pass over the sessions
+    }
+    let mut there: BTreeMap<RealmId, Vec<EntityId>> = BTreeMap::new();
+    let held = sessions.by_session.iter();
+    let players = held.filter_map(|(id, held)| held.realm.zip(sessions.entity_of(*id)));
+    for (realm, player) in players.filter(|(realm, _)| stood.contains(realm)) {
+        there.entry(realm).or_default().push(player);
+    }
+    let asks = there.values().map(|players| {
+        let next = beat % players.len() as u64;
+        DirectoryKey::Entity(players[next as usize])
+    });
+    asks.collect()
+}
+
+/// ★ WHO STILL HOLDS THE GROUNDS (F8-15d): the realms of the drawn grounds whose holder this beat asks for again, so that
+/// each one has its turn in `turns` beats, going round by their names. Another computer can take a realm over, and nobody
+/// tells a gateway so whose sessions see the realm from outside alone: before, that gateway said its views to the dead
+/// computer for as long as anybody drew the realm.
 ///
 /// **Example.** A pilot flies in orbit over the home planet while the planet's computer dies. Another one takes the
 /// planet over; within ten beats the gateway asks who holds the planet, and the ground ahead of the pilot comes from
@@ -413,14 +468,10 @@ const HOLDER_TURNS: usize = 10;
 pub(crate) fn holders_turn(
     last: &mut Option<RealmId>,
     drawn: &BTreeMap<RealmId, [u64; 2]>,
+    turns: usize,
 ) -> Vec<RealmId> {
-    let after = (last.map_or(Unbounded, Excluded), Unbounded);
-    let before = last.iter().flat_map(|last| drawn.range(..=*last));
-    let turn = drawn.range(after).chain(before);
-    let turn = turn.take(drawn.len().div_ceil(HOLDER_TURNS));
-    let turn: Vec<RealmId> = turn.map(|(realm, _)| *realm).collect();
-    *last = turn.last().copied();
-    turn
+    let drawn: BTreeSet<RealmId> = drawn.keys().copied().collect();
+    turn_of(last, &drawn, drawn.len().div_ceil(turns))
 }
 
 /// THE COMPOSER's per-tick pass (`docs/design/window_lane.md` §2.6/§2.7 — LIVE since Slice C1,
@@ -451,12 +502,14 @@ pub(crate) fn compose_scenes_pass(
     outbox: &mut OutboundBox,
 ) {
     let tuning = window_tuning(config);
+    let restate_due =
+        vd_sim::directory::due_this_tick(window_keepalive_cadence(config), clock.local_tick.0);
     // THE ROSTER-DRIVEN PRUNE (`docs/design/window_lane.md` §2.8's departure mirror, Slice D),
     // before anything is composed from these stores: a realm that stopped stating its own look —
     // it tore down, or its parent's relay holder TTL-expired it — loses that look after the
     // derived roster-loss window, and is drawn no more. The prune clock is each
-    // window's OWN ring head (look_horizon.md §3.5 C6) — the same head the ring trims on —
-    // never this gateway's clock, so a gateway a few ticks adrift cannot evict a stamp early.
+    // window's OWN levels (look_horizon.md §3.5 C6; F8-15e part (i): their count) — never this
+    // gateway's clock, so a gateway a few ticks adrift cannot evict a stamp early.
     for held in sessions.windows.all_mut() {
         let (looks, relays) = held.ingest.prune_stale(&tuning);
         stats.window_looks_pruned += looks;
@@ -466,22 +519,28 @@ pub(crate) fn compose_scenes_pass(
         // before minor 35 that pass drew the part alone.
         stats.window_part_ticks_expired += held.ingest.expire_parts(&tuning);
         stats.window_pictures_awaiting_parts += u64::from(held.ingest.awaiting_part());
+        // A statement about a child that no roster names has the age of a look too, read at the beat.
+        if restate_due {
+            stats.window_waits_ended += held.end_the_waits(tuning.look_ttl_ticks);
+        }
     }
     // Field-split borrows: the window map is read-only here; the sessions are rolled.
     let GatewaySessions {
         windows,
         looks,
         by_session,
+        parents,
         ..
     } = sessions;
     let windows = &*windows;
+    let parents = &*parents;
     let rows: Vec<window::CatalogRow> = windows
         .all()
         .map(|(id, w)| window::CatalogRow {
             window: id,
             scope: w.scope(),
             author: w.author(),
-            confirmed: w.ingest.confirmed(),
+            confirmed: w.ingest.confirmed(&tuning),
         })
         .collect();
     let catalog = window::Catalog::of(&rows);
@@ -491,8 +550,6 @@ pub(crate) fn compose_scenes_pass(
     let mut standings: BTreeMap<RealmId, Standing<'_>> = BTreeMap::new();
     let mut chains_held = 0u64;
     let mut sky_anchored = 0u64;
-    let restate_due =
-        vd_sim::directory::due_this_tick(window_keepalive_cadence(config), clock.local_tick.0);
     for session in by_session.values_mut() {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
@@ -510,9 +567,9 @@ pub(crate) fn compose_scenes_pass(
             stats.window_unresolved_standing += 1;
             continue;
         };
-        let standing = standings
-            .entry(origin)
-            .or_insert_with(|| Standing::of(origin, &catalog, windows, restate_due));
+        let standing = standings.entry(origin).or_insert_with(|| {
+            Standing::of(origin, &catalog, windows, parents, &tuning, restate_due)
+        });
         stats.window_chain_cycle += u64::from(standing.cycled);
         let Standing {
             authors,
@@ -520,9 +577,12 @@ pub(crate) fn compose_scenes_pass(
             ingests,
             prefix,
             newest: t,
+            covers_lineage,
+            hop_pending,
             ..
         } = standing;
         let (prefix, t) = (*prefix, *t);
+        let (covers_lineage, hop_pending) = (*covers_lineage, *hop_pending);
         if authors.is_empty() {
             stats.window_unresolved_standing += 1;
             continue;
@@ -603,6 +663,7 @@ pub(crate) fn compose_scenes_pass(
                     stats.window_instant_mismatch += fold.instant_refused;
                     stats.window_rotated_refused += fold.rotated_refused;
                     stats.window_far_rows += fold.far_rows;
+                    stats.window_cross_tier_refused += fold.cross_tier_refused;
                     stats.window_alien_rows += fold.alien_rows;
                     stats.window_hop_invalid += fold.hop_invalid;
                     stats.window_dedup_disagree += fold.dedup_disagree;
@@ -617,9 +678,8 @@ pub(crate) fn compose_scenes_pass(
                 }
             });
             let prev_t = session.shadow.last_t;
-            let covers_lineage =
-                !session.lineage.is_empty() & (authors.len() == session.lineage.len());
-            let hop_pending = window::hop_pending(&session.lineage, authors.len(), &catalog);
+            let own = ingests.first();
+            session.shadow.own_levels = own.map_or(0, |own| own.levels_between(prev_t, t));
             let report = session.shadow.advance_covering(
                 origin,
                 authors,
@@ -664,20 +724,14 @@ pub(crate) fn compose_scenes_pass(
                 // THE SWAP LEVEL: one full composed level in the new origin — the atomic-swap
                 // signal the client replaces its scene on. Ordered AFTER any AuthorityChanged the
                 // inbound pass pushed this tick, on the same reliable control stream (§2.7).
+                // (No tick: a login whose realm has said no level yet. Its level names that realm alone, at rest.)
                 let t_level = session.shadow.last_t.unwrap_or(vd_core::UniverseTick(0));
-                let change = session
-                    .scene
-                    .follow(&picture, t_level, tuning.hold_ttl_ticks, looks);
-                stats.window_looks_carried += change.carried;
-                push_control(
-                    outbox,
-                    session.client,
-                    &ServerControlMsg::RealmRegistry {
-                        origin,
-                        origin_epoch: epoch,
-                        rows: session.scene.rows(&picture, origin_frame, t_level, None),
-                    },
-                );
+                stats.window_looks_carried +=
+                    session
+                        .scene
+                        .level(&picture, t_level, tuning.hold_ttl_ticks, looks);
+                let rows = session.scene.rows(&picture, origin_frame, t_level, None);
+                push_level(outbox, session.client, (origin, epoch), rows);
                 stats.scene_levels_sent += 1;
                 level_shipped = true;
             } else if let Some(t_now) = t_advanced {
@@ -704,17 +758,9 @@ pub(crate) fn compose_scenes_pass(
                     for realm in &removed {
                         super::ground::forget_for_session(session, *realm);
                     }
-                    push_control(
-                        outbox,
-                        session.client,
-                        &ServerControlMsg::RealmSceneDelta {
-                            origin,
-                            origin_epoch: epoch,
-                            added,
-                            removed,
-                        },
-                    );
-                    stats.scene_deltas_sent += 1;
+                    let words = change_in_parts(added, &removed);
+                    stats.scene_deltas_sent += words.len() as u64;
+                    push_changes(outbox, session.client, (origin, epoch), words);
                 }
             }
             // THE PER-TICK COMPOSED DATAGRAM: a fresh fold landed ⇒ ship the drawn set's poses
@@ -767,7 +813,18 @@ pub(crate) fn compose_scenes_pass(
         // aboard a hull on the beat; before, the planet's rows were stated as if they stood round the hull, for some
         // ticks.
         let swapped = session.shadow.origin == Some(origin);
-        if restate_due & !level_shipped & swapped & session.shadow.last_t.is_some() {
+        let restates = restate_due & !level_shipped & swapped;
+        // ★ NOR TO A CLIENT THAT HAS NOT TAKEN THE WORDS BEFORE IT (F8-15e, the step 1 plan's §3.123 item 3 (e)). Said
+        // twice a second, the whole picture is the one word whose size and pace the line has to carry; on a line that
+        // cannot, each one more makes every other word wait longer. What changes goes as always, and the next beat asks
+        // again. ★ AND A PICTURE THAT ONE WORD DOES NOT HOLD IS NOT SAID AGAIN (a review's finding): its first part alone
+        // would take the rest out of the client's picture until the other parts come.
+        let whole = |outbox: &OutboundBox| {
+            !outbox.is_behind(session.client) & session.scene.fits_one_word()
+        };
+        let waits = restates && !whole(outbox);
+        stats.scene_levels_withheld += u64::from(waits);
+        if let Some(t_level) = session.shadow.last_t.filter(|_| restates & !waits) {
             // ★ THE LEVEL IS RESTATED ON THE KEEP-ALIVE BEAT (2026-09-04, the sixteenth
             // flight's lesson): a client that refused one level (it was malformed, or its
             // decode failed) stays at its old epoch and holds every later datagram until the
@@ -778,7 +835,6 @@ pub(crate) fn compose_scenes_pass(
             // diffs against what was actually stated. Example: the client refuses one level
             // at the hand-over into the star realm; half a second later the beat restates it,
             // and the pilot sees at most a short hold, never a frozen sky.
-            let t_level = session.shadow.last_t.unwrap_or(vd_core::UniverseTick(0));
             let picture = Picture {
                 origin,
                 authors,
@@ -786,28 +842,53 @@ pub(crate) fn compose_scenes_pass(
                 ingests,
                 shadow: &session.shadow,
             };
-            let change = session
-                .scene
-                .follow(&picture, t_level, tuning.hold_ttl_ticks, looks);
-            stats.window_looks_carried += change.carried;
-            push_control(
-                outbox,
-                session.client,
-                &ServerControlMsg::RealmRegistry {
-                    origin,
-                    origin_epoch: session.shadow.origin_epoch,
-                    rows: session.scene.rows(&picture, origin_frame, t_level, None),
-                },
-            );
+            stats.window_looks_carried +=
+                session
+                    .scene
+                    .level(&picture, t_level, tuning.hold_ttl_ticks, looks);
+            let rows = session.scene.rows(&picture, origin_frame, t_level, None);
+            let epoch = session.shadow.origin_epoch;
+            push_level(outbox, session.client, (origin, epoch), rows);
             stats.scene_levels_restated += 1;
         }
-        session.shadow.chain_covers_lineage =
-            !session.lineage.is_empty() & (authors.len() == session.lineage.len());
+        session.shadow.chain_covers_lineage = covers_lineage;
     }
     let gaps = standings.values().map(Standing::stamp_gap);
     stats.window_chains_held = chains_held;
     stats.window_sky_anchored = sky_anchored;
     stats.window_chain_stamp_gap_max = gaps.max().unwrap_or(0);
+}
+
+/// ★ TELL `client` THE WHOLE PICTURE in the realm `at.0` and its epoch `at.1`. Where one word does not hold it (F8-15e, a
+/// review's finding; [`crate::scene::PICTURE_PART_BYTES`]), the first part is the level that turns the picture, and each
+/// other part joins it in the same tick, as a change of the same epoch.
+fn push_level(outbox: &mut OutboundBox, client: NodeId, at: (RealmId, u64), rows: Vec<SceneRow>) {
+    let mut parts = in_parts(rows).into_iter();
+    let level = ServerControlMsg::RealmRegistry {
+        origin: at.0,
+        origin_epoch: at.1,
+        rows: parts.next().unwrap_or_default(),
+    };
+    push_picture(outbox, client, &level);
+    push_changes(outbox, client, at, parts.map(|part| (part, Vec::new())));
+}
+
+/// Tell `client` what changed in its picture in the realm `at.0` at the epoch `at.1`, a word for each of `words`.
+fn push_changes(
+    outbox: &mut OutboundBox,
+    client: NodeId,
+    at: (RealmId, u64),
+    words: impl IntoIterator<Item = (Vec<SceneRow>, Vec<RealmId>)>,
+) {
+    for (added, removed) in words {
+        let change = ServerControlMsg::RealmSceneDelta {
+            origin: at.0,
+            origin_epoch: at.1,
+            added,
+            removed,
+        };
+        push_control(outbox, client, &change);
+    }
 }
 
 /// ★ WHAT EVERY SESSION THAT STANDS IN ONE REALM READS ALIKE in one tick (F8-15c, the step 1 plan's §3.120 item 3 (a)):
@@ -824,9 +905,15 @@ struct Standing<'a> {
     ingests: Vec<&'a window::WindowIngest>,
     /// Whether the chain was cut where it came to one realm twice ([`window::Chain::cycled`]).
     cycled: bool,
-    /// How many windows of the chain, leaf first, share a tick, and the newest tick that they share.
+    /// How many windows of the chain, leaf first, share a tick, and the newest tick that they share. None while the
+    /// realm's own window did not say all of its opening ([`window::WindowIngest::confirmed`]).
     prefix: usize,
     newest: Option<vd_core::UniverseTick>,
+    /// ★ Whether the windows show the whole chain that the book names (F8-15e, [`super::Parents::chain`]), and whether
+    /// what is missing is on its way: the next window waits for the words of its opening, or the book waits for the name of
+    /// the realm round the outermost one.
+    covers_lineage: bool,
+    hop_pending: bool,
 }
 
 impl<'a> Standing<'a> {
@@ -835,12 +922,17 @@ impl<'a> Standing<'a> {
         origin: RealmId,
         catalog: &window::Catalog,
         windows: &'a WindowBook,
+        parents: &Parents,
+        tuning: &window::WindowTuning,
         says: bool,
     ) -> Standing<'a> {
+        let round = parents.chain(origin);
         let chain = window::derive_chain(origin, catalog);
         let ingests = chain.hops.iter().map(|hop| &windows[&hop.window].ingest);
         let ingests: Vec<&window::WindowIngest> = ingests.collect();
-        let (prefix, newest) = window::fresh_prefix(&ingests);
+        let own = ingests.first().filter(|own| own.confirmed(tuning));
+        let (prefix, newest) = own.map_or((0, None), |_| window::fresh_prefix(&ingests));
+        let hops = ingests.len();
         let standing = Standing {
             authors: chain.hops.iter().map(|hop| hop.author).collect(),
             windows: chain.hops.iter().map(|hop| hop.window).collect(),
@@ -848,6 +940,9 @@ impl<'a> Standing<'a> {
             cycled: chain.cycled,
             prefix,
             newest,
+            covers_lineage: round.is_covered_by(hops),
+            hop_pending: window::hop_pending(&round.realms, hops, catalog)
+                | round.waits_for_a_name(hops),
         };
         if says & (prefix < standing.ingests.len()) {
             standing.say_where_it_stops();
@@ -1066,14 +1161,7 @@ pub(crate) fn on_window_relayed(
         // the full admission the moment the author's level vouches the child. The interior
         // parks WITH its relay (slice 3) — same seal, same race, same drain.
         stats.window_relay_unvouched += 1;
-        if held
-            .parked_relays
-            .get(&child)
-            .is_none_or(|(f, _, _)| !child_fence.is_stale_against(*f))
-        {
-            held.parked_relays
-                .insert(child, (child_fence, statements.to_vec(), interior));
-        }
+        held.keep_relay(child, (child_fence, statements.to_vec(), interior));
         return;
     }
     admit_relay(
@@ -1363,8 +1451,8 @@ pub(crate) fn on_window_row(
                 // it while parked).
                 //
                 // ★ THE QUESTION IS "DOES THE ROSTER NAME THIS ONE", NOT "HAS ANY ROSTER ARRIVED"
-                // (fixed 2026-08-28). This read `!held.ingest.confirmed()`, and `confirmed()` is
-                // true as soon as EITHER door has spoken. A realm's children reach us by two:
+                // (fixed 2026-08-28). This read `!held.ingest.confirmed()`, and `confirmed()` was
+                // true as soon as EITHER door had spoken. A realm's children reach us by two:
                 // movers ride the per-tick level, statics ride the reliable roster. The shard
                 // sends them level -> markers -> static roster, so a STATIC child's marker always
                 // arrives in the gap. The level had landed, so the gate said "I have a roster" and
@@ -1372,7 +1460,7 @@ pub(crate) fn on_window_row(
                 // marker was dropped as mis-authored, and the roster lane never says the same
                 // thing twice, so the realm was never drawn again.
                 //
-                // MEASURED, driving that exact order: after the level, `confirmed()` = true while
+                // MEASURED, driving that exact order: after the level, `confirmed()` was true while
                 // `rosters(star)` = false; the marker counted `window_misauthored_body = 1` with
                 // zero parked; and after the static roster landed the held marker was still None.
                 // The home star vanished from the drawn scene while all nine sibling planets drew
@@ -1387,11 +1475,7 @@ pub(crate) fn on_window_row(
                 // instead of being dropped and counted. The park map is bounded at one slot for each
                 // kind of statement about a subject, and nothing composes a parked statement.
                 stats.window_body_preroster += 1;
-                park_body(
-                    held.parked_bodies.entry(subject).or_default(),
-                    stmt,
-                    authored_at,
-                );
+                held.keep_body(subject, stmt, authored_at);
                 return;
             }
             admit_body(held, looks, window_id, subject, stmt, authored_at, stats);
@@ -1408,18 +1492,6 @@ pub(crate) fn on_window_row(
             drain_parked(held, looks, &window_tuning(config), stats);
         }
     }
-}
-
-/// Keep a statement about a child until a roster names the child: the last one of each kind, so a charter and a marker
-/// of one child wait side by side and neither replaces the other. A child's list is as long as the kinds that wait.
-fn park_body(
-    waiting: &mut Vec<(BodyStmt, UniverseTick)>,
-    stmt: BodyStmt,
-    authored_at: UniverseTick,
-) {
-    let kind = std::mem::discriminant(&stmt);
-    waiting.retain(|(held, _)| std::mem::discriminant(held) != kind);
-    waiting.push((stmt, authored_at));
 }
 
 /// The ONE body admission: the subject rule against the author's OWN attested roster (both of its doors, as the park
@@ -1477,21 +1549,19 @@ pub(crate) fn drain_parked(
     tuning: &window::WindowTuning,
     stats: &mut GatewayStats,
 ) {
-    if held.parked_bodies.is_empty() & held.parked_relays.is_empty() {
+    if held.waiting.is_empty() {
         return;
     }
-    let ready: BTreeSet<RealmId> = held
-        .ingest
-        .rostered()
-        .filter(|child| {
-            held.parked_bodies.contains_key(child) | held.parked_relays.contains_key(child)
-        })
+    let named = held.ingest.rostered();
+    let ready: BTreeSet<RealmId> = named
+        .filter(|child| held.waiting.contains_key(child))
         .collect();
     for child in ready {
-        for (stmt, authored_at) in held.parked_bodies.remove(&child).unwrap_or_default() {
+        let waited = held.waiting.remove(&child).unwrap_or_default();
+        for (stmt, authored_at) in waited.bodies {
             take_body(held, looks, child, &stmt, authored_at, stats);
         }
-        if let Some((child_fence, statements, interior)) = held.parked_relays.remove(&child) {
+        if let Some((child_fence, statements, interior)) = waited.relay {
             admit_relay(
                 held,
                 looks,

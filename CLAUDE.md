@@ -1436,6 +1436,33 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     fill a planet's tick; its cure keeps the bits) and (mmmmmmmmmmm) THE BODIES' GROUND IS READ ON THE TICK (1 000
     players on 1 000 plains after a restart: 24 s); owed: HR5's coverage, the cluster gates; NEXT: F8-15e, the chain
     that makes a client's picture.
+    ★ PH83's BUILD, F8-15e (2026-12-23; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word; no
+    new arm, field or minor): THE CHAIN THAT MAKES A CLIENT'S PICTURE — ONE BOOK OF WHO STANDS IN WHOM for the whole
+    gateway (`gateway/parents.rs`; four ways to know a parent, the stronger one stands; a hull that moved with 1 000
+    passengers is one entry; what was lost is asked again at the beat by a read that exists, and the orchestrator's note
+    answers it); THE NEWEST FENCE SAYS WHERE THE PLAYER IS, whether a commit or the directory's head brings it
+    (`gateway/transfer.rs`; amends F4's rule, §3.77 item 5: a player's stick could stay with a dead computer); WHAT A
+    CLIENT IS TOLD IS THE GATEWAY'S OWN PICTURE (`scene.rs`, `in_range.rs`: a realm that a whole level left out is said
+    to leave one hold later, a new parent is told at once, a list that names nobody is a list, a charter stands until
+    its parent's next one, only a picture takes the place of a picture); ★ A NEW PICTURE TAKES THE PLACE OF THE OLD ONE
+    WHEN IT IS WHOLE (a star system went out for one to four ticks for a player who flew out of it, RUN red; the shard
+    says the last word of a window's opening last, `OutboundBox::push_behind`; a window counts once it said it, or one
+    hold after its first level; each part of the old picture stays until the new one has it); ★ AN AGE COUNTS WHAT CAME,
+    NEVER A SILENCE (`WindowIngest::levels_ago`, `PictureClock`: after an orchestrator outage or a computer's hang of
+    over a second the planet, the star and the galaxy left the picture for up to half a second, RUN red; a picture that
+    stood still goes on whole); ★ A PLAYER WHOSE LINE LOST A WORD IS LOGGED OUT AND READS WHY ("the connection could not
+    keep up with the game"), and a whole picture waits for the words before it (one picture and 64 KiB wait for one slow
+    client, up to 400 MB before) and goes in parts of 256 KiB (a picture of over 1 MiB, some 6 000 to 9 000 ships, never
+    arrived before); CURED (bbbbbbbbb), (gggggggggg), (kkkkkkk), (mmmmmmm), (ffffffffff), (rrrrrrrrrr), (ssssssssss),
+    four points of (tttttttttt) and the new (xxxxxxxxxxx) to (zzzzzzzzzzz) and (aaaaaaaaaaaa) to (cccccccccccc) and
+    (hhhhhhhhhhhh); the matrix's new cells M22 (a player in the door of a hull that leaves sees the galaxy round it; red
+    before), M23 and M24 (guards), M25, M25b, M26 and M27 (no realm leaves the picture for one tick on any way out or
+    in, nor at a quick turn: 190 flights); each of the 141 controls FAILS a gate; vd-connection-plane 474, vd-sim 1 092,
+    vd-node 371 PASS, the scenario programs with the 3 registered reds alone, the sweep F8-15c's three red seeds; ★
+    THREE INDEPENDENT READERS IN TWO ROUNDS: some twenty points, half of them older, each true one CURED with a red run
+    first or registered; registered (dddddddddddd) to (ffffffffffff) and (iiiiiiiiiiii), among them a crowd of over some
+    4 300 people that leaves a player's reach in one tick (that player is logged out; F8-16); owed: HR5's coverage, the
+    cluster gates; NEXT: F8-16, the ends of a hand-over.
     ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable", then the
     answer to the track's question about the three finished parts: "Yes to all (Recommended)"): THE LIST OF THE REPAIRS
     GOES ON WHOLE (the track had recommended to close it after stage 4 of F8-17b; the reading NOT RULED); ★ THE OWNER'S

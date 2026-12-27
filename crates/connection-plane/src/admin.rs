@@ -37,7 +37,7 @@ pub fn gateway_view(
         shard_roster_stale,
         exterior_moves_applied,
         exterior_moves_stale,
-        exterior_moves_sessions_spliced,
+        exterior_moves_new_parent,
         player_heads_applied,
         player_heads_idle,
         former_holder_words_refused,
@@ -90,6 +90,13 @@ pub fn gateway_view(
         ground_names: _,
         ground_turns_late: _,
         held_stated_late: _,
+        // The rows that are too far to count and the statements that waited too long (F8-15e) are read there too.
+        window_cross_tier_refused: _,
+        window_waits_ended: _,
+        // And so are the two of a line that is too slow for the words.
+        sessions_closed_slow_line: _,
+        sessions_closed_long_word: _,
+        scene_levels_withheld: _,
         window_sender_mismatch,
         window_misauthored_body,
         window_unknown_row,
@@ -178,7 +185,7 @@ pub fn gateway_view(
         shard_roster_stale,
         exterior_moves_applied,
         exterior_moves_stale,
-        exterior_moves_sessions_spliced,
+        exterior_moves_new_parent,
         player_heads_applied,
         player_heads_idle,
         former_holder_words_refused,
@@ -342,7 +349,7 @@ mod tests {
             shard_roster_stale: 28,
             exterior_moves_applied: 401,
             exterior_moves_stale: 402,
-            exterior_moves_sessions_spliced: 403,
+            exterior_moves_new_parent: 403,
             player_heads_applied: 404,
             player_heads_idle: 405,
             former_holder_words_refused: 406,
@@ -463,6 +470,11 @@ mod tests {
             ground_names: 0,
             ground_turns_late: 0,
             held_stated_late: 0,
+            window_cross_tier_refused: 0,
+            window_waits_ended: 0,
+            sessions_closed_slow_line: 0,
+            sessions_closed_long_word: 0,
+            scene_levels_withheld: 0,
             window_parts_held: 99,
             window_part_ticks_expired: 100,
             window_parts_malformed: 101,
@@ -490,7 +502,7 @@ mod tests {
         assert_eq!(view.shard_roster_stale, 28);
         assert_eq!(view.exterior_moves_applied, 401);
         assert_eq!(view.exterior_moves_stale, 402);
-        assert_eq!(view.exterior_moves_sessions_spliced, 403);
+        assert_eq!(view.exterior_moves_new_parent, 403);
         assert_eq!(view.player_heads_applied, 404);
         assert_eq!(view.player_heads_idle, 405);
         assert_eq!(view.former_holder_words_refused, 406);

@@ -18,11 +18,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use vd_client::artifact_book::{ArtifactIngest, ArtifactReceiver};
+use vd_client::realm_scene::RealmScene;
 use vd_client::view::DeliveredView;
 // Re-exported so the vd-tests render-capture sites can name a `RealmView` without a direct
 // vd-client dependency. The client below now FEEDS one (see `realm_view`).
 pub use vd_client::realm_view::RealmView;
-use vd_core::pose::StampedPose;
+use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{EntityId, NodeId, SessionId, TickId};
 use vd_node::TickReport;
 use vd_sim::io::{Inbound, MsgClass, Transport};
@@ -121,6 +122,12 @@ pub struct ScriptedClient {
     /// ★ HOW MANY OF THEM CAME BEFORE A REALM LEFT THE PICTURE LAST: the gateway forgets then what it sent of the
     /// realm's ground, so each of these can come once more.
     pub ground_left: usize,
+    /// ★ THE REALMS THAT LEFT THE PICTURE, each with this client's tick, in the order that the gateway said so (F8-15e, M24):
+    /// the shipped client takes a realm out of its scene at this word alone.
+    pub left: Vec<(TickId, RealmId)>,
+    /// ★ THE REALMS THAT THE PICTURE DRAWS (F8-15e, M25): the shipped client's own scene. A whole level replaces it, and a
+    /// delta of its epoch adds to it and takes from it. A level or a delta that the shipped client refuses ends the test.
+    pub scene: RealmScene,
     /// The shipped client's own receiver of those parts: it says when a realm's head and pyramid are whole.
     artifacts: ArtifactReceiver,
     next_input_seq: u64,
@@ -159,6 +166,8 @@ impl ScriptedClient {
             realm_view: RealmView::default(),
             ground: Vec::new(),
             ground_left: 0,
+            left: Vec::new(),
+            scene: RealmScene::default(),
             artifacts: ArtifactReceiver::default(),
             next_input_seq: 0,
             sent_inputs: Vec::new(),
@@ -264,23 +273,39 @@ impl ScriptedClient {
             // exercise the pause/resume input-partition primitive the input-conservation gates use.
             ServerControlMsg::RequestCut { .. } => self.emit_marker_next = true,
             // The composed scene lane (proto_minor 18): this conservation/render test client
-            // draws its world from the ENTITY-snapshot lane and holds no box scene, but it MUST
+            // draws its world from the ENTITY-snapshot lane, but it MUST
             // track the scene EPOCH — the composed realm datagrams carry it, and a client that
             // ignored the level would hold every post-swap datagram forever (§2.7). Adopt the
             // level's epoch (the same swap the shipped net.rs runs) and replay the one-beat hold.
-            // This client holds no box scene to keep across a same-origin swap, so it forgets its
+            // This client forgets its
             // realm tracks on every swap (the shipped client keeps them when the origin holds).
-            ServerControlMsg::RealmRegistry { origin_epoch, .. } => {
+            ServerControlMsg::RealmRegistry {
+                origin_epoch, rows, ..
+            } => {
+                self.scene = RealmScene::from_scene_rows(&rows)
+                    .expect("the shipped client takes each whole level");
                 if let Some(held) = self.realm_view.swap_epoch(origin_epoch, false) {
                     let standing = self.delivered_view.own_location_frame();
                     let _ = self.realm_view.on_realm_snapshot(standing, held);
                 }
             }
-            // The composed delta carries no pose feed this client reads (the real vd-client applies it to its box
-            // scene): only the realms that leave the picture, whose ground can come once more.
-            ServerControlMsg::RealmSceneDelta { removed, .. } => {
+            // The composed delta carries no pose feed. The scene takes it as the shipped client does, at its own epoch
+            // alone. A realm that leaves the picture can send its ground once more.
+            ServerControlMsg::RealmSceneDelta {
+                origin_epoch,
+                added,
+                removed,
+                ..
+            } => {
+                if origin_epoch == self.realm_view.epoch() {
+                    let scene = self.scene.with_delta(&added, &removed);
+                    self.scene = scene.expect("the shipped client takes each delta");
+                }
                 let has_left = usize::from(!removed.is_empty());
                 self.ground_left = [self.ground_left, self.ground.len()][has_left];
+                let now = self.tick;
+                self.left
+                    .extend(removed.into_iter().map(|realm| (now, realm)));
             }
             // THE REMOVE MESSAGE (proto_minor 14, D-4(a)): the reliable per-entity eviction. Both
             // stores this scripted client holds evict — the raw pose map (conservation probes) and
@@ -689,10 +714,11 @@ mod tests {
     #[test]
     fn the_composed_scene_controls_adopt_the_epoch_and_tolerate_the_delta() {
         // The composed scene lane (proto_minor 18): this conservation/render test client draws
-        // its world from the ENTITY-snapshot lane and holds no box scene, but it MUST track the
+        // its world from the ENTITY-snapshot lane, but it MUST track the
         // scene EPOCH off the level (§2.7 — a client that ignored it would hold every post-swap
-        // composed datagram forever), and the delta stays a tolerated no-op. Guards both arms:
-        // never a panic, staying Active, the epoch adopted.
+        // composed datagram forever). Guards both arms:
+        // never a panic, staying Active, the epoch adopted. ★ F8-15e: the scene is the shipped client's: a delta of
+        // another epoch changes nothing in it.
         let (fabric, mut gw, mut client) = rig(|_| None);
         activate(&fabric, &mut gw, &mut client);
         send_control(
@@ -709,11 +735,35 @@ mod tests {
                 origin: vd_core::pose::RealmId::System(7),
                 origin_epoch: 3,
                 added: vec![],
-                removed: vec![],
+                removed: vec![RealmId::System(8)],
             },
         );
         fabric.pump(TickId(9));
         let _ = client.step();
+        let left: Vec<RealmId> = client.left.iter().map(|(_, realm)| *realm).collect();
+        assert_eq!(left, [RealmId::System(8)], "the realm that left is told");
+        let star = |origin_epoch| {
+            let outline = vd_core::geometry::Boundary::Shell { r: 5.0 };
+            let frame = FrameRef::SystemSpace { system_seed: 7 };
+            let row = vd_wire::channels::SceneRow {
+                realm: RealmId::Star(7),
+                parent: Some(RealmId::System(7)),
+                pose: StampedPose::at_rest(frame, vd_core::glam::DVec3::ZERO, UniverseTick(1)),
+                bag: vd_core::look::look_bag(&outline),
+            };
+            ServerControlMsg::RealmSceneDelta {
+                origin: RealmId::System(7),
+                origin_epoch,
+                added: vec![row],
+                removed: vec![],
+            }
+        };
+        for (epoch, drawn) in [(2, 0), (3, 1)] {
+            send_control(&mut gw, &star(epoch));
+            fabric.pump(TickId(10 + epoch));
+            let _ = client.step();
+            assert_eq!(client.scene.len(), drawn, "a delta of epoch {epoch}");
+        }
         assert_eq!(client.phase(), ClientPhase::Active);
         assert_eq!(
             client.realm_view.epoch(),

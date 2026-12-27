@@ -28,7 +28,8 @@ use vd_sim::io::{Bytes, Durability, Inbound, MsgClass, Reliability, SendError, T
 // The per-tick runtime resources live in vd-sim (shared with feature systems and
 // the connection plane); re-exported here so node-level callers keep one path.
 pub use vd_sim::runtime::{
-    ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox, OutboundStagingCap,
+    ClockSample, EndedPeers, InboundBox, LostWord, LostWords, NodeIdentity, OutboundBox,
+    OutboundStagingCap,
 };
 
 use crate::peer_book::PeerBook;
@@ -103,6 +104,7 @@ pub fn build_app<T: Transport>(cfg: NodeConfig, transport: T) -> ShardNode<T> {
     world.insert_resource(OutboundBox::default());
     world.insert_resource(PeerBook::default());
     world.insert_resource(EndedPeers::default());
+    world.insert_resource(LostWords::default());
     world.insert_resource(OutboundStagingCap::default());
     world.insert_resource(ClockSample::default());
     world.insert_resource(NodeIdentity {
@@ -274,6 +276,13 @@ fn drain_phase(transport: &mut dyn Transport, world: &mut World) -> (usize, usiz
         .iter()
         .filter(|m| matches!(m, Inbound::SendShed { .. }))
         .count();
+    // ★ F8-15e: a word that no frame holds is lost too, and the game hears of it as of one that the flush dropped.
+    let long = inbound.iter().filter_map(|m| match m {
+        Inbound::SendShed { to, class, .. } => (*class == MsgClass::Control).then_some(*to),
+        _ => None,
+    });
+    let long = long.map(|peer| (peer, LostWord::TooLong));
+    world.resource_mut::<LostWords>().0.extend(long);
     let mut inbox = world.resource_mut::<InboundBox>();
     inbox.0 = inbound;
     (drained, unreachable, shed)
@@ -344,12 +353,18 @@ fn flush_phase(transport: &mut dyn Transport, world: &mut World) -> Flushed {
             }
         }
     }
-    let (staging_shed, reliable_shed) = shed_over_cap(&mut requeued, cap);
+    let (staging_shed, reliable_shed, lost) = shed_over_cap(&mut requeued, cap);
+    // ★ F8-15e (ruling PH83; the step 1 plan's §3.123 item 3 (e)): the game hears in the next tick who lost a word.
+    let lost = lost.into_iter();
+    let lost = lost.map(|peer| (peer, LostWord::LineTooSlow)).collect();
+    world.resource_mut::<LostWords>().0 = lost;
     let backpressured = requeued.len();
     let mut outbox = world.resource_mut::<OutboundBox>();
     outbox.0 = requeued;
     // ★ F8-15a (item 3 (n)): what still waits for each peer on its Bulk lane, for the producers of the next tick.
     outbox.count_bulk(&|peer| transport.waiting(peer, MsgClass::Bulk));
+    // ★ F8-15e: and which clients are behind with their words.
+    outbox.count_words(&|peer| transport.waiting(peer, MsgClass::Control));
     let unknown_peers = unknown.len();
     crate::peer_book::ask(transport, world, &unknown);
     Flushed {
@@ -404,11 +419,12 @@ fn passes(class: MsgClass, durability: Durability) -> bool {
 /// A tile is sent once, so one that went here lacked for ever; its producers have their own bound
 /// ([`OutboundBox::bulk_room`]).
 ///
-/// Returns `(total_shed, reliable_shed)`. Monomorphic (the generic flush stays a shim).
+/// Returns `(total_shed, reliable_shed, the peers that lost a reliable frame)`. Monomorphic (the generic flush stays a
+/// shim).
 fn shed_over_cap(
     requeued: &mut Vec<(NodeId, MsgClass, Bytes, Durability)>,
     cap: usize,
-) -> (usize, usize) {
+) -> (usize, usize, BTreeSet<NodeId>) {
     // Per peer: how many frames it holds, and how many of those pass.
     let mut held: BTreeMap<NodeId, (usize, usize)> = BTreeMap::new();
     let words = requeued
@@ -435,8 +451,10 @@ fn shed_over_cap(
         budgets.insert(to, (pd, rd));
     }
     if budgets.is_empty() {
-        return (0, 0);
+        return (0, 0, BTreeSet::new());
     }
+    let lose_a_word = budgets.iter().filter(|(_, (_, reliable))| *reliable > 0);
+    let lost = lose_a_word.map(|(peer, _)| *peer).collect();
     // Drop each peer's oldest `pd` passing + oldest `rd` reliable frames (front-to-back walk =
     // oldest-first); retain keeps the rest in FIFO order.
     requeued.retain(|(to, class, _, durability)| {
@@ -466,7 +484,7 @@ fn shed_over_cap(
              judges it; no other peer's share was spent; this is never silent)"
         );
     }
-    (passing_shed + reliable_shed, reliable_shed)
+    (passing_shed + reliable_shed, reliable_shed, lost)
 }
 
 #[cfg(test)]
@@ -1286,6 +1304,105 @@ mod tests {
         assert_eq!(waits(&mut node, 3, &first), (2, 0, vec![0, 3, 4]));
         let then = [(word, Ephemeral, 5), (word, Ephemeral, 6)];
         assert_eq!(waits(&mut node, 3, &then), (2, 1, vec![3, 5, 6]));
+    }
+
+    /// ★ G-WORD-LOST at the node (F8-15e, ruling PH83; the step 1 plan's §3.123 item 4 (e); written before its run): THE
+    /// TICK AFTER A LOST WORD KNOWS WHICH COMPUTER LOST IT. A passing word that goes names nobody, and the tick after
+    /// that one names nobody again.
+    ///
+    /// Example: five words wait for a player whose line takes nothing, and the box holds two. The three oldest go; in
+    /// the next tick the gateway finds the player's client, and it ends the session.
+    ///
+    /// PREDICTED on the text before: FAILS where the first word that counts goes (nobody was named).
+    #[test]
+    fn g_word_lost_the_next_tick_names_the_computer_that_lost_a_word() {
+        use vd_sim::io::Durability::{Ephemeral, Passing};
+        let (transport, _state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let lost = |node: &mut ShardNode<PerPeerLanes>| {
+            let lost = node.world_mut().resource::<LostWords>();
+            let slow = lost
+                .0
+                .iter()
+                .filter(|(_, loss)| **loss == LostWord::LineTooSlow);
+            slow.map(|(peer, _)| *peer).collect::<Vec<NodeId>>()
+        };
+        let word = MsgClass::Control;
+        let views = [(word, Ephemeral, 0), (word, Passing, 1), (word, Passing, 2)];
+        assert_eq!(waits(&mut node, 2, &views), (1, 0, vec![0, 2]));
+        assert_eq!(lost(&mut node), Vec::<NodeId>::new());
+        let words = [(word, Ephemeral, 3), (word, Ephemeral, 4)];
+        assert_eq!(waits(&mut node, 2, &words), (2, 1, vec![3, 4]));
+        assert_eq!(lost(&mut node), vec![NodeId(10)]);
+        assert_eq!(waits(&mut node, 2, &[]), (0, 0, vec![3, 4]));
+        assert_eq!(lost(&mut node), Vec::<NodeId>::new());
+    }
+
+    /// ★ G-WORD-LONG at the node (F8-15e, a review's finding; ruling PH83; the step 1 plan's §3.123; written before its run):
+    /// the transport refuses a word that no frame holds, and says so. The game hears in that tick which peer misses it,
+    /// beside the ones that the flush named. A tile and a pose are no words.
+    ///
+    /// PREDICTED on the text before: FAILS (the notice was counted, and nobody was named).
+    #[test]
+    fn g_word_long_the_tick_of_the_notice_names_the_peer_that_misses_the_word() {
+        use vd_sim::io::ShedReason::Unframable;
+        let (transport, state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let notice = |to: u64, class: MsgClass| Inbound::SendShed {
+            to: NodeId(to),
+            class,
+            undelivered: MsgId(0),
+            reason: Unframable,
+        };
+        let classes = [MsgClass::Control, MsgClass::Bulk, MsgClass::Snapshot];
+        let notices = (20..).zip(classes);
+        state.borrow_mut().inbound = notices.map(|(to, class)| notice(to, class)).collect();
+        let slow = (NodeId(10), LostWord::LineTooSlow);
+        node.world_mut()
+            .resource_mut::<LostWords>()
+            .0
+            .extend([slow]);
+        let mut line = PerPeerLanes { local: A, state };
+        assert_eq!(drain_phase(&mut line, node.world_mut()), (3, 0, 3));
+        let named = &node.world_mut().resource::<LostWords>().0;
+        assert_eq!(*named, [slow, (NodeId(20), LostWord::TooLong)].into());
+        // The flush of the tick writes the book anew.
+        let _ = node.step_tick();
+        assert_eq!(
+            *node.world_mut().resource::<LostWords>(),
+            LostWords::default()
+        );
+    }
+
+    /// ★ G-BEHIND at the node (F8-15e; written before its run): the flush asks the transport what waits on the lane OF
+    /// THE WORDS, and only for a client that was told a whole picture. PREDICTED on the text before: FAILS at the first
+    /// flush.
+    #[test]
+    fn g_behind_the_flush_asks_what_waits_of_the_words() {
+        const X: NodeId = NodeId(10);
+        const Y: NodeId = NodeId(11);
+        let (transport, state) = PerPeerLanes::with_caps(A, &[(X, 8), (Y, 8)]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let much = vd_sim::runtime::WORDS_AHEAD_BYTES;
+        for (peer, class, bytes) in [
+            (X, MsgClass::Control, much),
+            (Y, MsgClass::Control, much - 1),
+            (Y, MsgClass::Bulk, much),
+        ] {
+            state.borrow_mut().waiting.insert((peer, class), bytes);
+        }
+        let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+        outbox.push_picture(X, vec![1].into());
+        outbox.push_picture(Y, vec![2].into());
+        let _ = node.step_tick();
+        let behind = |node: &mut ShardNode<PerPeerLanes>| {
+            let outbox = node.world_mut().resource::<OutboundBox>();
+            [X, Y].map(|to| outbox.is_behind(to))
+        };
+        assert_eq!(behind(&mut node), [true, false]);
+        state.borrow_mut().waiting.clear();
+        let _ = node.step_tick();
+        assert_eq!(behind(&mut node), [false, false]);
     }
 
     /// ★ G-BULK-STAYS (F8-15d, ruling PH83; written before its run): A TILE THAT WAITS IS NEVER THROWN AWAY, and it

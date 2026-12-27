@@ -8,12 +8,12 @@
 //! code selection, decides what a deployment does.
 
 use super::{
-    GatewayConfig, GatewaySessions, GatewayStats, SessionMint, compose_scenes,
-    drive_pending_sessions, drive_windows, expire_home_bootstrap, is_routable_shard,
-    on_client_control, on_client_input, on_directory_reply, on_peer_gone, on_shard_control,
-    on_shard_frame, on_shard_presence, on_shard_realm_frame, on_shard_roster, on_transfer_control,
-    recompute_delivery_watermarks, refuse_unknown_sender, renew_and_recheck_sessions,
-    self_fence_lapsed_sessions,
+    GatewayConfig, GatewaySessions, GatewayStats, Parents, SessionMint, compose_scenes,
+    drive_pending_sessions, drive_windows, end_sessions_that_lost_a_word, expire_home_bootstrap,
+    is_routable_shard, on_client_control, on_client_input, on_directory_reply, on_peer_gone,
+    on_shard_control, on_shard_frame, on_shard_presence, on_shard_realm_frame, on_shard_roster,
+    on_transfer_control, recompute_delivery_watermarks, refuse_unknown_sender,
+    renew_and_recheck_sessions, self_fence_lapsed_sessions,
 };
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
 use vd_sim::io::{Inbound, MsgClass};
@@ -33,12 +33,16 @@ pub fn register_gateway(
     life: vd_sim::io::LifeDraw,
 ) {
     let session_seed = config.session_seed;
+    let mut sessions = GatewaySessions::of(life);
+    // ★ Who stands in whom, as the world itself says it (F8-15e): the realms that this gateway booted with.
+    sessions.parents = Parents::of_world(config.seed_injector.world.regions());
     world.insert_resource(config);
-    world.insert_resource(GatewaySessions::of(life));
+    world.insert_resource(sessions);
     world.insert_resource(SessionMint::new(life, session_seed));
     world.insert_resource(GatewayStats::default());
     schedule.add_systems(
         (
+            end_sessions_that_lost_a_word,
             process_gateway_inbound,
             forget_ended_shards,
             self_fence_lapsed_sessions,
@@ -186,10 +190,11 @@ fn process_gateway_inbound(
                     Ok(InterShardFlow::ShardRoster(roster)) => {
                         on_shard_roster(roster, &mut sessions, &mut stats);
                     }
-                    // ★ THE SKY FOLLOWS THE HULL (the ruler switch, slice 5): a realm on some session's
-                    // chain moved house; the chains aboard it take the new ancestry.
+                    // ★ THE SKY FOLLOWS THE HULL (the ruler switch, slice 5; F8-15e): where a driven realm
+                    // stands, for every chain that holds it.
                     Ok(InterShardFlow::ExteriorMoved(moved)) => {
-                        super::home::on_exterior_moved(moved, &mut sessions, &mut stats);
+                        let now = clock.local_tick;
+                        super::home::on_exterior_moved(&moved, now, &mut sessions, &mut stats);
                     }
                     Ok(_) | Err(_) => stats.undecodable += 1,
                 },

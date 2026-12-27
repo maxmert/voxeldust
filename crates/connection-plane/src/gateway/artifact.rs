@@ -829,6 +829,11 @@ pub(crate) fn session_views(
 /// ★ THE ARTIFACTS THE PICTURES NAME: for every Active session's picture, the digest that the look of each realm
 /// states, as the client was told it. A realm that states none is not in the map: it is drawn from its look alone.
 ///
+/// ★ A SESSION THAT PAUSES NAMES ITS GROUNDS TOO (F8-15e part (i), a second review's finding): its client keeps the picture
+/// that it has, and goes on with it. **Example.** The cable to the orchestrator is out for five seconds, and all sessions
+/// pause. Before, the first beat of the pause dropped the gateway's copy of each ground, and each planet's computer sent
+/// its whole ground again.
+///
 /// Where two clients were told different digests of one realm, the last one stands: a ground's digest is fixed for the
 /// life of its computer, so the two differ for the ticks alone in which a new life's look goes round.
 ///
@@ -843,7 +848,11 @@ pub(crate) fn session_views(
 pub(crate) fn drawn_artifacts(sessions: &GatewaySessions) -> BTreeMap<RealmId, [u64; 2]> {
     let mut out = BTreeMap::new();
     for session in sessions.by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
+        let has_a_picture = matches!(
+            session.phase,
+            SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. }
+        );
+        if !has_a_picture {
             continue;
         }
         let grounds = session.scene.grounds().iter();

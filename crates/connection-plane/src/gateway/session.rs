@@ -8,7 +8,10 @@
 //! the subscription table, and both live in `routing`; keeping them there is what makes "who can
 //! mutate the hot plane" answerable by grep rather than by care.
 
-use super::{GatewayConfig, GatewayStats, WindowBook, publish_subs, push_control, session_target};
+use super::{
+    Chain, GatewayConfig, GatewayStats, Parents, WindowBook, publish_subs, push_control,
+    session_target, store_cut,
+};
 use crate::look::LookTable;
 use crate::scene::SentScene;
 use crate::window;
@@ -25,6 +28,7 @@ use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId}
 use vd_sim::io::LifeDraw;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
+use vd_wire::seams::directory::OwnerRecord;
 use vd_wire::seams::transfer_control::TransferControlAck;
 use vd_wire::session_flow::CopyStatement;
 
@@ -41,7 +45,7 @@ use vd_wire::session_flow::CopyStatement;
 ///
 /// `fence` is now WRITE-PLANE-ONLY: the read-plane accepted fence moved to
 /// [`SubEntry::accepted`] (per-shard), but `fence` stays the WRITE route's fence so the
-/// sole-`store_route`-literal (and `store_commit`'s carry) never reshapes.
+/// sole-`store_route`-literal (and `store_holder`'s carry) never reshapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteSnapshot {
     pub authority: NodeId,
@@ -76,8 +80,14 @@ pub(crate) struct TransferProgress {
     pub(crate) transfer: TransferId,
     /// ★ F6-5 (ruling PH68; the step 1 plan's §3.98 item 4 (a)): the shard that the session's route named at this
     /// hand-over's prepare — the picture that the hand-over starts from. Rule (d) reads it: an end keeps a picture that
-    /// another open hand-over of the session names ([`Session::names`]).
+    /// another open hand-over of the session names ([`Session::names`]). A head that says before the commit where the
+    /// player really is puts that shard here (F8-15e part (f); [`super::on_player_head`]).
     pub(crate) source: NodeId,
+    /// ★ THE HEAD THAT WAITS FOR THIS HAND-OVER'S COMMIT (F8-15e part (f), ruling PH83; the step 1 plan's §3.123): the
+    /// newest head of the player that named this hand-over's own destination before the commit came here. The commit
+    /// says the same and does more: it keeps the picture of the source until the new one was seen, and it brings the
+    /// inputs that wait at the cut. Where the hand-over ends without that commit, this head moves the stick.
+    pub(crate) head: Option<OwnerRecord>,
     /// Whether `RequestCut` has been issued for this transfer — the precondition for
     /// confirming a cut marker. A marker that arrives before `RequestCut` (a premature or
     /// forged emit) is dropped, so a `CutConfirmed` can never be journaled before its
@@ -224,15 +234,14 @@ impl Session {
         self.open_progress_mut().find(|tp| tp.transfer == transfer)
     }
 
-    /// End the open hand-over `transfer` (the newest or an earlier one); whether it was the newest, whose cut is the
-    /// session's.
-    pub(crate) fn end_progress(&mut self, transfer: TransferId) -> bool {
-        let newest = self
-            .transfer
-            .take_if(|tp| tp.transfer == transfer)
-            .is_some();
+    /// End the open hand-over `transfer` (the newest or an earlier one). ★ THE CUT LEAVES WITH ITS HAND-OVER (F8-15e part
+    /// (f)): the newest one's cut is the session's, and after a commit there is none. Gives the head that waited for a
+    /// commit which never came here ([`TransferProgress::head`]).
+    pub(crate) fn end_progress(&mut self, transfer: TransferId) -> Option<OwnerRecord> {
         self.earlier.retain(|tp| tp.transfer != transfer);
-        newest
+        let newest = self.transfer.take_if(|tp| tp.transfer == transfer)?;
+        store_cut(&self.hot, None);
+        newest.head
     }
 
     /// ★ RULE (d) (§3.98 item 4 (d)): whether an open hand-over of the session names `shard` — its source, its
@@ -523,16 +532,11 @@ pub(crate) struct Session {
     /// `publish_subs` (the sole `SubTable` writer — HR3). The hot `SubTable` is its
     /// forwarding projection.
     pub(crate) subs: BTreeMap<NodeId, SubRecord>,
-    /// THE WINDOW LANE's session lineage (Slice B — `docs/design/window_lane.md` §2.6.2), the
-    /// realm chain root→leaf this session stands under. SESSION HISTORY ONLY, never a forest
-    /// read: seeded by the login descent's [`RealmCoord`] (dynamic) or the attach frame's realm
-    /// (static), and updated at each crossing's `SubscriptionReady` — a realm already in the
-    /// lineage TRUNCATES back to it (an outward cross), anything else APPENDS below the previous
-    /// leaf (an inward cross; "travel is always out into the shared parent and in again" — SL2,
-    /// so the previous leaf IS the parent). A wrong guess is fail-closed downstream: the opened
-    /// `Child` window is refused by the shard (`window_child_unrostered`) and never confirms, so
-    /// the chain simply ends there. Empty until the session resolves a home/attach.
-    pub(crate) lineage: Vec<RealmId>,
+    /// ★ THE REALM THAT THE PLAYER STANDS IN (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (a)): the realm of the
+    /// picture on the shard that the route names, since that picture is open; until then the realm that the player left.
+    /// `None` before the attach. The realms round it are read in the one book of the gateway ([`Parents::chain`]);
+    /// before, each session kept a chain of its own, and a note about a hull missed each player who was just coming in.
+    pub(crate) realm: Option<RealmId>,
     /// THE WINDOW LANE's per-session composed scene: the derived chain, the origin marker +
     /// epoch, the held strata and the fresh-fold ring the composed emissions read from. Dropped
     /// with the session — zero sessions, zero composer state.
@@ -628,9 +632,8 @@ pub struct GatewaySessions {
     /// superseded one. Starts at zero: before any roster arrives this router has been told nothing, and
     /// every level is newer than nothing.
     pub(crate) roster_at: UniverseTick,
-    /// ★ The newest `ExteriorMoved` applied per moved child (the ruler switch, slice 5), so a redelivered
-    /// or reordered statement about the same hull never rolls the chains aboard it back.
-    pub(crate) exterior_moved_at: BTreeMap<RealmId, UniverseTick>,
+    /// ★ WHO STANDS IN WHOM (F8-15e; `parents.rs`): the one book that every session's chain of realms is read from.
+    pub(crate) parents: Parents,
     /// RLM 5f-3d — the per-REALM home-BOOTSTRAP index: `home realm -> the ONE wait every session booting
     /// into that realm shares`. Two independent things make it per-REALM rather than per-session, both
     /// load-bearing at 100K scale:
@@ -820,10 +823,35 @@ impl GatewaySessions {
     /// and for a session that is not here.
     #[must_use]
     pub fn lineage_of(&self, session: SessionId) -> Vec<RealmId> {
-        self.by_session
-            .get(&session)
-            .map(|held| held.lineage.clone())
-            .unwrap_or_default()
+        let stands_in = self.by_session.get(&session).and_then(|held| held.realm);
+        let chain = stands_in.map(|realm| self.parents.chain(realm).realms);
+        chain.unwrap_or_default()
+    }
+
+    /// ★ EACH CHAIN OF REALMS THAT SOMEBODY IN THE WORLD STANDS IN, once for each realm that holds a player (F8-15e). A
+    /// thousand passengers of one hull are one chain.
+    pub(crate) fn chains(&self) -> Vec<Chain> {
+        self.chains_of(|phase| matches!(phase, SessionPhase::Active { .. }))
+    }
+
+    /// ★ THE REALMS ROUND THE PLAYERS WHOSE SESSION PAUSES (F8-15e, a review's finding). Nobody draws them now, but each of
+    /// these sessions goes on where it stood, so the beat lets go of none of them.
+    ///
+    /// **Example.** The cable between the gateway and the orchestrator is out for five seconds, and all sessions pause. A
+    /// pilot sits in a hull that nobody had said a word about for a minute. Before, the first beat of the pause forgot
+    /// what is round the hull, and when the cable was back, the pilot saw no star for some seconds.
+    pub(crate) fn round_the_paused(&self) -> BTreeSet<RealmId> {
+        let paused = self.chains_of(|phase| matches!(phase, SessionPhase::SelfFenced { .. }));
+        paused.into_iter().flat_map(|chain| chain.realms).collect()
+    }
+
+    /// The chain of each realm that holds a player whose session is in such a phase, once for each realm.
+    fn chains_of(&self, is_in: fn(&SessionPhase) -> bool) -> Vec<Chain> {
+        let held = self.by_session.values();
+        let held = held.filter(|session| is_in(&session.phase));
+        let stood: BTreeSet<RealmId> = held.filter_map(|session| session.realm).collect();
+        let chains = stood.into_iter().map(|realm| self.parents.chain(realm));
+        chains.collect()
     }
 
     /// D-3 / S4 — the local tick of the FRESHEST last-lease-round-trip confirmation (`Session::confirmed_at`)

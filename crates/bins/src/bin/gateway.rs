@@ -2,7 +2,8 @@
 //! session/route logic). Config → mesh → build_app → register → tick loop.
 
 use vd_connection_plane::gateway::{
-    GatewayConfig, GatewaySessions, SeedInjectorConfig, TransportTuning, register_gateway,
+    AskTuning, GatewayConfig, GatewaySessions, SeedInjectorConfig, TransportTuning,
+    register_gateway,
 };
 use vd_io_prod::runtime::{EnvConfig, TickPacer};
 use vd_io_prod::trust::ClusterTrust;
@@ -233,6 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             tuning: TransportTuning {
                 max_sessions,
                 max_buffered_inputs,
+                asks: AskTuning::derive(&vd_bins::resolve_saga_tuning(&env)?),
             },
             // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): the stated lead.
             fine_lead: vd_connection_plane::gateway::FineLead::STATED,

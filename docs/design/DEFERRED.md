@@ -16372,6 +16372,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   also keeps the picture of the holder that the newest head names. Class 4 (a wrong picture for a short time). Example:
   the galaxy's shard dies, the orchestrator re-homes the player to System 7 and dies, and the player crosses into the
   galaxy again before the orchestrator is back; for about 10 ticks the player sees no frame.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): the newest fence says where the player is, whether a commit or the directory's head brings it, also before a
+  newer hand-over's commit. RUN: G-OWN-PICTURE-HEAD, red before, green now. Four more faults of the same kind stood
+  beside it: (xxxxxxxxxxx).
   (lllllll) THE HOLDER'S SECOND WORD IN A PICTURE'S DRAIN TICK (§3.98 item 8's first limit; read in the code, NOT RUN):
   the gateway takes the holder's word "the player is here" (`SubscriptionReady`) for a shard whose picture is still in
   its drain tick as a second copy, and it opens nothing, so the picture goes when the tick ends. F6-5's rule (d) removes
@@ -16388,6 +16392,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (`window_child_unrostered`), so the chain's windows end at System 7's, and the chain heals when the player next
   crosses out into the galaxy (read in the code; the picture NOT RUN). Class 4. Its cure needs its own design (for
   example, the holder's word or the head names the realm's parent).
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): a crossing names a parent only on the way in, and where nobody said what is round a realm the gateway asks the
+  orchestrator at the next beat, which answers with the note that exists. RUN in G-OVERTAKEN a: the chain reads
+  universe, galaxy, System 8.
   ⬜ NOT RUN: HR5's coverage of F6-5, and the cluster gates (B74).
   ★ ADDED (2026-12-20, PH69's build; the step 1 plan's §3.99; NOT A RULING; COMMITTED AND PUSHED on PH70's word): F8-5,
   A LEASE NEWLY GIVEN OWES THE CHILD ITS LINEAGE, AND ONLY A STATEMENT THAT NAMES THIS REALM PAYS THE DEBT
@@ -17021,6 +17029,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   after the hull's note keeps the hull's old ancestry, and a note about an inner hull that comes again can put an older
   ancestry above a carrier that moved later. Example: a player walks into a ship in the moment in which the ship leaves
   System 7, and sees System 7 around the ship until the ship crosses again. Its cure: F8-15.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): the gateway keeps one book of who stands in whom for all its players, and a note is one entry of it. RUN: M22
+  on the real path, a player in the door of a hull that leaves System 7, was red before (System 7 stood round the hull,
+  and the row of System 8 grew old) and is green now.
   ⬜ NOT RUN: HR5's coverage of F8-14a, and the cluster gates (B74).
   ★ ADDED (2026-12-22, PH83's build; the step 1 plan's §3.116 and §3.117; NOT A RULING; COMMITTED AND PUSHED on PH84's
   word): F8-14b and F8-14c, the last two slices of the orchestrator's items, one commit. F8-14b: the orchestrator's tick
@@ -17237,10 +17249,18 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the client forget their ground. A whole new level has no such word. Example: a player changes the star system, the new
   level names none of the older planets, and the gateway keeps its lists of their tiles, and the client their ground,
   for the rest of the session. Its cure: F8-15e, at both ends in one step.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): a realm that a whole level left out is owed, and one hold later the gateway says that it left, by the word that
+  exists; both ends forget its ground with it. RUN: G-LEVEL-LEAVES and G-LEVEL-BACK, red before, green now.
   (gggggggggg) THE WORDS OF ONE SESSION HAVE NO BOUND IN BYTES (F8-15a's reading; read in the code, NOT RUN; older;
   class 3 for that player). Where a player's line cannot carry even the words, up to 4 096 frames wait for it at the
   gateway. Then the oldest go, and a word that is said once is lost. Example: a player in a tunnel for two minutes comes
   back and never hears that the ship's realm took them. Its cure: F8-15e: such a session ends, and the player hears why.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): a client that lost a word is logged out in the next tick and reads why ("the connection could not keep up with
+  the game"), and a whole picture waits for the words before it, so at most one picture and 64 KiB wait for one client;
+  a picture goes in parts of 256 KiB, and a word that no frame of the mesh holds ends the session with its own reason
+  ((cccccccccccc)). RUN at the node, at the gateway and end to end: red before, green now.
   (hhhhhhhhhh) A CUT OF MINUTES BETWEEN TWO COMPUTERS THAT BOTH REACH THE ORCHESTRATOR LOSES FRAMES THAT MUST NOT BE
   LOST (found by a reader of F8-15a; read in the code, NOT RUN; older; class 1). The lane holds 4 MiB for each class and
   the node's staging 4 096 frames for each computer. Past that the oldest frames go, the reliable ones too, and the
@@ -17324,10 +17344,17 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   read in the code, NOT RUN; older; class 5). When the last realm leaves the list, the window draws all realms that
   stand still again, until the next list. Example: a pilot flies out of the range of the last parked ship, and for a
   moment every parked ship of the star system stands in the picture. Its cure: F8-15e.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): the gateway keeps "no list came yet" and "a list that names nobody" apart, and the shard says the whole list at
+  each keep-alive. Read again for the cure: the shard cuts its rows by the same list, so in a game the ships did not
+  come back into the picture. Three more faults of these lists stood beside it: (yyyyyyyyyyy).
   (ssssssssss) A REALM WHOSE PARENT ALONE CHANGED IS TOLD ONLY AT THE NEXT BEAT (F8-15c; read in the code, NOT RUN;
   older; class 5). The gateway tells a client what is new by the looks, and the parent is no part of a look. Example: a
   pilot's ship crosses from System 7 into the galaxy; for up to half a second the ship still stands under System 7 in
   the picture of the pilot's client. Its cure: F8-15e.
+  ★ CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): the parent is a part of what a client was told, so a new parent is told in the tick of the change. RUN:
+  G-PARENT-TOLD, red before, green now.
   (tttttttttt) SIX OLDER POINTS OF THE PICTURE'S CHAIN that the review of F8-15c found beside the slice (each one read
   in the code, NOT RUN; older; F8-15e). (1) A thing that stops can leave the picture for a moment: it leaves the frame
   of that tick at once, and the statement that names it among the things that stand still rides the reliable lane, which
@@ -17341,6 +17368,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   that leaves the picture through a whole level keeps its ground at the client and the record of it at the gateway
   (class 4, small). (6) A swap that is forced before the client ever had a picture states its level at the tick 0 (class
   5, small).
+  ★ POINTS 2, 3, 5 AND 6 CURED BY F8-15e (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED
+  AND PUSHED on PH86's word): a charter stands until its parent's next one; the rows that are too far are counted; a
+  statement that no roster names leaves after the life of a look; and only a picture takes the place of a picture, so a
+  player who steps into a realm whose computer says nothing keeps the picture that they have. RUN: G-CHARTER-STAYS,
+  G-WAIT-AGE and G-SILENT-REALM, red before, green now. Points 1 (latent) and 4 (it comes with (oooooooooo)) stay.
   ⬜ NOT RUN: HR5's coverage of F8-15c, and the cluster gates (B74).
   ★ ADDED (2026-12-23, PH83's build; the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's word):
   F8-15d, the fourth slice of the gateway's and the mesh's items, THE GROUND FOR A CROWD. The gateway and the planet's
@@ -17523,6 +17555,103 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   this order: the levels of a 16 m tile as records of their own; the reads off the tick; a higher pace. The first part
   of F8-17.
   ⬜ NOT RUN: HR5's coverage of F8-15d, and the cluster gates (B74).
+  ★ ADDED (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word):
+  F8-15e, the last slice of the gateway's and the mesh's items, THE CHAIN THAT MAKES A CLIENT'S PICTURE, from a realm's
+  words to what a player sees. One book says for the whole gateway who stands in whom; a realm that left is said to
+  leave, once; a list that names nobody is a list; the newest fence says where a player is; a client that lost a word is
+  logged out and reads why; a whole picture waits for the words before it and goes in parts; a new picture takes the
+  place of the old one when it is whole; and an age counts what came, and never a silence. No arm, no field and no minor
+  of the wire is new. CURED: (bbbbbbbbb), (gggggggggg), (kkkkkkk), (mmmmmmm), (ffffffffff), (rrrrrrrrrr), (ssssssssss),
+  and the points 2, 3, 5 and 6 of (tttttttttt). Older defects found and CURED: (xxxxxxxxxxx) to (zzzzzzzzzzz) and
+  (aaaaaaaaaaaa) to (cccccccccccc), and (hhhhhhhhhhhh). Registered and NOT CURED: (dddddddddddd) to (ffffffffffff), and
+  (iiiiiiiiiiii). RUN: The gateway's library 474 PASS, the shard's 1 092, the node's 371; all scenario programs with the
+  3 registered reds alone; the sweep of 600 seeds with F8-15c's three red seeds; the process programs as before.
+  (xxxxxxxxxxx) A PLAYER'S STICK STAYED WITH A DEAD COMPUTER, AND THREE FAULTS BESIDE IT (F8-15e; each one RUN, red, at
+  the gateway; older; class 3). By F4's rule the directory's head of a player did nothing while a newer hand-over stood
+  before its commit. (1) Where that hand-over was given up, no word came any more, and the stick stayed with the dead
+  computer until the player's next crossing. (2) A hand-over whose release came without its commit left its cut in the
+  route, and the player's inputs went nowhere. (3) A commit that a newer head had overtaken moved the stick to a dead
+  computer. (4) A hand-over that another one displaced left its cut behind. Example of (1): a pilot flies into System 8,
+  whose computer dies; the pilot is back in System 7 and turns to the galaxy, and that hand-over is refused: from then
+  on the ship does not answer the stick.
+  ★ CURED BY F8-15e (§3.123 item 3 (f)): the newest fence says where the player is, and a cut leaves with its hand-over.
+  (yyyyyyyyyyy) THREE FAULTS OF THE LISTS OF THE REALMS IN RANGE (F8-15e; each one RUN, red; older; classes 4 and 5).
+  (1) When the last player of a gateway walked out of a realm, the realm said "nobody is in range", although nobody
+  looked: what stands still there would leave that player's picture for some ticks. (It is latent on the real path: M24
+  shows nothing on the older text, because the gateway has left that picture when the word comes.) (2) At each
+  keep-alive the shard said the whole list again, and the gateway made the looks of each of its players again, twice a
+  second. (3) A shard that starts again under its own number does not know whom its last life had named, so a ship that
+  left the range meanwhile stood in the pictures for as long as the window was open. Example of (3): the computer of
+  System 7 starts again while a ship flies out of a pilot's range; the pilot sees the ship stand there still.
+  ★ CURED BY F8-15e (§3.123 item 3 (d)): nothing is said for a window with no looker, the same list again is no news,
+  and three whole lists that do not name a realm end it.
+  (zzzzzzzzzzz) TWO WORDS THAT PUT A PLAYER INTO THE WRONG REALM FOR THE GATEWAY (F8-15e; both RUN, red, at the gateway;
+  older; class 5). (1) A note about a small ship in a hull's bay that came a second time put the hull back into the star
+  system that it had left. (2) A player who turned back at once, onto a picture that was still open, stayed in the older
+  realm for the gateway, because the word of the new computer found the picture open and was refused. (It is latent on
+  the real path: M23 shows nothing on the older text.) Example of (1): a carrier flies from System 7 into the galaxy
+  with a small ship in its bay, a late word about the small ship comes again, and the players aboard see System 7 round
+  the carrier.
+  ★ CURED BY F8-15e (§3.123 item 3 (a)): each pair of a note's path is judged by itself, and the move of a session looks
+  whether the picture is open already.
+  (aaaaaaaaaaaa) A STAR SYSTEM BLINKED FOR A PLAYER WHO FLEW OUT OF IT (F8-15e; found by a reader of the text; RUN, red,
+  on the real path; older; class 5). The words that open a window come on two lanes, and the gateway made the new
+  picture from the first of them on. Two players fly out of System 7 at one gateway: the star system goes out for one
+  tick (M25). On a slow line it goes out for one to four ticks, also for one player alone (M25b, 33 of 40 random
+  flights; M26, 17 of 18).
+  ★ CURED BY F8-15e (§3.123 item 3 (h)): the shard says the last word last, and a window counts in a picture once it
+  said it. RUN: 190 flights over six ways and four quick turns, alone and beside a second player, on a good line and on
+  slow ones, none red.
+  (bbbbbbbbbbbb) THE OLD PARTS OF A PICTURE WENT BEFORE THE NEW ONE WAS WHOLE (F8-15e; found while (aaaaaaaaaaaa) was
+  cured; RUN, red, on the real path; older; class 5). Where the realm round a pilot's hull changes, the gateway keeps
+  the parts of the old picture; they went when the new chain was long enough, and the new windows did not share a tick
+  yet. Example: a pilot's hull flies out of System 7 over a slow line, and System 7 goes out for some ticks (6 of 18
+  flights).
+  ★ CURED BY F8-15e (§3.123 item 3 (h) 5).
+  (cccccccccccc) A PICTURE OF MORE THAN 1 MiB NEVER REACHED ITS PLAYER (F8-15e; found by a reader; RUN, red; older;
+  class 3 for that player). One word of the mesh that must arrive has at most 1 MiB, and the whole picture of about 6
+  000 to 9 000 ships is longer. The lane refused it, and nobody heard of that. Example: a fleet of 9 000 ships stands
+  round a planet; a pilot who arrives there sees the picture of the place that they left, for good.
+  ★ CURED BY F8-15e (§3.123 item 3 (e)): the picture goes in parts of 256 KiB, and a word that no frame holds ends the
+  session of its client with a reason.
+  (dddddddddddd) THE REASON OF A LOG-OUT STANDS BEHIND THE OLDER WORDS OF THE LINE (F8-15e; read in the code by a
+  reader, NOT RUN; class 5). A player whose line lost a word is logged out, and the reason goes on the same line, behind
+  up to 4 MiB of older words. Example: a line carries 10 KB a second; the player's body leaves the world at once, and
+  for some minutes no key does anything, until the reason comes. Its cure: the gateway closes the connection with a code
+  of its own, as the mesh does for a program that ended.
+  (eeeeeeeeeeee) A REALM'S OWN WORDS CAN PASS A FRAME OF THE MESH (F8-15e; read in the code, NOT RUN; older; class 3 for
+  that realm's viewers; for F8-17). A realm says in one word each who is in range, who stands still, and what its
+  children draw to its parent. With thousands of children in range such a word is longer than 1 MiB, the lane refuses
+  it, and no viewer hears it. Since F8-15e the scenario rigs end at such a word. Its cure: these words go in parts, as
+  the levels do.
+  (ffffffffffff) A CROWD THAT LEAVES A PLAYER'S REACH COSTS ONE WORD FOR EACH OF THEM (F8-15e; read in the code by a
+  reader, NOT RUN; older; class 4, and class 3 for that player where more than some 4 300 leave in one tick). A planet's
+  computer says of each person who leaves a pilot's reach one word to the pilot's gateway, and the gateway says it to
+  the client. A line's queue takes 256 words at a flush, and 4 096 more can wait. Example: a pilot flies away from a
+  spaceport with 5 000 people at 10 km/s, and all of them leave the reach in one tick. Before F8-15e the oldest words
+  went in silence, and those people stood on the pilot's screen for good. Since F8-15e the pilot is logged out, also on
+  a good line. Its cure: the computer says at most as many of these words in one tick as a queue takes, and who was not
+  said yet stays in reach for the next tick; or one word that names all who left (a new form on the wire, so it is asked
+  first). It goes with the words that must not be lost, in F8-16.
+  (hhhhhhhhhhhh) WHAT A SILENCE MADE OLD (F8-15e; found by a reader of its cures; each one RUN, red, at the gateway;
+  older; class 5). The bounds of a picture were times, and a silence spent them. (1) A computer hangs for more than one
+  and a half seconds, or the orchestrator is out and everything pauses: with the first level after it the planet under a
+  player went dark, until its look came again. (2) The hull of a pilot hangs for more than one second, or its player was
+  paused: the planet, the star and the galaxy left the picture, until the last of their computers spoke again, up to
+  half a second later. (3) At the first beat of a pause the gateway threw away its copy of each ground that a paused
+  player sees, and each planet's computer sent the whole ground again. (4) A computer hangs under somebody of the same
+  gateway, and a player steps into its realm: after one hold that player saw the realm alone, with no star. Example of
+  (2): the orchestrator's computer starts again while two pilots fly through System 7; both see the planets and the star
+  go out and come back one after the other.
+  ★ CURED BY F8-15e (§3.123 item 3 (i)): an age counts the levels or the pictures that came, and a picture that stood
+  still goes on whole.
+  (iiiiiiiiiiii) AFTER AN OUTAGE THE INSIDE OF A FAR REALM COMES LATER THAN THE REST (F8-15e; read in the code, NOT RUN;
+  older; class 5, small). What stands inside a realm that a player only sees from far is told by the realm round it,
+  from the far realm's own words. Example: a pilot in System 7 sees the planets of System 8. The orchestrator is out for
+  five seconds, and the galaxy's computer goes on before the one of System 8. The galaxy's own part of the picture is
+  new then, so nothing old is held for it, and the planets of System 8 are away for up to about one second. Its cure:
+  the inside of a far realm is an old part of its own.
+  ⬜ NOT RUN: HR5's coverage of F8-15e, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

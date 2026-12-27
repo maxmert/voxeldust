@@ -366,6 +366,69 @@ fn p1_bye_releases_the_avatar_and_authority_stays_unique() {
     quiesce_and_verify(&mut topo, &[NodeId(100)]);
 }
 
+/// ★ G-WORD-LOST end to end (F8-15e, ruling PH83; the step 1 plan's §3.123 item 4 (e); written before its run): A PLAYER
+/// WHOSE LINE TAKES NO WORD IS LOGGED OUT, AND EVERYBODY ELSE PLAYS ON. Two players walk in System 7, and the line of the
+/// first one takes nothing any more. The gateway's node holds twelve frames for one computer here. When a word goes, the
+/// gateway ends that session: the player's body leaves the star system, the other player walks on and hears nothing, and
+/// the first client reads why as soon as its line is free.
+///
+/// PREDICTED on the text before: FAILS at the first claim (the session stands for ever, and its client never hears what
+/// it lost).
+///
+/// **Example.** A player sits in a tunnel for minutes, and the word that a hull took the player on board is the oldest one
+/// that waits. Before, the player came out of the tunnel with a picture that was wrong for good.
+#[test]
+fn p1_a_player_whose_line_takes_no_word_is_logged_out_and_the_others_play_on() {
+    let (slow, other) = (NodeId(100), NodeId(101));
+    let fabric = FaultFabric::new(505, 2);
+    let mut topo = p1_cluster(&fabric, 8);
+    for (client, account) in [(slow, 1), (other, 2)] {
+        let client = p1_client(&fabric, client, AccountId(account), walk_forward());
+        topo.add_node(Box::new(client));
+    }
+    run_checked(&mut topo, 30);
+    let bodies = |topo: &mut Topology| shard_report(&topo.inspect_all()).held_entities.len();
+    assert_eq!(bodies(&mut topo), 2);
+    let gateway = vd_tests::rigs::world_of(&mut topo, GATEWAY);
+    gateway.insert_resource(vd_sim::runtime::OutboundStagingCap(12));
+    let line = |send_reject_p: f64| LinkPolicy {
+        send_reject_p,
+        ..LinkPolicy::default()
+    };
+    fabric.set_policy(GATEWAY, slow, line(1.0));
+    let ended = |topo: &mut Topology| {
+        let gateway = vd_tests::rigs::world_of(topo, GATEWAY);
+        let stats = gateway.resource::<vd_connection_plane::gateway::GatewayStats>();
+        stats.sessions_closed_slow_line
+    };
+    let ticks = (1..=400).find(|_| {
+        run_checked(&mut topo, 1);
+        ended(&mut topo) > 0
+    });
+    assert!(ticks.is_some(), "a word was lost, and the session stands");
+    eprintln!("[G-WORD-LOST] reading: the session ended after {ticks:?} ticks");
+    let steps = |topo: &mut Topology| client_view(topo, other).last_frame.values().max().copied();
+    let before = steps(&mut topo);
+    run_checked(&mut topo, 40);
+    assert_eq!((bodies(&mut topo), ended(&mut topo)), (1, 1));
+    assert!(
+        steps(&mut topo) > before,
+        "the other player's picture goes on"
+    );
+    let says = |topo: &mut Topology, client: NodeId| {
+        with_client(topo, client, |c| {
+            (c.phase(), c.close_reason().map(str::to_owned))
+        })
+    };
+    // The first client hears nothing yet: its line takes nothing.
+    assert_eq!(says(&mut topo, slow), (ClientPhase::Active, None));
+    fabric.set_policy(GATEWAY, slow, line(0.0));
+    run_checked(&mut topo, 5);
+    let why = "the connection could not keep up with the game".to_owned();
+    assert_eq!(says(&mut topo, slow), (ClientPhase::Closed, Some(why)));
+    assert_eq!(says(&mut topo, other), (ClientPhase::Active, None));
+}
+
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 //! (`vd-connection-plane`) share one vocabulary without depending on `vd-node`
 //! (dependency law: bins → node → sim → wire → core).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::Resource;
 use vd_core::{EpochId, NodeId, TickId, UniverseTick};
@@ -25,6 +25,24 @@ pub struct InboundBox(pub Vec<Inbound>);
 /// **Example.** A ship's computer ended. The gateway takes it off the list of the computers whose words it reads.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 pub struct EndedPeers(pub Vec<NodeId>);
+
+/// ★ THE COMPUTERS THAT LOST A WORD SINCE THE LAST TICK (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (e)), and
+/// how. The flush writes the book anew in each tick, the next tick's notices of the transport come on top, and the game
+/// reads it then. A word is said once, so from there on such a computer can know something wrong for good.
+///
+/// **Example.** A player's line carries almost nothing, and four thousand words wait for the player's client. The
+/// oldest one says that a hull took the player on board, and it goes. The gateway finds the client here.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+pub struct LostWords(pub BTreeMap<NodeId, LostWord>);
+
+/// How a word was lost ([`LostWords`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostWord {
+    /// So many frames waited for the peer that the flush dropped a reliable one ([`OutboundStagingCap`]).
+    LineTooSlow,
+    /// The word was longer than any frame, so the transport refused it for good ([`crate::io::ShedReason::Unframable`]).
+    TooLong,
+}
 
 /// Messages systems want sent; flushed to the transport at tick end. A refusal
 /// (`QueueFull`) is never a loss — the refused payload is returned and stays queued
@@ -46,11 +64,21 @@ pub struct EndedPeers(pub Vec<NodeId>);
 /// item 3 (n)): what the transport still held at the last flush, and what was staged since. [`OutboundBox::push_bulk`]
 /// adds to it, the flush writes it again ([`OutboundBox::count_bulk`]), and a producer of tiles reads it
 /// ([`OutboundBox::bulk_room`]). A peer for which nothing waits has no row.
+///
+/// ★ The fourth field names THE PEERS THAT ARE BEHIND WITH THEIR WORDS (F8-15e, ruling PH83; the step 1 plan's §3.123
+/// item 3 (e)): each of them was told a whole picture ([`OutboundBox::push_picture`]), and [`WORDS_AHEAD_BYTES`] or
+/// more of its words still waited at the last flush ([`OutboundBox::count_words`]).
+///
+/// ★ The fifth field holds THE WORDS THAT GO BEHIND EACH OTHER WORD OF THE TICK (F8-15e, a review's finding; the step 1
+/// plan's §3.123 item 3 (h)): [`OutboundBox::push_behind`] adds to it, and the last system of the tick puts them at the
+/// end of the first field ([`OutboundBox::close_the_tick`]).
 #[derive(Resource, Debug, Default)]
 pub struct OutboundBox(
     pub Vec<(NodeId, MsgClass, Bytes, crate::io::Durability)>,
     pub usize,
     pub BTreeMap<NodeId, usize>,
+    pub BTreeSet<NodeId>,
+    pub Vec<(NodeId, MsgClass, Bytes, crate::io::Durability)>,
 );
 
 /// ★ HOW MUCH OF THE BULK LANE MAY WAIT FOR ONE PEER, in bytes (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3
@@ -67,6 +95,11 @@ pub const BULK_AHEAD_BYTES: usize = 80 * 32 * 1024;
 /// part of a tile can be some hundred bytes long. With this floor at most 2 560 frames of tiles wait for one peer, and
 /// the cap holds 4 096.
 pub const BULK_FRAME_FLOOR_BYTES: usize = 1024;
+
+/// ★ FROM HOW MANY WAITING BYTES ON A PEER IS BEHIND WITH ITS WORDS (F8-15e, ruling PH83; the step 1 plan's §3.123 item
+/// 3 (e)): 64 KiB. The slowest line of ruling B86 item 8 (10 Mbit a second) carries them in a twentieth of a second, so
+/// a line that holds them for half a second is slower than any line that the game is made for.
+pub const WORDS_AHEAD_BYTES: usize = 64 * 1024;
 
 /// What a Bulk frame of `len` bytes counts for while it waits.
 #[must_use]
@@ -119,9 +152,26 @@ impl OutboundBox {
     /// with the corpse's frames, and the new client waited for it forever. What is staged at the
     /// moment of the forget is the ended relationship's; what comes after is the next one's.
     pub fn forget_peer(&mut self, node: NodeId) {
-        let before = self.0.len();
+        let before = self.0.len() + self.4.len();
         self.0.retain(|(to, _, _, _)| *to != node);
-        self.1 += before - self.0.len();
+        self.4.retain(|(to, _, _, _)| *to != node);
+        self.1 += before - self.0.len() - self.4.len();
+    }
+
+    /// ★ SAY A WORD BEHIND EACH OTHER WORD OF THIS TICK (F8-15e, a review's finding): one lane keeps its order, so who
+    /// hears this word has heard all that the tick said on the lane before it.
+    ///
+    /// **Example.** A player lands in the galaxy. In the same tick the galaxy's computer finds System 7 in the player's
+    /// range, and states where it stands. The gateway hears that first, and "the player is here" last.
+    pub fn push_behind(&mut self, to: NodeId, class: MsgClass, bytes: Bytes) {
+        let durability = crate::io::Durability::Ephemeral;
+        self.4.push((to, class, bytes, durability));
+    }
+
+    /// ★ THE TICK HAS SAID ITS OTHER WORDS: the ones that go behind them ([`push_behind`](Self::push_behind)) take their
+    /// place now.
+    pub fn close_the_tick(&mut self) {
+        self.0.append(&mut self.4);
     }
 
     /// ★ THE ONE DOOR OF THE BULK LANE (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): stage one message of
@@ -155,6 +205,42 @@ impl OutboundBox {
         }
         waits.retain(|_, bytes| *bytes > 0);
         self.2 = waits;
+    }
+
+    /// ★ TELL A CLIENT THE WHOLE PICTURE (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (e)): stage the largest
+    /// word that a gateway says, and let the flush ask whether `to` is behind with its words
+    /// ([`count_words`](Self::count_words)).
+    pub fn push_picture(&mut self, to: NodeId, bytes: Bytes) {
+        let _ = self.3.insert(to);
+        let durability = crate::io::Durability::Ephemeral;
+        self.0.push((to, MsgClass::Control, bytes, durability));
+    }
+
+    /// ★ Whether the client `to` is behind with its words: [`WORDS_AHEAD_BYTES`] or more of them waited at the last
+    /// flush. Such a client is not told the whole picture again, because each word after it would wait longer.
+    ///
+    /// **Example.** A hundred ships stand round a player, and the whole picture has 100 000 bytes. The gateway says it
+    /// again twice a second, and the player's line carries half of that. So the player is told at each second beat.
+    #[must_use]
+    pub fn is_behind(&self, to: NodeId) -> bool {
+        self.3.contains(&to)
+    }
+
+    /// ★ WHO IS BEHIND IS COUNTED AGAIN: the node's flush calls it after the tick's frames went out, for each client that
+    /// was told a whole picture in this tick or was behind before it. `held` says what the transport holds of a peer's
+    /// words, and the words that stay staged come on top. A client that has caught up is asked about no more.
+    pub fn count_words(&mut self, held: &dyn Fn(NodeId) -> usize) {
+        let peers = std::mem::take(&mut self.3).into_iter();
+        let mut waits: BTreeMap<NodeId, usize> = peers.map(|peer| (peer, held(peer))).collect();
+        let words = self.0.iter();
+        for (to, _, bytes, _) in words.filter(|(_, class, ..)| *class == MsgClass::Control) {
+            if let Some(waits) = waits.get_mut(to) {
+                *waits += bytes.len();
+            }
+        }
+        let behind = waits.into_iter();
+        let behind = behind.filter(|(_, bytes)| *bytes >= WORDS_AHEAD_BYTES);
+        self.3 = behind.map(|(peer, _)| peer).collect();
     }
 
     /// Encode one `InterShardFlow` and enqueue it to `to` on `class` — the ONE
@@ -401,6 +487,38 @@ mod tests {
         assert_eq!(outbox.1, 2, "a later frame is never counted as forgotten");
     }
 
+    /// ★ G-BEHIND-THE-TICK (F8-15e part (h), a review's finding; ruling PH83; the step 1 plan's §3.123): a word that goes
+    /// behind the tick's other words takes its place when the tick has said them, in its own order. A peer that is
+    /// forgotten loses those too, and they are counted.
+    ///
+    /// Example: two players arrive in the galaxy in one tick. The gateway hears what is in their range first, then of the
+    /// first player, then of the second one.
+    #[test]
+    fn g_behind_the_tick_a_word_waits_for_the_other_words_of_its_tick() {
+        let (gateway, other) = (NodeId(100), NodeId(101));
+        let word = |n: u8| crate::io::bytes(vec![n]);
+        let said = |b: &OutboundBox| -> Vec<(NodeId, u8)> {
+            b.0.iter()
+                .map(|(to, _, bytes, _)| (*to, bytes[0]))
+                .collect()
+        };
+        let mut outbox = OutboundBox::default();
+        outbox.push_behind(gateway, MsgClass::Control, word(1));
+        outbox.push_behind(gateway, MsgClass::Control, word(2));
+        outbox.push_behind(other, MsgClass::Control, word(3));
+        let durability = crate::io::Durability::Ephemeral;
+        outbox
+            .0
+            .push((gateway, MsgClass::Control, word(4), durability));
+        assert_eq!(said(&outbox), [(gateway, 4)]);
+        outbox.forget_peer(other);
+        assert_eq!(outbox.1, 1, "the word of the other gateway is forgotten");
+        outbox.close_the_tick();
+        assert_eq!(said(&outbox), [(gateway, 4), (gateway, 1), (gateway, 2)]);
+        outbox.close_the_tick();
+        assert_eq!(said(&outbox).len(), 3, "a word is said once");
+    }
+
     /// ★ G-BULK-ROOM (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4): what waits for a peer is what the
     /// transport holds and what is staged, each small frame counted as 1 KiB, and each peer by itself.
     ///
@@ -448,6 +566,54 @@ mod tests {
         // long.
         let most = (BULK_AHEAD_BYTES + BULK_FRAME_FLOOR_BYTES) / bulk_weight(1);
         assert!(most < OutboundStagingCap::default().0, "{most} frames");
+    }
+
+    /// ★ G-BEHIND (F8-15e, ruling PH83; the step 1 plan's §3.123 item 4 (e); written before its run): A CLIENT IS BEHIND
+    /// while 64 KiB or more of its words wait, in the transport or in the box. Only a client that was told a whole
+    /// picture is asked about, a tile of the ground is no word, and a client that has caught up is asked about no more.
+    ///
+    /// Example: a hundred ships stand round a player, so the whole picture has 100 000 bytes. After the first tick all
+    /// of it waits for the line, after the second one 60 000 bytes: the player is behind for one tick.
+    ///
+    /// PREDICTED on the text before: FAILS at the first flush (nobody was ever behind).
+    #[test]
+    fn g_behind_a_client_is_behind_while_its_words_wait() {
+        let (player, other) = (NodeId(9_001), NodeId(9_002));
+        let bytes = |len: usize| crate::io::bytes(vec![7; len]);
+        let mut outbox = OutboundBox::default();
+        // The flush of one tick, in which the transport holds `line` bytes of the words of each client that it is asked
+        // about: which clients those are, and who is behind.
+        let flush = |outbox: &mut OutboundBox, line: usize| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            outbox.count_words(&|to| {
+                asked.borrow_mut().push(to);
+                line
+            });
+            let behind = [player, other].map(|to| outbox.is_behind(to));
+            (asked.into_inner(), behind)
+        };
+        outbox.push_picture(player, bytes(100_000));
+        let (to, class, picture, _) = outbox.0.pop().expect("the picture is staged");
+        assert_eq!(
+            (to, class, picture.len()),
+            (player, MsgClass::Control, 100_000)
+        );
+        let all = flush(&mut outbox, 100_000);
+        assert_eq!(all, (vec![player], [true, false]));
+        let less = flush(&mut outbox, 60_000);
+        assert_eq!(less, (vec![player], [false, false]));
+        assert_eq!(flush(&mut outbox, 100_000), (vec![], [false, false]));
+        // The lane takes nothing more: what stays staged counts too, but for the tiles and for another client's words.
+        outbox.push_picture(player, bytes(5_000));
+        outbox.push_bulk(player, bytes(500_000));
+        let durability = crate::io::Durability::Ephemeral;
+        let word = (other, MsgClass::Control, bytes(500_000), durability);
+        outbox.0.push(word);
+        let short = flush(&mut outbox, WORDS_AHEAD_BYTES - 5_001);
+        assert_eq!(short, (vec![player], [false, false]));
+        outbox.push_picture(player, bytes(1));
+        let full = flush(&mut outbox, WORDS_AHEAD_BYTES - 5_001);
+        assert_eq!(full, (vec![player], [true, false]));
     }
 
     /// The clock's message of one tick.

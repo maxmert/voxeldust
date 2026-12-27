@@ -16,7 +16,7 @@ use super::{
 use crate::authority::{Authority, AuthorityCmd};
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, NodeIdentity, OutboundBox};
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::{ResMut, Resource};
 use std::collections::BTreeMap;
 use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
@@ -435,6 +435,15 @@ pub(crate) fn clientless_key(entity: EntityId) -> SessionId {
 /// shard says it at a promote, at the landing of a re-home whose body has a client, and at an input slot that meets a
 /// player who lives here. The gateway believes it only from the shard that its route names, and a second word changes
 /// nothing there.
+///
+/// ★ IT GOES BEHIND EACH OTHER WORD OF THE TICK (F8-15e, a review's finding; [`OutboundBox::push_behind`]): in the tick in
+/// which a player arrives, the fold judges what is in the player's range, and this shard states it to the windows of the
+/// player's gateway. So the gateway has heard all of that when it hears this word, and the new picture is whole.
+///
+/// **Example.** Another player of the gateway stands far out in the galaxy, so the galaxy's picture is open there, with
+/// no System 7 in it. A pilot flies out of System 7. The gateway hears "System 7 is in range", "System 7 stands here" and
+/// then "the pilot is here", and the pilot's picture goes over to the galaxy's with System 7 in it. Before, the word of
+/// the pilot came first, and where the three came in two ticks, the star system went out for one.
 pub(crate) fn say_the_player_is_here(
     session: SessionId,
     dot: &Dot,
@@ -442,16 +451,19 @@ pub(crate) fn say_the_player_is_here(
     realm_fence: Fence,
     outbox: &mut OutboundBox,
 ) {
-    push_session_reply(
-        outbox,
-        dot.gateway,
-        &ShardToGateway::SubscriptionReady {
-            session,
-            entity: dot.entity,
-            frame: config.frame,
-            realm_fence,
-        },
-    );
+    let word = ShardToGateway::SubscriptionReady {
+        session,
+        entity: dot.entity,
+        frame: config.frame,
+        realm_fence,
+    };
+    let bytes = postcard::to_allocvec(&word).expect("closed wire enums serialize infallibly");
+    outbox.push_behind(dot.gateway, MsgClass::Control, crate::io::bytes(bytes));
+}
+
+/// The last system of a shard's tick: the words that go behind the other ones ([`OutboundBox::push_behind`]).
+pub(crate) fn close_the_tick(mut outbox: ResMut<OutboundBox>) {
+    outbox.close_the_tick();
 }
 
 /// ★ F8-11, THE WORD OF A SESSION NAMES ITS ACCOUNT (ruling PH80; the step 1 plan's §3.110 part B (f); D-PHYS-1

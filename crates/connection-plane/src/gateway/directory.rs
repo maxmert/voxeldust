@@ -10,8 +10,8 @@
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, close_session_at_head,
-    coord_lineage, demand_for_home, home_placement, on_home_realm_head, on_player_head,
-    push_control, push_directory, push_to_shard, session_target,
+    demand_for_home, home_placement, on_home_realm_head, on_player_head, push_control,
+    push_directory, push_to_shard, session_target,
 };
 use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
@@ -58,9 +58,9 @@ pub(crate) fn on_directory_reply(
             // (the cadence poll in `drive_windows` asks; this is the answer landing). Pruned
             // on the same beat to the realms the Active sessions actually name.
             if let Some(owner) = &record {
-                sessions
-                    .realm_heads
-                    .insert(home_rid, owner.authority.node());
+                let node = owner.authority.node();
+                sessions.realm_heads.insert(home_rid, node);
+                sessions.parents.is_served(home_rid, node, clock.local_tick);
             }
             on_home_realm_head(home_rid, record, sessions, stats, outbox);
             return;
@@ -167,10 +167,9 @@ pub(crate) fn on_directory_reply(
         let (coord, spawn) = home_placement(&config.seed_injector, session.account);
         session.spawn = Some(spawn);
         let home = if config.dynamic_home_mode(clock.synced) {
-            // THE WINDOW LANE (Slice B, §2.6.2): the login descent's coord IS the session's
-            // lineage — recorded root→leaf ON the session, so the chain derivation reads
-            // session history and never a forest.
-            session.lineage = coord_lineage(&coord);
+            // The home's path says who stands in whom, where nothing said it better (F8-15e): a home that is stored in
+            // a hull can be older than the hull's last crossing.
+            sessions.parents.stored(&coord, clock.local_tick);
             Some(coord)
         } else {
             None

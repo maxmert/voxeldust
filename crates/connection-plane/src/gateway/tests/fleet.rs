@@ -81,12 +81,11 @@ fn a_fleet(fleet: Fleet) -> Rig {
             entity: EntityId(u128::from(k)),
         };
         session.home_shard = Some(node);
-        session.lineage = vec![
-            RealmId::Universe,
-            RealmId::Galaxy(1),
-            RealmId::System(7),
-            RealmId::Ship(ship),
-        ];
+        session.realm = Some(RealmId::Ship(ship));
+        let system = [RealmId::Universe, RealmId::Galaxy(1), RealmId::System(7)];
+        sessions
+            .parents
+            .stand(&[system[0], system[1], system[2], RealmId::Ship(ship)]);
         sessions.by_client.insert(client, sid);
         sessions.by_session.insert(sid, session);
         let opened = sessions.open_sub(

@@ -12,7 +12,7 @@
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, RosterEdits, SeqCut, Session, SessionPhase,
     SubState, TransferProgress, avatar_stands_in, push_control, push_to_shard, reply_ack,
-    session_target, store_commit, store_cut,
+    session_target, store_cut, store_holder,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
@@ -122,6 +122,9 @@ pub(crate) fn on_transfer_control(
     // RLM 5f-4: the runtime routable-roster edits this command produced, applied after the borrow ends
     // (the same deferred-mutation discipline as `subs_to_close` — see [`RosterEdits`]).
     let mut roster = RosterEdits::default();
+    // ★ The head that waited for the commit of a hand-over that ends here without it (F8-15e part (f)).
+    let player = session.eye.entity;
+    let mut waited: Option<OwnerRecord> = None;
     // Compute the ack (or None for deferred/parked phases), then record-then-send below.
     let ack: Option<TransferControlAck> = match cmd {
         TransferControl::PrepareSubscribe { dest, .. } => {
@@ -138,6 +141,7 @@ pub(crate) fn on_transfer_control(
             // source claim: the replacement progress starts `demoting_home: None`, so after the overwrite NO
             // holder can name the old source and no terminal will ever release it.
             let displaced_home = displaced_progress.and_then(|tp| tp.demoting_home);
+            let displaced_head = displaced_progress.and_then(|tp| tp.head);
             // ★ F6-5: the picture that the hand-over starts from — the route at its prepare (rule (d) reads it).
             let source = session_target(session, config);
             // Split borrow: `session` from `sessions`, `&mut config.reject_next_prepare` from
@@ -161,6 +165,7 @@ pub(crate) fn on_transfer_control(
                 roster.claim.push(dest);
                 roster.release.push(displaced);
                 roster.release.push(displaced_home);
+                waited = displaced_head;
             }
             ack
         }
@@ -198,7 +203,7 @@ pub(crate) fn on_transfer_control(
                 // stash would strand the source's claim forever with no later holder able to name it.
                 roster.release.push(tp.demoting_home);
             }
-            apply_abort(session, transfer)
+            apply_abort(session, transfer, &mut waited)
         }
         TransferControl::CommitAuthority {
             new_fence, subject, ..
@@ -238,7 +243,7 @@ pub(crate) fn on_transfer_control(
                 // OWED (DEFERRED). `None` for a static/never-dynamically-homed session (the no-op arm).
                 roster.release.push(tp.demoting_home);
             }
-            apply_release(session, transfer)
+            apply_release(session, transfer, &mut waited)
         }
     };
     // RECORD-then-SEND for the LIVE acking phases. The journal write is GUARDED to the
@@ -265,6 +270,9 @@ pub(crate) fn on_transfer_control(
     // removes them). `close_sub` is idempotent and a no-op for a shard this session does not subscribe to.
     for shard in subs_to_close {
         sessions.close_sub(session_id, shard, config, outbox, stats);
+    }
+    if let Some((player, head)) = player.zip(waited) {
+        on_player_head(player, Some(head), config, sessions, stats, outbox);
     }
 }
 
@@ -334,9 +342,12 @@ pub(crate) fn apply_prepare(
              Slice 2 (the one-saga-per-subject lock makes this benign today; D-23)"
         );
     }
+    // ★ A cut that a displaced hand-over left goes with it (F8-15e part (f)): this one has none yet.
+    store_cut(&session.hot, None);
     session.transfer = Some(TransferProgress {
         transfer,
         source,
+        head: None,
         cut_requested: false,
         dest, // captured here for the precise abort-time dest-sub close (1d.2)
         // RLM 5f-4e: a FRESH progress is demoting nothing — the stash is written ONLY by
@@ -488,7 +499,7 @@ pub(crate) fn apply_freeze(
 }
 
 /// `CommitAuthority` (step 3): THE route swap. MOVE authority → `dest` (the `SeqCut.dest` the
-/// preceding `FreezeSource` installed), CLEAR the cut, in ONE atomic `store_commit`.
+/// preceding `FreezeSource` installed), CLEAR the cut, in ONE atomic `store_holder`.
 ///
 /// `dest` HAS NO WIRE CARRIER by construction — `CommitAuthority { transfer, session, new_fence }`
 /// carries no dest — so the installed `route.cut.dest` is authoritative: the gateway-local
@@ -509,8 +520,14 @@ pub(crate) fn apply_freeze(
 /// are distinct realm leases; intra-shard (one realm lease) it correctly does NOT fire.
 /// `new_fence` stays threaded through wire+saga (the CAS linearization point); the gateway
 /// consumes it without installing it until the dest re-stamps its realm lease (1d/mesh).
-/// ★ F4 keeps it on the session beside the route (`Session::holder_fence`): only the rule of a player's head reads
-/// it ([`on_player_head`]).
+/// ★ F4 keeps it on the session beside the route (`Session::holder_fence`): the newest word about the player wins by it,
+/// a head's ([`on_player_head`]) or a commit's.
+///
+/// ★ A COMMIT THAT A NEWER HEAD OVERTOOK MOVES NOBODY (F8-15e part (f), ruling PH83): the destination died after the
+/// commit, and the directory gave the player to another shard, whose head came here first. The cut ends, the inputs that
+/// waited at it go where the stick goes, and the commit is answered. **Example.** A pilot flies into System 8, whose
+/// computer dies in that moment; the pilot is back in System 7, and the older word about System 8 comes last. The ship
+/// answers the stick the whole time.
 ///
 /// **RLM 5f-4e — closes D-34's A1 (authority-following detach); the composited-subs clause remains OWED.**
 /// Commit is where the session's ROUTING TARGET follows authority: `home_shard` is re-pointed to `dest`.
@@ -539,7 +556,7 @@ fn apply_commit(
         stats.transfer_unroutable += 1; // session/transfer absent: pin (WEDGE-1)
         return None;
     }
-    // Capture BOTH `dest` and `marker_seq` from the installed cut BEFORE `store_commit`
+    // Capture BOTH `dest` and `marker_seq` from the installed cut BEFORE `store_holder`
     // clears it: `marker_seq` seeds the dest's resume watermark; `dest` is the new authority.
     let Some(SeqCut { dest, marker_seq }) = session.hot.route.load().cut else {
         // BOUND but no cut: FreezeSource must precede commit (ordered CONTROL). Loud,
@@ -562,9 +579,20 @@ fn apply_commit(
     //   right after every crossing. The stash is handed back where the sub actually closes
     //   (`ReleaseSubscribe` / `AbortTransfer`), or at the session's exit if the client quits in the window,
     //   so a chain of crossings still accumulates no refcount per hop.
-    let demoting_home = move_to_holder(
-        session, session_id, dest, new_fence, marker_seq, subject, outbox, roster,
-    );
+    let is_overtaken = new_fence.is_stale_against(session.holder_fence);
+    let demoting_home = if is_overtaken {
+        store_cut(&session.hot, None);
+        None
+    } else {
+        let to = HolderWord {
+            holder: dest,
+            fence: new_fence,
+            resume_from_seq: marker_seq,
+            cut: None,
+        };
+        move_to_holder(session, session_id, to, subject, outbox, roster)
+    };
+    let holder = session.hot.route.load().authority;
     // ONE `&mut` reach into the in-flight progress serves BOTH remaining steps (the stash write and the
     // buffer take), so the bound-check's unreachable-`None` shape is asserted exactly once.
     // The bound-check above guarantees `session.transfer` is Some (the in-flight transfer);
@@ -574,6 +602,7 @@ fn apply_commit(
         .as_mut()
         .expect("bound-check above guarantees the in-flight transfer is present");
     progress.demoting_home = demoting_home;
+    progress.head = None; // this commit said the same
     // (c) DRAIN the cut buffer to the now-authoritative dest as ordinary SessionInput, in
     // push order (== seq order: route_input's fetch_max dropped seq<=prev BEFORE buffering,
     // so the buffer is strictly increasing). `std::mem::take` empties it — the STRUCTURAL
@@ -589,7 +618,7 @@ fn apply_commit(
     for input_bytes in buffered {
         push_to_shard(
             outbox,
-            dest,
+            holder,
             MsgClass::Input,
             &GatewayToShard::SessionInput {
                 session: session_id,
@@ -601,6 +630,18 @@ fn apply_commit(
     Some(TransferControlAck::Committed { transfer })
 }
 
+/// Where a player is from now on: what a hand-over's commit and the directory's head of the player both say.
+#[derive(Clone, Copy)]
+struct HolderWord {
+    holder: NodeId,
+    /// The fence of the player's own record.
+    fence: Fence,
+    /// The newest input that the holder does not get any more.
+    resume_from_seq: u64,
+    /// The cut that stands after the move: none at a commit, and at a head the one that stood before it.
+    cut: Option<SeqCut>,
+}
+
 /// ★ THE ONE MOVE OF A SESSION TO THE SHARD THAT HOLDS ITS PLAYER (HR3; F4; ruling PH50; the step 1 plan's §3.77 item 5): the
 /// commit of a hand-over ([`apply_commit`]) and the head of a re-homed player ([`on_player_head`]) both use it.
 /// - (a) AUTHORITATIVE OpenInputSlot: the holder seeds `last_applied_seq` = `resume_from_seq` (the cut's marker at a
@@ -608,8 +649,8 @@ fn apply_commit(
 ///   rejected — closing the UnknownSession input-loss hole for the genuinely-distinct dest.
 ///   1c.8: it ALSO carries the transfer `subject` so the holder ADOPTS the transferred avatar (its Entity becomes
 ///   the dot's id). `holder_fence` is NOT carried — the holder learns it from its own directory HeadRead (pull-through).
-/// - (b) THE swap: authority:=holder, the route's fence carried, cut:=None (ONE atomic publish). The session keeps
-///   `holder_fence`, the fence of the player's own record.
+/// - (b) THE swap: authority:=holder, the route's fence carried, the cut as the word leaves it (ONE atomic publish). The
+///   session keeps `holder_fence`, the fence of the player's own record.
 /// - (b2) RLM 5f-4e — closes D-34's A1 (composited-subs clause OWED): the player is now HOMED on the holder, so the
 ///   session's ROUTING TARGET ([`super::session_target`]) must follow authority. `Option::replace` points `home_shard` at the
 ///   holder and hands back the OLD home, whose claim is the caller's to keep or to release. The holder is CLAIMED for
@@ -618,20 +659,29 @@ fn apply_commit(
 ///   after `ReleaseSubscribe` releases the crossing one — without it a demand-spawned dest left the
 ///   roster the instant the demote tail landed and the player went blind again. Before this, `home_shard` was never
 ///   re-pointed at commit, so a post-crossing `Bye` detached at the SOURCE and leaked the dest's `SessionTable` entry.
+/// - (b3) ★ THE PLAYER STANDS WHERE ITS STICK GOES (F8-15e; ruling PH83; the step 1 plan's §3.123 item 3 (a)): where the
+///   holder's picture is open already, the player stands in it from this move on ([`avatar_stands_in`]); else the
+///   holder's own word opens the picture, when the input slot reaches the holder. Before, a commit did not look: the
+///   holder's word found the picture open and was refused, and the player's chain of realms stayed the older one.
 ///
 /// **Example.** A player flies into the galaxy: the commit moves its stick to the galaxy's shard. The galaxy's shard dies
-/// and the player is back in System 7: the head moves the stick to System 7's shard by the same steps.
-#[allow(clippy::too_many_arguments)] // the slot's own facts, and the deferred roster carrier
+/// and the player is back in System 7: the head moves the stick to System 7's shard by the same steps. And a player who
+/// walks out of the hull and back in at once finds the hull's picture open still: with the commit the player stands in
+/// the hull, and the star system round the hull stays in the picture.
 fn move_to_holder(
     session: &mut Session,
     session_id: SessionId,
-    holder: NodeId,
-    holder_fence: Fence,
-    resume_from_seq: u64,
+    to: HolderWord,
     subject: DirectoryKey,
     outbox: &mut OutboundBox,
     roster: &mut RosterEdits,
 ) -> Option<NodeId> {
+    let HolderWord {
+        holder,
+        fence,
+        resume_from_seq,
+        cut,
+    } = to;
     push_to_shard(
         outbox,
         holder,
@@ -644,8 +694,14 @@ fn move_to_holder(
             subject,
         },
     );
-    store_commit(&session.hot, holder);
-    session.holder_fence = holder_fence;
+    store_holder(&session.hot, holder, cut);
+    session.holder_fence = fence;
+    let open = session.subs.get(&holder);
+    let open = open.filter(|record| record.state == SubState::Active);
+    let stands = open.copied().zip(subject.transfer_subject_entity());
+    if let Some((picture, entity)) = stands {
+        avatar_stands_in(session, entity, picture.sub, picture.frame.realm(), outbox);
+    }
     roster.claim.push(holder);
     session.home_shard.replace(holder)
 }
@@ -656,17 +712,23 @@ fn move_to_holder(
 /// it by the commit's own move ([`move_to_holder`]):
 /// - The head is believed on its fence: it acts only where its fence is newer than the fence of the last move. So a late
 ///   head of an older hand-over moves nothing.
-/// - A newer hand-over that stands before its own commit keeps the route: its commit moves it, so a head never touches a
-///   cut. If that hand-over aborts, the next head moves the route.
-/// - The open hand-over takes the new holder as its destination, so its wait for the picture reads a living shard
-///   ([`recompute_delivery_watermarks`]) and the hand-over ends.
-/// - Where the holder's picture is open, the avatar stands in it again ([`avatar_stands_in`]); else the holder's own word
-///   opens it, when the input slot reaches the holder. The frames that the open picture delivered before this move do not
-///   count for the wait: the holder can be a new process with the number of the old one (★ ADDED, §3.80).
+/// - ★ It acts also while a newer hand-over stands before its own commit (F8-15e part (f), ruling PH83; the step 1 plan's
+///   §3.123): the player is at the holder, and that hand-over starts there. Its cut stays, and the inputs behind the cut
+///   still wait for its destination. (Before, the head did nothing then, and no head came after it: the player saw no
+///   picture until the next one opened, and where the hand-over was given up the stick stayed with a dead shard.)
+/// - Where it names that hand-over's own destination, it is the news of the commit that comes, and it waits for that
+///   commit ([`TransferProgress::head`]).
+/// - Each open hand-over past its commit takes the new holder as its destination where the route leaves it, so its wait
+///   for the picture reads a living shard ([`recompute_delivery_watermarks`]) and the hand-over ends.
+/// - Where the holder's picture is open, the avatar stands in it again (the move's own step). The frames that the open
+///   picture delivered before this move do not count for the wait: the holder can be a new process with the number of the
+///   old one (★ ADDED, §3.80).
 /// - The picture of the shard that the player leaves closes, where one is open.
 ///
 /// The inputs that went to the dead shard are lost with it; the input slot resumes at the newest input that this gateway
-/// read. No walk: the index finds the session by its player. Each head is counted, moved or not.
+/// sent away. ★ Where a cut stands, that is the cut's own marker (F8-15e, a review's finding): the inputs behind the cut
+/// still wait here, and this holder gets them where the commit that comes is older than the head ([`apply_commit`]). No
+/// walk: the index finds the session by its player. Each head is counted, moved or not.
 ///
 /// **Example.** A player flies from System 7 into the galaxy, the galaxy's shard dies, and the player is back in System 7 at
 /// fence 3. This head moves the stick to System 7's shard, and the player stops when its stick is let go.
@@ -684,34 +746,43 @@ pub(crate) fn on_player_head(
         stats.player_heads_idle += 1; // no session of the player is here, or no shard holds it
         return;
     };
-    let newer = session.holder_fence.is_stale_against(record.fence);
-    let before_a_commit = session.transfer.as_ref().is_some_and(|tp| !tp.committed());
-    if !newer | before_a_commit {
-        stats.player_heads_idle += 1;
+    if !session.holder_fence.is_stale_against(record.fence) {
+        stats.player_heads_idle += 1; // an older word, or the same one again
         return;
     }
-    stats.player_heads_applied += 1;
     let holder = record.authority.node();
+    if let Some(tp) = session.transfer.as_mut().filter(|tp| !tp.committed()) {
+        if tp.dest == holder {
+            stats.player_heads_idle += 1;
+            let newer = tp
+                .head
+                .filter(|held| record.fence.is_stale_against(held.fence));
+            tp.head = newer.or(Some(record));
+            return;
+        }
+        tp.source = holder;
+    }
+    stats.player_heads_applied += 1;
     let left = session_target(session, config);
-    let resume_from_seq = session.hot.last_input_seq.load(Ordering::Relaxed);
-    let mut roster = RosterEdits::default();
-    let home_left = move_to_holder(
-        session,
-        session_id,
+    let cut = session.hot.route.load().cut;
+    let read = session.hot.last_input_seq.load(Ordering::Relaxed);
+    let to = HolderWord {
         holder,
-        record.fence,
-        resume_from_seq,
-        DirectoryKey::Entity(entity),
-        outbox,
-        &mut roster,
-    );
+        fence: record.fence,
+        resume_from_seq: cut.map_or(read, |cut| cut.marker_seq),
+        cut,
+    };
+    let subject = DirectoryKey::Entity(entity);
+    let mut roster = RosterEdits::default();
+    let home_left = move_to_holder(session, session_id, to, subject, outbox, &mut roster);
     roster.release.push(home_left);
     // ★ F6-5 (ruling PH68; §3.98 item 4 (a)): each open hand-over whose destination is the shard that the route leaves
     // takes the holder as its destination (the newest one, as before F6-5, and an earlier one that the same death
     // left); an earlier hand-over toward another shard keeps its own. Example: a player walks from System 7 into the
     // galaxy and on into System 8, and System 8's shard dies: the second hand-over waits for System 7's picture, and the
     // first one still waits for the galaxy's.
-    for progress in session.open_progress_mut().filter(|tp| tp.dest == left) {
+    let past = session.open_progress_mut().filter(|tp| tp.committed());
+    for progress in past.filter(|tp| tp.dest == left) {
         roster.claim.push(holder);
         let dest_left = std::mem::replace(&mut progress.dest, holder);
         roster.release.push(Some(dest_left));
@@ -720,14 +791,6 @@ pub(crate) fn on_player_head(
     // count for a hand-over toward the holder (§3.80's rule, on the hand-over's own flag).
     for progress in session.open_progress_mut().filter(|tp| tp.dest == holder) {
         progress.own_picture_seen = false;
-    }
-    let open = session
-        .subs
-        .get(&holder)
-        .filter(|record| record.state == SubState::Active)
-        .copied();
-    if let Some(picture) = open {
-        avatar_stands_in(session, entity, picture.sub, picture.frame.realm(), outbox);
     }
     sessions.apply_roster(config, roster);
     if left != holder {
@@ -767,18 +830,21 @@ fn apply_thaw(
 /// is an IDEMPOTENT terminal: a redelivered abort, or an abort for a transfer this gateway
 /// never held, is a benign no-op re-ack — NOT a routing failure (F2: it is uncounted, so
 /// `transfer_unroutable` stays about genuine failures). Always acks `Aborted`.
-fn apply_abort(session: &mut Session, transfer: TransferId) -> Option<TransferControlAck> {
+fn apply_abort(
+    session: &mut Session,
+    transfer: TransferId,
+    waited: &mut Option<OwnerRecord>,
+) -> Option<TransferControlAck> {
     // Prune ONLY the matching transfer: the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98 item 4 (a)), which has
     // no cut of its own (it passed its commit).
-    if session.end_progress(transfer) {
-        // ROB-1c3: clear any installed cut LOCALLY. The saga emits ThawSource before
-        // AbortTransfer over reliable CONTROL, so today the cut is usually already clear —
-        // but abort must be LOCALLY fail-safe, not borrow that ordering: once the cut READ
-        // goes live (1c.5) a survived cut becomes a live mis-route, and Slice-2/warp abort
-        // producers need not preserve Thaw-before-Abort. `store_cut(None)` is idempotent
-        // (a no-op when the cut is already clear), so it is safe on every abort path.
-        store_cut(&session.hot, None);
-    }
+    //
+    // ROB-1c3: `end_progress` clears any installed cut LOCALLY. The saga emits ThawSource before
+    // AbortTransfer over reliable CONTROL, so today the cut is usually already clear —
+    // but abort must be LOCALLY fail-safe, not borrow that ordering: once the cut READ
+    // goes live (1c.5) a survived cut becomes a live mis-route, and Slice-2/warp abort
+    // producers need not preserve Thaw-before-Abort. `store_cut(None)` is idempotent
+    // (a no-op when the cut is already clear), so it is safe on every abort path.
+    *waited = session.end_progress(transfer);
     tracing::debug!(
         transfer = transfer.0,
         "AbortTransfer tears down the dest ghost (inert in 1c.2 — no ghost) + clears any cut"
@@ -788,7 +854,7 @@ fn apply_abort(session: &mut Session, transfer: TransferId) -> Option<TransferCo
 
 /// `ReleaseSubscribe` (step 6, the SUCCESS teardown of the demote tail): close the source
 /// subscription after demote grace and ack `Released` so the saga reaches `Done`. The cut is
-/// already `None` (cleared at `CommitAuthority`'s `store_commit`) and the dest buffer was
+/// already `None` (cleared at `CommitAuthority`'s `store_holder`) and the dest buffer was
 /// take-drained there, so the ONLY post-commit remnant to clear is `session.transfer` — pruned
 /// here ONLY when bound to THIS transfer (mirroring `apply_abort`'s prune). A stray re-ack of an
 /// absent/torn-down transfer is a clean no-op-and-ack: it touches no state and still acks
@@ -796,10 +862,14 @@ fn apply_abort(session: &mut Session, transfer: TransferId) -> Option<TransferCo
 /// record-then-send guard sees `session.transfer == None` and skips the write, exactly as on
 /// `apply_abort`). NOT a routing failure (uncounted) — `transfer_unroutable` stays about genuine
 /// failures. Always acks `Released`.
-fn apply_release(session: &mut Session, transfer: TransferId) -> Option<TransferControlAck> {
+fn apply_release(
+    session: &mut Session,
+    transfer: TransferId,
+    waited: &mut Option<OwnerRecord>,
+) -> Option<TransferControlAck> {
     // Prune ONLY the matching transfer (the last remnant): the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98
-    // item 4 (a)).
-    let _ = session.end_progress(transfer);
+    // item 4 (a)). Where its commit never came here, its cut leaves with it (F8-15e part (f)).
+    *waited = session.end_progress(transfer);
     tracing::debug!(
         transfer = transfer.0,
         "ReleaseSubscribe closes the source subscription (demote tail) + clears session.transfer"

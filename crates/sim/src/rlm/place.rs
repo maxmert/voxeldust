@@ -52,8 +52,7 @@ impl DemandLedger {
         dir: &DirectoryCore,
         launched: &Launched<'_>,
     ) -> Option<RealmPath> {
-        let mut realms = dir.realms_of(node);
-        let realm = realms.next().filter(|_| realms.next().is_none())?;
+        let realm = dir.one_realm_of(node)?;
         launched(node)
             .filter(|path| path.realm_id() == Some(realm))
             .or_else(|| self.paths_of(realm).next().cloned())

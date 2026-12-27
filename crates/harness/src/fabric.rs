@@ -1187,6 +1187,23 @@ impl FabricInner {
     }
 }
 
+/// ★ THE LONGEST RELIABLE WORD (F8-15e, a review's finding; ruling PH83; the step 1 plan's §3.123 item 3 (e)): the frame of
+/// a stream less what the mesh writes beside a word, each number of it at its longest. The mesh never sends a longer word.
+/// No law bounds the children of a realm (SL9), so a word that names each of them can become too long. So a scenario that
+/// sends such a word ends there, with the word's class and its two ends.
+///
+/// **Example.** Nine thousand ships stand round a planet, and the gateway tells a pilot the picture in one word. On the
+/// real network the word never leaves, and the pilot sees the old picture for good.
+pub const LONGEST_WORD_BYTES: usize = vd_wire::framing::MAX_STREAM_FRAME_BYTES as usize - 64;
+
+/// The most bytes that one message of the class `class` may have.
+fn longest(class: MsgClass) -> usize {
+    match class.reliability() {
+        Reliability::Reliable => LONGEST_WORD_BYTES,
+        Reliability::Unreliable => usize::MAX,
+    }
+}
+
 /// One node's transport endpoint into the fabric.
 #[derive(Debug)]
 pub struct FabricTransport {
@@ -1204,6 +1221,11 @@ impl Transport for FabricTransport {
         bytes: Bytes,
         _durability: vd_sim::io::Durability,
     ) -> Result<MsgId, SendError> {
+        let (from, long) = (self.local, bytes.len());
+        assert!(
+            long <= longest(class),
+            "no frame of the mesh holds this {class:?} word of {long} bytes from {from:?} to {to:?}"
+        );
         let mut inner = self.fabric.lock();
         let policy = inner
             .policies
@@ -1352,6 +1374,29 @@ mod tests {
         let a = fabric.register(A);
         let b = fabric.register(B);
         (fabric, a, b)
+    }
+
+    /// ★ G-WORD-FITS (F8-15e, a review's finding): the network takes the longest word that the mesh sends, and a datagram
+    /// of any length; a reliable word that is one byte longer ends the scenario.
+    #[test]
+    fn g_word_fits_the_longest_word_of_the_mesh_passes() {
+        let (fabric, mut a, mut b) = perfect_pair();
+        let words = [
+            (MsgClass::Control, LONGEST_WORD_BYTES),
+            (MsgClass::RealmSnapshot, LONGEST_WORD_BYTES + 1),
+        ];
+        for (class, long) in words {
+            a.send(B, class, vec![0; long].into()).expect("accepted");
+        }
+        assert_eq!(fabric.pump(TickId(1)), 2);
+        assert_eq!(b.drain_inbound().len(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "no frame of the mesh holds this Saga word of 1048513 bytes")]
+    fn g_word_fits_a_longer_word_ends_the_scenario() {
+        let (_fabric, mut a, _b) = perfect_pair();
+        let _ = a.send(B, MsgClass::Saga, vec![0; LONGEST_WORD_BYTES + 1].into());
     }
 
     #[test]

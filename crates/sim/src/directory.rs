@@ -669,6 +669,12 @@ impl DirectoryCore {
         self.holders.sessions.keys().copied().collect()
     }
 
+    /// Whether `node` is one of the [`session_gateways`](Self::session_gateways): one lookup in the holder index.
+    #[must_use]
+    pub fn is_session_gateway(&self, node: NodeId) -> bool {
+        self.holders.sessions.contains_key(&node)
+    }
+
     /// THE SHARD ROSTER: every distinct node this record shows holding a REALM, ascending.
     ///
     /// This is the answer to "whose frames may a router read", and it is deliberately taken from HERE
@@ -742,6 +748,14 @@ impl DirectoryCore {
             DirectoryKey::Realm(realm) => Some(realm),
             _ => None,
         })
+    }
+
+    /// The one realm that `node` holds (F8-15e; ruling PH83). `None` where it holds none, or more than one (an anchor):
+    /// then the directory does not say in which of them a thing at that shard is.
+    #[must_use]
+    pub fn one_realm_of(&self, node: NodeId) -> Option<RealmId> {
+        let mut realms = self.realms_of(node);
+        realms.next().filter(|_| realms.next().is_none())
     }
 
     /// ★ F8-9 (ruling PH82; the step 1 plan's §3.112 item 3 (a)): `node`'s realm keys and hull keys, in the order of
@@ -1053,6 +1067,11 @@ mod tests {
             dir.session_gateways(),
             vec![NodeId(4), NodeId(9)],
             "sorted, deduplicated, gateways only"
+        );
+        assert_eq!(
+            [4, 9, 2, 5].map(|node| dir.is_session_gateway(NodeId(node))),
+            [true, true, false, false],
+            "the same nodes, one lookup each"
         );
         assert_eq!(
             dir.realm_holders(),

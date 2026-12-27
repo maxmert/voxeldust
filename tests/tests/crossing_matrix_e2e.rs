@@ -63,6 +63,10 @@
 //! System 7 while 100 others cross into it, beside 900 that stand there: none is lost, none has two holders, nothing of
 //! the hand-overs is left, and a crate in the burst moves bit for bit as it does alone.
 //!
+//! ★ M22 and M23 (ADDED with F8-15e; the step 1 plan's §3.123 item 4): who stands in whom, as the gateway knows it. A
+//! player comes through the door of a hull that leaves its star system in that moment; and a player comes back while the
+//! gateway still holds the picture of its home open. Each one stands where it stands, with the right sky round it.
+//!
 //! ★ M15 (ADDED with F7-5; the step 1 plan's §3.97 item 5): a player flies out of System 7 into the galaxy, dips into
 //! System 8 and comes back into the galaxy at once, then logs out there. No node keeps a copy of the player after it.
 //!
@@ -90,11 +94,11 @@ use vd_sim::io::MsgClass;
 use vd_sim::io::mem::MemStore;
 use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::rigs::{
-    BERTH_M, PLANET, PLANET_AT_M, PLANET_SHELL_M, SYSTEM, SYSTEM_8_CENTRE_M, SYSTEM_8_SHELL_M,
-    Stick, TICK_S, applied_count, boot_hull_cell, boot_hull_cell_with_store, boot_hull_rig,
-    boot_planet_cell, boot_planet_cell_at, boot_planet_rig, crossed_to, fly_on, galaxy, head_of,
-    held, hold_link, hull_body, hull_holders, loose_pose, metres, now_on, report, seed_loose,
-    simulates_on, stats, steered, step_until, tick, with_client, world_of,
+    BERTH_M, HULL_SHELL_M, PLANET, PLANET_AT_M, PLANET_SHELL_M, SYSTEM, SYSTEM_8_CENTRE_M,
+    SYSTEM_8_SHELL_M, Stick, TICK_S, applied_count, boot_hull_cell, boot_hull_cell_with_store,
+    boot_hull_rig, boot_planet_cell, boot_planet_cell_at, boot_planet_rig, crossed_to, fly_on,
+    galaxy, head_of, held, hold_link, hull_body, hull_holders, loose_pose, metres, now_on, report,
+    seed_loose, simulates_on, stats, steered, step_until, tick, with_client, world_of,
 };
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, RIG_TICK_HZ,
@@ -4270,7 +4274,9 @@ fn g_former_hull_the_galaxy_releases_a_hull_that_a_re_home_took_back() {
 /// F4 they named the dead galaxy.
 ///
 /// ★ CORRECTED after the first red run: the gate reads EVERY row of the hull (a realm has one parent, so it has one row),
-/// and the chain from the galaxy down, because this rig states the galaxy as the top of each shard's own coordinate.
+/// from the galaxy down, because this rig states the galaxy as the top of each shard's own coordinate.
+/// ★ CORRECTED with F8-15e: the chain of the pilot goes up to the universe, as at its login. Before, the note about the
+/// hull took the place of everything above the hull, and in this rig the universe went with it.
 #[test]
 fn g_rehome_parent_a_hulls_chain_names_the_parent_that_holds_it() {
     let label = "G-REHOME-PARENT";
@@ -4316,14 +4322,20 @@ fn g_rehome_parent_a_hulls_chain_names_the_parent_that_holds_it() {
     );
     let under_system_7 = vec![RealmId::Galaxy(GALAXY_SEED), SYSTEM, hull_realm()];
     assert_eq!(
-        chain, under_system_7,
-        "[{label}] the chain of the pilot is the galaxy, System 7, the hull",
+        chain,
+        from_the_universe(&under_system_7),
+        "[{label}] the chain of the pilot is the universe, the galaxy, System 7, the hull",
     );
     assert_eq!(
         rows,
         vec![under_system_7],
         "[{label}] the lifecycle holds one row of the hull, under System 7",
     );
+}
+
+/// `path`, which starts at the galaxy as this rig's shards do, from the universe down, as a login's chain does.
+fn from_the_universe(path: &[RealmId]) -> Vec<RealmId> {
+    [&[RealmId::Universe], path].concat()
 }
 
 /// Every row that the realm lifecycle holds for the hull: the chain of realms of each, from its top.
@@ -4397,7 +4409,8 @@ fn m20_a_hull_that_crosses_out_back_and_out_has_one_row_at_its_place() {
              {chain:?}",
             hull_rows(&mut topo),
         );
-        seen.push((crossed.is_some(), most, elsewhere, chain == under(to)));
+        let at_its_place = chain == from_the_universe(&under(to));
+        seen.push((crossed.is_some(), most, elsewhere, at_its_place));
     }
     assert_eq!(
         seen,
@@ -4421,6 +4434,10 @@ fn m20_a_hull_that_crosses_out_back_and_out_has_one_row_at_its_place() {
 ///
 /// Predicted with no word at the restart (control 7, and F8-14a's first text): (1) PASSES and (2) FAILS: the chain names
 /// System 7 until the hull crosses again.
+///
+/// ★ SINCE F8-15e (ruling PH83; the step 1 plan's §3.123) the gateway asks at each beat where the hull stands, and the
+/// answer comes with no word at the restart too. So this cell guards that a lost note heals, and G-MOVE-NOTE
+/// (`rlm_runtime/move_gates.rs`) guards the word itself.
 ///
 /// **Example.** The orchestrator's computer loses its power in the moment in which a ship leaves System 7. When it runs
 /// again, the pilot sees the galaxy around the ship, and not the star system that the ship left.
@@ -4474,6 +4491,868 @@ fn m21_a_note_that_dies_with_the_orchestrator_is_said_again() {
         told.is_some_and(|ticks| ticks <= 40),
         "[M21] (2) the pilot's chain names the galaxy within 40 ticks of the restart: {told:?}"
     );
+}
+
+// ── ★ M22 AND M23 (F8-15e part (a); ruling PH83; the step 1 plan's §3.123 item 4): who stands in whom ───────────────
+
+/// The realm round `realm` in a chain of realms from the root down.
+fn realm_above(chain: &[RealmId], realm: RealmId) -> Option<RealmId> {
+    let at = chain.iter().position(|each| *each == realm)?;
+    chain[..at].last().copied()
+}
+
+/// How old the client's newest row of `realm` is against the clock of `node` (ticks). `None`: no row of it ever came.
+fn row_age(topo: &mut Topology, node: NodeId, realm: RealmId) -> Option<u64> {
+    let now = now_on(topo, node);
+    let newest = with_client(topo, |client| client.realm_view.realm_newest_tick(realm))?;
+    Some(now.0.saturating_sub(newest.0))
+}
+
+/// The oldest that the client's row of `realm` was in the next 60 ticks, from 20 ticks on. `None`: no row ever came.
+fn oldest_row(topo: &mut Topology, node: NodeId, realm: RealmId) -> Option<u64> {
+    let _ = step_until(topo, 20, |_| false);
+    let ages = (0..60).map(|_| {
+        tick(topo);
+        row_age(topo, node, realm)
+    });
+    ages.collect::<Option<Vec<u64>>>()?.into_iter().max()
+}
+
+/// The places of driven realms that a gateway asked the orchestrator for: (told, not known).
+fn places_told(topo: &mut Topology) -> (u64, u64) {
+    let lifecycle = world_of(topo, ORCH).resource::<vd_node::rlm_runtime::RlmReconcilerRes>();
+    (lifecycle.places_told, lifecycle.places_unknown)
+}
+
+/// The oldest that a row in a client's picture may be in M22 and M23 (ticks): half a second.
+const FRESH_ROW_TICKS: u64 = 10;
+/// Where M22's hull is when the player comes to its door (m along Z): 12 ticks before it asks for the galaxy, which it does
+/// at −59.3 m (RUN).
+const M22_DOOR_Z_M: f64 = -58.7;
+/// How long M23's line stays slow after the player's return, and how soon after that commit the gateway knows it (ticks).
+const M23_SLOW_TICKS: u64 = 60;
+const M23_HEARS_TICKS: u64 = 5;
+
+/// ★ M22 (F8-15e part (a); the step 1 plan's §3.123 item 4; written before its run): A PLAYER IN THE DOOR OF A HULL THAT
+/// LEAVES SEES THE SKY ROUND IT. A hull coasts out of System 7 at 1 m/s with nobody aboard. Shortly before it asks for the
+/// galaxy the player is at its door and flies in by its own stick, so the player's hand-over is open while the hull's
+/// commits. The hull's shard answers the orchestrator late (its link is held until 4 ticks after the hull is in the
+/// galaxy), so the gateway hears where the hull stands before it hears that the player is aboard. Required:
+/// (1) the fixture: the hull leaves while the player's hand-over is open, and the player comes aboard;
+/// (2) when the player's hand-over ends, the galaxy stands round the hull in the player's chain of realms, not System 7;
+/// (3) from 20 ticks later on, for 60 ticks, the client's row of System 8 is never older than 10 ticks. To a player aboard
+///     the hull only the galaxy gives that row;
+/// (4) in those 80 ticks the gateway asks for the hull's place at each beat of 10 ticks, and the orchestrator answers
+///     each question: at least 7 places told, and none that it does not know.
+///
+/// PREDICTED on the code before F8-15e: (1) PASSES. (2) FAILS: System 7 stands round the hull, because the note about the
+/// hull went only through the chains that held the hull when it came. (3) FAILS: the row stands still.
+///
+/// ★ CORRECTED after its first run (the fixture FAILED, NOT PREDICTED): the player came to the door when the hull asked, and
+/// the hull was gone before System 7 shipped the player, so that hand-over ended. Now the player comes 12 ticks sooner.
+///
+/// **Example.** A ship leaves System 7 while a passenger runs through its door. The passenger looks out of the window and
+/// sees the galaxy round the ship, and not the star system that the ship left.
+#[test]
+fn m22_a_player_in_the_door_of_a_hull_that_leaves_sees_the_sky_round_it() {
+    let fabric = FaultFabric::new(0x0051_9336, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, player) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    let stand = |t: &mut Topology, z_m: f64, vel: DVec3| {
+        let now = now_on(t, SHARD);
+        with_player(t, SHARD, player, |dot| {
+            dot.pose = StampedPose::at_rest(dot.pose.frame, DVec3::new(0.0, 0.0, z_m), now);
+            dot.pose.vel = vel;
+        });
+    };
+    // The player flies after the hull from the far side of System 7, too far behind to reach it.
+    let _ = move_the_hull(&mut topo, DVec3::new(0.0, 0.0, -1.0), DQuat::IDENTITY);
+    stand(&mut topo, 50.0, DVec3::ZERO);
+    stick.set(1);
+    let hull_z = |t: &mut Topology| {
+        let (_, place, _) = ship_in_the_book(t);
+        place.delta_m(LatticePos::ORIGIN, Tier::Fine).z
+    };
+    let near = step_until(&mut topo, 2_000, |t| hull_z(t) <= M22_DOOR_Z_M);
+    // The player is 0.1 m before the line where the hull takes a thing aboard.
+    let hull_z_m = hull_z(&mut topo);
+    stand(
+        &mut topo,
+        hull_z_m + HULL_SHELL_M - 2.0 + 0.1,
+        DVec3::new(0.0, 0.0, -2.0),
+    );
+    hold_link(&fabric, HULL_NODE, ORCH, true);
+    let entering = step_until(&mut topo, 40, |t| live_sagas(t) == 1);
+    let left = step_until(&mut topo, 200, |t| hull_holders(t) == [GALAXY]);
+    let _ = step_until(&mut topo, 4, |_| false);
+    let open_then = saga_states(&mut topo);
+    let aboard_then = crossed_to(&mut topo, HULL_NODE, player);
+    hold_link(&fabric, HULL_NODE, ORCH, false);
+    let aboard = step_until(&mut topo, 200, |t| crossed_to(t, HULL_NODE, player));
+    stick.set(0);
+    let ended = step_until(&mut topo, 200, |t| live_sagas(t) == 0);
+    let (pictures, chain) = pictures_and_chain(&mut topo);
+    let told_before = places_told(&mut topo);
+    let oldest = oldest_row(&mut topo, GALAXY, RealmId::System(8));
+    let later = pictures_and_chain(&mut topo).1;
+    let told = places_told(&mut topo).0 - told_before.0;
+    let unknown = places_told(&mut topo).1;
+    println!(
+        "[M22] reading: the hull near its exit after {near:?} ticks at {hull_z_m:.2} m; the player's hand-over opened \
+         {entering:?} ticks later, and the hull was in the galaxy {left:?} after that, with {open_then:?} open 4 ticks \
+         later; the player aboard after {aboard:?} ticks, its hand-over at its end {ended:?} later; then the pictures \
+         {pictures:?} and the chain {chain:?}, 80 ticks later {later:?}; the oldest row of System 8 {oldest:?} ticks; \
+         the places told in the 80 ticks {told}, and those not known until then {unknown}",
+    );
+    assert_eq!(
+        (
+            near.is_some() & entering.is_some() & left.is_some(),
+            open_then.len(),
+            aboard_then,
+            aboard.is_some() & ended.is_some(),
+        ),
+        (true, 1, false, true),
+        "[M22] (1) the fixture: (the hull left after the player's hand-over opened; the hand-overs open 4 ticks later; the \
+         player aboard then; the player came aboard)"
+    );
+    assert_eq!(
+        realm_above(&chain, hull_realm()),
+        Some(galaxy()),
+        "[M22] (2) the realm round the hull at the end of the player's hand-over: {chain:?}"
+    );
+    assert!(
+        oldest.is_some_and(|age| age <= FRESH_ROW_TICKS),
+        "[M22] (3) the oldest row of System 8 in the client's picture: {oldest:?} ticks"
+    );
+    assert!(
+        (told >= 7) & (unknown == 0),
+        "[M22] (4) the places told in 80 ticks {told}, and those not known {unknown}"
+    );
+}
+
+/// ★ M23 (F8-15e part (a); the step 1 plan's §3.123 item 4; written before its run): A PLAYER THAT COMES BACK WHILE THE
+/// PICTURE OF ITS HOME IS STILL OPEN STANDS AT HOME. The player flies out of its home realm. At the commit the link from
+/// the new realm's shard to the gateway is held, as on a slow line, so the new picture does not come and the home picture
+/// stays open. The player turns back at once, and its return commits while the link is held. The line stays slow for 60
+/// ticks more, and then it is good again. `sibling` is a realm that only the home realm's parent draws. One function for
+/// each pair of realms. Required:
+/// (1) the fixture: the home picture is open at each tick from the commit out to the end of the slow line;
+/// (2) at each tick from 5 ticks after the commit back on, the chain of realms is the one from before the player left; and
+///     with no hand-over open the player has one picture, its home shard's;
+/// (3) from 20 ticks later on, for 60 ticks, the client's row of `sibling` is never older than 10 ticks.
+///
+/// ★ A GUARD, NOT A RED CELL (RUN on the code before F8-15e: it PASSES on both pairs of realms; two predictions of a
+/// failure FAILED AS WRITTEN). The older gateway forgot such a player only where the far shard's word "the player is here"
+/// came before the first frame of its picture, and then no frame came for as long as the player needed to turn round. The
+/// gateway's own gate shows that (G-STANDS-AGAIN). Here the slow line holds the word with the frames, and none of 160
+/// other seeds on each pair had the word one tick before the first frame.
+///
+/// **Example.** A player steps out of its planet's realm into System 7 and at once back again, while System 7's computer
+/// answers slowly. The planet is under its feet, and System 7 is round the planet.
+fn a_player_comes_back_onto_an_open_picture(
+    label: &str,
+    boot: fn() -> Leaver,
+    sibling: Option<RealmId>,
+) {
+    let mut run = boot();
+    let (home, far, key) = (run.home.node, run.far.node, run.key);
+    let before = pictures_and_chain(&mut run.topo);
+    let (committed, _) = run.fly_to_the_commit();
+    hold_link(&run.fabric, far, GATEWAY, true);
+    run.stick.set(-1);
+    let mut closed = None;
+    let mut back = None;
+    for n in 1..=400u64 {
+        let _ = run.until(1, |_| false);
+        let open = pictures_and_chain(&mut run.topo).0;
+        let is_open = open.iter().any(|(node, _)| *node == home);
+        closed = closed.or((!is_open).then_some(n));
+        if head_of(&mut run.topo, key).map(|record| record.authority.node()) == Some(home) {
+            back = Some(n);
+            break;
+        }
+    }
+    let open_back = saga_states(&mut run.topo);
+    // (Its stick stays inward for 10 ticks more, so that it is well inside; then it stands.)
+    let mut elsewhere: Vec<(u64, Option<RealmId>)> = Vec::new();
+    for n in 1..=M23_SLOW_TICKS {
+        run.stick.set(if n <= 10 { -1 } else { 0 });
+        let _ = run.until(1, |_| false);
+        let (open, chain) = pictures_and_chain(&mut run.topo);
+        let is_open = open.iter().any(|(node, _)| *node == home);
+        closed = closed.or((!is_open).then_some(1_000 + n));
+        if (n >= M23_HEARS_TICKS) & (chain != before.1) {
+            elsewhere.push((n, chain.last().copied()));
+        }
+    }
+    hold_link(&run.fabric, far, GATEWAY, false);
+    let settled = run.until(400, |run| run.is_settled_at(home));
+    let after = pictures_and_chain(&mut run.topo);
+    let oldest = sibling.and_then(|realm| oldest_row(&mut run.topo, home, realm));
+    let later = pictures_and_chain(&mut run.topo);
+    println!(
+        "[{label}] reading: out after {committed:?} ticks, the commit back {back:?} ticks later with {open_back:?} open; \
+         the home picture closed at {closed:?}; {} ticks of the slow line with another chain, the first {:?}, the last \
+         {:?}; settled at home {settled:?} ticks after the link was good; the pictures and the chain before {before:?}, \
+         after {after:?}, and 80 ticks later {later:?}; the oldest row of {sibling:?} {oldest:?} ticks",
+        elsewhere.len(),
+        elsewhere.first(),
+        elsewhere.last(),
+    );
+    assert_eq!(
+        (
+            committed.is_some(),
+            back.is_some(),
+            closed,
+            settled.is_some()
+        ),
+        (true, true, None, true),
+        "[{label}] (1) the fixture: (the commit out, the commit back, the first tick with the home picture closed, home)"
+    );
+    assert_eq!(
+        (
+            elsewhere.first(),
+            after.1,
+            after.0.iter().map(|(node, _)| *node).collect::<Vec<_>>()
+        ),
+        (None, before.1, vec![home]),
+        "[{label}] (2) (the first tick of the slow line with another chain and the realm where that one ends; the chain at \
+         the end; the pictures then)"
+    );
+    assert!(
+        sibling.is_none() | oldest.is_some_and(|age| age <= FRESH_ROW_TICKS),
+        "[{label}] (3) the oldest row of {sibling:?} in the client's picture: {oldest:?} ticks"
+    );
+}
+
+#[test]
+fn m23_a_player_back_in_its_star_system_onto_its_open_picture() {
+    a_player_comes_back_onto_an_open_picture(
+        "M23, System 7",
+        a_player_leaves,
+        Some(RealmId::System(8)),
+    );
+}
+
+#[test]
+fn m23_a_player_back_on_its_planet_onto_its_open_picture() {
+    a_player_comes_back_onto_an_open_picture("M23, the planet", a_player_leaves_its_planet, None);
+}
+
+// ── ★ M24 (F8-15e part (d); ruling PH83; the step 1 plan's §3.123 item 4): what is parked stays in the picture ─────────
+
+/// ★ M24 (F8-15e part (d); the step 1 plan's §3.123 item 4; written before its run): NOTHING LEAVES THE PICTURE OF THE LAST
+/// PLAYER WHO GOES OUT OF A REALM. The only player of the gateway stands in System 7, a ship is parked there, and System 8
+/// stands 3 km away. The player walks out into the galaxy, stands still beside System 7 (the walk of M18), and walks in
+/// again. Each time nobody else looks in the realm that the player leaves. Required:
+/// (1) the fixture: the player comes out and in again; the client's rows of the ship and of System 8 are at most 10 ticks
+///     old before the walk, outside, and at home again;
+/// (2) from the first step on the gateway never tells the client that a realm left the picture.
+///
+/// ★ CORRECTED after its first run, which PASSED on the code before F8-15e, NOT PREDICTED. The first form watched the parked
+/// ship on the way out. A ship stands among the things that move, and each window gets those whole. The list of the realms
+/// in range cuts only what never moves, and here that is System 8 in the galaxy. So the player also walks in again, and
+/// each realm counts.
+///
+/// ★ A GUARD, NOT A RED CELL (RUN on the code before F8-15e: this form PASSES there too; two predictions of a failure
+/// FAILED AS WRITTEN). The computer of the realm that the player leaves hears of it only after the gateway's commit, so the
+/// gateway has left the older picture when the word "nobody looks here" comes. The shard's own gate shows that word
+/// (G-VERDICT-STAYS).
+///
+/// **Example.** A pilot steps from the galaxy into System 7 and looks at the next star. The star does not blink.
+#[test]
+fn m24_nothing_leaves_the_picture_of_a_player_who_walks_out_and_in_again() {
+    let fabric = FaultFabric::new(0x0051_9324, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    let _ = step_until(&mut topo, 3 * M18_BEAT_TICKS, |_| false);
+    let watched = [hull_realm(), RealmId::System(8)];
+    let ages = |t: &mut Topology| watched.map(|realm| row_age(t, GALAXY, realm));
+    let told = with_client(&mut topo, |client| client.left.len());
+    let (from, before) = (topo.tick(), ages(&mut topo));
+    walk_out_of_system_7(&mut topo, &stick, subject);
+    let (turns, outside) = (topo.tick(), ages(&mut topo));
+    stick.set(1);
+    let back = step_until(&mut topo, 400, |t| crossed_to(t, SHARD, subject));
+    stick.set(0);
+    let ended = step_until(&mut topo, 600, |t| live_sagas(t) == 0);
+    let _ = step_until(&mut topo, 60, |_| false);
+    let home = ages(&mut topo);
+    let left = with_client(&mut topo, |client| client.left[told..].to_vec());
+    println!(
+        "[M24] reading: out from tick {from:?} on and in again from {turns:?} on, inside after {back:?} ticks and the \
+         hand-over at its end {ended:?} later; the ages of the rows of the ship and of System 8 before the walk \
+         {before:?}, outside {outside:?}, at home {home:?}; the realms that the gateway said had left: {left:?}",
+    );
+    let is_fresh = |ages: [Option<u64>; 2]| {
+        let fresh = ages.map(|age| age.is_some_and(|age| age <= FRESH_ROW_TICKS));
+        fresh == [true, true]
+    };
+    assert_eq!(
+        (
+            back.is_some() & ended.is_some(),
+            [before, outside, home].map(is_fresh)
+        ),
+        (true, [true; 3]),
+        "[M24] (1) the fixture: (the player came in again; both rows are fresh before the walk, outside, at home)"
+    );
+    assert_eq!(
+        left,
+        Vec::<(TickId, RealmId)>::new(),
+        "[M24] (2) the client's tick and the realm of each word that a realm left"
+    );
+}
+
+// ── ★ M25 (F8-15e, a review's finding; ruling PH83; the step 1 plan's §3.123 item 4): two players of one gateway ──────
+
+/// Where M25's second player stands in the galaxy (m along Y): too far to see System 7. (System 8 has a longer reach.)
+const M25_FAR_M: f64 = 60_000.0;
+
+/// The most ticks that a word of the galaxy's computer takes longer on M25's slow link to the gateway.
+const M25_SLOW_TICKS: u64 = 3;
+
+/// How often each realm was missing in a row of pictures: only the realms that the first one and the last one draw.
+fn realms_that_blinked(pictures: &[BTreeSet<RealmId>]) -> BTreeMap<RealmId, usize> {
+    let (Some(first), Some(last)) = (pictures.first(), pictures.last()) else {
+        return BTreeMap::new();
+    };
+    let missing = first.intersection(last).map(|realm| {
+        let gone = pictures.iter().filter(|drawn| !drawn.contains(realm));
+        (*realm, gone.count())
+    });
+    missing.filter(|(_, ticks)| *ticks > 0).collect()
+}
+
+/// M25's tape: the player walks out of System 7 into the galaxy, with or without a second player there. The pictures of
+/// the player's client at each tick, from the last one before the walk to 60 ticks after the hand-over's end; and what the
+/// second player's client draws before the walk. With a `slow` seed, each word of the galaxy's computer takes up to
+/// [`M25_SLOW_TICKS`] longer to the gateway from the walk on, and each lane keeps its order.
+fn m25_walk_out(
+    with_a_second_player: bool,
+    slow: Option<u64>,
+) -> (Vec<BTreeSet<RealmId>>, BTreeSet<RealmId>) {
+    let drawn_by = |t: &mut Topology, client: NodeId| -> BTreeSet<RealmId> {
+        let node = t.node_mut(client).and_then(|node| node.as_any_mut());
+        let client = node.and_then(|any| any.downcast_mut::<ScriptedClient>());
+        let scene = client.map(|client| client.scene.iter().map(|(realm, _)| realm).collect());
+        scene.unwrap_or_default()
+    };
+    let fabric = match slow {
+        Some(seed) => FaultFabric::with_lane_order(seed, 2),
+        None => FaultFabric::new(0x0051_9325, 2),
+    };
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    if with_a_second_player {
+        topo.add_node(Box::new(watcher_client(&fabric, &Stick::default())));
+        let logged = both_until(&mut topo, 400, |t| {
+            the_watcher(t, subject).is_some_and(|w| simulates_on(t, SHARD, w))
+        });
+        assert!(
+            logged.is_some(),
+            "[M25] the fixture: the second player logs in"
+        );
+        let second = the_watcher(&mut topo, subject).expect("the second player");
+        let at = |t: &mut Topology, node: NodeId, place_m: DVec3| {
+            let now = now_on(t, node);
+            with_player(t, node, second, |dot| {
+                dot.pose = StampedPose::at_rest(dot.pose.frame, place_m, now);
+                dot.prev_offset = dot.pose.pos;
+            });
+        };
+        at(&mut topo, SHARD, DVec3::new(0.0, 70.0, 0.0));
+        let out = both_until(&mut topo, 600, |t| {
+            crossed_to(t, GALAXY, second) && live_sagas(t) == 0
+        });
+        assert!(
+            out.is_some(),
+            "[M25] the fixture: the second player is in the galaxy"
+        );
+        at(&mut topo, GALAXY, DVec3::new(0.0, M25_FAR_M, 0.0));
+    }
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    let second_draws = drawn_by(&mut topo, WATCHER);
+    if slow.is_some() {
+        let link = LinkPolicy {
+            max_extra_delay_ticks: M25_SLOW_TICKS,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(GALAXY, GATEWAY, link);
+    }
+    let now = now_on(&mut topo, SHARD);
+    with_player(&mut topo, SHARD, subject, |dot| {
+        dot.pose = StampedPose::at_rest(dot.pose.frame, DVec3::new(0.0, 0.0, 57.0), now);
+        (dot.yaw, dot.pitch) = (0.0, 0.0);
+        dot.prev_offset = dot.pose.pos;
+    });
+    let mut pictures = vec![drawn_by(&mut topo, vd_tests::rigs::CLIENT)];
+    stick.set(-1);
+    let out = both_until(&mut topo, 400, |t| {
+        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        crossed_to(t, GALAXY, subject)
+    });
+    stick.set(0);
+    let ended = both_until(&mut topo, 600, |t| {
+        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        live_sagas(t) == 0
+    });
+    let _ = both_until(&mut topo, 60, |t| {
+        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        false
+    });
+    assert!(
+        out.is_some() & ended.is_some(),
+        "[M25] the fixture: the player is in the galaxy, and its hand-over ended"
+    );
+    (pictures, second_draws)
+}
+
+/// ★ M25 (F8-15e, a review's finding; the step 1 plan's §3.123 item 4; written before its run): A STAR SYSTEM DOES NOT
+/// BLINK FOR A PLAYER WHO FLIES OUT OF IT WHERE ANOTHER PLAYER STANDS. A player of the same gateway stands in the galaxy,
+/// 60 km from System 7, too far to see it. So the gateway has the galaxy's picture open already, with no star system in it.
+/// Then the player walks out of System 7. Required, with the second player and without it:
+/// (1) the fixture: the second player does not draw System 7; System 7 and the ship that is parked in it are in the player's
+///     picture before the walk and 60 ticks after the hand-over's end;
+/// (2) each realm that is in the first and in the last picture is in each picture between them.
+///
+/// PREDICTED on the code before the cure: without the second player PASSES. With it (2) FAILS: System 7 is away for a tick
+/// or some ticks at the swap, because the galaxy names it from a later tick on than the one of the swap.
+///
+/// **Example.** A pilot waits in the dark between the stars. Another pilot of the same gateway leaves System 7 in a suit
+/// and looks back: the star and the planets stand there, and nothing blinks.
+#[test]
+fn m25_a_star_system_does_not_blink_for_a_player_who_leaves_it_beside_another_player() {
+    let read = |second: bool| {
+        let (pictures, second_draws) = m25_walk_out(second, None);
+        let ends = [pictures.first(), pictures.last()];
+        let both = [SYSTEM, hull_realm()].iter().all(|realm| {
+            let drawn = ends.iter().flatten();
+            drawn.filter(|picture| picture.contains(realm)).count() == 2
+        });
+        let blinked = realms_that_blinked(&pictures);
+        println!(
+            "[M25] reading: with a second player {second}: {} pictures, the first {:?}, the last {:?}; the second player \
+             draws {second_draws:?}; the realms that blinked and for how many ticks {blinked:?}",
+            pictures.len(),
+            ends[0],
+            ends[1],
+        );
+        (both & !second_draws.contains(&SYSTEM), blinked)
+    };
+    let (alone, beside) = (read(false), read(true));
+    assert_eq!(
+        (alone.0, beside.0),
+        (true, true),
+        "[M25] (1) the fixture, without the second player and with it"
+    );
+    assert_eq!(
+        (alone.1, beside.1),
+        (BTreeMap::new(), BTreeMap::new()),
+        "[M25] (2) the realms that blinked, without the second player and with it"
+    );
+}
+
+/// ★ M25b (F8-15e; written before its run): THE SAME OVER A SLOW LINK. The words that the galaxy's computer says in one
+/// tick come to the gateway in one tick or in more than one, in their order: the player is here; System 7 is in range;
+/// System 7 stands there. So the gateway can know that the player is in the galaxy before the galaxy names System 7.
+/// Forty seeds, twenty with the second player and twenty without: no realm blinks in any of them.
+///
+/// PREDICTED on the cure of M25 alone: FAILS in some seeds, with the second player.
+#[test]
+fn m25b_a_star_system_does_not_blink_where_the_words_of_one_tick_come_apart() {
+    let mut blinks = Vec::new();
+    for seed in 0..20u64 {
+        for second in [false, true] {
+            let (pictures, _) = m25_walk_out(second, Some(0x0051_9400 + seed));
+            let blinked = realms_that_blinked(&pictures);
+            if !blinked.is_empty() {
+                blinks.push((seed, second, blinked));
+            }
+        }
+    }
+    println!(
+        "[M25b] reading: (the seed, with a second player, the realms that blinked and for how many ticks) {blinks:?}"
+    );
+    assert_eq!(
+        blinks.len(),
+        0,
+        "[M25b] the tapes in which a realm blinked: {blinks:?}"
+    );
+}
+
+// ── ★ M26 (F8-15e part (h); ruling PH83; the step 1 plan's §3.123 item 4): no way through the edges blinks ────────────
+
+/// A way through the edges of the hull's rig.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// The player flies out of System 7 into the galaxy, and in again.
+    Out,
+    In,
+    /// The player flies aboard the berthed hull, and out of it.
+    Aboard,
+    Ashore,
+    /// The player's hull flies out of System 7 into the galaxy, and in again.
+    HullOut,
+    HullIn,
+}
+
+impl Way {
+    /// The ways that lead to where this one begins, from the player's first place in System 7.
+    fn before(self) -> &'static [Way] {
+        match self {
+            Way::Out | Way::Aboard => &[],
+            Way::In => &[Way::Out],
+            Way::Ashore | Way::HullOut => &[Way::Aboard],
+            Way::HullIn => &[Way::Aboard, Way::HullOut],
+        }
+    }
+
+    /// The player's stick on this way, and whether the way is over.
+    fn stick(self) -> i32 {
+        match self {
+            Way::In | Way::Aboard | Way::HullOut => 1,
+            Way::Out | Way::Ashore | Way::HullIn => -1,
+        }
+    }
+
+    fn is_over(self, topo: &mut Topology, subject: EntityId) -> bool {
+        match self {
+            Way::Out => crossed_to(topo, GALAXY, subject),
+            Way::In | Way::Ashore => crossed_to(topo, SHARD, subject),
+            Way::Aboard => crossed_to(topo, HULL_NODE, subject),
+            Way::HullOut => hull_holders(topo) == [GALAXY],
+            Way::HullIn => hull_holders(topo) == [SHARD],
+        }
+    }
+
+    /// The realm that the way leads into, where M26's second player stands: the gateway holds a window of it already.
+    fn leads_into(self) -> NodeId {
+        match self {
+            Way::Out | Way::HullOut => GALAXY,
+            Way::In | Way::Ashore | Way::HullIn => SHARD,
+            Way::Aboard => HULL_NODE,
+        }
+    }
+
+    /// The player begins this way. Until a seat exists, a player aboard a hull with an engine is at its controls. So the
+    /// hull has its `engine`, in µm/s², on its own ways alone: on each other way it stands, and the stick moves the player.
+    fn begins(self, topo: &mut Topology, stick: &Stick, subject: EntityId, engine: i64) {
+        if self == Way::Out {
+            let now = now_on(topo, SHARD);
+            with_player(topo, SHARD, subject, |dot| {
+                dot.pose = StampedPose::at_rest(dot.pose.frame, DVec3::new(0.0, 0.0, 57.0), now);
+                (dot.yaw, dot.pitch) = (0.0, 0.0);
+                dot.prev_offset = dot.pose.pos;
+            });
+        }
+        let mut body = hull_body();
+        body.facts.max_push_micro_mps2 = engine;
+        let flies = matches!(self, Way::HullOut | Way::HullIn).then_some(body);
+        world_of(topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(flies));
+        stick.set(self.stick());
+    }
+}
+
+/// The player goes the `ways` one after the other, each one from the tick on in which the one before it is over, and
+/// stands still for 60 ticks after the last hand-over's end. `sees` looks at each tick. How many ticks each way took.
+fn goes_the_ways(
+    ways: &[Way],
+    engine: i64,
+    topo: &mut Topology,
+    stick: &Stick,
+    subject: EntityId,
+    sees: &mut impl FnMut(&mut Topology),
+) -> Vec<Option<u64>> {
+    let mut took = Vec::new();
+    for way in ways {
+        way.begins(topo, stick, subject, engine);
+        took.push(both_until(topo, 2_000, |t| {
+            sees(t);
+            way.is_over(t, subject)
+        }));
+    }
+    stick.set(0);
+    let ended = both_until(topo, 600, |t| {
+        sees(t);
+        live_sagas(t) == 0
+    });
+    let _ = both_until(topo, 60, |t| {
+        sees(t);
+        false
+    });
+    assert!(
+        took.iter().all(Option::is_some) & ended.is_some(),
+        "[M26] the fixture: the ways {ways:?} end: {took:?} {ended:?}, the head {:?}, the hull at {:?}, the hand-overs \
+         {:?}",
+        entity_head_node(topo, subject),
+        hull_holders(topo),
+        saga_states(topo),
+    );
+    took
+}
+
+/// What one tape of M26 or M27 read.
+#[derive(Clone, Debug, PartialEq)]
+struct WaySeen {
+    /// How many ticks each way took.
+    took: Vec<Option<u64>>,
+    /// How many pictures; and which of System 7 and the hull were in the first one and in the last one.
+    pictures: usize,
+    ends: [bool; 2],
+    blinked: BTreeMap<RealmId, usize>,
+    /// How many ticks the gateway kept an old picture because the new one was not whole, and how many swaps did not wait
+    /// any longer.
+    waited: u64,
+    forced: u64,
+}
+
+/// The hull's engine on its own ways in M26 and in M27, in µm/s²: 2 m/s² for a hull that goes one way, and 60 m/s² for one
+/// that turns back at once.
+const M26_ENGINE: i64 = 2_000_000;
+const M27_ENGINE: i64 = 60_000_000;
+
+/// One tape of M26 or M27: the player goes the ways with a second player in the realm that the first one leads into, or
+/// alone. With a `slow` seed each word toward the gateway takes up to [`M25_SLOW_TICKS`] longer from the first way's
+/// first tick on, and each lane keeps its order.
+fn one_tape_of_the_ways(
+    ways: &[Way],
+    engine: i64,
+    with_a_second_player: bool,
+    slow: Option<u64>,
+) -> WaySeen {
+    let fabric = FaultFabric::with_lane_order(slow.unwrap_or(0x0051_9500), 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    if with_a_second_player {
+        the_second_player_stands_in(&mut topo, &fabric, subject, ways[0].leads_into());
+    }
+    for first in ways[0].before() {
+        let _ = goes_the_ways(&[*first], engine, &mut topo, &stick, subject, &mut |_| ());
+    }
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    if slow.is_some() {
+        let link = LinkPolicy {
+            max_extra_delay_ticks: M25_SLOW_TICKS,
+            ..LinkPolicy::default()
+        };
+        for from in [SHARD, GALAXY, DEST, HULL_NODE, ORCH] {
+            fabric.set_policy(from, GATEWAY, link);
+        }
+    }
+    let waits = |t: &mut Topology| {
+        let stats = gateway_stats(t);
+        (
+            stats.window_origin_swap_deferred,
+            stats.window_origin_swap_forced,
+        )
+    };
+    let before = waits(&mut topo);
+    let mut pictures = vec![realms_drawn(&mut topo, vd_tests::rigs::CLIENT)];
+    let took = goes_the_ways(ways, engine, &mut topo, &stick, subject, &mut |t| {
+        pictures.push(realms_drawn(t, vd_tests::rigs::CLIENT));
+    });
+    let after = waits(&mut topo);
+    let holds_both = |picture: Option<&BTreeSet<RealmId>>| {
+        picture.is_some_and(|p| p.contains(&SYSTEM) & p.contains(&hull_realm()))
+    };
+    WaySeen {
+        took,
+        pictures: pictures.len(),
+        ends: [pictures.first(), pictures.last()].map(holds_both),
+        blinked: realms_that_blinked(&pictures),
+        waited: after.0 - before.0,
+        forced: after.1 - before.1,
+    }
+}
+
+/// The realms that the client on `node` draws.
+fn realms_drawn(topo: &mut Topology, node: NodeId) -> BTreeSet<RealmId> {
+    let node = topo.node_mut(node).and_then(|node| node.as_any_mut());
+    let client = node.and_then(|any| any.downcast_mut::<ScriptedClient>());
+    let scene = client.map(|client| client.scene.iter().map(|(realm, _)| realm).collect());
+    scene.unwrap_or_default()
+}
+
+/// A second player of the same gateway logs in and stands still in the realm of `node`; in the galaxy 60 km from System 7.
+fn the_second_player_stands_in(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    subject: EntityId,
+    node: NodeId,
+) {
+    topo.add_node(Box::new(watcher_client(fabric, &Stick::default())));
+    let logged = both_until(topo, 400, |t| {
+        the_watcher(t, subject).is_some_and(|w| simulates_on(t, SHARD, w))
+    });
+    assert!(
+        logged.is_some(),
+        "[M26] the fixture: the second player logs in"
+    );
+    let second = the_watcher(topo, subject).expect("the second player");
+    let stands = |t: &mut Topology, on: NodeId, place_m: DVec3| {
+        let now = now_on(t, on);
+        with_player(t, on, second, |dot| {
+            dot.pose = StampedPose::at_rest(dot.pose.frame, place_m, now);
+            dot.prev_offset = dot.pose.pos;
+        });
+    };
+    let way_there = match node {
+        GALAXY => DVec3::new(0.0, 70.0, 0.0),
+        HULL_NODE => BERTH_M,
+        _ => DVec3::new(0.0, 40.0, 0.0),
+    };
+    stands(topo, SHARD, way_there);
+    let there = both_until(topo, 600, |t| {
+        simulates_on(t, node, second) && live_sagas(t) == 0
+    });
+    assert!(
+        there.is_some(),
+        "[M26] the fixture: the second player is on {node:?}"
+    );
+    if node == GALAXY {
+        stands(topo, GALAXY, DVec3::new(0.0, M25_FAR_M, 0.0));
+    }
+}
+
+/// ★ M26 (F8-15e part (h); the step 1 plan's §3.123 item 4; written before its run): NOTHING BLINKS ON ANY WAY. Nine tapes
+/// alone and nine beside a second player who stands in the realm that the way leads into: one on a good line, and eight
+/// in which each word toward the gateway takes up to 3 ticks longer. Required for each of the six ways:
+/// (1) the fixture: System 7 and the hull are in the first picture and in the last one;
+/// (2) each realm that is in the first and in the last picture is in each picture between them;
+/// (3) no swap is forced: each one waits for its whole picture, and has it within one hold.
+///
+/// PREDICTED on e19's rules: PASSES.
+///
+/// **Example.** A pilot boards a ship, flies out of System 7 and back, and walks down its ramp, and the line to the hall
+/// where the gateway stands is bad all the time. The star, the planets and the ship stand in the picture at each moment.
+fn m26_nothing_blinks_on_the_way(way: Way) {
+    let _ = nothing_blinks("M26", &[way], M26_ENGINE, 8);
+}
+
+/// M26's three clauses over the tapes of the `ways`, alone and beside a second player: one on a good line, and `slow`
+/// ones on a slow one. What each tape read.
+fn nothing_blinks(cell: &str, ways: &[Way], engine: i64, slow: u64) -> Vec<WaySeen> {
+    let slow = (0..slow).map(|seed| Some(0x0051_9510 + seed));
+    let lines: Vec<Option<u64>> = std::iter::once(None).chain(slow).collect();
+    let tapes = lines
+        .into_iter()
+        .flat_map(|line| [false, true].map(|second| (line, second)));
+    let seen = tapes.map(|(line, second)| {
+        let seen = one_tape_of_the_ways(ways, engine, second, line);
+        ((line, second), seen)
+    });
+    let seen: Vec<((Option<u64>, bool), WaySeen)> = seen.collect();
+    let waited: Vec<u64> = seen.iter().map(|(_, seen)| seen.waited).collect();
+    println!("[{cell}] reading, {ways:?}: the ticks that each swap waited {waited:?}; {seen:?}");
+    let without = |fault: fn(&WaySeen) -> bool| {
+        let faulty = seen.iter().filter(|(_, seen)| fault(seen));
+        faulty.map(|(tape, _)| *tape).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        without(|seen| seen.ends != [true; 2]),
+        [],
+        "[{cell}, {ways:?}] (1) the fixture: the tapes (the seed, with a second player) whose first or last picture lacks \
+         one"
+    );
+    assert_eq!(
+        without(|seen| !seen.blinked.is_empty()),
+        [],
+        "[{cell}, {ways:?}] (2) the tapes in which a realm blinked"
+    );
+    assert_eq!(
+        without(|seen| seen.forced > 0),
+        [],
+        "[{cell}, {ways:?}] (3) the tapes in which a swap was forced"
+    );
+    seen.into_iter().map(|(_, seen)| seen).collect()
+}
+
+/// How long a way back of M27 may take, in ticks of 50 ms, so that it is a quick turn.
+const M27_QUICK_TICKS: u64 = 100;
+
+/// ★ M27 (F8-15e part (i), the second reader's finding: M26 stands still for three seconds after each way; the step 1
+/// plan's §3.123 item 4; written before its run): NOTHING BLINKS AT A QUICK TURN. The player goes one way and, in the tick
+/// in which it is over, the next one: so the parts of the picture that two hand-overs leave behind are held at one time.
+/// Five tapes alone and five beside a second player in the realm that the first way leads into: one on a good line, and four
+/// on a slow one. Required beside M26's three clauses:
+/// (4) the fixture: no way is over when it begins, and each way after the first one takes 5 s at most.
+///
+/// PREDICTED: PASSES. (On the text of F8-15d (2) FAILS on the slow lines.)
+///
+/// ★ CORRECTED after the first run: two of the four fixtures were wrong. The hull had its engine while the player went
+/// aboard with the stick held, so it flew off with them: it had left System 7 before the tape began, a way ashore took
+/// 20 s, and the ship passed its own range, 1.58 km, in the tape. Now a hull has its engine on its own ways alone.
+///
+/// **Example.** A pilot flies out of System 7, turns at once, and is back two seconds later. System 7, its ships and System 8
+/// stand in the picture at each moment.
+fn m27_nothing_blinks_at_a_quick_turn(ways: &[Way]) {
+    let seen = nothing_blinks("M27", ways, M27_ENGINE, 4);
+    let is_no_turn = |took: &Vec<Option<u64>>| {
+        let ticks: Vec<u64> = took.iter().map(|took| took.unwrap_or(u64::MAX)).collect();
+        ticks.contains(&1) | ticks[1..].iter().any(|took| *took > M27_QUICK_TICKS)
+    };
+    let took = seen.into_iter().map(|seen| seen.took);
+    let no_turns: Vec<Vec<Option<u64>>> = took.filter(is_no_turn).collect();
+    assert!(
+        no_turns.is_empty(),
+        "[M27, {ways:?}] (4) the fixture: the tapes with a way that was over at once, or a slow turn: {no_turns:?}"
+    );
+}
+
+#[test]
+fn m27_nothing_blinks_for_a_player_who_turns_at_the_edge_of_a_star_system() {
+    m27_nothing_blinks_at_a_quick_turn(&[Way::Out, Way::In]);
+}
+
+#[test]
+fn m27_nothing_blinks_for_a_player_who_turns_in_the_door_of_a_hull() {
+    m27_nothing_blinks_at_a_quick_turn(&[Way::Aboard, Way::Ashore]);
+}
+
+#[test]
+fn m27_nothing_blinks_for_a_pilot_whose_hull_turns_at_the_edge_of_a_star_system() {
+    m27_nothing_blinks_at_a_quick_turn(&[Way::HullOut, Way::HullIn]);
+}
+
+#[test]
+fn m27_nothing_blinks_for_a_player_who_goes_through_three_realms() {
+    m27_nothing_blinks_at_a_quick_turn(&[Way::Ashore, Way::Out, Way::In]);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_player_who_flies_out_of_a_star_system() {
+    m26_nothing_blinks_on_the_way(Way::Out);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_player_who_flies_into_a_star_system() {
+    m26_nothing_blinks_on_the_way(Way::In);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_player_who_goes_aboard_a_hull() {
+    m26_nothing_blinks_on_the_way(Way::Aboard);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_player_who_leaves_a_hull() {
+    m26_nothing_blinks_on_the_way(Way::Ashore);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_pilot_whose_hull_flies_out_of_a_star_system() {
+    m26_nothing_blinks_on_the_way(Way::HullOut);
+}
+
+#[test]
+fn m26_nothing_blinks_for_a_pilot_whose_hull_flies_into_a_star_system() {
+    m26_nothing_blinks_on_the_way(Way::HullIn);
 }
 
 // ── ★ G-NEW-SHARD (ADDED after a review of F4; ruling PH50; the step 1 plan's §3.80) ──────────────────────────────────

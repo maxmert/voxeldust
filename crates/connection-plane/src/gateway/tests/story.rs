@@ -6,9 +6,17 @@
 //! things happen: a look or a charter changes; a hull crosses between the two star systems with its pilot aboard; a
 //! walker boards a hull and comes back. On a calm line ([`Line::Calm`]) a verdict also names a child or lets go of it,
 //! and a hull parks or flies off. On a late line ([`Line::Late`]) the same happens, and each computer is heard some
-//! ticks late, so a picture stands at a tick that some windows have left behind. On a bad line ([`Line::Bad`]) a frame
-//! is lost, comes late or comes in parts, and a computer stops for a while. In a script ([`Line::Script`]) nothing
+//! ticks late, so a picture stands at a tick that some windows have left behind. On a line that comes apart
+//! ([`Line::Apart`]) each computer's words come some ticks behind its levels too: they are two lanes. On a bad line
+//! ([`Line::Bad`]) a frame is lost, comes late or comes in parts, and a computer stops for a while. On a line with pauses
+//! ([`Line::Pauses`]) the orchestrator is out from time to time: each session pauses and each computer stops, and they go
+//! on one after the other; and a hull that crossed often turns back at once. In a script ([`Line::Script`]) nothing
 //! happens but what the test does.
+//!
+//! ★ A COMPUTER SPEAKS AS A SHARD DOES (F8-15e): its level goes on one lane; on the other one it says what its children
+//! say of themselves, the list of the realms in range, the looks and the charters, and last its still children in range,
+//! also where nobody stands still. At a keep-alive it says each of them again; the still children only where the gateway
+//! holds others.
 //!
 //! The story remembers the world of the last ticks ([`Story::stood`]), so a gate can hold a picture against the world
 //! itself and not against what the gateway made of it.
@@ -17,17 +25,32 @@
 //! other. Beside them a walker on the third planet boards a hull, and the walker's picture turns to the hull's frame.
 
 use super::*;
+use std::ops::Range;
 use vd_core::frame::FramePlacement;
 use vd_wire::session_flow::{HopRow, seal_relay_statements};
 
 /// The keep-alive beat of a story, in ticks: short, so a story of some hundred ticks holds many beats.
 pub(super) const BEAT: u64 = 5;
 
+/// One hold of a story's gateway and a tick: a hull crosses once in this time at most, so the parts of a picture that one
+/// crossing holds are not there any more when the next one comes. (On a line with pauses it can turn back at once.)
+const HOLD: u64 = 2 * BEAT + 2;
+
+/// How long an outage of the orchestrator can last on a line with pauses, in ticks.
+pub(super) const OUTAGE: u64 = 60;
+
+/// ★ A computer that says nothing for longer than so many ticks HANGS ([`Story::hangs_round`]): where a player's hull
+/// crosses in that time, the gateway can come to the end of its hold before the new computer speaks.
+const HANGS: u64 = 5;
+
 const UNIVERSE: RealmId = RealmId::Universe;
 const GALAXY: RealmId = RealmId::Galaxy(1);
 pub(super) const NEAR: RealmId = RealmId::System(7);
 const FAR: RealmId = RealmId::System(8);
 pub(super) const THIRD: RealmId = RealmId::Planet(3);
+
+/// The star systems of the story: they stand still in the galaxy, and each list names them.
+pub(super) const STAR_SYSTEMS: [RealmId; 2] = [NEAR, FAR];
 
 /// What the messages of a story go through, and with it what may happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,8 +59,14 @@ pub(super) enum Line {
     Calm,
     /// As the calm line, with each computer heard nought to two ticks late, each one always by the same number.
     Late,
+    /// As the late line, and each computer's words come up to three ticks behind its levels, always by the same number.
+    /// No hull parks: a shard never says that a ship stands still.
+    Apart,
     /// Frames are lost, late or cut in two; computers stop; the verdicts and the parked hulls stand.
     Bad,
+    /// Each computer is heard up to one tick late, and its words up to one tick behind its levels. From time to time the
+    /// orchestrator is out: everybody stands still, and goes on in a tick of their own.
+    Pauses,
     /// Nothing happens by itself: the test moves the world.
     Script,
 }
@@ -78,12 +107,16 @@ pub(super) struct Place {
     look: u64,
     /// The number of the charter that its parent states; none for a realm with no charter.
     charter: Option<u64>,
-    /// The tick at which its computer speaks again; a computer that runs has a tick in the past.
-    wakes: u64,
+    /// The ticks in which its computer says nothing.
+    sleeps: Range<u64>,
     /// How many ticks late its computer is heard.
     lag: u64,
+    /// How many ticks its words come behind its levels.
+    apart: u64,
     /// The number of its solved ground; none for a realm with no ground.
     pub(super) ground: Option<u64>,
+    /// Whether it ever moved in another way than a straight line says.
+    pub(super) turned: bool,
 }
 
 impl Place {
@@ -98,13 +131,42 @@ impl Place {
 struct Open {
     node: NodeId,
     scope: WindowScope,
-    /// The digest of the still rows that the gateway says it holds.
+    /// The digest of the still rows that the gateway holds: none before the first ones, and none where it says that it
+    /// holds none.
     holds: Option<u64>,
     /// The children that this window's verdict leaves out.
     unseen: BTreeSet<RealmId>,
+    /// Whether the whole list is due, also where it names nobody: at the open and at each keep-alive.
+    is_due: bool,
     members: BTreeSet<RealmId>,
     bodies: BTreeMap<RealmId, u64>,
     relays: BTreeMap<RealmId, u64>,
+}
+
+/// A message on its way to the gateway.
+struct Word {
+    /// The tick in which the gateway hears it.
+    at: u64,
+    message: Inbound,
+    /// The window that it is for, and what it says of that window's opening.
+    window: WindowId,
+    tells: Tells,
+}
+
+/// What a message says of the opening of a window.
+enum Tells {
+    /// Who is in range now, and who is it no more.
+    Range(Vec<RealmId>, Vec<RealmId>),
+    /// Who stands still: the last word of the opening.
+    Still,
+    Other,
+}
+
+/// What the gateway heard of the opening of one window, by the messages as they came.
+#[derive(Default)]
+struct Heard {
+    in_range: BTreeSet<RealmId>,
+    is_served: bool,
 }
 
 /// The world, its players and what is still on its way.
@@ -113,16 +175,34 @@ pub(super) struct Story {
     line: Line,
     places: BTreeMap<RealmId, Place>,
     open: BTreeMap<WindowId, Open>,
-    /// The messages that come later, each with its tick.
-    late: Vec<(u64, Inbound)>,
+    /// The messages on their way, in the order that they were said.
+    on_the_way: Vec<Word>,
+    /// What the gateway heard so far, for each window.
+    heard: BTreeMap<WindowId, Heard>,
     /// The players: each one's client and the realm that it stands in.
     pub(super) players: Vec<(NodeId, RealmId)>,
+    /// The first tick at which the second hull may cross again.
+    crosses_again: u64,
     /// The subscriptions that a crossing leaves behind, each with the tick at which it ends.
     leaving: Vec<(u64, NodeId, NodeId)>,
-    /// How often a computer said its still rows.
+    /// How often a computer named somebody who stands still.
     pub(super) rosters: u64,
     /// The world of the last ticks, by tick ([`Story::stood`]).
     past: BTreeMap<u64, BTreeMap<RealmId, Place>>,
+    /// The ticks in which a client's session pauses.
+    pauses: BTreeMap<NodeId, Range<u64>>,
+    /// The tick in which the orchestrator is back from its last outage, and the first one in which it may go out again.
+    back_at: u64,
+    out_again: u64,
+    /// The tick in which the second hull turns back, and the last one in which anybody crossed.
+    turns_back: Option<u64>,
+    crossed_at: u64,
+    /// When the computer of each realm spoke last, and when it hung last ([`HANGS`]).
+    spoke: BTreeMap<RealmId, u64>,
+    hung: BTreeMap<RealmId, u64>,
+    /// How many outages there were, and how many quick turns.
+    pub(super) outages: u64,
+    pub(super) quick_turns: u64,
 }
 
 impl Story {
@@ -138,9 +218,11 @@ impl Story {
                 moves: speed != 0.0,
                 look: 1,
                 charter: matches!(realm, RealmId::Planet(_)).then_some(1),
-                wakes: 0,
+                sleeps: 0..0,
                 lag: 0,
+                apart: 0,
                 ground: None,
+                turned: false,
             };
             places.insert(realm, place);
         };
@@ -206,18 +288,41 @@ impl Story {
             line,
             places,
             open: BTreeMap::new(),
-            late: Vec::new(),
+            on_the_way: Vec::new(),
+            heard: BTreeMap::new(),
             players: clients.zip(stands).collect(),
+            crosses_again: 0,
             leaving: Vec::new(),
             rosters: 0,
             past: BTreeMap::new(),
+            pauses: BTreeMap::new(),
+            back_at: 0,
+            out_again: 3 * BEAT,
+            turns_back: None,
+            crossed_at: 0,
+            spoke: BTreeMap::new(),
+            hung: BTreeMap::new(),
+            outages: 0,
+            quick_turns: 0,
         };
         let realms: Vec<RealmId> = story.places.keys().copied().collect();
-        for realm in realms.into_iter().filter(|_| line == Line::Late) {
-            let lag = story.roll(3);
-            story.lags(realm, lag);
+        for realm in &realms {
+            if matches!(line, Line::Late | Line::Apart) {
+                let lag = story.roll(3);
+                story.lags(*realm, lag);
+            }
+            if line == Line::Apart {
+                let apart = story.roll(4);
+                story.places.get_mut(realm).expect("a realm").apart = apart;
+            }
+            if line == Line::Pauses {
+                let (lag, apart) = (story.roll(2), story.roll(2));
+                let place = story.places.get_mut(realm).expect("a realm");
+                (place.lag, place.apart) = (lag, apart);
+            }
         }
         let mut rig = Rig::new();
+        rig.ends_openings = false;
         let mut config = rig.world.resource_mut::<GatewayConfig>();
         config.session_recheck_interval = BEAT;
         config.sky_frame = Some(frame_in(GALAXY));
@@ -256,6 +361,22 @@ impl Story {
         &self.past[&at]
     }
 
+    /// What the messages of this story go through.
+    pub(super) fn line(&self) -> Line {
+        self.line
+    }
+
+    /// Whether the gateway heard all that the opening of `window` says, by the messages as they came.
+    pub(super) fn is_served(&self, window: WindowId) -> bool {
+        self.heard.get(&window).is_some_and(|heard| heard.is_served)
+    }
+
+    /// Whether the list that the gateway heard at `window` names `realm`.
+    pub(super) fn names(&self, window: WindowId, realm: RealmId) -> bool {
+        let heard = self.heard.get(&window);
+        heard.is_some_and(|heard| heard.in_range.contains(&realm))
+    }
+
     /// The computer of `realm` is heard `lag` ticks late from now on.
     pub(super) fn lags(&mut self, realm: RealmId, lag: u64) {
         self.places.get_mut(&realm).expect("a realm").lag = lag;
@@ -263,7 +384,41 @@ impl Story {
 
     /// The computer of `realm` says nothing before tick `until`.
     pub(super) fn stops(&mut self, realm: RealmId, until: u64) {
-        self.places.get_mut(&realm).expect("a realm").wakes = until;
+        self.places.get_mut(&realm).expect("a realm").sleeps = 0..until;
+    }
+
+    /// Whether the session of `client` pauses in tick `at`.
+    pub(super) fn pauses(&self, client: NodeId, at: u64) -> bool {
+        let pause = self.pauses.get(&client);
+        pause.is_some_and(|pause| pause.contains(&at))
+    }
+
+    /// ★ Whether a computer round the one of `realm` hung a moment ago ([`HANGS`]). After its first word a picture is whole
+    /// again some ticks later, as late as a frame comes.
+    pub(super) fn hangs_round(&self, realm: RealmId, at: u64) -> bool {
+        let lineage = self.lineage(realm);
+        let mut round = lineage.iter().filter(|other| **other != realm);
+        round.any(|other| self.hung.get(other).is_some_and(|hung| hung + HANGS >= at))
+    }
+
+    /// ★ THE ORCHESTRATOR GOES OUT in tick `at` (the pause of F8-3). Each session and each computer stands still from a tick
+    /// of its own on, within a beat, as its last word from the directory grows old. When the orchestrator is back, each
+    /// session goes on within a beat, at the answer to its own head; a computer waits one beat more at most, for the heads
+    /// of its children.
+    fn goes_out(&mut self, at: u64) {
+        let back = at + BEAT + self.roll(OUTAGE);
+        let realms: Vec<RealmId> = self.places.keys().copied().collect();
+        for realm in realms {
+            let sleeps = at + self.roll(BEAT)..back + self.roll(2 * BEAT);
+            self.places.get_mut(&realm).expect("a realm").sleeps = sleeps;
+        }
+        let clients: Vec<NodeId> = self.players.iter().map(|(client, _)| *client).collect();
+        for client in clients {
+            let pause = at + self.roll(BEAT)..back + self.roll(BEAT);
+            self.pauses.insert(client, pause);
+        }
+        (self.back_at, self.out_again) = (back, back + 4 * BEAT + self.roll(40));
+        self.outages += 1;
     }
 
     /// `realm` stands at `at_m` in `parent`'s frame at tick `at` and moves with `vel` from there.
@@ -278,6 +433,7 @@ impl Story {
         let place = self.places.get_mut(&realm).expect("a realm");
         (place.parent, place.vel) = (Some(parent), vel);
         (place.at_m, place.moves) = (at_m - vel * (at as f64 / 50.0), vel != DVec3::ZERO);
+        place.turned = true;
     }
 
     /// Where `realm` stands in its parent's frame at tick `at`, and how it moves there.
@@ -320,6 +476,7 @@ impl Story {
     pub(super) fn stand(&mut self, rig: &mut Rig, at: u64, client: NodeId, realm: RealmId) {
         let (node, lineage) = (self.places[&realm].node, self.lineage(realm));
         let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        sessions.parents.stand(&lineage);
         let sid = sessions.by_client[&client];
         let session = sessions.by_session.get_mut(&sid).expect("a player");
         let left = session.subs.keys().filter(|old| **old != node);
@@ -334,7 +491,7 @@ impl Story {
             state: SubState::Active,
         };
         session.subs.insert(node, record);
-        (session.home_shard, session.lineage) = (Some(node), lineage);
+        (session.home_shard, session.realm) = (Some(node), Some(realm));
         let player = self.players.iter_mut().find(|(who, _)| *who == client);
         player.expect("a player").1 = realm;
     }
@@ -350,7 +507,25 @@ impl Story {
         if self.line != Line::Script {
             self.draws(rig, at);
         }
+        for (realm, place) in &self.places {
+            let spoke = self.spoke.entry(*realm).or_insert(at);
+            if !place.sleeps.contains(&at) {
+                *spoke = at;
+            } else if at > *spoke + HANGS {
+                self.hung.insert(*realm, at);
+            }
+        }
         let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        for client in self.pauses.keys() {
+            let sid = sessions.by_client[client];
+            let session = sessions.by_session.get_mut(&sid).expect("a player");
+            let entity = EntityId(u128::from(client.0));
+            session.phase = if self.pauses(*client, at) {
+                SessionPhase::SelfFenced { entity }
+            } else {
+                SessionPhase::Active { entity }
+            };
+        }
         for (_, client, node) in self.leaving.iter().filter(|(end, ..)| *end <= at) {
             let sid = sessions.by_client[client];
             let session = sessions.by_session.get_mut(&sid).expect("a player");
@@ -371,18 +546,27 @@ impl Story {
             place.charter = place.charter.map(|said| said + 1);
         }
         let (hull_crosses, walker_crosses) = (self.roll(40) == 0, self.roll(40) == 0);
-        if hull_crosses {
-            // The second hull crosses to the other star system, with its pilot aboard.
+        // Nobody crosses while the orchestrator is out, and until each session goes on.
+        let is_out = (self.line == Line::Pauses) & (at < self.back_at + BEAT);
+        let turns_back = self.turns_back == Some(at);
+        if (hull_crosses & (at >= self.crosses_again) & !is_out) | turns_back {
+            // The second hull crosses to the other star system, with its pilot aboard, and flies on without a jump.
+            let from = self.places[&ship(2)].parent.expect("a star system");
+            let to = if from == NEAR { FAR } else { NEAR };
+            let between = self.places[&from].here(at) - self.places[&to].here(at);
             let place = self.places.get_mut(&ship(2)).expect("a hull");
-            place.parent = Some(if place.parent == Some(NEAR) {
-                FAR
-            } else {
-                NEAR
-            });
+            (place.parent, place.at_m) = (Some(to), place.at_m + between);
+            self.crosses_again = at + HOLD;
             let (client, realm) = self.players[2];
             self.stand(rig, at, client, realm);
+            self.crossed_at = at;
+            self.quick_turns += u64::from(turns_back);
+            if (self.line == Line::Pauses) & !turns_back {
+                self.turns_back = (self.roll(3) > 0).then(|| at + 1 + self.roll(4));
+            }
         }
-        if walker_crosses {
+        if walker_crosses & !is_out {
+            self.crossed_at = at;
             // The walker boards the fourth hull, or steps out on the third planet.
             let (client, realm) = self.players[3];
             let next = if realm == THIRD { ship(4) } else { THIRD };
@@ -390,23 +574,30 @@ impl Story {
         }
         // What only some kinds of line know.
         let (names, parks, stops) = (self.roll(6) == 0, self.roll(16) == 0, self.roll(32) == 0);
-        let calm = (self.line != Line::Bad) & !self.open.is_empty();
+        let calm = !matches!(self.line, Line::Bad | Line::Pauses) & !self.open.is_empty();
         if names & calm {
             let (realm, k) = (self.any_realm(), self.roll(self.open.len() as u64) as usize);
             let window = self.open.values_mut().nth(k).expect("an open window");
-            if !window.unseen.remove(&realm) {
+            // The star systems are always in range: no picture may lack one ([`STAR_SYSTEMS`]).
+            if !window.unseen.remove(&realm) & !STAR_SYSTEMS.contains(&realm) {
                 window.unseen.insert(realm);
             }
         }
-        if parks & calm {
+        if parks & calm & (self.line != Line::Apart) {
             let realm = ship(10 + self.roll(8));
             let place = self.places.get_mut(&realm).expect("a hull");
             place.moves = !place.moves;
             place.vel = DVec3::new(0.0, 150.0, 0.0) * f64::from(u8::from(place.moves));
+            place.turned = true;
         }
         if stops & (self.line == Line::Bad) {
             let (realm, wakes) = (self.any_realm(), at + 10 + self.roll(50));
             self.stops(realm, wakes);
+        }
+        // A pause begins when the orchestrator was not heard for seconds, so nobody crossed in the last ones.
+        let settled = at >= self.crossed_at + HOLD;
+        if (self.line == Line::Pauses) & (at >= self.out_again) & settled {
+            self.goes_out(at);
         }
     }
 
@@ -467,7 +658,7 @@ impl Story {
 
     /// Whether the computer of `realm` runs at tick `at`.
     fn speaks(&self, realm: RealmId, at: u64) -> bool {
-        self.places[&realm].wakes <= at
+        !self.places[&realm].sleeps.contains(&at)
     }
 
     /// What `child`'s computer says about itself and its own children, sealed, as its parent forwards it, with the
@@ -532,14 +723,16 @@ impl Story {
                         scope,
                         holds: None,
                         unseen: BTreeSet::new(),
+                        is_due: true,
                         members: BTreeSet::new(),
                         bodies: BTreeMap::new(),
                         relays: BTreeMap::new(),
                     };
                     let open = self.open.entry(window).or_insert(fresh);
-                    // A keep-alive serves the bodies and the relays again, and the still rows where the gateway holds
-                    // others.
+                    // A keep-alive serves the bodies, the list and the relays again, and the still rows where the gateway
+                    // holds others.
                     open.holds = static_held;
+                    open.is_due = true;
                     open.bodies.clear();
                     open.relays.clear();
                 }
@@ -551,105 +744,132 @@ impl Story {
         }
     }
 
-    /// Everything that the computers say in tick `at`.
+    /// Everything that the gateway hears in tick `at`, with what the computers say in it.
     fn say(&mut self, at: u64) -> Vec<Inbound> {
-        let late = std::mem::take(&mut self.late);
-        let (due, later): (Vec<_>, Vec<_>) = late.into_iter().partition(|(tick, _)| *tick <= at);
-        self.late = later;
-        let mut out: Vec<Inbound> = due.into_iter().map(|(_, message)| message).collect();
         let windows: Vec<WindowId> = self.open.keys().copied().collect();
         for id in windows {
             let node = self.open[&id].node;
             let author = self.places.iter().find(|(_, place)| place.node == node);
-            let (author, place) = author.expect("a computer of the story");
-            let (author, lag) = (*author, place.lag);
+            let author = *author.expect("a computer of the story").0;
             if self.speaks(author, at) {
-                let mut own = Vec::new();
-                self.say_at(&mut own, id, author, at);
-                let (now, later) = if lag == 0 {
-                    (own, Vec::new())
-                } else {
-                    (Vec::new(), own)
-                };
-                out.extend(now);
-                self.late.extend(later.into_iter().map(|m| (at + lag, m)));
+                self.say_at(id, author, at);
             }
         }
-        out
+        let on_the_way = std::mem::take(&mut self.on_the_way);
+        let (due, later): (Vec<Word>, Vec<Word>) =
+            on_the_way.into_iter().partition(|word| word.at <= at);
+        self.on_the_way = later;
+        due.into_iter().map(|word| self.comes(word)).collect()
     }
 
-    /// What `author` says at the window `id` in tick `at`: the verdict and the still rows before the frame, then the
-    /// looks, the charters and what its children say.
-    fn say_at(&mut self, out: &mut Vec<Inbound>, id: WindowId, author: RealmId, at: u64) {
+    /// The gateway hears `word` now.
+    fn comes(&mut self, word: Word) -> Inbound {
+        let heard = self.heard.entry(word.window).or_default();
+        match word.tells {
+            Tells::Range(added, removed) => {
+                heard.in_range.extend(added);
+                heard.in_range.retain(|realm| !removed.contains(realm));
+            }
+            Tells::Still => heard.is_served = true,
+            Tells::Other => {}
+        }
+        word.message
+    }
+
+    /// What `author` says at the window `id` in tick `at`, in the order of a shard's tick: its level on one lane; on the
+    /// other one what its children say, who is in range, the looks and the charters, and last who stands still.
+    fn say_at(&mut self, id: WindowId, author: RealmId, at: u64) {
         let mut open = self.open.remove(&id).expect("an open window");
-        let (node, children) = (open.node, self.children(author));
-        let control = |message: &ShardToGateway| wire(node, MsgClass::Control, message);
+        let children = self.children(author);
+        let place = &self.places[&author];
+        let (own_look, comes) = (place.look, at + place.lag + place.apart);
+        let (level_comes, node) = (at + place.lag, open.node);
         let all: BTreeSet<RealmId> = children.iter().copied().collect();
-        let seen: BTreeSet<RealmId> = all.difference(&open.unseen).copied().collect();
-        if seen != open.members {
-            out.push(control(&ShardToGateway::WindowMembership {
-                window: id,
-                added: seen.difference(&open.members).copied().collect(),
-                removed: open.members.difference(&seen).copied().collect(),
-            }));
-            open.members = seen;
-        }
-        let (moving, still): (Vec<RealmId>, Vec<RealmId>) =
-            children.iter().partition(|c| self.places[*c].moves);
-        // In no order that the gateway keeps: the digest is of the rows as they are said.
-        let still: Vec<RealmSnap> = still.iter().rev().map(|c| self.row(*c, 0)).collect();
-        let encoded = postcard::to_allocvec(&still).expect("rows encode");
-        let digest = vd_sim::stub::relay::statement_digest(&encoded);
-        let digest = (!still.is_empty()).then_some(digest);
-        if digest != open.holds {
-            (open.holds, self.rosters) = (digest, self.rosters + 1);
-            out.push(control(&ShardToGateway::WindowStaticRows {
-                realm_fence: Fence(1),
-                window: id,
-                authored_at: UniverseTick(at),
-                rows: still,
-            }));
-        }
         // A hull that crossed is no child of this author any more: its window has no hop, and closes soon.
         let asked = match open.scope {
             WindowScope::Child(child) => Some(child).filter(|child| all.contains(child)),
             WindowScope::Occupants => None,
         };
         let hop = asked.map(|child| self.hop(child, at));
-        let rows: Vec<RealmSnap> = moving.iter().map(|c| self.row(*c, at)).collect();
-        self.frame(out, at, id, node, hop, rows);
-        let charters = children.iter().filter_map(|c| {
-            let said = self.places[c].charter?;
-            Some((*c, said, Story::charter(said)))
-        });
-        let own_look = (author, self.places[&author].look, self.look(author));
-        for (subject, said, stmt) in std::iter::once(own_look).chain(charters) {
-            if open.bodies.insert(subject, said) != Some(said) {
-                out.push(control(&ShardToGateway::WindowBody {
-                    realm_fence: Fence(1),
-                    window: id,
-                    subject,
-                    stmt,
-                    authored_at: UniverseTick(at),
-                }));
-            }
-        }
+        let moves = |child: &&RealmId| self.places[*child].moves;
+        let (moving, still): (Vec<&RealmId>, Vec<&RealmId>) = children.iter().partition(moves);
+        let rows: Vec<RealmSnap> = moving.iter().map(|c| self.row(**c, at)).collect();
+        let mut words: Vec<(ShardToGateway, Tells)> = Vec::new();
         for child in children.iter().filter(|c| self.speaks(**c, at)) {
             // A statement is compared without its tick: a child that nothing changes says it again at the beat alone.
             let said = self.relayed(id, *child, at, UniverseTick(0));
             let said = postcard::to_allocvec(&said).expect("a relay encodes");
             let said = vd_sim::stub::relay::statement_digest(&said);
             if open.relays.insert(*child, said) != Some(said) {
-                out.push(control(&self.relayed(id, *child, at, UniverseTick(at))));
+                words.push((self.relayed(id, *child, at, UniverseTick(at)), Tells::Other));
             }
         }
+        let seen: BTreeSet<RealmId> = all.difference(&open.unseen).copied().collect();
+        let is_due = std::mem::replace(&mut open.is_due, false);
+        if is_due | (seen != open.members) {
+            let known = |realm: &&RealmId| !is_due & open.members.contains(*realm);
+            let added: Vec<RealmId> = seen.iter().filter(|r| !known(r)).copied().collect();
+            let removed: Vec<RealmId> = open.members.difference(&seen).copied().collect();
+            let list = ShardToGateway::WindowMembership {
+                window: id,
+                added: added.clone(),
+                removed: removed.clone(),
+            };
+            words.push((list, Tells::Range(added, removed)));
+            open.members = seen;
+        }
+        let charters = children.iter().filter_map(|c| {
+            let said = self.places[c].charter?;
+            Some((*c, said, Story::charter(said)))
+        });
+        let own_look = (author, own_look, self.look(author));
+        for (subject, said, stmt) in std::iter::once(own_look).chain(charters) {
+            if open.bodies.insert(subject, said) != Some(said) {
+                let look = ShardToGateway::WindowBody {
+                    realm_fence: Fence(1),
+                    window: id,
+                    subject,
+                    stmt,
+                    authored_at: UniverseTick(at),
+                };
+                words.push((look, Tells::Other));
+            }
+        }
+        // Who stands still in range, and the child that the window is for. In no order that the gateway keeps: the digest
+        // is of the rows as they are said.
+        let is_told =
+            |child: &&&RealmId| open.members.contains(**child) | (asked == Some(***child));
+        let still = still.iter().rev().filter(is_told);
+        let still: Vec<RealmSnap> = still.map(|c| self.row(**c, 0)).collect();
+        let encoded = postcard::to_allocvec(&still).expect("rows encode");
+        let digest = Some(vd_sim::stub::relay::statement_digest(&encoded));
+        if digest != open.holds {
+            open.holds = digest;
+            self.rosters += u64::from(!still.is_empty());
+            let rows = ShardToGateway::WindowStaticRows {
+                realm_fence: Fence(1),
+                window: id,
+                authored_at: UniverseTick(at),
+                rows: still,
+            };
+            words.push((rows, Tells::Still));
+        }
+        self.frame(level_comes, at, id, node, hop, rows);
+        let words = words.into_iter().map(|(message, tells)| Word {
+            at: comes,
+            message: wire(node, MsgClass::Control, &message),
+            window: id,
+            tells,
+        });
+        self.on_the_way.extend(words);
         self.open.insert(id, open);
     }
 
-    /// Send one frame as the line carries it: whole, or on a bad line lost, late or in two parts.
+    /// Send the frame of tick `at` as the line carries it: whole in the tick `comes`, or on a bad line lost, late or in two
+    /// parts.
     fn frame(
         &mut self,
-        out: &mut Vec<Inbound>,
+        comes: u64,
         at: u64,
         window: WindowId,
         node: NodeId,
@@ -672,10 +892,14 @@ impl Story {
             };
             let message = wire(node, MsgClass::RealmSnapshot, &message);
             let (fate, wait) = (self.roll(12), 1 + self.roll(3));
-            match fate {
-                0 if bad => {}
-                1 if bad => self.late.push((at + wait, message)),
-                _ => out.push(message),
+            let late = u64::from((fate == 1) & bad) * wait;
+            if (fate != 0) | !bad {
+                self.on_the_way.push(Word {
+                    at: comes + late,
+                    message,
+                    window,
+                    tells: Tells::Other,
+                });
             }
         }
     }

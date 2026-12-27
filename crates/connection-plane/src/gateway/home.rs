@@ -10,11 +10,12 @@
 //! needed — and the receiving end checks the pose rather than trusting it.
 
 use super::{
-    GatewaySessions, GatewayStats, SeedInjectorConfig, SessionPhase, push_to_shard, store_route,
+    GatewaySessions, GatewayStats, Heard, SeedInjectorConfig, SessionPhase, push_to_shard,
+    store_route,
 };
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::realm_coord::RealmCoord;
-use vd_core::{AccountId, Fence, SessionId};
+use vd_core::{AccountId, Fence, SessionId, TickId};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::intershard::{DemandVerb, ExteriorMoved, RealmDemand};
@@ -30,6 +31,37 @@ use vd_wire::session_flow::GatewayToShard;
 pub(crate) fn home_sentinel_fence(account: AccountId) -> Fence {
     let a = account.0;
     Fence((a as u64) ^ ((a >> 64) as u64))
+}
+
+/// ★ THE ORCHESTRATOR SAYS WHERE A REALM STANDS (the ruler switch, slice 5; the physics track's F8-15e, ruling PH83): when
+/// the realm's parent changed, and when this gateway asked (`parents.rs`). The note goes into the
+/// one book, and every chain that holds the realm reads it there at the next pass: the window derivation closes the
+/// realm's window on the old parent and opens it on the new one, and the scene bumps its epoch because its authors
+/// changed. The sessions' routes stay, because the realm's own computer did not change, so no fence rides this. An
+/// older note is refused: a redelivery on the durable lane is expected, and it moves nothing back.
+///
+/// **Example.** A hull leaves System 7 for the galaxy, and the chain universe, galaxy, System 7, hull becomes universe,
+/// galaxy, hull for everybody aboard. A pilot inside keeps standing in the hull; only the sky above it changes.
+pub(crate) fn on_exterior_moved(
+    moved: &ExteriorMoved,
+    now: TickId,
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+) {
+    let (parent, heard) = sessions
+        .parents
+        .moved(&moved.child, moved.parent_node, moved.at, now);
+    if heard == Heard::Weaker {
+        stats.exterior_moves_stale += 1;
+        return;
+    }
+    // ★ THE NEW PARENT'S NODE, AT ONCE (item 4): the window derivation reads the parent's head from
+    // this map; without it the new window waited for the half-second head poll — the blink.
+    if let Some(parent) = parent {
+        let _ = sessions.realm_heads.insert(parent, moved.parent_node);
+    }
+    stats.exterior_moves_applied += 1;
+    stats.exterior_moves_new_parent += u64::from(heard == Heard::Moves);
 }
 
 /// RLM 5f-3c — SERVER-DERIVE an authenticated login's HOME lineage AND its spawn position: the descent over
@@ -65,96 +97,6 @@ pub(crate) fn home_sentinel_fence(account: AccountId) -> Fence {
 ///
 /// Login is NOT a special path: the lineage returned here is demanded through the ordinary mechanics, and
 /// nothing downstream can tell where the first position came from.
-/// THE WINDOW LANE's lineage rule at a crossing (`docs/design/window_lane.md` §2.6.2: "updated
-/// at each crossing's `SubscriptionReady`"): a realm already in the lineage TRUNCATES back to it
-/// (an outward cross — ancestors are KEPT); anything else APPENDS below the previous leaf (an
-/// inward cross: travel is always out into the shared parent and in again — SL2 — so the
-/// previous leaf IS the parent). A wrong append is fail-closed downstream: the Child window it
-/// derives is refused by the shard (`window_child_unrostered`) and never confirms, so the chain
-/// simply ends at the last attested hop.
-pub(crate) fn lineage_apply(lineage: &mut Vec<RealmId>, realm: RealmId) {
-    if let Some(pos) = lineage.iter().position(|r| *r == realm) {
-        lineage.truncate(pos + 1);
-    } else {
-        lineage.push(realm);
-    }
-}
-
-/// ★ A REALM ON THIS SESSION'S CHAIN MOVED HOUSE (the ruler switch, slice 5): `realm` is now the
-/// child of the last entry of `new_ancestry` (root→parent). Everything ABOVE `realm` is replaced by
-/// `new_ancestry`; `realm` and everything below it (the session's own descent inside it) are kept.
-/// A pilot inside a hull that left its star system keeps standing in the hull; only the sky above
-/// the hull changes. `false` when `realm` is not on this chain (nothing to do), so a broadcast to
-/// every gateway costs a session not on the chain one lookup.
-///
-/// Example: the chain was `Universe / Galaxy 1 / System 7 / Ship hull`; the hull left System 7 for
-/// the galaxy; the new ancestry is `Universe / Galaxy 1`; the chain becomes
-/// `Universe / Galaxy 1 / Ship hull`. The window lane then closes the hull's window on System 7 and
-/// opens it on the galaxy, and the shadow scene bumps the origin epoch because the authors changed.
-pub(crate) fn lineage_splice(
-    lineage: &mut Vec<RealmId>,
-    realm: RealmId,
-    new_ancestry: &[RealmId],
-) -> bool {
-    let Some(pos) = lineage.iter().position(|r| *r == realm) else {
-        return false;
-    };
-    let tail: Vec<RealmId> = lineage[pos..].to_vec();
-    lineage.clear();
-    lineage.extend_from_slice(new_ancestry);
-    lineage.extend(tail);
-    true
-}
-
-/// ★ THE SKY FOLLOWS THE HULL (slice 5): the orchestrator's `ExteriorMoved` — splice every session chain
-/// that holds the moved child. A per-child tick guard refuses an older statement (a redelivery on the
-/// durable lane is expected; a rollback is not). Nothing else is touched here: the composer's next pass
-/// sees the changed authors and bumps the origin epoch itself (`ShadowScene::advance`), and the window
-/// derivation reads the new pairs and moves the child's window from the old parent to the new one. The
-/// sessions' routes stay, because the hull's own node did not change, so no fence rides this.
-pub(crate) fn on_exterior_moved(
-    moved: ExteriorMoved,
-    sessions: &mut GatewaySessions,
-    stats: &mut GatewayStats,
-) {
-    let child = moved.child.lowered();
-    if sessions
-        .exterior_moved_at
-        .get(&child)
-        .is_some_and(|held| moved.at < *held)
-    {
-        stats.exterior_moves_stale += 1;
-        return;
-    }
-    sessions.exterior_moved_at.insert(child, moved.at);
-    let chain = coord_lineage(&moved.child);
-    let ancestry = &chain[..chain.len() - 1];
-    // ★ THE NEW PARENT'S NODE, AT ONCE (item 4): the window derivation reads the parent's head from
-    // this map; without it the new window waited for the half-second head poll — the blink.
-    if let Some(parent) = ancestry.last() {
-        sessions.realm_heads.insert(*parent, moved.parent_node);
-    }
-    for session in sessions.by_session.values_mut() {
-        if lineage_splice(&mut session.lineage, child, ancestry) {
-            stats.exterior_moves_sessions_spliced += 1;
-        }
-    }
-    stats.exterior_moves_applied += 1;
-}
-
-/// A [`RealmCoord`]'s realm chain, root→leaf — THE session lineage the window derivation reads
-/// (`docs/design/window_lane.md` §2.6.2: "the lineage comes from the session's login descent").
-pub(crate) fn coord_lineage(coord: &RealmCoord) -> Vec<RealmId> {
-    let mut chain = Vec::new();
-    let mut cursor = Some(coord.clone());
-    while let Some(c) = cursor {
-        chain.push(c.lowered());
-        cursor = c.parent();
-    }
-    chain.reverse();
-    chain
-}
-
 pub(crate) fn home_placement(
     cfg: &SeedInjectorConfig,
     account: AccountId,

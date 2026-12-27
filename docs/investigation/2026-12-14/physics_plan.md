@@ -666,6 +666,13 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   ground are cured with it ((aaaaaaaaaaa) to (ggggggggggg), (nnnnnnnnnnn) to (uuuuuuuuuuu)), and RULE W: a body waits
   for its own ground while it is on its way out of the store. One question to the owner (SL6), ★ ANSWERED YES BY PH86:
   the gateway's statement of its own copy, in the message that states a view. NEXT: F8-15e, the picture's chain.
+- ★ PH83's BUILD, F8-15e (the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the chain that
+  makes a client's picture. One book says for the whole gateway who stands in whom, the newest fence says where a player
+  is, a client is told what the gateway holds, a new picture takes the place of the old one when it is whole, and a
+  player whose line lost a word is logged out and reads why ((bbbbbbbbb), (gggggggggg), (kkkkkkk), (mmmmmmm),
+  (ffffffffff), (rrrrrrrrrr), (ssssssssss), four points of (tttttttttt), (xxxxxxxxxxx) to (zzzzzzzzzzz) and
+  (aaaaaaaaaaaa) to (cccccccccccc) and (hhhhhhhhhhhh) CURED; (dddddddddddd) to (ffffffffffff) and (iiiiiiiiiiii)
+  registered). F8-15 is whole with it. NEXT: F8-16, the ends of a hand-over.
 - ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable"; then "Yes to
   all (Recommended)"): the list of the repairs goes on whole, and it is not closed after stage 4 of F8-17b (the track's
   reading, NOT RULED); the condition on every repair: extremely robust and scalable. SL6 YES for the gateway's statement
@@ -940,6 +947,8 @@ These are not the physics track's code. They are listed so that nothing is lost:
    a crowd ((nnnnnnnnnn), (aaaaaaaaaaa) to (ggggggggggg) and (nnnnnnnnnnn) to (uuuuuuuuuuu) cured; (uuuuuuuuuu) to
    (zzzzzzzzzz), (hhhhhhhhhhh) to (mmmmmmmmmmm), (vvvvvvvvvvv), (wwwwwwwwwww) and (gggggggggggg) registered). NEXT:
    F8-15e.
+   ★ PH83's BUILD, F8-15e (the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the picture's
+   chain, the last slice of F8-15 (cured: see 4.1). NEXT: F8-16.
    ★ PH86 ("Yes to all (Recommended)"): F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED; the repairs go
    on whole, extremely robust and scalable.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,

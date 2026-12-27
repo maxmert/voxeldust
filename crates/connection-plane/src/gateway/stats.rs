@@ -45,12 +45,15 @@ pub struct GatewayStats {
     /// lane is expected — but a rising count next to a router that is missing shards means pushes are
     /// arriving out of order and the tick guard is the only thing holding the line.
     pub shard_roster_stale: u64,
-    /// `ExteriorMoved` statements applied (the ruler switch, slice 5): a realm on some chain moved house.
+    /// `ExteriorMoved` statements taken into the book of parents (the ruler switch, slice 5; F8-15e): the orchestrator's
+    /// note after a crossing, and its answers to this gateway's own questions. It grows while a driven realm, or one that
+    /// nobody placed yet, stands in a chain here.
     pub exterior_moves_applied: u64,
     /// `ExteriorMoved` statements refused as older than the one held for that child.
     pub exterior_moves_stale: u64,
-    /// Session chains spliced by an applied statement — the sessions aboard the moved realm.
-    pub exterior_moves_sessions_spliced: u64,
+    /// The statements taken that gave the realm another parent: it moved house, or this gateway heard of it for the first
+    /// time.
+    pub exterior_moves_new_parent: u64,
     /// ★ F4 (ruling PH50): heads of a player that moved its session's route, because a re-home gave it a new holder.
     /// Example: a player flies from System 7 into the galaxy, the galaxy's shard dies, and the player is back in System 7.
     pub player_heads_applied: u64,
@@ -304,9 +307,9 @@ pub struct GatewayStats {
     /// shards never share a tick, so the fold can never cover that hop — the sky stays black
     /// while every counter that could name a refusal reads zero.
     pub window_chain_stamp_gap_max: u64,
-    /// A STATIC attach onto a realm the gateway's seeded forest does not name (a built realm): the
-    /// session keeps a one-realm chain, so no window opens above it and no sky anchor is lifted.
-    /// Counted, never silent (2026-09-02).
+    /// An attach onto a realm whose chain ends open: this gateway has not heard in which realm it stands (a built realm
+    /// that no note named yet). No window opens above it until the orchestrator answers, a beat later (F8-15e); before,
+    /// the session kept a one-realm chain. Counted, never silent (2026-09-02).
     pub attach_lineage_unresolved: u64,
     /// Slice B — a stratum HELD at its last composed poses this tick (per stratum per tick —
     /// §2.6.4 `compose_hold_ticks`): the sky above a lagging hop holds while the local world
@@ -328,6 +331,11 @@ pub struct GatewayStats {
     pub window_rotated_refused: u64,
     /// Far rows: refused for rotation, authored in the sky's frame, shipped in that frame (2026-09-04).
     pub window_far_rows: u64,
+    /// ★ Rows that a fold left out because they are too far to count in the step of the player's own realm
+    /// (`FrameError::CrossTierCrossing`; F8-15e). 0 on every shipped path.
+    pub window_cross_tier_refused: u64,
+    /// ★ Children about which a statement waited longer than a look lives, and no roster named them (F8-15e).
+    pub window_waits_ended: u64,
     /// Looks carried from the session's shelf into a level whose windows stated none yet — the
     /// hand-over churn (2026-09-04, the seventeenth flight).
     pub window_looks_carried: u64,
@@ -354,6 +362,15 @@ pub struct GatewayStats {
     /// login proceeded as a fresh one. A `Hello` is only ever sent by a process that was never
     /// welcomed, so a second one is a new process, never a duplicate.
     pub sessions_replaced_by_relogin: u64,
+    /// ★ A CLIENT LOST A WORD (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (e)): its line took so little that
+    /// the node dropped a word of the game toward it. Its session ended, and it was told why.
+    pub sessions_closed_slow_line: u64,
+    /// ★ A WORD TOWARD A CLIENT WAS LONGER THAN ANY FRAME (F8-15e): a defect of the game, and never of the client's line.
+    /// The session ended, and the client was told why.
+    pub sessions_closed_long_word: u64,
+    /// ★ The whole picture was not said again at a beat, because the client has not taken the words before it, or because
+    /// one word does not hold it (F8-15e).
+    pub scene_levels_withheld: u64,
     /// THE INTEREST (D-9, slice 2) — a `FrameFor` named a session that does not subscribe to the
     /// sending shard: skipped. A shard names only the sessions whose dots it holds, and a dot's
     /// session subscribes to its shard, so a nonzero count is a race between an attach and the
@@ -395,8 +412,8 @@ pub struct GatewayStats {
     /// classes, one structurally dead): the chain descent below a relaying stratum could not be
     /// rebuilt at the fold's tick — dropped, healed by the next fold.
     pub window_relay_descent_refused: u64,
-    /// C5 split: a relayed child with NO ring level at-or-before the fold's tick (G-RELAY-STAMP
-    /// asserts this stays 0 over a process flight — the D-WINDOW-6(2) discharge).
+    /// C5 split: a relayed child with NO ring level at-or-before the fold's tick: its oldest one stood in
+    /// ([`super::super::window::WindowIngest::relay_level_at`]; G-RELAY-STAMP bounds it by the windows that opened).
     pub window_relay_stamp_missing: u64,
     /// C5 split: a member child missing from the stratum author's own level at the fold's tick
     /// (a roster race) — healed by the author's next level.

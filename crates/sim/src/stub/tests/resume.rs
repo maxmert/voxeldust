@@ -282,18 +282,21 @@ fn picture_children_run(kind: NodeKind, answer: Option<(NodeId, Fence)>) -> Pict
     )
 }
 
-/// ★ G-PICTURE-CHILDREN (§3.114 gate 5; written before its run, CORRECTED after its first run): at the resume's tick R
-/// no lane states a ship, the static roster states the city, and the window that ran out in the pause is gone.
-/// - (i) At R+1 both ships' heads name this shard: the frame states both ships, the relay both and the city; the frame
-///   and the relay waited one tick.
-/// - (ii) At R+1 both heads name another shard at a newer fence: the frame speaks and states no ship, the relay states
-///   the city alone.
-/// - (iii) No head comes: the frame and the relay say nothing at R and R+1, and at R+2, one cadence after the resume,
-///   they state both ships where they stand.
+/// ★ G-PICTURE-CHILDREN (§3.114 gate 5; written before its run, CORRECTED after its first run and by F8-15e part (i)): at
+/// the resume's tick R no lane speaks, and the window that ran out in the pause is gone.
+/// - (i) At R+1 both ships' heads name this shard: the frame states both ships, the relay both and the city, and the
+///   static roster the city; the lanes waited one tick.
+/// - (ii) At R+1 both heads name another shard at a newer fence: the frame speaks and states no ship, the relay and the
+///   static roster state the city alone.
+/// - (iii) No head comes: the lanes say nothing at R and R+1, and at R+2, one cadence after the resume, they state both
+///   ships where they stand.
 ///
 /// On two shard kinds (HR4). Predicted on the scaffold: FAILS in each case (the frame and the relay state both ships at
-/// R). CORRECTED: the first form expected the resting ship in the static roster, and it held the roster too; but a ship
-/// is never a row of the static roster, also at rest, so the roster has nothing false to say and does not wait.
+/// R). CORRECTED: a ship is never a row of the static roster, also at rest, so the roster holds nothing false. ★ IT WAITS
+/// ALL THE SAME (F8-15e part (i), the second reader's finding; ruling PH83; the step 1 plan's §3.123): who stands still is
+/// the LAST word of a window's opening, and the gateway makes a picture of a window that said it. Before, it came at R,
+/// before what the children say of their inside and before the first level. PREDICTED on the text before: FAILS at R (the
+/// roster stated the city).
 ///
 /// **Example.** The orchestrator brought a ship home to System 7 while the galaxy's computer was cut off. At the heal
 /// the galaxy's first window frame holds each ship that is in the galaxy, and not the ship that went home.
@@ -304,35 +307,30 @@ fn g_picture_children_the_lanes_wait_for_the_paused_childrens_own_heads() {
     ships.sort();
     let mut every = [ships.clone(), city.clone()].concat();
     every.sort();
-    let at_resume: Lanes = [None, Some(city.clone()), None];
     let silent: Lanes = [None, None, None];
-    let whole: Lanes = [Some(ships), None, Some(every)];
-    let no_ship: Lanes = [Some(vec![]), None, Some(city)];
+    let whole: Lanes = [Some(ships), Some(city.clone()), Some(every)];
+    let no_ship: Lanes = [Some(vec![]), Some(city.clone()), Some(city)];
     // One window ran out in the pause, and the new one is open.
     let windows = (1, 1);
     for (kind, name) in two_kinds() {
         let (stays, held, open) = picture_children_run(kind, Some((SHARD, Fence(1))));
         assert_eq!(
             (&stays[0], &stays[1], held, open),
-            (&at_resume, &whole, 1, windows),
+            (&silent, &whole, 1, windows),
             "{name} (i): ((the frame, the roster, the relay) at R, at R+1, ticks waited, windows (ran out, open)): \
              both ships are here"
         );
         let (left, held, open) = picture_children_run(kind, Some((ELSEWHERE, Fence(2))));
         assert_eq!(
             (&left[0], &left[1], held, open),
-            (&at_resume, &no_ship, 1, windows),
+            (&silent, &no_ship, 1, windows),
             "{name} (ii): ((the frame, the roster, the relay) at R, at R+1, ticks waited, windows (ran out, open)): \
              both ships left"
         );
         let (unanswered, held, open) = picture_children_run(kind, None);
         assert_eq!(
             (unanswered, held, open),
-            (
-                [at_resume.clone(), silent.clone(), whole.clone()],
-                2,
-                windows
-            ),
+            ([silent.clone(), silent.clone(), whole.clone()], 2, windows),
             "{name} (iii): ((the frame, the roster, the relay) at R, R+1 and R+2, ticks waited, windows (ran out, \
              open)): no head came"
         );

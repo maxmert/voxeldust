@@ -167,7 +167,7 @@ impl LookTable {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use vd_core::geometry::Boundary;
     use vd_core::look::{
@@ -175,7 +175,8 @@ mod tests {
     };
     use vd_core::pose::FrameRef;
 
-    fn planet_look(ground: Option<[u64; 2]>) -> Vec<u8> {
+    /// The look of a planet that states this ground.
+    pub(crate) fn planet_look(ground: Option<[u64; 2]>) -> Vec<u8> {
         surface_look_bag_told(
             &Boundary::Shell { r: 6.37e6 },
             None,
@@ -188,7 +189,8 @@ mod tests {
         )
     }
 
-    fn charter(flags: u32) -> Vec<u8> {
+    /// What a star system states about a planet with these flags.
+    pub(crate) fn charter(flags: u32) -> Vec<u8> {
         charter_bag(&BodyCharter {
             gravity_mm_s2: 9_820,
             bulk_density_kgm3: 5_513,

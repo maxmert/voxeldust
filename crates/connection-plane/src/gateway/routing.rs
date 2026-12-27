@@ -235,6 +235,14 @@ pub(crate) fn push_control(outbox: &mut OutboundBox, to: NodeId, msg: &ServerCon
     ));
 }
 
+/// ★ THE WHOLE PICTURE OF ONE CLIENT (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (e)): a word as each other one
+/// of [`push_control`], and the largest. The flush asks after it whether the client is behind
+/// ([`OutboundBox::is_behind`]).
+pub(crate) fn push_picture(outbox: &mut OutboundBox, to: NodeId, msg: &ServerControlMsg) {
+    let bytes = postcard::to_allocvec(msg).expect("closed wire enums serialize infallibly");
+    outbox.push_picture(to, vd_sim::io::bytes(bytes));
+}
+
 /// ★ A CLIENT'S GROUND, ITS STARS AND ITS WEATHER (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the same
 /// message type as [`push_control`]'s, on the Bulk lane, so no word of the game waits behind a tile. A producer with
 /// more than one message asks [`OutboundBox::bulk_room`] before each of them.
@@ -285,8 +293,8 @@ pub(crate) fn reply_ack(outbox: &mut OutboundBox, orchestrator: NodeId, ack: Tra
 }
 
 /// THE sole route-mutation primitive: the one `route.store` for every transfer/attach
-/// write. `store_cut` (carry authority+fence, swap cut), `store_commit` (move authority→dest,
-/// carry fence, clear cut), and the attach path (fresh fence) all funnel here — so a future
+/// write. `store_cut` (carry authority+fence, swap cut), `store_holder` (move authority→holder,
+/// carry fence, leave the cut it is given), and the attach path (fresh fence) all funnel here — so a future
 /// `RouteSnapshot` field can never silently drop on any of them: the exhaustive no-`..rest`
 /// struct literal lives in EXACTLY one place, and a 4th field is a single compile-fix every
 /// caller inherits. (Login route BIRTH stays a direct `ArcSwap::from_pointee` — not a store.)
@@ -319,16 +327,17 @@ pub(crate) fn publish_subs(hot: &SessionHot, subs: &BTreeMap<NodeId, SubRecord>)
 
 /// Carry the route's `authority` + `fence` forward and swap ONLY the `cut` — the cut
 /// install/clear policy (`apply_freeze` `Some`, `apply_thaw`/`apply_abort` `None`). Its
-/// mirror image is `store_commit`; both go through the lone `store_route` literal.
+/// mirror image is `store_holder`; both go through the lone `store_route` literal.
 pub(crate) fn store_cut(hot: &SessionHot, cut: Option<SeqCut>) {
     let current = hot.route.load();
     store_route(hot, current.authority, current.fence, cut); // CARRY authority + fence
 }
 
-/// `CommitAuthority`: MOVE authority → `dest`, CARRY the realm fence UNCHANGED, CLEAR the
-/// cut — ONE atomic `route.store` (the SPIKE-2a one-publish guarantee). The fence is CARRIED,
+/// The one move of a player: MOVE authority → `holder`, CARRY the realm fence UNCHANGED, and leave
+/// `cut` — ONE atomic `route.store` (the SPIKE-2a one-publish guarantee). A commit leaves no cut;
+/// a head leaves the one that it finds (F8-15e part (f)). The fence is CARRIED,
 /// NOT advanced to the per-Entity CAS `new_fence` (R-FENCE / DEFERRED D-25 — see `apply_commit`).
-pub(crate) fn store_commit(hot: &SessionHot, dest: NodeId) {
+pub(crate) fn store_holder(hot: &SessionHot, holder: NodeId, cut: Option<SeqCut>) {
     let current = hot.route.load();
-    store_route(hot, dest, current.fence, None); // MOVE authority→dest, CARRY fence, CLEAR cut
+    store_route(hot, holder, current.fence, cut); // MOVE authority→holder, CARRY fence
 }

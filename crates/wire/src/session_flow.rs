@@ -445,6 +445,10 @@ pub enum ShardToGateway {
     /// variant (postcard-safe additive shape). The emitter is LIVE since Slice A (the verdict
     /// diffed per window out of the ONE existing `aoi_decide` fold — per-dot for `Occupants`,
     /// the occupied-child proxy fold for `Child` scopes); the receiving engine is Slice B.
+    ///
+    /// ★ AT THE OPEN AND AT EACH KEEP-ALIVE `added` IS THE WHOLE LIST, and `removed` names who left since the last
+    /// statement (the physics track's F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (d)). A statement with both
+    /// empty says that nobody is in range. No byte of the message changed.
     WindowMembership {
         window: WindowId,
         added: Vec<RealmId>,

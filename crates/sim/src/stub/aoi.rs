@@ -695,13 +695,11 @@ fn aoi_decide(
         }
     }
     if observers.is_empty() {
-        // THE WINDOW LANE (Slice A): with zero observers every window's SL7 verdict IS the empty
-        // set — the diff below ships the removals once, so a subscriber's drawn-set gate never
-        // holds bodies for a realm whose occupants all left (the same emptiness truth the
-        // self-report above states to the orchestrator). The shared verdict clears with it
-        // (look horizon slice 3): a vacated realm forwards no interior.
+        // The shared verdict clears (look horizon slice 3): a vacated realm forwards no interior.
+        // ★ THE WINDOWS KEEP THEIR LISTS (F8-15e part (d)): nobody looks, so nobody is judged for them
+        // (`window_verdict`), and the gateway closes a window that no player needs. Before, each list was emptied here,
+        // while a player who had just walked out was still drawn from it.
         shared_verdict.clear();
-        emit_window_membership(windows, &BTreeMap::new(), &BTreeMap::new(), outbox, stats);
         return;
     }
 
@@ -1011,7 +1009,7 @@ fn aoi_decide(
     // interior forward gate (the emitter reads it next tick — one tick of staleness the band's
     // own hysteresis absorbs).
     *shared_verdict = fold_verdict;
-    emit_window_membership(windows, &render_routes, &in_band, outbox, stats);
+    emit_window_membership(windows, &ids, &render_routes, &in_band, outbox, stats);
     // THE OCCUPANT UP-RELAY IS GONE (Step 5 slice D), and what replaced it is already above: the ONE
     // occupancy bit (SL7 verbatim — emitted at this function's non-empty gate) is everything a parent
     // may know about who is inside, and the occupied-child observer fold is how it warms a

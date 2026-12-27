@@ -416,10 +416,16 @@ fn advance_and_broadcast_clock(
 /// Serve directory operations arriving on the Saga class; replies return to the
 /// sender. The directory is authority-of-record — callers compare the returned
 /// head against what they requested (hints never decide authority).
-fn serve_directory(
+///
+/// ★ F8-15e (ruling PH83; the step 1 plan's §3.123 item 3 (a)): the head of a driven realm's exterior key, or of a
+/// player, names a shard, and a gateway that reads it wants to know in which realm that is, and what stands round it. So
+/// the realm manager says the place to that gateway too, after this tick's commits
+/// ([`RlmReconcilerRes::asks_for_place`](crate::rlm_runtime::RlmReconcilerRes::asks_for_place)).
+pub(crate) fn serve_directory(
     inbox: Res<InboundBox>,
     clock: Res<ClockSample>,
     mut dir: ResMut<DirectoryRes>,
+    mut rlm: ResMut<crate::rlm_runtime::RlmReconcilerRes>,
     mut stats: ResMut<OrchestratorStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
@@ -443,6 +449,9 @@ fn serve_directory(
         let InterShardFlow::Directory(op) = flow else {
             continue;
         };
+        if let DirectoryOp::HeadRead { key } = &op {
+            rlm.asks_for_place(*from, *key, &dir.0);
+        }
         if let Some(reply) = apply_directory_op(&mut dir.0, op, &clock, &mut stats) {
             // Wrap the reply in its own InterShardFlow arm (DRY-1 site 4 + the dispatch
             // fix): the requester decodes InterShardFlow once and routes by variant, so a

@@ -317,6 +317,12 @@ pub fn register_stub_shard(
             .after(emit_realm_frames)
             .run_if(has_synced),
     );
+    // ★ F8-15e (the step 1 plan's §3.123 item 3 (h)): what goes behind each other word of the tick, in each tick.
+    schedule.add_systems(
+        crate::stub::session::close_the_tick
+            .after(emit_realm_frames)
+            .after(crate::stub::fine_ship::emit_fine),
+    );
     // ★ PH52 (the step 1 plan's §3.83 items 3 and 6): the boot reads the rows of the things at rest before the law's
     // step, and the rows follow the book's changes after it, before the fold reads which things at rest are awake.
     // Group B is at Bevy's chain arity, so each is ordered by `.after`/`.before`, as the retry below.

@@ -575,7 +575,8 @@ pub trait Transport {
 
     /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)): how many bytes this transport holds for `to` on
     /// `class`, taken from the game and not acknowledged yet. The node runtime reads it for the
-    /// [`Bulk`](MsgClass::Bulk) lane at each flush. The default is that of a transport that delivers at once.
+    /// [`Bulk`](MsgClass::Bulk) lane at each flush, and (F8-15e) for the words of a client that was told a whole
+    /// picture. The default is that of a transport that delivers at once.
     ///
     /// **Example.** A player lands over a line of 10 Mbit a second. Two megabytes of tiles wait in the lane, so the
     /// gateway adds half a megabyte at this beat and no more.

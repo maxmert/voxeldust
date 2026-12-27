@@ -11,7 +11,7 @@ pub mod rigs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use vd_connection_plane::gateway::{
-    GatewayConfig, GatewayStats, SeedInjectorConfig, TransportTuning, register_gateway,
+    AskTuning, GatewayConfig, GatewayStats, SeedInjectorConfig, TransportTuning, register_gateway,
 };
 use vd_connection_plane::tickets;
 
@@ -1013,6 +1013,7 @@ fn rig_gateway(
             tuning: TransportTuning {
                 max_sessions,
                 max_buffered_inputs: TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS,
+                asks: AskTuning::derive(&vd_sim::saga::SagaTuning::default()),
             },
         },
         vd_sim::io::LifeDraw(life),

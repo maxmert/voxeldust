@@ -1650,6 +1650,31 @@ pub fn crossing_redrive_env(saga: &vd_sim::saga::SagaTuning) -> [(&'static str, 
     ]
 }
 
+/// ★ THE DEADLINES OF THE HAND-OVERS, read once for the two programs that hold them (F8-15e, a review's finding; ruling
+/// PH83; the step 1 plan's §3.123): the orchestrator runs its hand-overs by them, and the gateway keeps a word about where
+/// a realm stands for as long as a hand-over can ask for it (`AskTuning::derive`). The keys are
+/// `VD_SAGA_REDRIVE_DEADLINE` and `VD_SAGA_ABORT_DEADLINE`, with the documented values of `vd_sim::saga` where a key is
+/// not there. The orchestrator and the gateway must read the same values.
+///
+/// # Errors
+/// A key that is present and does not parse, and a pair that `SagaTuning::validate` refuses.
+pub fn resolve_saga_tuning(
+    env: &EnvConfig,
+) -> Result<vd_sim::saga::SagaTuning, Box<dyn std::error::Error>> {
+    let saga = vd_sim::saga::SagaTuning {
+        redrive_deadline_ticks: env.parse_or(
+            "VD_SAGA_REDRIVE_DEADLINE",
+            vd_sim::saga::DEFAULT_REDRIVE_DEADLINE_TICKS,
+        )?,
+        abort_deadline_ticks: env.parse_or(
+            "VD_SAGA_ABORT_DEADLINE",
+            vd_sim::saga::DEFAULT_ABORT_DEADLINE_TICKS,
+        )?,
+    };
+    saga.validate()?;
+    Ok(saga)
+}
+
 /// ★ F8-14b (ruling PH83; the step 1 plan's §3.116 item 3 (d) and (e)): THE REALM MANAGER'S TIMES, read once for the two
 /// programs that hold them. The orchestrator decides with them, and the gateway keeps a login waiting by them
 /// (`SeedInjectorConfig::bootstrap_ttl_from_rlm`), so the gateway never gives up a login while the orchestrator still waits
@@ -5616,6 +5641,33 @@ mod incarnation_tests {
         // The defaults derive to a REAL armed posture (never a vacuous zero).
         let armed = vd_sim::saga::derive_request_ttl_ticks(&vd_sim::saga::SagaTuning::default());
         assert!(armed > 0, "the derived ttl is a real window: {armed}");
+    }
+
+    /// ★ THE HAND-OVERS' DEADLINES ARE READ ONCE FOR TWO PROGRAMS (F8-15e, a review's finding; ruling PH83; the step 1
+    /// plan's §3.123). **Example.** An operator with a slow line between two halls sets the deadlines to 40 and 200
+    /// ticks. The orchestrator drives its hand-overs by them, and the gateway keeps the word where a hull stands for
+    /// 1 280 ticks and not for 256, so the passenger of a hand-over that takes that long still finds the star.
+    #[test]
+    fn resolve_saga_tuning_defaults_reads_both_deadlines_and_is_loud_on_bad() {
+        let read = |pairs: &[(&str, &str)]| resolve_saga_tuning(&env(pairs)).ok();
+        let tuning = |redrive_deadline_ticks, abort_deadline_ticks| {
+            Some(vd_sim::saga::SagaTuning {
+                redrive_deadline_ticks,
+                abort_deadline_ticks,
+            })
+        };
+        let (redrive, abort) = ("VD_SAGA_REDRIVE_DEADLINE", "VD_SAGA_ABORT_DEADLINE");
+        assert_eq!(read(&[]), Some(vd_sim::saga::SagaTuning::default()));
+        assert_eq!(read(&[(redrive, "40"), (abort, "200")]), tuning(40, 200));
+        assert_eq!(read(&[(abort, "200")]), tuning(8, 200));
+        let long = read(&[(redrive, "40"), (abort, "200")]).expect("a lawful pair");
+        let asks = vd_connection_plane::gateway::AskTuning::derive(&long);
+        assert_eq!(asks.place_life_ticks, 1_280);
+        // A word that is no number, a deadline of nought, and an abort before the first re-drive are refused.
+        assert_eq!(read(&[(redrive, "soon")]), None);
+        assert_eq!(read(&[(abort, "soon")]), None);
+        assert_eq!(read(&[(redrive, "0")]), None);
+        assert_eq!(read(&[(redrive, "40")]), None);
     }
 
     #[test]

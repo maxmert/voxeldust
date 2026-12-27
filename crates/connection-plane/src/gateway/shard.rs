@@ -11,8 +11,8 @@
 use super::routing::push_bulk;
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase, WindowRow,
-    announce_own_entity, fan_entity_removed, fan_out_of_interest, lineage_apply, on_window_relayed,
-    on_window_row, session_target, store_route,
+    announce_own_entity, fan_entity_removed, fan_out_of_interest, on_window_relayed, on_window_row,
+    session_target, store_route,
 };
 use vd_core::pose::RealmId;
 use vd_core::{EntityId, Fence, NodeId, SessionId};
@@ -67,10 +67,10 @@ pub(crate) fn on_shard_presence(
 
 /// ★ THE PLAYER STANDS IN THE REALM THAT THIS PICTURE SHOWS (F4; ruling PH50; the step 1 plan's §3.77 item 5): one function for
 /// a picture that the holder's word just opened, and for one that is open already when a re-home brings the player back.
-/// - THE LINEAGE follows the avatar: the picture's FRAME names the realm (`CommitAuthority` names a node and a directory
-///   key, neither of which says which realm that is). The composer derives the new chain from this lineage next pass,
-///   bumps the origin epoch, and emits the swap level — ordered AFTER the `AuthorityChanged` below on the same reliable
-///   stream (§2.7).
+/// - THE REALM follows the avatar: the picture's FRAME names it (`CommitAuthority` names a node and a directory key,
+///   neither of which says which realm that is). The composer reads the realms round it in the book ([`super::Parents`])
+///   next pass, bumps the origin epoch, and emits the swap level — ordered AFTER the `AuthorityChanged` below on the same
+///   reliable stream (§2.7).
 /// - THE EYE (ruling B88) is read again off this realm's frames.
 /// - THE READ-PLANE RE-POINT (FORK 0a) announces BOTH signals: a node-aware client re-points its render authority to `sub`
 ///   via `AuthorityChanged`; a pure-renderer client (minor >= 2) already renders this entity latest-wins by EntityId and
@@ -85,7 +85,7 @@ pub(crate) fn avatar_stands_in(
     realm: RealmId,
     outbox: &mut OutboundBox,
 ) {
-    lineage_apply(&mut session.lineage, realm);
+    session.realm = Some(realm);
     session.eye.entity = Some(entity);
     session.eye.wanted = true;
     announce_own_entity(
@@ -144,36 +144,25 @@ pub(crate) fn on_shard_control(
                     return;
                 }
                 // THE sole route-mutation primitive: one atomic store (P2 NOW drives this same
-                // `store_route` from `CommitAuthority`'s `store_commit`). Attach SETS a fresh
+                // `store_route` from `CommitAuthority`'s `store_holder`). Attach SETS a fresh
                 // realm fence (its distinct carry policy); commit/cut CARRY it.
                 let authority = session.hot.route.load().authority;
                 store_route(&session.hot, authority, realm_fence, None);
                 session.phase = SessionPhase::Active { entity };
                 // ★ WHAT THE SHARD SENT WHILE THE SESSION ACTIVATED goes out now (2026-09-22).
                 flush_held_bulk(session, stats, outbox);
-                // THE WINDOW LANE (Slice B): a STATIC login's lineage starts at the attach
-                // frame's realm (a dynamic login already carries its descent's full lineage —
-                // never overwritten here).
-                // A frame always names its realm since S9, so the only condition left is whether the
-                // lineage is empty — the `Some` arm this used to also test could not fail.
-                if session.lineage.is_empty() {
-                    // ★ THE CHAIN REACHES THE ROOT ON A STATIC ATTACH TOO (owner ruling 2026-09-02
-                    // R9 step 2). A one-realm chain opens no window on the parent and lifts no sky
-                    // anchor — MEASURED on the dual cluster: the star-sky gate held 233,220 stars and
-                    // drew none. The gateway holds the seeded forest, so for a seeded realm it derives
-                    // the chain exactly as the login descent does; a realm the forest does not name
-                    // (a built one, attached to statically) keeps the one-realm chain, counted.
-                    session.lineage = match vd_core::worldgen::coord_of_realm(
-                        config.seed_injector.world.regions(),
-                        frame.realm(),
-                    ) {
-                        Some(coord) => super::home::coord_lineage(&coord),
-                        None => {
-                            stats.attach_lineage_unresolved += 1;
-                            vec![frame.realm()]
-                        }
-                    };
-                }
+                // The player stands in the realm of the attach's frame.
+                // ★ THE CHAIN REACHES THE ROOT ON A STATIC ATTACH TOO (owner ruling 2026-09-02 R9 step 2). A one-realm
+                // chain opens no window on the parent and lifts no sky anchor — MEASURED on the dual cluster: the
+                // star-sky gate held 233,220 stars and drew none. The gateway's book knows the world that it booted with
+                // and each login's home (F8-15e). For a realm that neither names (a built one, attached to statically)
+                // the chain ends open: counted here, and the next beat asks where the realm stands.
+                session.realm = Some(frame.realm());
+                let chain = sessions.parents.chain(frame.realm());
+                stats.attach_lineage_unresolved += u64::from(chain.is_open);
+                sessions
+                    .parents
+                    .is_served(frame.realm(), from, clock.local_tick);
                 // RLM 5f-3d: the pre-Active bootstrap window CLOSES here — the session is LIVE, so the
                 // bounded TTL no longer applies to it. Already `None` for a static session (byte-identical).
                 session.bootstrap_deadline = None;
@@ -229,6 +218,11 @@ pub(crate) fn on_shard_control(
             // RE-POINT the avatar's render authority to it — the read-plane analog of the
             // write-plane `CommitAuthority`. The client then composites the source copy as
             // non-authoritative (renders the avatar ONCE, from the dest sub — invariant A1).
+            //
+            // ★ The word names the realm that the shard serves, and so it teaches the book also where it is refused below
+            // (F8-15e).
+            let (realm, now) = (frame.realm(), clock.local_tick);
+            sessions.parents.is_served(realm, from, now);
             let Some(session) = sessions.by_session.get(&session_id) else {
                 stats.transfer_unroutable += 1; // absent session: counted, never a panic
                 return;
@@ -246,6 +240,13 @@ pub(crate) fn on_shard_control(
                 stats.former_holder_words_refused += 1;
                 return;
             }
+            // Where the player comes from: the realm that the source of the newest hand-over to this shard serves. (The
+            // book keeps the last word of a computer for as long as anybody at this gateway has its picture.)
+            let brought = session.open_progress().filter(|tp| tp.dest == from);
+            let source = brought.map(|tp| tp.source).last();
+            if let Some(left) = source.and_then(|source| sessions.parents.served_by(source)) {
+                sessions.parents.came(realm, left, now);
+            }
             let sub = sessions
                 .open_sub(session_id, from, frame, realm_fence, outbox)
                 .expect("session present (held immutably just above this tick)");
@@ -253,7 +254,7 @@ pub(crate) fn on_shard_control(
                 .by_session
                 .get_mut(&session_id)
                 .expect("session present (held immutably just above this tick)");
-            avatar_stands_in(session, entity, sub, frame.realm(), outbox);
+            avatar_stands_in(session, entity, sub, realm, outbox);
         }
         ShardToGateway::RealmSceneDelta { .. } => {
             // ★TOMBSTONE (Slice C2, minor 19): the per-observer scene delta's PRODUCER is deleted

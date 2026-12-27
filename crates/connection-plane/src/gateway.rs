@@ -26,9 +26,9 @@
 //! two directions · `shard` what a shard says back · `transfer` the seven-phase transfer-control
 //! consumer · `window_book` the open windows and the index of their places · `window_lane` the window
 //! derivation, admission and composer · `artifact` the realms' grounds, asked for and kept · `ground`
-//! those grounds served by places · `weather` the realms' weather · `home` the dynamic-home
-//! derivation · `directory` the directory replies · `liveness` the self-fence, the retries and the
-//! bounded bootstrap · `register` the world build and the inbound dispatch.
+//! those grounds served by places · `weather` the realms' weather · `parents` who stands in whom ·
+//! `home` the dynamic-home derivation · `directory` the directory replies · `liveness` the self-fence,
+//! the retries and the bounded bootstrap · `register` the world build and the inbound dispatch.
 //!
 //! The whole surface is re-exported here, so `vd_connection_plane::gateway::X` resolves exactly as
 //! it did when this was one file.
@@ -40,6 +40,7 @@ mod directory;
 mod ground;
 mod home;
 mod liveness;
+mod parents;
 mod register;
 mod routing;
 mod session;
@@ -58,6 +59,7 @@ pub use config::*;
 pub(crate) use directory::*;
 pub(crate) use home::*;
 pub(crate) use liveness::*;
+pub(crate) use parents::*;
 pub use register::*;
 pub use routing::*;
 pub use session::*;

@@ -780,6 +780,32 @@ fn a_session_that_stands_still_leaves_the_queue() {
     }
 }
 
+/// ★ G-GROUND-PAUSE (F8-15e part (i), the second reader's finding; ruling PH83; the step 1 plan's §3.123; written before
+/// its run): A PAUSE DROPS NO COPY OF A GROUND. The planet's only player stands still for some beats, because its session
+/// lost the directory's word: once for less than a place is kept, and once for more. The gateway keeps its copy of the
+/// ground and asks for none, and the player gets nothing twice. PREDICTED on the text before: FAILS (the first beat of
+/// the pause dropped the copy, and the planet's computer sent it again).
+///
+/// **Example.** A thousand players of one gateway stand still for five seconds, on fifty planets. When they go on, no
+/// planet's computer sends its ground a second time.
+#[test]
+fn g_ground_pause_a_pause_drops_no_copy_of_a_ground() {
+    let mut field = Field::with_one_player(60);
+    let SessionPhase::Active { entity } = field.session(0).phase else {
+        panic!("a player in the game")
+    };
+    for beats in [3, 30] {
+        assert_eq!((field.lacks(0), field.twice(0)), ([0; 3], 0));
+        field.session(0).phase = SessionPhase::SelfFenced { entity };
+        let said = field.runs(beats * BEAT);
+        let asks = stated(&said).iter().filter(|view| view.is_none()).count();
+        assert_eq!((asks, field.stats.artifact_caches_evicted), (0, 0));
+        field.session(0).phase = SessionPhase::Active { entity };
+        field.runs(60);
+    }
+    assert_eq!((field.lacks(0), field.twice(0)), ([0; 3], 0));
+}
+
 /// ★ G-GROUND-BEAT: A CROWD THAT STANDS STILL COSTS A FEW WORDS A BEAT. Fifty players stand round one place and have
 /// their ground. Over two beats the gateway looks at no name and sends no message; it says one view for each player a
 /// beat, and after the views of each tick it states its own copy once.
@@ -1611,14 +1637,16 @@ fn each_drawn_ground_has_its_turn_to_be_asked_for_its_holder() {
     let drawn = (0..25).map(|p| (RealmId::Planet(p), DIGEST));
     let drawn: BTreeMap<RealmId, [u64; 2]> = drawn.collect();
     let mut last = None;
-    let asked = (0..9).flat_map(|_| holders_turn(&mut last, &drawn));
+    let asked = (0..9).flat_map(|_| holders_turn(&mut last, &drawn, 10));
     let asked: Vec<RealmId> = asked.collect();
     let round = drawn.keys().cycle().take(27).copied();
     assert_eq!(asked, round.collect::<Vec<_>>());
-    assert_eq!(holders_turn(&mut last, &BTreeMap::new()), []);
-    assert_eq!(last, None);
+    // A beat with nothing drawn keeps the place in the round.
+    let stood = last;
+    assert_eq!(holders_turn(&mut last, &BTreeMap::new(), 10), []);
+    assert_eq!((last, last.is_some()), (stood, true));
     let one = BTreeMap::from([(PLANET, DIGEST)]);
-    let twice = [(); 2].map(|()| holders_turn(&mut last, &one));
+    let twice = [(); 2].map(|()| holders_turn(&mut last, &one, 10));
     assert_eq!(twice, [[PLANET], [PLANET]]);
 }
 

@@ -29,7 +29,9 @@ use vd_core::realm_coord::RealmCoord;
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TransferId};
 use vd_core::{EpochId, TickId, UniverseTick};
 use vd_sim::io::{Inbound, MsgClass};
-use vd_sim::runtime::{ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox};
+use vd_sim::runtime::{
+    ClockSample, EndedPeers, InboundBox, LostWord, LostWords, NodeIdentity, OutboundBox,
+};
 use vd_wire::channels::{ClientControlMsg, SceneRow, ServerControlMsg, SubId};
 use vd_wire::intershard::{DemandVerb, InterShardFlow, InteriorRelay, RealmDemand, ShardPresence};
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, DirectoryReply};
@@ -50,9 +52,15 @@ use vd_wire::channels::{
 use vd_wire::seams::directory::OwnerRecord;
 use vd_wire::version::{PROTO_MAJOR, PROTO_MINOR_FLOOR};
 
+mod chains;
 mod fleet;
 mod ground;
+mod holder;
+mod parents;
+mod parents_story;
+mod picture;
 mod places;
+mod slow_line;
 mod story;
 mod told;
 
@@ -81,6 +89,11 @@ fn test_clock() -> ClockSample {
         epoch: EpochId(9),
         synced: true,
     }
+}
+
+/// The pace of the gateway's asks in these gates.
+fn asks() -> AskTuning {
+    AskTuning::derive(&vd_sim::saga::SagaTuning::default())
 }
 
 fn config() -> GatewayConfig {
@@ -115,6 +128,7 @@ fn config() -> GatewayConfig {
         tuning: TransportTuning {
             max_sessions: 4,
             max_buffered_inputs: 8,
+            asks: asks(),
         },
         fine_lead: FineLead::STATED,
     }
@@ -130,6 +144,14 @@ struct Rig {
     /// What the line toward each peer still holds of the ground's lane at the end of a tick (F8-15a). Nought: the line
     /// carried all of it.
     line_holds: usize,
+    /// The same for the lane of the words, for each client whose line is slow (F8-15e).
+    words_wait: BTreeMap<NodeId, usize>,
+    /// Whether each computer ends the opening of a window one tick later, as a shard does, with the word that nobody
+    /// stands still there (F8-15e part (h)). A story says that word itself.
+    ends_openings: bool,
+    /// The windows that the gateway opened so far, and those of the last tick with their computers.
+    opened: BTreeSet<WindowId>,
+    openings: Vec<(NodeId, WindowId)>,
 }
 
 /// HR5 — a TRACE sink so every tracing macro's lazy field closure evaluates on the paths the
@@ -158,6 +180,7 @@ impl Rig {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(EndedPeers::default());
+        world.insert_resource(LostWords::default());
         world.insert_resource(OutboundBox::default());
         world.insert_resource(NodeIdentity {
             node_id: GW,
@@ -177,19 +200,31 @@ impl Rig {
             world,
             schedule,
             line_holds: 0,
+            words_wait: BTreeMap::new(),
+            ends_openings: true,
+            opened: BTreeSet::new(),
+            openings: Vec::new(),
         }
     }
 
     fn tick(&mut self, inbound: Vec<Inbound>) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
-        self.world.resource_mut::<InboundBox>().0 = inbound;
+        let openings = std::mem::take(&mut self.openings).into_iter();
+        let words = openings.map(|(computer, window)| nobody_stands_still(computer, window));
+        self.world.resource_mut::<InboundBox>().0 = words.chain(inbound).collect();
         self.schedule.run(&mut self.world);
         let mut outbox = self.world.resource_mut::<OutboundBox>();
         let sent = std::mem::take(&mut outbox.0);
         // What the node's flush does: a peer's frames went out, and the line holds what it did not carry yet.
         let holds = self.line_holds;
         outbox.count_bulk(&|_| holds);
+        let words = &self.words_wait;
+        outbox.count_words(&|to| words.get(&to).copied().unwrap_or_default());
         let windows = &self.world.resource::<GatewaySessions>().windows;
         assert!(windows.index_is_exact(), "the index names each open window");
+        let new = windows.all().filter(|(id, _)| !self.opened.contains(id));
+        let new = new.map(|(id, window)| (window.shard(), id));
+        self.openings = new.filter(|_| self.ends_openings).collect();
+        self.opened.extend(self.openings.iter().map(|(_, id)| *id));
         sent.into_iter()
             .map(|(to, class, bytes, _)| (to, class, bytes.to_vec()))
             .collect()
@@ -2216,8 +2251,9 @@ fn a_window_row_before_its_engine_is_dropped_fail_closed_and_counted_apart() {
     }
     assert_eq!(
         rig.stats().window_rows_ingested,
-        // ★ 6 → 7 AT S10: the static roster is its own admitted row, on its own reliable arm.
-        7,
+        // ★ 6 → 7 AT S10: the static roster is its own admitted row, on its own reliable arm. ★ 7 → 8 AT F8-15e: each
+        // computer ends an opening with that word, so the rig's own one counts too.
+        8,
         "each admitted row ingested (two frames, THE STATIC ROSTER, membership, look, marker) PLUS \
          the parked preroster marker drained by the first level (Slice C1: parked, never lost — the \
          send-once lane cannot re-send it)"
@@ -2240,7 +2276,7 @@ fn a_window_row_before_its_engine_is_dropped_fail_closed_and_counted_apart() {
     // a delay in judging, never an admission.
     let parked = &rig.world.resource::<GatewaySessions>().windows[&WindowId(1)];
     assert_eq!(
-        parked.parked_bodies.keys().copied().collect::<Vec<_>>(),
+        parked.waiting.keys().copied().collect::<Vec<_>>(),
         vec![RealmId::System(7)],
         "the mis-authored marker parks in exactly one slot"
     );
@@ -2715,6 +2751,8 @@ fn a_local_send_shed_is_not_a_session_fact() {
     // is no word of a session.
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
+    // The computer of the player's own realm ends its window's opening first.
+    let _ = rig.tick(vec![]);
     let before = rig.stats();
     let shed = |to: NodeId| Inbound::SendShed {
         to,
@@ -4708,7 +4746,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            lineage: Vec::new(),
+            realm: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -4806,7 +4844,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            lineage: Vec::new(),
+            realm: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -5067,7 +5105,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            lineage: Vec::new(),
+            realm: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -5482,9 +5520,7 @@ fn a_subscription_ready_naming_a_realm_moves_the_lineage() {
     let (sid, _) = rig.login();
     // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
     let _ = cross_to(&mut rig, sid, XFER, DEST);
-    let before = rig.world.resource::<GatewaySessions>().by_session[&sid]
-        .lineage
-        .clone();
+    let before = chain_of(&rig, sid);
     let _ = rig.tick(vec![wire(
         DEST,
         MsgClass::Control,
@@ -5495,8 +5531,8 @@ fn a_subscription_ready_naming_a_realm_moves_the_lineage() {
             realm_fence: Fence(5),
         },
     )]);
-    let after = &rig.world.resource::<GatewaySessions>().by_session[&sid].lineage;
-    assert_ne!(&before, after, "the lineage advanced for the entered realm");
+    let after = chain_of(&rig, sid);
+    assert_ne!(before, after, "the lineage advanced for the entered realm");
     assert_eq!(
         after.last(),
         Some(&RealmId::Planet(42)),
@@ -5518,9 +5554,7 @@ fn a_subscription_ready_into_galaxy_space_now_records_the_galaxy_in_the_lineage(
     let (sid, _) = rig.login();
     // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
     let _ = cross_to(&mut rig, sid, XFER, DEST);
-    let before = rig.world.resource::<GatewaySessions>().by_session[&sid]
-        .lineage
-        .clone();
+    let before = chain_of(&rig, sid);
     let _ = rig.tick(vec![wire(
         DEST,
         MsgClass::Control,
@@ -5531,9 +5565,9 @@ fn a_subscription_ready_into_galaxy_space_now_records_the_galaxy_in_the_lineage(
             realm_fence: Fence(5),
         },
     )]);
-    let after = &rig.world.resource::<GatewaySessions>().by_session[&sid].lineage;
+    let after = chain_of(&rig, sid);
     assert_ne!(
-        &before, after,
+        before, after,
         "the galaxy is a realm now and must be recorded"
     );
     assert_eq!(
@@ -6180,7 +6214,7 @@ fn active_session() -> Session {
         transfer: None,
         earlier: Vec::new(),
         subs: BTreeMap::new(),
-        lineage: Vec::new(),
+        realm: None,
         shadow: window::ShadowScene::default(),
         hot: Arc::new(SessionHot {
             route: ArcSwap::from_pointee(RouteSnapshot {
@@ -7161,7 +7195,7 @@ fn the_interior_forward_admits_only_the_authors_own_picture_and_counts_apart() {
 /// order every tick — level, then markers, then the static roster — so a static child's marker
 /// ALWAYS arrives in the gap between them.
 ///
-/// The park gate used to ask `confirmed()`, which is true as soon as EITHER door has spoken. The
+/// The park gate used to ask `confirmed()`, which was true as soon as EITHER door had spoken. The
 /// level had landed, so the gate said "I have a roster" and judged the marker against a roster that
 /// structurally could not contain a static child. It dropped it as mis-authored — and the roster
 /// lane never says the same thing twice, so the realm was never drawn again.
@@ -7197,11 +7231,7 @@ fn a_static_childs_marker_between_the_two_doors_is_parked_and_then_drawn() {
         ),
         window::Ingested::Applied,
     );
-    // THE TWO QUESTIONS DISAGREE HERE, which is the whole defect in one statement.
-    assert!(
-        held.ingest.confirmed(),
-        "a level alone makes the window confirmed — this is the question that was wrong",
-    );
+    // The window heard a level, and the roster does not name the star yet: that gap was the whole defect.
     assert!(
         !held.ingest.rosters(star),
         "…while the roster does not yet name the static child — the question that is right",
@@ -7246,7 +7276,7 @@ fn a_static_childs_marker_between_the_two_doors_is_parked_and_then_drawn() {
         "the marker is held once the roster names it (it read None before this fix)",
     );
     assert!(
-        held.parked_bodies.is_empty(),
+        held.waiting.is_empty(),
         "and the park slot cleared — parking is a delay, never a leak",
     );
 }
@@ -7420,7 +7450,7 @@ fn charter_first_readings(
                 bytes(held.ingest.charter_of(mover)),
                 bytes(held.ingest.charter_of(still)),
                 bytes(held.ingest.marker_of(mover)),
-                held.parked_bodies.len(),
+                held.waiting.len(),
                 stats.window_misauthored_body,
             )
         })
@@ -7456,9 +7486,10 @@ fn a_drained_parked_body_older_than_the_held_statement_counts_stale() {
         &BodyStmt::Marker { luma: vec![9] },
         vd_core::UniverseTick(10)
     ));
-    held.parked_bodies.insert(
+    held.keep_body(
         RealmId::Planet(7),
-        vec![(BodyStmt::Marker { luma: vec![1] }, vd_core::UniverseTick(4))],
+        BodyStmt::Marker { luma: vec![1] },
+        vd_core::UniverseTick(4),
     );
     let mut stats = GatewayStats::default();
     drain_parked(
@@ -7476,10 +7507,7 @@ fn a_drained_parked_body_older_than_the_held_statement_counts_stale() {
         Some(&[9u8][..]),
         "the held statement survives the drain"
     );
-    assert!(
-        held.parked_bodies.is_empty(),
-        "the park slot cleared either way"
-    );
+    assert!(held.waiting.is_empty(), "the park slot cleared either way");
 }
 
 #[test]
@@ -7522,6 +7550,8 @@ fn a_crossing_swap_level_is_composed_at_the_last_old_epoch_tick_when_retained() 
     // datagram (the level carries the poses; the next fresh tick resumes the feed).
     let cfg = config();
     let (mut sessions, sid, _) = one_active_session();
+    // The table is built by hand: nothing stands above the planet's own window here.
+    sessions.parents.stand(&[RealmId::Planet(7)]);
     // The session stands in System(7) (an Active sub on SHARD).
     sessions
         .by_session
@@ -7629,6 +7659,8 @@ fn a_crossing_swap_level_is_composed_at_the_last_old_epoch_tick_when_retained() 
 fn a_crossing_swap_falls_back_to_the_fresh_tick_when_the_old_one_is_not_retained() {
     let cfg = config();
     let (mut sessions, sid, _) = one_active_session();
+    // The table is built by hand: nothing stands above the planet's own window here.
+    sessions.parents.stand(&[RealmId::Planet(7)]);
     sessions
         .by_session
         .get_mut(&sid)
@@ -7713,6 +7745,9 @@ fn a_crossing_swap_falls_back_to_the_fresh_tick_when_the_old_one_is_not_retained
 fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshest_stamp() {
     let cfg = config();
     let (mut sessions, sid, _) = one_active_session();
+    sessions
+        .parents
+        .stand(&[RealmId::System(7), RealmId::Planet(7)]);
     sessions
         .by_session
         .get_mut(&sid)
@@ -11028,19 +11063,18 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
     )]);
     {
         let sessions = rig.world.resource::<GatewaySessions>();
-        let session = &sessions.by_session[&sid];
         // ★ THE STATIC ATTACH DERIVES THE WHOLE CHAIN (owner ruling 2026-09-02 R9 step 2): the
         // gateway holds the seeded forest, so an attach onto System(7) remembers universe → galaxy →
-        // system, exactly as a login descent would — and the crossing APPENDS below that leaf.
+        // system, exactly as a login descent would — and the crossing goes in below that leaf.
         assert_eq!(
-            session.lineage,
+            chain_of(&rig, sid),
             vec![
                 RealmId::Universe,
                 vd_core::worldgen::GALAXY,
                 RealmId::System(7),
                 RealmId::Planet(7)
             ],
-            "the crossing APPENDED below the previous leaf (§2.6.2)"
+            "the planet stands in the realm that the player came from (§2.6.2)"
         );
         assert_eq!(
             sessions.windows_open_count(),
@@ -11201,16 +11235,12 @@ fn an_unresolved_lineage_ancestor_resolves_via_the_directory_head_poll() {
     // node-class dispatched as shard frames PURELY because the window names it (the window
     // arm of `is_routable_shard`) — no session role, no config entry, no presence.
     let mut rig = Rig::new();
+    rig.ends_openings = false; // The count below is the ancestor's one word.
     let (sid, _) = rig.login();
-    // The login descent of a DYNAMIC session would have recorded the full root→leaf chain;
-    // the static rig's descent machinery is exercised elsewhere — grow the recorded lineage
-    // directly (session state, exactly what the derivation reads).
-    rig.world
-        .resource_mut::<GatewaySessions>()
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .lineage = vec![RealmId::System(0), RealmId::System(7)];
+    // The login descent of a DYNAMIC session would have taught the book the full root→leaf chain;
+    // the static rig's descent machinery is exercised elsewhere — state the chain
+    // directly (exactly what the derivation reads).
+    stand_in(&mut rig, sid, &[RealmId::System(0), RealmId::System(7)]);
     // No node is known for System(0): the Child window CANNOT derive yet (fail-closed).
     let _ = rig.tick(vec![]);
     assert_eq!(
@@ -11314,20 +11344,16 @@ fn an_unresolved_lineage_ancestor_resolves_via_the_directory_head_poll() {
 }
 
 #[test]
-fn an_attach_never_overwrites_a_lineage_the_descent_already_recorded() {
-    // The dynamic-login posture at the attach promote: the grant already recorded the
-    // descent's full lineage, and the attach frame must NOT overwrite it (the static
-    // seed runs only on an EMPTY lineage).
+fn an_attach_keeps_the_chain_that_the_book_already_knows() {
+    // The dynamic-login posture at the attach promote: the grant already taught the book the
+    // home's full path, and the attach's frame says only which realm the player stands in.
     let mut rig = Rig::new();
     let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
     let sid = session_of(&rig, CLIENT);
     let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(sid))]);
-    rig.world
-        .resource_mut::<GatewaySessions>()
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .lineage = vec![RealmId::System(0), RealmId::System(7)];
+    let known = [RealmId::System(0), RealmId::System(7)];
+    let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+    sessions.parents.stand(&known);
     let _ = rig.tick(vec![wire(
         SHARD,
         MsgClass::Control,
@@ -11339,17 +11365,18 @@ fn an_attach_never_overwrites_a_lineage_the_descent_already_recorded() {
         },
     )]);
     assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid].lineage,
-        vec![RealmId::System(0), RealmId::System(7)],
-        "the recorded descent survives the attach"
+        chain_of(&rig, sid),
+        known,
+        "the home's path survives the attach"
     );
+    assert_eq!(rig.stats().attach_lineage_unresolved, 0);
     // ★ THE SECOND HALF IS RE-BASED AT S9, because its subject stopped existing. It used to assert "the
     // OTHER unseedable shape: an attach whose frame names no realm (galaxy space) seeds nothing" —
     // fail-closed, never guessed. There is no realm-less frame any more: a galaxy names its own realm, so
     // an attach into galaxy space seeds the lineage exactly as an attach into a system does.
     //
-    // The test's real subject — an attach never OVERWRITES a lineage the descent already recorded — is
-    // the half above and is untouched.
+    // The test's real subject — an attach keeps the chain that the descent already recorded — is
+    // the half above and is untouched. ★ F8-15e: no word says what stands round this galaxy, so its chain ends open.
     let mut rig = Rig::new();
     let _ = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
     let sid = session_of(&rig, CLIENT);
@@ -11365,10 +11392,11 @@ fn an_attach_never_overwrites_a_lineage_the_descent_already_recorded() {
         },
     )]);
     assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid].lineage,
-        vec![RealmId::Galaxy(0)],
+        chain_of(&rig, sid),
+        [RealmId::Galaxy(0)],
         "an attach into galaxy space seeds the galaxy, like any other frame"
     );
+    assert_eq!(rig.stats().attach_lineage_unresolved, 1);
 }
 
 #[test]
@@ -11393,12 +11421,8 @@ fn an_exterior_move_splices_the_chains_aboard_and_refuses_a_stale_statement() {
     };
     let galaxy = coord(vd_core::realm_path::RealmKindTag::Galaxy, 0);
     let system7 = coord(vd_core::realm_path::RealmKindTag::System, 7);
-    rig.world
-        .resource_mut::<GatewaySessions>()
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .lineage = vec![RealmId::Galaxy(0), RealmId::System(7), hull];
+    let stood = [RealmId::Galaxy(0), RealmId::System(7), hull];
+    stand_in(&mut rig, sid, &stood);
     let _ = rig.tick(vec![wire(
         ORCH,
         MsgClass::Saga,
@@ -11409,12 +11433,12 @@ fn an_exterior_move_splices_the_chains_aboard_and_refuses_a_stale_statement() {
         }),
     )]);
     assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid].lineage,
-        vec![RealmId::Galaxy(0), hull],
+        chain_of(&rig, sid),
+        [RealmId::Galaxy(0), hull],
         "the ancestry above the hull is the galaxy's; the hull stays"
     );
     assert_eq!(rig.stats().exterior_moves_applied, 1);
-    assert_eq!(rig.stats().exterior_moves_sessions_spliced, 1);
+    assert_eq!(rig.stats().exterior_moves_new_parent, 1);
     assert_eq!(
         rig.world
             .resource::<GatewaySessions>()
@@ -11433,19 +11457,12 @@ fn an_exterior_move_splices_the_chains_aboard_and_refuses_a_stale_statement() {
             at: UniverseTick(39),
         }),
     )]);
-    assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid].lineage,
-        vec![RealmId::Galaxy(0), hull]
-    );
+    assert_eq!(chain_of(&rig, sid), [RealmId::Galaxy(0), hull]);
     assert_eq!(rig.stats().exterior_moves_stale, 1);
     assert_eq!(rig.stats().exterior_moves_applied, 1);
-    // A newer statement about a hull this session is not aboard applies and splices nothing.
-    rig.world
-        .resource_mut::<GatewaySessions>()
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .lineage = vec![RealmId::Galaxy(0), RealmId::System(8)];
+    // A newer statement about a hull this session is not aboard applies, and the session's chain stays.
+    let ashore = [RealmId::Galaxy(0), RealmId::System(8)];
+    stand_in(&mut rig, sid, &ashore);
     let _ = rig.tick(vec![wire(
         ORCH,
         MsgClass::Saga,
@@ -11456,11 +11473,8 @@ fn an_exterior_move_splices_the_chains_aboard_and_refuses_a_stale_statement() {
         }),
     )]);
     assert_eq!(rig.stats().exterior_moves_applied, 2);
-    assert_eq!(rig.stats().exterior_moves_sessions_spliced, 1);
-    assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid].lineage,
-        vec![RealmId::Galaxy(0), RealmId::System(8)]
-    );
+    assert_eq!(rig.stats().exterior_moves_new_parent, 2);
+    assert_eq!(chain_of(&rig, sid), ashore);
 }
 
 /// ★ A MOVE STATEMENT ABOUT A REALM WITH NOTHING ABOVE IT NAMES NO NEW PARENT.
@@ -11480,12 +11494,7 @@ fn an_exterior_move_of_a_root_realm_records_no_parent_head() {
         )]),
     )
     .expect("one-level path has a leaf");
-    rig.world
-        .resource_mut::<GatewaySessions>()
-        .by_session
-        .get_mut(&sid)
-        .expect("session present")
-        .lineage = vec![RealmId::System(8)];
+    stand_in(&mut rig, sid, &[RealmId::System(8)]);
     let _ = rig.tick(vec![wire(
         ORCH,
         MsgClass::Saga,
@@ -11497,9 +11506,9 @@ fn an_exterior_move_of_a_root_realm_records_no_parent_head() {
     )]);
     assert_eq!(rig.stats().exterior_moves_applied, 1, "the move applied");
     assert_eq!(
-        rig.stats().exterior_moves_sessions_spliced,
+        rig.stats().exterior_moves_new_parent,
         0,
-        "no session stands under it"
+        "nothing is round it"
     );
     assert_eq!(
         rig.world
@@ -11517,101 +11526,6 @@ fn an_exterior_move_of_a_root_realm_records_no_parent_head() {
             .any(|node| *node == NodeId(1_009)),
         "and the stated node was recorded nowhere"
     );
-}
-
-#[test]
-fn a_realm_that_moved_house_keeps_its_own_descent_and_takes_the_new_ancestry_above_it() {
-    // The ruler switch, slice 5: the hull left System 7 for the galaxy; the pilot stays in the hull.
-    let hull = RealmId::Ship(vd_core::EntityId::pack(
-        vd_core::entity_kind::EntityKind::Ship,
-        1,
-        1,
-        0,
-    ));
-    let mut lineage = vec![
-        RealmId::Universe,
-        RealmId::Galaxy(1),
-        RealmId::System(7),
-        hull,
-        RealmId::Area(3),
-    ];
-    assert!(super::home::lineage_splice(
-        &mut lineage,
-        hull,
-        &[RealmId::Universe, RealmId::Galaxy(1)]
-    ));
-    assert_eq!(
-        lineage,
-        vec![
-            RealmId::Universe,
-            RealmId::Galaxy(1),
-            hull,
-            RealmId::Area(3)
-        ]
-    );
-    // Into a sibling system: the same splice, deeper ancestry.
-    assert!(super::home::lineage_splice(
-        &mut lineage,
-        hull,
-        &[RealmId::Universe, RealmId::Galaxy(1), RealmId::System(8)]
-    ));
-    assert_eq!(
-        lineage,
-        vec![
-            RealmId::Universe,
-            RealmId::Galaxy(1),
-            RealmId::System(8),
-            hull,
-            RealmId::Area(3)
-        ]
-    );
-    // A session not on that chain is untouched.
-    let mut other = vec![RealmId::Universe, RealmId::Galaxy(1), RealmId::System(9)];
-    assert!(!super::home::lineage_splice(
-        &mut other,
-        hull,
-        &[RealmId::Universe]
-    ));
-    assert_eq!(other.len(), 3);
-}
-
-#[test]
-fn the_lineage_rule_truncates_on_reentry_and_appends_on_descent() {
-    // §2.6.2's crossing rule, both arms: an inward cross APPENDS below the previous leaf;
-    // an outward cross TRUNCATES back to the re-entered realm KEEPING its ancestors.
-    let mut lineage = vec![RealmId::System(0), RealmId::System(7)];
-    lineage_apply(&mut lineage, RealmId::Planet(7));
-    assert_eq!(
-        lineage,
-        vec![RealmId::System(0), RealmId::System(7), RealmId::Planet(7)]
-    );
-    lineage_apply(&mut lineage, RealmId::System(7));
-    assert_eq!(
-        lineage,
-        vec![RealmId::System(0), RealmId::System(7)],
-        "truncated to the re-entered realm — ancestors KEPT"
-    );
-    // An empty lineage (a static session's first frame): the append arm seeds it.
-    let mut fresh = Vec::new();
-    lineage_apply(&mut fresh, RealmId::System(7));
-    assert_eq!(fresh, vec![RealmId::System(7)]);
-    // And the descent recorder: a coord's chain lowers root→leaf.
-    use vd_core::realm_path::{RealmKindTag, RealmLevel, RealmPath};
-    let coord = RealmCoord::from_path(RealmPath::from_levels(vec![
-        RealmLevel::new(RealmKindTag::System, 7),
-        RealmLevel::new(RealmKindTag::Planet, 3),
-    ]))
-    .expect("a two-level path");
-    assert_eq!(
-        coord_lineage(&coord),
-        vec![RealmId::System(7), RealmId::Planet(3)]
-    );
-    let root = RealmCoord::from_path(RealmPath::from_levels(vec![RealmLevel::new(
-        RealmKindTag::System,
-        7,
-    )]))
-    .expect("a root path");
-    assert_eq!(coord_lineage(&root), vec![RealmId::System(7)]);
 }
 
 #[test]
@@ -11806,10 +11720,9 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             } else {
                 WindowScope::Child(RealmId::System(seed - 1))
             };
-            sessions.windows.open(
-                WindowId(next_window),
-                GatewayWindow::new(SHARD, scope, RealmId::System(seed)),
-            );
+            let window = GatewayWindow::new(SHARD, scope, RealmId::System(seed));
+            let window = heard(window, window::WindowIngest::default());
+            sessions.windows.open(WindowId(next_window), window);
             window_rows.push((WindowId(next_window), seed, scope));
         }
     }
@@ -11817,6 +11730,11 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
     // The sessions: N Active dots spread over the origins, each standing in its origin.
     let base = one_active_session().0;
     let template = &base.by_session[&SessionId(0xA11A)];
+    for o in 0..ORIGINS {
+        let chain = (0..DEPTH as u64).rev();
+        let chain: Vec<RealmId> = chain.map(|k| RealmId::System(10 * o + k)).collect();
+        sessions.parents.stand(&chain);
+    }
     for i in 0..SESSIONS {
         let o = (i as u64) % ORIGINS;
         let sid = SessionId(0xB000 + i as u128);
@@ -11846,10 +11764,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             transfer: None,
             earlier: Vec::new(),
             subs: BTreeMap::new(),
-            lineage: (0..DEPTH as u64)
-                .rev()
-                .map(|k| RealmId::System(10 * o + k))
-                .collect(),
+            realm: Some(RealmId::System(10 * o)),
             shadow: window::ShadowScene::default(),
             hot: Arc::clone(&template.hot),
         };
@@ -14329,10 +14244,25 @@ fn cache_whole(
     assert!(sessions.artifacts[&realm].newest.is_some());
 }
 
-/// The window with what it heard.
-fn heard(mut window: GatewayWindow, ingest: window::WindowIngest) -> GatewayWindow {
+/// The window with what it heard. Where the test names no still children, nobody stands still there: a computer ends each
+/// opening with that word (F8-15e part (h)).
+fn heard(mut window: GatewayWindow, mut ingest: window::WindowIngest) -> GatewayWindow {
+    if ingest.static_digest().is_none() {
+        ingest.ingest_static_rows(Vec::new(), UniverseTick(0));
+    }
     window.ingest = ingest;
     window
+}
+
+/// The last word of the opening of `window`, as the computer `from` says it: nobody stands still there.
+fn nobody_stands_still(from: NodeId, window: WindowId) -> Inbound {
+    let word = ShardToGateway::WindowStaticRows {
+        realm_fence: Fence(1),
+        window,
+        authored_at: UniverseTick(0),
+        rows: Vec::new(),
+    };
+    wire(from, MsgClass::Control, &word)
 }
 
 /// The session's client knows the ground of each realm of its picture that `drawn` names, in the picture's order. The
@@ -15456,8 +15386,8 @@ fn g_shared_held_a_held_row_goes_to_the_session_that_holds_it() {
         let sessions = &mut *rig.world.resource_mut::<GatewaySessions>();
         let session = sessions.by_client[&holder];
         let session = sessions.by_session.get_mut(&session).expect("it logged in");
-        // Its galaxy has no known computer, so the chain does not cover where it stands and the stratum may stay.
-        session.lineage = vec![RealmId::Galaxy(1), RealmId::System(7)];
+        // The galaxy round the system has no known computer, so the windows do not cover the chain and the stratum may
+        // stay.
         let late = row(9, 1_000);
         session.shadow.held.push(window::HeldStratum {
             author: RealmId::Galaxy(1),
@@ -15468,7 +15398,7 @@ fn g_shared_held_a_held_row_goes_to_the_session_that_holds_it() {
                 stratum: 1,
                 parent: None,
             }],
-            held_since: UniverseTick(1_000),
+            held_for: 0,
         });
         let shared = rig.stats().window_fold_hits;
         let sent = rig.tick(vec![frame(1_001)]);
@@ -16399,6 +16329,14 @@ fn chain_of(rig: &Rig, session: SessionId) -> Vec<RealmId> {
     rig.world.resource::<GatewaySessions>().lineage_of(session)
 }
 
+/// The player of `session` stands in the last realm of `chain`, and each realm of it in the one before.
+fn stand_in(rig: &mut Rig, session: SessionId, chain: &[RealmId]) {
+    let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+    sessions.parents.stand(chain);
+    let held = sessions.by_session.get_mut(&session);
+    held.expect("session present").realm = chain.last().copied();
+}
+
 /// The sessions in the world by their player.
 fn players(rig: &Rig) -> BTreeMap<EntityId, SessionId> {
     rig.world.resource::<GatewaySessions>().by_entity.clone()
@@ -16591,19 +16529,20 @@ fn a_frame_from_before_a_players_move_does_not_end_the_wait_for_its_picture() {
     );
 }
 
-/// A head never touches a hand-over before its own commit, because that commit moves the route. A head that names no holder
-/// moves nothing either. When the hand-over aborts, the next head moves the route, with no hand-over open and with no picture
-/// of the holder open: the client hears nothing of a new place until the holder's own word opens its picture.
+/// ★ A head moves the stick also while a hand-over stands before its commit (F8-15e part (f); before, it waited for the
+/// hand-over's end, and no head came after that). A head that names no holder moves nothing. Its copy moves nothing, and
+/// leaves the cut alone. No picture of the holder is open: the client hears nothing of a new place until the holder's own
+/// word opens its picture.
 ///
 /// **Example.** A player is back in System 7 and leaves again at once. The re-home's head comes a second time while that
 /// second hand-over holds the stick at its cut: the cut stays, and no input is lost.
 ///
-/// THE PREDICTION, written before the run: after the head with no record, after the head past the prepare and after the head
-/// past the cut the route and its cut are unchanged and (moved, moved nothing) reads (0, 1), (0, 2), (0, 3). After the abort the
-/// same head moves the route to DYN_DEST (1, 3), SHARD's picture closes, and the one claim on the roster is the player's home.
-/// The holder's word opens picture 1 and the player stands in it.
+/// THE PREDICTION, written before the run: after the head with no record the route is SHARD's and (moved, moved nothing) reads
+/// (0, 1). The head past the prepare moves it to DYN_DEST (1, 1), SHARD's picture closes, and the roster holds the player's
+/// home beside the hand-over's destination. Its copy past the cut leaves the route and the cut (1, 2). After the abort the
+/// cut is gone, and the home is the one claim. The holder's word opens picture 1 and the player stands in it.
 #[test]
-fn a_head_keeps_out_of_a_hand_over_before_its_commit_and_acts_after_its_abort() {
+fn a_head_moves_the_stick_before_a_commit_and_leaves_its_cut() {
     let mut rig = Rig::new();
     let (session, _) = rig.login();
     let _ = rig.tick(vec![head_of_player(LOGIN_PLAYER, None)]);
@@ -16613,13 +16552,14 @@ fn a_head_keeps_out_of_a_hand_over_before_its_commit_and_acts_after_its_abort() 
         session,
         dest: DEST,
     })]);
-    let _ = rig.tick(vec![held_by(DYN_DEST, 3)]);
+    let moved = rig.tick(vec![held_by(DYN_DEST, 3)]);
     read.push((route_state(&rig, session), heads_and_words(&rig)));
+    let claims = roster(&rig);
     let _ = freeze_to_live_cut(&mut rig, session, 5);
     let _ = rig.tick(vec![held_by(DYN_DEST, 3)]);
     read.push((route_state(&rig, session), heads_and_words(&rig)));
-    let route = |cut| RouteSnapshot {
-        authority: SHARD,
+    let route = |authority, cut| RouteSnapshot {
+        authority,
         fence: Fence(1),
         cut,
     };
@@ -16630,33 +16570,32 @@ fn a_head_keeps_out_of_a_hand_over_before_its_commit_and_acts_after_its_abort() 
     assert_eq!(
         read,
         vec![
-            (route(None), (0, 1, 0)),
-            (route(None), (0, 2, 0)),
-            (route(live_cut), (0, 3, 0)),
+            (route(SHARD, None), (0, 1, 0)),
+            (route(DYN_DEST, None), (1, 1, 0)),
+            (route(DYN_DEST, live_cut), (1, 2, 0)),
         ]
     );
-
     let _ = rig.tick(vec![saga_cmd(TransferControl::AbortTransfer {
         transfer: XFER,
         session,
     })]);
-    let moved = rig.tick(vec![held_by(DYN_DEST, 3)]);
     assert_eq!(
         (
-            route_state(&rig, session).authority,
-            heads_and_words(&rig),
+            route_state(&rig, session),
             open_slot_watermarks(&moved, DYN_DEST),
             decode_controls(&moved, CLIENT),
             open_pictures(&rig, session),
-            roster(&rig)
+            (claims, roster(&rig))
         ),
         (
-            DYN_DEST,
-            (1, 3, 0),
-            vec![5],
+            route(DYN_DEST, None),
+            vec![0],
             vec![ServerControlMsg::SubscriptionClosing { sub: SubId(0) }],
             vec![],
-            BTreeMap::from([(DYN_DEST, 1)])
+            (
+                BTreeMap::from([(DYN_DEST, 1)]),
+                BTreeMap::from([(DYN_DEST, 1)])
+            )
         )
     );
     let opened = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
@@ -16671,7 +16610,7 @@ fn a_head_keeps_out_of_a_hand_over_before_its_commit_and_acts_after_its_abort() 
             open_pictures(&rig, session),
             heads_and_words(&rig)
         ),
-        (heard, vec![(DYN_DEST, SubId(1))], (1, 3, 0))
+        (heard, vec![(DYN_DEST, SubId(1))], (1, 2, 0))
     );
 }
 

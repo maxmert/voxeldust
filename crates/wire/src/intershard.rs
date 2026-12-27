@@ -582,17 +582,20 @@ pub enum InterShardFlow {
     /// ★ THE SKY FOLLOWS THE HULL (the ruler switch, slice 5; owner-approved 2026-09-03 —
     /// `docs/design/realm_crossing_plan_2026-09-02.md` §3.9). The orchestrator tells EVERY session
     /// gateway that a realm moved house: at the exterior saga's CAS win the child's cell was re-keyed,
-    /// and this states the child's NEW full coord. A gateway splices every session chain that holds
-    /// the child (the ancestry above the child is replaced, the session's own descent below it is
-    /// kept) and the composer bumps that session's origin epoch because the chain's authors changed.
+    /// and this states the child's NEW full coord. A gateway writes who stands in whom into its one book
+    /// of parents, each chain that holds the child reads it there (F8-15e; before, the note went through
+    /// every session's own chain), and the composer bumps the origin epoch of a session aboard because
+    /// the chain's authors changed.
     /// Why the gateway cannot compute it: a chain is the ancestors' identities, learned at the login
     /// descent; the hull's node knows only its own realm, and no gateway sees the ownership commit.
     /// Why the orchestrator says it: the commit happens there, and the record names the gateways.
     /// Example: a pilot's chain is `Universe / Galaxy 1 / System 7 / Ship hull`; the hull leaves
     /// System 7; the orchestrator states `Universe / Galaxy 1 / Ship hull`; the pilot's window on
-    /// System 7 closes, the one on Galaxy 1 opens, and the star field keeps sliding. A gateway with
-    /// nobody aboard does one lookup per session and applies nothing. A producer-less one-shot,
-    /// pushed `Retained`. APPENDED (discriminant 40).
+    /// System 7 closes, the one on Galaxy 1 opens, and the star field keeps sliding. A producer-less
+    /// one-shot, pushed `Retained`. ★ F8-15e (ruling PH83; the step 1 plan's §3.123): the orchestrator says
+    /// it again to ONE gateway that reads the head of the child's exterior key, dated with the tick of the
+    /// answer. So a gateway that lost the note, or that heard of the child after it, learns the same place
+    /// by the same word. APPENDED (discriminant 40).
     ExteriorMoved(ExteriorMoved),
     /// ★ THE PEER BOOK, THE ASK (D-RLM-6 mechanism C, the owner's 2026-07-25 decision; built for the
     /// ruler switch, plan slice 7). A node that must speak to a node it has no lane for asks the party
@@ -881,15 +884,16 @@ impl PeerLocated {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExteriorMoved {
     /// The moved child's NEW full coord: the new parent's own coord plus the child's level. Its
-    /// `lowered()` is the child; the coords above it are the chain a session aboard takes.
+    /// `lowered()` is the child; the coords above it are the chain a session aboard takes. (F8-15e: in the
+    /// answer to a gateway's question the child is the realm asked for, also one that never moves.)
     pub child: RealmCoord,
     /// ★ THE NEW PARENT'S NODE (owner-approved 2026-09-04, item 4 of the flight plan): the node the
     /// commit named as the child's new author, so a gateway opens the new parent's window AT ONCE
     /// instead of asking the directory on its half-second beat — the hand-over blink measured on the
     /// fifth and sixth flights was that wait. The orchestrator knows it: it is the commit's destination.
     pub parent_node: NodeId,
-    /// The instant the ownership record committed the move. An older statement about the same child
-    /// never overrides a newer one at a gateway.
+    /// The instant the ownership record committed the move, or (F8-15e) the instant of an answer to a
+    /// gateway's question. An older statement about the same child never overrides a newer one at a gateway.
     pub at: UniverseTick,
 }
 

@@ -160,17 +160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // deployment per the false-timeout formula (a present-but-bad value fails loud). `validate`
     // rejects a 0 / abort-below-redrive override at boot — LOUD config error, never a silent
     // production abort storm (audit wf_75a8d57d).
-    let saga = vd_sim::saga::SagaTuning {
-        redrive_deadline_ticks: env.parse_or(
-            "VD_SAGA_REDRIVE_DEADLINE",
-            vd_sim::saga::DEFAULT_REDRIVE_DEADLINE_TICKS,
-        )?,
-        abort_deadline_ticks: env.parse_or(
-            "VD_SAGA_ABORT_DEADLINE",
-            vd_sim::saga::DEFAULT_ABORT_DEADLINE_TICKS,
-        )?,
-    };
-    saga.validate()?;
+    let saga = vd_bins::resolve_saga_tuning(&env)?;
     // D-6 Slice D: the DURABLE redb Store (Store A — directory + saga WAL + clock ceiling). HR1: durable
     // state lives on a PERSISTENT volume keyed by path, NEVER under /tmp (the old /tmp/{shard_id} data-loss
     // bug). VD_STORE_PATH is REQUIRED (no silent in-memory fallback) and a temp path is REJECTED LOUD at

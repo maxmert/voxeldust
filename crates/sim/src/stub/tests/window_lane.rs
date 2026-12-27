@@ -2485,11 +2485,12 @@ fn a_child_window_serves_a_ship_and_still_guards_a_stranger_and_a_rotated_hop() 
 }
 
 #[test]
-fn window_membership_rides_the_one_fold_and_clears_with_the_last_observer() {
+fn window_membership_rides_the_one_fold_and_stands_when_the_last_observer_leaves() {
     // §2.9 step 5: the verdict is THE existing aoi_decide fold — per-dot for Occupants
-    // (scoped to the OPENER's own dots: a second gateway's window holds an EMPTY verdict),
-    // the occupied-child proxy set for Child scopes — and when the LAST observer leaves, the
-    // emptiness pass clears every window's verdict (the removals ship once).
+    // (scoped to the OPENER's own dots: a second gateway's window has no looker here, so it is
+    // told nothing), the occupied-child proxy set for Child scopes. ★ CORRECTED (F8-15e part (d)):
+    // when the last looker of a window leaves, the window keeps its list; this gate stated that
+    // the list was emptied then.
     let near = DVec3::new(500.0, 0.0, 0.0);
     let mut rig = parent_with_two_planet_children(near);
     inject_bit(&mut rig, RealmId::Planet(42));
@@ -2504,8 +2505,8 @@ fn window_membership_rides_the_one_fold_and_clears_with_the_last_observer() {
                 static_held: None,
             },
         ),
-        // A SECOND subscriber (another gateway) with no dots here: its per-dot verdict is
-        // empty — the fold is scoped per opener, never a global union.
+        // A SECOND subscriber (another gateway) with no dots here: nobody is judged for it —
+        // the fold is scoped per opener, never a global union.
         wire_msg(
             ANCESTOR,
             MsgClass::Control,
@@ -2535,7 +2536,7 @@ fn window_membership_rides_the_one_fold_and_clears_with_the_last_observer() {
     let members = window_memberships(&sent);
     // GATEWAY's dot stands in BOTH armed bands (42 at the origin, 43 at 500) ⇒ its Occupants
     // verdict is both; the occupied child 42 (reach = its own 1000 m extent) also reaches
-    // both ⇒ the Child(42) verdict is both; ANCESTOR's window ships NOTHING (empty verdict).
+    // both ⇒ the Child(42) verdict is both; ANCESTOR's window is told nothing (no looker).
     let both = vec![RealmId::Planet(42), RealmId::Planet(43)];
     assert_eq!(
         members,
@@ -2544,19 +2545,16 @@ fn window_membership_rides_the_one_fold_and_clears_with_the_last_observer() {
             (GATEWAY, WindowId(2), both.clone(), vec![]),
         ]
     );
-    // The dot detaches and the child's bit expires. The Occupants window has no observer left, so
-    // its verdict empties. THE CHILD WINDOW DOES NOT: it is still open, and an open window IS the
+    // The dot detaches and the child's bit expires. The Occupants window has no looker left, so it
+    // keeps its list. The Child window has one: it is still open, and an open window IS the
     // demand (ruling 2026-09-01 V1/V5) — a looker who is still looking still gets a picture. This
-    // block used to assert BOTH windows emptied, which was the bit deciding what could be seen.
+    // block once asserted that BOTH windows emptied, which was the bit deciding what could be seen.
     rig.world.resource_mut::<Dots>().0.clear();
     rig.world.resource_mut::<ChildLiveness>().0.clear();
     rig.set_local_tick(2);
     let sent = rig.tick(vec![]);
-    assert_eq!(
-        window_memberships(&sent),
-        vec![(GATEWAY, WindowId(1), vec![], both.clone())]
-    );
-    // CLOSE the child window and the last observer is gone for real: its verdict empties too, once.
+    assert_eq!(window_memberships(&sent), vec![]);
+    // CLOSE the child window and the last observer is gone for real: nothing is said either.
     rig.set_local_tick(3);
     let sent = rig.tick(vec![wire_msg(
         GATEWAY,
@@ -2571,6 +2569,244 @@ fn window_membership_rides_the_one_fold_and_clears_with_the_last_observer() {
         1,
         "the unknown close counted"
     );
+}
+
+/// The rig of the gates of the list of the realms in range (F8-15e part (d)), on a star system's shard with a planet or
+/// on a planet's shard with a city (HR4): the child stands at [`WINDOW_CHILD_CENTER`] and is let go three ticks after
+/// the last looker left its range. With the child and a player's place in its range.
+fn list_rig(is_planet: bool) -> (Rig, RealmId, FrameRef) {
+    let (kind, own, frame, child, child_frame) = if is_planet {
+        let area = FrameRef::AreaLocal {
+            planet_seed: 42,
+            area_seed: 99,
+        };
+        (
+            crate::capability::profiles::planet().expect("planet profile"),
+            RealmId::Planet(42),
+            FrameRef::PlanetCentered { planet_seed: 42 },
+            RealmId::Area(99),
+            area,
+        )
+    } else {
+        (
+            crate::capability::profiles::system().expect("system profile"),
+            OWN_REALM,
+            FrameRef::SystemSpace { system_seed: 7 },
+            OTHER_REALM,
+            FrameRef::PlanetCentered { planet_seed: 42 },
+        )
+    };
+    let cfg = StubConfig {
+        realm: own,
+        held_realms: StubConfig::single_realm(own),
+        frame,
+        own_coord: StubConfig::root_coord(own),
+        ..config()
+    };
+    let mut rig = Rig::with_config_and_kind(cfg, NodeKind::Shard(kind));
+    grant_realm_for(&mut rig, own);
+    let near = RealmRegion {
+        aoi: aoi_band(3),
+        ..region_framed(child, Some(own), WINDOW_CHILD_CENTER, 100.0, child_frame)
+    };
+    let own = region_framed(own, Some(ROOT_REALM), DVec3::ZERO, 100_000.0, frame);
+    plant_aoi(
+        &mut rig,
+        vec![region(ROOT_REALM, None, DVec3::ZERO, 1.0e9), own, near],
+    );
+    (rig, child, frame)
+}
+
+/// One list of the realms in range: who is in it, and who left it.
+type RangeList = (Vec<RealmId>, Vec<RealmId>);
+
+/// What the shard says of the realms in range, and how many lists of still rows, in the next tick of `rig`, in which its
+/// gateway opens window 1 or keeps it alive where `opens`.
+fn list_tick(rig: &mut Rig, tick: u64, opens: bool) -> (Vec<RangeList>, usize) {
+    rig.set_local_tick(tick);
+    let sent = rig.tick(opens.then(open_window_1).into_iter().collect());
+    let lists = window_memberships(&sent).into_iter();
+    let lists = lists.map(|(_, _, came, left)| (came, left)).collect();
+    (lists, window_static_rows(&sent).len())
+}
+
+/// The rig's gateway opens its window 1 for the player who stands in the realm, or keeps it alive.
+fn open_window_1() -> Inbound {
+    let open = GatewayToShard::WindowOpen {
+        window: WindowId(1),
+        scope: WindowScope::Occupants,
+        static_held: None,
+    };
+    wire_msg(GATEWAY, MsgClass::Control, &open)
+}
+
+/// Which words of a window's opening and of a player's arrival the shard says in the next tick of `rig` after `inbound`,
+/// in the order of the one lane that carries them.
+fn opening_words(rig: &mut Rig, tick: u64, inbound: Vec<Inbound>) -> Vec<&'static str> {
+    rig.set_local_tick(tick);
+    let sent = rig.tick(inbound).into_iter();
+    let words = sent.filter(|(to, class, _)| (*to == GATEWAY) & (*class == MsgClass::Control));
+    let words = words.filter_map(|(_, _, word)| match postcard::from_bytes(&word) {
+        Ok(ShardToGateway::WindowMembership { .. }) => Some("who is in range"),
+        Ok(ShardToGateway::WindowStaticRows { .. }) => Some("who stands still"),
+        Ok(ShardToGateway::SubscriptionReady { .. }) => Some("the player is here"),
+        _ => None,
+    });
+    words.collect()
+}
+
+/// ★ G-ARRIVAL-ORDER (F8-15e part (h), a review's finding; ruling PH83; the step 1 plan's §3.123): the gateway holds this
+/// realm's window open for another player, and a player of it arrives by the shipped hand-over. In the tick of the
+/// promote the realm judges what is in the player's range, and it says that first, who stands still there next, and that
+/// the player is here LAST. On a star system's shard and on a planet's (HR4).
+///
+/// Example: a pilot flies out of System 7. The gateway hears "System 7 is in range", "System 7 stands here", "the pilot
+/// is here", so the pilot's new picture has System 7 in it, also where the three words come in two ticks.
+///
+/// PREDICTED with the control "the word goes out at once": FAILS (the player is here, who is in range, who stands still).
+#[test]
+fn g_arrival_order_the_word_of_a_player_comes_behind_what_is_in_range() {
+    for is_planet in [false, true] {
+        let (mut rig, _, frame) = list_rig(is_planet);
+        assert!(opening_words(&mut rig, 1, vec![open_window_1()]).is_empty());
+        let here = rig.world.resource::<StubConfig>().realm;
+        let walker = crate::stub::walker::Walker::login(&config());
+        let crossing = InterShardFlow::Transfer(TransferEnvelope {
+            transfer_id: TransferId(7),
+            universe_epoch: vd_core::EpochId(1),
+            schema_version: vd_wire::intershard::TRANSFER_SCHEMA_VERSION,
+            fence: Fence(2),
+            step_id: STUB_CROSSING_STEP,
+            class: DurabilityClass::Durable,
+            payload: TransitionPayload::StubCrossing {
+                entity: SUBJECT,
+                from_realm: ROOT_REALM,
+                to_realm: here,
+                pose: StampedPose::at_rest(frame, DVec3::X * 500.0, UniverseTick(200)),
+                state: walker.records().blob(SUBJECT),
+            },
+        });
+        let arrives = [
+            open_input_slot(SESSION, GATEWAY, 5),
+            adopted_head(Fence(2)),
+            wire_msg(ORCH, MsgClass::Saga, &crossing),
+        ];
+        for (tick, word) in (2..).zip(arrives) {
+            let said = opening_words(&mut rig, tick, vec![word]);
+            assert!(said.is_empty(), "tick {tick}: {said:?}");
+        }
+        assert_eq!(
+            opening_words(&mut rig, 5, vec![promote_msg(Fence(2), NodeId(99))]),
+            ["who is in range", "who stands still", "the player is here"],
+            "a planet's shard: {is_planet}"
+        );
+        // The next tick says none of them again.
+        assert!(opening_words(&mut rig, 6, vec![]).is_empty());
+    }
+}
+
+/// ★ G-OPENING-LAST AT THE SHARD (F8-15e part (h), a review's finding): who stands still in a window's range is the last
+/// word of its opening. While the realm knows of no looker of that window, it says neither word; then it says both in
+/// one tick, the list first, also where nobody is in range.
+///
+/// Example: a pilot walks aboard a hull, and System 7 hears some ticks later that somebody is aboard. Before, it said at
+/// once that nobody stands still in the hull's range, and the gateway took the opening for whole.
+///
+/// PREDICTED with the control "the still children do not wait": FAILS at the first tick.
+#[test]
+fn g_opening_last_who_stands_still_is_said_behind_the_first_list() {
+    for is_planet in [false, true] {
+        for at_m in [500.0, 30_000.0] {
+            let (mut rig, _, frame) = list_rig(is_planet);
+            assert!(opening_words(&mut rig, 1, vec![open_window_1()]).is_empty());
+            assert!(opening_words(&mut rig, 2, vec![open_window_1()]).is_empty());
+            let place = DVec3::new(at_m, 0.0, 0.0);
+            insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, place);
+            assert_eq!(
+                opening_words(&mut rig, 3, vec![]),
+                ["who is in range", "who stands still"],
+                "a planet's shard: {is_planet}, the looker at {at_m} m"
+            );
+            assert!(opening_words(&mut rig, 4, vec![]).is_empty());
+        }
+    }
+}
+
+/// ★ G-VERDICT-NOBODY AT THE SHARD (F8-15e part (d), ruling PH83; the step 1 plan's §3.123): the first list that a window
+/// is told is said also where it names nobody, once there is a looker to judge it for, and again at each keep-alive.
+/// PREDICTED on the text before: FAILS at the second tick (nothing was said, so the gateway did not know whether a list
+/// was still on its way).
+#[test]
+fn g_verdict_nobody_a_window_is_told_that_nobody_is_in_range() {
+    for is_planet in [false, true] {
+        let (mut rig, _, frame) = list_rig(is_planet);
+        // The window opens before its player is here: nobody knows yet who is in range.
+        assert_eq!(list_tick(&mut rig, 1, true).0, []);
+        let far = DVec3::new(30_000.0, 0.0, 0.0);
+        insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, far);
+        assert_eq!(list_tick(&mut rig, 2, false).0, [(vec![], vec![])]);
+        assert_eq!(list_tick(&mut rig, 3, false).0, []);
+        assert_eq!(list_tick(&mut rig, 4, true).0, [(vec![], vec![])]);
+        assert_eq!(list_tick(&mut rig, 5, false).0, []);
+    }
+}
+
+/// ★ G-VERDICT-LEAVES (F8-15e part (d)): a realm leaves the range in the very tick of a keep-alive. The whole list is
+/// said again, with the word that this one left. PREDICTED on the text before: FAILS (the shard had forgotten what it
+/// had said, so nobody ever heard that the realm left).
+#[test]
+fn g_verdict_leaves_a_realm_that_leaves_at_the_beat_is_said_to_leave() {
+    for is_planet in [false, true] {
+        let (mut rig, child, frame) = list_rig(is_planet);
+        let near = DVec3::new(500.0, 0.0, 0.0);
+        insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
+        assert_eq!(list_tick(&mut rig, 1, true).0, [(vec![child], vec![])]);
+        assert_eq!(list_tick(&mut rig, 2, true).0, [(vec![child], vec![])]);
+        move_dot(&mut rig, SESSION, DVec3::new(3_000.0, 0.0, 0.0));
+        for tick in 3..=5 {
+            assert_eq!(list_tick(&mut rig, tick, false).0, [], "tick {tick}");
+        }
+        assert_eq!(list_tick(&mut rig, 6, true).0, [(vec![], vec![child])]);
+        assert_eq!(list_tick(&mut rig, 7, false).0, []);
+        assert_eq!(list_tick(&mut rig, 8, true).0, [(vec![], vec![])]);
+    }
+}
+
+/// ★ G-VERDICT-STAYS (F8-15e part (d)): the only player of a window is handed over to another computer. Where that one's
+/// word is late, their gateway draws the realm from this window for some ticks more, so the window keeps its list and its
+/// still rows: nobody judged them for another looker. The next player of that gateway brings a new list. The same where a
+/// player of another gateway stays in the realm: the realm judges for that one, and still for nobody of this window.
+/// PREDICTED on the text before: FAILS (the list was emptied in the next tick, and each thing that stands still left the
+/// player's picture for some ticks).
+#[test]
+fn g_verdict_stays_a_window_keeps_its_list_when_its_last_player_leaves() {
+    for (is_planet, has_other) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut rig, child, frame) = list_rig(is_planet);
+        let near = DVec3::new(500.0, 0.0, 0.0);
+        insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
+        let (lists, rows) = list_tick(&mut rig, 1, true);
+        assert_eq!((lists, rows), (vec![(vec![child], vec![])], 1));
+        if has_other {
+            let other = SessionId(9);
+            insert_owned_dot_framed(&mut rig, other, player(9), frame, near);
+            let mut dots = rig.world.resource_mut::<Dots>();
+            dots.0.get_mut(&other).expect("the other player").gateway = NodeId(55);
+        }
+        // The orchestrator orders the hand-over's source to let go of the player.
+        rig.set_local_tick(2);
+        let sent = rig.tick(vec![demote_msg(player(7), Fence(2))]);
+        let holds = rig.world.resource::<Dots>().0[&SESSION].authority.holds();
+        assert!(!holds, "the player is another computer's now");
+        assert_eq!(window_memberships(&sent), vec![]);
+        assert_eq!(window_static_rows(&sent).len(), 0);
+        for tick in 3..=20 {
+            assert_eq!(list_tick(&mut rig, tick, false), (vec![], 0), "tick {tick}");
+        }
+        assert_eq!(list_tick(&mut rig, 21, true).0, []);
+        let far = DVec3::new(30_000.0, 0.0, 0.0);
+        insert_owned_dot_framed(&mut rig, SessionId(8), player(8), frame, far);
+        assert_eq!(list_tick(&mut rig, 22, false).0, [(vec![], vec![child])]);
+    }
 }
 
 /// ★ THE KEEP-ALIVE COMPARES A COUNTER; IT DOES NOT RE-SHIP THE ROSTER (S11).

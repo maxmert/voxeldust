@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use vd_core::pose::RealmId;
-use vd_core::{Fence, NodeId};
+use vd_core::{Fence, NodeId, UniverseTick};
 use vd_wire::intershard::InteriorRelay;
 use vd_wire::session_flow::{BodyStmt, WindowId, WindowScope};
 
@@ -43,14 +43,23 @@ pub(crate) struct GatewayWindow {
     /// re-admitted through the SAME predicates when a roster names the child. A send-on-change lane says it again at
     /// the next keep-alive only, so a fail-closed drop here costs the body one beat; parking keeps the drop fail-closed
     /// (nothing is served un-attested) without that cost.
-    ///
-    /// Bounded: for each child the newest statement of each kind, so a charter and a marker of one child wait side by
-    /// side (the physics track's F8-15a; the step 1 plan's §3.118, G-CHARTER-FIRST).
-    pub(crate) parked_bodies: BTreeMap<RealmId, Vec<(BodyStmt, vd_core::UniverseTick)>>,
-    /// The parked Q2 relays, newest child-fence wins — drained exactly like the bodies. Since
-    /// look horizon slice 3 the parked tuple carries the sealed interior forward too, so a
-    /// first-roster race never silently drops a grandchild's picture.
-    pub(crate) parked_relays: BTreeMap<RealmId, (Fence, Vec<u8>, Vec<InteriorRelay>)>,
+    pub(crate) waiting: BTreeMap<RealmId, Waiting>,
+}
+
+/// The newest relayed batch about a child, as it came: the fence of the child's computer, the sealed statements and the
+/// sealed interior.
+pub(crate) type Relayed = (Fence, Vec<u8>, Vec<InteriorRelay>);
+
+/// ★ WHAT WAITS FOR THE ROSTER THAT NAMES ITS CHILD: for one child the newest statement of each kind, so a charter and a
+/// marker wait side by side (the physics track's F8-15a; the step 1 plan's §3.118, G-CHARTER-FIRST), and the newest
+/// relayed batch.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Waiting {
+    /// Each statement with the tick that its author made it at.
+    pub(crate) bodies: Vec<(BodyStmt, UniverseTick)>,
+    pub(crate) relay: Option<Relayed>,
+    /// The window's newest tick when the last of them came; none where the window had heard no level yet.
+    since: Option<UniverseTick>,
 }
 
 impl GatewayWindow {
@@ -61,9 +70,53 @@ impl GatewayWindow {
             scope,
             author,
             ingest: window::WindowIngest::default(),
-            parked_bodies: BTreeMap::new(),
-            parked_relays: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         }
+    }
+
+    /// Keep a statement about `child` until a roster names the child: the last one of each kind.
+    pub(crate) fn keep_body(&mut self, child: RealmId, stmt: BodyStmt, authored_at: UniverseTick) {
+        let kind = std::mem::discriminant(&stmt);
+        let waiting = self.waits_for(child);
+        waiting
+            .bodies
+            .retain(|(held, _)| std::mem::discriminant(held) != kind);
+        waiting.bodies.push((stmt, authored_at));
+    }
+
+    /// Keep a relayed batch about `child` until a roster names the child: the one of the newest fence, and of one fence
+    /// the last.
+    pub(crate) fn keep_relay(&mut self, child: RealmId, relay: Relayed) {
+        let waiting = self.waits_for(child);
+        let held = waiting.relay.as_ref();
+        if held.is_none_or(|(fence, ..)| !relay.0.is_stale_against(*fence)) {
+            waiting.relay = Some(relay);
+        }
+    }
+
+    /// What waits about `child`, to which one more statement comes now.
+    fn waits_for(&mut self, child: RealmId) -> &mut Waiting {
+        let waiting = self.waiting.entry(child).or_default();
+        waiting.since = self.ingest.newest();
+        waiting
+    }
+
+    /// ★ A STATEMENT WAITS NO LONGER THAN A LOOK LIVES (F8-15e part (g)), by the window's own clock
+    /// ([`window::WindowIngest::levels_ago`]): its author says it again at each beat for as long as it holds, so what is
+    /// older than `ttl` levels is about a child that nobody will name. What came before the first level has its age from
+    /// that level on. How many children it was about.
+    ///
+    /// **Example.** A ship flies out of a star system in the tick in which a pilot's window on that star system opens.
+    /// What the star system said of the ship waits for one and a half seconds, and not for the pilot's whole evening.
+    pub(crate) fn end_the_waits(&mut self, ttl: u64) -> u64 {
+        let clock = self.ingest.newest().zip(self.ingest.levels_ago(ttl));
+        let Some((newest, oldest)) = clock else {
+            return 0;
+        };
+        let before = self.waiting.len();
+        self.waiting
+            .retain(|_, waiting| *waiting.since.get_or_insert(newest) >= oldest);
+        (before - self.waiting.len()) as u64
     }
 
     /// The shard node this window was opened on — the head the gateway's OWN routing state named

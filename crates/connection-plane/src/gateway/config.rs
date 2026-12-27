@@ -17,6 +17,7 @@ use vd_core::NodeId;
 use vd_core::glam::DVec3;
 use vd_core::home::{HomeRegistry, StoredHome};
 use vd_core::worldgen::WorldRealms;
+use vd_sim::saga::{SagaTuning, derive_rows_life_ticks};
 use vd_wire::seams::transfer_control::PrepareReject;
 
 /// Gateway operational parameters — ONE reviewed struct, no inline literals.
@@ -39,6 +40,36 @@ pub struct TransportTuning {
     /// reliable-carrier-vs-durable-watermark redesign that removes this fragility is owed 1d/P3
     /// (D-8); until then keep this at [`Self::DEFAULT_MAX_BUFFERED_INPUTS`]-scale.
     pub max_buffered_inputs: usize,
+    /// How the gateway asks again where the things are that its players see.
+    pub asks: AskTuning,
+}
+
+/// ★ HOW A GATEWAY ASKS AGAIN (F8-15d and F8-15e, ruling PH83; the step 1 plan's §3.122 and §3.123): which computer holds a
+/// ground that a player sees, and which realm stands round a hull. Nobody tells a gateway each change for certain, so each
+/// beat asks for a share of them, going round by their names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskTuning {
+    /// In how many beats each of them has its turn.
+    pub turns: usize,
+    /// The most places of realms that one beat asks for in each of its three rounds: the driven realms, those of them
+    /// that no note named yet, and those that a player asks for. With more than `turns` times as many driven realms the
+    /// round takes longer: a thousand of them have their turn in 32 beats.
+    pub places_a_beat: usize,
+    /// For how many ticks the book of parents keeps a word that no chain names: the life of a hand-over's rows, so a
+    /// passenger whose hand-over began before the word still finds it.
+    pub place_life_ticks: u64,
+}
+
+impl AskTuning {
+    /// The pace of a gateway whose cluster runs its hand-overs by `saga`.
+    #[must_use]
+    pub fn derive(saga: &SagaTuning) -> AskTuning {
+        AskTuning {
+            turns: 10,
+            places_a_beat: 32,
+            place_life_ticks: u64::from(derive_rows_life_ticks(saga)),
+        }
+    }
 }
 
 impl TransportTuning {

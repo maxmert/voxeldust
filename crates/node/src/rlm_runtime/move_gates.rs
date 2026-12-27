@@ -18,10 +18,10 @@ use vd_sim::directory::DirectoryTuning;
 use vd_sim::io::mem::{MemHub, MemSpawner, MemStore};
 use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_wire::intershard::DemandVerb;
-use vd_wire::seams::directory::{AuthorityRef, CasOutcome};
+use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryOp};
 
 use super::*;
-use crate::orchestrator::{DirectoryRes, DynamicClockPeers};
+use crate::orchestrator::{DirectoryRes, DynamicClockPeers, OrchestratorStats, serve_directory};
 use crate::rlm_spawn::{
     Found, LaunchBackend, LaunchIntent, LaunchSpec, LaunchStore, LaunchWord, SpawnCore,
     SpawnTuning, Survivor,
@@ -60,34 +60,35 @@ pub(super) fn hull_in(above: &RealmCoord, n: u64) -> RealmCoord {
     above.child(level_of(hull(n)))
 }
 
+/// The key of the player `n`.
+fn player(n: u64) -> DirectoryKey {
+    DirectoryKey::Entity(EntityId::pack(EntityKind::Player, 1, n, 0))
+}
+
 /// A demand that comes in a tick: the lineage that its sender names, the word, and the sender's own tick.
 type Said<'a> = (&'a RealmCoord, DemandVerb, u64);
 
-/// The hand-overs that commit in this tick, as the saga runtime commits them: a hull, and the shard that takes its
-/// exterior key.
+/// The hand-overs that commit in this tick, as the saga runtime commits them: the key of the thing, and the shard that
+/// takes it.
 #[derive(Resource, Default)]
-struct Commits(Vec<(u64, NodeId)>);
+struct Commits(Vec<(DirectoryKey, NodeId)>);
 
-/// The saga runtime's part of the tick: each hull's exterior key goes to its new parent's shard.
+/// The saga runtime's part of the tick: each key goes to its new holder (a hull's exterior key to its new parent's
+/// shard).
 fn commit_crossings(
     clock: Res<ClockSample>,
     mut commits: ResMut<Commits>,
     mut dir: ResMut<DirectoryRes>,
 ) {
-    for (n, node) in std::mem::take(&mut commits.0) {
-        let fence = dir
-            .0
-            .head(exterior(n))
-            .expect("the hull has a parent")
-            .fence;
+    for (key, node) in std::mem::take(&mut commits.0) {
+        let fence = dir.0.head(key).expect("somebody holds it").fence;
         let to = AuthorityRef::Shard(node);
         assert_eq!(
-            dir.0
-                .commit_cas(exterior(n), fence, to, clock.universe_tick),
+            dir.0.commit_cas(key, fence, to, clock.universe_tick),
             CasOutcome::Won {
                 new_fence: fence.next()
             },
-            "(the crossing of hull {n} commits)"
+            "(the crossing of {key:?} commits)"
         );
     }
 }
@@ -96,6 +97,8 @@ fn commit_crossings(
 struct Rig {
     world: World,
     now: u64,
+    /// The keys whose heads somebody reads in the next tick, each with its reader (F8-15e).
+    reads: Vec<(NodeId, DirectoryKey)>,
 }
 
 impl Rig {
@@ -113,8 +116,13 @@ impl Rig {
         world.insert_resource(OutboundBox::default());
         world.insert_resource(crate::peer_book::PeerBook::default());
         world.insert_resource(Commits::default());
+        world.insert_resource(OrchestratorStats::default());
         world.insert_resource(rlm);
-        let mut rig = Rig { world, now: 100 };
+        let mut rig = Rig {
+            world,
+            now: 100,
+            reads: Vec::new(),
+        };
         let universe = galaxy().parent().expect("a galaxy has a parent");
         rig.hold(universe.lowered(), UNIVERSE);
         rig.hold(galaxy().lowered(), GALAXY);
@@ -156,7 +164,21 @@ impl Rig {
 
     /// The hull `n` crosses in the next tick: its new parent's shard is `node`.
     fn cross(&mut self, n: u64, node: NodeId) {
-        self.world.resource_mut::<Commits>().0.push((n, node));
+        let mut commits = self.world.resource_mut::<Commits>();
+        commits.0.push((exterior(n), node));
+    }
+
+    /// The player `n` is in the realm of the shard `node` (F8-15e).
+    fn put(&mut self, n: u64, node: NodeId) {
+        let shard = AuthorityRef::Shard(node);
+        let _ = self
+            .dir()
+            .grant(player(n), shard, Fence(1), UniverseTick(0));
+    }
+
+    /// In the next tick `reader` reads the head of `key`.
+    fn read(&mut self, reader: NodeId, key: DirectoryKey) {
+        self.reads.push((reader, key));
     }
 
     /// One tick of the orchestrator with the demands `said` in its inbox. Returns the notes that it sent, each with its
@@ -178,11 +200,20 @@ impl Rig {
             .expect("encode")
             .into(),
         });
-        self.world.resource_mut::<InboundBox>().0 = demands.collect();
+        let reads = std::mem::take(&mut self.reads).into_iter();
+        let reads = reads.map(|(from, key)| Inbound::Wire {
+            from,
+            class: MsgClass::Saga,
+            bytes: postcard::to_allocvec(&InterShardFlow::Directory(DirectoryOp::HeadRead { key }))
+                .expect("encode")
+                .into(),
+        });
+        self.world.resource_mut::<InboundBox>().0 = demands.chain(reads).collect();
         let mut tick = vd_sim::schedule::tick_schedule();
         tick.add_systems(
             (
                 record_realm_demands,
+                serve_directory,
                 commit_crossings,
                 reconcile_realm_lifecycle,
                 send_launcher_orders,
@@ -236,15 +267,217 @@ impl Rig {
 fn told(child: &RealmCoord, parent: NodeId, at: u64) -> Vec<(NodeId, ExteriorMoved)> {
     GATEWAYS
         .into_iter()
-        .map(|gateway| {
-            let note = ExteriorMoved {
-                child: child.clone(),
-                parent_node: parent,
-                at: UniverseTick(at),
-            };
-            (gateway, note)
-        })
+        .map(|gateway| told_to(gateway, child, parent, at))
         .collect()
+}
+
+/// The same note, as `gateway` hears it.
+fn told_to(
+    gateway: NodeId,
+    child: &RealmCoord,
+    parent: NodeId,
+    at: u64,
+) -> (NodeId, ExteriorMoved) {
+    let note = ExteriorMoved {
+        child: child.clone(),
+        parent_node: parent,
+        at: UniverseTick(at),
+    };
+    (gateway, note)
+}
+
+/// ★ GATE G-PLACE-ASKED (F8-15e; ruling PH83; the step 1 plan's §3.123 item 4; written before its run): A GATEWAY THAT
+/// READS THE EXTERIOR KEY OF A HULL HEARS WHERE THE HULL STANDS, by the note of a crossing, dated with the tick of the
+/// answer. A ship stands in System 7 with a small ship in its bay. Required, exact, at each step:
+/// 1. one gateway asks for the ship: it alone hears `System 7 / ship`, once, and a tick with no question brings nothing;
+/// 2. both gateways ask for the small ship, one of them twice: each hears the whole path once;
+/// 3. a shard that reads the same key, and a gateway that reads the key of a realm that nothing drives, hear no note;
+/// 4. the ship flies into the galaxy in the tick of a question: every gateway hears the crossing's note, and the answer
+///    names the galaxy too, never the star system that the ship just left;
+/// 5. a ship that nobody holds, and one whose parent's place the directory does not name yet, bring no note and are
+///    counted; when the place is known, the next question is answered.
+///
+/// PREDICTED on the code before F8-15e: FAILS at step 1 (the head alone comes back, and it names a shard).
+///
+/// **Example.** The cable between the orchestrator and one gateway is cut while the ship leaves System 7. The pilot at
+/// that gateway sees System 7 round the ship, until the gateway asks, hears `galaxy / ship` and shows the galaxy.
+#[test]
+fn g_place_asked_a_gateway_that_reads_an_exterior_key_hears_the_place() {
+    let (mut rig, _) = armed();
+    let [first, second] = GATEWAYS;
+    let (planets, wild) = (NodeId(107), NodeId(108));
+    rig.hold(system(7).lowered(), planets);
+    rig.hold(hull(1), NodeId(201));
+    rig.hold(hull(2), NodeId(202));
+    rig.stand(1, planets);
+    rig.stand(2, NodeId(201));
+    let (ship, small) = (hull_in(&system(7), 1), hull_in(&hull_in(&system(7), 1), 2));
+    let rows: [Said<'_>; 5] = [
+        (&galaxy(), DemandVerb::KeepAlive, 101),
+        (&system(7), DemandVerb::KeepAlive, 101),
+        (&system(8), DemandVerb::KeepAlive, 101),
+        (&ship, DemandVerb::KeepAlive, 101),
+        (&small, DemandVerb::KeepAlive, 101),
+    ];
+    let _ = rig.tick(&rows);
+    let counts = |rig: &Rig| (rig.rlm().places_told, rig.rlm().places_unknown);
+
+    rig.read(first, exterior(1));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(first, &ship, planets, rig.now)],
+        "(1) the ship's place, to the gateway that asked"
+    );
+    assert_eq!(rig.tick(&[]), [], "(1) one answer to one question");
+
+    for reader in [first, second, first] {
+        rig.read(reader, exterior(2));
+    }
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        told(&small, NodeId(201), rig.now),
+        "(2) the small ship's whole path, once to each gateway"
+    );
+    assert_eq!(counts(&rig), (3, 0));
+
+    rig.read(NodeId(201), exterior(2));
+    rig.read(first, DirectoryKey::Realm(system(7).lowered()));
+    assert_eq!(rig.tick(&[]), [], "(3) no note for these two");
+
+    rig.cross(1, GALAXY);
+    rig.read(second, exterior(1));
+    let heard = rig.tick(&[]);
+    let there = hull_in(&galaxy(), 1);
+    let mut both = told(&there, GALAXY, rig.now);
+    both.push(told_to(second, &there, GALAXY, rig.now));
+    assert_eq!(heard, both, "(4) the crossing's note, and the same answer");
+    assert_eq!(counts(&rig), (4, 0));
+
+    rig.stand(3, wild);
+    rig.read(first, exterior(3));
+    rig.read(first, exterior(4));
+    assert_eq!(rig.tick(&[]), [], "(5) no place to tell");
+    assert_eq!(counts(&rig), (4, 2));
+    rig.hold(system(8).lowered(), wild);
+    rig.read(first, exterior(3));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(first, &hull_in(&system(8), 3), wild, rig.now)],
+        "(5) the place is known now"
+    );
+    assert_eq!(counts(&rig), (5, 2));
+}
+
+/// ★ GATE G-PLACE-PLAYER (F8-15e; ruling PH83; the step 1 plan's §3.123 item 4; written before its run): A GATEWAY THAT
+/// READS THE KEY OF A PLAYER HEARS WHERE THE PLAYER'S REALM STANDS, also where nothing drives that realm. Required, exact,
+/// at each step:
+/// 1. a player in System 8: the gateway that asks hears `Universe / Galaxy 1 / System 8` and the galaxy's shard, once;
+/// 2. a player in a small ship in the bay of a ship in System 7: the whole path, and the shard of the ship;
+/// 3. the first player's hand-over into the galaxy commits in the tick of the question: the answer names the galaxy;
+/// 4. a shard that reads the key hears no note;
+/// 5. a player whom nobody holds, one whose shard holds no realm, one whose shard holds two, and one in a star system
+///    round which no shard holds the galaxy bring no note and are counted.
+///
+/// PREDICTED on the text before the cure: FAILS at step 1, the head alone comes back.
+///
+/// **Example.** A pilot arrives at a far star, and this gateway never heard of the star. It asks where the pilot is, and
+/// hears that the pilot is in System 8, and System 8 in Galaxy 1.
+#[test]
+fn g_place_player_a_gateway_that_reads_a_players_key_hears_where_its_realm_stands() {
+    let (mut rig, _) = armed();
+    let [first, second] = GATEWAYS;
+    let (near, far) = (NodeId(107), NodeId(108));
+    rig.hold(system(7).lowered(), near);
+    rig.hold(system(8).lowered(), far);
+    rig.hold(hull(1), NodeId(201));
+    rig.hold(hull(2), NodeId(202));
+    rig.stand(1, near);
+    rig.stand(2, NodeId(201));
+    rig.put(1, far);
+    rig.put(2, NodeId(202));
+    let small = hull_in(&hull_in(&system(7), 1), 2);
+    let rows: [Said<'_>; 6] = [
+        (&galaxy(), DemandVerb::KeepAlive, 101),
+        (&system(7), DemandVerb::KeepAlive, 101),
+        (&system(8), DemandVerb::KeepAlive, 101),
+        (&system(10), DemandVerb::KeepAlive, 101),
+        (&system(11), DemandVerb::KeepAlive, 101),
+        (&small, DemandVerb::KeepAlive, 101),
+    ];
+    let _ = rig.tick(&rows);
+    let counts = |rig: &Rig| (rig.rlm().places_told, rig.rlm().places_unknown);
+
+    rig.read(first, player(1));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(first, &system(8), GALAXY, rig.now)],
+        "(1) the star system's place, to the gateway that asked"
+    );
+    assert_eq!(rig.tick(&[]), [], "(1) one answer to one question");
+
+    rig.read(second, player(2));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(second, &small, NodeId(201), rig.now)],
+        "(2) the small ship's whole path"
+    );
+
+    let mut commits = rig.world.resource_mut::<Commits>();
+    commits.0.push((player(1), GALAXY));
+    rig.read(first, player(1));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(first, &galaxy(), UNIVERSE, rig.now)],
+        "(3) where the player is after this tick's commits"
+    );
+
+    rig.read(near, player(2));
+    assert_eq!(rig.tick(&[]), [], "(4) a shard hears the head alone");
+    assert_eq!(counts(&rig), (3, 0));
+
+    let (lonely, anchor) = (NodeId(110), NodeId(111));
+    rig.put(3, lonely);
+    rig.put(4, anchor);
+    rig.hold(system(10).lowered(), anchor);
+    rig.hold(system(11).lowered(), anchor);
+    for n in [3, 4, 5] {
+        rig.read(first, player(n));
+    }
+    assert_eq!(rig.tick(&[]), [], "(5) no place to tell");
+    assert_eq!(counts(&rig), (3, 3));
+    let galaxys = DirectoryKey::Realm(galaxy().lowered());
+    let _ = rig.dir().revoke(galaxys, Fence(1));
+    rig.put(6, far);
+    rig.read(first, player(6));
+    let heard = rig.tick(&[]);
+    assert_eq!(heard, [], "(5) no shard holds the galaxy");
+    assert_eq!(counts(&rig), (3, 4));
+}
+
+/// ★ GATE G-PLACE-ASKED, WITH NO LAUNCHER (F8-15e; written before its run): the answers come at each tick, also from a
+/// realm manager whose sweep is inert, because a cluster of fixed computers has pilots too.
+#[test]
+fn g_place_asked_an_inert_realm_manager_answers_too() {
+    let launcher = MemSpawner::new(MemHub::new(), NodeId(1000), 8);
+    let rlm = RlmReconcilerRes::new(RlmTuning::default(), Box::new(launcher));
+    let mut rig = Rig::new(rlm, DirectoryCore::new(DirectoryTuning::default()));
+    rig.hold(system(7).lowered(), NodeId(107));
+    rig.stand(1, NodeId(107));
+    let ship = hull_in(&system(7), 1);
+    let _ = rig.tick(&[(&ship, DemandVerb::KeepAlive, 101)]);
+    rig.read(GATEWAYS[1], exterior(1));
+    let heard = rig.tick(&[]);
+    assert_eq!(
+        heard,
+        [told_to(GATEWAYS[1], &ship, NodeId(107), rig.now)],
+        "the ship's place, to the gateway that asked"
+    );
 }
 
 /// A budget with short times, so a realm stops in a few ticks.

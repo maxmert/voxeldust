@@ -17,6 +17,7 @@ use super::{
 use crate::tickets;
 use crate::window;
 use arc_swap::ArcSwap;
+use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -24,7 +25,7 @@ use vd_core::pose::RealmId;
 use vd_core::{EntityId, Fence, NodeId, SessionId, TickId};
 use vd_sim::io::MsgClass;
 use vd_sim::io::PeerResetCause;
-use vd_sim::runtime::{NodeIdentity, OutboundBox};
+use vd_sim::runtime::{LostWord, LostWords, NodeIdentity, OutboundBox};
 use vd_wire::channels::{ClientControlMsg, ServerControlMsg, SubId, WorldHalf};
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp};
 use vd_wire::session_flow::{
@@ -174,9 +175,9 @@ pub(crate) fn on_client_control(
                     transfer: None,
                     earlier: Vec::new(),
                     subs: BTreeMap::new(),
-                    // THE WINDOW LANE (Slice B): no home yet ⇒ no lineage and an empty shadow
+                    // THE WINDOW LANE (Slice B): no home yet ⇒ the player stands in no realm, and an empty shadow
                     // scene — both fill strictly downstream (the descent / the attach frame).
-                    lineage: Vec::new(),
+                    realm: None,
                     shadow: window::ShadowScene::default(),
                     hot: Arc::new(SessionHot {
                         route: ArcSwap::from_pointee(RouteSnapshot {
@@ -341,6 +342,51 @@ pub(crate) fn on_peer_gone(
     }
     end_session_of(node, config, sessions, outbox);
     outbox.forget_peer(node);
+}
+
+/// Why a client is logged out that lost a word, as the player reads it ([`end_sessions_that_lost_a_word`]).
+fn why_a_word_is_lost(loss: LostWord) -> &'static str {
+    match loss {
+        LostWord::LineTooSlow => "the connection could not keep up with the game",
+        LostWord::TooLong => "a message of the game was too long for the connection",
+    }
+}
+
+/// ★ A CLIENT THAT LOST A WORD IS LOGGED OUT, AND IT HEARS WHY (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3
+/// (e)): so many words waited for its line that the node's last flush dropped one of them, or a word was longer than any
+/// frame ([`LostWords`]). A word is said once, so from there on the client could draw a wrong picture for good. Its
+/// session ends as a `Bye` ends it, what waited for it goes, and the reason goes to it as soon as its line takes it. The
+/// player logs in again.
+///
+/// It stands before the inbound pass: where the client's connection ended in the same tick and its next program logs
+/// in, the end of the connection drops the reason too, and the new login begins with nothing before it. A computer of
+/// the cluster that lost a word holds no session, and nothing is done here.
+///
+/// **Example.** A player sits in a tunnel for minutes, with a line that carries almost nothing. The word that a hull
+/// took the player on board is the oldest that waits, and it goes. Before, the player came out of the tunnel and saw
+/// the star system from outside the hull until the next login. Now the player reads that the connection was too slow.
+pub(crate) fn end_sessions_that_lost_a_word(
+    config: Res<GatewayConfig>,
+    lost: Res<LostWords>,
+    mut sessions: ResMut<GatewaySessions>,
+    mut stats: ResMut<GatewayStats>,
+    mut outbox: ResMut<OutboundBox>,
+) {
+    for (client, loss) in &lost.0 {
+        if !end_session_of(*client, &config, &mut sessions, &mut outbox) {
+            continue;
+        }
+        stats.sessions_closed_slow_line += u64::from(*loss == LostWord::LineTooSlow);
+        stats.sessions_closed_long_word += u64::from(*loss == LostWord::TooLong);
+        let reason = why_a_word_is_lost(*loss).to_owned();
+        tracing::warn!(
+            client = client.0,
+            reason,
+            "a client lost a word of the game: its session ends, and the client is told why (F8-15e)"
+        );
+        outbox.forget_peer(*client);
+        push_control(&mut outbox, *client, &ServerControlMsg::Close { reason });
+    }
 }
 
 /// End the session `client` holds: drop it from both maps and both runtime indexes, release its

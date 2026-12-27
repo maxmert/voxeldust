@@ -152,12 +152,13 @@ pub struct GatewayView {
     pub shard_rosters_applied: u64,
     /// Rosters refused as older than the one held (a redelivery on a re-driven lane is expected).
     pub shard_roster_stale: u64,
-    /// `ExteriorMoved` statements applied (the ruler switch, slice 5): a realm on some chain moved house.
+    /// `ExteriorMoved` statements taken (the ruler switch, slice 5; F8-15e): the orchestrator's note after a crossing, and
+    /// its answers to the gateway's own questions.
     pub exterior_moves_applied: u64,
     /// `ExteriorMoved` statements refused as older than the one held for that child.
     pub exterior_moves_stale: u64,
-    /// Session chains spliced by an applied statement — the sessions aboard the moved realm.
-    pub exterior_moves_sessions_spliced: u64,
+    /// The statements taken that gave the realm another parent.
+    pub exterior_moves_new_parent: u64,
     /// Heads of a player that moved its session's route (F4: a re-home gave the player a new holder).
     pub player_heads_applied: u64,
     /// Heads of a player that moved nothing (an older fence, no session here, a hand-over before its commit).
@@ -232,7 +233,7 @@ pub struct GatewayView {
     /// level of a held chain (`u64::MAX` for an empty hop ring). Wider than the ring span ⇒ no
     /// common tick ⇒ the fold never covers that hop.
     pub window_chain_stamp_gap_max: u64,
-    /// A static attach onto a realm the seeded forest does not name: a one-realm chain, counted.
+    /// An attach onto a realm whose parent this gateway has not heard yet, counted.
     pub attach_lineage_unresolved: u64,
     /// Slice B — strata held at last composed poses (per stratum per tick — §2.6.4).
     pub window_compose_hold_ticks: u64,
@@ -322,8 +323,8 @@ pub struct GatewayView {
     /// C5 split (look_horizon.md slice 0) — the chain descent below a relaying stratum could
     /// not be rebuilt at the fold's tick.
     pub window_relay_descent_refused: u64,
-    /// C5 split — a relayed child with no ring level at-or-before the fold's tick
-    /// (G-RELAY-STAMP asserts 0 over a process flight — the D-WINDOW-6(2) discharge).
+    /// C5 split — a relayed child with no ring level at-or-before the fold's tick: its oldest one stood in
+    /// (G-RELAY-STAMP bounds it by the windows that opened).
     pub window_relay_stamp_missing: u64,
     /// C5 split — a member child missing from the stratum author's own level at the fold's tick.
     pub window_relay_unrostered: u64,
@@ -775,7 +776,7 @@ mod tests {
                 shard_roster_stale: 28,
                 exterior_moves_applied: 401,
                 exterior_moves_stale: 402,
-                exterior_moves_sessions_spliced: 403,
+                exterior_moves_new_parent: 403,
                 player_heads_applied: 404,
                 player_heads_idle: 405,
                 former_holder_words_refused: 406,
