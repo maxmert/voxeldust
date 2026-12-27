@@ -184,6 +184,10 @@ pub struct RealmRegions {
     /// its boot and at each adoption). Example: a boot plants 300 parked ships, and the first pass asks for their
     /// leases.
     new_built: BTreeSet<RealmId>,
+    /// ★ F8-15d: the children that left this forest, and did not come back, since the last pass of the stand took their
+    /// names. Example: a hull flies out of the home planet's realm, and in the next tick the realm lets go of the
+    /// ground under its last berth.
+    left: BTreeSet<RealmId>,
     /// Bumped on every change to the child roster (an adoption, a release, a re-parenting, the
     /// movers named), so a reader that remembers an answer about the children knows when it is stale.
     /// Drawn from ONE process-wide counter, so a table built later never repeats an earlier table's
@@ -366,6 +370,7 @@ impl RealmRegions {
             // plant a forest without naming a realm are exactly the pre-index behaviour).
             unindexed: unindexed_at_start,
             new_built: built_at_start.clone(),
+            left: BTreeSet::new(),
             built_children: built_at_start,
             roster_generation: next_roster_generation(),
             own_realm: None,
@@ -845,6 +850,7 @@ impl RealmRegions {
         let ix = self.regions.len();
         let realm = region.realm;
         self.regions.push(region);
+        self.left.remove(&realm);
         self.ix_of.insert(realm, ix);
         self.children_of.entry(own).or_default().insert(ix);
         let depth = depth_of(&self.regions, &self.ix_of, realm);
@@ -965,6 +971,7 @@ impl RealmRegions {
         self.unindexed.retain(|r| *r != realm);
         self.built_children.remove(&realm);
         self.new_built.remove(&realm);
+        self.left.insert(realm);
         // The leaving row's own radial entry, by its own distance — never a walk of the list (SL9).
         let tier = parent
             .map_or(self.root_frame(), |p| self.own_frame(p))
@@ -1111,6 +1118,11 @@ impl RealmRegions {
     /// last call; each name is given once.
     pub(crate) fn take_new_built(&mut self) -> BTreeSet<RealmId> {
         std::mem::take(&mut self.new_built)
+    }
+
+    /// ★ F8-15d: the children that left this forest, and did not come back, since the last call; each name once.
+    pub(crate) fn take_left(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.left)
     }
 
     /// ★ F8-13: whether this forest took `child` in and no pass took its name yet (the harness's check reads it).

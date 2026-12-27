@@ -177,7 +177,9 @@ pub(crate) fn readvance_dots(
         // freshness this system exists for (a parked ship measured against a moving world) is not
         // lost: a latched dot's re-decisions are suppressed anyway (the latch's Occupied arm), and
         // the flush re-validation measures the CONVERTED pose in the destination's own band.
-        if in_flight.0.contains_key(&dot.entity) {
+        // ★ A WALKER THAT WAITS FOR ITS GROUND KEEPS ITS STAMP TOO (F8-15d, rule W): its place speaks at that tick, so
+        // the frame, a flush and its own next steps read a true record, and it takes the ticks that it missed.
+        if in_flight.0.contains_key(&dot.entity) | dot.waits_for_ground() {
             continue;
         }
         // `saturating_sub` is monotonic-forward-only (a backward target yields dt = 0), accel is ZERO (empty space through P4). ★ ONE STEP LENGTH (S1.4): the
@@ -211,6 +213,9 @@ pub(crate) fn readvance_dots(
 /// hand-over, in the order of the hand-overs and of the things in each, so each batch's items and the batches' order are
 /// the ones that the older pass over every moving copy gave. With nothing that waits it reads nothing. Example: 10 000
 /// shells fly in System 7 and one waits to leave: the emit reads that one.
+///
+/// ★ A COPY THAT WAITS FOR ITS GROUND LEAVES WHEN IT HAS ITS STEPS (F8-15d, rule W; the step 1 plan's §3.122): its
+/// record speaks at an older tick, so it stays in its tier for the next tick's emit, counted (`hand_overs_waited`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_transient_batch(
     config: Res<StubConfig>,
@@ -238,6 +243,10 @@ pub(crate) fn emit_transient_batch(
         .filter_map(|(_, entity)| moving.get(&entity).and_then(|copy| leaving(entity, copy)))
         .collect();
     for item in leaving {
+        if moving.waits_for_ground(&item.entity) {
+            stats.hand_overs_waited += 1;
+            continue;
+        }
         // ★ E-1: the batch ships whether its thing does or not.
         let group = batches
             .entry(item.batch)
@@ -968,6 +977,12 @@ fn re_ship_items(
         spend_id(re_solicit, config.realm, src_realm_fence, owned);
         return Some(Vec::new());
     };
+    // ★ A THING THAT WAITS FOR ITS GROUND SHIPS NOTHING NOW (F8-15d, rule W): its record speaks at an older tick. The
+    // copy stays as it is, and the orchestrator asks again.
+    if owned.0.waits_for_ground(&entity) {
+        stats.hand_overs_waited += 1;
+        return None;
+    }
     // ★ THE END OF R1's WAIT ((bbbb), candidate (a); slice 2's part 2d): a copy that the hand-over shipped converts with
     // no exit or entry re-check; a `Crossing` copy keeps both, as the emit does.
     let pose = flush_pose_for_dest(

@@ -6,6 +6,7 @@
 
 pub mod coast;
 pub mod frame_fixture;
+pub mod ground_rig;
 pub mod rigs;
 
 use std::collections::{BTreeMap, BTreeSet};

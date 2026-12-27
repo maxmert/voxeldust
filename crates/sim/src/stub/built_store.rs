@@ -18,6 +18,7 @@
 //!
 //! The keyspace is the established shape: one flat table, one prefix byte per family, `scan(prefix)`
 //! reads a family whole. Tags are APPEND-ONLY, and tag 0 belongs to the file's own label.
+use super::stand::Patch;
 use vd_core::built::{Berth, BlueprintId, BuiltBody, BuiltFacts};
 use vd_core::entity_kind::SchemaId;
 use vd_core::fence::Fence;
@@ -209,8 +210,10 @@ mod rest_tags {
     pub const POSE: u16 = 2;
     /// The id of the hand-over that began its stay here.
     pub const STAY: u16 = 3;
-    /// The patches of ground under it (the wake's lookup).
+    /// The patches of ground under it (the wake's lookup): their ids.
     pub const PATCHES: u16 = 4;
+    /// ★ The words of those patches' ground, in the same order (F8-15d). A row that was written before them has none.
+    pub const WORDS: u16 = 5;
 }
 
 /// The artifact rows' tags — their own numbering, one schema each, append-only.
@@ -249,7 +252,7 @@ mod art {
 
 /// ★ WHICH FORM OF A FINE TILE a row holds (B2): the raw solve, kept for a neighbour solved later, the finished tile,
 /// shipped, or (B215 step 2) the finished tile's far copies alone — its coarse levels, kept by the advance calculation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FineForm {
     Raw,
     Finished,
@@ -263,7 +266,7 @@ pub enum FineForm {
 /// ★ A FINE TILE's place in the store (B2): its form, the INPUT WORD it was solved from (the artifact's digest and the
 /// generator's fine version folded, so a world change never serves an old tile — the way-in design §4.2), its level, its
 /// face and its index on the face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FineAt {
     pub form: FineForm,
     pub input: u64,
@@ -405,6 +408,37 @@ pub fn read_fine_record(
             ));
         }
         out.extend_from_slice(&part.bytes);
+    }
+    Ok(Some(out))
+}
+
+/// ★ THE BYTES `from` UP TO `to` OF ONE FINE TILE's record, read from the part rows that hold them and no other
+/// (F8-15d; the step 1 plan's §3.122): a forest's plants are 4 MB, and they go to the wire part by part. `Ok(None)`
+/// where the record has no such row, `Ok` of no bytes where none is asked.
+///
+/// # Errors
+/// A part row does not decode, or it holds fewer bytes than the record's end asks of it.
+pub fn read_fine_span(
+    store: &dyn crate::io::Store,
+    at: &FineAt,
+    (from, to): (usize, usize),
+) -> Result<Option<Vec<u8>>, String> {
+    let mut out = Vec::with_capacity(to.saturating_sub(from));
+    while from + out.len() < to {
+        let next = from + out.len();
+        let part = next / FINE_PART_BYTES;
+        let Some(row) = store.get(&fine_part_key(at, part as u32)) else {
+            return Ok(None);
+        };
+        let bytes = decode_fine_part(&row)?.bytes;
+        let first = part * FINE_PART_BYTES;
+        let Some(here) = bytes.get(next - first..(to - first).min(FINE_PART_BYTES)) else {
+            return Err(format!(
+                "a stored fine tile's part {part} holds {} bytes, short of {to}",
+                bytes.len()
+            ));
+        };
+        out.extend_from_slice(here);
     }
     Ok(Some(out))
 }
@@ -978,15 +1012,16 @@ fn optional_field<T: serde::de::DeserializeOwned>(
 /// ★ A LOOSE THING AT REST AS ITS ROW HOLDS IT (ruling PH52; the step 1 plan's §3.83 item 3). A row is a thing at
 /// rest, held and settled, so its tier and its anchor fence are not stored: a boot anchors it at its own lease.
 ///
-/// **Example.** A crate rests on the home planet's plain over patch 1 at tick 1 000, in the stay that began when it
-/// was made there: its row holds its id, its pose stamped at tick 1 000 with its velocity nought, the genesis stay and
-/// `[1]`.
+/// **Example.** A crate rests on the home planet's plain over patch 1 at tick 1 000, in the stay that began when it was
+/// made there: its row holds its id, its pose stamped at tick 1 000 with its velocity nought, the genesis stay and
+/// patch 1 with the word of its tile. A year later the shard boots with a newer world: the tile's word is another one,
+/// and the crate wakes when the tile comes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredRest {
     pub thing: EntityId,
     pub pose: StampedPose,
     pub stay: TransferId,
-    pub patches: Vec<u64>,
+    pub patches: Vec<Patch>,
 }
 
 /// The key of one thing's row: the family tag, then the thing's id.
@@ -1006,11 +1041,14 @@ pub fn rest_prefix() -> Vec<u8> {
 /// A thing at rest, framed.
 #[must_use]
 pub fn encode_rest(row: &StoredRest) -> Vec<u8> {
+    let ids: Vec<u64> = row.patches.iter().map(|patch| patch.id).collect();
+    let words: Vec<u64> = row.patches.iter().map(|patch| patch.word).collect();
     TlvWriter::new(REST_SCHEMA)
         .required(rest_tags::THING, &row.thing)
         .and_then(|w| w.required(rest_tags::POSE, &row.pose))
         .and_then(|w| w.required(rest_tags::STAY, &row.stay))
-        .and_then(|w| w.required(rest_tags::PATCHES, &row.patches))
+        .and_then(|w| w.required(rest_tags::PATCHES, &ids))
+        .and_then(|w| w.required(rest_tags::WORDS, &words))
         .expect("a thing at rest's fields are small and encode infallibly")
         .finish()
 }
@@ -1023,11 +1061,24 @@ pub fn encode_rest(row: &StoredRest) -> Vec<u8> {
 pub fn decode_rest(bytes: &[u8]) -> Result<StoredRest, String> {
     let r = TlvReader::parse(REST_SCHEMA, bytes)
         .map_err(|e| format!("a stored thing at rest does not decode: {e}"))?;
+    let ids: Vec<u64> = field(&r, rest_tags::PATCHES, "patches")?;
+    // ★ ABSENT IN A ROW WRITTEN BEFORE THE WORDS: the thing then rests on a ground that nobody knows, and wakes once
+    // when a ground comes there.
+    let words: Vec<u64> = optional_field(&r, rest_tags::WORDS, "words")?
+        .unwrap_or_else(|| vec![Patch::UNKNOWN; ids.len()]);
+    if words.len() != ids.len() {
+        return Err(format!(
+            "a stored thing at rest has {} words for {} patches",
+            words.len(),
+            ids.len()
+        ));
+    }
+    let patches = ids.into_iter().zip(words);
     Ok(StoredRest {
         thing: field(&r, rest_tags::THING, "thing")?,
         pose: field(&r, rest_tags::POSE, "pose")?,
         stay: field(&r, rest_tags::STAY, "stay")?,
-        patches: field(&r, rest_tags::PATCHES, "patches")?,
+        patches: patches.map(|(id, word)| Patch { id, word }).collect(),
     })
 }
 
@@ -1280,7 +1331,9 @@ mod tests {
     /// are refused by name, never defaulted.
     #[test]
     fn a_thing_at_rest_round_trips_and_a_broken_row_is_refused_by_name() {
-        use super::{StoredRest, decode_rest, encode_rest, rest_key, rest_prefix, rest_tags};
+        use super::{
+            Patch, StoredRest, decode_rest, encode_rest, rest_key, rest_prefix, rest_tags,
+        };
         use vd_core::entity_kind::EntityKind;
         let row = StoredRest {
             thing: vd_core::EntityId::pack(EntityKind::Debris, 1, 7, 3),
@@ -1290,8 +1343,9 @@ mod tests {
                 vd_core::UniverseTick(1_000),
             ),
             stay: vd_core::TransferId(0xB7),
-            patches: vec![1, 9],
+            patches: vec![Patch { id: 1, word: 0xA1 }, Patch { id: 9, word: 0 }],
         };
+        let (ids, words) = (vec![1_u64, 9], vec![0xA1_u64, 0]);
         let bytes = encode_rest(&row);
         assert_eq!(
             decode_rest(&bytes),
@@ -1334,12 +1388,45 @@ mod tests {
             let w = if missing == rest_tags::PATCHES {
                 w
             } else {
-                w.required(rest_tags::PATCHES, &row.patches)
-                    .expect("a field")
+                w.required(rest_tags::PATCHES, &ids).expect("a field")
             };
             let err = decode_rest(&w.finish()).expect_err("a row without a field is refused");
             assert!(err.contains(name), "{name}: {err}");
         }
+        // ★ THE WORDS (F8-15d): a row written before them reads back whole, its ground unknown; a row whose words are
+        // not as many as its patches, or no words at all, is refused by name.
+        let written = || {
+            vd_core::tlv::TlvWriter::new(super::REST_SCHEMA)
+                .required(rest_tags::THING, &row.thing)
+                .and_then(|w| w.required(rest_tags::POSE, &row.pose))
+                .and_then(|w| w.required(rest_tags::STAY, &row.stay))
+                .and_then(|w| w.required(rest_tags::PATCHES, &ids))
+                .expect("the older fields")
+        };
+        let unknown = |id: u64| Patch {
+            id,
+            word: Patch::UNKNOWN,
+        };
+        let older = StoredRest {
+            patches: vec![unknown(1), unknown(9)],
+            ..row.clone()
+        };
+        assert_eq!(decode_rest(&written().finish()), Ok(older));
+        let with = |bad: &dyn Fn() -> vd_core::tlv::TlvWriter| decode_rest(&bad().finish());
+        let short = with(&|| {
+            let w = written().required(rest_tags::WORDS, &words[..1].to_vec());
+            w.expect("a field")
+        });
+        assert_eq!(
+            short,
+            Err("a stored thing at rest has 1 words for 2 patches".to_owned())
+        );
+        let broken = with(&|| {
+            written()
+                .required(rest_tags::WORDS, &0xFFu8)
+                .expect("a field")
+        });
+        assert!(broken.expect_err("no words").contains("words"));
     }
 
     #[test]
@@ -1515,7 +1602,7 @@ mod tests {
             encode_fine_part,
         };
         use super::{
-            delete_fine_record, fine_part_key, fine_tile_prefix, read_fine_record,
+            delete_fine_record, fine_part_key, fine_tile_prefix, read_fine_record, read_fine_span,
             write_fine_record,
         };
         use crate::io::Store;
@@ -1538,8 +1625,27 @@ mod tests {
             .map(|k| (k % 251) as u8)
             .collect();
         assert_eq!(write_fine_record(&mut store, &at, &record), 3);
+        assert_eq!(read_fine_span(&store, &at, (0, 1)), Ok(None));
         store.commit();
-        assert_eq!(read_fine_record(&store, &at), Ok(Some(record)));
+        assert_eq!(read_fine_record(&store, &at), Ok(Some(record.clone())));
+        // ★ Some of its bytes (F8-15d): each span as the record has it, inside one part, over two and over three; no
+        // bytes where none are asked; nothing where its first part does not stand; a refusal where a later part is
+        // short of the span.
+        let spans = [
+            (0, 1),
+            (FINE_PART_BYTES - 1, FINE_PART_BYTES + 1),
+            (5, record.len()),
+            (2 * FINE_PART_BYTES, record.len()),
+            (7, 7),
+        ];
+        for (from, to) in spans {
+            let span = read_fine_span(&store, &at, (from, to));
+            assert_eq!(span, Ok(Some(record[from..to].to_vec())), "{from}..{to}");
+        }
+        let past = read_fine_span(&store, &at, (0, record.len() + 1));
+        assert!(past.expect_err("past the end").contains("short of"));
+        let far = (4 * FINE_PART_BYTES, 4 * FINE_PART_BYTES + 1);
+        assert_eq!(read_fine_span(&store, &at, far), Ok(None));
         assert_eq!(read_fine_record(&store, &raw), Ok(None));
         assert_eq!(read_fine_record(&store, &other), Ok(None));
         assert_ne!(fine_tile_prefix(&raw)[0], fine_tile_prefix(&at)[0]);

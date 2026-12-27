@@ -22,6 +22,7 @@ pub mod l1;
 pub mod l2;
 pub mod l3;
 pub mod level;
+pub mod place;
 pub mod points;
 pub mod read;
 pub mod refine;

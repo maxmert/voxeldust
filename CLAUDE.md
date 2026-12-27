@@ -1406,6 +1406,47 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ground waits for that too (PH22; about eight minutes in one start); THE EIGHT OLD BUILD FOLDERS DELETED (about 200
     GB free); NO WORD for F8-15d's commit; owed: HR5's coverage, the cluster gates; NEXT: F8-15d's port onto this text
     (§3.122).
+    ★ PH83's BUILD, F8-15d (2026-12-23; the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's word; no
+    new arm, field or minor): A PLANET'S GROUND IS SERVED BY PLACES AND NOT BY PLAYERS ((nnnnnnnnnn) CURED; measured
+    first: 1 000 players round one landing field stopped the gateway for 1.1 s twice a second, 100 players cost the
+    planet's shard 0.36 s of each tick) — a PLACE is one disc of the ground that both ends name by the same number
+    (`vd_terrain::fine::place`), all players over it read one list and each reader looks at a name once
+    (`vd_core::ground_place`), the gateway serves each session at its own tick (`gateway/ground.rs`), the shard serves
+    each stand at its own pace in turn (`stub/fine_ship.rs`), the provider makes a short window of what lacks and holds
+    no tile for a view (`vd_bins::fine_source`), and the ground under the realm's own things has a book that no viewer
+    moves (`body_ground.rs`; a crate wakes only where its ground is another one); ★ NO TILE IS LOST, WHATEVER THE
+    DELAYS: THE GATEWAY STATES ITS OWN COPY (`CopyStatement`: its tick, for how long it keeps a ground, the copy's
+    number) and the shard counts on nothing else (★ SL6 YES BY PH86: inside the message that states a view, as built; an
+    arm of its own stays a later form and is asked first); ★ RULE W: A BODY WAITS FOR A FINER GROUND THAT IS ON ITS WAY
+    out of the store and then takes the ticks that it missed (a crate was thrown 300 m up before); 1 000 players who
+    stand cost the gateway 0.17 ms a tick and the shard's ground work 1.4 µs; ★ OLDER DEFECTS FOUND AND CURED
+    ((aaaaaaaaaaa) to (ggggggggggg), (nnnnnnnnnnn) to (uuuuuuuuuuu): a small moon that gave nobody its ground, a
+    planet's computer with long ticks that never got its ground out, the corners of the cube, a crate that stood on what
+    a viewer read, a drained lake's older records, a dead computer asked for the ground, a far record that never came
+    again, a panicking solve that ended its thread, two walks over every node on one tick); the laws of the ground
+    unchanged (two real tiles have the same bytes before and after); each of the 258 controls FAILS a gate; vd-sim 1
+    085, vd-connection-plane 393, vd-client 602 PASS, 300 random stories at each end and 200 random evenings of the
+    joined world PASS, the matrix M4 (f) alone, the sweep F8-15c's three red seeds; ★ FIVE INDEPENDENT READERS IN THREE
+    ROUNDS: two faults of the build's own text that every gate had passed (the ground at a player's feet would never
+    have come; the home planet's far ground would have gone to nobody) and some forty smaller points, half of them
+    older, each one CURED before any commit or registered; registered (uuuuuuuuuu) to (zzzzzzzzzz), (hhhhhhhhhhh) to
+    (mmmmmmmmmmm), (vvvvvvvvvvv), (wwwwwwwwwww) and (gggggggggggg), among them (gggggggggggg) ONE PLANET'S COMPUTER
+    FEEDS SOME 25 PILOTS IN TIME (at 1 km/s over ground of their own; past that the near ground comes late; F8-17's
+    first part), (xxxxxxxxxx) A BODY READS THE SAME GROUND MANY TIMES IN ONE STEP (0.2 ms a walker a tick: 250 walkers
+    fill a planet's tick; its cure keeps the bits) and (mmmmmmmmmmm) THE BODIES' GROUND IS READ ON THE TICK (1 000
+    players on 1 000 plains after a restart: 24 s); owed: HR5's coverage, the cluster gates; NEXT: F8-15e, the chain
+    that makes a client's picture.
+    ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable", then the
+    answer to the track's question about the three finished parts: "Yes to all (Recommended)"): THE LIST OF THE REPAIRS
+    GOES ON WHOLE (the track had recommended to close it after stage 4 of F8-17b; the reading NOT RULED); ★ THE OWNER'S
+    CONDITION ON EVERY REPAIR: EXTREMELY ROBUST AND SCALABLE; ★ SL6 YES for the gateway's three numbers about its own
+    copy of a planet's ground (F8-15d: inside the view's message, as built; an arm of its own is asked first); ★ A
+    FIGURE DISAPPEARS WHEN THE PICTURES OF ITS REALM LEAVE IT OUT FOR FIVE SECONDS (F8-16's B-1 and B-2; amends D-9
+    slice 2's "a client evicts a figure only on a sound signal, never on silence"; a realm that sends no picture loses
+    nobody); F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED to the track's own branch, forward from
+    `d94298d6` with no rebase, F8-16 after one last review; each "not committed" of these builds now reads "committed
+    and pushed on PH86's word"; each later part asks for its own commit; NEXT: F8-17, the shard's own costs (F8-17a's
+    close, then F8-17b's stages), then the close.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

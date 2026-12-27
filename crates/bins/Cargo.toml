@@ -139,6 +139,11 @@ image = { workspace = true }
 # UNMODIFIED in the erosion bench only (MPL-2.0); never in the game's graph.
 fastlem = "0.1.4"
 terrain-graph = "1.0.1"
+# ★ G-GROUND-JOINED (F8-15d; the step 1 plan's §3.122): the game's own ground provider, which is the shard program's,
+# behind the real ships, gateway and network of the scenario rigs. The gate stands here because nothing may depend on a
+# bin; the two crates are test tools and never in a program's graph.
+vd-harness = { workspace = true }
+vd-tests = { path = "../../tests" }
 
 [lints]
 workspace = true

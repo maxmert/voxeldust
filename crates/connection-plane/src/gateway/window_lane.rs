@@ -20,6 +20,7 @@ use crate::scene::Picture;
 use crate::window;
 use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 use vd_core::UniverseTick;
 use vd_core::pose::{FrameRef, RealmId};
@@ -365,14 +366,15 @@ pub(crate) fn drive_windows(
             }
         }
         // ★ THE FAR-VIEW SHIP: the realms whose artifact a picture names and whose head this
-        // gateway has not resolved are polled on the same beat.
+        // gateway has not resolved are polled on the same beat, and some of the others again.
         for realm in drawn_artifacts.keys() {
             if !sessions.realm_heads.contains_key(realm) {
                 parents.insert(*realm);
             }
         }
-        // ★ THE ARTIFACTS: asked once, cached once, served per session (`artifact.rs`).
-        super::artifact::serve_artifacts(
+        parents.extend(holders_turn(&mut sessions.holder_asked, &drawn_artifacts));
+        // ★ THE ARTIFACTS: asked for and kept here (`artifact.rs`), served below.
+        super::artifact::ask_for_artifacts(
             &config,
             &clock,
             &drawn_artifacts,
@@ -393,6 +395,32 @@ pub(crate) fn drive_windows(
             stats.window_head_reads_sent += 1;
         }
     }
+    // ★ THE GROUND, by places and at each tick (F8-15d, `ground.rs`): each session has its own turn in a beat.
+    super::ground::serve_grounds(&config, &clock, sessions, &mut stats, &mut outbox);
+}
+
+/// In how many beats each drawn ground's holder is asked for again.
+const HOLDER_TURNS: usize = 10;
+
+/// ★ WHO STILL HOLDS THE GROUNDS (F8-15d): the realms of the drawn grounds whose holder this beat asks for again, a
+/// [`HOLDER_TURNS`]th of them, going round by their names. Another computer can take a realm over, and nobody tells a
+/// gateway so whose sessions see the realm from outside alone: before, that gateway said its views to the dead computer
+/// for as long as anybody drew the realm.
+///
+/// **Example.** A pilot flies in orbit over the home planet while the planet's computer dies. Another one takes the
+/// planet over; within ten beats the gateway asks who holds the planet, and the ground ahead of the pilot comes from
+/// that one.
+pub(crate) fn holders_turn(
+    last: &mut Option<RealmId>,
+    drawn: &BTreeMap<RealmId, [u64; 2]>,
+) -> Vec<RealmId> {
+    let after = (last.map_or(Unbounded, Excluded), Unbounded);
+    let before = last.iter().flat_map(|last| drawn.range(..=*last));
+    let turn = drawn.range(after).chain(before);
+    let turn = turn.take(drawn.len().div_ceil(HOLDER_TURNS));
+    let turn: Vec<RealmId> = turn.map(|(realm, _)| *realm).collect();
+    *last = turn.last().copied();
+    turn
 }
 
 /// THE COMPOSER's per-tick pass (`docs/design/window_lane.md` §2.6/§2.7 — LIVE since Slice C1,
@@ -674,7 +702,7 @@ pub(crate) fn compose_scenes_pass(
                     // (MEASURED: a far planet whole at the client left its picture for a moment
                     // and stayed unheld for 900 s).
                     for realm in &removed {
-                        super::artifact::forget_for_session(session, *realm);
+                        super::ground::forget_for_session(session, *realm);
                     }
                     push_control(
                         outbox,

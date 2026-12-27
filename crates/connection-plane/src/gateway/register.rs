@@ -23,9 +23,9 @@ use vd_wire::intershard::InterShardFlow;
 /// Install the gateway's systems and resources onto a node's world and schedule.
 ///
 /// ★ `life` is this life's draw (F8-4; ruling PH63; the step 1 plan's §3.93): the gateway's session ids start from it,
-/// so a gateway that starts again never proposes a session id of an earlier life. An argument, so no caller can leave
-/// it out: production draws it from the operating system's own random source at each boot; a rig states it, and a rig
-/// that builds the gateway again gives it a new number.
+/// so a gateway that starts again never proposes a session id of an earlier life; and so do the numbers of its copies
+/// of the grounds (F8-15d). An argument, so no caller can leave it out: production draws it from the operating system's
+/// own random source at each boot; a rig states it, and a rig that builds the gateway again gives it a new number.
 pub fn register_gateway(
     world: &mut World,
     schedule: &mut Schedule,
@@ -34,7 +34,7 @@ pub fn register_gateway(
 ) {
     let session_seed = config.session_seed;
     world.insert_resource(config);
-    world.insert_resource(GatewaySessions::default());
+    world.insert_resource(GatewaySessions::of(life));
     world.insert_resource(SessionMint::new(life, session_seed));
     world.insert_resource(GatewayStats::default());
     schedule.add_systems(

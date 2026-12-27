@@ -796,7 +796,7 @@ fn put_moving_crate(rig: &mut Rig, entity: EntityId, at: DVec3) {
 fn rest_crate(rig: &mut Rig, entity: EntityId) {
     rig.world
         .resource_mut::<OwnedTransients>()
-        .rest(entity, vec![1]);
+        .rest(entity, first_ground([1]));
 }
 
 /// The crate wakes at `at`: it leaves the book's second part for the first (the wake's own move, by hand).
@@ -2912,6 +2912,7 @@ pub(super) fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DV
                 slow_steps: 0,
                 carried: false,
                 in_law: true,
+                owed: Default::default(),
             },
         );
 }

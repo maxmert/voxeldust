@@ -52,6 +52,7 @@ use vd_wire::version::{PROTO_MAJOR, PROTO_MINOR_FLOOR};
 
 mod fleet;
 mod ground;
+mod places;
 mod story;
 mod told;
 
@@ -1041,12 +1042,40 @@ fn decode_controls(sent: &[(NodeId, MsgClass, Vec<u8>)], to: NodeId) -> Vec<Serv
         .collect()
 }
 
-/// `session` was served the head of `realm`, and did not forget the realm since.
+/// `session` was served the head of `realm`'s ground `[11, 22]`, and did not forget the realm since.
 fn serves(rig: &mut Rig, session: SessionId, realm: RealmId) {
     let mut sessions = rig.world.resource_mut::<GatewaySessions>();
     let session = sessions.by_session.get_mut(&session);
-    let sent = &mut session.expect("the session").artifact_parts_sent;
-    let _ = sent.insert(realm, 1);
+    let ground = &mut session.expect("the session").ground;
+    let ground = ground.entry(realm).or_default();
+    ground.digest = Some([11, 22]);
+    ground.parts = 1;
+}
+
+/// One keep-alive beat of `rig` from its tick `from` on, with nothing to hear: what all its ticks sent. Each session
+/// has its own turn at the ground in a beat.
+fn a_beat(rig: &mut Rig, from: u64) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    let mut sent = Vec::new();
+    for tick in from..from + window_keepalive_cadence(&config()) {
+        set_tick(rig, tick);
+        sent.extend(rig.tick(vec![]));
+    }
+    sent
+}
+
+/// The first tick from `from` on that is the turn of `session` at the ground, in a rig with the tests' own beat.
+fn turn_from(session: SessionId, from: u64) -> u64 {
+    let beat = window_keepalive_cadence(&config());
+    let mut ticks = from..from + beat;
+    let turn = ticks.find(|tick| session_turn(session, TickId(*tick), beat));
+    turn.expect("a session has a turn in each beat")
+}
+
+/// The message that a client gets of a part of a realm's ground.
+fn ground_message(part: &vd_wire::channels::BulkMsg) -> vd_sim::io::Bytes {
+    let bytes = postcard::to_allocvec(part).expect("a part encodes");
+    let message = postcard::to_allocvec(&ServerControlMsg::ArtifactPart { bytes });
+    vd_sim::io::bytes(message.expect("a message encodes"))
 }
 
 fn input_bytes(seq: u64) -> Vec<u8> {
@@ -4656,14 +4685,8 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
         Session {
             sky_held: None,
             sky_parts_sent: 0,
-            artifact_held: std::collections::BTreeMap::new(),
-            lakes_sent: std::collections::BTreeMap::new(),
-            plants_sent: std::collections::BTreeMap::new(),
-            artifact_parts_sent: std::collections::BTreeMap::new(),
-            artifact_pass: std::collections::BTreeMap::new(),
-            artifact_tiles_sent: std::collections::BTreeMap::new(),
-            artifact_tile_parts: std::collections::BTreeMap::new(),
-            fine_sent: std::collections::BTreeMap::new(),
+            ground: BTreeMap::new(),
+            ground_turn: None,
             eye: Default::default(),
             held_bulk: Vec::new(),
             client: CLIENT,
@@ -4758,14 +4781,8 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
         Session {
             sky_held: None,
             sky_parts_sent: 0,
-            artifact_held: std::collections::BTreeMap::new(),
-            lakes_sent: std::collections::BTreeMap::new(),
-            plants_sent: std::collections::BTreeMap::new(),
-            artifact_parts_sent: std::collections::BTreeMap::new(),
-            artifact_pass: std::collections::BTreeMap::new(),
-            artifact_tiles_sent: std::collections::BTreeMap::new(),
-            artifact_tile_parts: std::collections::BTreeMap::new(),
-            fine_sent: std::collections::BTreeMap::new(),
+            ground: BTreeMap::new(),
+            ground_turn: None,
             eye: Default::default(),
             held_bulk: Vec::new(),
             client: CLIENT,
@@ -5025,14 +5042,8 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
         Session {
             sky_held: None,
             sky_parts_sent: 0,
-            artifact_held: std::collections::BTreeMap::new(),
-            lakes_sent: std::collections::BTreeMap::new(),
-            plants_sent: std::collections::BTreeMap::new(),
-            artifact_parts_sent: std::collections::BTreeMap::new(),
-            artifact_pass: std::collections::BTreeMap::new(),
-            artifact_tiles_sent: std::collections::BTreeMap::new(),
-            artifact_tile_parts: std::collections::BTreeMap::new(),
-            fine_sent: std::collections::BTreeMap::new(),
+            ground: BTreeMap::new(),
+            ground_turn: None,
             eye: Default::default(),
             held_bulk: Vec::new(),
             client: NodeId(101),
@@ -6144,14 +6155,8 @@ fn active_session() -> Session {
     Session {
         sky_held: None,
         sky_parts_sent: 0,
-        artifact_held: std::collections::BTreeMap::new(),
-        lakes_sent: std::collections::BTreeMap::new(),
-        plants_sent: std::collections::BTreeMap::new(),
-        artifact_parts_sent: std::collections::BTreeMap::new(),
-        artifact_pass: std::collections::BTreeMap::new(),
-        artifact_tiles_sent: std::collections::BTreeMap::new(),
-        artifact_tile_parts: std::collections::BTreeMap::new(),
-        fine_sent: std::collections::BTreeMap::new(),
+        ground: BTreeMap::new(),
+        ground_turn: None,
         eye: Default::default(),
         held_bulk: Vec::new(),
         client: CLIENT,
@@ -11818,14 +11823,8 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
         let mut session = Session {
             sky_held: None,
             sky_parts_sent: 0,
-            artifact_held: std::collections::BTreeMap::new(),
-            lakes_sent: std::collections::BTreeMap::new(),
-            plants_sent: std::collections::BTreeMap::new(),
-            artifact_parts_sent: std::collections::BTreeMap::new(),
-            artifact_pass: std::collections::BTreeMap::new(),
-            artifact_tiles_sent: std::collections::BTreeMap::new(),
-            artifact_tile_parts: std::collections::BTreeMap::new(),
-            fine_sent: std::collections::BTreeMap::new(),
+            ground: BTreeMap::new(),
+            ground_turn: None,
             eye: Default::default(),
             held_bulk: Vec::new(),
             client: CLIENT,
@@ -12830,12 +12829,8 @@ fn a_shards_bulk_for_named_sessions_is_relayed_as_artifact_parts() {
             digest: [11, 22],
         },
     )]);
-    assert_eq!(
-        rig.world.resource::<GatewaySessions>().by_session[&sid]
-            .artifact_held
-            .get(&RealmId::Planet(7)),
-        Some(&[11, 22])
-    );
+    let ground = &rig.world.resource::<GatewaySessions>().by_session[&sid].ground;
+    assert_eq!(ground[&RealmId::Planet(7)].held, Some([11, 22]));
     assert_eq!(rig.world.resource::<GatewayStats>().artifact_held_stated, 1);
     // A statement from a client with no session is nobody's: nothing recorded.
     let _ = rig.tick(vec![wire(
@@ -12849,51 +12844,28 @@ fn a_shards_bulk_for_named_sessions_is_relayed_as_artifact_parts() {
     assert_eq!(rig.world.resource::<GatewayStats>().artifact_held_stated, 1);
 }
 
-/// ★ A TILE THE CLIENT HOLDS IS NEVER SENT (ruling B86 item 7, the disk cache; B81 Q3): a session's statement of the 128 m
-/// tiles that it holds counts each at its finest level as served, so the serve passes over the levels it holds, and a
-/// finer level stated later lowers it; a statement from a client with no session is nobody's.
+/// ★ WHAT A CLIENT SAYS THAT IT HOLDS (ruling B86 item 7, the disk cache; B81 Q3): a session's statement of the 128 m
+/// tiles that it holds counts each one as sent from its finest level up. A finer level stated later lowers it, and a
+/// coarser one takes nothing back; a statement from a client with no session is nobody's.
+/// ([`places::what_a_client_holds_goes_no_second_time`] serves such a client.)
 #[test]
-fn a_tile_the_client_states_it_holds_is_never_served() {
-    use super::artifact::{FineTile, serve_fine};
+fn a_tile_the_client_states_it_holds_counts_as_sent() {
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let realm = RealmId::Planet(7);
     serves(&mut rig, sid, realm);
-    let state = |rig: &mut Rig, tiles: Vec<(u8, u32, u32, u8)>| {
-        let _ = rig.tick(vec![wire(
-            CLIENT,
-            MsgClass::Control,
-            &ClientControlMsg::FineHeld { realm, tiles },
-        )]);
+    let state = |rig: &mut Rig, from: NodeId, tiles: Vec<(u8, u32, u32, u8)>| {
+        let word = ClientControlMsg::FineHeld { realm, tiles };
+        let _ = rig.tick(vec![wire(from, MsgClass::Control, &word)]);
     };
-    state(&mut rig, vec![(3, 23, 69, 2), (3, 24, 69, 0)]);
-    state(&mut rig, vec![(3, 23, 69, 1)]);
-    let tile: FineTile = (1, 3, 23, 69);
-    let other: FineTile = (1, 3, 24, 69);
-    let sent = &rig.world.resource::<GatewaySessions>().by_session[&sid].fine_sent;
-    assert_eq!(sent[&realm], BTreeMap::from([(tile, 1), (other, 0)]));
-    assert_eq!(rig.stats().fine_held_stated, 3);
-    // The serve sends only the level under the one held: level 0 of the first tile, nothing of the second.
-    let mut sent = sent[&realm].clone();
-    let mut fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>> = BTreeMap::new();
-    for k in 0..6u8 {
-        fine.insert((tile, k), vec![vec![k]]);
-        fine.insert((other, k), vec![vec![10 + k]]);
-    }
-    let mut got = Vec::new();
-    let needs = [(tile, 0), (other, 0)];
-    let _ = serve_fine(&needs, &mut sent, &fine, 100_000, &mut |b| got.push(b[0]));
-    assert_eq!(got, vec![0]);
-    // A statement from a client with no session is nobody's.
-    let _ = rig.tick(vec![wire(
-        NodeId(99),
-        MsgClass::Control,
-        &ClientControlMsg::FineHeld {
-            realm,
-            tiles: vec![(3, 1, 1, 0)],
-        },
-    )]);
-    assert_eq!(rig.stats().fine_held_stated, 3);
+    state(&mut rig, CLIENT, vec![(3, 23, 69, 2), (3, 24, 69, 0)]);
+    state(&mut rig, CLIENT, vec![(3, 23, 69, 1)]);
+    state(&mut rig, CLIENT, vec![(3, 23, 69, 4)]);
+    state(&mut rig, NodeId(99), vec![(3, 1, 1, 0)]);
+    let held = &rig.world.resource::<GatewaySessions>().by_session[&sid].ground[&realm];
+    let (tile, other) = ((1, 3, 23, 69), (1, 3, 24, 69));
+    assert_eq!(held.fine, BTreeMap::from([(tile, 1), (other, 0)]));
+    assert_eq!(rig.stats().fine_held_stated, 4);
 }
 
 /// ★ G-LATE-HELD (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): a statement of what a
@@ -12903,18 +12875,14 @@ fn a_tile_the_client_states_it_holds_is_never_served() {
 /// leaves the picture, two statements about its ground are still on their way.
 ///
 /// 1. The statements about the planet 8 count, and those about the planet 7 are late.
-/// 2. The planet 8 is missing from the picture for one beat, so the gateway drops its count of the parts. The client's
-///    word about the artifact stands, because the gateway still holds that artifact. So one more tile counts.
-/// 3. The planet 8 is solved anew. A word about a tile of the old ground is late.
+/// 2. The planet 8 is missing from every picture for one beat, so the gateway lets its copy of the ground go and gets
+///    another one. The client kept its own, and one more tile counts.
+/// 3. The planet 8 is solved anew. What the client said of the old ground and of its tiles leaves with that ground.
 #[test]
 fn g_late_held_a_statement_about_a_realm_that_was_forgotten_counts_nothing() {
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let (left, here) = (RealmId::Planet(7), RealmId::Planet(8));
-    let on = |rig: &mut Rig, act: &dyn Fn(&mut Session)| {
-        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-        act(sessions.by_session.get_mut(&sid).expect("the session"));
-    };
     let artifact = |realm: RealmId| {
         let digest = [11, 22];
         let word = ClientControlMsg::ArtifactHeld { realm, digest };
@@ -12925,24 +12893,42 @@ fn g_late_held_a_statement_about_a_realm_that_was_forgotten_counts_nothing() {
         let word = ClientControlMsg::FineHeld { realm, tiles };
         wire(CLIENT, MsgClass::Control, &word)
     };
-    // What this session keeps of the two planets' ground, and what counted: late, artifacts, tiles.
+    // What this session keeps of the planets' ground, and what counted: late, artifacts, tiles.
     let kept = |rig: &Rig| {
         let session = &rig.world.resource::<GatewaySessions>().by_session[&sid];
-        let held: Vec<RealmId> = session.artifact_held.keys().copied().collect();
-        let tiles = session.fine_sent.iter().map(|(r, t)| (*r, t.len()));
+        let grounds = session.ground.iter();
+        let grounds = grounds.map(|(realm, ground)| (*realm, ground.held, ground.fine.len()));
         let stats = rig.stats();
         let counted = [
             stats.held_stated_late,
             stats.artifact_held_stated,
             stats.fine_held_stated,
         ];
-        (held, tiles.collect::<Vec<_>>(), counted)
+        (grounds.collect::<Vec<_>>(), counted)
+    };
+    let on = |rig: &mut Rig, act: &dyn Fn(&mut Session)| {
+        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        act(sessions.by_session.get_mut(&sid).expect("the session"));
+    };
+    // The gateway gets a copy of the planet 8's ground, and the client knows that ground.
+    let comes = |rig: &mut Rig, digest: [u64; 2]| {
+        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        cache_whole(&mut sessions, here, digest, 1, 1);
+        on(rig, &|session| {
+            let look = LookTable::default().share(here, &[]);
+            session.scene = SentScene::naming(vec![Ground {
+                realm: here,
+                digest,
+                look,
+            }]);
+        });
     };
     // 1.
+    comes(&mut rig, [11, 22]);
+    let _ = a_beat(&mut rig, 100);
     serves(&mut rig, sid, left);
-    serves(&mut rig, sid, here);
     on(&mut rig, &|session| {
-        super::artifact::forget_for_session(session, left);
+        super::ground::forget_for_session(session, left);
     });
     let words = vec![
         artifact(left),
@@ -12951,20 +12937,20 @@ fn g_late_held_a_statement_about_a_realm_that_was_forgotten_counts_nothing() {
         tile(here, 23),
     ];
     let _ = rig.tick(words);
-    assert_eq!(kept(&rig), (vec![here], vec![(here, 1)], [2, 1, 1]));
+    let held = Some([11, 22]);
+    assert_eq!(kept(&rig), (vec![(here, held, 1)], [2, 1, 1]));
     // 2.
     let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-    cache_whole(&mut sessions, here, [11, 22], 1, 1);
-    on(&mut rig, &|session| {
-        assert_eq!(session.artifact_parts_sent, BTreeMap::new());
-    });
+    let _ = sessions.artifacts.remove(&here);
+    comes(&mut rig, [11, 22]);
+    let _ = a_beat(&mut rig, 200);
     let _ = rig.tick(vec![tile(here, 24)]);
-    assert_eq!(kept(&rig), (vec![here], vec![(here, 1)], [2, 1, 2]));
+    assert_eq!(kept(&rig), (vec![(here, held, 2)], [2, 1, 2]));
     // 3.
-    let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-    cache_whole(&mut sessions, here, [33, 44], 1, 1);
+    comes(&mut rig, [33, 44]);
     let _ = rig.tick(vec![tile(here, 25)]);
-    assert_eq!(kept(&rig), (vec![here], vec![], [3, 1, 2]));
+    let _ = a_beat(&mut rig, 300);
+    assert_eq!(kept(&rig), (vec![(here, None, 0)], [2, 1, 3]));
 }
 
 /// ★ THE FAR-VIEW SHIP AT THE GATEWAY (slice 8c; SL3 — a realm draws itself, whoever looks): a
@@ -13103,7 +13089,9 @@ fn the_realm_the_occupant_stands_in_has_its_artifact_wanted_and_served_too() {
     ]);
     // ★ THE PYRAMID IS HERE AND THE MASK IS NOT: the cache is not whole.
     assert!(
-        !rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)].whole(),
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)]
+            .newest
+            .is_none(),
         "the coast mask's two parts are still owed"
     );
     let coast = |part: u32, parts: u32| BulkMsg::ArtifactCoast {
@@ -13137,18 +13125,22 @@ fn the_realm_the_occupant_stands_in_has_its_artifact_wanted_and_served_too() {
         "a wrong count, a part past the count, another node's part, and a duplicate"
     );
     assert!(
-        !rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)].whole(),
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)]
+            .newest
+            .is_none(),
         "one of the mask's two parts is still owed"
     );
     set_tick(&mut rig, 28);
-    let _ = rig.tick(vec![bulk(&coast(1, 2))]);
+    let mut sent = rig.tick(vec![bulk(&coast(1, 2))]);
     assert!(
-        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)].whole(),
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::System(7)]
+            .newest
+            .is_some(),
         "the head, the pyramid and the whole mask"
     );
-    set_tick(&mut rig, 50);
+    sent.extend(a_beat(&mut rig, 29));
     assert_eq!(
-        parts_to_client(&rig.tick(vec![])),
+        parts_to_client(&sent),
         4,
         "the head, the pyramid part and the mask's two parts"
     );
@@ -13160,7 +13152,7 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
     use vd_wire::channels::BulkMsg;
     use vd_wire::session_flow::{ArtifactView, BulkAudience};
     let mut rig = Rig::new();
-    let _ = rig.login(); // window 1 = Occupants(System 7) on SHARD
+    let (sid, _) = rig.login(); // window 1 = Occupants(System 7) on SHARD
     let digest = [0xA1u64, 0xB2];
     // The planet states a surface and an artifact, its star system its charter (ruling B140): enough for a body with a
     // lattice.
@@ -13334,34 +13326,34 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
             water_m: vec![],
         }),
     ]);
-    // ★ THE VIEW WANT: on the beat, the session's view of the planet — the eye 30 m from the
+    // ★ THE VIEW WANT: at its turn the session's view of the planet — the eye 30 m from the
     // planet's centre along −X in the planet's frame (the row stands at +30 m in the picture's
-    // frame) — goes to the planet's shard beside the served parts.
-    set_tick(&mut rig, 75);
-    let sent = rig.tick(vec![]);
+    // frame) — goes to the planet's shard beside the served parts, between two statements of the gateway's own copy.
+    let sent = a_beat(&mut rig, 52);
     let views: Vec<ArtifactView> = wants_to(&sent, DEST)
         .into_iter()
         .filter_map(|w| match w {
-            GatewayToShard::ArtifactWant { view: Some(v), .. } => Some(v),
+            GatewayToShard::ArtifactWant { view, .. } => view,
             _ => None,
         })
         .collect();
-    assert_eq!(views.len(), 1, "{views:?}");
-    assert!((views[0].radial_m - 30.0).abs() < 1.0e-9, "{views:?}");
-    assert!((views[0].dir[0] + 1.0).abs() < 1.0e-9, "{views:?}");
+    assert_eq!(views.len(), 3, "{views:?}");
+    let stated = views[0].statement().expect("the statement first");
+    assert!((52..77).contains(&stated.at.0), "{stated:?}");
+    assert_eq!(views[2], views[0], "and after the view");
+    assert!((views[1].radial_m - 30.0).abs() < 1.0e-9, "{views:?}");
+    assert!((views[1].dir[0] + 1.0).abs() < 1.0e-9, "{views:?}");
     assert_eq!(parts_to_client(&sent).len(), 2, "the head and the part");
-    // The tile the view reaches, as the terrain crate names it for the gateway: the whole ring.
-    let rung = vd_terrain::artifact::tile_rung(&lattice, 1, body.ladder().rungs - 1);
-    let step_m =
-        body.step_bound_m(rung) + vd_terrain::artifact::field_step_m(&body, &lattice, 1, rung);
-    let ring = vd_terrain::artifact::tile_ring_m(
-        &lattice,
+    // The tiles that the view reads, as the terrain crate names its place for the gateway: the whole ring.
+    let rules = vd_terrain::fine::place::PlaceRules::of(
+        &body,
+        (0, 0, 0),
         1,
-        body.ladder().rungs - 1,
         vd_core::geometry::drawable_theta_min_rad(),
-        step_m,
-    );
-    let tiles = vd_terrain::artifact::tiles_within(&lattice, [-1.0, 0.0, 0.0], ring);
+    )
+    .expect("a body with a lattice");
+    let place = rules.base([-1.0, 0.0, 0.0], 30.0, None).expect("a place");
+    let tiles = rules.tiles(place);
     let (face, tx, ty) = tiles[0];
     let tile = BulkMsg::ArtifactTile {
         realm: RealmId::Planet(7),
@@ -13372,8 +13364,8 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
     };
     // The shard answers the tile; a tile from another node is a stray; the next beat serves
     // the tile to the session once, and a beat later nothing more.
-    set_tick(&mut rig, 76);
-    let _ = rig.tick(vec![
+    set_tick(&mut rig, 77);
+    let mut sent = rig.tick(vec![
         bulk(&tile),
         wire(
             SHARD,
@@ -13392,8 +13384,8 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
         1
     );
     assert_eq!(rig.stats().artifact_parts_stray, 1);
-    set_tick(&mut rig, 100);
-    let served = parts_to_client(&rig.tick(vec![]));
+    sent.extend(a_beat(&mut rig, 78));
+    let served = parts_to_client(&sent);
     assert_eq!(served.len(), 1, "{served:?}");
     assert_eq!(
         postcard::from_bytes::<BulkMsg>(&served[0]).expect("decodes"),
@@ -13410,24 +13402,22 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
         rows,
     };
     let large = tile_at(1, vec![0; vd_sim::runtime::BULK_AHEAD_BYTES]);
-    set_tick(&mut rig, 101);
-    let _ = rig.tick(vec![bulk(&large), bulk(&tile_at(2, vec![7]))]);
-    set_tick(&mut rig, 125);
-    let served = parts_to_client(&rig.tick(vec![]));
+    let turn = turn_from(sid, 103);
+    set_tick(&mut rig, turn);
+    let sent = rig.tick(vec![bulk(&large), bulk(&tile_at(2, vec![7]))]);
+    let served = parts_to_client(&sent);
     assert_eq!(served.len(), 1, "the large tile alone");
     assert_eq!(
         postcard::from_bytes::<BulkMsg>(&served[0]).expect("decodes"),
         large
     );
-    set_tick(&mut rig, 150);
-    let served = parts_to_client(&rig.tick(vec![]));
+    let served = parts_to_client(&a_beat(&mut rig, turn + 1));
     assert_eq!(served.len(), 1, "{served:?}");
     assert_eq!(
         postcard::from_bytes::<BulkMsg>(&served[0]).expect("decodes"),
         tile_at(2, vec![7])
     );
-    set_tick(&mut rig, 175);
-    assert!(parts_to_client(&rig.tick(vec![])).is_empty());
+    assert!(parts_to_client(&a_beat(&mut rig, turn + 26)).is_empty());
 }
 
 #[test]
@@ -13664,27 +13654,35 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
         "ten shapes the head refuses, plus the tile before the head and the tile of another realm"
     );
     assert!(
-        !rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)].whole(),
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)]
+            .newest
+            .is_none(),
         "level 2 is half here, level 1 not at all"
     );
-    // Not whole: the beat serves nothing and asks again — the head want once; the session's
-    // VIEW want rides beside it now that the head is cached (the one tile path).
-    set_tick(&mut rig, 100);
-    let sent = rig.tick(vec![]);
+    // Not whole: the beat serves nothing and asks again — the head want alone, because no look states the
+    // planet's charter, so the gateway cannot name what a view of the planet reads.
+    let sent = a_beat(&mut rig, 76);
     assert!(parts_to_client(&sent).is_empty());
-    let head_wants = wants_to(&sent, DEST)
-        .iter()
-        .filter(|w| matches!(w, GatewayToShard::ArtifactWant { view: None, .. }))
-        .count();
-    assert_eq!(head_wants, 1);
-    // The last parts land on a beat tick: the cache is whole and the SAME beat serves the head
-    // then the three parts to the session, once; no want.
-    let sent = rig.tick(vec![
+    let whole_want = GatewayToShard::ArtifactWant {
+        realm: RealmId::Planet(7),
+        digest,
+        view: None,
+    };
+    assert_eq!(wants_to(&sent, DEST), vec![whole_want]);
+    // The last parts land: the cache is whole, and the session's turn serves the head
+    // then the three parts to it, once; no want.
+    set_tick(&mut rig, 101);
+    let mut sent = rig.tick(vec![
         bulk(DEST, &part(2, 1, 2)),
         bulk(DEST, &part(1, 0, 1)),
         bulk(DEST, &head),
     ]);
-    assert!(rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)].whole());
+    sent.extend(a_beat(&mut rig, 102));
+    assert!(
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)]
+            .newest
+            .is_some()
+    );
     assert_eq!(
         rig.stats().artifact_parts_cached,
         6,
@@ -13707,13 +13705,12 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
         part(2, 0, 2)
     );
     assert_eq!(rig.stats().artifact_parts_served, 4);
-    set_tick(&mut rig, 150);
     assert!(
-        parts_to_client(&rig.tick(vec![])).is_empty(),
+        parts_to_client(&a_beat(&mut rig, 127)).is_empty(),
         "each part once"
     );
     // The client states it holds the artifact (off the beat): the serve is skipped from then on.
-    set_tick(&mut rig, 151);
+    set_tick(&mut rig, 152);
     let _ = rig.tick(vec![wire(
         CLIENT,
         MsgClass::Control,
@@ -13722,12 +13719,12 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
             digest,
         },
     )]);
-    set_tick(&mut rig, 175);
-    let _ = rig.tick(vec![]);
-    assert_eq!(rig.stats().artifact_parts_skipped, 1);
+    let before = rig.stats().artifact_parts_skipped;
+    let _ = a_beat(&mut rig, 153);
+    assert_eq!(rig.stats().artifact_parts_skipped, before + 1);
     // The planet re-states its look at ANOTHER digest (it re-solved): the held cache is at the
-    // old digest, so the next beat wants the new one; the same head from another node is a
-    // new transfer too.
+    // old digest, so the next beat wants the new one. The same head from a node that nobody asked
+    // is a stray (F8-15d).
     let digest2 = [0xC3u64, 0xD4];
     let bag2 = vd_core::look::surface_look_bag_with(
         &vd_core::geometry::Boundary::Shell { r: 1.0e6 },
@@ -13739,7 +13736,7 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
         None,
         Some(digest2),
     );
-    set_tick(&mut rig, 176);
+    set_tick(&mut rig, 178);
     let _ = rig.tick(vec![
         wire(
             SHARD,
@@ -13785,8 +13782,8 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
     ]);
     assert_eq!(
         rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)].shard,
-        SHARD,
-        "the same head from another node replaced the transfer"
+        DEST,
+        "a head that nobody asked for takes no copy's place"
     );
     set_tick(&mut rig, 200);
     let sent = rig.tick(vec![]);
@@ -13822,7 +13819,11 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
             records: false,
         },
     )]);
-    assert!(!rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)].whole());
+    assert!(
+        rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)]
+            .newest
+            .is_none()
+    );
     // The realm leaves every picture: the cache and the want are forgotten.
     rig.world
         .resource_mut::<GatewaySessions>()
@@ -13838,54 +13839,58 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
 
 /// ★ THE WANT WAITS FOR A HEAD (the far-view ship): a realm whose shard this gateway has not
 /// resolved is counted and polled, not guessed at; once resolved the want goes out, once a beat.
+/// ★ AND IT GOES TO WHOEVER HOLDS THE REALM NOW (F8-15d): where the directory names another shard than the one that
+/// sent the ground, the gateway asks that one for the ground, though its copy is whole.
 #[test]
-fn a_want_waits_for_the_realms_resolved_head() {
-    let mut world = World::new();
-    world.insert_resource(OutboundBox::default());
-    let config = config();
-    let clock = ClockSample {
-        local_tick: TickId(25),
-        universe_tick: UniverseTick(100),
-        epoch: EpochId(1),
-        synced: true,
-    };
+fn a_want_waits_for_the_realms_resolved_head_and_follows_its_holder() {
+    let planet = RealmId::Planet(9);
+    let digest = [3u64, 4];
+    let drawn = BTreeMap::from([(planet, digest)]);
     let mut sessions = GatewaySessions::default();
     let mut stats = GatewayStats::default();
-    let mut outbox = OutboundBox::default();
-    let drawn = std::collections::BTreeMap::from([(RealmId::Planet(9), [3u64, 4])]);
-    super::artifact::serve_artifacts(
-        &config,
-        &clock,
-        &drawn,
-        &mut sessions,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(stats.artifact_wants_unresolved, 1);
-    assert!(outbox.0.is_empty());
-    sessions.realm_heads.insert(RealmId::Planet(9), NodeId(77));
-    super::artifact::serve_artifacts(
-        &config,
-        &clock,
-        &drawn,
-        &mut sessions,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(stats.artifact_wants_sent, 1);
-    assert_eq!(outbox.0.len(), 1);
-    assert_eq!(outbox.0[0].0, NodeId(77));
+    let mut asks = |sessions: &mut GatewaySessions, tick: u64| {
+        let clock = ClockSample {
+            local_tick: TickId(tick),
+            universe_tick: UniverseTick(100),
+            epoch: EpochId(1),
+            synced: true,
+        };
+        let mut outbox = OutboundBox::default();
+        super::artifact::ask_for_artifacts(
+            &config(),
+            &clock,
+            &drawn,
+            sessions,
+            &mut stats,
+            &mut outbox,
+        );
+        let asked = outbox.0.iter().map(|(to, _, bytes, _)| {
+            let ask: GatewayToShard = postcard::from_bytes(bytes).expect("a word to a shard");
+            assert_eq!(
+                ask,
+                GatewayToShard::ArtifactWant {
+                    realm: planet,
+                    digest,
+                    view: None,
+                }
+            );
+            *to
+        });
+        let counted = (stats.artifact_wants_unresolved, stats.artifact_wants_sent);
+        (asked.collect::<Vec<NodeId>>(), counted)
+    };
+    assert_eq!(asks(&mut sessions, 25), (vec![], (1, 0)));
+    sessions.realm_heads.insert(planet, NodeId(77));
+    assert_eq!(asks(&mut sessions, 25), (vec![NodeId(77)], (1, 1)));
     // The same beat again: asked recently, not again.
-    super::artifact::serve_artifacts(
-        &config,
-        &clock,
-        &drawn,
-        &mut sessions,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(stats.artifact_wants_sent, 1);
-    let _ = world;
+    assert_eq!(asks(&mut sessions, 25), (vec![], (1, 1)));
+    // The ground is here whole, from the shard that the directory names: nothing to ask.
+    sessions.realm_heads.insert(planet, DEST);
+    cache_whole(&mut sessions, planet, digest, 1, 1);
+    assert_eq!(asks(&mut sessions, 50), (vec![], (1, 1)));
+    // Another shard took the realm over.
+    sessions.realm_heads.insert(planet, NodeId(78));
+    assert_eq!(asks(&mut sessions, 75), (vec![NodeId(78)], (1, 2)));
 }
 
 /// ★ A REALM WHOSE SURFACE IS NOT A PLANET'S DRAWS NO TILES (the one tile path): the tile reach is
@@ -13901,7 +13906,7 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
     use vd_wire::channels::BulkMsg;
     use vd_wire::session_flow::BulkAudience;
     let mut rig = Rig::new();
-    let (_sid, _) = rig.login(); // window 1 = Occupants(System 7) on SHARD
+    let _ = rig.login(); // window 1 = Occupants(System 7) on SHARD
     let digest = [0x51u64, 0x62];
     // The star states a surface IN ITS OWN STAR-CENTRED FRAME, a charter and an artifact: enough
     // for a look, never enough for a body.
@@ -14047,7 +14052,7 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
         rows: vec![7],
     };
     set_tick(&mut rig, 51);
-    let _ = rig.tick(vec![bulk(&head), bulk(&part), bulk(&tile)]);
+    let mut sent = rig.tick(vec![bulk(&head), bulk(&part), bulk(&tile)]);
     assert_eq!(
         rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Star(7)]
             .tiles
@@ -14055,12 +14060,10 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
         1,
         "the tile is held for the realm"
     );
-    // The beat serves the head and the part, and no tile: the surface names no planet.
-    set_tick(&mut rig, 75);
-    let sent = rig.tick(vec![]);
+    // Its turn serves the session the head and the part, and no tile: the surface names no planet.
+    sent.extend(a_beat(&mut rig, 52));
     assert_eq!(parts_to_client(&sent), vec![head, part]);
-    // The session's VIEW of the star DID leave — so the serve reached the body's own rule and
-    // the star's look bag, and it is the SURFACE that ends the tile path, nothing before it.
+    // And no view of the star is said: this gateway cannot name what would come for it.
     let views = sent
         .iter()
         .filter(|(to, _, _)| *to == DEST)
@@ -14071,214 +14074,7 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
             )
         })
         .count();
-    assert_eq!(views, 1);
-}
-
-/// ★ A VIEW OF NO LENGTH, AND A REALM WITH NO LOOK: three ways the tile path says nothing (the one
-/// tile path). A row AT the picture's origin leaves the eye standing on the realm's own centre,
-/// with no direction to look along; a row whose facing arrived non-finite gives a length that is
-/// not a number; and a realm whose look bag no window holds states no body. In all three the beat
-/// serves the head and the pyramid's parts and hands over no tile.
-///
-/// The beat is driven DIRECTLY (no `Rig`), because these three rows are what a shard states, not
-/// what a healthy one states: a diverged shard may put a NaN on the wire (which is why a delivered
-/// pose has a sanitiser at all), and a window closes on the beat its realm's cache goes whole.
-///
-/// **Example.** The pilot's picture holds the star at its centre, a hull whose facing arrived as a
-/// NaN, and a planet whose window the gateway dropped this beat. She is served three pyramids and
-/// no tile.
-#[test]
-fn a_view_of_no_length_or_a_realm_with_no_look_is_served_no_tiles() {
-    use vd_wire::channels::BulkMsg;
-    const CENTRED: RealmId = RealmId::Planet(1);
-    const NAN_FACING: RealmId = RealmId::Planet(2);
-    const NO_LOOK: RealmId = RealmId::Planet(3);
-    let digest = [0x77u64, 0x88];
-    let config = config();
-    let clock = ClockSample {
-        local_tick: TickId(25),
-        universe_tick: UniverseTick(100),
-        epoch: EpochId(1),
-        synced: true,
-    };
-    let mut sessions = GatewaySessions::default();
-    let mut stats = GatewayStats::default();
-    let mut outbox = OutboundBox::default();
-    // Three whole caches, each with a tile, fed the way a shard's own answer feeds them.
-    for realm in [CENTRED, NAN_FACING, NO_LOOK] {
-        for msg in [
-            BulkMsg::ArtifactHead {
-                realm,
-                world_tag: 9,
-                version: 1,
-                edge: 16,
-                digest,
-                tiles_per_edge: 1,
-                levels: 1,
-                sea_m: 0,
-                coast_parts: 0,
-                low_m: 0,
-                high_m: 0,
-                wind_parts: 0,
-                records: false,
-            },
-            BulkMsg::ArtifactPyramid {
-                realm,
-                level: 1,
-                part: 0,
-                parts: 1,
-                z_m: vec![1],
-                water_m: vec![],
-            },
-            BulkMsg::ArtifactTile {
-                realm,
-                face: 0,
-                tx: 0,
-                ty: 0,
-                rows: vec![3],
-            },
-        ] {
-            super::artifact::cache_artifact_part(
-                DEST,
-                realm,
-                postcard::to_allocvec(&msg).expect("encode"),
-                TickId(25),
-                &mut sessions,
-                &mut stats,
-            );
-        }
-    }
-    // The picture: the star system is the origin, and the three realms are its rows.
-    let at = |pos: DVec3| {
-        StampedPose::at_rest(
-            FrameRef::SystemSpace { system_seed: 7 },
-            pos,
-            UniverseTick(100),
-        )
-    };
-    let mut nan_pose = at(DVec3::new(30.0, 0.0, 0.0));
-    nan_pose.orient = vd_core::glam::DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0);
-    let row = |realm: RealmId, seed: u64, pose: StampedPose| window::ComposedRow {
-        realm,
-        frame: FrameRef::PlanetCentered { planet_seed: seed },
-        pose,
-        stratum: 0,
-        parent: Some(RealmId::System(7)),
-    };
-    let fold = window::Composed {
-        at: UniverseTick(100),
-        rows: vec![
-            row(CENTRED, 1, at(DVec3::ZERO)),
-            row(NAN_FACING, 2, nan_pose),
-            row(NO_LOOK, 3, at(DVec3::new(30.0, 0.0, 0.0))),
-        ],
-        fresh_levels: 1,
-        ..window::Composed::default()
-    };
-    let tuning = window::WindowTuning::derive(2, config.tick_hz);
-    let mut session = active_session();
-    let _ = session.shadow.advance(
-        RealmId::System(7),
-        &[RealmId::System(7)],
-        Some(fold),
-        &tuning,
-    );
-    let drawn = BTreeMap::from([(CENTRED, digest), (NAN_FACING, digest), (NO_LOOK, digest)]);
-    know_the_grounds(&mut session, &drawn);
-    sessions.by_session.insert(SessionId(0xB0B), session);
-    super::artifact::serve_artifacts(
-        &config,
-        &clock,
-        &drawn,
-        &mut sessions,
-        &mut stats,
-        &mut outbox,
-    );
-    // ONE view want leaves, for the one realm whose eye has a direction and a length; the centred
-    // row and the NaN row state no view at all.
-    let wants: Vec<GatewayToShard> = outbox
-        .0
-        .iter()
-        .filter_map(|(_, _, b, _)| postcard::from_bytes::<GatewayToShard>(b).ok())
-        .filter(|m| matches!(m, GatewayToShard::ArtifactWant { view: Some(_), .. }))
-        .collect();
-    assert_eq!(wants.len(), 1, "{wants:?}");
-    assert_eq!(
-        wants[0],
-        GatewayToShard::ArtifactWant {
-            realm: NO_LOOK,
-            digest,
-            view: Some(vd_wire::session_flow::ArtifactView {
-                dir: [-1.0, 0.0, 0.0],
-                radial_m: 30.0,
-            }),
-        }
-    );
-    // The serve: a head and a part for each of the three realms, and not one tile — no window
-    // holds a look, so no body states a reach.
-    let served: Vec<BulkMsg> = outbox
-        .0
-        .iter()
-        .filter(|(to, _, _, _)| *to == CLIENT)
-        .filter_map(
-            |(_, _, b, _)| match postcard::from_bytes::<ServerControlMsg>(b) {
-                Ok(ServerControlMsg::ArtifactPart { bytes }) => {
-                    Some(postcard::from_bytes::<BulkMsg>(&bytes).expect("a bulk shape"))
-                }
-                _ => None,
-            },
-        )
-        .collect();
-    assert_eq!(served.len(), 6, "{served:?}");
-    assert_eq!(
-        served
-            .iter()
-            .filter(|m| matches!(m, BulkMsg::ArtifactTile { .. }))
-            .count(),
-        0
-    );
-    assert_eq!(stats.artifact_parts_served, 6);
-}
-
-/// ★ THE PEBBLE HAS NO LATTICE (the one tile path): a body with no macro lattice reaches no tile,
-/// so the gateway asks for none and serves none. The shipped path cannot state such a body — the
-/// divisor rule and `from_seed` read one cell count, so every body a look bag builds HAS a lattice
-/// — which is why the terrain crate states a real body with its lattice stripped for this test.
-///
-/// **Example.** A pilot flies past a five-kilometre rock. The rock states a surface and a charter,
-/// and the gateway names no tile of it: the rock draws itself from its own recipe.
-#[test]
-fn a_body_with_no_macro_lattice_reaches_no_tiles() {
-    let body =
-        vd_terrain::BodyDefinition::from_seed(7, 1.0e6, vd_terrain::BodyFacts::new(9_818, 5_513))
-            .expect("a body");
-    let view = vd_wire::session_flow::ArtifactView {
-        dir: [-1.0, 0.0, 0.0],
-        radial_m: 30.0,
-    };
-    // A body WITH a lattice reaches the tiles of its whole ring (21 here), as the terrain crate
-    // names them.
-    let lattice = body.macro_lattice().expect("a lattice");
-    let rung = vd_terrain::artifact::tile_rung(&lattice, 1, body.ladder().rungs - 1);
-    let step_m =
-        body.step_bound_m(rung) + vd_terrain::artifact::field_step_m(&body, &lattice, 1, rung);
-    let ring = vd_terrain::artifact::tile_ring_m(
-        &lattice,
-        1,
-        body.ladder().rungs - 1,
-        vd_core::geometry::drawable_theta_min_rad(),
-        step_m,
-    );
-    let reached = super::artifact::tiles_in_reach(&body, 1, view);
-    assert_eq!(
-        reached,
-        vd_terrain::artifact::tiles_within(&lattice, view.dir, ring)
-    );
-    assert_eq!(reached.len(), 21);
-    assert_eq!(
-        super::artifact::tiles_in_reach(&body.without_macro_lattice(), 1, view),
-        Vec::new()
-    );
+    assert_eq!(views, 0);
 }
 
 /// ★ A SHARD'S BULK FOR A SESSION THAT IS STILL ACTIVATING IS HELD, NOT DROPPED (2026-09-22, the
@@ -14427,15 +14223,11 @@ fn a_tile_of_a_world_with_the_record_is_served_with_its_whole_record() {
         parts,
         bytes: vec![0x40 + part as u8],
     };
-    let bytes = |msg: &BulkMsg| postcard::to_allocvec(msg).expect("encode");
+    asks_for_the_head(&mut sessions, realm, [3, 1]);
     land(DEST, &head(true), &mut sessions);
     land(DEST, &rows, &mut sessions);
     land(DEST, &part(1, 2), &mut sessions);
-    let cache = |s: &GatewaySessions| {
-        s.artifacts[&realm]
-            .tile_messages((2, 0, 0))
-            .map(|m| m.into_iter().cloned().collect::<Vec<_>>())
-    };
+    let cache = |s: &GatewaySessions| s.artifacts[&realm].tile_messages((2, 0, 0));
     assert_eq!(cache(&sessions), None, "a part owed: nothing to serve");
     land(SHARD, &part(0, 2), &mut sessions);
     land(DEST, &part(2, 2), &mut sessions);
@@ -14450,7 +14242,11 @@ fn a_tile_of_a_world_with_the_record_is_served_with_its_whole_record() {
     land(DEST, &part(1, 2), &mut sessions);
     assert_eq!(
         cache(&sessions),
-        Some(vec![bytes(&rows), bytes(&part(0, 2)), bytes(&part(1, 2))]),
+        Some(vec![
+            ground_message(&rows),
+            ground_message(&part(0, 2)),
+            ground_message(&part(1, 2))
+        ]),
         "the rows, then the parts in order"
     );
     assert_eq!(
@@ -14460,9 +14256,21 @@ fn a_tile_of_a_world_with_the_record_is_served_with_its_whole_record() {
     );
     // A world without the record: the rows alone.
     let mut plain = GatewaySessions::default();
+    asks_for_the_head(&mut plain, realm, [3, 0]);
     land(DEST, &head(false), &mut plain);
     land(DEST, &rows, &mut plain);
-    assert_eq!(cache(&plain), Some(vec![bytes(&rows)]));
+    assert_eq!(cache(&plain), Some(vec![ground_message(&rows)]));
+}
+
+/// The gateway asked [`DEST`] for the head of `realm`'s ground at `digest`: a head opens a copy only as the answer to
+/// the want that stands (F8-15d).
+fn asks_for_the_head(sessions: &mut GatewaySessions, realm: RealmId, digest: [u64; 2]) {
+    let want = super::artifact::HeadWant {
+        at: TickId(1),
+        shard: DEST,
+        digest,
+    };
+    sessions.artifact_wants.insert(realm, want);
 }
 
 /// A whole one-level artifact for `realm`, cached the way a shard's answers land: a head and
@@ -14476,6 +14284,7 @@ fn cache_whole(
 ) {
     use vd_wire::channels::BulkMsg;
     let mut stats = GatewayStats::default();
+    asks_for_the_head(sessions, realm, digest);
     let head = BulkMsg::ArtifactHead {
         realm,
         world_tag: 9,
@@ -14517,7 +14326,7 @@ fn cache_whole(
             &mut stats,
         );
     }
-    assert!(sessions.artifacts[&realm].whole());
+    assert!(sessions.artifacts[&realm].newest.is_some());
 }
 
 /// The window with what it heard.
@@ -14606,25 +14415,39 @@ fn each_drawn_ground_is_named_once() {
     assert_eq!(super::artifact::drawn_artifacts(&sessions), named);
 }
 
-/// One beat of the serve at `tick` for sessions whose clients know the grounds of `drawn`: the parts it sent to the
-/// client, decoded.
-fn serve_beat(
+/// What the gateway does for the grounds at the local tick `tick`, a beat's: it asks for them, and serves the sessions
+/// whose turn it is. (In these tests a beat is 25 ticks, and a session whose number is a multiple of 25 has its turn
+/// there.)
+fn ground_beat(
     sessions: &mut GatewaySessions,
     stats: &mut GatewayStats,
+    outbox: &mut OutboundBox,
     drawn: &BTreeMap<RealmId, [u64; 2]>,
     tick: u64,
-) -> Vec<Vec<u8>> {
+) {
     let clock = ClockSample {
         local_tick: TickId(tick),
         universe_tick: UniverseTick(100),
         epoch: EpochId(1),
         synced: true,
     };
+    super::artifact::ask_for_artifacts(&config(), &clock, drawn, sessions, stats, outbox);
+    super::ground::serve_grounds(&config(), &clock, sessions, stats, outbox);
+}
+
+/// One beat of the ground at `tick`, which is the turn of the session 25, for sessions whose clients know the grounds
+/// of `drawn`: the parts it sent to the client.
+fn serve_beat(
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+    drawn: &BTreeMap<RealmId, [u64; 2]>,
+    tick: u64,
+) -> Vec<Vec<u8>> {
     for session in sessions.by_session.values_mut() {
         know_the_grounds(session, drawn);
     }
     let mut outbox = OutboundBox::default();
-    super::artifact::serve_artifacts(&config(), &clock, drawn, sessions, stats, &mut outbox);
+    ground_beat(sessions, stats, &mut outbox, drawn, tick);
     outbox
         .0
         .iter()
@@ -14671,7 +14494,7 @@ fn one_budget_a_beat_serves_the_sessions_realms_in_turn() {
     }
     sessions
         .by_session
-        .insert(SessionId(1), session_drawing(r0, &[r1, r2]));
+        .insert(SessionId(25), session_drawing(r0, &[r1, r2]));
     let drawn = BTreeMap::from([(r0, [1, 2]), (r1, [1, 2]), (r2, [1, 2])]);
     let mut stats = GatewayStats::default();
     let beat1: Vec<(RealmId, u32)> = serve_beat(&mut sessions, &mut stats, &drawn, 25)
@@ -14692,8 +14515,8 @@ fn one_budget_a_beat_serves_the_sessions_realms_in_turn() {
     assert_eq!(beat3.len(), 4);
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 100).is_empty());
     assert_eq!(stats.artifact_parts_served, 12);
-    let sent = &sessions.by_session[&SessionId(1)].artifact_parts_sent;
-    assert_eq!(sent.values().copied().collect::<Vec<u32>>(), vec![4, 4, 4]);
+    let grounds = sessions.by_session[&SessionId(25)].ground.values();
+    assert_eq!(grounds.map(|g| g.parts).collect::<Vec<_>>(), vec![4, 4, 4]);
 }
 
 /// ★ G-TILE-BRAKE (F8-15a, ruling PH83; the step 1 plan's §3.118 item 4; written before its run): the ground waits for
@@ -14721,7 +14544,7 @@ fn g_tile_brake_the_ground_waits_for_the_line_and_each_part_comes_once() {
     let drawn = BTreeMap::from([(r0, [1, 2])]);
     let mut session = session_drawing(r0, &[]);
     know_the_grounds(&mut session, &drawn);
-    sessions.by_session.insert(SessionId(1), session);
+    sessions.by_session.insert(SessionId(25), session);
     let mut stats = GatewayStats::default();
     let mut outbox = OutboundBox::default();
     let mut came: Vec<u32> = Vec::new();
@@ -14730,20 +14553,7 @@ fn g_tile_brake_the_ground_waits_for_the_line_and_each_part_comes_once() {
     let mut while_dead = Vec::new();
     // A hundred beats are five times the way of all of it over this line.
     for beat in 1..=100u64 {
-        let clock = ClockSample {
-            local_tick: TickId(beat * 25),
-            universe_tick: UniverseTick(100),
-            epoch: EpochId(1),
-            synced: true,
-        };
-        super::artifact::serve_artifacts(
-            &config(),
-            &clock,
-            &drawn,
-            &mut sessions,
-            &mut stats,
-            &mut outbox,
-        );
+        ground_beat(&mut sessions, &mut stats, &mut outbox, &drawn, beat * 25);
         let sent = std::mem::take(&mut outbox.0);
         for (_, class, message, _) in &sent {
             classes.insert(*class);
@@ -14778,56 +14588,88 @@ fn g_tile_brake_the_ground_waits_for_the_line_and_each_part_comes_once() {
 }
 
 /// ★ THE FAR RECORD GOES PART BY PART IN THE BEATS' BUDGET (ruling B116 part 2; B398's far ground, 5.5 MB): once the
-/// session holds the realm's artifact, five
-/// parts of two fifths of a beat go two and a third begun inside the budget, then the last two, then nothing; the session's
-/// record names the artifact's digest and the parts sent.
+/// session holds the realm's artifact, five parts of two fifths of a beat go two and a third begun inside the budget,
+/// then the last two, then nothing. ★ The same record again changes nothing (a shard that started again says it again);
+/// another one, whole, goes from its first part, and until its last part is here the old one stands (F8-15d).
+///
+/// **Example.** A lake of the home planet drains to its true level some minutes after the shard began. The shard folds
+/// the far record again, and the pilots in orbit get the new one.
 #[test]
 fn the_far_record_is_served_part_by_part_in_the_beats_budget() {
+    use vd_wire::channels::BulkMsg;
     let r0 = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
     cache_whole(&mut sessions, r0, [1, 2], 1, 100);
-    let mut session = session_drawing(r0, &[]);
-    session.negotiated_minor = super::artifact::LAKES_MINOR;
-    sessions.by_session.insert(SessionId(1), session);
+    sessions
+        .by_session
+        .insert(SessionId(25), session_drawing(r0, &[]));
     let drawn = BTreeMap::from([(r0, [1, 2])]);
     let mut stats = GatewayStats::default();
     // The artifact first; the far record waits for the session to hold it.
     assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25).len(), 2);
-    let part = |k: u8| {
-        let mut p = vec![0xFA, k];
-        p.resize(two_fifths_of_a_beat(), 0);
-        p
+    let lands = |sessions: &mut GatewaySessions, record: u8, part: u32, size: usize| {
+        let part = BulkMsg::ArtifactLakes {
+            realm: r0,
+            part,
+            parts: 5,
+            bytes: vec![record; size],
+        };
+        let bytes = postcard::to_allocvec(&part).expect("encode");
+        let mut stats = GatewayStats::default();
+        super::artifact::cache_artifact_part(DEST, r0, bytes, TickId(1), sessions, &mut stats);
+        assert_eq!(stats.artifact_parts_cached, 1);
     };
-    sessions
-        .artifacts
-        .get_mut(&r0)
-        .expect("the realm's cache")
-        .lakes = (0..5).map(|k| Some(part(k))).collect();
+    let far = |sent: Vec<Vec<u8>>| -> Vec<(u8, u32)> {
+        let parts = sent.iter().map(|bytes| postcard::from_bytes(bytes));
+        let parts = parts.filter_map(|part| match part.expect("a part") {
+            BulkMsg::ArtifactLakes { part, bytes, .. } => Some((bytes[0], part)),
+            _ => None,
+        });
+        parts.collect()
+    };
+    for part in 0..5 {
+        lands(&mut sessions, 1, part, two_fifths_of_a_beat());
+    }
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 50).is_empty());
-    sessions
-        .by_session
-        .get_mut(&SessionId(1))
-        .expect("the session")
-        .artifact_held
-        .insert(r0, [1, 2]);
-    let far = |sent: Vec<Vec<u8>>| -> Vec<u8> {
-        sent.into_iter()
-            .filter(|b| b[0] == 0xFA)
-            .map(|b| b[1])
-            .collect()
+    let holds = |sessions: &mut GatewaySessions| {
+        let session = sessions.by_session.get_mut(&SessionId(25));
+        let ground = session.expect("the session").ground.get_mut(&r0);
+        ground.expect("a served ground").held = Some([1, 2]);
     };
+    holds(&mut sessions);
+    let mut serves = |sessions: &mut GatewaySessions, tick: u64| {
+        far(serve_beat(sessions, &mut stats, &drawn, tick))
+    };
+    assert_eq!(serves(&mut sessions, 75), [(1, 0), (1, 1), (1, 2)]);
+    assert_eq!(serves(&mut sessions, 100), [(1, 3), (1, 4)]);
+    assert_eq!(serves(&mut sessions, 125), []);
+    // The same record again.
+    for part in 0..5 {
+        lands(&mut sessions, 1, part, two_fifths_of_a_beat());
+    }
+    assert_eq!(serves(&mut sessions, 150), []);
+    // Another one: nothing goes before its last part is here.
+    for part in 0..4 {
+        lands(&mut sessions, 2, part, 100);
+    }
+    assert_eq!(serves(&mut sessions, 175), []);
+    lands(&mut sessions, 2, 4, 100);
     assert_eq!(
-        far(serve_beat(&mut sessions, &mut stats, &drawn, 75)),
-        vec![0, 1, 2]
+        serves(&mut sessions, 200),
+        [(2, 0), (2, 1), (2, 2), (2, 3), (2, 4)]
     );
+    assert_eq!(serves(&mut sessions, 225), []);
+    // One that lost its first part is never whole, and the next one does not take its parts for its own.
+    for (record, parts) in [(3, 1..5), (4, 0..4)] {
+        for part in parts {
+            lands(&mut sessions, record, part, 100);
+        }
+    }
+    assert_eq!(serves(&mut sessions, 250), []);
+    lands(&mut sessions, 4, 4, 100);
     assert_eq!(
-        far(serve_beat(&mut sessions, &mut stats, &drawn, 100)),
-        vec![3, 4]
-    );
-    assert!(far(serve_beat(&mut sessions, &mut stats, &drawn, 125)).is_empty());
-    assert_eq!(
-        sessions.by_session[&SessionId(1)].lakes_sent.get(&r0),
-        Some(&([1, 2], 5))
+        serves(&mut sessions, 275),
+        [(4, 0), (4, 1), (4, 2), (4, 3), (4, 4)]
     );
 }
 
@@ -14880,22 +14722,32 @@ fn a_named_bulk_is_relayed_or_held_and_never_recorded() {
     );
 }
 
-/// ★ THE BEAT ASKS EVERY ACTIVE SESSION FOR A FRESH EYE (ruling B88), and a session that still activates is asked
-/// nothing.
+/// ★ AN ACTIVE SESSION IS ASKED FOR A FRESH EYE AT ITS OWN TURN (ruling B88), once a beat, and a session that still
+/// activates is asked nothing.
 #[test]
 fn the_beat_asks_each_active_session_for_the_eye() {
     let r0 = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
     let active = session_drawing(r0, &[]);
-    sessions.by_session.insert(SessionId(1), active);
+    sessions.by_session.insert(SessionId(25), active);
+    let other = session_drawing(r0, &[]);
+    sessions.by_session.insert(SessionId(1), other);
     let mut activating = active_session();
     activating.phase = SessionPhase::AwaitingAttach;
-    sessions.by_session.insert(SessionId(2), activating);
+    sessions.by_session.insert(SessionId(50), activating);
     let drawn = BTreeMap::from([(r0, [1, 2])]);
     let mut stats = GatewayStats::default();
-    let _ = serve_beat(&mut sessions, &mut stats, &drawn, 25);
-    assert!(sessions.by_session[&SessionId(1)].eye.wanted);
-    assert!(!sessions.by_session[&SessionId(2)].eye.wanted);
+    let mut asked = |tick: u64| {
+        let _ = serve_beat(&mut sessions, &mut stats, &drawn, tick);
+        let sessions = sessions.by_session.values_mut();
+        let wanted = sessions.map(|session| std::mem::take(&mut session.eye.wanted));
+        wanted.collect::<Vec<_>>()
+    };
+    // (The sessions by their numbers: 1, 25 and 50.)
+    assert_eq!(asked(25), [false, true, false]);
+    assert_eq!(asked(48), [false, false, false]);
+    assert_eq!(asked(49), [true, false, false]);
+    assert_eq!(asked(50), [false, true, false]);
 }
 
 /// ★ TWO WAYS A CACHE IS NOT WHOLE AND ONE STRAY (the far-view ship's intake): a coast part that
@@ -14963,6 +14815,7 @@ fn a_coast_part_before_its_head_is_a_stray_and_a_missing_part_keeps_a_cache_shor
         z_m: vec![1],
         water_m: vec![],
     };
+    asks_for_the_head(&mut sessions, realm, [1, 2]);
     for msg in [head, part(0)] {
         super::artifact::cache_artifact_part(
             DEST,
@@ -14974,7 +14827,7 @@ fn a_coast_part_before_its_head_is_a_stray_and_a_missing_part_keeps_a_cache_shor
         );
     }
     assert!(
-        !sessions.artifacts[&realm].whole(),
+        sessions.artifacts[&realm].newest.is_none(),
         "level 1 counts two parts and one is here"
     );
     super::artifact::cache_artifact_part(
@@ -14985,12 +14838,12 @@ fn a_coast_part_before_its_head_is_a_stray_and_a_missing_part_keeps_a_cache_shor
         &mut sessions,
         &mut stats,
     );
-    assert!(sessions.artifacts[&realm].whole());
+    assert!(sessions.artifacts[&realm].newest.is_some());
 }
 
-/// One whole statement of `realm`'s artifact as its shard answers it: a head of one level, the level's `level_parts` parts of
-/// about `part_bytes` bytes each, then a coast part for each byte of `coast` and a sea-wind part for each byte of `wind`,
-/// which carries that byte.
+/// One whole statement of `realm`'s ground as its shard answers it: a head, one level of `level_parts` parts of about
+/// `part_bytes` bytes each (no level where it has no part), then a coast part for each byte of `coast` and a sea-wind
+/// part for each byte of `wind`, which carries that byte.
 fn statement(
     realm: RealmId,
     (level_parts, part_bytes): (u32, usize),
@@ -15005,7 +14858,7 @@ fn statement(
         edge: 16,
         digest: [1, 2],
         tiles_per_edge: 1,
-        levels: 1,
+        levels: level_parts.min(1),
         sea_m: 0,
         coast_parts: coast.len() as u32,
         low_m: 0,
@@ -15045,12 +14898,32 @@ fn statement(
         .collect()
 }
 
-/// The messages land in the gateway's cache from the realm's shard at `tick`.
-fn land(sessions: &mut GatewaySessions, realm: RealmId, messages: &[Vec<u8>], tick: u64) {
+/// The realm's far record in one part, which carries `byte`.
+fn far_record_of(realm: RealmId, byte: u8) -> Vec<u8> {
+    let record = vd_wire::channels::BulkMsg::ArtifactLakes {
+        realm,
+        part: 0,
+        parts: 1,
+        bytes: vec![byte],
+    };
+    postcard::to_allocvec(&record).expect("encode")
+}
+
+/// The messages land in the gateway's cache at `tick` from the shard `from`, which the gateway asked for the realm's
+/// head.
+fn land(
+    sessions: &mut GatewaySessions,
+    (from, realm): (NodeId, RealmId),
+    messages: &[Vec<u8>],
+    tick: u64,
+) {
     let mut stats = GatewayStats::default();
+    asks_for_the_head(sessions, realm, [1, 2]);
+    let want = sessions.artifact_wants.get_mut(&realm);
+    want.expect("just asked").shard = from;
     for bytes in messages {
         super::artifact::cache_artifact_part(
-            DEST,
+            from,
             realm,
             bytes.clone(),
             TickId(tick),
@@ -15061,68 +14934,64 @@ fn land(sessions: &mut GatewaySessions, realm: RealmId, messages: &[Vec<u8>], ti
     assert_eq!(stats.artifact_parts_stray, 0);
 }
 
-/// The client of session `sid` states it holds the artifact.
+/// The newest whole statement of `realm`'s ground that the gateway holds.
+fn newest_of(sessions: &GatewaySessions, realm: RealmId) -> &Arc<super::artifact::Statement> {
+    let newest = sessions.artifacts[&realm].newest.as_ref();
+    newest.expect("a whole statement")
+}
+
+/// The client of session `sid` states it holds the ground.
 fn state_held(sessions: &mut GatewaySessions, sid: u128, realm: RealmId) {
-    sessions
-        .by_session
-        .get_mut(&SessionId(sid))
-        .expect("the session")
-        .artifact_held
-        .insert(realm, [1, 2]);
+    let session = sessions.by_session.get_mut(&SessionId(sid));
+    let session = session.expect("the session");
+    session.ground.entry(realm).or_default().held = Some([1, 2]);
 }
 
-/// The numbers of the statements the gateway holds for `realm`.
-fn statements_held(sessions: &GatewaySessions, realm: RealmId) -> Vec<u32> {
-    sessions.artifacts[&realm]
-        .statements
-        .keys()
-        .copied()
-        .collect()
-}
-
-/// ★ A LATE RECORD REACHES THE CLIENTS THAT HOLD THE ARTIFACT (2026-12-22): a newer statement under the same digest goes to a
-/// session whose client holds an older one as the groups it changed and nothing else, once; a session that comes after it
-/// is served the newest alone; the same statement again changes nothing; ★ THE CONTROL: before the cure the head landed in
-/// a whole cache and nobody was sent the record. Example: a pilot draws the home planet from the year's rain cover; its
-/// climate record lands, and the two parts of it reach her; her wingman logs in after and gets the whole statement.
+/// ★ A LATE RECORD REACHES THE CLIENTS THAT HOLD THE ARTIFACT (2026-12-22): a newer statement under the same digest
+/// goes to a session whose client holds an older one as the groups it changed and nothing else, once; a session that
+/// comes after it is served the newest alone; the same statement again changes nothing; ★ THE CONTROL: before the cure
+/// the head landed in a whole cache and nobody was sent the record. Example: a pilot draws the home planet from the
+/// year's rain cover; its climate record lands, and the two parts of it reach her; her wingman logs in after and gets
+/// the whole statement.
 #[test]
 fn a_newer_statement_goes_to_the_holders_as_what_it_changed() {
     let realm = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
-    sessions
-        .by_session
-        .insert(SessionId(1), session_drawing(realm, &[]));
+    let joins = |sessions: &mut GatewaySessions, sid: u128| {
+        let session = session_drawing(realm, &[]);
+        sessions.by_session.insert(SessionId(sid), session);
+    };
+    joins(&mut sessions, 25);
     let drawn = BTreeMap::from([(realm, [1, 2])]);
     let mut stats = GatewayStats::default();
     let first = statement(realm, (1, 10), &[1], &[]);
-    land(&mut sessions, realm, &first, 20);
+    land(&mut sessions, (DEST, realm), &first, 20);
+    let older = Arc::downgrade(newest_of(&sessions, realm));
     assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25), first);
-    state_held(&mut sessions, 1, realm);
+    state_held(&mut sessions, 25, realm);
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 50).is_empty());
     // The climate record lands: its two parts go to the client, the levels and the coast do not.
     let second = statement(realm, (1, 10), &[1], &[7, 8]);
-    land(&mut sessions, realm, &second, 60);
-    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    land(&mut sessions, (DEST, realm), &second, 60);
+    // (The older statement went to nobody any more: it left.)
+    assert!(older.upgrade().is_none());
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 75),
         second[3..].to_vec()
     );
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 100).is_empty());
-    // The older statement served its last session: it went.
-    assert_eq!(statements_held(&sessions, realm), vec![2]);
     // A second session is served the newest statement, whole.
-    sessions
-        .by_session
-        .insert(SessionId(2), session_drawing(realm, &[]));
+    joins(&mut sessions, 50);
     assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 125), second);
-    state_held(&mut sessions, 2, realm);
-    // The same statement again: dropped, and nobody is sent a byte.
-    land(&mut sessions, realm, &second, 130);
-    assert_eq!(statements_held(&sessions, realm), vec![2]);
+    state_held(&mut sessions, 50, realm);
+    // The same statement again: it is the one that stands, and nobody is sent a byte.
+    let stands = Arc::clone(newest_of(&sessions, realm));
+    land(&mut sessions, (DEST, realm), &second, 130);
+    assert!(Arc::ptr_eq(&stands, newest_of(&sessions, realm)));
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 150).is_empty());
     // The far shares change: the coast's stream goes to both, the wind to neither.
     let third = statement(realm, (1, 10), &[2], &[7, 8]);
-    land(&mut sessions, realm, &third, 160);
+    land(&mut sessions, (DEST, realm), &third, 160);
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 175),
         vec![third[2].clone(), third[2].clone()]
@@ -15130,63 +14999,62 @@ fn a_newer_statement_goes_to_the_holders_as_what_it_changed() {
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 200).is_empty());
 }
 
-/// ★ A PASS ENDS ON THE STATEMENT THAT OPENED IT, and what changed since goes out behind it: the client never meets another
-/// head under the digest it is taking. The older statement is held until then. Example: a pilot is two thirds into the
-/// home planet's levels when its climate record lands; she gets the last third, states the planet held, and then the
-/// record.
+/// ★ A PASS ENDS ON THE STATEMENT THAT OPENED IT, and what changed since goes out behind it: the client never meets
+/// another head under the digest it is taking. The older statement is held until then. Example: a pilot is two thirds
+/// into the home planet's levels when its climate record lands; she gets the last third, states the planet held, and
+/// then the record.
 #[test]
 fn a_pass_in_flight_ends_on_its_own_statement() {
     let realm = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
-    sessions
-        .by_session
-        .insert(SessionId(1), session_drawing(realm, &[]));
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
     let drawn = BTreeMap::from([(realm, [1, 2])]);
     let mut stats = GatewayStats::default();
     let first = statement(realm, (5, two_fifths_of_a_beat()), &[1], &[]);
-    land(&mut sessions, realm, &first, 20);
+    land(&mut sessions, (DEST, realm), &first, 20);
+    let older = Arc::downgrade(newest_of(&sessions, realm));
     // The head and three parts of two fifths of the beat's budget.
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 25),
         first[..4].to_vec()
     );
     let second = statement(realm, (5, two_fifths_of_a_beat()), &[2], &[7]);
-    land(&mut sessions, realm, &second, 30);
+    land(&mut sessions, (DEST, realm), &second, 30);
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 50),
         first[4..].to_vec(),
         "the rest of the statement the pass began on"
     );
-    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    assert!(older.upgrade().is_some());
     // Until the client states it held, nothing more goes, and the older statement stays.
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
-    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
-    state_held(&mut sessions, 1, realm);
+    assert!(older.upgrade().is_some());
+    state_held(&mut sessions, 25, realm);
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 100),
         second[6..].to_vec(),
         "both groups the newer statement changed"
     );
-    assert_eq!(statements_held(&sessions, realm), vec![2]);
+    assert!(older.upgrade().is_none());
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 125).is_empty());
 }
 
-/// ★ THE LATE GROUPS KEEP TO THE ROOM OF THE SESSION'S LINE. ★ A CLIENT THAT HELD THE ARTIFACT BEFORE THIS CACHE is sent both
-/// late groups: what it holds of them this gateway cannot know, and it drops the ones it has. Example: the home planet
-/// moves to another shard; the gateway caches it anew, and each pilot gets the coast's stream and the climate record
-/// again, never the levels. (The second half of this gate, a shed that started the groups over, went with the re-drive at
-/// the merge of 2026-12-23: a client's lane loses no part while its connection stands, F8-15a.)
+/// ★ THE LATE GROUPS KEEP TO THE ROOM OF THE SESSION'S LINE. ★ A CLIENT THAT HELD THE ARTIFACT BEFORE THIS CACHE is
+/// sent both late groups: what it holds of them this gateway cannot know, and it drops the ones it has. Example: a
+/// pilot flies away from the home planet and comes back some seconds later; the client still has the planet and says
+/// so, and it gets the coast's stream and the climate record again, never the levels.
 #[test]
 fn a_client_whose_statement_is_unknown_gets_both_late_groups() {
     let realm = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
-    let mut session = session_drawing(realm, &[]);
-    session.artifact_held.insert(realm, [1, 2]);
-    sessions.by_session.insert(SessionId(1), session);
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
+    state_held(&mut sessions, 25, realm);
     let drawn = BTreeMap::from([(realm, [1, 2])]);
     let mut stats = GatewayStats::default();
     let whole = statement(realm, (1, two_fifths_of_a_beat()), &[1], &[5, 6, 7, 8]);
-    land(&mut sessions, realm, &whole, 20);
+    land(&mut sessions, (DEST, realm), &whole, 20);
     // The coast's part and three of the wind's four: the third is begun inside the budget.
     assert_eq!(
         serve_beat(&mut sessions, &mut stats, &drawn, 25),
@@ -15199,30 +15067,136 @@ fn a_client_whose_statement_is_unknown_gets_both_late_groups() {
     assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
 }
 
-/// ★ A NEWER STATEMENT THAT STALLS IS ASKED FOR AGAIN, as a first one is, and the one held serves meanwhile. Example: the home
-/// planet's shard restarts with the new head out and its parts not; a beat later the gateway asks for the artifact again.
+/// ★ A CLIENT THAT SAYS "HELD" IN THE MIDDLE OF ITS PASS (F8-15d; written before its run) had the ground from before,
+/// so the rest of the levels does not go; both late groups go whole, because nobody knows which ones it has. Example:
+/// the pilot of the test above gets the planet's head and three parts of its levels before the client's word is here.
+#[test]
+fn a_client_that_says_held_in_the_middle_of_its_pass_gets_both_late_groups() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let whole = statement(realm, (5, two_fifths_of_a_beat()), &[1, 2], &[7]);
+    land(&mut sessions, (DEST, realm), &whole, 20);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 25),
+        whole[..4].to_vec()
+    );
+    state_held(&mut sessions, 25, realm);
+    assert_eq!(
+        serve_beat(&mut sessions, &mut stats, &drawn, 50),
+        whole[6..].to_vec()
+    );
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
+}
+
+/// ★ A NEWER STATEMENT THAT STALLS IS ASKED FOR AGAIN, as a first one is, and the one held serves meanwhile. Example:
+/// the home planet's shard restarts with the new head out and its parts not; a beat later the gateway asks for the
+/// artifact again.
 #[test]
 fn a_newer_statement_that_stalls_is_asked_for_again() {
     let realm = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
-    sessions
-        .by_session
-        .insert(SessionId(1), session_drawing(realm, &[]));
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
     sessions.realm_heads.insert(realm, DEST);
     let drawn = BTreeMap::from([(realm, [1, 2])]);
     let mut stats = GatewayStats::default();
     let first = statement(realm, (1, 10), &[], &[]);
-    land(&mut sessions, realm, &first, 20);
+    land(&mut sessions, (DEST, realm), &first, 20);
     let second = statement(realm, (1, 10), &[], &[7]);
-    land(&mut sessions, realm, &second[..2], 20);
+    land(&mut sessions, (DEST, realm), &second[..2], 20);
     assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25), first);
     assert_eq!(stats.artifact_wants_sent, 0, "the answer is still landing");
     let _ = serve_beat(&mut sessions, &mut stats, &drawn, 50);
     assert_eq!(stats.artifact_wants_sent, 1, "nothing landed for a beat");
-    land(&mut sessions, realm, &second, 60);
+    land(&mut sessions, (DEST, realm), &second, 60);
     let _ = serve_beat(&mut sessions, &mut stats, &drawn, 100);
     assert_eq!(stats.artifact_wants_sent, 1, "whole: asked no more");
-    assert_eq!(statements_held(&sessions, realm), vec![1, 2]);
+    assert_eq!(
+        newest_of(&sessions, realm).stream[2],
+        ground_bytes(&second[2])
+    );
+}
+
+/// The client's message of a part's bytes.
+fn ground_bytes(bytes: &[u8]) -> vd_sim::io::Bytes {
+    ground_message(&postcard::from_bytes(bytes).expect("a part"))
+}
+
+/// ★ G-GROUND-NO-LEVEL (F8-15d, the second look's point A1; written before its run): A GROUND OF NO LEVELS REACHES A
+/// CLIENT. The lattice of a small moon can have an odd count of nodes along a face's edge, and then it has no coarser
+/// level: its head announces no level and one part of the coast. The client gets the head and the coast; and once it
+/// says that it holds them, nothing more goes.
+///
+/// PREDICTED on the text before the cure: FAILS (without a level the ground was never whole, so no client got a head).
+#[test]
+fn g_ground_no_level_a_ground_of_no_levels_reaches_a_client() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let moon = statement(realm, (0, 0), &[1], &[]);
+    land(&mut sessions, (DEST, realm), &moon[..1], 20);
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 25).is_empty());
+    land(&mut sessions, (DEST, realm), &moon, 30);
+    let came = serve_beat(&mut sessions, &mut stats, &drawn, 50);
+    assert_eq!(came, moon, "[G-GROUND-NO-LEVEL]");
+    state_held(&mut sessions, 25, realm);
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 75).is_empty());
+}
+
+/// ★ G-GROUND-SAME-AGAIN (F8-15d; written before its run): ANOTHER COMPUTER STATES THE SAME GROUND, AND NOTHING GOES TO
+/// A CLIENT TWICE. The home planet's computer dies, and another one takes the planet over with the ground from the same
+/// store. The pilot who has the whole ground, its late groups and its far record gets none of it again. A pilot who
+/// logs in while the new computer's answer is still on its way does not wait for it: the older statement stands until
+/// then.
+///
+/// PREDICTED on the text before the cure: FAILS (the new copy began empty, so the second pilot waited for its last
+/// part, and the first pilot's record of the far record compared with nothing).
+#[test]
+fn g_ground_same_again_another_computer_states_the_same_ground_and_nothing_goes_twice() {
+    let realm = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(25), session);
+    let drawn = BTreeMap::from([(realm, [1, 2])]);
+    let mut stats = GatewayStats::default();
+    let whole = statement(realm, (1, 10), &[1], &[7, 8]);
+    let far = far_record_of(realm, 9);
+    land(&mut sessions, (DEST, realm), &whole, 20);
+    land(&mut sessions, (DEST, realm), std::slice::from_ref(&far), 20);
+    assert_eq!(serve_beat(&mut sessions, &mut stats, &drawn, 25), whole);
+    state_held(&mut sessions, 25, realm);
+    let came = serve_beat(&mut sessions, &mut stats, &drawn, 50);
+    assert_eq!(came, vec![far.clone()]);
+    let stands = Arc::clone(newest_of(&sessions, realm));
+    // The new computer's head is here, and nothing else of it.
+    land(&mut sessions, (SHARD, realm), &whole[..1], 80);
+    assert_eq!(sessions.artifacts[&realm].shard, SHARD);
+    let session = session_drawing(realm, &[]);
+    sessions.by_session.insert(SessionId(50), session);
+    let came = serve_beat(&mut sessions, &mut stats, &drawn, 100);
+    assert_eq!(came, whole, "[G-GROUND-SAME-AGAIN] the second pilot");
+    // The rest of it is here, and it says what the other one said.
+    land(&mut sessions, (SHARD, realm), &whole[1..], 110);
+    land(
+        &mut sessions,
+        (SHARD, realm),
+        std::slice::from_ref(&far),
+        110,
+    );
+    assert!(Arc::ptr_eq(&stands, newest_of(&sessions, realm)));
+    let came = serve_beat(&mut sessions, &mut stats, &drawn, 125);
+    assert!(came.is_empty(), "[G-GROUND-SAME-AGAIN] {}", came.len());
+    state_held(&mut sessions, 50, realm);
+    let came = serve_beat(&mut sessions, &mut stats, &drawn, 150);
+    assert_eq!(came, vec![far], "the far record, to the second pilot alone");
+    assert!(serve_beat(&mut sessions, &mut stats, &drawn, 175).is_empty());
 }
 
 /// ★ WHAT THE CLIENT FORGETS, THE SESSION FORGETS (2026-09-27, the solved-ground walk: a far planet
@@ -15349,14 +15323,10 @@ fn a_realm_that_leaves_the_picture_and_returns_is_served_again() {
     set_tick(&mut rig, 50);
     let _ = rig.tick(vec![]);
     set_tick(&mut rig, 51);
-    let _ = rig.tick(vec![bulk(&head), bulk(&part)]);
-    set_tick(&mut rig, 75);
-    assert_eq!(
-        parts_to_client(&rig.tick(vec![])),
-        2,
-        "the head and the part"
-    );
-    set_tick(&mut rig, 76);
+    let mut sent = rig.tick(vec![bulk(&head), bulk(&part)]);
+    sent.extend(a_beat(&mut rig, 52));
+    assert_eq!(parts_to_client(&sent), 2, "the head and the part");
+    set_tick(&mut rig, 77);
     let _ = rig.tick(vec![wire(
         CLIENT,
         MsgClass::Control,
@@ -15366,29 +15336,24 @@ fn a_realm_that_leaves_the_picture_and_returns_is_served_again() {
         },
     )]);
     let held = |rig: &Rig| {
-        rig.world.resource::<GatewaySessions>().by_session[&sid]
-            .artifact_held
-            .contains_key(&RealmId::Planet(7))
+        let session = &rig.world.resource::<GatewaySessions>().by_session[&sid];
+        let ground = session.ground.get(&RealmId::Planet(7));
+        ground.map(|ground| ground.held)
     };
-    assert!(held(&rig));
+    assert_eq!(held(&rig), Some(Some(digest)));
     // The planet's row is gone from a fresh frame: the delta removes it, and the session forgets.
-    set_tick(&mut rig, 77);
-    let _ = rig.tick(vec![wire(SHARD, MsgClass::RealmSnapshot, &frame(6, false))]);
-    assert!(!held(&rig), "the client forgot it, so the session did");
-    assert!(
-        !rig.world.resource::<GatewaySessions>().by_session[&sid]
-            .artifact_parts_sent
-            .contains_key(&RealmId::Planet(7))
-    );
-    // It returns before the next beat: the beat serves it again.
     set_tick(&mut rig, 78);
-    let _ = rig.tick(vec![
+    let _ = rig.tick(vec![wire(SHARD, MsgClass::RealmSnapshot, &frame(6, false))]);
+    assert_eq!(held(&rig), None, "the client forgot it, so the session did");
+    // It returns before the next beat: the session's turn serves it again.
+    set_tick(&mut rig, 79);
+    let mut sent = rig.tick(vec![
         wire(SHARD, MsgClass::RealmSnapshot, &frame(7, true)),
         wire(SHARD, MsgClass::Control, &relayed(7)),
     ]);
-    set_tick(&mut rig, 100);
+    sent.extend(a_beat(&mut rig, 80));
     assert_eq!(
-        parts_to_client(&rig.tick(vec![])),
+        parts_to_client(&sent),
         2,
         "the head and the part, served again"
     );
@@ -15874,6 +15839,10 @@ fn the_views_ahead_follow_the_eyes_velocity_over_the_lead() {
 fn the_eyes_velocity_comes_from_the_avatar_or_the_realms_row() {
     use super::artifact::{session_motion, session_views};
     let (home, far) = (RealmId::Planet(7), RealmId::Planet(8));
+    let facts = vd_terrain::BodyFacts::new(9_818, 5_513);
+    let body = vd_terrain::BodyDefinition::from_seed(7, 6.4e6, facts).expect("a body");
+    // (The terrain's own radius: it cuts the stated one to whole nodes.)
+    let ground_m = body.radius_m();
     let mut session = session_drawing(home, &[far]);
     // The far realm's row moves at +3 km/s along +X and stands turned a quarter about +Z: the eye moves at 3 km/s the
     // other way, in the realm's own frame.
@@ -15887,43 +15856,48 @@ fn the_eyes_velocity_comes_from_the_avatar_or_the_realms_row() {
     assert!((far_motion - turn.inverse() * DVec3::new(-3_000.0, 0.0, 0.0)).length() < 1.0e-9);
     // Not read yet: the realm the session stands in has no velocity.
     assert_eq!(session_motion(&session, home), DVec3::ZERO);
-    session.eye.at = Some((home, [0.0, 0.0, 6.4e6]));
+    session.eye.at = Some((home, [0.0, 0.0, ground_m]));
     session.eye.vel = [8_192.0, 0.0, 0.0];
     assert_eq!(
         session_motion(&session, home),
         DVec3::new(8_192.0, 0.0, 0.0)
     );
-    let views = session_views(&session, home, FineLead::STATED, (Some(16_384.0), None));
-    assert_eq!(views.len(), 3, "the own view and two ahead: {views:?}");
-    assert_eq!((views[0].dir, views[0].radial_m), ([0.0, 0.0, 1.0], 6.4e6));
+    let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
+    let rules = vd_terrain::fine::place::PlaceRules::of(&body, (0, 0, 0), 1, pixel_rad);
+    let rules = rules.expect("a body with a lattice");
+    let views = session_views(&session, home, FineLead::STATED, &rules);
     assert_eq!(
-        session_views(&session, home, FineLead::STATED, (None, None)).len(),
-        1,
-        "no step, no view ahead"
+        (views[0].dir, views[0].radial_m),
+        ([0.0, 0.0, 1.0], ground_m)
     );
+    // The views ahead stand one least reach of the fine places apart.
+    let step_m = rules
+        .least_reach_m(ground_m)
+        .expect("a reach on the ground");
+    let ahead = super::artifact::lead_views(
+        views[0],
+        session_motion(&session, home),
+        FineLead::STATED,
+        step_m,
+    );
+    assert!(!ahead.is_empty());
+    assert_eq!(views[1..], ahead);
+    // Too high for any fine level: no step, no view ahead.
+    session.eye.at = Some((home, [0.0, 0.0, 1.0e9]));
+    assert_eq!(rules.least_reach_m(1.0e9), None);
+    let high = session_views(&session, home, FineLead::STATED, &rules);
+    assert_eq!(high.len(), 1, "{high:?}");
     // An eye read in another realm, a realm the picture does not hold, a velocity that is not a number: zero.
-    session.eye.at = Some((far, [0.0, 0.0, 6.4e6]));
+    session.eye.at = Some((far, [0.0, 0.0, ground_m]));
     assert_eq!(session_motion(&session, home), DVec3::ZERO);
     assert_eq!(
-        session_views(&session, home, FineLead::STATED, (Some(16_384.0), None)),
+        session_views(&session, home, FineLead::STATED, &rules),
         Vec::new()
     );
     assert_eq!(session_motion(&session, RealmId::Planet(9)), DVec3::ZERO);
-    session.eye.at = Some((home, [0.0, 0.0, 6.4e6]));
+    session.eye.at = Some((home, [0.0, 0.0, ground_m]));
     session.eye.vel = [f64::NAN, 0.0, 0.0];
     assert_eq!(session_motion(&session, home), DVec3::ZERO);
-}
-
-/// ★ SEVERAL VIEWS' NEEDS AS ONE LIST (ruling B86 item 4), as the shard lists a gateway's views: each view's needs after
-/// the earlier ones, a tile again only for a finer level, never moved from where an earlier view put it.
-#[test]
-fn several_views_needs_follow_each_other_and_a_finer_need_comes_again() {
-    let (a, b, c) = ((1u8, 0u8, 1u32, 1u32), (1, 0, 2, 1), (2, 0, 9, 9));
-    let merged = super::artifact::merge_needs(
-        [(a, 0u8), (b, 3), (b, 0), (c, 2), (a, 4), (b, 1)].into_iter(),
-    );
-    assert_eq!(merged, vec![(a, 0), (b, 3), (b, 0), (c, 2)]);
-    assert_eq!(super::artifact::merge_needs(std::iter::empty()), Vec::new());
 }
 
 /// The charter a planet's PARENT states about it (ruling B140) — with the planet's own look, enough for a body with a
@@ -15969,10 +15943,10 @@ fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
     )
 }
 
-/// ★ A MOVING SESSION STATES ITS VIEWS AHEAD TO THE REALM'S SHARD (ruling B86 item 4): on the beat, the session's own view of
-/// the planet it walks goes first and then one view every least fine reach along its velocity over the lead; a session at
-/// rest states its own alone, and so does a moving one over a realm whose look the gateway does not hold (no reach to step
-/// by).
+/// ★ A MOVING SESSION STATES ITS VIEWS AHEAD TO THE REALM'S SHARD (ruling B86 item 4): at its turn, the session's own
+/// view of the planet it walks goes first and then one view every least fine reach along its velocity over the lead; a
+/// session at rest states its own alone; over a realm whose look the gateway does not hold it states none (F8-15d: this
+/// gateway could not name what comes for it).
 #[test]
 fn a_moving_session_states_its_views_ahead_to_the_realms_shard() {
     use vd_wire::session_flow::ArtifactView;
@@ -16013,40 +15987,29 @@ fn a_moving_session_states_its_views_ahead_to_the_realms_shard() {
         }
         session.eye.at = Some((home, [0.0, 0.0, radius + 3_000.0]));
         session.eye.vel = vel;
-        sessions.by_session.insert(SessionId(1), session);
-        let clock = ClockSample {
-            local_tick: TickId(25),
-            universe_tick: UniverseTick(100),
-            epoch: EpochId(1),
-            synced: true,
-        };
+        sessions.by_session.insert(SessionId(25), session);
         let mut outbox = OutboundBox::default();
         let mut stats = GatewayStats::default();
-        super::artifact::serve_artifacts(
-            &config(),
-            &clock,
-            &BTreeMap::from([(home, [1, 2])]),
-            &mut sessions,
-            &mut stats,
-            &mut outbox,
-        );
+        let drawn = BTreeMap::from([(home, [1, 2])]);
+        ground_beat(&mut sessions, &mut stats, &mut outbox, &drawn, 25);
         outbox
             .0
             .iter()
             .filter(|(to, _, _, _)| *to == DEST)
             .filter_map(
                 |(_, _, bytes, _)| match postcard::from_bytes::<GatewayToShard>(bytes) {
-                    Ok(GatewayToShard::ArtifactWant { view: Some(v), .. }) => Some(v),
+                    Ok(GatewayToShard::ArtifactWant { view, .. }) => view,
                     _ => None,
                 },
             )
+            .filter(|view| view.statement().is_none())
             .collect()
     };
     // 61 km over the body's own ground the least fine reach is ~52 km: a 120 km lead steps three views.
     let fast = [30_000.0, 0.0, 0.0];
     let at_rest = views_on_beat([0.0, 0.0, 0.0], true);
     assert_eq!(at_rest.len(), 1, "{at_rest:?}");
-    assert_eq!(views_on_beat(fast, false).len(), 1, "no look, no step");
+    assert_eq!(views_on_beat(fast, false), Vec::new(), "no look, no view");
     let moving = views_on_beat(fast, true);
     assert!(moving.len() > 1, "{moving:?}");
     assert_eq!(moving[0], at_rest[0], "the session's own view first");
@@ -16212,161 +16175,6 @@ fn the_avatar_is_named_for_the_eye_at_the_attach_and_at_a_crossing() {
         (eye(&rig).entity, eye(&rig).wanted),
         (Some(EntityId(77)), true)
     );
-}
-
-/// ★ ONE SESSION'S FINE LEVELS (rulings B86 item 3 and B87): the nearest tile whole first, each tile's levels the coarsest
-/// first down to the finest its distance reads; a level not cached yet holds back every finer level of its tile (the next
-/// beat sends them once it lands); a tile of a level no build knows is never served; the beat ends where its budget does.
-#[test]
-fn a_sessions_fine_levels_go_the_nearest_tile_first_each_coarsest_first() {
-    use super::artifact::{FineTile, serve_fine};
-    let near: FineTile = (1, 0, 10, 10);
-    let far: FineTile = (1, 0, 11, 10);
-    let finer: FineTile = (2, 0, 80, 80);
-    let unknown: FineTile = (9, 0, 1, 1);
-    let needs = vec![(near, 0u8), (finer, 0), (far, 3), (unknown, 0)];
-    let mut fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>> = BTreeMap::new();
-    for k in 0..6u8 {
-        fine.insert((near, k), vec![vec![1, k]]);
-        fine.insert((far, k), vec![vec![2, k]]);
-    }
-    for k in 0..3u8 {
-        fine.insert((finer, k), vec![vec![3, k]]);
-    }
-    fine.insert((unknown, 0), vec![vec![9, 0]]);
-    let held_back = fine.remove(&(near, 1)).expect("cached");
-    let mut sent = BTreeMap::new();
-    let mut got: Vec<(u8, u8)> = Vec::new();
-    let left = serve_fine(&needs, &mut sent, &fine, 100_000, &mut |b| {
-        got.push((b[0], b[1]))
-    });
-    assert_eq!(
-        got,
-        vec![
-            (1, 5),
-            (1, 4),
-            (1, 3),
-            (1, 2),
-            (3, 2),
-            (3, 1),
-            (3, 0),
-            (2, 5),
-            (2, 4),
-            (2, 3)
-        ]
-    );
-    // Each part of two bytes counts as the smallest message does.
-    assert_eq!(left, 100_000 - 1_024 * got.len());
-    assert_eq!(
-        sent,
-        BTreeMap::from([(near, 2), (far, 3), (finer, 0)]),
-        "the near tile waits at its level 2 for level 1"
-    );
-    // Level 1 lands: the next beat sends it and the level under it.
-    fine.insert((near, 1), held_back);
-    got.clear();
-    let _ = serve_fine(&needs, &mut sent, &fine, 100_000, &mut |b| {
-        got.push((b[0], b[1]))
-    });
-    assert_eq!(got, vec![(1, 1), (1, 0)]);
-    // A small budget: a part that starts inside it still goes, then the beat ends.
-    let mut fresh = BTreeMap::new();
-    got.clear();
-    let left = serve_fine(&needs, &mut fresh, &fine, 1_025, &mut |b| {
-        got.push((b[0], b[1]))
-    });
-    assert_eq!((left, got), (0, vec![(1, 5), (1, 4)]));
-    // Nothing named: nothing sent, the budget whole.
-    assert_eq!(serve_fine(&[], &mut fresh, &fine, 7, &mut |_| {}), 7);
-}
-
-/// ★ A FINE TILE STAYS SIX HOLDS AFTER THE LAST BEAT THAT READ IT, with its plants (F8-15c's review; before, it went at
-/// the first beat with a view that did not read it): the realm's shard still counts it as sent for one hold and the
-/// lateness of a word, and sends it no second time — the delivery defect that a re-planted hull's first login measured
-/// (622 of 702 tiles held). A record that lands late counts from its landing, and nothing goes while no client was told
-/// the charter that states the terrain's body.
-#[test]
-fn a_fine_tile_stays_six_holds_after_its_last_reader() {
-    use vd_wire::channels::BulkMsg;
-    let (home, hold) = (RealmId::Planet(10), 5);
-    let mut sessions = GatewaySessions::default();
-    let mut stats = GatewayStats::default();
-    cache_whole(&mut sessions, home, [1, 2], 1, 100);
-    let mut lands = |sessions: &mut GatewaySessions, at: u64, message: BulkMsg| {
-        let bytes = postcard::to_allocvec(&message).expect("encode");
-        super::artifact::cache_artifact_part(DEST, home, bytes, TickId(at), sessions, &mut stats);
-    };
-    let ground = |level: u8, tx: u32| BulkMsg::FineTilePart {
-        realm: home,
-        level,
-        face: 2,
-        tx,
-        ty: 0,
-        part: 0,
-        parts: 1,
-        bytes: vec![vd_terrain::fine::tile::RANGE_FORM, 0, 1, 0],
-    };
-    let plants = BulkMsg::PlantsPart {
-        realm: home,
-        face: 2,
-        tx: 7,
-        ty: 0,
-        piece: 1,
-        part: 0,
-        parts: 1,
-        bytes: vec![1],
-    };
-    for (at, message) in [
-        (1, ground(1, 0)),
-        (1, ground(2, 7)),
-        (1, plants),
-        (9, ground(1, 1)),
-    ] {
-        lands(&mut sessions, at, message);
-    }
-    let held = |sessions: &GatewaySessions| {
-        let cache = &sessions.artifacts[&home];
-        let tiles: Vec<(u8, u32)> = cache
-            .fine
-            .keys()
-            .map(|((l, _, x, _), _)| (*l, *x))
-            .collect();
-        (tiles, cache.plants.len())
-    };
-    let all = (vec![(1, 0), (1, 1), (2, 7)], 1);
-    let beat = |sessions: &mut GatewaySessions, at: u64, read: &[super::artifact::FineTile]| {
-        let read = read.iter().copied().collect();
-        let cache = sessions.artifacts.get_mut(&home).expect("cached");
-        cache.let_go(&read, TickId(at), hold);
-        held(sessions)
-    };
-    // No client was told the planet's charter: nobody can name what a view reads, so nothing goes.
-    assert_eq!(beat(&mut sessions, 1_000, &[]), all);
-    let mut session = session_drawing(home, &[]);
-    let mut table = LookTable::default();
-    let bag = crate::look::composed_bag(
-        &planet_look_bag(10, 6.4e6, [1, 2]),
-        Some(&planet_charter_bag()),
-    );
-    session.scene = SentScene::naming(vec![Ground {
-        realm: home,
-        digest: [1, 2],
-        look: table.share(home, &bag),
-    }]);
-    sessions.by_session.insert(SessionId(1), session);
-    super::artifact::learn_the_bodies(&mut sessions);
-    // A view reads the first tile at tick 20; the two others landed at ticks 1 and 9.
-    assert_eq!(beat(&mut sessions, 20, &[(1, 2, 0, 0)]), all);
-    assert_eq!(
-        beat(&mut sessions, 31, &[]),
-        all,
-        "six holds after the landing"
-    );
-    assert_eq!(beat(&mut sessions, 32, &[]), (vec![(1, 0), (1, 1)], 0));
-    assert_eq!(beat(&mut sessions, 40, &[]), (vec![(1, 0)], 0));
-    assert_eq!(beat(&mut sessions, 50, &[(1, 2, 0, 0)]).0, [(1, 0)]);
-    assert_eq!(beat(&mut sessions, 80, &[]).0, [(1, 0)]);
-    assert_eq!(beat(&mut sessions, 81, &[]).0, []);
 }
 
 /// ★ THE WEATHER'S LANE (ruling B147 WA1): a drawn realm whose composed look states air is asked once a beat with what

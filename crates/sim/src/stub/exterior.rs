@@ -229,7 +229,9 @@ pub(crate) struct ReleaseSide<'a> {
 
 /// THE SOURCE FLUSHES a driven child's exterior — the reply to a `FlushSource` whose subject is a
 /// `Ship` key. Refused and counted when this realm does not hold that exterior (a stale saga, or a
-/// request for a hull that is not mine) or cannot place the destination.
+/// request for a hull that is not mine) or cannot place the destination. ★ It runs with the occupants'
+/// flushes after this tick's steps, and never for a child that waits for its ground
+/// (`saga_arms::ship_due_flushes`; F8-15d, rule W): the pose it stamps with the tick of now speaks at it.
 ///
 /// ★ `holds` says whether the flush is the one of the crossing in flight here (slice 2's part 2d; the step 1 plan's §3.68
 /// item 12). Only that flush holds the child. The place of any other flush goes out, and the flush is counted

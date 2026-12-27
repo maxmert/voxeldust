@@ -2061,9 +2061,12 @@ fn main() {
 
     // ★ B2's PROVIDER HEADLESS (`--fine-work F,TX,TY`): the shard's own fine provider over the stored artifact, seven
     // workers and a store in memory, an occupant standing 2 m over the tile's centre: how fast the tile under the eye
-    // and its neighbours are finished, and what one tick of the provider costs the shard.
+    // and its neighbours are finished, and what one tick of the provider costs the shard. ★ BY PLACES (F8-15d): the
+    // bench plays the shard's ship, one view alone — the tiles that its places name and the store lacks, the nearest
+    // first.
     if let Some(v) = sarg("--fine-work") {
-        use vd_sim::stub::fine_ship::FineTiles;
+        use vd_core::ground_place::GroundTile;
+        use vd_sim::stub::fine_ship::{FineTiles, GroundWork, Kind, NONE_HELD, Stored};
         let k: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         let face = Face::from_index(k[0] as u8).expect("a face");
         let body = body.with_sea_m(artifact.sea());
@@ -2089,25 +2092,67 @@ fn main() {
         let dir = [dir[0] / len, dir[1] / len, dir[2] / len];
         let ground = vd_terrain::height::height_field_m(&body, &*artifact, dir, 0).expect("ground");
         let mut store = vd_sim::io::mem::MemStore::default();
+        let view = vd_wire::session_flow::ArtifactView {
+            dir,
+            radial_m: ground + 2.0,
+        };
+        // Each tile of the view's places once, in their order, with the finest level that the view reads it at.
+        let mut needs: std::collections::BTreeMap<GroundTile, u8> = Default::default();
+        let mut order: Vec<GroundTile> = Vec::new();
+        for (id, need) in work.places(&view).ground {
+            for tile in work.place(id).tiles {
+                let slot = needs.entry(tile).or_insert_with(|| {
+                    order.push(tile);
+                    need
+                });
+                *slot = need.min(*slot);
+            }
+        }
+        let named = order.len();
+        let mut stands: std::collections::BTreeMap<GroundTile, Stored> = Default::default();
         let t0 = Instant::now();
-        let (mut worst_tick, mut ticks, mut named) = (0.0f64, 0usize, 0usize);
+        let (mut worst_tick, mut ticks) = (0.0f64, 0usize);
         let mut first_ring_at = None;
         let mut last_print = 0u64;
         while t0.elapsed().as_secs() < 240 {
-            named = work.want(dir, ground + 2.0).len();
+            let lacks = |tile: &GroundTile| {
+                let stands = stands.get(tile).copied().unwrap_or(Stored::NOTHING);
+                (stands.finest > needs[tile]) & !stands.never
+            };
+            let whole = order
+                .iter()
+                .filter(|tile| (needs[*tile] == 0) & lacks(tile));
+            let copies = order.iter().filter(|tile| (needs[*tile] > 0) & lacks(tile));
+            let mut window: Vec<(GroundTile, u8)> =
+                whole.take(work.window()).map(|tile| (*tile, 0)).collect();
+            if window.is_empty() {
+                let copies = copies.take(work.window());
+                window = copies.map(|tile| (*tile, needs[tile])).collect();
+            }
             let t = Instant::now();
-            work.tick(Some(&mut store));
+            let landed = work.tick(
+                Some(&mut store),
+                &GroundWork {
+                    ground: &window,
+                    plants: &[],
+                    finest: &|tile| needs.get(&tile).copied(),
+                    viewed: true,
+                    anchor: order.first().copied(),
+                    steps: true,
+                },
+            );
             worst_tick = worst_tick.max(t.elapsed().as_secs_f64());
             ticks += 1;
+            for ((tile, kind), stored) in landed {
+                if kind == Kind::Ground {
+                    stands.insert(tile, stored);
+                }
+            }
             let ring = (-1..=1)
                 .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
                 .all(|(dx, dy)| {
-                    work.parts(
-                        (1, k[0] as u8, (k[1] + dx) as u32, (k[2] + dy) as u32),
-                        0,
-                        vd_sim::stub::fine_ship::NONE_HELD,
-                    )
-                    .is_some()
+                    let tile = (1, k[0] as u8, (k[1] + dx) as u32, (k[2] + dy) as u32);
+                    stands.get(&tile).is_some_and(|stored| stored.finest == 0)
                 });
             if ring && first_ring_at.is_none() {
                 first_ring_at = Some(t0.elapsed().as_secs_f64());
@@ -2129,31 +2174,32 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let (raw, fin, fly) = work.progress();
-        let parts = work
-            .parts(
-                (1, k[0] as u8, k[1] as u32, k[2] as u32),
-                0,
-                vd_sim::stub::fine_ship::NONE_HELD,
-            )
-            .map_or(0, |p| p.len());
+        // A record's messages from the level `to` up: how many, and their bytes.
+        let sent = |tile: GroundTile, to: u8| -> (usize, usize) {
+            let record = (tile, Kind::Ground);
+            let Some((mut cargo, _)) = work.read(Some(&store), record, NONE_HELD, to) else {
+                return (0, 0);
+            };
+            let (mut parts, mut bytes) = (0, 0);
+            while let Ok(Some(part)) = cargo.next(Some(&store)) {
+                parts += 1;
+                bytes += part.len();
+            }
+            (parts, bytes)
+        };
+        let (parts, _) = sent((1, k[0] as u8, k[1] as u32, k[2] as u32), 0);
         // ★ FAR COPIES FIRST (ruling B86 item 3): the bytes a session logging in at the stand receives — each named tile
         // from the finest level its view reads — against every tile whole; and how many tiles each level.
         {
-            let want = work.want(dir, ground + 2.0);
-            let bytes = |t: vd_sim::stub::fine_ship::FineName, lo: u8| {
-                work.parts(t, lo, vd_sim::stub::fine_ship::NONE_HELD)
-                    .map_or(0, |p| p.iter().map(|b| b.len()).sum::<usize>())
-            };
             let (mut far, mut whole) = (0usize, 0usize);
             let mut by_level = [0usize; 6];
-            for &(t, need) in &want {
-                far += bytes(t, need);
-                whole += bytes(t, 0);
-                by_level[usize::from(need)] += 1;
+            for (tile, need) in &needs {
+                far += sent(*tile, *need).1;
+                whole += sent(*tile, 0).1;
+                by_level[usize::from(*need)] += 1;
             }
             println!(
-                "B86 FAR COPIES FIRST: {} tiles named, by the finest level read {by_level:?}; a login receives {:.1} MB where every tile whole is {:.1} MB",
-                want.len(),
+                "B86 FAR COPIES FIRST: {named} tiles named, by the finest level read {by_level:?}; a login receives {:.1} MB where every tile whole is {:.1} MB",
                 far as f64 / 1e6,
                 whole as f64 / 1e6
             );

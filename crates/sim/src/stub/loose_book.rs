@@ -21,9 +21,10 @@
 //! hand-over, finds that one shell and marks it released; it reads none of the other 999.
 
 use crate::io::LifeDraw;
+use crate::stub::stand::Patch;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::pose::{LatticePos, RealmId, StampedPose};
-use vd_core::{EntityId, Fence, NodeId, TransferId};
+use vd_core::{EntityId, Fence, NodeId, TransferId, UniverseTick};
 use vd_wire::intershard::{GENESIS_STAY, TransientCrossingGrant};
 
 /// One TRANSIENT (debris/projectile) this shard tracks (D-7). Pose-only for D-7a — the ballistic
@@ -203,7 +204,7 @@ impl OwnedTransients {
 
     /// ★ The moving copy of `entity` comes to rest over `patches` (S1.8; the step 1 plan's §3.45 items 4 and 5): it leaves
     /// the first part, with its entries, for the second; a no-op where no moving copy is.
-    pub(crate) fn rest(&mut self, entity: EntityId, patches: Vec<u64>) {
+    pub(crate) fn rest(&mut self, entity: EntityId, patches: Vec<Patch>) {
         if let Some(thing) = self.0.remove(&entity) {
             self.1.rest(entity, thing, patches);
         }
@@ -342,6 +343,9 @@ pub struct MovingThings {
     /// the disk yet, with the number of the batch that holds the delete (`stub::rest_rows`). The containment makes no
     /// crossing request for a pinned copy, so a crash can bring back only a thing that did not leave.
     pinned: BTreeMap<EntityId, u64>,
+    /// ★ THE LAST PASS (F8-15d, rule W): the universe tick up to which the realm's last pass moved the held copies
+    /// ([`MovingThings::waits_for_ground`]).
+    passed_at: UniverseTick,
 }
 
 /// ★ ONE MOVING COPY'S MOTION, TO CHANGE IN PLACE (slice 2's part 2g; the step 1 plan's §3.75 item 3): its pose and the
@@ -568,6 +572,24 @@ impl MovingThings {
         self.pinned.contains_key(entity)
     }
 
+    /// ★ The realm's pass over the held copies moved them up to the universe tick `now` (F8-15d, rule W).
+    pub(crate) fn passed(&mut self, now: UniverseTick) {
+        self.passed_at = now;
+    }
+
+    /// ★ WHETHER THE COPY OF `entity` WAITS FOR ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122): it is held here,
+    /// and its record speaks at a tick before the realm's last pass, which brings every held copy to its own tick but
+    /// the ones whose ground is on its way. Such a copy leaves in no batch until it has its steps.
+    ///
+    /// **Example.** A crate falls out of the home planet's realm beside a tile that was let go. The pass of tick 100
+    /// leaves its record at tick 99, so no batch takes it at tick 100; at tick 102 it has its steps, and it leaves with
+    /// its place of tick 102.
+    pub(crate) fn waits_for_ground(&self, entity: &EntityId) -> bool {
+        self.things
+            .get(entity)
+            .is_some_and(|copy| copy.status.is_held() & (copy.pose.universe_tick < self.passed_at))
+    }
+
     /// How many copies are pinned.
     #[must_use]
     pub fn pins(&self) -> usize {
@@ -614,8 +636,12 @@ impl StayCopies {
 /// changed patch wakes it by. The realm does NOT keep the ground under a thing at rest (item 8): the
 /// patches are only the wake's lookup.
 ///
+/// ★ EACH PATCH WITH ITS GROUND'S WORD (F8-15d; the step 1 plan's §3.122): the word of the ground that the thing came
+/// to rest on. A ground that comes back with that word wakes nothing; another word, a finer ground that comes or a tile
+/// that was made again, wakes the thing.
+///
 /// **Example.** A rock rests on the home planet's plain over patch 1. No pass visits it. When the
-/// tile of patch 1 changes, the change wakes it: it leaves this part and the law steps it again.
+/// tile of patch 1 is made again, the change wakes it: it leaves this part and the law steps it again.
 ///
 /// ★ THE INDEX BY STAY (a part of D8; ruling PH48; the step 1 plan's §3.62 item 3): the pairs (stay, thing) of the
 /// things at rest, kept at each rest, removal and change of a stay, so a promote finds a resting copy by its stay
@@ -632,7 +658,7 @@ impl StayCopies {
 pub struct StillThings {
     things: BTreeMap<EntityId, Transient>,
     on_patch: BTreeMap<u64, BTreeSet<EntityId>>,
-    patches_of: BTreeMap<EntityId, Vec<u64>>,
+    patches_of: BTreeMap<EntityId, Vec<Patch>>,
     by_stay: StayIndex,
     /// ★ The awake things (PH52, item 2): a subset of `things`.
     awake: BTreeSet<EntityId>,
@@ -736,7 +762,7 @@ impl StillThings {
 
     /// ★ The record and the patches of the thing at rest, for its row (PH52, item 3).
     #[must_use]
-    pub fn row_of(&self, entity: &EntityId) -> Option<(&Transient, &[u64])> {
+    pub fn row_of(&self, entity: &EntityId) -> Option<(&Transient, &[Patch])> {
         self.things
             .get(entity)
             .zip(self.patches_of.get(entity).map(Vec::as_slice))
@@ -757,7 +783,12 @@ impl StillThings {
     /// joins this part awake, and no change is logged (its row is in the store); the rows' module ends its dwell
     /// (★ CORRECTED by the build, §3.84: no thing is planted dormant). Whether it was planted: a thing that rests here
     /// already is not.
-    pub(crate) fn plant(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) -> bool {
+    pub(crate) fn plant(
+        &mut self,
+        entity: EntityId,
+        thing: Transient,
+        patches: Vec<Patch>,
+    ) -> bool {
         if self.things.contains_key(&entity) {
             return false;
         }
@@ -776,24 +807,25 @@ impl StillThings {
     }
 
     /// The thing joins this part's maps and indexes (no state, no log).
-    fn insert(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) {
+    fn insert(&mut self, entity: EntityId, thing: Transient, patches: Vec<Patch>) {
         for p in &patches {
-            self.on_patch.entry(*p).or_default().insert(entity);
+            self.on_patch.entry(p.id).or_default().insert(entity);
         }
         self.patches_of.insert(entity, patches);
         self.by_stay.add(entity, thing.stay);
         self.things.insert(entity, thing);
     }
 
-    /// The patches under a thing at rest (the wake's lookup), if it rests here.
+    /// The patches under a thing at rest (the wake's lookup), each with the word of the ground that it came to rest on,
+    /// if it rests here.
     #[must_use]
-    pub fn patches_of(&self, entity: &EntityId) -> Option<&[u64]> {
+    pub fn patches_of(&self, entity: &EntityId) -> Option<&[Patch]> {
         self.patches_of.get(entity).map(Vec::as_slice)
     }
 
     /// The thing comes to rest over `patches`: it joins this part (a thing already here is replaced), awake, and its
     /// rest is logged (PH52).
-    pub(crate) fn rest(&mut self, entity: EntityId, thing: Transient, patches: Vec<u64>) {
+    pub(crate) fn rest(&mut self, entity: EntityId, thing: Transient, patches: Vec<Patch>) {
         self.remove(&entity);
         self.insert(entity, thing, patches);
         self.awake.insert(entity);
@@ -803,12 +835,12 @@ impl StillThings {
     /// The thing leaves this part (a wake, an adoption of the same id, a removal); `None` if it did not rest here.
     pub(crate) fn remove(&mut self, entity: &EntityId) -> Option<Transient> {
         for p in self.patches_of.remove(entity).unwrap_or_default() {
-            let emptied = self.on_patch.get_mut(&p).is_some_and(|set| {
+            let emptied = self.on_patch.get_mut(&p.id).is_some_and(|set| {
                 set.remove(entity);
                 set.is_empty()
             });
             if emptied {
-                self.on_patch.remove(&p);
+                self.on_patch.remove(&p.id);
             }
         }
         let thing = self.things.remove(entity);
@@ -821,14 +853,15 @@ impl StillThings {
         thing
     }
 
-    /// ★ THE WAKE (item 6): every thing over any of `patches` leaves this part, each once, in order.
-    pub(crate) fn wake_over(&mut self, patches: &[u64]) -> Vec<(EntityId, Transient)> {
-        let over: BTreeSet<EntityId> = patches
-            .iter()
-            .filter_map(|p| self.on_patch.get(p))
-            .flatten()
-            .copied()
-            .collect();
+    /// ★ THE WAKE (item 6): every thing over any patch of `changed` leaves this part, each once, in order; but one that
+    /// came to rest on that very ground rests on (F8-15d: the ground only came back into the memory).
+    pub(crate) fn wake_over(&mut self, changed: &[Patch]) -> Vec<(EntityId, Transient)> {
+        let mut over = BTreeSet::new();
+        for patch in changed {
+            let there = self.on_patch.get(&patch.id).into_iter().flatten();
+            let knows = |e: &&EntityId| self.patches_of.get(*e).is_some_and(|p| p.contains(patch));
+            over.extend(there.filter(|e| !knows(e)).copied());
+        }
         over.into_iter()
             .filter_map(|e| self.remove(&e).map(|t| (e, t)))
             .collect()

@@ -15,7 +15,7 @@
 //! authored place and velocity here. It cannot reach the push the hull stated, its mass, or the step that moved it —
 //! so a rock, a hull and a station cross by the same code.
 
-use crate::stub::drive::{DrivenChild, DrivenChildren};
+use crate::stub::drive::{DrivenChild, DrivenChildren, Owed};
 use bevy_ecs::prelude::Resource;
 use vd_core::fence::Fence;
 use vd_core::glam::{DQuat, DVec3};
@@ -169,10 +169,31 @@ pub struct MovingChildren {
 }
 
 impl MovingChildren {
-    /// The motion this realm authored for `child`, if it moves it.
+    /// The motion this realm authored for `child`, if it moves it: its own record, which a flush ships and the next
+    /// step starts from. ★ For a child that waits for its ground it speaks at the last tick that the child stepped
+    /// (rule W).
     #[must_use]
     pub fn motion_of(&self, child: RealmId) -> Option<AuthoredMotion> {
         self.book.state_of(child)
+    }
+
+    /// ★ THE MOTION THAT THIS REALM'S BOOK WRITES FOR `child` (F8-15d, rule W; the step 1 plan's §3.122): its own
+    /// motion, and for a child that waits for its ground, where its own speed and spin take it in the ticks that it
+    /// missed. The row of the child, which every viewer sees and every conversion reads, is written from it.
+    ///
+    /// **Example.** A hull flies at 300 m/s over the home planet's plain and waits three ticks for its ground. The book
+    /// of the third tick writes it 18 m on; in the next tick its own steps bring it there, to a few centimetres.
+    #[must_use]
+    pub fn written_motion(&self, child: RealmId) -> Option<AuthoredMotion> {
+        self.book.written_of(child)
+    }
+
+    /// ★ WHETHER `child` WAITS FOR ITS GROUND (F8-15d, rule W): it owes steps, so its own record speaks at an older
+    /// tick, and no hand-over ships it until it has them.
+    #[must_use]
+    pub fn waits_for_ground(&self, child: RealmId) -> bool {
+        let held = self.book.0.get(&child);
+        held.is_some_and(|held| held.owed.ticks > 0)
     }
 
     /// ★ DOES THIS CHILD MOVE? A child moves the moment it is held awake, not only when its push is not nought: a hull
@@ -206,9 +227,10 @@ impl MovingChildren {
         self.book.0.keys().copied().chain(self.book.at_rest())
     }
 
-    /// Each child this realm moves (the awake, not waiting for the stand) with the motion it authored for it, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (RealmId, AuthoredMotion)> + '_ {
-        self.book.moving().map(|(child, held)| (child, held.state))
+    /// Each child this realm moves (the awake, not waiting for the stand) with the motion that its book writes for it
+    /// ([`MovingChildren::written_motion`]), in order.
+    pub fn written(&self) -> impl Iterator<Item = (RealmId, AuthoredMotion)> + '_ {
+        self.book.written()
     }
 
     /// ★ A HAND-OVER HOLDS THE CHILD (the ruler switch, slice 2): its drive is no longer applied, so the motion the
@@ -250,6 +272,7 @@ impl MovingChildren {
                 slow_steps: 0,
                 carried: false,
                 in_law: true,
+                owed: Owed::default(),
             },
         );
     }
@@ -434,7 +457,7 @@ mod tests {
         assert_eq!(book.motion_of(hull()), Some(coasting(1.0)));
         assert_eq!(book.children().collect::<Vec<_>>(), vec![hull()]);
         assert_eq!(
-            book.iter().collect::<Vec<_>>(),
+            book.written().collect::<Vec<_>>(),
             vec![(hull(), coasting(1.0))]
         );
         book.hold(hull());

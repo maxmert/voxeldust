@@ -307,9 +307,14 @@ impl ClientState {
         for realm in gone {
             self.artifacts.forget(realm);
             Arc::make_mut(&mut self.weather).forget(realm);
-            self.pending_artifact_held.retain(|(r, _)| *r != realm);
-            self.pending_fine_held.remove(&realm);
+            self.unsay_ground(realm);
         }
+    }
+
+    /// What this client did not say yet of a realm's ground is not true any more: that ground went.
+    fn unsay_ground(&mut self, realm: vd_core::pose::RealmId) {
+        self.pending_artifact_held.retain(|(r, _)| *r != realm);
+        self.pending_fine_held.remove(&realm);
     }
 
     /// The realms of `rows` are in the picture, so none of them loses its ground.
@@ -540,7 +545,8 @@ impl ClientState {
                     return;
                 };
                 // ★ While something of a realm's ground still comes, the realm's ground stays (F8-15a).
-                if let Some(since) = msg.realm().and_then(|realm| self.left.get_mut(&realm)) {
+                let realm = msg.realm();
+                if let Some(since) = realm.and_then(|realm| self.left.get_mut(&realm)) {
                     *since = now_s;
                 }
                 // ★ A WEATHER STATEMENT (ruling B147 WA1) rides the same relay: it goes to the weather book.
@@ -557,6 +563,11 @@ impl ClientState {
                     | ArtifactIngest::ArtifactWhole { realm, digest }
                     | ArtifactIngest::HeldHead { realm, digest } => {
                         self.pending_artifact_held.push((realm, digest));
+                    }
+                    // ★ A NEW GROUND'S HEAD (F8-15d): the words about the older one go nowhere any more. The gateway would
+                    // take them as words about the new one.
+                    ArtifactIngest::Head => {
+                        realm.into_iter().for_each(|realm| self.unsay_ground(realm))
                     }
                     _ => {}
                 }
@@ -2070,6 +2081,56 @@ mod tests {
         c.transport.refuse = false;
         c.step(30.0);
         assert_eq!(said(&c)[before.len()..], words[..1]);
+    }
+
+    /// ★ G-WORLD-GOES, THE WORDS (F8-15d, the third reader's point 11; written before its run): A CLIENT SAYS NOTHING OF A
+    /// GROUND THAT WENT. A client's line is full, so its words wait: that it holds a moon's ground, and that it holds a
+    /// tile of it. The moon's ground was solved again, and the new ground's head comes. When the line takes words again,
+    /// the client says that it holds the new ground, and nothing else.
+    ///
+    /// The gateway counts a tile that a client names as held in the ground that the client held last. So before, the new
+    /// ground's tile at that place never came.
+    ///
+    /// PREDICTED on the text before the cure: FAILS (both words about the older ground go out).
+    #[test]
+    fn g_world_goes_no_word_of_the_older_ground_goes_out() {
+        use crate::artifact_book::tests::{fine_record, stated_head, stated_head_of};
+        let moon = vd_core::pose::RealmId::Planet(41);
+        let older = relayed(&stated_head(moon, 0));
+        let newer = relayed(&stated_head_of([5, 7], moon, 0, 0));
+        let tile = |tx: u32| {
+            relayed(&BulkMsg::FineTilePart {
+                realm: moon,
+                level: 1,
+                face: 2,
+                tx,
+                ty: 0,
+                part: 0,
+                parts: 1,
+                bytes: fine_record(5),
+            })
+        };
+        let mut c = core();
+        activate(&mut c);
+        let before = said(&c).len();
+        c.transport.refuse = true;
+        // (A tile lands between two steps too, and nothing took its word yet.)
+        for parts in [
+            vec![older.clone(), older, tile(0)],
+            vec![tile(1), newer.clone(), newer],
+        ] {
+            for part in parts {
+                c.transport.deliver(GATEWAY, MsgClass::Bulk, part);
+            }
+            c.step(0.0);
+        }
+        c.transport.refuse = false;
+        c.step(0.1);
+        let word = ClientControlMsg::ArtifactHeld {
+            realm: moon,
+            digest: [5, 7],
+        };
+        assert_eq!(said(&c)[before..], [word]);
     }
 
     #[test]

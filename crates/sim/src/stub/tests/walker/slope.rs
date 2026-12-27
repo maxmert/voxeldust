@@ -7,7 +7,7 @@
 //! staircase), as the shard read it before the cure. A step is counted from the first step that reads the stick (step 1).
 
 use super::*;
-use crate::stub::stand::BodyFloor;
+use crate::stub::stand::{BodyFloor, Patch};
 use vd_core::grid::bend;
 
 /// The home planet's rung-0 cells along a face's edge, for the fixtures: the radius is `2N/π`, so a cell at the face's
@@ -106,10 +106,10 @@ impl Ground for Cells {
             Some(self.height(cell_centre(dir, self.n0)))
         }
     }
-    fn patches(&self, _: DVec3) -> Vec<u64> {
-        vec![0]
+    fn patches(&self, _: DVec3) -> Vec<Patch> {
+        vec![Patch { id: 0, word: 1 }]
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
     fn keep(&self, _: &[u64]) {}
@@ -134,6 +134,7 @@ fn walker_floor(ground: &dyn Ground) -> BodyFloor<'_> {
         facing: None,
         clearance_m: 0.0,
         friction: false,
+        comes: std::cell::Cell::default(),
     }
 }
 

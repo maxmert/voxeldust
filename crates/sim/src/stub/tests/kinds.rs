@@ -37,6 +37,7 @@ fn arrival_of(records: Records) -> Walker {
         hands_over: false,
         arrives: true,
         catches_up: true,
+        waited: None,
         takes_up: true,
         window_travel_m: None,
         looked: None,

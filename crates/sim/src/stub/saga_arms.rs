@@ -20,6 +20,7 @@ use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
 use crate::stub::StepOutcome;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
+use std::collections::BTreeMap;
 use vd_core::kinematics::{self};
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::{RealmId, StampedPose};
@@ -1110,17 +1111,29 @@ fn arrival_before_grant(dot: &Dot, entity: EntityId) -> bool {
 /// no-op (a stale/misrouted flush); held → ship. Monomorphic (the finder + ship are hoisted out of
 /// the decode arm — HR5 branchless shim).
 ///
-/// ★ THE DUE FLUSHES (S1.9 part 1; the step 1 plan's §3.29 item 1): each occupant's flush that this tick's inbound took,
-/// with its local tick. [`ship_due_flushes`] ships it right after this tick's walker step, so the record speaks at this
-/// tick (before S1.9 it shipped the walker one tick old: 10 m behind at the suit's boost).
+/// ★ THE DUE FLUSHES (S1.9 part 1; the step 1 plan's §3.29 item 1): each flush that this tick's inbound took, by its
+/// hand-over and its step, so one that comes again takes its own place. [`ship_due_flushes`] ships it right after this
+/// tick's walker step, so the record speaks at this tick (before S1.9 it shipped the walker one tick old: 10 m behind
+/// at the suit's boost). ★ A hull's flush goes the same way since F8-15d (the step 1 plan's §3.122).
 ///
-/// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): NOTHING IS KEPT. The kept flushes of D-TERRAIN-5 item
-/// 15 (2026-09-12), each tried again at every tick while its crossing stayed in flight, are gone with their three
-/// counters: a flush whose crossing is not true any more is answered at once ([`answer_not_true`]), and the orchestrator
-/// aborts the hand-over. The retry made no refused crossing true while the freeze held the stick; it only kept the stick
-/// dead until the freeze's deadline.
+/// ★ F6-3 (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): NO REFUSED FLUSH IS KEPT. The kept flushes of
+/// D-TERRAIN-5 item 15 (2026-09-12), each tried again at every tick while its crossing stayed in flight, are gone with
+/// their three counters: a flush whose crossing is not true any more is answered at once ([`answer_not_true`]), and the
+/// orchestrator aborts the hand-over. The retry made no refused crossing true while the freeze held the stick; it only
+/// kept the stick dead until the freeze's deadline.
+///
+/// ★ ONE FLUSH WAITS (F8-15d, rule W; the step 1 plan's §3.122): the flush of a thing that waits for its ground stays
+/// here until the thing has its steps. The thing's own record speaks at an older tick, and a record that is stamped
+/// with the tick of now would leave the thing behind by the whole wait.
 #[derive(Resource, Debug, Default)]
-pub struct PendingFlushes(pub Vec<(FlushSource, TickId)>);
+pub struct PendingFlushes(pub BTreeMap<(TransferId, u32), FlushSource>);
+
+impl PendingFlushes {
+    /// The flush `flush` ships after this tick's steps.
+    pub(crate) fn due(&mut self, flush: FlushSource) {
+        self.0.insert((flush.transfer, flush.step_id), flush);
+    }
+}
 
 /// ★ F6-3, THE FLUSH THAT IS NOT TRUE (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's answer to a
 /// flush whose crossing the scan's own question does not make any more — the thing's place (a hull's place led over the
@@ -1248,20 +1261,28 @@ fn ship_occupant_flush(
     );
 }
 
-/// ★ THE DUE FLUSHES SHIPPED (S1.9 part 1, ruling PH-Q6; the step 1 plan's §3.29 item 1), right after this tick's walker
-/// step: each occupant's flush that this tick's inbound took ships the walker's record after its step of this tick, so
-/// the record speaks at this tick and the destination steps the gap from it. ★ F6-3: a flush whose crossing is not true
-/// any more is answered at once and kept nowhere; a fault is left to the saga's timeout.
+/// ★ THE DUE FLUSHES SHIPPED (S1.9 part 1, ruling PH-Q6; the step 1 plan's §3.29 item 1), right after this tick's
+/// walker step: each flush that this tick's inbound took ships the thing's record after its step of this tick, so the
+/// record speaks at this tick and the destination steps the gap from it. ★ F6-3: a flush whose crossing is not true any
+/// more is answered at once and kept nowhere; a fault is left to the saga's timeout.
+///
+/// ★ A THING THAT WAITS FOR ITS GROUND IS HANDED OVER WHEN IT HAS ITS STEPS (F8-15d, rule W; the step 1 plan's §3.122):
+/// its flush stays due, counted at each tick (`hand_overs_waited`), and ships in the tick in which its ground is here.
+/// A realm that pauses answers none of the flushes that waited (F8-3): the orchestrator asks again.
 ///
 /// **Example.** A player cruises out of a hull's realm at the suit's boost, 500 m/s. The flush comes in tick N's inbound;
-/// the walker step takes the player 10 m on; this system ships that place, stamped N, and the player's hold starts.
+/// the walker step takes the player 10 m on; this system ships that place, stamped N, and the player's hold starts. If
+/// the player waits two ticks for the ground of a planet, the place of tick N + 2 ships, stamped N + 2.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ship_due_flushes(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
     regions: Res<RealmRegions>,
     placements: Res<crate::stub::placement::Placements>,
+    pause: Res<crate::stub::pause::RealmPause>,
     mut dots: ResMut<Dots>,
+    mut driven: ResMut<crate::stub::authored::MovingChildren>,
+    exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
     // ★ The crossing in flight of each thing: the flush of any other hand-over starts no hold (§3.68 item 12).
     in_flight: Res<RequestInFlight>,
     mut pending: ResMut<PendingFlushes>,
@@ -1271,7 +1292,36 @@ pub(crate) fn ship_due_flushes(
     if pending.0.is_empty() {
         return;
     }
-    for (flush, _since) in std::mem::take(&mut pending.0) {
+    let due = std::mem::take(&mut pending.0);
+    if pause.is_paused() {
+        stats.flushes_paused += due.len() as u64;
+        return;
+    }
+    for flush in due.into_values() {
+        if waits_for_ground(flush.subject, &dots, &driven) {
+            stats.hand_overs_waited += 1;
+            pending.due(flush);
+            continue;
+        }
+        // The ruler switch, slice 2: a `Ship` subject is a driven child's EXTERIOR, flushed by its parent.
+        if let DirectoryKey::Ship(entity) = flush.subject {
+            crate::stub::exterior::flush_exterior(
+                flush.transfer,
+                flush.step_id,
+                entity,
+                flush.to_realm,
+                in_flight.names(entity, flush.transfer),
+                &config,
+                &regions,
+                &placements.0,
+                clock.universe_tick,
+                &mut driven,
+                &exterior,
+                &mut stats,
+                &mut outbox,
+            );
+            continue;
+        }
         ship_occupant_flush(
             &flush,
             &in_flight,
@@ -1286,43 +1336,20 @@ pub(crate) fn ship_due_flushes(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn on_flush_source(
-    flush: FlushSource,
-    config: &StubConfig,
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
-    tick: UniverseTick,
-    local_tick: TickId,
-    in_flight: &RequestInFlight,
-    driven: &mut crate::stub::authored::MovingChildren,
-    exterior: &crate::stub::realm_head::ExteriorAuthority,
-    pending: &mut PendingFlushes,
-    stats: &mut StubStats,
-    outbox: &mut OutboundBox,
-) {
-    // The ruler switch, slice 2: a `Ship` subject is a driven child's EXTERIOR, flushed by its parent.
-    if let DirectoryKey::Ship(entity) = flush.subject {
-        crate::stub::exterior::flush_exterior(
-            flush.transfer,
-            flush.step_id,
-            entity,
-            flush.to_realm,
-            in_flight.names(entity, flush.transfer),
-            config,
-            regions,
-            placements,
-            tick,
-            driven,
-            exterior,
-            stats,
-            outbox,
-        );
-        return;
+/// ★ WHETHER THE THING OF A FLUSH WAITS FOR ITS GROUND HERE (F8-15d, rule W): a hull that this realm moves and that
+/// owes steps, or the held copy of an occupant that took no step at the last pass.
+fn waits_for_ground(
+    subject: DirectoryKey,
+    dots: &Dots,
+    driven: &crate::stub::authored::MovingChildren,
+) -> bool {
+    if let DirectoryKey::Ship(entity) = subject {
+        return driven.waits_for_ground(RealmId::Ship(entity));
     }
-    // ★ The occupant's flush waits for this tick's walker step (S1.9 part 1; the step 1 plan's §3.29 item 1):
-    // [`ship_due_flushes`] ships it right after the step, so the record speaks at this tick.
-    pending.0.push((flush, local_tick));
+    subject.transfer_subject_entity().is_some_and(|entity| {
+        let mut copies = dots.0.copies_of(entity);
+        copies.any(|(_, dot)| flush_target(dot, entity) & dot.waits_for_ground())
+    })
 }
 
 /// Whether a dot is the local held holder of `entity` whose pose the source flushes. Monomorphic

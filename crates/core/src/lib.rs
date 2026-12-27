@@ -31,6 +31,7 @@ pub mod flight;
 pub mod frame;
 pub mod geometry;
 pub mod grid;
+pub mod ground_place;
 pub mod home;
 pub mod ids;
 pub mod incarnation;

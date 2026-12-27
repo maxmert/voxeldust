@@ -407,14 +407,7 @@ pub(crate) fn on_gateway_msg(
             view,
         } => {
             crate::stub::artifact_ship::on_artifact_want(
-                from,
-                realm,
-                digest,
-                view,
-                ctx.clock.local_tick,
-                ctx.config,
-                wants,
-                stats,
+                from, realm, digest, view, ctx.config, wants, stats,
             );
         }
         // ★ THE WEATHER WANT (ruling B147 WA1): recorded for this beat; the answer goes after the inbound.

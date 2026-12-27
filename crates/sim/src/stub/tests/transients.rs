@@ -1093,7 +1093,7 @@ fn a_change_of_a_copy_that_is_not_here_changes_nothing() {
         .0
         .set_status(absent, TransientStatus::Departing { batch });
     owned.0.restay(absent, batch);
-    owned.rest(absent, vec![1]);
+    owned.rest(absent, first_ground([1]));
     assert_eq!(
         (
             owned.0.is_empty(),

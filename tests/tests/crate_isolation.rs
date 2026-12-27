@@ -86,7 +86,7 @@ const MAY_NAME_MOTION: &[(&str, &str)] = &[
     // test failed naming the crate, and passed again once the edge was removed.
     (
         "vd-tests",
-        "the scenario library builds THE world's fixtures; a test-only crate nothing ships or depends on",
+        "the scenario library builds THE world's fixtures; nothing ships it, and only vd-bins' own tests link it",
     ),
 ];
 

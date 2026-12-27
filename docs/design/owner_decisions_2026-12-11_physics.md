@@ -5240,3 +5240,106 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example (item 3): the home planet's shard starts and computes the climate again for some minutes. A pilot who logs in
   at that time stands on bare ground first. When the climate lands, the forest and the clouds come to the pilot's
   window, and the pilot does nothing for it.
+
+### PH83's build: F8-15d, a planet's ground is served by places and not by players (2026-12-23; NOT A RULING; COMMITTED AND PUSHED on PH86's word)
+
+- The track's build under PH83's PROCEED. The step 1 plan's §3.122. The track's decisions under PH30, PH35, PH47, PH55,
+  PH61 and PH83. It is the fourth slice of F8-15, the items of the gateway and of the mesh. ★ It was built on F8-15c's
+  text and moved onto the merged text of PH85 before its last runs. No kind of thing, kind of realm or body is named:
+  the places come from a body's own lattice.
+- ★ ONE QUESTION TO THE OWNER (SL6), asked before the commit, ★ ANSWERED BY PH86 (YES, form (a)): may the gateway state
+  three numbers about its own copy of a planet's ground to that planet's shard: its tick, for how many ticks it keeps a
+  ground, and the number of the copy? (a) Inside the message that states a view, in a view that belongs to nobody:
+  built. (b) In an arm of its own that carries all views of a tick and the statement in one message: the later form that
+  the track recommends; it is not built. The gateway is no realm, and the numbers say nothing about a player.
+- ★ THE DEFECT, MEASURED FIRST: the gateway and the planet's shard named every tile in the reach of every player again
+  and again. 1 000 players round one landing field stopped the gateway for 1.1 s, twice a second. 100 players in 100
+  places cost the shard 0.36 s of each tick, and about 2 GB of memory for each place. The tenth player got the first
+  tile after the ninth player had the whole ground.
+- ★ THE RULE: a tick costs what is new: a view over another cell, a tile that landed, a message that goes. A PLACE is
+  one disc of the ground that both ends name by the same number; all players over it read one list, and a reader looks
+  at each name once.
+- ★ THE NUMBERS AFTER IT (a release build on this Mac beside other work): 1 000 players who stand cost the gateway 0.17
+  ms a tick; 1 000 players and 220 pilots in flight 7.9 to 9.9 ms, and no tick takes more than about 25 ms while they
+  all log in at one moment; the shard's ground work costs 1.4 µs beside 1 000 players who stand and 5.5 µs while the
+  ground is solved. The shard holds no tile for a view. ★ A LIMIT, NOT CURED ((gggggggggggg)): one planet's computer
+  feeds some 25 pilots in time who fly at 1 km/s over ground of their own. Past that their near ground comes late; the
+  coarse ground is there, and nothing is lost.
+- ★ NO TILE IS LOST, WHATEVER THE DELAYS: the gateway says of its own copy at which tick it speaks and for how long it
+  keeps a ground, and the shard counts on nothing else, so a cable that was cut for a minute leaves no hole. Random
+  stories of three gateways, late and lost words, shards that stand still and copies that go and come again hold it at
+  every tick: 300 of 300 with the statement; without it 208 of the 300 have holes. ★ Two hundred random evenings through
+  the real shard, the real gateway and the network between them end with the whole ground at every client, and no tile
+  twice.
+- ★ RULE W (the track's decision under PH30; it follows PH22): A BODY WAITS FOR A FINER GROUND THAT IS ON ITS WAY out of
+  the realm's own store, one or two ticks, and then takes one ordinary step for each tick that it missed. One rule for a
+  walker, a hull and a loose thing. A ground that must be made first is not on its way: there the coarser ground
+  answers, as PH22 says.
+- ★ OLDER DEFECTS FOUND AND CURED: a small moon gave no player its ground; a planet's computer with long ticks never got
+  its ground out; a player who logged in on a hill that can never be solved stood still for ever; tiles near a corner of
+  the planet's cube never came; a crate at rest stood on what a viewer read and moved when the viewer left; a lake that
+  drained lower left older records in the store; after a takeover the gateway asked the dead computer for the ground; a
+  far record that was made again never reached a client; a solve that panics ended its thread for good; two walks over
+  every node of a planet stopped its tick for 0.43 s, once in its computer's life; a crate was thrown 300 m up while its
+  ground was out of the memory; and eight smaller ones on the ground's way.
+- ★ THE LAWS OF THE GROUND DID NOT CHANGE: two real tiles of the home planet, one of each fine level, have the same
+  bytes before and after this slice, on F8-15c's text and on the merged text (G-SOLVE-SAME).
+- ★ FIVE INDEPENDENT READERS IN THREE ROUNDS: they had no part in the build and read the text before any commit. They
+  found TWO FAULTS OF THE TRACK'S OWN NEW TEXT THAT EVERY GATE HAD PASSED: the fine ground near a player's feet would
+  never have come, and the home planet's far ground (ruling B398) would have gone to nobody, and after some hours out of
+  the store. Both are CURED, each with a red run first, and the gates that let them pass were made stronger. ★ A third
+  fault of the same kind was found by the last cost reading and not by a reader: the gateway's share of a tick was too
+  small for two hundred fast pilots, so their ground would have been late for ever; CURED before any commit. Each other
+  true point, some forty of them, half of them older than this slice, is CURED or registered.
+- THE RUNS: the gateway's library 393 PASS, the shard's 1 085, the client's 602; 300 random stories at each of the three
+  ends and 200 random evenings of the joined world PASS; all scenario programs with the 3 registered reds alone; the
+  sweep of 600 seeds with F8-15c's three red seeds; the process programs as before.
+- THE CONTROLS: 251 parts of the ground's way and seven end to end, each one taken away alone in a copy: each one FAILS
+  a gate.
+- WHAT A CRASH LOSES: what it lost before (PH35). The planet's shard makes again what stood in no store yet.
+- Registered: (nnnnnnnnnn) CURED; (aaaaaaaaaaa) to (ggggggggggg) and (nnnnnnnnnnn) to (uuuuuuuuuuu) older, found and
+  CURED; (uuuuuuuuuu) to (zzzzzzzzzz), (hhhhhhhhhhh) to (mmmmmmmmmmm), (vvvvvvvvvvv), (wwwwwwwwwww) and (gggggggggggg)
+  not cured. Three of them, (uuuuuuuuuu), (wwwwwwwwww) and (kkkkkkkkkkk), need a change of the wire, so they are asked
+  first (SL6). Owed: HR5's coverage and the cluster gates (B74). NEXT: F8-15e, the chain that makes a client's picture.
+- Example: 1 000 players stand round the spaceport's landing field, and one pilot flies in from orbit. Before, each
+  player's picture stood still twice a second, and the pilot's ground waited for all of theirs. Now the thousand cost
+  next to nothing, and the pilot's ground comes at the pilot's own pace.
+
+## PH86. THE REPAIRS GO ON, EXTREMELY ROBUST AND SCALABLE; THREE COMMITS (2026-12-28)
+
+- The owner asked: "This session is ongoing for several weeks without stop. Where are you in our plan? Whats left?" The
+  track answered with the physics plan's seven steps, with what is left of the repairs, and with a recommendation: close
+  the list of the repairs after stage 4 of F8-17b, keep the rest in the registry, and go to the physics. The owner:
+  *"Please proceed on repares, I indeed need it to be extremely robust and scalable"*
+  1. ★ THE LIST OF THE REPAIRS IS NOT CLOSED EARLY (the track's reading, NOT RULED). PH61's full list stands in PH83's
+  order: F8-17 whole (F8-17a's close, then all stages of F8-17b), the small items, the open items that can lose, double
+  or strand something, then the close. The track's recommendation is not taken.
+  2. ★ THE OWNER'S CONDITION ON EVERY REPAIR: EXTREMELY ROBUST AND SCALABLE. The track reads it with PH35, PH47, PH48,
+  PH61 and PH83: no loss and no double beyond PH35's, no walk over all things in a tick, a bound on each kept set, and
+  each cost measured.
+- That word names no commit. So the track asked in a dialog: "Three finished parts of the repair (F8-15d, F8-15e, F8-16)
+  are only on this Mac. May I commit them as three commits on the branch mc/native-6073641305012099-1797002629876 and
+  push them to the same branch on the remote? Two points in them need your yes. (1) The gateway tells a planet's
+  computer three numbers about its copy of the ground: its tick, how long it keeps a ground, and the number of the copy.
+  (2) A figure disappears when the pictures of its realm leave it out for five seconds, and no longer only when the
+  server says so." The owner: *"Yes to all (Recommended)"*. The text of that answer: "I agree to both points. Make the
+  three commits and push them. F8-16 gets one last review before its commit."
+  3. ★ SL6 YES: the gateway states three numbers about its own copy of a planet's ground to that planet's shard: its
+  tick, for how many ticks it keeps a ground, and the number of the copy. It states them inside the message that states
+  a view, as built by F8-15d (the step 1 plan's §3.122 item 3 (g)): no new arm, field or minor. An arm of its own that
+  carries all views of a tick stays a later form, and it is asked first.
+  4. ★ A FIGURE DISAPPEARS WHEN THE PICTURES OF ITS REALM LEAVE IT OUT FOR FIVE SECONDS (F8-16's rules B-1 and B-2,
+  §3.125). It amends D-9 slice 2 (the owner's "yes to all" of 2026-09-05): "a client evicts a figure only on a sound
+  signal, never on silence". A realm that sends no picture loses nobody.
+  5. ★ THREE COMMITS AND A PUSH to the track's own branch, forward from `d94298d6` with no rebase: F8-15d first, then
+  F8-15e, then F8-16 (its parts A, B and C in one). Nothing merges into `perf` (PH7). In the records of these builds
+  each "not committed" now reads "committed and pushed on PH86's word".
+  6. ★ ONE LAST REVIEW OF F8-16 before its commit.
+- What the words do not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), a merge INTO
+  `perf`, the crate whose next computer dies (D-PHYS-1 (oooo)), the picture of what stands in a ship in another realm
+  ((pppppppppppppp)), each other SL6 question, and the commit of F8-17a and of each later part.
+- What stands: PH7, PH30, the conditions of PH23, PH35, PH42, PH47, PH48, PH55, PH61 and PH83, SL6 for each new message
+  or field, no commit or push without the owner's word, B74, PH-Q14.
+- Example (item 4): a friend logs out while the cable between System 7's computer and the gateway is cut for ten
+  minutes. Five seconds after the cable works again, the friend's figure is gone from the player's window. Before, it
+  stood there for as long as the player stayed in System 7, because the one word that said it was lost.

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::stub::drive::{Ambient, FrameTurn, RealmField, RealmLevel};
-use crate::stub::stand::{Ground, GroundSource, floor_under};
+use crate::stub::stand::{Ground, GroundSource, Patch, floor_under};
 use crate::stub::told::{HeldRow, ToldPlacement};
 use crate::stub::walker::{Intent, Walker, WalkerRealm, walker_step};
 use std::sync::Arc;
@@ -83,10 +83,13 @@ impl Ground for Round {
         self.held
             .then_some(HOME_LEVEL_M - if past { self.drop_m } else { 0.0 })
     }
-    fn patches(&self, dir: DVec3) -> Vec<u64> {
-        vec![u64::from(dir.x > 0.0)]
+    fn patches(&self, dir: DVec3) -> Vec<Patch> {
+        vec![Patch {
+            id: u64::from(dir.x > 0.0),
+            word: 1,
+        }]
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
     fn keep(&self, _: &[u64]) {}
@@ -137,6 +140,7 @@ fn login() -> Walker {
         hands_over: false,
         arrives: false,
         catches_up: false,
+        waited: None,
         takes_up: false,
         window_travel_m: None,
         looked: None,
@@ -314,6 +318,36 @@ fn g_slope_6_the_walker_stays_on_a_curved_plain_past_the_record_grids_bend() {
     }
 }
 
+/// ★ G-TREAD-SAYS, a walker (F8-15d; written before its run): the walker's step says where it reads its floor, within a
+/// metre of the walker, at a still stick too; and so does the step of a newborn walker that waits for its final ground.
+#[test]
+fn g_tread_says_a_walker_names_the_ground_under_it() {
+    let ball = Arc::new(super::rest::Ball::default());
+    let ground = super::rest::Shared(Arc::clone(&ball));
+    ball.watch();
+    let start = DVec3::X * floor_at(&ground, DVec3::X * HOME_LEVEL_M);
+    let _ = ball.take_trodden();
+    for (stick, waits) in [
+        ([0.0; 3], false),
+        ([1.0, 0.0, 0.0], false),
+        ([0.0; 3], true),
+    ] {
+        let held = Final {
+            inner: &ground,
+            final_: std::sync::atomic::AtomicBool::new(!waits),
+        };
+        let mut dot = walker_at(start, Walker { waits, ..login() });
+        for k in 1..=5_u64 {
+            step(&mut dot, k, stick, &home(), Some(&held));
+            let at = at_of(&dot);
+            let trodden = ball.take_trodden();
+            assert!(!trodden.is_empty(), "step {k}, waits: {waits}");
+            let far = trodden.iter().filter(|p| p.distance(at) > 1.0).count();
+            assert_eq!(far, 0, "step {k}, waits: {waits}");
+        }
+    }
+}
+
 /// A straight slope through the walker's start: the ground falls `grade` metres a metre along `ahead` (rises where the
 /// grade is negative).
 struct Slope {
@@ -328,10 +362,10 @@ impl Ground for Slope {
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         Some(HOME_LEVEL_M - self.grade * dir.dot(self.ahead) * HOME_LEVEL_M)
     }
-    fn patches(&self, _: DVec3) -> Vec<u64> {
-        vec![0]
+    fn patches(&self, _: DVec3) -> Vec<Patch> {
+        vec![Patch { id: 0, word: 1 }]
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
     fn keep(&self, _: &[u64]) {}
@@ -995,13 +1029,16 @@ impl Ground for Final<'_> {
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         self.inner.radius_m(dir)
     }
-    fn patches(&self, dir: DVec3) -> Vec<u64> {
+    fn patches(&self, dir: DVec3) -> Vec<Patch> {
         self.inner.patches(dir)
+    }
+    fn tread(&self, at: DVec3, own_m: f64) {
+        self.inner.tread(at, own_m);
     }
     fn final_at(&self, _: DVec3) -> bool {
         self.final_.load(std::sync::atomic::Ordering::Relaxed)
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         self.inner.changed()
     }
     fn keep(&self, patches: &[u64]) {

@@ -6,7 +6,7 @@ use super::*;
 use crate::stub::authored::{AuthoredMotion, MovingChildren};
 use crate::stub::drive::{Ambient, FrameTurn, Place, RealmField, RealmLevel};
 use crate::stub::stand::{
-    BodyFloor, Ground, GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground,
+    BodyFloor, Ground, GroundSource, Patch, STAND_CLEARANCE_M, Standing, stand_on_ground,
 };
 use bevy_ecs::schedule::Schedule;
 use bevy_ecs::system::{Res, ResMut};
@@ -82,6 +82,27 @@ pub(super) struct Ball {
     dropped: Mutex<BTreeMap<u64, f64>>,
     changed: Mutex<Vec<u64>>,
     not_final: Mutex<std::collections::BTreeSet<u64>>,
+    /// ★ How many grounds each patch had before this one (F8-15d): its word is one more, so each change that a helper
+    /// below makes is another ground.
+    before: Mutex<BTreeMap<u64, u64>>,
+    /// ★ The patches whose fine ground is out of the realm's memory (F8-15d): the coarser ground answers there.
+    out: Mutex<BTreeMap<u64, Away>>,
+    /// ★ How far the coarser ground stands over the ball's own, metres ([`Ball::coarse_over`]; rule W).
+    coarse_over_m: Mutex<Option<f64>>,
+    /// ★ Where the realm read a floor since a gate asked ([`Ball::watch`]; F8-15d).
+    trodden: Mutex<Option<Vec<DVec3>>>,
+}
+
+/// How far the coarser ground stands under the ball's own, metres, where a gate states nothing else ([`Ball::leaves`]).
+pub(super) const COARSE_BELOW_M: f64 = 5.0;
+
+/// ★ A patch whose fine ground is out of the realm's memory (rule W; the step 1 plan's §3.122).
+#[derive(Clone, Copy, Debug, Default)]
+struct Away {
+    /// In how many ticks from the first tread the realm's own store has it back; `None` where the store lacks it too.
+    needs: Option<u64>,
+    /// The ticks that are left, once somebody trod there.
+    left: Option<u64>,
 }
 
 impl Ball {
@@ -106,7 +127,112 @@ impl Ball {
             .expect("the ground's lock")
             .entry(patch)
             .or_default() += by;
+        self.another(patch);
+    }
+
+    /// The patch has another ground from now on, and says so.
+    fn another(&self, patch: u64) {
+        *self
+            .before
+            .lock()
+            .expect("the ground's lock")
+            .entry(patch)
+            .or_default() += 1;
         self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// The word of the patch's ground: nought while its fine ground is out of the memory.
+    pub(super) fn word(&self, patch: u64) -> u64 {
+        let before = self.before.lock().expect("the ground's lock");
+        let out = self.out.lock().expect("the ground's lock");
+        let held = u64::from(!out.contains_key(&patch));
+        held * (1 + before.get(&patch).copied().unwrap_or(0))
+    }
+
+    /// How far the ground that answers in the patch stands over the ball's own: nought where its fine ground is held.
+    fn coarse_m(&self, patch: u64) -> f64 {
+        let over = *self.coarse_over_m.lock().expect("the ground's lock");
+        over.unwrap_or(-COARSE_BELOW_M) * f64::from(u8::from(self.word(patch) == 0))
+    }
+
+    /// The highest ground that the ball can answer with, metres from its centre.
+    fn highest_m(&self) -> f64 {
+        let over = *self.coarse_over_m.lock().expect("the ground's lock");
+        HOME_LEVEL_M + over.unwrap_or(0.0).max(0.0)
+    }
+
+    /// The coarser ground stands `over_m` over the ball's own (under it where that is less than nought).
+    pub(super) fn coarse_over(&self, over_m: f64) {
+        *self.coarse_over_m.lock().expect("the ground's lock") = Some(over_m);
+    }
+
+    /// The patch as the ground states it now.
+    pub(super) fn stated(&self, patch: u64) -> Patch {
+        Patch {
+            id: patch,
+            word: self.word(patch),
+        }
+    }
+
+    /// ★ The patch's fine ground leaves the realm's memory, and the realm's store lacks it: the coarser ground answers
+    /// there, and nothing says a change.
+    pub(super) fn leaves(&self, patch: u64) {
+        let mut out = self.out.lock().expect("the ground's lock");
+        out.insert(patch, Away::default());
+    }
+
+    /// ★ The patch's fine ground leaves the realm's memory, and the realm's own store has it: it is back `needs` ticks
+    /// after the first tread there ([`Ball::serve`]).
+    pub(super) fn goes_to_disk(&self, patch: u64, needs: u64) {
+        let away = Away {
+            needs: Some(needs),
+            left: None,
+        };
+        let mut out = self.out.lock().expect("the ground's lock");
+        out.insert(patch, away);
+    }
+
+    /// ★ The patch's ground is made again, at the same height, whoever holds it: its news comes with its new word.
+    pub(super) fn made_again(&self, patch: u64) {
+        self.another(patch);
+    }
+
+    /// Whether the patch's fine ground is on its way from the realm's own store.
+    fn comes(&self, patch: u64) -> bool {
+        let out = self.out.lock().expect("the ground's lock");
+        out.get(&patch).is_some_and(|away| away.left.is_some())
+    }
+
+    /// ★ The end of a tick at the realm's own store: each patch that somebody trod on comes a tick nearer, and one that
+    /// is here says so.
+    pub(super) fn serve(&self) {
+        let mut out = self.out.lock().expect("the ground's lock");
+        let mut here = Vec::new();
+        for (patch, away) in out.iter_mut() {
+            away.left = away.left.map(|left| left - 1);
+            if away.left == Some(0) {
+                here.push(*patch);
+            }
+        }
+        out.retain(|patch, _| !here.contains(patch));
+        self.changed.lock().expect("the ground's lock").extend(here);
+    }
+
+    /// ★ The very ground that left comes back: it says so, with the word that it had.
+    pub(super) fn comes_back(&self, patch: u64) {
+        self.out.lock().expect("the ground's lock").remove(&patch);
+        self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// Where the realm reads a floor is noted from now on.
+    pub(super) fn watch(&self) {
+        *self.trodden.lock().expect("the ground's lock") = Some(Vec::new());
+    }
+
+    /// Where the realm read a floor since the last call.
+    pub(super) fn take_trodden(&self) -> Vec<DVec3> {
+        let mut trodden = self.trodden.lock().expect("the ground's lock");
+        trodden.replace(Vec::new()).unwrap_or_default()
     }
 
     /// The patch's ground answers but is not final from now (a change of the patch).
@@ -115,7 +241,7 @@ impl Ball {
             .lock()
             .expect("the ground's lock")
             .insert(patch);
-        self.changed.lock().expect("the ground's lock").push(patch);
+        self.another(patch);
     }
 
     /// The patch's final ground joins (a change of the patch).
@@ -124,7 +250,7 @@ impl Ball {
             .lock()
             .expect("the ground's lock")
             .remove(&patch);
-        self.changed.lock().expect("the ground's lock").push(patch);
+        self.another(patch);
     }
 }
 
@@ -135,11 +261,32 @@ impl Ground for Shared {
         vd_core::law::BYERLEE_FRICTION_LOW_STRESS
     }
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
+        let patch = Ball::patch(dir);
+        let coarse = self.0.coarse_m(patch);
         let dropped = self.0.dropped.lock().expect("the ground's lock");
-        Some(HOME_LEVEL_M - dropped.get(&Ball::patch(dir)).copied().unwrap_or(0.0))
+        Some(HOME_LEVEL_M - dropped.get(&patch).copied().unwrap_or(0.0) + coarse)
     }
-    fn patches(&self, dir: DVec3) -> Vec<u64> {
-        vec![Ball::patch(dir)]
+    fn read(&self, dir: DVec3, low_m: f64) -> (Option<f64>, bool) {
+        let comes = self.0.comes(Ball::patch(dir)) & (low_m <= self.0.highest_m());
+        (self.radius_m(dir), comes)
+    }
+    fn patches(&self, dir: DVec3) -> Vec<Patch> {
+        vec![self.0.stated(Ball::patch(dir))]
+    }
+    /// The patches at `at` and at the ends of a cross round it, two kilometres and the body's own size away.
+    fn tread(&self, at: DVec3, own_m: f64) {
+        let mut trodden = self.0.trodden.lock().expect("the ground's lock");
+        trodden.iter_mut().for_each(|places| places.push(at));
+        let up = at.normalize_or_zero();
+        let (along, reach_m) = (up.any_orthonormal_vector(), 2_000.0 + own_m);
+        let across = up.cross(along);
+        let mut out = self.0.out.lock().expect("the ground's lock");
+        for off in [DVec3::ZERO, along, -along, across, -across] {
+            let patch = Ball::patch((at + off * reach_m).normalize_or_zero());
+            if let Some(away) = out.get_mut(&patch) {
+                away.left = away.left.or(away.needs);
+            }
+        }
     }
     fn final_at(&self, dir: DVec3) -> bool {
         !self
@@ -149,8 +296,15 @@ impl Ground for Shared {
             .expect("the ground's lock")
             .contains(&Ball::patch(dir))
     }
-    fn changed(&self) -> Vec<u64> {
-        std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"))
+    fn changed(&self) -> Vec<Patch> {
+        let changed = std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"));
+        let before = self.0.before.lock().expect("the ground's lock");
+        // (The news of a ground that nobody holds has the word of the ground that was made.)
+        let news = changed.into_iter().map(|id| Patch {
+            id,
+            word: 1 + before.get(&id).copied().unwrap_or(0),
+        });
+        news.collect()
     }
     fn keep(&self, _: &[u64]) {}
 }
@@ -230,6 +384,7 @@ impl Rig {
         world.insert_resource(crate::stub::drive::RealmMedium::default());
         // ★ THE REALM'S PAUSE (F8-3; ruling PH62): the placement writer reads it. Not paused here.
         world.insert_resource(crate::stub::pause::RealmPause::default());
+        world.insert_resource(StubStats::default());
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),
@@ -934,7 +1089,7 @@ fn g_final_9_a_waiting_hull_is_not_a_mover() {
                 0,
                 "{child:?}, tick {now}: children"
             );
-            assert_eq!(rig.book().iter().count(), 0, "{child:?}, tick {now}: iter");
+            assert_eq!(rig.book().written().count(), 0, "{child:?}, tick {now}");
             assert!(rig.book().is_empty(), "{child:?}, tick {now}: empty");
         }
         let k = first + 120;
@@ -992,7 +1147,7 @@ fn g_final_10_a_hull_waits_while_its_realms_ground_comes() {
             0,
             "{phase}, tick {now}: children"
         );
-        assert_eq!(rig.book().iter().count(), 0, "{phase}, tick {now}: iter");
+        assert_eq!(rig.book().written().count(), 0, "{phase}, tick {now}");
         assert!(rig.book().is_empty(), "{phase}, tick {now}: empty");
         assert_eq!(
             rig.stepped(),
@@ -1339,6 +1494,43 @@ fn g_scale_timing_the_law_and_the_stand_cost_nothing_for_hulls_at_rest() {
     );
 }
 
+/// ★ How many of the `trodden` places stand farther than a metre from every place that a body treads in a step: where
+/// it is before the step and after it, and where its velocity takes it in one second (F8-15d, rule W's lead).
+pub(super) fn trodden_elsewhere(
+    trodden: &[DVec3],
+    was: &crate::stub::authored::AuthoredMotion,
+    is: &crate::stub::authored::AuthoredMotion,
+) -> usize {
+    let ahead = was.metres() + was.vel_mps() * crate::stub::stand::TREAD_LEAD_S;
+    let own = [was.metres(), is.metres(), ahead];
+    let far = |place: &&DVec3| own.iter().all(|at| place.distance(*at) > 1.0);
+    trodden.iter().filter(far).count()
+}
+
+/// ★ G-TREAD-SAYS, a hull (F8-15d; written before its run): the law's step of a falling hull says where it reads its
+/// floor, at each step within a metre of the hull's centre, or of the place where the hull is one second later; a hull
+/// at rest says nothing.
+#[test]
+fn g_tread_says_a_falling_hull_names_the_ground_under_it_and_one_at_rest_does_not() {
+    let mut rig = Rig::home(&[(HULL, DVec3::X * (floor_along(DVec3::X) + 5.0))]);
+    rig.ball.watch();
+    rig.tick(101);
+    let mut was = rig.motion(HULL);
+    assert!(!rig.ball.take_trodden().is_empty(), "its first step");
+    let mut now = 101;
+    while !rig.book().rests(HULL) {
+        now += 1;
+        rig.tick(now);
+        let is = rig.motion(HULL);
+        let trodden = rig.ball.take_trodden();
+        assert!(!trodden.is_empty(), "tick {now}");
+        assert_eq!(trodden_elsewhere(&trodden, &was, &is), 0, "tick {now}");
+        was = is;
+    }
+    rig.tick(now + 1);
+    assert_eq!(rig.ball.take_trodden(), Vec::new(), "at rest");
+}
+
 /// ★ THE CURE OF S1.6's DOWNHILL DEFECT, PART D: THE HULLS ON A SLOPE (the step 1 plan's §3.25 item 5; every tolerance
 /// written before the build). A straight ramp through the equator's `+X`: it falls `grade` metres a metre along the
 /// realm's `+Y`, so the turn's terms push nothing across a slide along it.
@@ -1353,10 +1545,10 @@ impl Ground for Ramp {
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         Some(HOME_LEVEL_M - self.grade * dir.y * HOME_LEVEL_M)
     }
-    fn patches(&self, _: DVec3) -> Vec<u64> {
-        vec![0]
+    fn patches(&self, _: DVec3) -> Vec<Patch> {
+        vec![Patch { id: 0, word: 1 }]
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
     fn keep(&self, _: &[u64]) {}
@@ -1375,6 +1567,7 @@ fn hull_floor(ramp: &Ramp) -> BodyFloor<'_> {
         facing: Some(upright()),
         clearance_m: STAND_CLEARANCE_M,
         friction: true,
+        comes: std::cell::Cell::default(),
     }
 }
 

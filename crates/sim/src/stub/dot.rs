@@ -477,6 +477,26 @@ impl Dot {
         crate::stub::ttl_alive(self.stick_at, now, life)
     }
 
+    /// ★ WHETHER IT WAITS FOR ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122): its walker took no step at the
+    /// last pass here, because the finer ground under it is on its way from the realm's own store. Its place speaks at
+    /// its own stamp's tick, so nothing dates it anew and no scan reads it until it steps. Example: a player steps off
+    /// a parked hull at tick 100 beside a tile that was let go; the tile is back at tick 102, and the frames of 100
+    /// and 101 carry the player's place of tick 99 as the place of tick 99.
+    pub(crate) fn waits_for_ground(&self) -> bool {
+        self.walker.is_some_and(|walker| walker.waited.is_some())
+    }
+
+    /// ★ ITS REALM PAUSES, SO ITS WAIT FOR ITS GROUND ENDS (F8-15d, rule W; F8-3: nothing catches up a pause): its next
+    /// step here is the one step of its tick, from where it stands. Example: a player waits two ticks for the ground
+    /// under them, and the home planet's computer loses the orchestrator; when the player's own head comes back, the
+    /// player goes on from where they stood.
+    pub(crate) fn ends_its_wait(&mut self) {
+        self.walker = self.walker.map(|walker| crate::stub::walker::Walker {
+            waited: None,
+            ..walker
+        });
+    }
+
     /// ★ THE WALKER'S STICK AT THE LOCAL TICK `now` (F8-6; §3.100 item 4 (c)): as the newest input stated it while it is
     /// held, RELEASED (no push on any axis) past its life, and `None` before any input. The realm's law steps a released
     /// walker as it steps a still stick: its legs stand, its suit holds it, or it falls with the switch off. Example: a
@@ -704,6 +724,7 @@ mod stick_tests {
                 hands_over: false,
                 arrives: false,
                 catches_up: false,
+                waited: None,
                 takes_up: false,
                 window_travel_m: None,
                 looked: None,

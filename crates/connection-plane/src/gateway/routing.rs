@@ -258,6 +258,14 @@ pub(crate) fn push_to_shard(
     ));
 }
 
+/// ★ A PASSING WORD to a shard (F8-15d, ruling PH83): what the next one of its kind replaces at the next beat. Where
+/// the cable is cut, the oldest of them go before any other word ([`vd_sim::io::Durability::Passing`]).
+pub(crate) fn push_passing(outbox: &mut OutboundBox, to: NodeId, msg: &GatewayToShard) {
+    let bytes = postcard::to_allocvec(msg).expect("closed wire enums serialize infallibly");
+    let (bytes, passing) = (vd_sim::io::bytes(bytes), vd_sim::io::Durability::Passing);
+    outbox.0.push((to, MsgClass::Control, bytes, passing));
+}
+
 pub(crate) fn push_directory(outbox: &mut OutboundBox, to: NodeId, op: DirectoryOp) {
     let bytes = postcard::to_allocvec(&InterShardFlow::Directory(op))
         .expect("closed wire enums serialize infallibly");

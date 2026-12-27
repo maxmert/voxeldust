@@ -7132,6 +7132,7 @@ dependencies = [
  "vd-connection-plane",
  "vd-core",
  "vd-devproto",
+ "vd-harness",
  "vd-io-prod",
  "vd-node",
  "vd-physics",
@@ -7139,6 +7140,7 @@ dependencies = [
  "vd-seed",
  "vd-sim",
  "vd-terrain",
+ "vd-tests",
  "vd-weather-shard",
  "vd-wire",
 ]

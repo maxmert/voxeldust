@@ -20798,6 +20798,649 @@ with no new login (`perf`'s own reading in the game; NOT RUN again here).
 - NOT RUN: HR5's coverage of the merged code, the cluster gates (B74), a window session, the demand login's six tests
   that are red since S1.6, and the tests that solve a whole world in the debug build.
 
+### 3.122 PH83: F8-15d, a planet's ground is served by places and not by players (2026-12-22 and 2026-12-23; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH86's word. The fourth slice of F8-15 (the gateway and the mesh, §3.114). ★ It
+was built on F8-15c's text and moved onto the merged text of §3.121 before its last runs. It cures D-PHYS-1
+(nnnnnnnnnn): the gateway and the planet's shard named every tile in the reach of every player again and again, and the
+shard held about 2 GB in memory for each place where a player stood. Now a tick costs what is new. Items 1 to 6 are the
+design and its gates. ★ marks what was corrected or added while the code was written, by the readers' points, and by the
+merged text. Item 7 holds the runs. Each fact is read in the code and NOT RUN, unless it says RUN.
+
+★ ONE QUESTION TO THE OWNER (SL6), before the commit, ★ ANSWERED BY PH86 (2026-12-28): YES, form (a) as built. THE
+GATEWAY'S STATEMENT of item 3 (g). A gateway states three numbers about its own copy of a planet's ground to that
+planet's shard: its tick, for how many ticks it keeps a ground after the last word that named it, and the number of the
+copy. The gateway is no realm, and the numbers say nothing about a player; but they are new data that enters a realm's
+shard, so it is asked. Two forms: (a) inside the message that states a view, in a view that belongs to nobody: built,
+with no new arm, field or minor of the wire; (b) an arm of its own that carries all the views of one tick and the
+statement in ONE message. Form (b) is one message a tick for each planet in place of up to some hundreds, and simpler: a
+message is whole or it is not there, so no view has to wait for a second statement. The track recommends (b) as the
+later form; it is not built, because an arm needs the owner's word first. The row of a thing at rest has one more part
+that may be missing (item 3 (f)); it stands in the realm's own store alone.
+
+**1. The owner's conditions, and how F8-15d meets them.**
+- PH83 and PH61, "robust and scalable". THE RULE OF THIS SLICE: a tick costs what is new: a view over another cell, a
+  tile that landed, a message that goes. It never costs the players times the tiles. Each list, each window and each
+  record has a stated bound.
+- PH55, "extremely generic": no part names a kind of thing, a kind of realm or a body. The places come from a body's own
+  lattice, for each fine level that the body has: a planet and a moon go through the same lines. A walker, a crate and a
+  parked hull say where they read their floor by the same call.
+- PH35: item 6 says what a crash of each machine loses.
+- THE RULINGS ON THE GROUND STAND: tiles by the distance alone (B87), one path through the gateway (B88), five MiB a
+  second for each session (B86 item 8), whole tiles before copies (B92), the 128 m tiles before the 16 m tiles (B95),
+  the realm's own work on half of the threads while anybody looks and on all of them with nobody (B117, B268), the
+  lakes, the advance, the plants and the far ground (B115, B116, B215, B377, B386 to B399). No law of the ground
+  changes: item 7 (e) compares two real tiles byte for byte.
+- SL2: no pose enters the realm. A view is a direction and a distance from the realm's centre, as before.
+- SL9 and "no pass at each tick over all": item 3 (j) lists each pass that is left, with its bound.
+
+**2. The facts that the design reads.** Example of the game: 1 000 players stand round one landing field of the home
+planet, and one pilot flies in from orbit.
+- (F1) THE GATEWAY. RUN (G-GROUND-BEAT, release, a planet of the home planet's size): 2 m over the ground a view names 2
+  180 tiles of the 128 m level and 454 tiles of the 16 m level. One player costs 1.1 to 1.8 ms at each beat, and 1 000
+  players 1.1 s in one tick of 50 ms, twice a second. 600 km up a view names 13 887 tiles, 8 ms.
+- (F2) THE PLANET'S SHARD named the tiles of each view again at each beat, and its provider went over every named tile
+  at EACH tick: what to make, what to read, what to let go. RUN (G-FINE-TICK, release, a flat world of the home planet's
+  size): 0.92 ms, 20.6 ms and 363 ms of each tick beside 1, 10 and 100 players who stand still.
+- (F3) THE ORDER. The shard kept one list for each gateway: the first player's whole ground (about 100 MB) went before
+  the second player's first tile, at five MiB a second for the whole gateway. So the tenth player of ten places waited
+  for minutes (read, NOT RUN).
+- (F4) THE MEMORY. The provider held every tile that a view reads, decoded, 4.2 MB a tile. READ OFF A RUNNING WORLD: the
+  home planet's shard used 6.31 GB for 2 players, about 2 GB for each place. Nobody reads those decoded tiles but the
+  realm's own things.
+- (F5) THE CORNERS OF THE CUBE (older; class 5; RUN, red; D-PHYS-1 (aaaaaaaaaaa)). The older rule named the tiles of a
+  square round the view's place on a cube's face. Near a corner of the cube the axes stand at 120 degrees, and the round
+  reach goes out of that square. At one place near a corner 38 of 2 191 tiles of the 128 m level and 14 of 492 tiles of
+  the 16 m level were never named, so they never came.
+- (F6) WHAT THE REALM'S OWN THINGS STAND ON (older; class 5; RUN, red; D-PHYS-1 (bbbbbbbbbbb)). A crate and a hull stood
+  on whatever tiles a viewer read. When the last viewer flew away, the crate's tile left the memory: the crate woke and
+  moved onto the coarse ground, by metres. When a viewer came back, it woke again.
+- (F7) A LAKE THAT DRAINS LOWER leaves records that were made for its older level. The older provider took back the ones
+  that stood in its memory. After a restart, or for a tile that was not in memory, a stale record stayed in the store
+  for ever: a wall of water at a tile's edge (older; class 5; read; D-PHYS-1 (ccccccccccc)).
+
+**3. The design.**
+
+(a) THE PLACE (`vd_terrain::fine::place`). A place is one disc of the ground: a cell of the planet's cube that the
+view's direction falls in, and a reach round that cell. All views over one cell read one list. A view reads one place
+for each mean level of each fine level (nine on the home planet), one for the artifact's own tiles and one for the
+standing trees. The cell is a share of the reach (its half diagonal is at most a 64th of it), so a far ring changes
+every 16 to 32 km of a flight and a near one every 256 m. The reach is counted in cells and rounded up. The price: 3.6
+to 4.0 % more names than the view's own eye reads (RUN). The name of a place is one number that both ends make by the
+same call.
+ ★ Which tiles stand within a reach is an exact question now: the distance to the tile's own four edges, and a walk over
+ the six faces that leaves out nothing. That cures (F5).
+
+(b) THE SHARED BOOK (`vd_core::ground_place`). One piece for both ends. `Places` holds the open places, each with its
+list, an index from a tile to the places that name it, and THE NEWS of each place: the ranks of the tiles that landed.
+`Follow` is one reader of one place: how far it read, and which ranks behind it landed since. A reader looks at a name
+once when it comes to it, and once for each landing. A reader with nothing due costs two comparisons, however long the
+list is.
+
+(c) THE GATEWAY (`gateway/ground.rs`, `gateway/artifact.rs`). Each session has its own tick in a beat (§3.120 item 3
+(h)). At that tick it names the places of its views, says the views to the planet's shard, and reads its places in their
+order: what the gateway has and the client lacks goes, as far as the client's line has room. ★ THE WORK IS COUNTED IN
+STEPS (item 7 (m)): a look at a name is one step, a name that is opened is three, and a message that goes is three. A
+session's go ends after 512 steps, and then the session goes behind the others; a tick has 163 840 steps. These weights
+are those of a ground that is far apart, where no list stands in the processor's near memory; a crowd round one place
+costs a fifth of them. Each part is encoded once, where it lands, as the message that every client gets. The gateway
+keeps a tile while an open place names it; a place closes six holds after the last word that named it. A session's
+record of its client stands for the head that it was served: 32 768 fine tiles, then the ones that no open place names
+leave it. A view is said only after its places are open here, so what comes for it always finds a reader.
+ ★ THE STATEMENT OF A GROUND (§3.121). The planet's shard states its ground in one answer: the head, the pyramid's
+ levels, the coast with the far shares, the wind over the sea. The gateway keeps the newest whole answer as ONE shared
+ thing, and each session reads one answer to its end. A client that holds the ground gets a late part alone and once
+ (the far shares that were folded after the solve, the wind that was computed after the login), and no level again.
+ Example: the home planet's computer computes its climate for eight minutes after a start. A player who logged in
+ meanwhile gets the wind over the sea when it is known, and nothing else of the ground comes a second time.
+
+(d) THE SHARD'S SHIP (`stub/fine_ship.rs`). Each view that a gateway states is a STAND: the places that it reads. Equal
+views are one stand. A stand is served for one hold after its last word. The stands go in turn, each one with its own
+pace (256 KiB of ground and as much of plants a tick), so the pilot who flies in gets the first tile in the tick of the
+walkers' tiles. The realm sends 2 MiB and reads 4 MiB from its store in a tick for all gateways together (RUN: 1.7 ms a
+MiB from the store to the wire). What the store lacks goes into a short WINDOW of work, the nearest tile of each stand
+in turn, whole tiles before copies. A tile that lacks is passed over, and its landing is news to every reader that
+passed it. ★ The ground of a tile goes as one record for EACH mean level, the coarsest first, as before F8-15d. (The
+first form sent all levels as one record, and the gateway files a record under one level: item 7 (h) 1.)
+
+(e) THE PROVIDER (`fine_source.rs` with `tick.rs` and `shelf.rs` of vd-bins). It makes what the window, the realm's own
+things, the far lakes and the advance ask for, and it holds nothing for a view. A stored record goes from the store to
+the wire by its parts, cut where a view reads the coarse levels alone, and nobody decodes it. THE SHELF is the one way
+to a record: a record that the store does not show yet is read from the shelf, and leaves it when the store shows it.
+The decoded tiles in memory are the inputs of the work of this moment, and the ground of item (f). ★ The plants of a
+tile whose ground stands go before the coarse copies of other ground, as the older text said and did not do: such a
+record waits for half of the threads, and no other work begins meanwhile. ★ The far lakes' list is read from the store
+at the first tick and offered as it stands; a lake that drains takes its own rows alone out of it. What stood in one
+function that derived everything from every name at each tick stands in small steps now, each one with its bound: the
+window, 64 looks of the advance, 64 looks and 8 reads for the things' ground. ★ While the body's climate is still
+computed (§3.121) no tile is made and none is refused: what the store has goes out, and the rest waits. A 128 m tile's
+far words are made with the tile, and both go into the store in one batch. ★ A SOLVE THAT PANICS IS A REFUSAL: its tile
+keeps the coarser ground, and the thread takes the next job (older: the thread died with its tile, RUN; D-PHYS-1
+(fffffffffff)). ★ THE TWO WALKS OVER EVERY NODE of a planet, for the tiles of the far lakes and for the order of the
+advance, are a worker's jobs (older: they ran on the tick, RUN 0.43 s once in a shard's life; D-PHYS-1 (ggggggggggg)); a
+walk that gives nothing leaves no list, and never an empty one, in the store.
+
+(f) THE GROUND UNDER THE REALM'S OWN THINGS (`body_ground.rs`). A book of its own, with its own loading thread, that no
+viewer moves. It holds the tiles that a parked child waits for, and the tiles within 2 km of each place where the law
+read a floor in the last ten seconds, at most 1.4 MB a tile. A tick asks the store for 64 of the wanted tiles whether it
+has them, and then reads at most 8 records, in both steps the ground that something treads on before the ground under
+parked hulls. ★ So a tile that must be made has its answer at once, however many records of a crowd wait for the thread
+that decodes them (item 7 (i)). A hull that flies away lets go of its berth's ground. ★ A CHANGE OF THE GROUND IS A TILE
+THAT WAS MADE, and never one that was loaded or let go. A crate at rest keeps the WORD of the ground that it rests on (a
+digest of the record), in its row on the disk too; it wakes where the word is another one, and not where its tile only
+came back into the memory. An older row, with no word, wakes its crate once. That cures (F6). ★ A TILE THAT CAN NEVER BE
+MADE is news to the realm too: the coarser ground is the final one there, so a player who logs in and a hull at its
+berth stand on it. (A run that holds the solves says "not in this run", and there they wait: ruling PH24.)
+
+(g) ★ WHY NO TILE IS LOST: THE GATEWAY'S STATEMENT (`CopyStatement`). The shard remembers what it sent, and the gateway
+lets go of what nobody reads. If the shard remembers longer than the gateway keeps, the tile never comes again: a hole
+in the ground for as long as the player stands there. TWO FORMS WERE REFUSED. The first one counted on times (a word is
+at most five seconds late, and a tick is as long at both ends): after a cut cable the words of a whole minute come at
+once, and a shard under load has long ticks (refused before any run). The second one said the gateway's clock once a
+beat, and each end counted with a number of its own. A reader showed two holes in it: where a word of the clock was
+lost, two gaps of time were forgiven one after the other; and nothing compared the two numbers.
+ NOW THE GATEWAY SAYS OF ITS OWN COPY what the shard has to know, in a view that belongs to nobody: AT which tick it
+ speaks, for how many ticks it KEEPS a ground after the last word that named it (the one number that its own sweep
+ uses), and WHICH COPY it speaks for. It says one statement before its first view where the last one is more than a beat
+ old, and one after the views of each tick. So each view stands between two statements. The shard takes a view's date
+ from the statement BEFORE it: the view was said at that tick at the earliest. It serves the view by the statement AFTER
+ it. A place is surely held while a view of this copy reads it that is not older than the gateway's own keeping time.
+ Where that is not so, the place's reader begins anew, and its tiles count as not sent, but for those that another
+ surely held place names. Another copy's number (the gateway started again, or it let the ground go and opened it again)
+ starts the whole record over. ★ After a cut, a view of a NEW stand that the gateway said longer than a hold before its
+ newest word is passed over: nobody stands there any more. A stand that is known takes the date of each word, however
+ old: the gateway kept its ground from word to word.
+ Neither the shard's clock nor one of its settings enters that. A word that is lost makes a view older and never
+ younger, so a tile goes once more and never lacks. The one thing that it stands on is the order of the words in the
+ lane between the two, and the lanes keep it.
+ Example: the cable between the gateway and the planet's shard is cut for a minute, and a pilot flies from the spaceport
+ to the mountains and back meanwhile. All words come at once. Between the two that name the spaceport the gateway's tick
+ moved by a minute, so the spaceport's tiles go again.
+
+(h) WHAT IS MADE AGAIN. Where a lake drains lower, every record that read its old level leaves the store in one batch
+(found by the ground's geometry, and not by what stands in memory), and it is made again. That cures (F7). The far
+record goes again, whole, to each gateway and each client where it changed: the ship starts another record from its
+first part, the gateway counts its editions, and the client folds the new one onto the levels as they came (★ older: the
+client kept the first list for ever). ★ THE STORE HOLDS IT IN ONE OF TWO FORMS: the list of the far lakes, which the
+shard makes, or the far ground of the whole planet (ruling B398), which a tool makes. Where the store holds the far
+ground, the shard offers it as it stands, makes no list and writes nothing over it. (The first text of this slice did
+not know the second form. The home planet's far ground would have gone to nobody, and after some hours the lakes' list
+would have stood in its place in the store. A reader found it before any commit, and that text never ran over the game's
+store; item 7 (k).) What is left: a lake that settles at another level after the tool ran stands at its older level in
+the far ground until the tool runs again ((wwwwwwwwwww)).
+
+(i) THE HOLDER OF A GROUND. ★ OLDER, FOUND BY READING, RUN RED: after another computer took a planet over, a gateway
+whose players saw that planet only from outside went on asking the dead computer. Each drawn ground has its turn now to
+be asked for its holder at the directory (a tenth of them at each beat), and a ground whose holder is another computer
+is asked for anew. What a client has stays, and nothing of it goes twice.
+
+(j) THE PASSES THAT ARE LEFT, each with its bound. At the gateway: the sessions once a tick for their turn; the open
+places once a beat, a share at each tick; the steps of a tick (item (c)), and half as many names of closed places, which
+is more than a tick can open. At the shard: its stands once a beat, a share at each tick; 16 384 names for the readers,
+4 096 for the look into the store; at most 8 192 names of forgotten places. The provider: its window, the kept tiles
+that lack, 64 looks of the advance.
+
+(k) ★ RULE W: A BODY WAITS FOR A FINER GROUND THAT IS ON ITS WAY. The things' ground comes out of the realm's own store
+in one or two ticks. Meanwhile a coarser ground answers, and its 8 km rows can stand hundreds of metres over or under
+the plain. RUN, red, before the rule: a crate that rested on a plain was thrown 300 m up when its tile was made again
+while nobody was there. THE RULE, one for a walker, a hull and a loose thing: a step that read a coarser ground while
+the finer one was on its way is not taken. The body stays as it was, bit for bit, and owes the tick. When its ground is
+here it takes one ordinary step for each tick that it missed, each at its own instants. ★ The missed steps take the
+stick and the push of the tick in which the wait began, and the step of now takes those of now. So with a push that
+stays the same the path is, bit for bit, the path with the ground held, and a push that changes in the wait never acts
+on the past. A body that waited longer than the ledger's window (22 ticks at 20 Hz, 52 at 50 Hz) goes on from where it
+is, and the missed ticks are not caught up; a pause of the realm, or of the player's own copy, is not caught up either.
+ ★ WHAT THE OTHERS SEE OF A WAIT. A walker and a crate speak at the tick at which they stand. A hull's row in the
+ realm's book says where the hull is at this tick: its place, carried on by its own speed and its own spin over the
+ ticks that it missed. So every picture of it, and a passenger who steps out of it, has it where it flies. A BODY THAT
+ WAITS IS NOT HANDED OVER: a player's flush, a hull's flush, a crate's batch and the answer to a batch that is asked for
+ again wait until the body has its steps, and each one is counted (`hand_overs_waited`). A realm that pauses answers
+ none of the flushes that waited, and the orchestrator asks again.
+ WHAT IS ON ITS WAY: a tile whose record is looked for in the store, waits to be read, or stands with the thread that
+ decodes it. A ground that the store does not have must be made first; it is not on its way, and the body steps on the
+ ground that answers (PH22 stands). So over new land a body waits ONE tick, until the store has said that it lacks the
+ tile. A tile that the work has just made is on its way until it is decoded, one or two ticks. A body over the highest
+ ground of the realm waits for nothing.
+ WHERE NO BODY WAITS AS A RULE: each body says where it is and where its velocity takes it in one second, and the ground
+ there is held; so does a copy that waits for its promote. A pause does not let go of any body's ground. What is left: a
+ body lower than the summits and faster than about 80 to 240 km/s can come to a tile before the tile is here. The
+ containment does not read a walker that waits, and reads a hull at its written place. A crate that is let go over new
+ land where nobody looks stands on the coarser ground until its tile is made (RUN in G-BODY-JOINED: the plain's own
+ ground lifted it by 23 m then); that is PH22's registered safety net, and not this rule's.
+ Example: a hundred crates rest on the landing field, and nobody was there for an hour. A lake near them drains lower,
+ so the field's tile is made again. Each crate waits for one or two ticks until the new tile is decoded, and then comes
+ to rest on it.
+
+(l) THE WORDS IN A CABLE THAT IS CUT. A view is a word that the next one replaces, but it went in the lane of the words
+that count. While a cable was cut, the staging of the gateway's program filled with views, and at its bound the OLDEST
+words went, whatever they were (older; read by a reader, and RUN). ★ A gateway's views are PASSING words now
+(`Durability::Passing`): at the bound the oldest passing words go first, and a word that counts goes only when no
+passing word is left. ★ The ground's own messages (the Bulk lane) do not count at that bound and never go there: a part
+of a record that is lost in the middle leaves a tile for ever half; their senders have their own bound (2.5 MiB for each
+peer).
+
+(m) FIVE GUARDS. (1) A head opens a copy of a ground at the gateway only where it answers the want that stands and the
+directory names no other holder of the realm; a head of the copy that is held begins its statement anew; any other one
+is a stray. (2) An answer that goes on is never set back: a gateway asks again only for one that stalls for a beat, and
+a shard that is asked in the middle of an answer goes on with it. (Before, a planet's computer with ticks of more than
+half a second would never get past its 40th part of 181: read, and its set-back RUN.) (3) A shard whose planet has no
+ground yet keeps no views. (4) A shard refuses each view and each statement that names another world's ground than its
+own (found by reading, RUN red: tiles of the newer ground landed in a copy of the older one); and a client's word "I
+have this tile" counts for nothing between a new world's head and the client's first word about that world. (5) ★ A
+GROUND WITH NO COARSER LEVEL IS WHOLE WITH ITS COAST. A small moon can have an odd count of nodes along a face's edge,
+and such a lattice has no coarser level; before, no client ever got the ground of such a moon (older; RUN red; D-PHYS-1
+(ppppppppppp)).
+
+(n) ★ WHAT ENDS WITH NOTHING, AND WHAT A CLIENT CANNOT READ (the third reader's points; all older, each one RUN red).
+(1) A worker computes the climate after the start of a planet's computer. Where that job ends with nothing (a panic),
+the realm hears that the climate is lost for this life of its computer: a tile that the store lacks can never be made
+then, so it is refused, the coarser ground is the final one there, and nobody waits for ever. What the store holds goes
+out as before, and the next start computes the climate again. (2) Where the fold of the far shares ends with nothing,
+the ground goes out without them. (3) A coast with no far shares takes none away under the same coast. (4) A whole
+climate record that a client cannot read counts as none, so a client that is one build behind still says that it holds
+the ground. (5) A piece of a tile's plants that lands again goes from its first message on to a client that has a part
+of the older one, and goes on where it stopped where it is the same piece once more. (6) The gateway's record of a
+client starts at nought when another world's head goes to it, and a word of the client counts only for the ground whose
+head went last. (7) A client lets go of the half pieces of a realm that left, and of the words that it had not said
+about an older world. What is left open at (6): a word that was said before the other ground's head came, and that lands
+only after the first ground's head went again. That needs two changes of the world inside one delay of a line.
+
+THE CHANGES OF BEHAVIOUR, and no other one that this text knows:
+- AT THE GATEWAY: (1) each session is served at its own turn in a beat, and at each tick while names are due to it; (2)
+  the head goes first, then the artifact's own tiles, then the rest of the coarse ground; (3) a view is said only where
+  the gateway knows the terrain's body; (4) a part of a tile that no open place names is dropped and counted; (5) the
+  views ahead and the landing's view are served beside the own view, and no more only when the own ground is whole; (6)
+  another body under one digest starts the ground over; (7) three checks of minors that no peer can have any more are
+  gone; (8) four lines of the log are gone; (9) a head that answers no standing want, or that comes from another
+  computer than the realm's holder, opens nothing; (10) an answer that goes on is not asked for again, and one that
+  stalls for a beat is; (11) its views are passing words (item (l)).
+- AT THE SHARD: (12) the pace of the ground is each stand's and no longer each gateway's; (13) the far record goes first
+  in a gateway's turn; (14) a view gets a tile's stored copies while the whole tile is still being made; (15) the
+  artifact's own tiles go to the views in turn; (16) a tile at the mean levels 1 and 2 no longer gets a coarse picture
+  of its plants (it got one only where another player happened to stand near); (17) a view counts from the gateway's
+  next statement on, mostly in the same tick; (18) the number of the gateway's copy starts its record over, and no
+  longer a want of the head; (19) a view of another world's ground is refused, and one with no ground here is not kept;
+  (20) ★ a walker, a hull and a loose thing wait for their ground, and are handed over when they have their steps (item
+  (k)); (21) a hull that flies away lets go of its berth's ground.
+- OF THE PROVIDER: (22) the advance looks at one tile a thread, and not at two; (23) a stored record that does not
+  decode is made again (before, it was refused for ever); (24) a far copy that the disk loses after the advance made it
+  is made again when somebody reads it; (25) a plants record that the laws refuse is refused (before, it was tried again
+  at each tick for ever); (26) a run whose solves are held writes no empty list of the far lakes into the store; (27) a
+  16 m tile's solve waits for the nine 128 m tiles that it reads, and for no other; (28) a lake's level is written and
+  read through the shelf (★ older, RUN red by the wide story: a shard that died just after a lake drained twice began
+  with its older level); (29) a tile that was made is news to the realm's things also where none of them holds it; (30)
+  a solve that panics is refused, and its thread goes on; (31) the far lakes and the advance begin some ticks later,
+  when a worker has listed their tiles; (32) the plants of a finished tile go before other ground's coarse copies; (33)
+  the far lakes' list of the store is offered from the first tick on; (34) the realm hears of a tile that can never be
+  made; (35) a planet whose climate or whose far shares cannot be computed gives its ground out all the same (item (n)).
+- AT THE CLIENT: (36) a head of the ground that it holds, with other late parts, keeps the ground (before, the client
+  dropped all of it and began anew); (37) a coast with no far shares takes none away, and a climate record that it
+  cannot read counts as none (item (n)).
+- OF EVERY PROGRAM: (38) at the staging's bound the passing words go first, and the Bulk lane's messages never (item
+  (l)).
+
+Refused: a time as the measure of what is held (item (g)); one place that stands for several views at the gateway (a
+reach does not grow with the height in one direction only, so no view holds another one's tiles); a gateway that asks
+for each tile by its name (it would bound the gateway's memory, but it needs a new arm of the wire: item 5); an index
+over all names of all sessions (the sessions times the tiles again, in memory).
+
+**4. The gates, written before their runs.**
+- THE PLACES (vd-terrain, on the home planet's and on a moon's body, at the faces' middles, edges and corners):
+  G-PLACE-HOLDS (a view's places name every tile that the view's own eye reads), G-PLACE-READS (and every tile that a
+  client's pieces read there), G-PLACE-NESTED (the shard's places lie inside the gateway's, though the shard knows the
+  true height of the ground and the gateway only the head's band), G-PLACE-SHARED (1 000 players round one field share
+  their places), G-PLACE-PRICE (3 to 6 % more names), the name that reads back from its number, G-TREAD (all the ground
+  that a body can reach). THE CORNER: every tile within a reach is named near a corner of the cube. PREDICTED on the
+  older text: FAILS.
+- THE BOOK (vd-core): a random story against a plain model: a reader with nothing due saw every name after its last
+  landing.
+- THE SHIP (vd-sim, against a gateway that is a model): G-SHIP-TURN, -QUIET (100 players who stand still for 100 ticks:
+  no list, no look into the store, no message), -MISS, -BOUND (300 players: no tick over its bounds), -STALL, -LATE (a
+  cut of 200 ticks, all words at once), -BACK, -TORN, -ROOM; ★ of the statement: G-SHIP-KEPT (the gateway's own number
+  decides), -OPEN (a view waits for the statement after it), -CUT (old views of a cut are passed over), -HUNG (a
+  computer that stood still for 7.5 s sends nothing twice), -COPY (another copy gets the whole ground), -DATED (a view
+  counts from the statement before it), -WORLD (another world's ground is refused), -VIEWS (no heap of views at a realm
+  that answers nobody), -GOES-ON (a word in the middle of an answer changes nothing), -ENDED (a gateway that ended
+  leaves nothing), -AWAY (what lands while nobody reads its kind is here for the next reader); G-SHIP-STORY: random
+  stories of three gateways, each with its own beat, with late words, words that are lost at the front and in the
+  middle, slow lanes, shards that stand still, clocks of another pace, and copies that go and come again: at each tick
+  every record that the shard counts as held stands in that gateway's cache, and at the end nobody lacks a tile; the
+  same on a second shard kind, bit for bit (HR4). Its control says no statement: holes.
+- THE PROVIDER (vd-bins, with the real rules of the lakes and plain contents in place of the solves): 45 gates, among
+  them G-BYTES-SAME (a gateway gets the messages that it got before, for each kind of record), G-FRESH (a record is read
+  from the tick that it lands in), G-NO-STORE, G-ORDER, G-LAKE (what read a lake's old level leaves the store, and
+  nothing else does), G-GROUND-ALONE, G-GROUND-LEAVES, G-GUARD (a job that panics is a refusal, and its worker goes on;
+  on a real thread) and G-WALKS (a tick only hands the two walks out, each once, and a walk that gives nothing leaves no
+  list in the store), and G-OWED (the advance comes also where the only view of a shard's life left while every thread
+  was busy); ★ of the bodies' ground: G-BODY-COMES (its tiles are here, on their way, or lack, at each tick),
+  G-BODY-FIRST (what is trodden on goes before the parked hulls' ground), G-BODY-CROWD (150 bodies come over new land in
+  one tick: each of their 401 to 699 tiles has the store's answer within twelve ticks), G-BODY-NEVER (nobody waits for a
+  tile that can never be made), G-BODY-LOADER, G-BODY-GUARD (a decode that panics is a record that does not decode),
+  G-PAUSE-HOLDS; ★ of the merged text: G-CLIMATE (nothing is made and nothing is refused before the climate is known; a
+  body with no climate has no plants and says so; a climate that never comes holds nobody back), G-LATE-NOTHING (nor
+  does a job that ends with nothing), G-FAR-GROUND (the far ground that the tool made is offered from the first tick on
+  and stays in the store), G-WORDS (a tile's far words stand with it), G-RING (the advance makes the coast's ring);
+  G-FINE-STORY: random stories with deaths of the shard, a disk that loses and tears rows, and lakes that drain: at the
+  end every record is the one that the world's laws give.
+- THE REALM'S THINGS (vd-sim): G-GROUND-LEAVES (a crate rests while its ground is out of the memory, over a coarser
+  ground 5 m under the plain and one 300 m over it), G-TREAD-SAYS for a crate, a hull, a walker and a copy that waits
+  for its promote, G-STAND-LEAVES (a hull that flew away holds no ground); ★ sixteen gates of rule W, G-GROUND-WAITS:
+  each kind of body waits and then stands, bit for bit, where it would stand with its ground held; past the window; an
+  arrival; a pause of 250 ticks; a ground that the store lacks; a stick and a push that change in the wait; a flush, a
+  batch and a batch that is asked for again; a hull's row in the book of each tick of its wait.
+- THE GATEWAY (vd-connection-plane): G-GROUND-LANDS (§3.120, against a planet's computer that answers by places),
+  G-GROUND-BEAT (a crowd that stands still costs its words), G-GROUND-COME-BACK (a player is away for each time between
+  one beat and ten holds), G-GROUND-TAKEOVER, G-GROUND-SHARE (1 000 players log in at once and a pilot after them), ★
+  G-GROUND-PILOTS (forty fast pilots over ground of their own are served in time, and the gateway's book of names stops
+  growing), G-GROUND-HOLDER, G-GROUND-STORY (random stories on a small planet, with exact counts of what lacks and of
+  what came twice), and one direct gate for each rule of item (c); ★ of the statement and the guards: G-GROUND-WORDS
+  (each view stands between two statements), G-GROUND-STREAM, G-GROUND-CUT (a cable is cut for minutes: the word that
+  counts is still there), G-GROUND-AGAIN (a stream that is sent again is not asked for again), G-GROUND-ONE-COPY,
+  G-GROUND-FLIP (a former holder's head), G-GROUND-NO-LEVEL (the small moon), G-GROUND-SAME-AGAIN and the late parts,
+  G-GROUND-OTHER-WORLD, G-GROUND-BACK (a ground that is stated again begins at its head), G-GROUND-PIECE (plants that
+  are made anew go from their first message), G-GROUND-SAME-PIECE (the same plants once more go on where they stopped),
+  G-GROUND-TRIM, and the copies of two lives of a gateway, which never have one number. THE NODE (vd-node): G-PASSING
+  and G-BULK-STAYS (item 3 (l)).
+- THE CLIENT: G-FAR-AGAIN (a newer far record takes the place of the last one), G-HEAD-AGAIN (the same ground stays
+  under a newer head), G-COAST-KEEPS, G-WIND-UNREAD, G-WORLD-GOES (item (n)).
+- ★ G-GROUND-ARRIVES (`tests/tests/ground_arrives_e2e.rs`), THE REAL PARTS TOGETHER: the planet's shard, the star
+  system's shard that states the charter, the gateway and three clients over the test network, on the game's beat; the
+  ground alone is stated by the test, in the game's own shapes (records in several parts). Its acts: two logins; ten
+  places that were empty for 5 to 180 ticks before another player comes; a cable cut for five seconds; words that wait
+  five seconds in the cable; the planet's climate that becomes known; a planet's computer that starts again; a login
+  over a cable that loses every third message. Each act ends with every client whole and no message twice. ★ And the
+  planet's computer sends the GATEWAY nothing twice that the gateway still keeps: after 5 to 110 empty ticks nothing
+  goes again, after 130 all of it does.
+- ★ G-GROUND-JOINED (`crates/bins/src/fine_source/tests/joined.rs`), THE GAME'S OWN PROVIDER over the same network: the
+  real provider makes, stores and sends the ground of a small planet, the real gateway keeps it, and the game's own
+  receiver at two clients reads it. It begins before the planet's climate is known: the players have the stored ground
+  and no fine tile, and then all of it, once. It is the gate that was missing: every other gate had its own model of the
+  other side (item 7 (h) 1).
+- ★ G-BODY-JOINED (the same file), RULE W OVER THE GAME'S OWN GROUND: a crate falls onto a plain that nobody saw before,
+  slides and rests, in the planet's own shard over the real provider. Then the same crate again, while the planet's
+  computer loses all that its memory held of the ground three times: in the fall, in the slide and at rest. The two
+  paths are one, bit for bit.
+- ★ G-GROUND-EVENINGS, RANDOM EVENINGS THROUGH BOTH REAL HALVES (the shard's ship and the gateway): three players at
+  five places and forty events: a player walks, logs out and comes back; the cable is cut both ways, or holds the
+  gateway's words alone, or loses messages, or takes nothing, so that the staging throws words away; the planet's
+  computer or the gateway starts again; in two evenings of three the planet's climate becomes known. At the end one more
+  player, whose client has nothing, walks round every place, and every client has the whole ground, with no message
+  twice. Four evenings each day, two hundred on demand in a release build.
+- THE COST, readings in a release build, each with its prediction: the gateway's tick for 1 000 players and 220 pilots
+  (PREDICTED 4 to 9 ms in the mean and at most 20 ms for the longest tick), the provider's tick beside 1 000 players
+  (PREDICTED under 0.2 ms), one floor under a body, the first tick of a planet's shard.
+- G-SOLVE-SAME: two real tiles (one of 128 m, one of 16 m) have the same digest on both texts.
+- THE CONTROLS: each part taken away alone in a copy; each one FAILS at a gate (item 7).
+
+
+**5. What F8-15d leaves.**
+- (uuuuuuuuuu) THE MEMORY OF A GATEWAY WHOSE PLAYERS STAND FAR FROM EACH OTHER (class 4; read, NOT RUN; as before
+  F8-15d). A gateway keeps every tile that an open place names, as the message that goes to the clients. A place that
+  one player alone reads is about 100 MB. Example: 100 pilots explore 100 valleys of the home planet through one
+  gateway: about 10 GB. The planet's computer pays its own memory no more for them (item 3 (e)). Its cure: the gateway
+  asks for a record when a client's line has room for it, and keeps what is on its way. That needs a new arm on the
+  wire, so the owner is asked first (SL6).
+- (vvvvvvvvvv) A TILE THAT IS MADE AGAIN DOES NOT REACH A CLIENT THAT HAS THE OLDER ONE (class 5; read, NOT RUN; older).
+  It can happen only while a planet's ground is solved for the first time: a lake drains lower than its first level, and
+  the tiles of its shore are made again. Everybody who lacks them gets the new ones; a player who had the older ones
+  keeps the older shore until they leave the planet, and a gateway that has them gives the older ones to its next
+  players too, until the tile's place closes there (G-SHIP-BACK pins it). The far record's half of it is cured (item 3
+  (h)). Its cure: the records of what was sent take an edition, at the shard, at the gateway and at the client.
+- (wwwwwwwwww) A CLIENT'S WORD "I HAVE THIS TILE" NAMES NO WORLD (`FineHeld`; class 5, latent; read, NOT RUN; older). ★
+  In part cured: between a new world's head and the client's first word about that world no such word counts (item 3
+  (m)). What is left: a realm that leaves the picture and comes back with another world within one round trip of the
+  client's line. Today a planet's world changes only with a new build of the game, and then every client logs in again.
+  Its cure is a new field on the wire, so it is asked first (SL6).
+- (xxxxxxxxxx) A BODY READS THE SAME GROUND MANY TIMES IN ONE STEP (class 4; RUN for one read, the count read in the
+  code; older). One read of the ground costs 2.7 µs, and beside a river up to 37 µs. A floor is 15 such reads over the
+  body's footprint, and a walker's step reads four to six floors. So a walker costs the planet's shard about 0.2 ms a
+  tick, and 250 walkers fill its whole tick. The 15 points stand in one or two cells of the ground, and each read takes
+  the same 16 cells again. Its cure needs no new law and no new data: the heights of the cells of one step are read once
+  and kept while the ground does not change. The bits stay the same. It comes with the shard's own costs after F8-16.
+- (yyyyyyyyyy) A PLANET'S GROUND IS ARMED ON ONE TICK, once in its computer's life (class 4, small; RUN in part: 0.44 s
+  for the provider alone, with the laws of the plants; older). It happens when the charter or the first solve lands, and
+  mostly nobody stands on the planet yet. Its cure: a worker builds the provider and the tick takes it.
+- ★ (gggggggggggg) ONE PLANET'S COMPUTER FEEDS SOME TWENTY-FIVE PILOTS IN TIME (class 4 with a class 5 part; RUN: the
+  sender's reading with the true sizes of the records, item 7 (m); older). Ten pilots who fly at 1 km/s over ground of
+  their own have the ground that they need; of twenty some do not, and of forty nobody; at 8 km/s one or two do. A pilot
+  reads 2.8 MB a second out of the realm's store, because a 16 m tile is read whole, 354 KB, each time the pilot comes
+  nearer by one level: three times, and two of the three send 17 KB and 66 KB of it. A tick reads 4 MiB at most. Nothing
+  is lost: the coarse ground goes first, and the near ground comes late. Example: forty pilots of a race fly over forty
+  valleys of the home planet. Each one sees the hills in time, and the slopes under the ship only after the ship slows
+  down. Its cures, in this order: the levels of a 16 m tile as records of their own, as the far copies of a 128 m tile
+  are; the reads off the tick; a higher pace. It is the first part of the shard's own costs after F8-16.
+- (zzzzzzzzzz) THE 128 m SOLVE PANICS ON A SMALL BODY (RUN: a body of 167 km; `delaunay.rs:351`; the terrain track's).
+  The provider refuses such a tile now and goes on (item 3 (e)); before, each such tile ended one of its threads for
+  good. The coarse ground stands on such a body. Whether the one world has such a body with a sea was not looked for.
+- (hhhhhhhhhhh) A PARKED HULL AT REST HOLDS ITS GROUND IN THE MEMORY (class 4; read, NOT RUN; older). A crate at rest
+  holds nothing, because it knows the word of its ground; a parked hull keeps its tiles for as long as it is parked, 1.4
+  MB a tile. Example: 1 000 hulls parked at 1 000 places of the home planet hold about 1.4 to 2.8 GB. Its cure: the rest
+  by law of a hull keeps the word too. It comes with the shard's own costs after F8-16.
+- (iiiiiiiiiii) A BODY IN A PLANET'S REALM BEFORE THE REALM HEARD ITS CHARTER has no field and no floor, and the law
+  steps it all the same (class 5; read, NOT RUN; older; with (ss)). Example: a planet's computer starts again while a
+  hull falls there; until the star system tells the charter, the hull flies straight on. Its cure: such a realm waits as
+  over a ground that comes.
+- (jjjjjjjjjjj) NOTHING SAYS THAT A TILE LACKS FOR LONG (class 4; read; older). The gates find a hole; a running game
+  does not. Its cure: a gauge at the gateway of the names that lack longer than a stated time. Together with the
+  statement's later form.
+- (kkkkkkkkkkk) A CROWD OF VIEWS IN ONE LANE (class 5, far; read, NOT RUN; older). Each view is one message, and a lane
+  surely takes 256 messages a tick, so one gateway can surely say about 2 500 views a beat to one planet's computer.
+  Past that for long the oldest views go, with a loud warning, and the same players could be left out while it lasts.
+  Its cure is form (b) of the owner's question: one message a tick for all views.
+- (lllllllllll) A STORE THAT AN OLDER BUILD WROTE keeps records of a drained lake's older level, where F7 left them,
+  until the next fine version of the ground (class 5; read; older). The home planet's store may hold some. Its cure: the
+  next fine version, which solves all ground again (D-SOLVE-SPEED).
+- (mmmmmmmmmmm) THE BODIES' GROUND IS READ ON THE TICK, EIGHT RECORDS A TICK (class 4; read, the reads RUN: 0.35 ms a
+  record). Example: a planet's computer starts again while 1 000 players stand on 1 000 plains; their 3 900 tiles come
+  in 24 s, and a player who walks meanwhile waits for their tile, or steps on past the window. A 16 m tile is 8 km wide,
+  so 1 000 walkers and 80 hulls at 1 km/s need some 20 tiles a second of the 160. Its cure: the read leaves the tick,
+  which needs a new handle of the realm's store. It comes with the shard's own costs after F8-16.
+
+**6. What a crash loses, and the cost.**
+- A CRASH OF THE GATEWAY loses its copy of the ground, as before. The next life of the gateway speaks for copies of
+  other numbers, so the planet's shard sends everything again.
+- A CRASH OF THE PLANET'S SHARD loses what stood in no store yet: the work of the tick that it died in, and the tiles
+  whose batch had not reached the disk. The new shard makes them again. No tile is lost for good, and no client gets a
+  tile twice, because the gateway keeps its record of each client (the act "a planet's computer starts again" of
+  G-GROUND-ARRIVES).
+- A CRASH OF A CLIENT, as before: the next login starts from its disk or from nothing.
+- THE COST AT THE GATEWAY and AT THE SHARD: item 7 (a). In memory: the gateway one list for each open place and one copy
+  of each tile; the shard no tile for a view, one list for each open place and a few bytes for each tile that a gateway
+  was sent.
+- ON THE WIRE: the gateway's statement, about 40 bytes with its frame: once a beat to each planet that one player sees,
+  and at most once a tick to a planet that a crowd sees; and tiles only where they lack.
+- (vvvvvvvvvvv) AN ASK IN A LONG TICK BRINGS A PLANET'S STATEMENT ONCE MORE (class 4, harmless; read, NOT RUN). Example:
+  the home planet's computer starts, and its ticks take a second. An ask of the gateway that was said during the last
+  long tick is read when the answer is whole, so all 181 parts go to the gateway once more; an equal statement goes to
+  no client.
+- (wwwwwwwwwww) THE FAR GROUND THAT A TOOL MADE KEEPS A LAKE'S OLDER LEVEL (item (h); older; class 5, small).
+- (zzzzzzzzzz) has one more half: who LOGS IN over a tile that can never be made never sees the loading screen go,
+  because the realm's own things hear that the tile never comes and the clients do not. Its cure needs no new data: the
+  planet's far record carries the list of the solved tiles that exists on the wire, with the refused ones left out.
+- HR5's coverage is owed (B74).
+
+**7. The runs (2026-12-22 and 2026-12-23; each prediction was written before its run; "old" is F8-15c's text). ★ The
+slice was built and read on F8-15c's text, and then moved onto the merged text of §3.121; the runs of items (d) to (g)
+are the last ones, on the merged text.**
+- (a) THE COST (release, one core of this Mac, beside other work). ★ THE GATEWAY, the ground's part of one tick, the
+  mean of a beat and the longest tick: ★ read again after the cure of item (m), at a load of 80 to 110. While the ground
+  is not at the gateway yet: 1 000 players who come at one moment and stand still 2.8 and 6.0 ms in their first beat,
+  2.0 and 2.3 ms in the third, then 0.17 ms (PREDICTED 1 to 3 ms, then 0.15 ms: as predicted, but for the first beat's
+  longest tick); 200 pilots at 1 km/s 14 to 20 ms while they all log in, the longest 23.9 ms, then 4.1 to 6.5 ms, the
+  longest 10.7 ms; 20 pilots at 8 km/s 9.4 and 11.1 ms in their first beat, then 1.1 to 3.1 ms, the longest 7.0 ms; all
+  of them together 14.0 to 14.5 ms while they log in, the longest 19.2 ms, then 7.9 to 9.9 ms, the longest 19.3 ms. With
+  the whole ground at the gateway from the first tick on: the 1 000 players 4.8 to 6.9 ms until each one has all of it,
+  within ten seconds, the longest 13.2 ms, then 0.17 ms; the 200 pilots 16 to 23 ms while they log in, the longest 25.1
+  ms, then 11 to 16 ms; the 20 pilots 13.3 and 15.6 ms, then 4.2 to 8.2 ms. (PREDICTED: no tick over 25 ms.) No turn is
+  late once they all logged in. The old text took 1.1 s in one tick for the 1 000 players alone, twice a second. ★ THE
+  PLANET'S SHARD, the provider's tick beside 1 / 10 / 100 / 1 000 players who stand still: 0.2 / 0.2 / 0.5 / 1.4 µs (old
+  0.92 / 20.6 / 363 ms for the first three), and while eight threads solve 2.5 to 5.5 µs, the longest 50 µs (PREDICTED 5
+  to 30 µs and 30 to 300 µs: FAILED AS WRITTEN, lower). A walker's word where it treads costs 0.11 µs. A new view costs
+  1.5 µs for its names and 0.8 ms once for the lists of nine new places. ★ ONE READ OF THE GROUND UNDER A BODY 2.7 µs;
+  beside a net of rivers one read in ten over 22 µs and one in a hundred over 37 µs ((xxxxxxxxxx)). ★ THE FIRST TICK of
+  a planet's shard: 0.43 s before the two walks went to a worker, and 20 µs after it (PREDICTED under 1 ms: as
+  predicted); the walks cost a worker 4 ms and 0.28 s. The provider itself is built once, in 0.44 s, on the tick that
+  arms the ground ((yyyyyyyyyy)).
+- (b) THE FAULTS THAT THE GATES FOUND IN THE NEW TEXT, each one cured before any commit, and each one with its red run.
+  (1) The design counted on times (item 3 (g)); found while the model of the ship's story was written. (2) The landing
+  of a tile's plants was news to the lists that read its ground alone. (3) ★ A HOLE FOR GOOD in the first story of the
+  ship: the shard stood still while the gateway's clock went on, and a place that was not open at the shard named a tile
+  that a stale reader had been sent. The check of what a gateway holds stands where a reader begins its list now. (4) In
+  a shard with no store a plants record was made again at each tick: a fault of the test's model, but the call says now
+  what it needs. (5) THE WALKS: the first form gave the walk for the far lakes a thread beside the solves that a view
+  waited for; G-ORDER FAILED, NOT PREDICTED, and the walk is idle work in its turn now. (6) The next form began the
+  advance only in a tick that had a view and a free thread; story 114 of 480 FAILED, NOT PREDICTED: the only views of
+  that shard's life came while every thread was busy, and its advance never came. It is owed from the first view on now,
+  and G-OWED says so.
+- (c) THE OLDER DEFECTS THAT THE GATES FOUND, each one RUN, red, and CURED. (1) THE CORNERS (F5): near a corner of the
+  cube the older list lacks 38 of 2 191 tiles and 14 of 492 tiles. (2) A LAKE THAT DRAINS TWICE: the wide story of the
+  provider FAILED at story 96 of 300, as predicted from reading: the lake's older level stayed in the store, so a shard
+  that died then began with it. (3) THE HOLDER OF A GROUND (item 3 (i)): on the older text the directory is never asked
+  again. (4) THE FAR RECORD, made again, never reached a client that had the first one. (5) A CRATE THAT WOKE WHEN ITS
+  GROUND CAME BACK into the memory (F6): the older rule FAILS G-GROUND-LEAVES at that step. (6) A test of the moon's
+  ground was red since ruling B263, which nobody had run since; its known answer was corrected.
+- (d) THE GATES, on the merged text. The gateway's library 393 PASS, the shard's 1 085, the client's 602, the programs'
+  crate 82 in its small parts and 45 of the ground's provider. The wide runs in a release build: the provider's 300
+  stories of 500 ticks, the sender's 300 stories, the gateway's 300 stories of the ground and the 200 evenings of the
+  joined world PASS. Without the gateway's statement 208 of the ship's 300 stories have holes. ★ G-GROUND-ARRIVES
+  PASSES. Its first form was too weak, which its own controls showed: the second player's client already had the ground
+  of the place, the rig's shard had another beat than the game's, and a cable that is cut both ways also holds back
+  where the player stands. Each act goes to ground that its player lacks now, and says so. ★ A reader said that a
+  computer that sends everything at each beat would pass it, and was right; the story counts what goes to the gateway
+  twice now, act by act: nothing in two logins, after an empty place of 5 to 110 ticks, over a cut cable and when the
+  climate lands; 364 and 353 records after 130 and 180 empty ticks, as the design says. ★ Its last act FAILED once, NOT
+  PREDICTED, and by the test's own patience: over a bad cable the ground of two players is 1 394 messages at about 17 a
+  second, 83 s, and the test waited for 80. A wait of the test ends now when nothing new came for ten seconds, and the
+  first message that comes twice ends it at once.
+- (e) ★ G-SOLVE-SAME PASSES, twice: two real tiles of the home planet, one of each fine level, made by the text before
+  this slice and by the text with it from the same world. On F8-15c's text: 580 491 bytes with the digest
+  `2319815285a61440`, and 354 287 bytes with the digest `eefcc02a75949d12`. On the merged text: 580 471 bytes with the
+  digest `639a3951f3171771` (the merge moved that tile, not this slice), and the same second tile. Each pair is the same
+  before and after, so no law of the ground moved. (A 16 m tile of this place needs its nine 128 m tiles first.) The
+  time is the same too: 52 s and 165 s of the cores before, 51 s and 164 s after, at a low load.
+- (f) THE CONTROLS, each part taken away alone in a copy, on the merged text: 251 on the four ends of the ground's way
+  (62 of the provider, 68 of the gateway, 57 of rule W and the bodies, 35 of the statement and the sender, 29 of the
+  client's receiver) and seven end to end. Each one FAILS a gate. In the rounds before it, 22 of them failed no gate,
+  and gates were written or corrected for each one. ★ One control left the list, NOT PREDICTED: a gateway that keeps a
+  place for three holds in place of six fails no gate, and that is right. Since the statement the gateway says for how
+  long it keeps a ground, so any number fits; the fault that the control stood for is a gateway that says a longer time
+  than it keeps, and that control FAILS.
+- (g) THE WIDER RUNS, on the merged text. All scenario programs, on the text before the last cure (the steps of the
+  gateway's share, (m); it touches the gateway's ground alone): plain 250 PASS and the 3 registered reds (M4 (f) and the
+  two of `frame_conversion_e2e`), with the lanes' order 151 PASS and M4 (f) alone; and on the final text with the
+  picture's slice (§3.123) 267 and 167 PASS with the same reds. Units: vd-core 436, vd-wire 115, vd-node 365 (9 readings
+  ignored), vd-harness 132, vd-io-prod 210 PASS. The process programs PASS, but for two reds of
+  `cloud_preflight_process` that come from the place of the build folder; the demand login's six short tests PASS in a
+  copy with other ports. The sweep of 600 seeds: 3 red, the three of F8-15c. vd-terrain in a release build: 649 PASS and
+  the nine known reds of the terrain track; one of the nine, a last bit, PASSES in a debug build. Clippy and the layout
+  are clean on the nine crates.
+- (h) ★ TWO INDEPENDENT READERS read the whole change before any commit; they had no part in the build. They found ONE
+  CRITICAL FAULT, MINE, and about twenty smaller points, half of them older than F8-15d. Each point was read again in
+  the code. The true ones are CURED, each with a red run first, or registered.
+ 1. ★ CRITICAL, MINE: NO PLAYER WOULD HAVE GOT THE FINE GROUND NEAR THEM. The new provider sent all mean levels of a
+ tile as ONE record. The gateway files a record under one level, and gives a client the coarsest level first. So the
+ ground at every player's feet would have stayed coarse for ever. Every gate was green, because the gates of each side
+ had their own model of the other side, and the gate that compares bytes pinned the wrong form. CURED: one record for
+ each level, the coarsest first; and G-GROUND-JOINED runs the game's own provider, ship, gateway and client receiver
+ together. Its control puts the fault back and FAILS in the first act.
+ 2. MINE: the gateway's clock had two holes (item 3 (g)): CURED by the statement.
+ 3. MINE IN PART, THE REST OLDER: a body was stepped while its ground was out of the memory. RUN, red: a crate at rest
+ was thrown 300 m up. CURED by rule W (item 3 (k); (ooooooooooo)).
+ 4. MINE: one lake that drained made the realm fold the far lakes of the whole planet again, one to two hours of work:
+ CURED, a drained lake takes its own rows alone.
+ 5. MINE: the things' ground was read in the order in which it was asked for, so after a restart a walker's ground
+ waited behind that of 1 000 parked hulls; and a decode that panics ended the thread that reads it, for good. Both
+ CURED.
+ 6. OLDER: a late second head opened a copy that nobody asked for; a planet's computer that sent its stream again was
+ asked again and again, so a far planet's ground never came; at a full staging the oldest words went, whatever they
+ were; a realm with no ground kept a heap of views; the plants of a finished tile waited behind all coarse copies; a
+ hull that landed once and flew away kept its berth's ground in the memory. Read beside them, and older too: the parts
+ of a tile counted at the staging's bound and could go there, and a view of an older world's ground was served with the
+ newer one's tiles. All CURED (items 3 (e), (f), (l) and (m); (nnnnnnnnnnn)).
+ 7. REGISTERED: a tile that is made again does not reach who has the older one (vvvvvvvvvv); and (hhhhhhhhhhh) to
+ (lllllllllll).
+ 8. THEY NAMED FOURTEEN GATES that could not fail, or that checked less than their text said. Each one checks it now,
+ and the random evenings (G-GROUND-EVENINGS) came from that list.
+- (i) ★ A SECOND LOOK, at the cures alone, by two other readers. They named thirteen points and some small ones, and
+  each one was read again in the code. SIX WERE MINE, all in the new cures, and all are CURED before any commit:
+ 1. The wait of a body had no bound in a crowd, because a look whether the store has a tile and a read of a tile were
+ one step. RUN, red: with three hundred bodies over new land the last one waited for 115 ticks. A tick takes 64 looks
+ and then 8 reads now (G-BODY-CROWD).
+ 2. A body that waited was handed over as if it stood at the present tick, so a pilot's picture would jump back at the
+ switch. It is handed over when it has its steps now.
+ 3. A hull that waited stood still in every picture while its row said its full speed. Its row says now where it flies.
+ 4. The missed ticks took the stick of the tick that ended the wait. They take the one of the tick in which it began
+ now.
+ 5. A walker caught up a part of its own pause.
+ 6. A gateway's old views of a cut were passed over without a date. RUN, red: 60 messages went again to a gateway that
+ had them (G-SHIP-HUNG).
+ OLDER, and CURED: a small moon that gave no client its ground (ppppppppppp), an answer that a word set back and a
+ former holder's late head (qqqqqqqqqqq), a tile that can never be made (rrrrrrrrrrr), and, in part, a client's word
+ about an older world (wwwwwwwwww). Two answers of one ground were cured by the merged text's statements. REGISTERED:
+ the pace of the bodies' reads (mmmmmmmmmmm). ONE IS NO FAULT: a round for a lake's level that panics says "the lake
+ holds here"; a level that is too high for it is found at the tile's own last solve, which lowers the lake again.
+- (j) ★ THE MOVE ONTO THE MERGED TEXT (§3.121). The merged text brought one shared answer for a ground with parts that
+  come late, and a climate that is computed after the start of a planet's computer. Four things changed with it: the
+  gateway's record of a client knows which late parts it has; a planet's computer that is asked in the middle of an
+  answer goes on with it, as the merged text already did for a source that changed; no fine tile is made before the
+  climate is known; and the client keeps the ground that it holds under a head with other late parts. RUN, NOT
+  PREDICTED, two faults of the test alone: it wanted the newer head at each client, and its made-up climate record did
+  not read back at the game's own receiver. A third reader read the merged text whole: item (k).
+- (k) ★ A THIRD READER, on the merged text, named thirteen points; each one was read again in the code.
+ 1. ★★ MY OWN FAULT, AND THE WORST ONE OF THIS SLICE: the home planet's far ground (ruling B398) would have gone to
+ nobody, and after some hours the shard would have written its own list of the far lakes over it in the store. It came
+ with a cure of the second look. RUN, red (G-FAR-GROUND: nothing was offered), CURED before any commit; no build of that
+ text ever ran over the game's store. In the joined world the game's own receiver now knows the planet's solved tiles
+ from that record.
+ 2. A climate, or the far shares, whose computing job ends with nothing (sssssssssss): older; RUN red; CURED.
+ 3. A coast that took the far shares along, and a client that is one build behind (ttttttttttt): older; RUN red; CURED.
+ 4. Plants that are made anew while a client has half of them, a world that changes twice, half pieces that stay in the
+ client's memory (uuuuuuuuuuu): older, the first one new in part; RUN red; CURED.
+ 5. Two small ones were mine, RUN red and CURED: the gateway's look for old names took the plants of another tile along,
+ and a client's word about an older world counted where it came together with its word about the new one.
+ 6. A realm that leaves the picture at a whole level is let go on neither side: (ffffffffff), registered before; F8-15e
+ cures it.
+ 7. REGISTERED: an ask in a long tick (vvvvvvvvvvv), the login over a tile that can never be made ((zzzzzzzzzz), its
+ second half), and the lake's older level in a far ground that a tool made (wwwwwwwwwww).
+ ★ On these cures two older gates of the gateway FAILED, NOT PREDICTED, and were corrected: the fixture of one marked a
+ client as served and named no ground, which the game never does; the other one stated the older rule for a client's
+ word. One story FAILED at its seed 160, NOT PREDICTED, by its own oracle: it asked whether the present life of the
+ computer has plants, where the far words of an earlier life stood. One control failed no gate, NOT PREDICTED, and was
+ right: the branch that it changed could change nothing, so the rule is one condition now.
+ ★ THE TERRAIN TRACK'S OWN NINE RED TESTS, in the library of vd-terrain in a release build: one of a last bit that
+ differs between two hosts, five of the cap-rock's bench that generator 30 retired (ruling B248), and three pins of a
+ world of the generators 28 and 29. The same nine FAIL on the text of PH85, with the same values; this slice changes
+ none of them.
+- (l) ★ THE LAST WIDE RUNS found two more faults of my own text, both small, NOT PREDICTED, and each one was cured with
+  a red gate first.
+ 1. The three hundred stories of the sender FAILED at seed 45 (class 5). What the shard found out about a record stays
+ while an open place names its tile. A record that was made while nobody read its kind changed that knowledge nowhere,
+ so the shard went on believing that the record lacks. Example: a player waits in a valley for its trees and goes on to
+ the next hill. The trees are made meanwhile. The player comes back, and waits for them behind all the trees that the
+ work has to make first. Nothing was lost. G-SHIP-AWAY holds the cure. (This wide run had not been made since the story
+ took its last form; its twelve everyday seeds were green.)
+ 2. The two hundred evenings FAILED at evening 140 (class 4): one client got one message twice. The gateway's words had
+ waited so long that the oldest ones were thrown away, so the planet's computer could not be sure that a valley's trees
+ were still at the gateway, and sent them again, as it must. The gateway took the same trees for other ones, and a pilot
+ whose slow line had the first of their two messages got it once more. G-GROUND-SAME-PIECE holds the cure.
+- (m) ★ THE LAST COST READING FOUND ONE MORE FAULT OF MY OWN TEXT (class 4 with a class 5 part), before any commit; it
+  was cured with a red gate first (G-GROUND-PILOTS).
+ 1. The gateway counted a look at a name, the opening of a name and a message as one step each, with 16 384 steps a
+ tick, and forgot 8 192 names of closed places a tick. A pilot at 1 km/s opens about 66 names in each tick, because the
+ next place shares most of its ground with the last one. So two hundred pilots used up each tick by their openings
+ alone: their ground was late at every beat for ever. A thousand players who log in at one moment would have waited up
+ to 18.6 s for the last parts of their lists. And the book grew without end, since names closed more slowly than they
+ opened. The reading before it had not seen that: its rig named the ground's levels after the copy was whole, so it
+ served nobody.
+ 2. CURED by the steps of item 3 (c). The first two forms of the cure fell to their own readings: one with too few steps
+ for forty pilots, and one whose weights were those of a crowd round one place, so that a tick over cold memory grew to
+ 30 ms.
+ 3. ★ THE PLANET'S OWN SIDE, read for the first time (release, with the true sizes of the records): the sender costs a
+ tick 0.4 to 3.5 ms. A crowd of 1 000 round one place has all of its ground within ten seconds, and costs 0.03 ms a tick
+ then. Ten pilots at 1 km/s over ground of their own have what they need some 50 to 100 s after their login; twenty
+ stand on the edge; forty do not have it (PREDICTED 30 to 40 pilots: FAILED AS WRITTEN). Registered: (gggggggggggg).
+- NOT RUN: HR5's coverage; the cluster gates (B74); the window.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

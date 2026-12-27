@@ -53,6 +53,8 @@ mod crossing;
 mod dormant;
 /// The fine tiles' ship (B2): the provider's work every tick, the occupant's finished tiles in their parts, paced, each once.
 mod fine_ship;
+/// ★ G-GROUND-WAITS (F8-15d): a body's step waits for the ground that is on its way from the realm's own store.
+mod ground_waits;
 /// The ownership hand-off machinery end to end (banner 3581): the dest-side OpenInputSlot adopt, the applied-steps idempotency journal, the ordered saga Demote/Promote/ReHome consumers including source==dest re-own and the retained-ghost collision, the source-ghost lifecycle (take-over proof, hold closure, band-exit Despawn), then the remaining saga-Promote no-op/defer arms, the deferred promote re-driven after the crossing lands, post-marker input at the resume watermark, the idle re-stamp and the slot's fence/watermark guards.
 mod handoff;
 mod interest;
@@ -384,7 +386,14 @@ impl Rig {
 
     /// Each index of the book of loose things holds exactly the entries of its copies. ★ F7-9 (ruling PH75; the step 1
     /// plan's §3.105 item 8a (vii)): and each copy that waits for the directory is in the index of the copies that wait.
+    /// ★ F8-15d (ruling PH83; the step 1 plan's §3.122): and the open ground's book is the one of its stands.
     fn assert_the_book_is_exact(&self) {
+        let gateways = &self
+            .world
+            .resource::<crate::stub::artifact_ship::ArtifactWants>()
+            .2;
+        let ground = self.world.resource::<crate::stub::fine_ship::OpenGround>();
+        ground.assert_exact(gateways);
         assert!(
             self.world.resource::<OwnedTransients>().indexes_are_exact(),
             "a change of a loose thing's copy left an index of the book behind"
@@ -547,6 +556,12 @@ fn wire_msg<T: serde::Serialize>(from: NodeId, class: MsgClass, msg: &T) -> Inbo
 // ---- D-7 (transient/debris transfer) -------------------------------------------------------
 
 const DEST_NODE: NodeId = NodeId(40);
+
+/// The patches `ids`, each with the first ground that a test's ground has there (F8-15d).
+fn first_ground<const N: usize>(ids: [u64; N]) -> Vec<crate::stub::stand::Patch> {
+    ids.map(|id| crate::stub::stand::Patch { id, word: 1 })
+        .to_vec()
+}
 
 fn transient_pose() -> StampedPose {
     StampedPose::at_rest(config().frame, DVec3::new(1.0, 2.0, 3.0), UniverseTick(5))

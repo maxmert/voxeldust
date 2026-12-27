@@ -357,7 +357,14 @@ pub(crate) fn evaluate_realm_boundaries(
     // Per owned dot (only those this shard SIMULATES) — the durable subjects. `.iter_mut()` (not
     // `.values_mut()`) so the `SessionId` key is in scope: a durable crossing carries the subject's
     // session for the saga's gateway-routed `PrepareSubscribe` (Slice 3f).
-    for (session, dot) in dots.0.iter_mut().filter(|(_, d)| d.authority.simulates()) {
+    // ★ A walker that waits for its ground is not read (F8-15d, rule W): it stands where it was read last, at an
+    // instant before this one. Its swept line starts there, so the scan of the tick in which it steps covers the ticks
+    // missed.
+    for (session, dot) in dots
+        .0
+        .iter_mut()
+        .filter(|(_, d)| d.authority.simulates() & !d.waits_for_ground())
+    {
         let pose = dot.pose;
         debug_assert_nonlatched_stamp_is_current(
             &in_flight.0,
@@ -480,7 +487,7 @@ pub(crate) fn evaluate_realm_boundaries(
         .0
         .head(book_anchor(&regions.ix_of, config.realm, config.realm))
         .expect("the writer authors every held anchor before the scan runs");
-    for (child, motion) in driven.iter() {
+    for (child, motion) in driven.written() {
         let Some(entity) = DirectoryKey::exterior_entity(child) else {
             continue; // a driven child with no exterior key has no author to move: never a subject
         };
@@ -522,7 +529,8 @@ pub struct ExteriorScan(pub BTreeMap<EntityId, LatticePos>);
 
 /// A driven child's authored placement as a stamped pose in the PARENT's own frame — the same point
 /// `placement_row` writes, read as the point the scan measures: the place the physics pass produced (the tiered place
-/// in this realm's frame), the velocity the parent wrote, the facing it wrote.
+/// in this realm's frame; ★ for a child that waits for its ground, the place where its own speed takes it, as in the
+/// row), the velocity the parent wrote, the facing it wrote.
 pub(crate) fn exterior_pose(
     state: &crate::stub::authored::AuthoredMotion,
     frame: FrameRef,

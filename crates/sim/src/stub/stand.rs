@@ -21,6 +21,9 @@
 //!   now KEEPS the patches its standing book reads ([`Ground::keep`]): the provider holds that ground whether anyone looks
 //!   or not, so the children stand on the ground every client draws there. A child judged hovering on the coarser ground
 //!   is kept too — the finer ground may still rise into it.
+//! - **THE GROUND UNDER A BODY IN THE LAW** (F8-15d; the step 1 plan's §3.122). A body that falls, walks or flies low
+//!   is not in this book. Every read of a floor says where it reads ([`Ground::tread`]), and the provider holds the
+//!   ground round that place for some seconds: for a hull, a walker and a crate alike, and with or without a viewer.
 //! - **HOW FAST.** A change after the first statement follows the ground over [`STAND_RAMP_S`], the fine ground's own
 //!   arrival ramp (ruling B18 Q7), so the body and the ground under it move together.
 //! - **WHAT IT WRITES.** The parent's own lift for the child (SL1: the parent is the only writer), added to the centre it
@@ -30,6 +33,7 @@ use super::{RealmRegions, StubConfig};
 use crate::runtime::ClockSample;
 use crate::stub::authored::MovingChildren;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::geometry::Boundary;
 use vd_core::glam::{DQuat, DVec3};
@@ -45,18 +49,52 @@ pub const STAND_CLEARANCE_M: f64 = 1.0;
 /// (ruling B18 Q7), so the body and the ground under it move together.
 pub const STAND_RAMP_S: f64 = 0.5;
 
+/// ★ HOW FAR AHEAD A BODY SAYS WHERE IT WILL READ ITS GROUND, seconds of its own flight (F8-15d, rule W; the step 1
+/// plan's §3.122; the track's number under PH30): a tile is read back from the realm's own store in a few tenths of a
+/// second, so the ground is there before the body is.
+pub(crate) const TREAD_LEAD_S: f64 = 1.0;
+
 /// The footprint's samples along a body's length (its own `z`) and across it (its own `x`), as fractions of its half
 /// extents — the window stand's five by three.
 const ALONG: [f64; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 const ACROSS: [f64; 3] = [-1.0, 0.0, 1.0];
+
+/// ★ ONE PATCH OF THE GROUND (F8-15d; the step 1 plan's §3.122): the opaque id of a unit that the ground changes in,
+/// and the word of the ground that the realm holds there now; nought where it holds none, and a coarser ground answers.
+/// Equal words are one ground, in every life of the realm's shard, so a ground that leaves the memory and comes back is
+/// no change.
+///
+/// **Example.** A crate rests on the home belt. The walkers leave, and an hour later a ship flies over: the tile is
+/// read back with the word that the crate keeps, and the crate rests on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Patch {
+    pub id: u64,
+    pub word: u64,
+}
+
+impl Patch {
+    /// The word of a ground that is not known (a row that was written before the words). No ground states it, so the
+    /// first ground that comes there is another one.
+    pub const UNKNOWN: u64 = u64::MAX;
+}
 
 /// The realm's own live ground, injected by the composition root; the sim reads radii.
 pub trait Ground: Send + Sync {
     /// The live ground's radius along the unit direction `dir` (this realm's own frame), metres from its centre — the
     /// ground every client draws there; `None` where none is held.
     fn radius_m(&self, dir: DVec3) -> Option<f64>;
-    /// The patches the read along `dir` depends on: opaque ids of the units the ground changes in.
-    fn patches(&self, dir: DVec3) -> Vec<u64>;
+    /// ★ THE GROUND FOR A BODY'S STEP (F8-15d, rule W; the step 1 plan's §3.122): the radius that [`Ground::radius_m`]
+    /// gives along `dir`, and whether a finer ground than the one that answers is ON ITS WAY from the realm's own
+    /// store, for a body whose lowest point stands `low_m` from the centre (a body over every ground of the realm waits
+    /// for none). A ground that the store lacks must be made: it is not on its way, and the one that answers stands
+    /// (PH22). A ground that is whole from its start is never on its way.
+    fn read(&self, dir: DVec3, low_m: f64) -> (Option<f64>, bool) {
+        let _ = low_m;
+        (self.radius_m(dir), false)
+    }
+    /// The patches that the read along `dir` depends on, each with the word of the ground that the realm holds there
+    /// now.
+    fn patches(&self, dir: DVec3) -> Vec<Patch>;
     /// ★ THE GROUND'S GRIP along the unit direction `dir` (ruling B144 item 2, as the cure of S1.6's downhill defect amends
     /// it; the owner's word "Proceed with the cure", 2026-12-13): the friction coefficient of its surface there, stated by
     /// the ground. Every ground states Byerlee's rock law until the grip by the ground's kind (the step 1 plan's §3.25
@@ -72,8 +110,20 @@ pub trait Ground: Send + Sync {
         let _ = dir;
         true
     }
-    /// The patches whose ground changed since the last call.
-    fn changed(&self) -> Vec<u64>;
+    /// ★ THE PATCHES WHOSE GROUND CAME, OR WAS MADE AGAIN, since the last call, each with its word now. A ground that
+    /// the realm only lets go of is not among them (F8-15d).
+    fn changed(&self) -> Vec<Patch>;
+    /// ★ A FLOOR IS READ AT `at`, metres in the realm's own frame, for a body that reaches `own_m` from there (F8-15d;
+    /// the step 1 plan's §3.122): the provider holds the ground round that place for some seconds from now, whoever
+    /// reads it, with or without a viewer. Every read of a floor says it, so it must cost little where nothing is new.
+    /// A ground that is whole from its start has nothing to do.
+    ///
+    /// **Example.** A crate that nobody watches falls toward the home belt. Its first floor read under the summits'
+    /// height makes the planet's shard read the tiles under it back from its store, and it comes down on them. Where
+    /// the store lacks a tile, it comes down on the coarser ground, and the ramp carries it once the tile is made.
+    fn tread(&self, at: DVec3, own_m: f64) {
+        let _ = (at, own_m);
+    }
     /// ★ THE GROUND THE REALM'S CHILDREN STAND ON, KEPT (2026-11-23, the stand's cure): `patches` are every patch a child in
     /// the standing book reads (the set as a whole, the last call's replaced); the provider holds their ground — reading
     /// or solving what it lacks — for as long as they are kept, with or without a viewer. Called when the set changes,
@@ -141,12 +191,10 @@ pub struct Standing {
     kept_changed: bool,
     /// ★ G-SCALE (S1.5): the children the ramp moved in its last pass.
     carried_last: u64,
-    /// ★ THE GROUND UNDER THE REALM'S WALKERS (S1.6): the patches each walker's footprint read at its last step.
-    walkers: BTreeMap<vd_core::EntityId, Vec<u64>>,
     /// ★ THE PATCHES WHOSE GROUND CHANGED AT THIS TICK (S1.8; the step 1 plan's §3.45 item 6): the stand stays the one
     /// caller of [`Ground::changed`] (the call drains the ground's list), and it leaves the list here for the loose
     /// things' pass later in the same tick.
-    changed_now: Vec<u64>,
+    changed_now: Vec<Patch>,
 }
 
 impl Standing {
@@ -171,15 +219,15 @@ impl Standing {
     /// ★ THE PATCHES WHOSE GROUND CHANGED AT THIS TICK (S1.8), as the stand's pass of this tick read them; empty where the
     /// realm holds no ground.
     #[must_use]
-    pub fn changed_now(&self) -> &[u64] {
+    pub fn changed_now(&self) -> &[Patch] {
         &self.changed_now
     }
 
     /// The children over any of `patches`, each once.
-    fn over(&self, patches: &[u64]) -> Vec<RealmId> {
+    fn over(&self, patches: &[Patch]) -> Vec<RealmId> {
         patches
             .iter()
-            .filter_map(|p| self.on_patch.get(p))
+            .filter_map(|p| self.on_patch.get(&p.id))
             .flatten()
             .copied()
             .collect::<BTreeSet<_>>()
@@ -224,24 +272,8 @@ impl Standing {
         }
         self.kept_changed = false;
         self.on_patch.retain(|_, children| !children.is_empty());
-        let kept: Vec<u64> = self
-            .on_patch
-            .keys()
-            .chain(self.walkers.values().flatten())
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let kept: Vec<u64> = self.on_patch.keys().copied().collect();
         ground.keep(&kept);
-    }
-
-    /// ★ THE GROUND UNDER THE REALM'S WALKERS (S1.6): the patches every walker the realm stepped this tick reads (the
-    /// set as a whole, the last call's replaced). The realm keeps them with its children's at the next stand.
-    pub(crate) fn keep_walkers(&mut self, walkers: BTreeMap<vd_core::EntityId, Vec<u64>>) {
-        if self.walkers != walkers {
-            self.walkers = walkers;
-            self.kept_changed = true;
-        }
     }
 
     /// ★ ONE CHILD AGAINST ITS GROUND (S1.5: rest by law; rulings PH-Q3, B81 Q6): on the realm's `first` statement, or when
@@ -438,27 +470,47 @@ pub(crate) fn floor_under(
     shape: Boundary,
     facing: DQuat,
 ) -> Option<(f64, DVec3)> {
-    highest_under(ground, at, shape, facing).map(|(highest, below, up)| (highest + below, up))
+    let (read, _) = highest_under(ground, at, shape, facing);
+    read.map(|(highest, below, up)| (highest + below, up))
 }
 
 /// The highest ground under a body's footprint, how far it reaches below its centre along the radial "up", and that up;
-/// `None` where some of its ground is not held, or at the realm's very centre.
+/// `None` where some of its ground is not held, or at the realm's very centre. ★ And whether one of these reads
+/// answered from a coarser ground while the finer one is on its way (rule W; [`Ground::read`]).
 fn highest_under(
     ground: &dyn Ground,
     at: DVec3,
     shape: Boundary,
     facing: DQuat,
-) -> Option<(f64, f64, DVec3)> {
+) -> (Option<(f64, f64, DVec3)>, bool) {
     let up = at.normalize_or_zero();
     if up == DVec3::ZERO {
-        return None;
+        return (None, false);
     }
+    ground.tread(at, shape.circumscribed_extent());
     let (half, axes) = box_of(shape, facing);
+    let below = support(half, axes, up);
+    let low_m = at.length() - below;
+    let mut comes = false;
     let highest = footprint(at, half, axes)
         .iter()
-        .map(|d| ground.radius_m(*d))
-        .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)))?;
-    Some((highest, support(half, axes, up), up))
+        .map(|d| {
+            let (radius, coming) = ground.read(*d, low_m);
+            comes |= coming;
+            radius
+        })
+        .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)));
+    (highest.map(|highest| (highest, below, up)), comes)
+}
+
+/// ★ A BODY SAYS WHERE IT IS AND WHERE IT WILL BE (F8-15d, rule W; the step 1 plan's §3.122): the ground round its
+/// place, and round the place that its velocity takes it to in [`TREAD_LEAD_S`]. So a flight finds its ground held.
+///
+/// **Example.** A hull flies at 7.9 km/s, 100 m over the home planet's plain. Two kilometres round it are a quarter of
+/// a second of its flight; the tiles under it were asked for a second before it came.
+pub(crate) fn tread_path(ground: &dyn Ground, at: DVec3, vel: DVec3, own_m: f64) {
+    ground.tread(at, own_m);
+    ground.tread(at + vel * TREAD_LEAD_S, own_m);
 }
 
 /// ★ A BODY'S FLOOR ON ITS REALM'S GROUND, AS A FUNCTION OF ITS PLACE (the cure of S1.6's downhill defect, part B, B1;
@@ -481,6 +533,8 @@ pub(crate) struct BodyFloor<'a> {
     /// Whether the floor holds the body by its grip. A hull: always. A walker: only in a step in which its feet slide
     /// (PH29, the step 1 plan's §3.27); while they hold, its legs' push is the contact's friction and this is nought.
     pub friction: bool,
+    /// ★ Whether one of the floors read here answered from a coarser ground while the finer one is on its way (rule W).
+    pub comes: Cell<bool>,
 }
 
 impl vd_core::law::ContactFloor for BodyFloor<'_> {
@@ -488,7 +542,9 @@ impl vd_core::law::ContactFloor for BodyFloor<'_> {
         let facing = self
             .facing
             .unwrap_or_else(|| vd_core::kinematics::frame_from_up(at.normalize_or_zero()));
-        let (highest, below, up) = highest_under(self.ground, at, self.shape, facing)?;
+        let (read, comes) = highest_under(self.ground, at, self.shape, facing);
+        self.comes.set(self.comes.get() | comes);
+        let (highest, below, up) = read?;
         Some(vd_core::law::FloorAt {
             floor_m: highest + below + self.clearance_m,
             ground_m: highest,
@@ -498,6 +554,10 @@ impl vd_core::law::ContactFloor for BodyFloor<'_> {
                 0.0
             },
         })
+    }
+
+    fn comes(&self) -> bool {
+        self.comes.get()
     }
 }
 
@@ -510,6 +570,8 @@ impl vd_core::law::ContactFloor for BodyFloor<'_> {
 pub(crate) struct PointFloor<'a> {
     /// The realm's ground.
     pub ground: &'a dyn Ground,
+    /// ★ Whether one of the floors read here answered from a coarser ground while the finer one is on its way (rule W).
+    pub comes: Cell<bool>,
 }
 
 impl vd_core::law::ContactFloor for PointFloor<'_> {
@@ -518,35 +580,38 @@ impl vd_core::law::ContactFloor for PointFloor<'_> {
         if up == DVec3::ZERO {
             return None; // the realm's very centre has no ground under it
         }
-        let radius = self.ground.radius_m(up)?;
+        self.ground.tread(at, 0.0);
+        let (radius, comes) = self.ground.read(up, at.length());
+        self.comes.set(self.comes.get() | comes);
+        let radius = radius?;
         Some(vd_core::law::FloorAt {
             floor_m: radius,
             ground_m: radius,
             mu: self.ground.grip(up),
         })
     }
+
+    fn comes(&self) -> bool {
+        self.comes.get()
+    }
 }
 
 /// ★ WHETHER A BODY'S WHOLE FOOTPRINT AT `at` IS ON FINAL GROUND (ruling PH22): every point of it ([`Ground::final_at`]).
 pub(crate) fn final_under(ground: &dyn Ground, at: DVec3, shape: Boundary, facing: DQuat) -> bool {
+    ground.tread(at, shape.circumscribed_extent());
     let (half, axes) = box_of(shape, facing);
     footprint(at, half, axes)
         .iter()
         .all(|d| ground.final_at(*d))
 }
 
-/// ★ THE PATCHES UNDER A BODY (the physics track's S1.6): the units of ground its footprint reads at `at`, each once — the
-/// ground the realm keeps under a walker.
-pub(crate) fn patches_under(
-    ground: &dyn Ground,
-    at: DVec3,
-    shape: Boundary,
-    facing: DQuat,
-) -> Vec<u64> {
+/// The patches under a parked child: the units of ground its footprint reads at `at`, each once.
+fn patches_under(ground: &dyn Ground, at: DVec3, shape: Boundary, facing: DQuat) -> Vec<u64> {
     let (half, axes) = box_of(shape, facing);
     footprint(at, half, axes)
         .iter()
         .flat_map(|d| ground.patches(*d))
+        .map(|patch| patch.id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -582,9 +647,10 @@ fn footprint(at: DVec3, half: DVec3, axes: [DVec3; 3]) -> Vec<DVec3> {
         .collect()
 }
 
-/// ★ THE SYSTEM, before the placement writer each synced tick: the first statement of where every parked child stands
-/// once the ground is here, then the children over the patches whose ground changed, then the ramps one tick on, then
-/// the ground the book reads kept when it changed.
+/// ★ THE SYSTEM, before the placement writer each synced tick: the children that left the realm leave the book, and
+/// their ground with them; the first statement of where every parked child stands once the ground is here, then the
+/// children over the patches whose ground changed, then the ramps one tick on, then the ground the book reads kept when
+/// it changed.
 pub(crate) fn stand_on_ground(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
@@ -593,6 +659,11 @@ pub(crate) fn stand_on_ground(
     mut driven: ResMut<MovingChildren>,
     mut standing: ResMut<Standing>,
 ) {
+    // ★ (F8-15d's second review.) A child that left was forgotten only when the ground under its last berth changed, so
+    // the realm held that ground until its shard ended.
+    for child in regions.take_left() {
+        standing.forget(child);
+    }
     let Some(ground) = source.0.as_deref() else {
         standing.changed_now.clear();
         return;

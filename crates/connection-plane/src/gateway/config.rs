@@ -334,15 +334,15 @@ pub struct GatewayConfig {
     pub fine_lead: FineLead,
 }
 
-/// ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4: "an occupant's reach grows with its closing speed"; the movement answers
-/// of 2026-08-27, item 2: grow the interest radius with the closing speed, never cap the speed). Besides a session's view of
-/// a drawn realm, the gateway states the views where its eye will stand over the next `lead_s` seconds if it keeps the
-/// velocity its picture states (the avatar's own, or the realm's row's — SL7: the parent authors the velocity, so warming
-/// ahead needs nothing told to it): one view every least reach of the view's fine levels along that line
-/// (`vd_terrain::artifact::fine_reach_least_of_head`, so their reaches meet), at most `views_max` of them (spread evenly
-/// along the whole line past that — a bound on the views a beat states, never on the speed). The realm's shard names,
-/// solves and answers each view's tiles by the one rule (ruling B87), the session's own view first; the gateway serves
-/// them the same way. An operational pace, stated once.
+/// ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4: "an occupant's reach grows with its closing speed"; the movement
+/// answers of 2026-08-27, item 2: grow the interest radius with the closing speed, never cap the speed). Besides a
+/// session's view of a drawn realm, the gateway states the views where its eye will stand over the next `lead_s`
+/// seconds if it keeps the velocity its picture states (the avatar's own, or the realm's row's — SL7: the parent
+/// authors the velocity, so warming ahead needs nothing told to it): one view every least reach of the view's fine
+/// levels along that line (`vd_terrain::fine::place::PlaceRules::least_reach_m`, so their reaches meet), at most
+/// `views_max` of them (spread evenly along the whole line past that — a bound on the views a beat states, never on the
+/// speed). The realm's shard names, solves and answers each view's tiles by the one rule (ruling B87), the session's
+/// own view first; the gateway serves them the same way. An operational pace, stated once.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FineLead {
     /// How many seconds of the eye's own motion the tiles lead it by.

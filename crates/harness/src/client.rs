@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use vd_client::artifact_book::{ArtifactIngest, ArtifactReceiver};
 use vd_client::view::DeliveredView;
 // Re-exported so the vd-tests render-capture sites can name a `RealmView` without a direct
 // vd-client dependency. The client below now FEEDS one (see `realm_view`).
@@ -26,7 +27,7 @@ use vd_core::{EntityId, NodeId, SessionId, TickId};
 use vd_node::TickReport;
 use vd_sim::io::{Inbound, MsgClass, Transport};
 use vd_wire::channels::{
-    ClientControlMsg, FrameOrder, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
+    BulkMsg, ClientControlMsg, FrameOrder, InputDatagram, RealmSnapshotDatagram, ServerControlMsg,
     SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot,
 };
 use vd_wire::seams::tickets::LoginTicket;
@@ -114,6 +115,14 @@ pub struct ScriptedClient {
     /// nowhere to read the box from. Now both lanes land in the two production consumers, and the drawn
     /// point of each is `DeliveredView::world_pos` over a `RenderPose` sampled at ONE cursor.
     pub realm_view: RealmView,
+    /// ★ THE GROUND THAT CAME (F8-15d, G-GROUND-ARRIVES): each part of a realm's solved ground as the realm's computer
+    /// sent it, in the order that they came.
+    pub ground: Vec<Vec<u8>>,
+    /// ★ HOW MANY OF THEM CAME BEFORE A REALM LEFT THE PICTURE LAST: the gateway forgets then what it sent of the
+    /// realm's ground, so each of these can come once more.
+    pub ground_left: usize,
+    /// The shipped client's own receiver of those parts: it says when a realm's head and pyramid are whole.
+    artifacts: ArtifactReceiver,
     next_input_seq: u64,
     sent_inputs: Vec<(SessionId, u64)>,
     close_reason: Option<String>,
@@ -148,6 +157,9 @@ impl ScriptedClient {
             view: DeliveredWorldView::default(),
             delivered_view: DeliveredView::default(),
             realm_view: RealmView::default(),
+            ground: Vec::new(),
+            ground_left: 0,
+            artifacts: ArtifactReceiver::default(),
             next_input_seq: 0,
             sent_inputs: Vec::new(),
             close_reason: None,
@@ -264,10 +276,12 @@ impl ScriptedClient {
                     let _ = self.realm_view.on_realm_snapshot(standing, held);
                 }
             }
-            // The composed delta carries no pose feed this client reads — tolerated (the real
-            // vd-client applies it to its box scene). Explicit arm — NOT folded into `other` —
-            // so a genuinely unexpected control message still fails loudly.
-            ServerControlMsg::RealmSceneDelta { .. } => {}
+            // The composed delta carries no pose feed this client reads (the real vd-client applies it to its box
+            // scene): only the realms that leave the picture, whose ground can come once more.
+            ServerControlMsg::RealmSceneDelta { removed, .. } => {
+                let has_left = usize::from(!removed.is_empty());
+                self.ground_left = [self.ground_left, self.ground.len()][has_left];
+            }
             // THE REMOVE MESSAGE (proto_minor 14, D-4(a)): the reliable per-entity eviction. Both
             // stores this scripted client holds evict — the raw pose map (conservation probes) and
             // the production `DeliveredView` (whose resurrect guard also arms, exactly as in the
@@ -278,9 +292,26 @@ impl ScriptedClient {
                     self.delivered_view.remove_entity(entity, at);
                 }
             }
+            ServerControlMsg::ArtifactPart { bytes } => self.on_ground(bytes),
             // No pings reach a P1/P2 client; arriving here means a protocol regression worth failing loudly.
             other => panic!("unexpected control message: {other:?}"),
         }
+    }
+
+    /// One part of a realm's solved ground. Where it makes the realm's head and pyramid whole, this client says that it
+    /// holds them, as the shipped client does.
+    fn on_ground(&mut self, bytes: Vec<u8>) {
+        let part = postcard::from_bytes::<BulkMsg>(&bytes).expect("a part of a ground decodes");
+        if let ArtifactIngest::PyramidWhole { realm, digest }
+        | ArtifactIngest::ArtifactWhole { realm, digest }
+        | ArtifactIngest::HeldHead { realm, digest } = self.artifacts.accept(part)
+        {
+            let held = ClientControlMsg::ArtifactHeld { realm, digest };
+            let held = postcard::to_allocvec(&held).expect("closed wire enums serialize");
+            let held = vd_sim::io::bytes(held);
+            let _ = self.transport.send(self.gateway, MsgClass::Control, held);
+        }
+        self.ground.push(bytes);
     }
 
     fn on_snapshot(&mut self, bytes: &[u8]) {

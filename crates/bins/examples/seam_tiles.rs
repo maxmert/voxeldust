@@ -2,7 +2,7 @@
 //! stand): solve the home planet, hand a client cache every part, run the client's own descent
 //! (`LadderView::wanted`) at a stated eye, gather every tile its wanted chunks' stencils read
 //! (`tiles_of_chunk`), and hold that set against the tiles the shard names for an occupant at that
-//! eye (`ArtifactTiles::tiles_under`, the shipped source). A tile the client reads and the shard does
+//! eye (`ArtifactTiles::place_under`, the shipped source). A tile the client reads and the shard does
 //! not name is a chunk that waits for as long as the eye stands there.
 //! `cargo run --release -p vd-bins --example seam_tiles -- ex ey ez`
 
@@ -147,7 +147,13 @@ fn main() {
         None,
     )
     .expect("a source");
-    let named: BTreeSet<(u8, u32, u32)> = source.tiles_under(dir, len).into_iter().collect();
+    let view = vd_wire::session_flow::ArtifactView { dir, radial_m: len };
+    let place = source.place(source.place_under(&view).expect("a direction"));
+    let named: BTreeSet<(u8, u32, u32)> = place
+        .tiles
+        .iter()
+        .map(|&(_, face, tx, ty)| (face, tx, ty))
+        .collect();
     println!(
         "the client's chunks read {} tiles; the shard names {}",
         read.len(),

@@ -142,6 +142,18 @@ pub struct FloorAt {
 pub trait ContactFloor {
     /// The floor for a body whose origin stands at `at` (metres from the frame's centre); `None` where it is not held.
     fn floor_at(&self, at: DVec3) -> Option<FloorAt>;
+
+    /// ★ WHETHER A FLOOR THAT WAS READ HERE IS STILL ON ITS WAY (the physics track's F8-15d, rule W; the step 1 plan's
+    /// §3.122): a host that reads its ground back from a disk answers from a coarser ground meanwhile. The step that
+    /// read such a floor is not taken: the body waits, and takes it when its ground is here. A floor that is whole from
+    /// its start is never on its way.
+    ///
+    /// **Example.** A crate on the home planet's plain wakes after an hour in which nobody was there. The planet's
+    /// shard reads the plain's fine tile back in two ticks, and answers with the coarse rows meanwhile, 300 m higher.
+    /// The crate's step waits for the two ticks, and the crate stays on its plain.
+    fn comes(&self) -> bool {
+        false
+    }
 }
 
 /// A floor at one radius everywhere, with one grip: a sphere. Its normal is the radial.
@@ -893,6 +905,17 @@ mod tests {
     use super::*;
 
     const GM_HOME: f64 = 9.818 * 6.4e6 * 6.4e6;
+
+    /// A floor that is whole from its start is never on its way (F8-15d, rule W: the trait's own answer).
+    #[test]
+    fn a_floor_that_is_whole_from_its_start_is_never_on_its_way() {
+        let sphere = SphereFloor {
+            floor_m: 6.4e6,
+            mu: 0.85,
+        };
+        assert!(sphere.floor_at(DVec3::X).is_some());
+        assert!(!sphere.comes());
+    }
 
     #[test]
     fn a_point_mass_pulls_toward_its_centre_by_the_inverse_square() {

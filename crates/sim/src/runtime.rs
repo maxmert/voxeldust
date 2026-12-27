@@ -84,6 +84,14 @@ pub fn bulk_weight(len: usize) -> usize {
 /// ([`OutboundBox::bulk_room`]). So a peer that reaches the cap takes none of the game's own words for a long time: it
 /// is silent, and the lease machinery and the end of its link judge it.
 ///
+/// ★ F8-15d (ruling PH83; the step 1 plan's §3.122): a PASSING word ([`Durability::Passing`](crate::io::Durability)) is
+/// droppable too, because the next one of its kind replaces it. And A FRAME OF THE BULK LANE IS NEVER DROPPED HERE, nor
+/// counted: the realm's shard and the gateway send each tile once, so a tile that was dropped would lack for ever. What
+/// waits there has its own bound, in bytes, at its producer.
+///
+/// **Example.** A gateway's computer takes nothing for some seconds. Eighty parts of the home planet's ground wait for
+/// it, and then four thousand words of the game. The oldest views go. No part of the ground does.
+///
 /// Operational param with ONE home (this `Default`, never an inline literal at the
 /// flush site — HR "no magic numbers"); it folds into `TransportTuning` when that
 /// struct reaches the node tier (P1, alongside the existing `wire::framing` /
@@ -236,7 +244,7 @@ fn encoded(
     debug_assert!(
         !(flow.durability_class()
             == vd_wire::intershard::FlowDurabilityClass::ProducerLessReliable
-            && matches!(durability, crate::io::Durability::Ephemeral)),
+            && durability != crate::io::Durability::Retained),
         "producer-less-reliable flow pushed Ephemeral (needs Retained — D-6 #1 silent-loss): {flow:?}"
     );
     // interplay-01 (2026-07-11 holistic audit): the SYMMETRIC half of the HR1 send seam. The durability guard

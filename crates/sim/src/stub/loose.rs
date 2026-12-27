@@ -18,9 +18,10 @@ use crate::stub::authored::AuthoredMotion;
 use crate::stub::drive::{
     Ambient, Gap, Place, advance_driven_between, rests_at_end, step_instants,
 };
-use crate::stub::stand::{Ground, PointFloor, Standing};
+use crate::stub::stand::{Ground, Patch, PointFloor, Standing, tread_path};
 use crate::stub::{CopyMotion, OwnedTransients, StubConfig, StubStats, TransientStatus};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use vd_core::glam::DVec3;
 use vd_core::pose::{FrameRef, LatticePos};
@@ -65,12 +66,25 @@ struct LooseRealm<'a> {
     need: u32,
 }
 
+impl<'a> LooseRealm<'a> {
+    /// The realm's ground, where the thing is in the realm's own frame.
+    fn ground_of(&self, thing: &CopyMotion<'_>) -> Option<&'a dyn Ground> {
+        self.ground.filter(|_| thing.pose.frame == self.frame)
+    }
+
+    /// The thing's place, metres from its frame's centre.
+    fn metres(&self, thing: &CopyMotion<'_>) -> DVec3 {
+        let tier = thing.pose.frame.tier();
+        thing.pose.pos.delta_m(LatticePos::ORIGIN, tier)
+    }
+}
+
 /// What the law did to one thing in one pass: its rest clock after the pass, the steps it took, and the patches under it
 /// where it came to rest (`None` while it moves).
 struct Stepped {
     count: u32,
     steps: u64,
-    rests_on: Option<Vec<u64>>,
+    rests_on: Option<Vec<Patch>>,
 }
 
 /// ★ THE SYSTEM (S1.8; the step 1 plan's §3.45 items 1–7), in the slot of the old closed-form re-advance: after
@@ -87,6 +101,11 @@ struct Stepped {
 /// 3. **Rest by law (PH-Q3, PH-Q11).** A settled thing (`Held` with no batch out) whose steps pass the one rest test
 ///    ([`rests_at_end`]) 50 times in a row at 0.02 s rests: its velocity on the record is nought, and it moves into the
 ///    book's second part with the patches under it.
+///
+/// ★ ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122). A thing whose floor is on its way from the realm's own
+/// store takes no step: its record and its stamp stay, and when its ground is here the gap's steps bring it on. It
+/// leaves in no batch while it waits ([`crate::stub::loose_book::MovingThings`]). A copy that waits here for its
+/// promote says where it stands, so its ground is held when the promote comes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_loose_things(
     config: Res<StubConfig>,
@@ -147,8 +166,13 @@ pub(crate) fn step_loose_things(
     // so it does not catch up the paused time (a stamp at the resume's tick takes its first step at the next tick, with
     // the realm's children).
     let (mut counts, mut stepped, mut rested) = (BTreeMap::new(), 0_u64, Vec::new());
-    let held = moving.walk_motions().filter(|(_, t)| t.status.is_held());
-    for (entity, mut thing) in held {
+    for (entity, mut thing) in moving.walk_motions() {
+        if let Some(ground) = realm.ground_of(&thing) {
+            tread_path(ground, realm.metres(&thing), thing.pose.vel, 0.0);
+        }
+        if !thing.status.is_held() {
+            continue;
+        }
         thing.pose.universe_tick = thing.pose.universe_tick.max(pause.resumed_at);
         let count = law.slow_steps.get(&entity).copied().unwrap_or(0);
         let done = step_one(&mut thing, count, now, &realm, &mut stats);
@@ -160,6 +184,8 @@ pub(crate) fn step_loose_things(
             }
         }
     }
+    // ★ The book hears how far this pass went, so a hand-over knows the things that wait for their ground (rule W).
+    moving.passed(now);
     // 3. REST (items 4 and 5): the thing leaves the moving map for the book's second part.
     for (entity, patches) in rested {
         owned.rest(entity, patches);
@@ -170,6 +196,8 @@ pub(crate) fn step_loose_things(
 }
 
 /// ★ ONE THING'S PASS (items 2–4): its gap by the ordinary step, the rest clock at each step's end, and where it rests.
+/// A step whose ground is on its way is not taken (rule W): the thing keeps its record and its stamp, and the next pass
+/// begins there.
 fn step_one(
     thing: &mut CopyMotion<'_>,
     count: u32,
@@ -179,21 +207,23 @@ fn step_one(
 ) -> Stepped {
     let home = thing.pose.frame == realm.frame;
     let gap = Gap::of(thing.pose.universe_tick, now, realm.bound);
-    if (gap.steps != 1) | gap.ahead | gap.refused {
-        gap.count(stats);
-    }
     let steps = gap.steps.max(u64::from(gap.refused));
     let settled = thing.status == TransientStatus::Held { outbound: None };
     let ambient = if home { realm.own } else { realm.open };
-    let ground = realm.ground.filter(|_| home);
+    let ground = realm.ground_of(thing);
     let place = Place {
         floor: ground.map(|ground| {
-            Box::new(PointFloor { ground }) as Box<dyn vd_core::law::ContactFloor + '_>
+            let comes = Cell::default();
+            Box::new(PointFloor { ground, comes }) as Box<dyn vd_core::law::ContactFloor + '_>
         }),
         reach_m: 0.0,
     };
     let tier = thing.pose.frame.tier();
-    let mut count = count;
+    let mut done = Stepped {
+        count,
+        steps: 0,
+        rests_on: None,
+    };
     for j in 0..steps {
         let end = now.0 - (steps - 1 - j);
         let instants = step_instants(end, realm.tick_hz);
@@ -207,30 +237,27 @@ fn step_one(
         let next = advance_driven_between(
             &start, [0; 3], [0; 3], None, ambient, &place, instants, realm.dt_s,
         );
+        let passes = settled & rests_at_end(&next, None, false, ambient, &place, instants.1);
+        if place.comes() {
+            stats.ground_waits += 1;
+            return done;
+        }
         thing.pose.pos = next.place();
         thing.pose.vel = next.vel_mps();
         thing.pose.universe_tick = UniverseTick(end);
-        let passes = settled & rests_at_end(&next, None, false, ambient, &place, instants.1);
-        let (counted, rests) = vd_core::law::rest_clock(count, passes, realm.need);
-        count = counted;
+        let (counted, rests) = vd_core::law::rest_clock(done.count, passes, realm.need);
+        done.count = counted;
+        done.steps = j + 1;
         if rests {
             // ★ IT RESTS: its velocity on the record is nought, and the patches under its centre are the wake's lookup.
             thing.pose.vel = DVec3::ZERO;
-            let up = thing
-                .pose
-                .pos
-                .delta_m(LatticePos::ORIGIN, tier)
-                .normalize_or_zero();
-            return Stepped {
-                count,
-                steps: j + 1,
-                rests_on: Some(ground.map_or_else(Vec::new, |g| g.patches(up))),
-            };
+            let up = realm.metres(thing).normalize_or_zero();
+            done.rests_on = Some(ground.map_or_else(Vec::new, |g| g.patches(up)));
+            break;
         }
     }
-    Stepped {
-        count,
-        steps,
-        rests_on: None,
+    if (gap.steps != 1) | gap.ahead | gap.refused {
+        gap.count(stats);
     }
+    done
 }

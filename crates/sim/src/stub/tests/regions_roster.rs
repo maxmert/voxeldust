@@ -48,6 +48,7 @@ fn driven_at_rest() -> DrivenChild {
         slow_steps: 0,
         carried: false,
         in_law: true,
+        owed: Default::default(),
     }
 }
 

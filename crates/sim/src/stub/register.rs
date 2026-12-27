@@ -127,6 +127,7 @@ pub fn register_stub_shard(
     world.insert_resource(crate::stub::artifact_ship::ArtifactSource::default());
     world.insert_resource(crate::stub::artifact_ship::ArtifactWants::default());
     world.insert_resource(crate::stub::fine_ship::FineSource::default());
+    world.insert_resource(crate::stub::fine_ship::OpenGround::default());
     // Ruling B81 Q6 — the realm's ground and the children it stands on it; inert until the host injects a ground.
     world.insert_resource(crate::stub::stand::GroundSource::default());
     // The track's decision after PH22: whether the realm's ground comes; `false` until the host states it.

@@ -14,12 +14,11 @@ use super::{
     AppliedSteps, CrossingProgress, Dot, Dots, GhostColliderRegistration, GrantFlip, HandoffHolds,
     InterestHeld, OwnedTransients, PendingCrossings, PendingFlushes, PendingInputSlots,
     RealmRegions, RelayHeld, RequestInFlight, StubConfig, StubStats, aoi_recheck_cadence,
-    drain_pending_crossing, drain_pending_input_slots, flip_grant, on_crossing_aborted,
-    on_flush_source, on_re_home, on_realm_interest, on_release_complete, on_saga_demote,
-    on_saga_promote, on_transfer_envelope, on_transient_abandon, on_transient_crossing_grant,
-    on_transient_discard, on_transient_discard_copy, on_transient_promote, on_transient_re_solicit,
-    on_transient_release, on_window_relay, push_entity_removed, push_session_reply,
-    self_fence_drop_transients,
+    drain_pending_crossing, drain_pending_input_slots, flip_grant, on_crossing_aborted, on_re_home,
+    on_realm_interest, on_release_complete, on_saga_demote, on_saga_promote, on_transfer_envelope,
+    on_transient_abandon, on_transient_crossing_grant, on_transient_discard,
+    on_transient_discard_copy, on_transient_promote, on_transient_re_solicit, on_transient_release,
+    on_window_relay, push_entity_removed, push_session_reply, self_fence_drop_transients,
 };
 use crate::io::MsgClass;
 use crate::runtime::{ClockSample, NodeIdentity, OutboundBox};
@@ -862,20 +861,8 @@ pub(crate) fn on_directory_reply(
             return;
         }
         Ok(InterShardFlow::FlushSource(flush)) => {
-            on_flush_source(
-                flush,
-                config,
-                regions,
-                placements,
-                clock.universe_tick,
-                clock.local_tick,
-                in_flight,
-                driven,
-                exterior,
-                pending_flushes,
-                stats,
-                outbox,
-            );
+            // ★ It ships right after this tick's steps (S1.9 part 1; `saga_arms::ship_due_flushes`).
+            pending_flushes.due(flush);
             return;
         }
         // DEST: adopt the crossed entity state — a durable `StubCrossing` (1d.1) OR a `TransientBatch`

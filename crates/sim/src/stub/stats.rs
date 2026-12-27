@@ -519,13 +519,21 @@ pub struct StubStats {
     pub flush_stamp_gap_ticks_max: u64,
     /// ★ THE LONGEST GAP STEPPED AT AN ARRIVAL (S1.9 part 1; the step 1 plan's §3.29 item 5), in ticks: the ordinary steps
     /// this realm took to carry an arriving walker or hull from its record's tick to its own tick, by its own law. A
-    /// reading: the gap the cluster's crossings leave.
+    /// reading: the gap the cluster's crossings leave. (A loose thing that waited for its ground catches up by the same
+    /// steps, so its wait is in this reading too: F8-15d, rule W.)
     pub arrival_gap_ticks_max: u64,
     /// ★ AN ARRIVAL WHOSE RECORD IS AHEAD (§3.29 items 3 and 4): its record's tick after this realm's tick, so no step of
     /// the gap was taken (the shards' clocks apart).
     pub arrival_ahead: u64,
     /// ★ AN ARRIVAL'S GAP REFUSED (§3.29 items 3 and 4): a gap longer than the ledger's window, not stepped. `0` healthy.
+    /// (Or a loose thing's wait for its ground that was longer than the window.)
     pub arrival_gap_refused: u64,
+    /// ★ THE STEPS THAT WAITED FOR THEIR GROUND (F8-15d, rule W; the step 1 plan's §3.122): each tick of each body
+    /// whose step read a coarser ground while the finer one was on its way from the realm's own store.
+    pub ground_waits: u64,
+    /// ★ THE HAND-OVERS THAT WAITED FOR A STEP (F8-15d, rule W): each tick in which the record of a thing did not
+    /// leave, because the thing waits for its ground and its record speaks at an older tick.
+    pub hand_overs_waited: u64,
     /// A row in this shard's OWN client-edge emit whose pose label could not be restated into this
     /// shard's own frame — a FOREIGN-LABELLED pose inside a locally-emitted row, i.e. the §4u ghost-feed
     /// corruption made countable. (The entity RELAY lane died in Step 5 slice E; this counter outlives
@@ -813,7 +821,8 @@ pub struct StubStats {
     pub artifact_wants_received: u64,
     /// THE FAR-VIEW SHIP — wants for another realm's artifact (the gateway asked the wrong shard).
     pub artifact_wants_foreign: u64,
-    /// THE FAR-VIEW SHIP — wants at a digest this realm does not hold, dropped.
+    /// THE FAR-VIEW SHIP — wants at a digest this realm does not hold, dropped: a want of the head, a view, or a
+    /// gateway's statement of its copy.
     pub artifact_wants_stale: u64,
     /// ★ THE FINE SHIP (B2) — parts of finished fine tiles sent, summed over occupants.
     pub fine_parts_sent: u64,

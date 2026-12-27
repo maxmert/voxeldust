@@ -19,6 +19,7 @@ use crate::io::{Bytes, Store};
 use crate::stub::built_store::{StoredRest, decode_rest, encode_rest, rest_key, rest_prefix};
 use crate::stub::exterior::RealmStore;
 use crate::stub::rest_rows::derive_dormant_after_ticks;
+use crate::stub::stand::Patch;
 use std::sync::{Arc, Mutex, MutexGuard};
 use vd_wire::intershard::GENESIS_STAY;
 
@@ -405,7 +406,7 @@ fn g_dormant_proof_a_crate_goes_dormant_only_when_its_row_is_on_the_disk() {
 type AtRest = (
     StampedPose,
     TransferId,
-    Vec<u64>,
+    Vec<Patch>,
     Fence,
     TransientStatus,
     bool,
@@ -605,7 +606,7 @@ fn drop_its_patch(rig: &LooseRig, thing: EntityId) {
         .patches_of(&thing)
         .and_then(|p| p.first().copied())
         .expect("the crate rests over a patch");
-    rig.ball.drop_patch(patch, 2.0);
+    rig.ball.drop_patch(patch.id, 2.0);
 }
 
 /// ★ G-DORMANT-WAKE (ruling PH52; the step 1 plan's §3.83 items 5 and 11; written before its run), on both shard kinds,
@@ -895,7 +896,7 @@ fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])
                     stay: GENESIS_STAY,
                 },
             );
-            owned.rest(*thing, vec![1]);
+            owned.rest(*thing, first_ground([1]));
         }
     }
     let _ = tick_at(&mut rig, 5);
@@ -958,7 +959,7 @@ fn row_of(thing: EntityId) -> StoredRest {
             UniverseTick(GRANT_TICK - 50),
         ),
         stay: GENESIS_STAY,
-        patches: vec![1],
+        patches: first_ground([1]),
     }
 }
 
@@ -1024,7 +1025,7 @@ fn g_dormant_restore_skip_a_row_of_a_thing_the_book_holds_plants_nothing() {
         rig.rig
             .world
             .resource_mut::<OwnedTransients>()
-            .rest(debris(2), vec![3]);
+            .rest(debris(2), first_ground([3]));
         rig.rig.world.resource_mut::<ClockSample>().synced = true;
         let _ = rig.tick(GRANT_TICK + 1);
         let stats = rig.stats();
@@ -1164,7 +1165,7 @@ fn burst_rig(ups: &[DVec3]) -> (LooseRig, TestFile) {
     {
         let mut owned = rig.rig.world.resource_mut::<OwnedTransients>();
         for (i, up) in ups.iter().enumerate() {
-            owned.rest(debris(i as u32), vec![Ball::patch(*up)]);
+            owned.rest(debris(i as u32), first_ground([Ball::patch(*up)]));
         }
     }
     (rig, file)
@@ -1233,7 +1234,7 @@ fn boot_rig(ups: &[DVec3]) -> (LooseRig, TestFile) {
                 UniverseTick(GRANT_TICK - 50),
             ),
             stay: GENESIS_STAY,
-            patches: vec![Ball::patch(*up)],
+            patches: first_ground([Ball::patch(*up)]),
         };
         file.write_durable(rest_key(row.thing), encode_rest(&row));
     }
@@ -1343,12 +1344,12 @@ fn the_books_log_nets_each_things_changes_and_its_pins_end_with_their_batch() {
     let (a, b, c) = (debris(1), debris(2), debris(3));
     let mut owned = OwnedTransients::default();
     let still = &mut owned.1;
-    still.rest(a, copy(1.0), vec![1]);
+    still.rest(a, copy(1.0), first_ground([1]));
     still.restay(a, TransferId(7));
-    still.rest(b, copy(2.0), vec![2]);
+    still.rest(b, copy(2.0), first_ground([2]));
     let _ = still.remove(&b);
-    still.rest(b, copy(3.0), vec![2]);
-    still.rest(c, copy(4.0), vec![3]);
+    still.rest(b, copy(3.0), first_ground([2]));
+    still.rest(c, copy(4.0), first_ground([3]));
     assert_eq!(
         still.take_changes(),
         BTreeMap::from([
@@ -1385,11 +1386,11 @@ fn the_books_log_nets_each_things_changes_and_its_pins_end_with_their_batch() {
         "only the awake ones are walked"
     );
     assert!(
-        !still.plant(a, copy(9.0), vec![9]),
+        !still.plant(a, copy(9.0), first_ground([9])),
         "a plant refuses a thing at rest"
     );
     assert!(
-        still.plant(c, copy(5.0), vec![3]),
+        still.plant(c, copy(5.0), first_ground([3])),
         "a plant of a thing that does not rest"
     );
     assert_eq!(
@@ -1398,12 +1399,16 @@ fn the_books_log_nets_each_things_changes_and_its_pins_end_with_their_batch() {
             still.is_awake(&c),
             still.row_of(&c).map(|(t, p)| (t.pose, p.to_vec()))
         ),
-        (BTreeMap::new(), true, Some((copy(5.0).pose, vec![3]))),
+        (
+            BTreeMap::new(),
+            true,
+            Some((copy(5.0).pose, first_ground([3])))
+        ),
         "a plant logs nothing, the planted thing is awake (★ CORRECTED by the build, §3.84), and the row is the \
          planted record"
     );
     let life = still.life();
-    still.rest(c, copy(6.0), vec![3]);
+    still.rest(c, copy(6.0), first_ground([3]));
     still.clear();
     assert_eq!(
         (

@@ -241,6 +241,7 @@ fn pause_copy(
         .authority
         .apply(AuthorityCmd::Pause)
         .expect("an owned copy pauses at its own fence");
+    dot.ends_its_wait();
     copies.insert(dot.entity, session);
     stats.copies_paused += 1;
 }

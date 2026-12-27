@@ -3,14 +3,14 @@
 //! rest gates' fixtures, §3.23). Each fixture and each tolerance was written before the run.
 
 use super::rest::{
-    Ball, GAME_DT, HOME_DAY_S, HOME_LEVEL_M, HULL_HALF, Shared, floor_along, home_ambient,
-    home_field, home_gm, home_turn, radial, spread,
+    Ball, COARSE_BELOW_M, GAME_DT, HOME_DAY_S, HOME_LEVEL_M, HULL_HALF, Shared, floor_along,
+    home_ambient, home_field, home_gm, home_turn, radial, spread,
 };
 use super::*;
 use crate::stub::authored::{AuthoredMotion, MovingChildren};
 use crate::stub::drive::{Place, RealmField, RealmLevel};
 use crate::stub::loose::LooseLaw;
-use crate::stub::stand::{Ground, GroundSource, PointFloor};
+use crate::stub::stand::{Ground, GroundSource, Patch, PointFloor};
 use crate::stub::told::{HeldRow, ToldPlacement};
 use bevy_ecs::system::{Res, ResMut};
 use std::sync::Arc;
@@ -76,7 +76,7 @@ impl LooseRig {
 
     /// The same realm with `regions` planted before its grant, so the stand's first statement reads them (F5's parked
     /// hulls: a hull planted after that statement waits at its berth for a change of its ground).
-    fn home_with(kind: NodeKind, regions: RealmRegions) -> LooseRig {
+    pub(super) fn home_with(kind: NodeKind, regions: RealmRegions) -> LooseRig {
         LooseRig::booted(kind, regions, Boot::plain())
     }
 
@@ -183,7 +183,13 @@ impl LooseRig {
 
     /// The batch envelope that carries `pose` to this rig's realm, as a source shard's batch carries it (the envelope
     /// of `transient_batch_and_drop_flow_through_the_inbound_dispatch`).
-    fn deliver_batch(&mut self, now: u64, batch: TransferId, entity: EntityId, pose: StampedPose) {
+    pub(super) fn deliver_batch(
+        &mut self,
+        now: u64,
+        batch: TransferId,
+        entity: EntityId,
+        pose: StampedPose,
+    ) {
         let env = TransferEnvelope {
             transfer_id: batch,
             universe_epoch: vd_core::EpochId(1),
@@ -216,7 +222,7 @@ impl LooseRig {
 
     /// The orchestrator's promote at `now`: the batch's arrivals are promoted to held. ★ D10: the promote names the
     /// adopt id of the batch's waiting copies.
-    fn promote(&mut self, now: u64, batch: TransferId) {
+    pub(super) fn promote(&mut self, now: u64, batch: TransferId) {
         let promote = TransientCopy {
             transfer: batch,
             step_id: TRANSIENT_DROP_STEP,
@@ -284,6 +290,7 @@ impl LooseRig {
         }
         self.tell(now);
         let sent = self.rig.tick(inbound);
+        self.ball.serve();
         if let Some(file) = &self.rows_of {
             super::dormant::assert_rows_are_the_book(file, &self.rig, now);
         }
@@ -634,7 +641,7 @@ fn g_loose_rest_item_4_the_shared_rest_test_reads_the_record_speed_exactly() {
     let ball = Arc::new(Ball::default());
     let ground = Shared(Arc::clone(&ball));
     let place = Place {
-        floor: Some(Box::new(PointFloor { ground: &ground })),
+        floor: Some(Box::new(point_floor(&ground))),
         reach_m: 0.0,
     };
     let on_floor = |nm_s: f64| {
@@ -1211,7 +1218,7 @@ fn g_occupied_a_realm_that_holds_only_things_at_rest_stays_occupied_and_beats() 
                 stay: vd_wire::intershard::GENESIS_STAY,
             },
         );
-        owned.rest(crate_at_rest, vec![1]);
+        owned.rest(crate_at_rest, first_ground([1]));
         let cadence = crate::stub::config::aoi_recheck_cadence(&cfg);
         for t in 1..=40_u64 {
             rig.set_local_tick(t);
@@ -1575,6 +1582,14 @@ fn a_loose_thing_in_another_frame_moves_in_open_space() {
     assert_eq!(moved.universe_tick, UniverseTick(GRANT_TICK + 1));
 }
 
+/// A point's floor on `ground`.
+fn point_floor(ground: &dyn Ground) -> PointFloor<'_> {
+    PointFloor {
+        ground,
+        comes: std::cell::Cell::default(),
+    }
+}
+
 /// A ground that holds no tile anywhere yet: it answers no radius.
 struct NoTile;
 
@@ -1585,13 +1600,13 @@ impl Ground for NoTile {
     fn radius_m(&self, _: DVec3) -> Option<f64> {
         None
     }
-    fn patches(&self, _: DVec3) -> Vec<u64> {
+    fn patches(&self, _: DVec3) -> Vec<Patch> {
         Vec::new()
     }
     fn final_at(&self, _: DVec3) -> bool {
         false
     }
-    fn changed(&self) -> Vec<u64> {
+    fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
     fn keep(&self, _: &[u64]) {}
@@ -1603,7 +1618,7 @@ impl Ground for NoTile {
 fn the_point_floor_reads_the_ground_under_the_centre_once() {
     use vd_core::law::{ContactFloor, FloorAt};
     let ball = Shared(Arc::new(Ball::default()));
-    let floor = PointFloor { ground: &ball };
+    let floor = point_floor(&ball);
     assert_eq!(
         floor.floor_at(DVec3::X * (HOME_LEVEL_M + 5.0)),
         Some(FloorAt {
@@ -1614,7 +1629,7 @@ fn the_point_floor_reads_the_ground_under_the_centre_once() {
     );
     assert_eq!(floor.floor_at(DVec3::ZERO), None, "the realm's very centre");
     assert_eq!(
-        PointFloor { ground: &NoTile }.floor_at(DVec3::X * HOME_LEVEL_M),
+        point_floor(&NoTile).floor_at(DVec3::X * HOME_LEVEL_M),
         None,
         "no tile, no floor"
     );
@@ -1632,42 +1647,148 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
         stay: vd_wire::intershard::GENESIS_STAY,
     };
     let mut still = StillThings::default();
+    let second = |id: u64| Patch { id, word: 2 };
     assert_eq!((still.len(), still.is_empty()), (0, true));
-    still.rest(debris(1), thing(1.0), vec![1, 2]);
-    still.rest(debris(2), thing(2.0), vec![2]);
-    still.rest(debris(1), thing(3.0), vec![1]);
+    still.rest(debris(1), thing(1.0), first_ground([1, 2]));
+    still.rest(debris(2), thing(2.0), first_ground([2]));
+    still.rest(debris(1), thing(3.0), first_ground([1]));
     assert_eq!((still.len(), still.is_empty()), (2, false));
     assert_eq!(
         still.get(&debris(1)),
         Some(&thing(3.0)),
         "the second rest replaces the first"
     );
-    assert_eq!(still.patches_of(&debris(1)), Some(&[1_u64][..]));
+    assert_eq!(still.patches_of(&debris(1)), Some(&first_ground([1])[..]));
     assert_eq!(still.patches_of(&debris(3)), None);
     let order: Vec<EntityId> = still.walk_at_rest().map(|(e, _)| *e).collect();
     assert_eq!(order, vec![debris(1), debris(2)]);
-    assert_eq!(still.wake_over(&[9]).len(), 0, "nothing rests over patch 9");
+    assert_eq!(
+        still.wake_over(&[second(9)]).len(),
+        0,
+        "nothing rests over patch 9"
+    );
+    assert_eq!(
+        still.wake_over(&first_ground([1, 2])).len(),
+        0,
+        "the ground that they rest on came back"
+    );
     assert_eq!(still.remove(&debris(3)), None, "it never rested here");
-    still.rest(debris(3), thing(4.0), vec![2, 2]);
+    still.rest(debris(3), thing(4.0), first_ground([2, 2]));
     assert_eq!(
         still.remove(&debris(3)),
         Some(thing(4.0)),
         "out of a shared patch"
     );
-    assert_eq!(still.patches_of(&debris(2)), Some(&[2_u64][..]));
+    assert_eq!(still.patches_of(&debris(2)), Some(&first_ground([2])[..]));
     assert_eq!(
-        still.wake_over(&[2, 1, 2]),
+        still.wake_over(&[second(2), second(1), second(2)]),
         vec![(debris(1), thing(3.0)), (debris(2), thing(2.0))],
         "each once, in order"
     );
     assert_eq!(
-        still.wake_over(&[1, 2]).len(),
+        still.wake_over(&[second(1), second(2)]).len(),
         0,
         "the patches emptied with them"
     );
     still.rest(debris(4), thing(5.0), vec![]);
     still.clear();
     assert_eq!((still.len(), still.patches_of(&debris(4))), (0, None));
+}
+
+/// The story of one crate over a coarser ground `coarse_over_m` over the fine one: when it came to rest, how long it
+/// needed after the ground was made again, and where it rested each time.
+fn rests_through(
+    kind: NodeKind,
+    coarse_over_m: f64,
+) -> (u64, u64, Option<StampedPose>, StampedPose) {
+    let mut rig = LooseRig::home(kind);
+    rig.ball.coarse_over(coarse_over_m);
+    rig.let_go(debris(1), DVec3::X * (HOME_LEVEL_M + 0.5), GRANT_TICK);
+    let rested = rest_from(&mut rig, debris(1), GRANT_TICK);
+    let place = rig.still_pose(debris(1));
+    let rests_on = |rig: &LooseRig, what: &str, now: u64| {
+        assert_eq!(
+            rig.still_pose(debris(1)),
+            place,
+            "{kind:?}, tick {now}: {what}"
+        );
+    };
+    rig.ball.leaves(1);
+    for now in rested + 1..=rested + 100 {
+        let _ = rig.tick(now);
+        rests_on(&rig, "its ground left the memory", now);
+    }
+    rig.ball.comes_back(1);
+    for now in rested + 101..=rested + 200 {
+        let _ = rig.tick(now);
+        rests_on(&rig, "its ground came back", now);
+    }
+    rig.ball.drop_patch(1, 2.0);
+    let _ = rig.tick(rested + 201);
+    assert_eq!(rig.counts(), (1, 0), "{kind:?}: another ground wakes it");
+    let again = rest_from(&mut rig, debris(1), rested + 201);
+    let still = rig.rig.world.resource::<OwnedTransients>().still();
+    let there = still.patches_of(&debris(1)).map(<[Patch]>::to_vec);
+    assert_eq!(there, Some(vec![rig.ball.stated(1)]));
+    let pose = rig.still_pose(debris(1)).expect("at rest");
+    let (r, _) = radial(&motion_of(&pose));
+    let floor = HOME_LEVEL_M - 2.0;
+    assert!(
+        (r - floor).abs() <= CONTACT_SLOP_M,
+        "{kind:?}: {}",
+        r - floor
+    );
+    (rested, again, place, pose)
+}
+
+/// ★ G-GROUND-LEAVES, the realm's half (F8-15d; ruling PH83; the step 1 plan's §3.122; written before its run), on both
+/// shard kinds, with a coarser ground 5 m under the fine one and with one 300 m over it. A crate rests on the home
+/// planet's plain.
+///
+/// 1. The plain's fine ground leaves the shard's memory: the coarser ground answers, and nobody says that a ground
+///    changed. For 100 ticks the crate rests where it rested, bit for bit.
+/// 2. The fine ground comes back with the word that it had. For 100 ticks more the crate rests there, bit for bit.
+/// 3. The ground is made again 2 m lower. The crate wakes in that tick, falls, and comes to rest on the new plain with
+///    the new word, 2 m lower within the contact's slop.
+///
+/// Example: the last walker flies away from a landing field with a hundred crates, and comes back an hour later. No
+/// crate moves, and none is stepped.
+#[test]
+fn g_ground_leaves_a_crate_rests_while_its_ground_is_out_of_the_memory() {
+    for coarse_over_m in [-COARSE_BELOW_M, 300.0] {
+        let runs = [system_kind(), planet_kind()].map(|kind| rests_through(kind, coarse_over_m));
+        assert_eq!(runs[0], runs[1], "G-IDENTICAL");
+    }
+    // (Each coarser ground stands farther from the plain than the contact would let pass.)
+    const { assert!(COARSE_BELOW_M > 1_000.0 * CONTACT_SLOP_M) };
+}
+
+/// ★ G-TREAD-SAYS, a loose thing (F8-15d; written before its run): the law's step of a falling crate says where it
+/// reads its floor, at each step within a metre of the crate, or of the place where the crate is one second later; the
+/// pass of a tick with the crate at rest says nothing.
+#[test]
+fn g_tread_says_a_falling_crate_names_the_ground_under_it_and_one_at_rest_does_not() {
+    let mut rig = LooseRig::home(system_kind());
+    rig.ball.watch();
+    rig.let_go(debris(1), DVec3::X * (HOME_LEVEL_M + 0.5), GRANT_TICK);
+    let held = |rig: &LooseRig| {
+        let at = rig.moving_pose(debris(1)).or(rig.still_pose(debris(1)));
+        motion_of(&at.expect("the rig holds it"))
+    };
+    let mut was = held(&rig);
+    let mut now = GRANT_TICK;
+    while rig.still_pose(debris(1)).is_none() {
+        now += 1;
+        let _ = rig.tick(now);
+        let is = held(&rig);
+        let trodden = rig.ball.take_trodden();
+        assert!(!trodden.is_empty(), "tick {now}");
+        let far = super::rest::trodden_elsewhere(&trodden, &was, &is);
+        assert_eq!(far, 0, "tick {now}");
+        was = is;
+    }
+    let _ = rig.tick(now + 1);
+    assert_eq!(rig.ball.take_trodden(), Vec::new(), "at rest");
 }
 
 /// ★ D10: ticks of the shard from `now` until `entity` rests (the book's second part holds it); the tick of its rest.

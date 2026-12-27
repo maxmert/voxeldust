@@ -4,7 +4,7 @@
 use super::*;
 use crate::stub::authored::AuthoredMotion;
 use crate::stub::drive::DrivenChild;
-use crate::stub::stand::{GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground};
+use crate::stub::stand::{GroundSource, Patch, STAND_CLEARANCE_M, Standing, stand_on_ground};
 use bevy_ecs::system::RunSystemOnce;
 use bevy_ecs::world::Mut;
 use std::sync::{Arc, Mutex};
@@ -86,11 +86,19 @@ impl crate::stub::stand::Ground for Shared {
                     .unwrap_or(0.0)
         })
     }
-    fn patches(&self, dir: DVec3) -> Vec<u64> {
-        vec![Sphere::patch(dir)]
+    fn patches(&self, dir: DVec3) -> Vec<Patch> {
+        // (The standing book reads the ids alone.)
+        vec![Patch {
+            id: Sphere::patch(dir),
+            word: 1,
+        }]
     }
-    fn changed(&self) -> Vec<u64> {
-        std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"))
+    fn changed(&self) -> Vec<Patch> {
+        let changed = std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"));
+        changed
+            .into_iter()
+            .map(|id| Patch { id, word: 1 })
+            .collect()
     }
     fn keep(&self, patches: &[u64]) {
         self.0
@@ -189,6 +197,7 @@ fn held_at_berth(world: &mut World, child: RealmId) {
         slow_steps: 0,
         carried: false,
         in_law: false,
+        owed: Default::default(),
     };
     world
         .resource_mut::<crate::stub::authored::MovingChildren>()
@@ -428,6 +437,54 @@ fn a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book() {
     assert!(!stands(&world, PAD));
 }
 
+/// ★ G-STAND-LEAVES (F8-15d, ruling PH83, the second review's point B6; written before its run): A CHILD THAT LEAVES
+/// THE REALM TAKES ITS GROUND ALONG in the next tick, whatever its ground does: the standing book forgets it, a ramp
+/// that carries it ends, and the realm keeps the ground of the ones that stayed.
+///
+/// Example: a hundred ships land at the spaceport in a day and fly away again. The planet's computer holds the ground
+/// under the ones that are parked there now, and not under each one that ever stood on the planet.
+///
+/// PREDICTED before the cure: FAILS (the ground under the pad stays kept until it changes).
+#[test]
+fn g_stand_leaves_a_child_that_leaves_the_realm_takes_its_ground_along() {
+    let sphere = Arc::new(Sphere::default());
+    let mut world = world_over(&sphere);
+    let kept = |s: &Sphere| s.kept.lock().expect("the ground's lock").clone();
+    held_at_berth(&mut world, HULL);
+    tick(&mut world, 100);
+    rest(&mut world, HULL);
+    assert_eq!(kept(&sphere), vec![vec![1, 2, 3, 4]]);
+    // The pad leaves as a crossing takes it, while nothing happens to its ground.
+    world.resource_mut::<RealmRegions>().release_child(PAD);
+    tick(&mut world, 101);
+    assert!(!stands(&world, PAD));
+    assert_eq!(kept(&sphere).last(), Some(&vec![1, 2, 4]));
+    // The hull leaves in the middle of a ramp.
+    sphere.raise(1, 10.0);
+    tick(&mut world, 200);
+    assert!(ramps(&world, HULL));
+    world.resource_mut::<RealmRegions>().release_child(HULL);
+    tick(&mut world, 201);
+    assert!(!ramps(&world, HULL) & !stands(&world, HULL));
+    assert_eq!(kept(&sphere).last(), Some(&vec![2, 4]));
+    assert_eq!(kept(&sphere).len(), 3, "one statement for each change");
+    // One that leaves and comes back before the next tick keeps its place in the book.
+    let back = forest().into_iter().find(|r| r.realm == HIGH);
+    let mut regions = world.resource_mut::<RealmRegions>();
+    regions.release_child(HIGH);
+    regions.adopt_child(back.expect("the high hull"));
+    tick(&mut world, 202);
+    assert!(stands(&world, HIGH));
+    assert_eq!(kept(&sphere).len(), 3);
+    // A realm that holds no ground takes the names of those that left too, so their list stays short.
+    world.insert_resource(GroundSource(None));
+    world.resource_mut::<RealmRegions>().release_child(HIGH);
+    tick(&mut world, 203);
+    let left = world.resource_mut::<RealmRegions>().take_left();
+    assert_eq!(left, BTreeSet::new());
+    assert!(!stands(&world, HIGH));
+}
+
 /// ★ THE REALM KEEPS THE GROUND ITS CHILDREN STAND ON (2026-11-23, the stand's cure; S1.5): the first statement keeps
 /// every patch a parked child reads — the standing hull's, the falling hull's, the pad's and the dark hull's (the hull
 /// at the centre reads none) —, a tick with no change states nothing, a child that flies keeps its patches, a child that
@@ -574,6 +631,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         world.insert_resource(crate::stub::drive::RealmMedium::default());
         // ★ THE REALM'S PAUSE (F8-3; ruling PH62): the placement writer reads it. Not paused here.
         world.insert_resource(crate::stub::pause::RealmPause::default());
+        world.insert_resource(StubStats::default());
         world.insert_resource(crate::stub::stand::Standing::default());
         let held = DrivenChild {
             state: AuthoredMotion::new(
@@ -591,6 +649,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
             slow_steps: 0,
             carried: false,
             in_law: true,
+            owed: Default::default(),
         };
         world
             .resource_mut::<crate::stub::authored::MovingChildren>()

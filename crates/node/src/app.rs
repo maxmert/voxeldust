@@ -60,12 +60,12 @@ pub struct TickReport {
     /// Outbound frames SHED because the carried-over staging exceeded
     /// [`OutboundStagingCap`] of its peer (the loud overload-ALERT drop; oldest-first). Nonzero
     /// only where a peer takes nothing for many ticks — never in healthy operation, and never
-    /// for the ground's tiles (F8-15a). This is the TOTAL shed (unreliable + reliable);
-    /// the reliable subset is broken out as [`Self::reliable_shed`].
+    /// a frame of the Bulk lane (F8-15d). This is the TOTAL shed (the frames that pass and the reliable
+    /// ones); the reliable subset is broken out as [`Self::reliable_shed`].
     pub staging_shed: usize,
     /// The RELIABLE subset of `staging_shed` — a catastrophic drop of a Saga/Control/
     /// Membership frame (a lost transfer command, a stranded post-commit `OpenInputSlot`,
-    /// a dropped resume `SessionInput`), NOT a benign latest-wins Snapshot/Input shed.
+    /// a dropped resume `SessionInput`), NOT a benign latest-wins Snapshot/Input shed, nor a passing word's.
     /// Surfaced as its OWN machine-observable counter (matching `BoundedInbox`'s
     /// `dropped_reliable`/`dropped_unreliable` split) so an oracle/admin can gate
     /// `reliable_shed == 0` on any healthy run — a reliable post-commit shed must never
@@ -385,68 +385,76 @@ fn report_forgotten(forgotten: usize) {
     );
 }
 
-/// Bound the carried-over staging to `cap` PER PEER, shedding OLDEST-first but UNRELIABLE-FIRST
+/// Whether a staged frame is one that the next one of its kind replaces: it rides a best-effort class, or its producer
+/// said that it is a passing word ([`Durability::Passing`]).
+fn passes(class: MsgClass, durability: Durability) -> bool {
+    (class.reliability() == Reliability::Unreliable) | (durability == Durability::Passing)
+}
+
+/// Bound the carried-over staging to `cap` PER PEER, shedding OLDEST-first but the frames that PASS first
 /// (the ROB-2 reliability-aware discipline, matching `BoundedInbox`): latest-wins
-/// Snapshot/Input frames are the disposable casualties; a RELIABLE Saga/Control/
-/// Membership frame is sacrificed ONLY when shedding every droppable unreliable frame
+/// Snapshot/Input frames and passing words ([`passes`]) are the disposable casualties; a RELIABLE Saga/Control/
+/// Membership frame is sacrificed ONLY when shedding every droppable frame
 /// of THAT peer still leaves its backlog over cap — and that reliable loss is its own distinct
 /// `error!`-level ALERT, never quietly lumped with snapshots. Survivors keep FIFO order.
 /// Per peer, because one peer's congestion must never spend another peer's share: a dead
 /// client's backlog used to shed a live client's reliable frames under the one shared cap.
+///
+/// ★ F8-15d (ruling PH83; the step 1 plan's §3.122): THE BULK LANE'S FRAMES ALL STAY, and the cap does not count them.
+/// A tile is sent once, so one that went here lacked for ever; its producers have their own bound
+/// ([`OutboundBox::bulk_room`]).
+///
 /// Returns `(total_shed, reliable_shed)`. Monomorphic (the generic flush stays a shim).
 fn shed_over_cap(
     requeued: &mut Vec<(NodeId, MsgClass, Bytes, Durability)>,
     cap: usize,
 ) -> (usize, usize) {
-    // Per peer: how many frames it holds, and how many of those are unreliable.
+    // Per peer: how many frames it holds, and how many of those pass.
     let mut held: BTreeMap<NodeId, (usize, usize)> = BTreeMap::new();
-    for (to, class, _, _) in requeued.iter() {
+    let words = requeued
+        .iter()
+        .filter(|(_, class, ..)| *class != MsgClass::Bulk);
+    for (to, class, _, durability) in words {
         let e = held.entry(*to).or_insert((0, 0));
         e.0 += 1;
-        e.1 += usize::from(class.reliability() == Reliability::Unreliable);
+        e.1 += usize::from(passes(*class, *durability));
     }
-    // Per peer: how many unreliable and how many reliable frames to drop (oldest first).
+    // Per peer: how many passing and how many reliable frames to drop (oldest first).
     let mut budgets: BTreeMap<NodeId, (usize, usize)> = BTreeMap::new();
-    let mut unreliable_shed = 0usize;
+    let mut passing_shed = 0usize;
     let mut reliable_shed = 0usize;
-    for (to, (total, unreliable_total)) in held {
+    for (to, (total, passing_total)) in held {
         let over = total.saturating_sub(cap);
         if over == 0 {
             continue;
         }
-        let ud = over.min(unreliable_total);
-        let rd = over - ud;
-        unreliable_shed += ud;
+        let pd = over.min(passing_total);
+        let rd = over - pd;
+        passing_shed += pd;
         reliable_shed += rd;
-        budgets.insert(to, (ud, rd));
+        budgets.insert(to, (pd, rd));
     }
     if budgets.is_empty() {
         return (0, 0);
     }
-    // Drop each peer's oldest `ud` unreliable + oldest `rd` reliable frames (front-to-back walk =
+    // Drop each peer's oldest `pd` passing + oldest `rd` reliable frames (front-to-back walk =
     // oldest-first); retain keeps the rest in FIFO order.
-    requeued.retain(|(to, class, _, _)| {
-        let Some((ud, rd)) = budgets.get_mut(to) else {
+    requeued.retain(|(to, class, _, durability)| {
+        let budget = budgets.get_mut(to);
+        let Some((pd, rd)) = budget.filter(|_| *class != MsgClass::Bulk) else {
             return true;
         };
-        match class.reliability() {
-            Reliability::Unreliable if *ud > 0 => {
-                *ud -= 1;
-                false
-            }
-            Reliability::Reliable if *rd > 0 => {
-                *rd -= 1;
-                false
-            }
-            _ => true,
-        }
+        let left = if passes(*class, *durability) { pd } else { rd };
+        let goes = *left > 0;
+        *left -= usize::from(goes);
+        !goes
     });
-    if unreliable_shed > 0 {
+    if passing_shed > 0 {
         tracing::warn!(
-            shed = unreliable_shed,
+            shed = passing_shed,
             cap,
-            "OutboundBox staging over cap: shed oldest UNRELIABLE frames (latest-wins \
-             Snapshot/Input) toward sustained-congested peer(s)"
+            "OutboundBox staging over cap: shed the oldest frames that the next ones replace (latest-wins \
+             Snapshot/Input, passing words) toward sustained-congested peer(s)"
         );
     }
     if reliable_shed > 0 {
@@ -458,7 +466,7 @@ fn shed_over_cap(
              judges it; no other peer's share was spent; this is never silent)"
         );
     }
-    (unreliable_shed + reliable_shed, reliable_shed)
+    (passing_shed + reliable_shed, reliable_shed)
 }
 
 #[cfg(test)]
@@ -1231,5 +1239,81 @@ mod tests {
             )],
             "the newest reliable frame survives; the two oldest are the reliable casualties"
         );
+    }
+
+    /// One tick of a node whose staging holds `cap` words for a peer that takes nothing, after `frames` were staged for
+    /// it: how many frames went, how many of them were reliable ones, and the first byte of each one that waits.
+    fn waits(
+        node: &mut ShardNode<PerPeerLanes>,
+        cap: usize,
+        frames: &[(MsgClass, vd_sim::io::Durability, u8)],
+    ) -> (usize, usize, Vec<u8>) {
+        const X: NodeId = NodeId(10);
+        node.world_mut().insert_resource(OutboundStagingCap(cap));
+        let staged = frames
+            .iter()
+            .map(|(class, durability, n)| (X, *class, vec![*n].into(), *durability));
+        let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+        outbox.0.extend(staged);
+        let report = node.step_tick();
+        let outbox = node.world_mut().resource::<OutboundBox>();
+        let left = outbox.0.iter().map(|(_, _, bytes, _)| bytes[0]).collect();
+        (report.staging_shed, report.reliable_shed, left)
+    }
+
+    /// ★ G-PASSING (F8-15d, ruling PH83; the step 1 plan's §3.122; written before its run): WHERE TOO MUCH WAITS FOR A
+    /// PEER, THE WORDS THAT PASS GO BEFORE ANY WORD THAT COUNTS, the oldest ones first. Only where no passing word is
+    /// left, the oldest word that counts goes, and the report says so.
+    ///
+    /// Example: the cable toward the planet's computer is cut. The views of the gateway's players wait there, and with
+    /// them the word that a pilot's stick moved to a hull. The oldest views go; the pilot's word stays.
+    ///
+    /// PREDICTED on the text before: does not compile (no word was a passing one). There the oldest word went, whatever
+    /// it was.
+    #[test]
+    fn g_passing_the_words_that_pass_go_before_any_word_that_counts() {
+        use vd_sim::io::Durability::{Ephemeral, Passing};
+        let (transport, _state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let word = MsgClass::Control;
+        let first = [
+            (word, Ephemeral, 0),
+            (word, Passing, 1),
+            (word, Passing, 2),
+            (word, Ephemeral, 3),
+            (word, Passing, 4),
+        ];
+        assert_eq!(waits(&mut node, 3, &first), (2, 0, vec![0, 3, 4]));
+        let then = [(word, Ephemeral, 5), (word, Ephemeral, 6)];
+        assert_eq!(waits(&mut node, 3, &then), (2, 1, vec![3, 5, 6]));
+    }
+
+    /// ★ G-BULK-STAYS (F8-15d, ruling PH83; written before its run): A TILE THAT WAITS IS NEVER THROWN AWAY, and it
+    /// takes no room from the words. A tile goes once, so one that was thrown away here would lack for good.
+    ///
+    /// Example: a player lands over a slow line, and the gateway had 256 megabytes of an older planet's messages for
+    /// them. Every tile comes in the end, and the words of the game have their own room beside them.
+    ///
+    /// PREDICTED on the text before: FAILS (five frames over the number go: the four tiles and the first word).
+    #[test]
+    fn g_bulk_stays_a_tile_that_waits_is_never_thrown_away() {
+        use vd_sim::io::Durability::Ephemeral;
+        let (transport, _state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let (tile, word) = (MsgClass::Bulk, MsgClass::Control);
+        let frames = [
+            (tile, 0),
+            (tile, 1),
+            (tile, 2),
+            (word, 3),
+            (tile, 4),
+            (word, 5),
+            (word, 6),
+        ];
+        let frames = frames.map(|(class, n)| (class, Ephemeral, n));
+        let all = waits(&mut node, 2, &frames);
+        assert_eq!(all, (1, 1, vec![0, 1, 2, 4, 5, 6]));
+        // With room for every word nothing goes, however many tiles wait.
+        assert_eq!(waits(&mut node, 2, &[]), (0, 0, all.2));
     }
 }

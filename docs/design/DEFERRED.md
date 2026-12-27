@@ -17304,6 +17304,11 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   before the next player's first tile. Example: 100 players stand on one market place; the gateway makes the same list
   of tiles 100 times, twice a second. Its cure: F8-15d: the cost follows the places where players stand, and not the
   players.
+  ★ CURED BY F8-15d (2026-12-23, PH83's build; the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's
+  word): a planet's ground is served by the places where players stand, and a tick costs what is new. RUN (release): 1
+  000 players who stand round one landing field cost the gateway 0.17 ms a tick (1.1 s twice a second before) and the
+  planet's shard 1.4 µs for its ground work (0.36 s a tick beside 100 players before); each player's nearest tiles go in
+  turn, whoever came first. The shard holds no tile for a view any more.
   (oooooooooo) A STAR SYSTEM TELLS EACH SHIP'S WINDOW ITS WHOLE LIST OF THE REALMS IN RANGE (F8-15c; read in the code,
   NOT RUN; older; class 4). Example: 1 000 ships fly near each other in System 7; its computer states 1 000 lists of 1
   000 ships, a million rows at each tick. Its cure can change the wire, so it is asked first (SL6).
@@ -17337,6 +17342,187 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (class 4, small). (6) A swap that is forced before the client ever had a picture states its level at the tick 0 (class
   5, small).
   ⬜ NOT RUN: HR5's coverage of F8-15c, and the cluster gates (B74).
+  ★ ADDED (2026-12-23, PH83's build; the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's word):
+  F8-15d, the fourth slice of the gateway's and the mesh's items, THE GROUND FOR A CROWD. The gateway and the planet's
+  shard named every tile in the reach of every player again and again: with 1 000 players round one landing field the
+  gateway stood still for 1.1 s twice a second, and the shard spent 0.36 s of each tick beside 100 players. Now a
+  planet's ground is served by PLACES, and a tick costs what is new: the same 1 000 players cost the gateway 0.17 ms a
+  tick and the shard's ground work 1.4 µs. No arm, no field and no minor of the wire is new; ★ ONE QUESTION TO THE OWNER
+  (SL6), ★ ANSWERED YES BY PH86 (2026-12-28): the gateway states three numbers about its own copy of a planet's ground
+  to that planet's shard (its tick, for how many ticks it keeps a ground, and the number of the copy), inside the
+  message that states a view (§3.122 item 3 (g)). ★ RULE W (the track's decision under PH30): a body does not step on a
+  coarser ground while its own ground is on its way out of the store; it waits one or two ticks and then takes the ticks
+  that it missed. ★ It was built on F8-15c's text and moved onto the merged text of §3.121. (nnnnnnnnnn) is CURED. Older
+  defects found and CURED: (aaaaaaaaaaa) to (ggggggggggg) and (nnnnnnnnnnn) to (uuuuuuuuuuu). Registered and NOT CURED:
+  (uuuuuuuuuu) to (zzzzzzzzzz), (hhhhhhhhhhh) to (mmmmmmmmmmm), (vvvvvvvvvvv), (wwwwwwwwwww) and (gggggggggggg). RUN:
+  The gateway's library 393 PASS, the shard's 1 085, the client's 602; 300 random stories at each of the three ends and
+  200 random evenings of the joined world PASS; all scenario programs with the 3 registered reds alone; the sweep of 600
+  seeds with F8-15c's three red seeds; the process programs as before.
+  (uuuuuuuuuu) THE MEMORY OF A GATEWAY WHOSE PLAYERS STAND FAR FROM EACH OTHER (F8-15d; read in the code, NOT RUN; as
+  before it; class 4). A gateway keeps every tile that an open place names, as the message that goes to the clients:
+  about 100 MB for a place that one player alone reads. Example: 100 pilots explore 100 valleys of the home planet
+  through one gateway: about 10 GB. Its cure: the gateway asks for a record when a client's line has room for it. It
+  needs a new arm on the wire, so it is asked first (SL6).
+  (vvvvvvvvvv) A TILE THAT IS MADE AGAIN DOES NOT REACH A CLIENT THAT HAS THE OLDER ONE (F8-15d; read in the code, NOT
+  RUN; older; class 5). It can happen only while a planet's ground is solved for the first time. Example: a lake of a
+  new planet drains lower than its first level, and its shore is made again; a player who landed there before keeps the
+  older shore until they leave the planet, and a player who comes later sees the newer one. Its cure: the records of
+  what was sent take an edition, at the shard, at the gateway and at the client.
+  (wwwwwwwwww) A CLIENT'S WORD "I HAVE THIS TILE" NAMES NO WORLD (`FineHeld`; F8-15d; read in the code, NOT RUN; older;
+  latent; class 5). A word that is on its way while the planet's world changes would count for the new world, and the
+  new tile would not go. ★ In part CURED BY F8-15d (§3.122 item 3 (m)): between a new world's head and the client's
+  first word about that world no such word counts. What is left: a realm that leaves the picture and comes back with
+  another world within one round trip of the client's line. Today a planet's world changes only with a new build of the
+  game, and then every client logs in again. Its cure is a new field on the wire, so it is asked first (SL6).
+  (xxxxxxxxxx) A BODY READS THE SAME GROUND MANY TIMES IN ONE STEP (F8-15d; RUN for one read, the count read in the
+  code; older; class 4). One read of the ground costs 2.7 µs, and beside a river up to 37 µs. A floor is 15 reads over
+  the body's footprint, and a walker's step reads four to six floors, so a walker costs the planet's shard about 0.2 ms
+  a tick. Example: 250 players walk on one market place, and the planet's whole tick of 50 ms is gone; a walk along a
+  river bank costs some times more. Its cure needs no new law and no new data: the cells that the step reads are read
+  once and kept while the ground does not change, so the bits stay the same. It comes with the shard's own costs after
+  F8-16.
+  (yyyyyyyyyy) A PLANET'S GROUND IS ARMED ON ONE TICK, once in its computer's life (F8-15d; `body_start::arm_sources`;
+  RUN in part: 0.44 s for the provider alone, with the laws of the plants; older; class 4, small). Example: a player
+  flies near a planet that nobody saw today; its computer starts, hears its charter, and its first ticks wait for half a
+  second. Mostly nobody stands on it yet. Its cure: a worker builds the provider and the tick takes it.
+  (zzzzzzzzzz) THE 128 m SOLVE PANICS ON A SMALL BODY (F8-15d; RUN on a body of 167 km;
+  `crates/terrain/src/fine/delaunay.rs`; older; the terrain track's). Such a body keeps its coarse ground. ★ Who logs in
+  over such a tile never sees the loading screen go: the realm's own things hear that the tile never comes, and the
+  clients do not. The cure of that half needs no new data: the planet's far record carries the list of the solved tiles
+  that exists on the wire, with the refused ones left out. Whether the one world has a body that small with a sea was
+  not looked for.
+  (aaaaaaaaaaa) THE GROUND LACKED TILES NEAR A CORNER OF A PLANET'S CUBE (F8-15d; RUN, red; older; class 5). The older
+  list was a square on the cube's face. Near a corner the axes of the face stand at 120 degrees, and the round reach
+  goes out of the square: at one place 38 of 2 191 tiles of the 128 m level and 14 of 492 tiles of the 16 m level never
+  came. Example: a pilot flies along the coast near such a corner, and one hill far ahead stays coarse until they are
+  close to it.
+  ★ CURED BY F8-15d (§3.122 item 3 (a)): a tile stands in the reach by the distance to its own edges, over all six
+  faces.
+  (bbbbbbbbbbb) A CRATE AT REST STOOD ON WHAT A VIEWER READ (F8-15d; RUN, red; older; class 5). The provider held the
+  fine ground for the views, and the realm's own things stood on it. Example: a pilot leaves a crate on a hill and flies
+  away. When the last viewer is gone, the hill's tile leaves the memory; the crate wakes, moves onto the coarse ground
+  by metres, and wakes again when somebody comes back.
+  ★ CURED BY F8-15d (§3.122 item 3 (f)): the ground under the realm's things has its own book, which no viewer moves; a
+  crate wakes only where a tile was made and its word is another one.
+  (ccccccccccc) A LAKE THAT DRAINED LOWER LEFT RECORDS OF ITS OLDER LEVEL IN THE STORE (F8-15d; the first form read in
+  the code, the second one RUN, red, in story 96 of 300; older; class 5). (1) A record that did not stand in the memory
+  was not taken back: a wall of water at a tile's edge, for ever. (2) A lake that drained twice within two ticks kept
+  its older level in the store, and a shard that died then began with it.
+  ★ CURED BY F8-15d (§3.122 item 3 (h)): the ground's geometry names every record that read the older level, and they
+  leave the store in one batch; a lake's level is written and read as every other record.
+  (ddddddddddd) A GATEWAY ASKED THE DEAD COMPUTER FOR A PLANET'S GROUND (F8-15d; RUN, red; older; class 3). Example:
+  pilots in orbit see the home planet from outside. Its computer dies and another one takes the planet over. The gateway
+  goes on saying their views to the dead one, so their ground gets no finer tile until somebody lands there.
+  ★ CURED BY F8-15d (§3.122 item 3 (i)): each drawn ground has its turn to be asked for its holder at the directory.
+  (eeeeeeeeeee) A PLANET'S FAR RECORD THAT WAS MADE AGAIN NEVER REACHED A CLIENT THAT HAD THE FIRST ONE (F8-15d; RUN,
+  red; older; class 5). The far record holds the levels of the far lakes and the far ground. Example: from orbit a lake
+  stood at its older level for as long as the player saw the planet.
+  ★ CURED BY F8-15d (§3.122 item 3 (h)): the record goes again, whole, to each gateway and to each client.
+  (fffffffffff) A SOLVE THAT PANICS ENDED ITS THREAD FOR GOOD (F8-15d; RUN; older; class 3). Its tile waited for ever,
+  and after as many such tiles as there are threads no ground of the planet was made any more. Example: one hill of a
+  moon cannot be solved; before, the moon's shard lost a thread with it.
+  ★ CURED BY F8-15d (§3.122 item 3 (e)): the tile is refused, the coarse ground stands there, and the thread goes on.
+  (ggggggggggg) TWO WALKS OVER EVERY NODE OF A PLANET ON ONE TICK (F8-15d; RUN 0.43 s on the home planet; older; class
+  4, small): for the tiles of the far lakes, and for the order in which the realm solves its ground ahead. Example: the
+  first pilot of the day comes near the home planet, and everybody on it waits for that tick.
+  ★ CURED BY F8-15d (§3.122 item 3 (e)): a worker makes both walks; the same tick costs 20 µs.
+  (hhhhhhhhhhh) A PARKED HULL AT REST HOLDS ITS GROUND IN THE MEMORY (F8-15d; read in the code, NOT RUN; older; class
+  4). A crate at rest holds nothing, because it knows the word of its ground; a parked hull keeps its tiles for as long
+  as it is parked, 1.4 MB a tile. Example: 1 000 hulls parked at 1 000 places of the home planet hold about 1.4 to 2.8
+  GB. Its cure: the rest by law of a hull keeps the word too. It comes with the shard's own costs after F8-16.
+  (iiiiiiiiiii) A BODY IN A PLANET'S REALM BEFORE THE REALM HEARD ITS CHARTER (F8-15d; read in the code, NOT RUN; older;
+  with (ss); class 5). Such a realm has no field and no floor, and the law steps its bodies all the same. Example: a
+  planet's computer starts again while a hull falls there; until the star system tells the charter, the hull flies
+  straight on. Its cure: such a realm waits as over a ground that comes.
+  (jjjjjjjjjjj) NOTHING SAYS THAT A TILE LACKS FOR LONG (F8-15d; read in the code; older; class 4). The gates find a
+  hole; a running game does not. Its cure: a gauge at the gateway of the names that lack longer than a stated time.
+  (kkkkkkkkkkk) A CROWD OF VIEWS IN ONE LANE (F8-15d; read in the code, NOT RUN; older; class 5, far). Each view is one
+  message, and a lane surely takes 256 messages a tick, so one gateway can surely say about 2 500 views a beat to one
+  planet's computer. Past that for long the oldest views go, with a loud warning, and the same players could be left out
+  while it lasts. Its cure: one message a tick for all views; it needs a new arm of the wire, so it is asked first (SL6;
+  form (b) of the question in §3.122).
+  (lllllllllll) A STORE THAT AN OLDER BUILD WROTE KEEPS RECORDS OF A DRAINED LAKE'S OLDER LEVEL (F8-15d; read in the
+  code; older; class 5): the ones that (ccccccccccc) left. Example: the home planet's store of today can hold a wall of
+  water at a tile's edge. Its cure: the next fine version of the ground, which solves all of it again (D-SOLVE-SPEED).
+  (mmmmmmmmmmm) THE BODIES' GROUND IS READ ON THE TICK, EIGHT RECORDS A TICK (F8-15d; the count read in the code, one
+  read RUN: 0.35 ms; class 4). Example: a planet's computer starts again while 1 000 players stand on 1 000 plains.
+  Their 3 900 tiles come in 24 s, and a player who walks meanwhile waits for their tile, or steps on past the window. A
+  16 m tile is 8 km wide, so 1 000 walkers and 80 hulls at 1 km/s need some 20 tiles a second of the 160. Its cure: the
+  read leaves the tick, which needs a new handle of the realm's store. It comes with the shard's own costs after F8-16.
+  (nnnnnnnnnnn) EIGHT SMALLER FAULTS ON THE GROUND'S WAY, all older (F8-15d; found by two readers and by reading; the
+  ones with a test RUN, red; classes 3 to 5). (1) A late second head opened a copy that nobody asked for. (2) A planet's
+  computer that sent its stream again was asked again and again, so a far planet's ground never came. (3) At a full
+  staging the oldest words went, whatever they were: a pilot's hundred old views pushed out a word that counts. (4) The
+  parts of a tile counted at the same bound and could go there: a tile that is half for ever. (5) A realm with no ground
+  kept a heap of views. (6) The plants of a finished tile waited behind all coarse copies. (7) A hull that landed once
+  and flew away kept its berth's ground in the memory. (8) A view of an older world's ground was served with the newer
+  one's tiles.
+  ★ CURED BY F8-15d (§3.122 items 3 (e), (f), (l) and (m)).
+  (ooooooooooo) A BODY WAS STEPPED ON A COARSER GROUND WHILE ITS OWN GROUND WAS OUT OF THE MEMORY (F8-15d; RUN, red;
+  older in part; class 5). Example: a crate rests on the plain round the spaceport, and nobody is there. A lake near it
+  drains lower, so the plain's tile is made again; for one tick the 8 km rows answered there, and the crate was thrown
+  300 m up.
+  ★ CURED BY F8-15d (§3.122 item 3 (k), rule W).
+  (ppppppppppp) A SMALL MOON GAVE NO CLIENT ITS GROUND (F8-15d; RUN, red; older; class 5). A moon whose lattice has an
+  odd count of nodes along a face's edge has no coarser level, and the gateway waited for its levels before it gave the
+  ground to anybody. Example: a player lands on such a moon and stands on the bare ball for as long as they are there.
+  ★ CURED BY F8-15d (§3.122 item 3 (m) 5): a ground with no coarser level is whole with its coast.
+  (qqqqqqqqqqq) A WORD IN THE MIDDLE OF AN ANSWER SET THE ANSWER BACK, AND A FORMER HOLDER'S HEAD TOOK THE GROUND AWAY
+  (F8-15d; both RUN, red; older; class 3). (1) A planet's computer states its ground in 181 parts over some ticks, and
+  the gateway asked again at each beat. Example: a computer whose ticks take more than half a second began again at the
+  first part each time, so no player ever got the ground of that planet. (2) After a takeover a late head of the former
+  computer opened an empty copy in place of the ground that the gateway had.
+  ★ CURED BY F8-15d (§3.122 item 3 (m) 1 and 2): an answer that goes on is never set back, and a head opens a copy only
+  where it answers the want that stands.
+  (rrrrrrrrrrr) A BODY WAITED FOR EVER OVER A TILE THAT CAN NEVER BE MADE (F8-15d; RUN, red; older; class 3). A player
+  who logs in and a parked hull wait for the final ground (ruling PH22). Where a tile's solve fails for good, the final
+  ground is the coarser one, and nothing said so. Example: a player logs out on a hill of a moon that cannot be solved,
+  and at the next login they stand still for ever.
+  ★ CURED BY F8-15d (§3.122 item 3 (f)): a tile that can never be made is news to the realm, and the coarser ground is
+  the final one there. A run that holds the solves says "not in this run", and there they wait (ruling PH24).
+  (sssssssssss) A COMPUTING JOB THAT ENDED WITH NOTHING HELD PLAYERS BACK FOR EVER (F8-15d; RUN, red; older; class 3,
+  rare). A worker of a planet's computer computes the climate and folds the far shares while the planet runs. Where such
+  a job panicked, nothing said so. Each tile that the store lacked waited for the climate for as long as that computer
+  lived; and without the far shares the ground of the planet went to nobody. Example: a player logs in on the home
+  planet after such a start, and the loading screen never goes. No planet is known on which such a job ends with
+  nothing.
+  ★ CURED BY F8-15d (§3.122 item 3 (n)): a climate that is lost says "never" to the tiles that need it, so the coarser
+  ground is the final one there; lost far shares go as none; the realm's next start computes both again. What is left,
+  as a held solve (ruling PH24): where the first solve of a whole world ends with nothing, the planet has no ground
+  until its computer starts again.
+  (ttttttttttt) A PART OF THE GROUND THAT WAS OWED, OR THAT A CLIENT COULD NOT READ, TOOK WHAT THE CLIENT HAD (F8-15d;
+  RUN, red; older; class 5). (1) A planet's computer that starts again and owes its climate says its coast alone at
+  first. Example: each client that saw the planet lost its far shares for about eight minutes, and the far ground
+  changed its colours twice. (2) A client that is one build behind cannot read the climate's record. It never said that
+  it holds the ground, so it got no far lakes and no later part for as long as its player played.
+  ★ CURED BY F8-15d (§3.122 item 3 (n)): a coast with no far shares takes none away under the same coast, and a record
+  that a client cannot read counts as none.
+  (uuuuuuuuuuu) THREE SMALLER FAULTS WHERE A GROUND CHANGES UNDER A CLIENT (F8-15d; each one RUN, red; older; class 5,
+  latent). (1) A planet that changed its world twice before a client had the first change counted that client as whole,
+  and no head went to it any more. (2) A tile's plants that were made anew while a client had half of them left that
+  client with none. (3) The half pieces of a realm that left stayed in the client's memory. Example of (2): a planet's
+  computer starts again while a forest is on its way to a pilot with a slow line; that forest has no trees for as long
+  as the pilot sees the planet.
+  ★ CURED BY F8-15d (§3.122 item 3 (n)). What is left of (1): a word that was said before the other ground's head came
+  and that lands only after the first ground's head went again.
+  (vvvvvvvvvvv) AN ASK IN A LONG TICK BRINGS A PLANET'S STATEMENT ONCE MORE (F8-15d; read in the code, NOT RUN; class 4,
+  harmless). Example: the home planet's computer starts, and its ticks take a second. An ask of the gateway that was
+  said during the last long tick is read when the answer is whole, so all 181 parts go to the gateway once more, about
+  23 of those ticks apart. An equal statement goes to no client. Its cure: the shard passes over an ask of a gateway
+  that it answered whole a moment ago.
+  (wwwwwwwwwww) THE FAR GROUND THAT A TOOL MADE KEEPS A LAKE'S OLDER LEVEL (F8-15d; read in the code; older; class 5,
+  small). The far ground of ruling B398 is made by a tool over the whole planet, and the planet's own computer does not
+  make it. Example: a lake settles three metres lower when its last shore is solved; from orbit it stands at the older
+  level until the tool runs again.
+  (gggggggggggg) ONE PLANET'S COMPUTER FEEDS SOME TWENTY-FIVE PILOTS IN TIME (F8-15d's last reading; RUN; older; class 4
+  with a class 5 part). Ten pilots who fly at 1 km/s over ground of their own have the ground that they need; of twenty
+  some do not, and of forty nobody. A pilot reads 2.8 MB a second out of the realm's store, because a 16 m tile is read
+  whole each time the pilot comes nearer by one level, and a tick reads 4 MiB at most. Nothing is lost: the coarse
+  ground goes first, and the near ground comes late. Example: forty pilots of a race fly over forty valleys of the home
+  planet; each one sees the hills in time, and the slopes under the ship only after the ship slows down. Its cures, in
+  this order: the levels of a 16 m tile as records of their own; the reads off the tick; a higher pace. The first part
+  of F8-17.
+  ⬜ NOT RUN: HR5's coverage of F8-15d, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

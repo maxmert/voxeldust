@@ -199,7 +199,8 @@ pub enum GatewayToShard {
     /// standing at that view needs — the shard applies its own reach rule and answers them on the
     /// same realm audience; `None` asks for the head and the pyramid. The view is a direction and a
     /// distance from the realm's centre, in the realm's own frame: what the gateway composes for the
-    /// session already, never a pose entering the realm's simulation.
+    /// session already, never a pose entering the realm's simulation. ★ After the views of a tick the
+    /// gateway states its own copy of the ground in the same field: [`ArtifactView::nobody`].
     ArtifactWant {
         realm: RealmId,
         digest: [u64; 2],
@@ -222,6 +223,60 @@ pub enum GatewayToShard {
 pub struct ArtifactView {
     pub dir: [f64; 3],
     pub radial_m: f64,
+}
+
+/// ★ WHAT A GATEWAY SAYS OF ITS OWN COPY OF A GROUND (F8-15d, ruling PH83; the step 1 plan's §3.122). It rides in
+/// [`ArtifactView::nobody`], after the views that the gateway said in a tick.
+///
+/// WHY. The realm's shard sends each tile to a gateway once, so it must know whether what it sent is still there. The
+/// gateway lets a tile go some beats after its last reader, and its copy is a new one where the old one went. Nothing
+/// on the shard's side says so: its own clock does not (the words of a cable cut come all at once, and a busy
+/// computer's ticks are long), and its own settings do not (the gateway has its own beat). So the gateway says it: when
+/// it is, for how long it keeps a ground, and which copy it speaks for. A view that stands between two statements was
+/// said between their two ticks, so a word that is lost only makes that time longer, and a tile goes once more. It
+/// never lacks.
+///
+/// **Example.** A pilot flies from the spaceport to the mountains and back while the cable between two computers is cut
+/// for a minute. The words of that minute come all at once. Between the two that name the spaceport the gateway's tick
+/// moved by a minute, and it keeps a ground for six seconds: the spaceport's tiles go again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyStatement {
+    /// The gateway's tick.
+    pub at: TickId,
+    /// For how many of its ticks the gateway keeps a ground after the last view that reads it; two at least.
+    pub kept: u64,
+    /// Which copy of the ground the gateway speaks for, under [`CopyStatement::NUMBERS`]. The number of a copy never
+    /// comes again, not in a later life of the gateway either.
+    pub copy: u64,
+}
+
+impl CopyStatement {
+    /// How many copies' numbers there are: a number under it stands in an `f64` whole.
+    pub const NUMBERS: u64 = 1 << 52;
+}
+
+impl ArtifactView {
+    /// ★ NOBODY'S VIEW: the word with which a gateway states its own copy of the ground ([`CopyStatement`]). Its first
+    /// number is for how long the gateway keeps a ground, two at least; a viewer's direction has the length one, so no
+    /// number of it comes near two.
+    #[must_use]
+    pub fn nobody(stated: CopyStatement) -> ArtifactView {
+        ArtifactView {
+            dir: [stated.kept as f64, stated.copy as f64, 0.0],
+            radial_m: stated.at.0 as f64,
+        }
+    }
+
+    /// What nobody's view states; `None` for a viewer's own.
+    #[must_use]
+    pub fn statement(&self) -> Option<CopyStatement> {
+        let [kept, copy, _] = self.dir;
+        (kept >= 2.0).then_some(CopyStatement {
+            at: TickId(self.radial_m as u64),
+            kept: kept as u64,
+            copy: copy as u64,
+        })
+    }
 }
 
 /// Shard → gateway session replies and world frames.
@@ -1625,6 +1680,44 @@ mod tests {
         assert_eq!(seen.len(), 10);
         assert_eq!(seen.first().copied(), Some(0));
         assert_eq!(seen.last().copied(), Some(9));
+    }
+
+    /// ★ NOBODY'S VIEW states the gateway's clock, tick for tick over the wire, for as long as a gateway can run
+    /// (F8-15d); a viewer's view states none, also one from the realm's very centre.
+    #[test]
+    fn nobodys_view_states_a_copy_and_a_viewers_view_none() {
+        let last = CopyStatement::NUMBERS - 1;
+        for (tick, kept, copy) in [
+            (0, 2, 0),
+            (1, 18, 1),
+            (126, 126, last),
+            (72_000, 6 * 21, 1 << 51),
+            ((1 << 53) - 1, 1 << 40, 7),
+        ] {
+            let stated = CopyStatement {
+                at: TickId(tick),
+                kept,
+                copy,
+            };
+            let want = GatewayToShard::ArtifactWant {
+                realm: RealmId::Planet(7),
+                digest: [1, 2],
+                view: Some(ArtifactView::nobody(stated)),
+            };
+            let bytes = postcard::to_allocvec(&want).expect("encode");
+            let back = postcard::from_bytes::<GatewayToShard>(&bytes).expect("decode");
+            assert_eq!(back, want);
+            assert_eq!(ArtifactView::nobody(stated).statement(), Some(stated));
+        }
+        let views = [
+            ([0.0, -1.0, 0.0], 0.0),
+            ([1.0, 0.0, 0.0], 126.0),
+            ([0.0; 3], 6.4e6),
+            ([f64::NAN; 3], 6.4e6),
+        ];
+        for (dir, radial_m) in views {
+            assert_eq!(ArtifactView { dir, radial_m }.statement(), None);
+        }
     }
 
     /// THE PART'S PLACE IN ITS TICK rides right after the stamp (minor 35): the tag, the fence, the

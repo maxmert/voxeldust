@@ -42,8 +42,8 @@ pub(super) enum Line {
     Script,
 }
 
-/// The radius of a planet with a solved ground, in metres: 1 216 nodes of 8 192 m along a cube's face. The terrain cuts a
-/// stated radius to whole nodes, so an eye over a round one stands some ten kilometres higher than the test says.
+/// The radius of a planet with a solved ground, in metres: 1 216 nodes of 8 192 m along a cube's face. The terrain cuts
+/// a stated radius to whole nodes, so an eye over a round one stands some ten kilometres higher than the test says.
 pub(super) const GROUND_R_M: f64 = 1_216.0 * 8_192.0 * 2.0 / std::f64::consts::PI;
 
 /// How many ticks of the world a story remembers: more than any ring of the gateway holds.

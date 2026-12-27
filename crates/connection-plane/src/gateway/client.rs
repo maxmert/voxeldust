@@ -8,6 +8,7 @@
 //! Does NOT own: the credential's meaning (`crate::tickets`) or the route it uses (`routing`). A
 //! shard never sees a credential, and the fan never invents a fence.
 
+use super::ground::SessionGround;
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, InputRouting, RouteSnapshot, Session, SessionHot,
     SessionMint, SessionPhase, SubTable, push_control, push_directory, push_to_shard, route_input,
@@ -142,14 +143,8 @@ pub(crate) fn on_client_control(
                     // A fresh session holds no sky until it says otherwise (S11).
                     sky_held: None,
                     sky_parts_sent: 0,
-                    artifact_held: std::collections::BTreeMap::new(),
-                    lakes_sent: std::collections::BTreeMap::new(),
-                    plants_sent: std::collections::BTreeMap::new(),
-                    artifact_parts_sent: std::collections::BTreeMap::new(),
-                    artifact_pass: std::collections::BTreeMap::new(),
-                    artifact_tiles_sent: std::collections::BTreeMap::new(),
-                    artifact_tile_parts: std::collections::BTreeMap::new(),
-                    fine_sent: std::collections::BTreeMap::new(),
+                    ground: std::collections::BTreeMap::new(),
+                    ground_turn: None,
                     eye: Default::default(),
                     held_bulk: Vec::new(),
                     client,
@@ -275,8 +270,8 @@ pub(crate) fn on_client_control(
         // ★ THE ARTIFACT HELD (slice 8c stage C4c): the client states it holds a realm's head and
         // pyramid at a digest, so the serve passes over the realm.
         ClientControlMsg::ArtifactHeld { realm, digest } => {
-            if let Some(session) = served(client, realm, sessions, stats) {
-                session.artifact_held.insert(realm, digest);
+            if let Some(ground) = served(client, realm, sessions, stats) {
+                ground.holds(digest);
                 stats.artifact_held_stated += 1;
             }
         }
@@ -285,24 +280,22 @@ pub(crate) fn on_client_control(
         // tile that the client states counts as served, so the serve passes over it. The message names 128 m tiles (its
         // shape carries no fine level; a statement of the 16 m tiles is owed a wire step, SL6).
         ClientControlMsg::FineHeld { realm, tiles } => {
-            if let Some(session) = served(client, realm, sessions, stats) {
-                let sent = session.fine_sent.entry(realm).or_default();
+            if let Some(ground) = served(client, realm, sessions, stats) {
                 let l1 = vd_terrain::fine::level::FineLevel::L1.id();
+                stats.fine_held_stated += tiles.len() as u64;
                 for (face, tx, ty, level) in tiles {
-                    let served = sent.entry((l1, face, tx, ty)).or_insert(level);
-                    *served = (*served).min(level);
-                    stats.fine_held_stated += 1;
+                    ground.states((l1, face, tx, ty), level);
                 }
             }
         }
     }
 }
 
-/// ★ WHOSE STATEMENT OF A REALM'S GROUND COUNTS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the session
-/// of `client`, where it was served the realm's head, or stated the artifact that this gateway holds, and did not
-/// forget the realm since ([`super::artifact::forget_for_session`]). Any other statement is late: it would stand for
-/// ever, and the realm's return would bring no ground. It is counted, and nothing is lost with it: the client says it
-/// again at the realm's next head.
+/// ★ WHOSE STATEMENT OF A REALM'S GROUND COUNTS (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)): the record
+/// of that ground in the session of `client`, where the session was served the realm's head, or stated the artifact
+/// that this gateway holds, and did not forget the realm since ([`super::ground::forget_for_session`]). Any other
+/// statement is late: it would stand for ever, and the realm's return would bring no ground. It is counted, and nothing
+/// is lost with it: the client says it again at the realm's next head.
 ///
 /// **Example.** A pilot flies out of a system, and in the same moment the pilot's client says that it holds the
 /// planet's ground. An hour later the pilot comes back. The planet is served from its head again.
@@ -311,18 +304,16 @@ fn served<'a>(
     realm: RealmId,
     sessions: &'a mut GatewaySessions,
     stats: &mut GatewayStats,
-) -> Option<&'a mut Session> {
+) -> Option<&'a mut SessionGround> {
     let id = sessions.by_client.get(&client)?;
     let session = sessions.by_session.get_mut(id)?;
-    let sent = session.artifact_parts_sent.get(&realm);
-    let sent = sent.is_some_and(|parts| *parts > 0);
     let cached = sessions.artifacts.get(&realm).map(|a| a.digest);
-    let stated = cached.is_some() & (session.artifact_held.get(&realm).copied() == cached);
-    if !(sent | stated) {
-        stats.held_stated_late += 1;
-        return None;
-    }
-    Some(session)
+    let counts = |ground: &&mut SessionGround| {
+        (ground.parts > 0) | (cached.is_some() & (ground.held == cached))
+    };
+    let ground = session.ground.get_mut(&realm).filter(counts);
+    stats.held_stated_late += u64::from(ground.is_none());
+    ground
 }
 
 /// The transport says a peer is gone: its dialed-in connection died, a new process now speaks for

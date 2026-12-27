@@ -83,8 +83,12 @@ pub fn gateway_view(
         artifact_parts_served,
         artifact_parts_skipped,
         artifact_caches_evicted,
-        // The line's room and the late statements (F8-15a) are read on the stats resource.
+        // The line's room and the late statements (F8-15a), the parts that nobody reads any more and the ground's work
+        // (F8-15d) are read on the stats resource.
+        artifact_parts_unread: _,
         artifact_serves_held: _,
+        ground_names: _,
+        ground_turns_late: _,
         held_stated_late: _,
         window_sender_mismatch,
         window_misauthored_body,
@@ -454,7 +458,10 @@ mod tests {
             artifact_parts_served: 74,
             artifact_parts_skipped: 75,
             artifact_caches_evicted: 76,
+            artifact_parts_unread: 0,
             artifact_serves_held: 0,
+            ground_names: 0,
+            ground_turns_late: 0,
             held_stated_late: 0,
             window_parts_held: 99,
             window_part_ticks_expired: 100,

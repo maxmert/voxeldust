@@ -11,502 +11,554 @@
 //! 1. ASKS the realm's shard once (`GatewayToShard::ArtifactWant`) for an artifact it does not hold
 //!    at that digest, resolving the shard the way the window lane resolves a lineage ancestor (the
 //!    directory's `Realm` head, polled on the same beat);
-//! 2. CACHES the head and the pyramid parts the shard answers with (`BulkFor { audience: Realm }`),
-//!    opaque, ONE copy per realm however many sessions draw it — the way it holds the sky;
-//! 3. SERVES them to each session that draws the realm and has not stated it holds them
-//!    (`ClientControlMsg::ArtifactHeld`), the head first, each part once, as far as the session's line
-//!    has room for them ([`OutboundBox::bulk_room`]);
-//! 4. FORGETS a realm's artifact when no session draws the realm any more;
-//! 5. ★ TAKES A NEWER STATEMENT (2026-12-22, [`Statement`]): the realm's climate record and its far shares may land after
-//!    this gateway took the artifact, under the same digest. The shard then answers again; the newer statement is taken
-//!    whole beside the one held, and each session gets the groups it changed ([`GatewayArtifact::serve_late`]).
+//! 2. CACHES what the shard answers with (`BulkFor { audience: Realm }`), opaque, ONE copy per realm
+//!    however many sessions draw it — the way it holds the sky;
+//! 3. FORGETS a realm's artifact when no session draws the realm any more.
 //!
-//! The gateway never decodes a tile; the head and the pyramid parts are read only for their realm,
-//! digest and part indices, so the cache knows when it is whole.
+//! [`super::ground`] serves each session from that copy, and says to the realm's shard where the sessions look.
+//!
+//! ★ ONE GROUND CAN HAVE MORE THAN ONE STATEMENT (2026-12-22): the climate's record and the far shares can land after a
+//! gateway took the ground, under the same digest, and the realm's shard answers again then. The cache keeps the newest
+//! whole statement ([`Statement`]). A client that is being served an older one gets it to its end, and then the parts
+//! that changed.
+//!
+//! The gateway never decodes a tile; a part is read only for its realm, its place and its count, so the cache knows
+//! when a thing is whole. ★ Each part is kept as the message that every client gets (F8-15d), so a part that goes to a
+//! thousand clients is encoded once and copied never.
 //!
 //! **Example.** A pilot in a hull in orbit sees the home planet. The planet's look bag, relayed by
 //! the star system's window, names an artifact. Her gateway asks the planet's shard, holds the six
 //! levels it answers with, and hands them to her as fast as her line takes them; a second pilot logging in behind
 //! the same gateway gets them from the cache and the shard is not asked again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use vd_core::glam::{DQuat, DVec3};
+use vd_core::ground_place::{GroundTile, Places};
 use vd_core::pose::LatticePos;
 use vd_core::pose::RealmId;
 use vd_core::{EntityId, NodeId, TickId};
-use vd_sim::io::MsgClass;
-use vd_sim::runtime::{ClockSample, OutboundBox, bulk_weight};
+use vd_sim::io::{Bytes, MsgClass};
+use vd_sim::runtime::{ClockSample, OutboundBox};
+use vd_terrain::fine::level::FineLevel;
+use vd_terrain::fine::place::{BASE_LEVEL, PlaceName, PlaceRules};
 use vd_wire::channels::{BulkMsg, ServerControlMsg, SnapshotDatagram};
-use vd_wire::session_flow::{ArtifactView, GatewayToShard};
+use vd_wire::session_flow::{ArtifactView, CopyStatement, GatewayToShard};
 
-use super::routing::{push_bulk, push_to_shard};
+use super::routing::push_to_shard;
 use super::{GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase};
 use crate::look::Look;
-use crate::scene::Ground;
 
-/// ★ The minor a session must have negotiated to read a fine record (the levels' record, minor 38; ruling B86 item 3).
-pub(crate) const FINE_MINOR: u16 = 38;
-/// ★ The minor from which a session is served the plants' pieces (rulings B386–B391; `BulkMsg::PlantsPart`, minor 48).
-pub(crate) const PLANTS_MINOR: u16 = 48;
-/// ★ The minor a session must have negotiated to read the far lake list (`BulkMsg::ArtifactLakes`, ruling B116 part 2).
-pub(crate) const LAKES_MINOR: u16 = 41;
-/// ★ HOW MANY HOLDS THE GATEWAY KEEPS A FINE TILE after the last beat that a view read it in (F8-15c's review): MORE
-/// THAN THE REALM'S SHARD COUNTS IT AS SENT. The shard sends a tile once while the newest words name it, and it forgets
-/// a view one hold after the last word that it heard of it. A word is late by five holds at most: a link that delivers
-/// nothing for that long is down. So between two words that name a tile, with others between them that reach the shard
-/// in one tick with one of the two, stand six holds at most, and a tile that the shard sends no second time is still
-/// here.
-pub(crate) const FINE_KEPT_HOLDS: u64 = 6;
+/// One of the artifact's own tiles: its face and its place there.
+pub(crate) type BaseTile = (u8, u32, u32);
 
-/// The levels a finished tile of the fine level `level` (its number) carries — its square and its mean levels: a session
-/// that holds none of a tile holds "from past the coarsest" (ruling B95: each fine level its own count).
-fn fine_levels(level: u8) -> u8 {
-    vd_terrain::fine::level::FineLevel::from_id(level).map_or(0, |l| l.mean_levels() as u8 + 1)
+/// A 16 m tile's plants piece (B386–B391): its face, its place there and the piece's kind (a plane level, or the
+/// plants' `0xF0` and the rocks' `0xF1`).
+pub(crate) type PlantsPiece = (u8, u32, u32, u8);
+
+/// ★ THE MESSAGE THAT EVERY CLIENT GETS of a part, as the realm's shard sent it.
+fn client_message(bytes: Vec<u8>) -> Bytes {
+    let message = ServerControlMsg::ArtifactPart { bytes };
+    let message = postcard::to_allocvec(&message).expect("closed wire enums serialize infallibly");
+    vd_sim::io::bytes(message)
 }
 
-/// ★ ONE SESSION'S FINE LEVELS OF ONE REALM, THIS BEAT: the levels `needs` names that the session lacks (`sent`: each
-/// tile's coarsest level not sent yet, by tile), from the realm's cache `fine` — the nearest tile first, each tile's levels
-/// the coarsest first down to the finest it reads; a level not cached yet waits with every finer level of its tile, and
-/// the session draws the coarser ones meanwhile. Each part goes to `send`; returns the budget left of `budget` (a part
-/// that starts inside it still goes). The nearest tile whole first, as the shard answers them (`vd_sim::stub::fine_ship`):
-/// most pieces are near and read the near tiles' finest levels. MEASURED against the far copies of every tile first (the
-/// coarser rung first, the client's own build order; 2026-10-21, the walker's stand, three logins): 5 300–7 000 pieces
-/// built on the rough ground against 3 400–3 600, and the ground complete at 97–103 s against 75–85 s.
-///
-/// **Example.** Two tiles of the 128 m level, the near one read whole and the far one down to its level 3, every level
-/// cached: levels 5 to 0 of the near tile, then levels 5, 4 and 3 of the far one.
-pub(crate) fn serve_fine(
-    needs: &[(FineTile, u8)],
-    sent: &mut BTreeMap<FineTile, u8>,
-    fine: &BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
-    mut budget: usize,
-    send: &mut dyn FnMut(&[u8]),
-) -> usize {
-    for &(tile, need) in needs {
-        let mut held = sent
-            .get(&tile)
-            .copied()
-            .unwrap_or_else(|| fine_levels(tile.0));
-        while (budget > 0) & (held > need) {
-            let Some(record) = fine.get(&(tile, held - 1)) else {
-                break;
-            };
-            for bytes in record {
-                send(bytes);
-                budget = budget.saturating_sub(bulk_weight(bytes.len()));
-            }
-            held -= 1;
-            sent.insert(tile, held);
+/// ★ THE PARTS OF ONE THING, by their places, until the last one is here.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Coming(Vec<Option<Bytes>>);
+
+impl Coming {
+    /// A part lands, inside its count. Its first part, or a part of another cut, starts the thing over.
+    fn lands(&mut self, (part, parts): (u32, u32), message: Bytes) {
+        if (self.0.len() != parts as usize) | (part == 0) {
+            self.0 = vec![None; parts as usize];
         }
-        if budget == 0 {
-            break;
-        }
+        self.0[part as usize] = Some(message);
     }
-    budget
-}
 
-/// ★ SEVERAL VIEWS' FINE NEEDS AS ONE LIST (ruling B86 item 4), as the realm's shard lists a gateway's views of one beat
-/// (`vd_sim::stub::fine_ship`): each view's needs after the views before it — a tile again only where a later view reads
-/// it at a finer level than the earlier ones named, so a view ahead never moves a need of the session's own view. The
-/// serve takes the list in order, each tile's levels down to each entry's ([`serve_fine`]).
-///
-/// MEASURED (`chunk_bench --deliver-flight`, the gateway's beat and budget, every tile stored, a second of latency): with
-/// each tile at its first place and its finest level, a view ahead that read a tile whole pulled the whole tile in front
-/// of the session's own needs — at 8 km/s 299 urgent pieces lacked their 16 m tiles against 13 with no lead. Appended,
-/// none at 8 km/s, 720 against 854 at 10 km/s; below 6 km/s nothing lacks either way.
-///
-/// **Example.** The session's own view reads a tile at level 3 and the view ahead reads it whole: the tile stands at level
-/// 3 where the session's view put it, and again, whole, after the session's own needs.
-pub(crate) fn merge_needs(needs: impl Iterator<Item = (FineTile, u8)>) -> Vec<(FineTile, u8)> {
-    let mut order: Vec<(FineTile, u8)> = Vec::new();
-    let mut finest: BTreeMap<FineTile, u8> = BTreeMap::new();
-    for (tile, level) in needs {
-        let finer = finest.get(&tile).is_none_or(|&was| level < was);
-        if finer {
-            finest.insert(tile, level);
-            order.push((tile, level));
-        }
+    /// Whether every part is here.
+    fn is_whole(&self) -> bool {
+        !self.0.is_empty() & self.0.iter().all(Option::is_some)
     }
-    order
+
+    /// The parts that are here, in their order.
+    fn parts(&self) -> impl Iterator<Item = &Bytes> {
+        self.0.iter().flatten()
+    }
+
+    /// The whole thing, once the last part is here; it leaves then.
+    fn takes(&mut self) -> Option<Vec<Bytes>> {
+        let whole = self.is_whole().then(|| std::mem::take(&mut self.0));
+        whole.map(|parts| parts.into_iter().flatten().collect())
+    }
 }
 
-/// ★ THE SESSION FORGETS A REALM'S ARTIFACT (2026-09-27): what its client stated it holds, how far
-/// it was served and the tiles it was sent — in the same pass as the scene delta that tells the
-/// client the realm left. The client keeps the realm's ground for some seconds more (F8-15a), and says so again at the
-/// head. Example: a far planet leaves a pilot's picture for one tick and comes back; the next beat serves the pilot its
-/// head, and what the client still holds goes no second time.
-pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
-    session.artifact_held.remove(&realm);
-    session.artifact_parts_sent.remove(&realm);
-    session.artifact_pass.remove(&realm);
-    session.artifact_tiles_sent.remove(&realm);
-    session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
-    session.fine_sent.remove(&realm);
-    session.plants_sent.remove(&realm);
-    // The far lake list too (ruling B116 part 2): the client forgets it with the realm, so the realm's return serves it
-    // again.
-    session.lakes_sent.remove(&realm);
+/// ★ ONE PIECE OF A TILE'S PLANTS, whole, as the clients' own messages in order. A piece can land again with other
+/// bytes, so each one has a number that no other one ever has, in any copy of the ground.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Piece {
+    pub(crate) landing: (u64, u64),
+    pub(crate) messages: Vec<Bytes>,
 }
 
-/// One tile's rock record as the wire's own messages by part, `None` for a part not here (ruling B263).
-pub(crate) type RecordParts = Vec<Option<Vec<u8>>>;
+/// ★ WHAT THE GATEWAY KEEPS OF ONE FINE TILE while an open place names it: the records of its ground, one a mean level,
+/// and the pieces of its plants, each as the clients' own messages in order; and what is coming.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct KeptTile {
+    ground: BTreeMap<u8, Vec<Bytes>>,
+    plants: BTreeMap<u8, Piece>,
+    /// The ground's record that is coming, and its mean level, which its first part states.
+    coming: (Option<u8>, Coming),
+    coming_plants: BTreeMap<u8, Coming>,
+}
 
-/// ★ A GROUP OF A STATEMENT'S PARTS, what a newer statement replaces whole, in the order the parts are served: the
-/// pyramid's levels, the coarsest first; the coast's stream (the mask, then the far shares); the sea's wind.
+/// ★ THE FAR RECORD (ruling B116 part 2; B398's far ground), late and unannounced by the head: the newest one that came
+/// whole. The realm's shard makes it again where one of its lakes drained lower, or where the shard starts again; the
+/// same record again is no newer one.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct FarRecord {
+    pub(crate) whole: Arc<Vec<Bytes>>,
+    coming: Coming,
+}
+
+/// ★ A GROUP OF A STATEMENT'S PARTS, in the order that a client gets them: the pyramid's levels, the coarsest first;
+/// the coast's (the mask, then the far shares); the sea's wind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum PartGroup {
-    Level(std::cmp::Reverse<u32>),
+enum PartGroup {
+    Level(Reverse<u32>),
     Coast,
     Wind,
 }
 
-/// ★ THE GROUPS THAT MAY CHANGE UNDER ONE DIGEST: the coast's stream (the far shares are folded after the artifact is built)
-/// and the sea's wind (the climate record is computed after it). A level derives from the artifact alone, so a client that
-/// holds the digest holds its levels.
+/// ★ THE GROUPS THAT CAN CHANGE UNDER ONE DIGEST: the coast's, because the far shares are folded after the ground is
+/// solved, and the sea's wind, because the climate's record is computed after it. A level comes from the solved ground
+/// alone, so a client that holds the digest holds its levels.
 const LATE_GROUPS: [PartGroup; 2] = [PartGroup::Coast, PartGroup::Wind];
 
-/// ★ ONE STATEMENT OF A REALM'S ARTIFACT: its head and the parts the head announces, as the wire's own messages.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// ★ ONE WHOLE STATEMENT OF A GROUND, as the clients' own messages: what the realm's shard said of it in one answer.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Statement {
-    /// The head's bytes: a statement exists only from its head on.
-    head: Vec<u8>,
-    levels: u32,
-    /// ★ HOW MANY COAST PARTS THE HEAD ANNOUNCED (2026-09-22, ruling W10): the statement is whole only
-    /// when every one of them is here, so a session is never served a shoreline with a hole in it.
-    coast_parts: u32,
-    /// ★ HOW MANY SEA-WIND PARTS THE HEAD ANNOUNCED (ruling B109): a client states its artifact held only with them, and the
-    /// gateway stops serving parts the moment it does.
-    wind_parts: u32,
-    /// Each level's part count, as its parts state it.
-    level_parts: BTreeMap<u32, u32>,
-    /// The parts held, by group and index.
-    parts: BTreeMap<(PartGroup, u32), Vec<u8>>,
+    /// Everything, in the order that a client gets it: the head, then each group's parts.
+    pub(crate) stream: Vec<Bytes>,
+    /// The parts of each of [`LATE_GROUPS`].
+    pub(crate) late: [Arc<Vec<Bytes>>; 2],
 }
 
-impl Statement {
-    /// A statement with its head alone.
-    fn opened(head: Vec<u8>, levels: u32, coast_parts: u32, wind_parts: u32) -> Statement {
-        Statement {
+/// ★ THE STATEMENT THAT ARRIVES, from its head until each part that the head announced is here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Arriving {
+    head: Bytes,
+    levels: u32,
+    /// How many parts of each of [`LATE_GROUPS`] the head announced: a client that got half of a coast would draw half
+    /// of a shoreline (ruling W10).
+    late: [u32; 2],
+    /// Each level's count of parts, as its parts state it.
+    level_parts: BTreeMap<u32, u32>,
+    parts: BTreeMap<(PartGroup, u32), Bytes>,
+    /// When the head or the last part came: an answer that stalls for a beat is asked for again.
+    at: TickId,
+}
+
+impl Arriving {
+    /// A statement of which only the head is here.
+    fn opened(head: Bytes, levels: u32, late: [u32; 2], at: TickId) -> Arriving {
+        Arriving {
             head,
             levels,
-            coast_parts,
-            wind_parts,
+            late,
             level_parts: BTreeMap::new(),
             parts: BTreeMap::new(),
+            at,
         }
     }
 
-    /// A part of `group`, the `part`-th of `parts`, taken: `false` for a shape the head did not announce and for a part
-    /// already held.
-    fn take(&mut self, group: PartGroup, part: u32, parts: u32, bytes: Vec<u8>) -> bool {
+    /// The part `part` of `parts` of a group lands. It is a stray where the head announced no such part, and where it
+    /// is here already.
+    fn lands(
+        &mut self,
+        group: PartGroup,
+        (part, parts): (u32, u32),
+        (message, now): (Bytes, TickId),
+    ) -> Landed {
+        let level = match group {
+            PartGroup::Level(Reverse(level)) => Some(level),
+            PartGroup::Coast | PartGroup::Wind => None,
+        };
         let announced = match group {
-            PartGroup::Level(std::cmp::Reverse(level)) => {
-                if level == 0 || level > self.levels {
-                    return false;
-                }
+            PartGroup::Level(Reverse(level)) if (1..=self.levels).contains(&level) => {
                 self.level_parts.get(&level).copied().unwrap_or(parts)
             }
-            PartGroup::Coast => self.coast_parts,
-            PartGroup::Wind => self.wind_parts,
+            PartGroup::Level(_) => 0,
+            PartGroup::Coast => self.late[0],
+            PartGroup::Wind => self.late[1],
         };
-        if part >= parts || parts != announced || self.parts.contains_key(&(group, part)) {
-            return false;
+        let is_here = self.parts.contains_key(&(group, part));
+        if (part >= parts) | (parts != announced) | is_here {
+            return Landed::Stray;
         }
-        if let PartGroup::Level(std::cmp::Reverse(level)) = group {
-            self.level_parts.insert(level, parts);
+        self.level_parts.extend(level.map(|level| (level, parts)));
+        self.parts.insert((group, part), message);
+        self.at = now;
+        Landed::Kept
+    }
+
+    /// Whether each part that the head announced is here. A head that announces no part says nothing, and is never
+    /// whole.
+    ///
+    /// ★ A GROUND OF NO LEVELS IS WHOLE WITH ITS COAST (F8-15d). A small moon can have a lattice with an odd count of
+    /// nodes along a face's edge, and such a lattice has no coarser level. Before, its ground was never whole here, so
+    /// no client ever got it. **Example.** A moon of 224 km has 43 nodes along a face's edge.
+    fn is_whole(&self) -> bool {
+        let levels = (1..=self.levels).map(|level| self.level_parts.get(&level).copied());
+        let levels: Option<u64> = levels.map(|parts| parts.map(u64::from)).sum();
+        let late: u64 = self.late.iter().copied().map(u64::from).sum();
+        let announced = levels.map(|levels| levels + late);
+        announced.is_some_and(|parts| (parts > 0) & (self.parts.len() as u64 == parts))
+    }
+
+    /// ★ THE WHOLE STATEMENT, behind the one `before` it. What it says as that one did is shared with it, so a client
+    /// that has a group has it by the same pointer; and where it says everything as that one did, it is that one.
+    fn settled(&self, before: Option<&Arc<Statement>>) -> Arc<Statement> {
+        let mut late = LATE_GROUPS.map(|group| {
+            let parts = self.parts.range((group, 0)..=(group, u32::MAX));
+            Arc::new(parts.map(|(_, part)| Arc::clone(part)).collect())
+        });
+        for (now, was) in late.iter_mut().zip(before.iter().flat_map(|b| &b.late)) {
+            if now == was {
+                *now = Arc::clone(was);
+            }
         }
-        self.parts.insert((group, part), bytes);
-        true
-    }
-
-    /// Whether the head, every part of every level, every coast part and every wind part are here.
-    fn whole(&self) -> bool {
-        let expected: u32 = (1..=self.levels)
-            .map(|l| self.level_parts.get(&l).copied().unwrap_or(u32::MAX))
-            .fold(0u32, u32::saturating_add)
-            .saturating_add(self.coast_parts)
-            .saturating_add(self.wind_parts);
-        // A head of no levels announces nothing and is never whole.
-        self.levels > 0 && expected != u32::MAX && self.parts.len() as u32 == expected
-    }
-
-    /// The messages a session is served, in order: the head, then each group's parts.
-    fn messages(&self) -> impl Iterator<Item = &Vec<u8>> {
-        std::iter::once(&self.head).chain(self.parts.values())
-    }
-
-    /// One group's parts, by index.
-    fn group(&self, group: PartGroup) -> impl Iterator<Item = &Vec<u8>> {
-        self.parts
-            .range((group, 0)..=(group, u32::MAX))
-            .map(|(_, bytes)| bytes)
+        let parts = std::iter::once(&self.head).chain(self.parts.values());
+        let stream = parts.cloned().collect();
+        let whole = Arc::new(Statement { stream, late });
+        before
+            .filter(|before| **before == whole)
+            .map_or(whole, Arc::clone)
     }
 }
 
-/// ★ A SESSION'S PLACE IN A REALM'S STATEMENTS: the number of the statement its pass serves — its client's own once it holds
-/// it, nought for a client that held the artifact before this gateway served it any; for each of [`LATE_GROUPS`], the number
-/// of the newer one it went out whole from behind that pass; and the number of the one going out now, with the next part of
-/// the group being sent.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ArtifactPass {
-    pub(crate) on: u32,
-    went: [u32; LATE_GROUPS.len()],
-    late: u32,
-    late_next: usize,
+/// What became of a part that came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Landed {
+    Kept,
+    /// Of a tile that no open place names any more: nobody reads it.
+    Unread,
+    /// Of another realm, of a shape that the head did not announce, or a head that this gateway did not ask for.
+    Stray,
 }
 
-/// ★ AN ARTIFACT THE GATEWAY HOLDS for the realms its sessions draw: the shard it came from, the
-/// digest, its statements, and the tiles and records the shard answered over it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// ★ THE WANT OF A GROUND'S HEAD that stands: when it went, to which shard, and at which digest. A head opens a copy
+/// only where it answers the want ([`cache_artifact_part`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeadWant {
+    pub(crate) at: TickId,
+    pub(crate) shard: NodeId,
+    pub(crate) digest: [u64; 2],
+}
+
+/// ★ AN ARTIFACT THE GATEWAY HOLDS for the realms its sessions draw: the shard it came from, the digest, what the shard
+/// stated of it, and the ground that the sessions read.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GatewayArtifact {
     pub(crate) shard: NodeId,
     pub(crate) digest: [u64; 2],
+    /// ★ WHICH COPY OF THE GROUND THIS IS (F8-15d), by a number that never comes again, not in a later life of this
+    /// gateway either ([`GatewaySessions::next_copy`]). A session's readers are of one copy
+    /// ([`super::ground::SessionGround`]), and so is what the realm's shard remembers of this gateway
+    /// ([`CopyStatement`]).
+    pub(crate) life: u64,
     pub(crate) levels: u32,
-    /// ★ THE WHOLE STATEMENTS BY THEIR NUMBER, counted from one: the newest, and each older one a session is still being
-    /// served ([`GatewayArtifact::prune`]) — a pass ends on the statement whose head opened it, so no client meets another
-    /// head under the digest it holds.
-    pub(crate) statements: BTreeMap<u32, Statement>,
-    /// The statement arriving, from its head until it is whole.
-    arriving: Option<Statement>,
-    /// For each of [`LATE_GROUPS`], the number of the statement that last changed it; the first states both.
-    changed: [u32; LATE_GROUPS.len()],
-    /// When the last head or part landed: a transfer that stalls a beat is asked for again.
-    pub(crate) last_part_at: TickId,
-    /// ★ THE TILES HELD (the one tile path): the shard's answers to the viewers' wants, by tile,
-    /// shared by every session that draws the realm.
-    pub(crate) tiles: BTreeMap<(u8, u32, u32), Vec<u8>>,
-    /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (ruling B263, the head's word), and each tile's record parts as the
-    /// wire's own messages by part, `None` for one not here: a tile is served only with its record whole.
+    /// ★ THE NEWEST WHOLE STATEMENT, once there is one: what a client that comes now is served. An older one lives as
+    /// long as some client is still served it.
+    pub(crate) newest: Option<Arc<Statement>>,
+    /// The statement that arrives behind it.
+    arriving: Option<Arriving>,
+    /// ★ THE TILES HELD (the one tile path): the shard's answers to the viewers' wants, by tile, shared by every
+    /// session that draws the realm. They stay as long as the copy: the shard sends each once for one copy.
+    pub(crate) tiles: BTreeMap<BaseTile, Bytes>,
+    /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (ruling B263, the head's word), and each tile's record parts: a
+    /// tile is served only with its record whole.
     pub(crate) records: bool,
-    pub(crate) record_parts: BTreeMap<(u8, u32, u32), RecordParts>,
-    /// ★ THE HEAD'S THREE NUMBERS THE FINE REACH READS (ruling B87): the drawn ground's lowest and highest metres and
-    /// the sea — the shard names its answers by the same three.
+    record_parts: BTreeMap<BaseTile, Coming>,
+    /// ★ THE HEAD'S THREE NUMBERS THAT THE PLACES ARE NAMED BY (ruling B87): the drawn ground's lowest and highest
+    /// metres and the sea. The shard names its places by the same three.
     pub(crate) band: (i32, i32, i16),
     /// ★ THE LOOK THAT STATES THE TERRAIN'S BODY of this ground, the newest that any client was told
-    /// ([`GatewayArtifact::body`]; F8-15c's review). THE BODY IS THE REALM'S AND NOT THE VIEWER'S. A picture lacks the
-    /// planet's charter for some ticks at a landing, because the star system states the charter and its window is a new
-    /// one then. Before, that viewer's needs were not named in those beats, the other viewers' needs were, and the
-    /// gateway dropped the tiles that only the landing one reads; the planet's shard counted them as sent, so they
-    /// never came again. MEASURED: 334 to 2 904 of the tiles under a landing hull.
+    /// ([`GatewayArtifact::learns`]).
     stated: Option<Arc<Look>>,
-    /// ★ THE FINE LEVELS HELD (ruling B87): each tile's levels the shard answered, one record a level, as the wire's
-    /// own part messages in order, shared by every session that draws the realm; and the record assembling now, by tile
-    /// (its level, read off its first part, and its parts so far).
-    pub(crate) fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
-    fine_assembling: BTreeMap<FineTile, FineAssembling>,
-    /// The last beat that a view read each fine tile in, or the tick that it landed at ([`GatewayArtifact::let_go`]).
-    fine_read: BTreeMap<FineTile, TickId>,
-    /// ★ THE PLANTS' PIECES HELD (rulings B386–B391): each 16 m tile's pieces (`vd_terrain::plants::record`), as the wire's own
-    /// part messages in order, shared by every session drawing the realm; and those assembling.
-    pub(crate) plants: BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
-    plants_assembling: BTreeMap<PlantsPiece, Vec<Option<Vec<u8>>>>,
-    /// ★ THE FAR LAKES (ruling B116 part 2): the realm's far lake list's parts as the wire's own messages, by index — late
-    /// and unannounced by the head, so outside [`GatewayArtifact::whole`]; served once it is whole.
-    pub(crate) lakes: Vec<Option<Vec<u8>>>,
-}
-
-/// A fine tile's name: its fine level's number (ruling B95), its face and its index there.
-pub(crate) type FineTile = (u8, u8, u32, u32);
-
-/// A 16 m tile's plants piece (B386–B391): its face, its index there and the piece's kind (a plane level, or the plants' `0xF0`).
-pub(crate) type PlantsPiece = (u8, u32, u32, u8);
-
-/// A set of 16 m tiles by their face and place (the standing trees' reach of a session's views).
-pub(crate) type TileSet = BTreeSet<(u8, u32, u32)>;
-
-/// One fine record assembling on the gateway: its level once its first part is here, and its parts so far.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-struct FineAssembling {
-    level: Option<u8>,
-    parts: Vec<Option<Vec<u8>>>,
+    /// ★ HOW A VIEW'S PLACES ARE NAMED (F8-15d), once the body is known; `None` for a body with no macro lattice too,
+    /// which draws itself from its own recipe.
+    pub(crate) rules: Option<PlaceRules>,
+    /// ★ THE PLACES THAT THE SESSIONS READ, each kept some holds after the last word that named it
+    /// ([`super::ground::PLACE_KEPT_HOLDS`]).
+    pub(crate) places: Places,
+    /// ★ When the gateway last stated this copy to the realm's shard ([`GatewayArtifact::statement`]), and whether it
+    /// said a view there since.
+    pub(crate) stated_at: Option<TickId>,
+    pub(crate) views_said: bool,
+    /// ★ THE FINE TILES HELD (rulings B87 and B386–B391), as long as an open place names them.
+    kept: BTreeMap<GroundTile, KeptTile>,
+    /// How many different plants pieces landed whole in this copy ([`Piece::landing`]).
+    pieces_landed: u64,
+    pub(crate) far: FarRecord,
 }
 
 impl GatewayArtifact {
-    /// The terrain's body of this ground, once a client was told a look that states it.
-    pub(crate) fn body(&self) -> Option<&vd_terrain::BodyDefinition> {
-        self.stated.as_ref().and_then(|look| look.body())
+    /// ★ THE TERRAIN'S BODY OF THIS GROUND, by the look that a client was told: the places are named by it. `false`
+    /// where the look states another body than the one that is known.
+    ///
+    /// ★ THE BODY IS THE REALM'S AND NOT THE VIEWER'S (F8-15c's review), so the newest one that any client was told
+    /// stands. A picture lacks the planet's charter for some ticks at a landing, because the star system states the
+    /// charter and its window is a new one then. Before, that viewer's needs were not named in those beats, the other
+    /// viewers' needs were, and the gateway dropped the tiles that only the landing one reads; the planet's shard
+    /// counted them as sent, so they never came again. MEASURED: 334 to 2 904 of the tiles under a landing hull.
+    pub(crate) fn learns(&mut self, look: &Arc<Look>) -> bool {
+        let known = self.stated.as_ref();
+        if known.is_some_and(|known| Arc::ptr_eq(known, look)) {
+            return true;
+        }
+        let Some(body) = look.body() else {
+            return true;
+        };
+        match known.and_then(|known| known.body()) {
+            Some(known) if known != body => return false,
+            Some(_) => {}
+            None => {
+                let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
+                self.rules = PlaceRules::of(body, self.band, self.levels, pixel_rad);
+            }
+        }
+        self.stated = Some(Arc::clone(look));
+        true
     }
 
-    /// ★ LET GO OF THE FINE TILES THAT NOBODY READS (ruling B87), with their plants (B386–B391): each one that no view
-    /// read for [`FINE_KEPT_HOLDS`] holds of `hold` ticks. `read` are the tiles that the views of this beat read.
-    /// Nothing goes while the terrain's body is not known: nobody can name what a view reads then.
-    ///
-    /// ★ BEFORE, a tile went at the first beat that did not name it (2026-10-13: only in a beat with a view of the
-    /// realm). The shard's record is not that quick: two beats whose words reach the shard in one tick are one set
-    /// there.
-    ///
-    /// **Example.** A pilot over the home belt leaves the picture of the planet for one beat, and the planet's computer
-    /// hears the words of that beat and of the next one together. It sends nothing again, and the tiles are still here.
-    pub(crate) fn let_go(&mut self, read: &BTreeSet<FineTile>, now: TickId, hold: u64) {
-        if self.body().is_none() {
-            return;
+    /// ★ LET GO OF THE FINE TILES THAT NOBODY READS (ruling B87), with their plants (B386–B391): a place that no word
+    /// named for `kept` ticks closes, and a tile that no open place names leaves. `share`: see [`Places::sweep`].
+    pub(crate) fn let_go(
+        &mut self,
+        (now, kept): (TickId, u64),
+        (turns, names): (usize, &mut usize),
+    ) {
+        for tile in self.places.sweep(now, kept, (turns, names)) {
+            self.kept.remove(&tile);
         }
-        self.fine_read.extend(read.iter().map(|tile| (*tile, now)));
-        let kept = &mut self.fine_read;
-        kept.retain(|_, at| now.0.saturating_sub(at.0) <= FINE_KEPT_HOLDS * hold);
-        self.fine.retain(|(tile, _), _| kept.contains_key(tile));
-        let l2 = vd_terrain::fine::level::FineLevel::L2.id();
-        self.plants
-            .retain(|(face, tx, ty, _), _| kept.contains_key(&(l2, *face, *tx, *ty)));
+    }
+
+    /// ★ WHAT THE GATEWAY SAYS OF THIS COPY to the realm's shard at `now`: how long it keeps a place's ground after the
+    /// last word that named it, and which copy this is.
+    pub(crate) fn statement(&self, now: TickId, kept: u64) -> ArtifactView {
+        ArtifactView::nobody(CopyStatement {
+            at: now,
+            kept,
+            copy: self.life,
+        })
+    }
+
+    /// The record of a fine tile's ground at one mean level, where it is here.
+    pub(crate) fn ground_of(&self, tile: GroundTile, level: u8) -> Option<&Vec<Bytes>> {
+        self.kept.get(&tile)?.ground.get(&level)
+    }
+
+    /// The pieces of a fine tile's plants that are here, by their kind.
+    pub(crate) fn plants_of(&self, tile: GroundTile) -> impl Iterator<Item = (&u8, &Piece)> {
+        self.kept
+            .get(&tile)
+            .into_iter()
+            .flat_map(|kept| &kept.plants)
     }
 
     /// ★ A TILE'S MESSAGES to serve, in order: its rows, then its rock record's parts where the head states them (ruling
     /// B263) — `None` until the rows are here and, for a world with the record, every part of it.
     #[must_use]
-    pub(crate) fn tile_messages(&self, tile: (u8, u32, u32)) -> Option<Vec<&Vec<u8>>> {
-        let rows = self.tiles.get(&tile)?;
-        let record: Vec<&Vec<u8>> = if self.records {
-            self.record_parts
-                .get(&tile)?
-                .iter()
-                .map(Option::as_ref)
-                .collect::<Option<_>>()?
-        } else {
-            Vec::new()
-        };
-        Some(std::iter::once(rows).chain(record).collect())
-    }
-
-    /// ★ The far lake list's parts once every one is here (ruling B116 part 2).
-    #[must_use]
-    pub(crate) fn lakes_whole(&self) -> Option<Vec<&Vec<u8>>> {
-        (!self.lakes.is_empty() && self.lakes.iter().all(Option::is_some))
-            .then(|| self.lakes.iter().flatten().collect())
-    }
-
-    /// Whether a whole statement is held: what a session is served from.
-    #[must_use]
-    pub(crate) fn whole(&self) -> bool {
-        !self.statements.is_empty()
-    }
-
-    /// The newest whole statement and its number.
-    fn newest(&self) -> Option<(u32, &Statement)> {
-        self.statements.last_key_value().map(|(n, s)| (*n, s))
-    }
-
-    /// ★ THE ARRIVING STATEMENT, ONCE WHOLE, IS THE NEWEST: it takes the next number, and the late groups it changed are
-    /// marked with it. One equal to the newest — the same answer sent twice — is dropped. Returns the number taken.
-    fn settle(&mut self) -> Option<u32> {
-        let arrived = self.arriving.take_if(|s| s.whole())?;
-        let before = self.statements.last_key_value();
-        if before.is_some_and(|(_, held)| *held == arrived) {
-            return None;
+    pub(crate) fn tile_messages(&self, tile: BaseTile) -> Option<Vec<Bytes>> {
+        let mut messages = vec![Arc::clone(self.tiles.get(&tile)?)];
+        if self.records {
+            let record = self.record_parts.get(&tile);
+            let record = record.filter(|record| record.is_whole())?;
+            messages.extend(record.parts().cloned());
         }
-        let number = before.map_or(0, |(n, _)| *n) + 1;
-        for (group, changed) in LATE_GROUPS.into_iter().zip(&mut self.changed) {
-            if before.is_none_or(|(_, held)| !held.group(group).eq(arrived.group(group))) {
-                *changed = number;
+        Some(messages)
+    }
+
+    /// ★ ONE PART LANDS in the copy, as the message `message` for the clients: a part of the statement that arrives
+    /// (the pyramid's; the coast's, ruling W10; the wind's, ruling B109); a tile, or its rock record's part; the far
+    /// record's; a fine tile's; a plants piece's. What is whole is news to the places that name it.
+    fn lands(&mut self, part: &BulkMsg, message: Bytes, now: TickId) -> Landed {
+        match *part {
+            BulkMsg::ArtifactPyramid {
+                level, part, parts, ..
+            } => {
+                let group = PartGroup::Level(Reverse(level));
+                self.states(group, (part, parts), (message, now))
             }
-        }
-        self.statements.insert(number, arrived);
-        Some(number)
-    }
-
-    /// ★ WHAT NEWER STATEMENTS CHANGED, for a session whose client holds the artifact at its pass's statement: every late
-    /// group a newer one than it changed, whole, off the newest ([`GatewayArtifact::newest`]), once, part by part in the
-    /// room of the session's line — nothing where none did. A statement newer still starts the group going out over: the
-    /// client starts a group over at its first part, and drops one it holds. Nothing goes out twice: the client's lane
-    /// loses no part while its connection stands (F8-15a), and a new connection is a new session. Returns the budget left.
-    ///
-    /// **Example.** Forty pilots hold the home planet when its climate record lands: each gets the record's 44 parts and
-    /// nothing else; a pilot who logs in after them is served the newest statement alone.
-    fn serve_late(
-        &self,
-        (number, newest): (u32, &Statement),
-        pass: &mut ArtifactPass,
-        mut budget: usize,
-        send: &mut dyn FnMut(&Vec<u8>),
-    ) -> usize {
-        if pass.late != number {
-            (pass.late, pass.late_next) = (number, 0);
-        }
-        let on = pass.on;
-        for ((group, changed), went) in LATE_GROUPS
-            .into_iter()
-            .zip(self.changed)
-            .zip(&mut pass.went)
-        {
-            if changed <= on.max(*went) {
-                continue;
+            BulkMsg::ArtifactCoast { part, parts, .. } => {
+                self.states(PartGroup::Coast, (part, parts), (message, now))
             }
-            for bytes in newest.group(group).skip(pass.late_next) {
-                if budget == 0 {
-                    return 0;
+            BulkMsg::ArtifactWind { part, parts, .. } => {
+                self.states(PartGroup::Wind, (part, parts), (message, now))
+            }
+            // ★ A FAR RECORD'S PART (ruling B116 part 2): late and unannounced by the head.
+            BulkMsg::ArtifactLakes { part, parts, .. } if part < parts => {
+                self.far.coming.lands((part, parts), message);
+                let whole = self.far.coming.takes().map(Arc::new);
+                if let Some(whole) = whole.filter(|whole| *whole != self.far.whole) {
+                    self.far.whole = whole;
                 }
-                send(bytes);
-                budget = budget.saturating_sub(bulk_weight(bytes.len()));
-                pass.late_next += 1;
+                Landed::Kept
             }
-            (*went, pass.late_next) = (number, 0);
+            // ★ A TILE (the one tile path): the shard's answer to the viewers' views.
+            BulkMsg::ArtifactTile { face, tx, ty, .. } => {
+                self.tiles.insert((face, tx, ty), message);
+                self.tells((face, tx, ty));
+                Landed::Kept
+            }
+            // ★ A TILE'S ROCK RECORD PART (ruling B263), beside the tile's rows.
+            BulkMsg::ArtifactRecordPart {
+                face,
+                tx,
+                ty,
+                part,
+                parts,
+                ..
+            } if part < parts => {
+                let record = self.record_parts.entry((face, tx, ty)).or_default();
+                record.lands((part, parts), message);
+                self.tells((face, tx, ty));
+                Landed::Kept
+            }
+            // ★ A FINE RECORD'S PART (ruling B87), one mean level a record. The level is read off the record's own
+            // label in its first part: never a height.
+            BulkMsg::FineTilePart {
+                level,
+                face,
+                tx,
+                ty,
+                part,
+                parts,
+                ref bytes,
+                ..
+            } if part < parts => {
+                let tile = (level, face, tx, ty);
+                let Some(kept) = keeps(&self.places, &mut self.kept, tile) else {
+                    return Landed::Unread;
+                };
+                let (mean, coming) = &mut kept.coming;
+                if part == 0 {
+                    *mean = vd_terrain::fine::tile::range_label(bytes).map(|(lo, _)| lo);
+                }
+                coming.lands((part, parts), message);
+                if let Some((mean, whole)) = mean.zip(coming.takes()) {
+                    kept.ground.insert(mean, whole);
+                    let hears = |name: PlaceName| name.reads(mean);
+                    self.places.land(tile, &|id| hears(PlaceName::of_id(id.0)));
+                }
+                Landed::Kept
+            }
+            // ★ A PLANTS PIECE'S PART (B386–B391) of a 16 m tile.
+            BulkMsg::PlantsPart {
+                face,
+                tx,
+                ty,
+                piece,
+                part,
+                parts,
+                ..
+            } if part < parts => {
+                let tile = (FineLevel::L2.id(), face, tx, ty);
+                let Some(kept) = keeps(&self.places, &mut self.kept, tile) else {
+                    return Landed::Unread;
+                };
+                let coming = kept.coming_plants.entry(piece).or_default();
+                coming.lands((part, parts), message);
+                if let Some(messages) = coming.takes() {
+                    kept.coming_plants.remove(&piece);
+                    // ★ THE SAME PIECE ONCE MORE IS NO OTHER ONE: where the realm's computer cannot be sure that it is
+                    // still here, it sends it again. A client that has half of it goes on.
+                    let held = kept.plants.get(&piece);
+                    if held.is_some_and(|held| held.messages == messages) {
+                        return Landed::Kept;
+                    }
+                    self.pieces_landed += 1;
+                    let landing = (self.life, self.pieces_landed);
+                    kept.plants.insert(piece, Piece { landing, messages });
+                    let hears = PlaceName::takes_plants;
+                    self.places.land(tile, &|id| hears(PlaceName::of_id(id.0)));
+                }
+                Landed::Kept
+            }
+            _ => Landed::Stray,
         }
-        budget
     }
 
-    /// ★ THE STATEMENTS KEPT: the newest, and each older one a session whose client has not stated the artifact held is
-    /// still served from.
-    fn prune(&mut self, realm: RealmId, sessions: &BTreeMap<vd_core::SessionId, Session>) {
-        if self.statements.len() < 2 {
-            return;
+    /// ★ A PART OF THE STATEMENT THAT ARRIVES. With its last part it is the newest one.
+    fn states(&mut self, group: PartGroup, place: (u32, u32), came: (Bytes, TickId)) -> Landed {
+        let Some(arriving) = &mut self.arriving else {
+            return Landed::Stray;
+        };
+        let landed = arriving.lands(group, place, came);
+        if let Some(arrived) = self.arriving.take_if(|arriving| arriving.is_whole()) {
+            self.newest = Some(arrived.settled(self.newest.as_ref()));
         }
-        let digest = self.digest;
-        let served: BTreeSet<u32> = sessions
-            .values()
-            .filter(|s| s.artifact_held.get(&realm) != Some(&digest))
-            .filter_map(|s| s.artifact_pass.get(&realm).map(|p| p.on))
-            .collect();
-        let newest = self.newest().map(|(n, _)| n);
-        self.statements
-            .retain(|n, _| (Some(*n) == newest) | served.contains(n));
+        landed
+    }
+
+    /// One of the artifact's own tiles is news to its readers, once its rows and each part of its rock record are here.
+    fn tells(&mut self, tile: BaseTile) {
+        if self.tile_messages(tile).is_some() {
+            let (face, tx, ty) = tile;
+            self.places.land((BASE_LEVEL, face, tx, ty), &|_| true);
+        }
     }
 }
 
-/// ★ A STATEMENT'S PART LANDS in the one arriving: `place` its group, its index and its count. A part for a realm with no
-/// cache, from a node that is not the cache's, with no statement arriving, or of a shape its head did not announce is a
-/// stray. The last part makes the statement the newest.
-fn land_part(
-    from: NodeId,
-    realm: RealmId,
-    place: (PartGroup, u32, u32),
-    bytes: Vec<u8>,
-    now: TickId,
-    sessions: &mut GatewaySessions,
-    stats: &mut GatewayStats,
-) {
-    let (group, part, parts) = place;
-    let landed = sessions
-        .artifacts
-        .get_mut(&realm)
-        .filter(|cache| cache.shard == from)
-        .and_then(|cache| {
-            let arriving = cache.arriving.as_mut()?;
-            arriving
-                .take(group, part, parts, bytes)
-                .then(|| cache.last_part_at = now)?;
-            Some(cache)
-        });
-    let Some(cache) = landed else {
-        stats.artifact_parts_stray += 1;
-        return;
-    };
-    stats.artifact_parts_cached += 1;
-    if let Some(number) = cache.settle() {
-        tracing::info!(
-            realm = %realm,
-            from = from.0,
-            number,
-            changed = ?cache.changed,
-            "a statement of the realm's artifact is whole: it serves the sessions; what it changed goes to those that hold an older one"
-        );
+/// What is kept of a fine tile, while an open place names it.
+fn keeps<'a>(
+    places: &Places,
+    kept: &'a mut BTreeMap<GroundTile, KeptTile>,
+    tile: GroundTile,
+) -> Option<&'a mut KeptTile> {
+    let named = places.naming(tile).next();
+    named.map(|_| kept.entry(tile).or_default())
+}
+
+/// The realm that a part of a realm's own ground names; `None` for a shape that is no such part.
+fn realm_of(part: &BulkMsg) -> Option<RealmId> {
+    match part {
+        BulkMsg::ArtifactHead { realm, .. }
+        | BulkMsg::ArtifactPyramid { realm, .. }
+        | BulkMsg::ArtifactCoast { realm, .. }
+        | BulkMsg::ArtifactWind { realm, .. }
+        | BulkMsg::ArtifactLakes { realm, .. }
+        | BulkMsg::ArtifactTile { realm, .. }
+        | BulkMsg::ArtifactRecordPart { realm, .. }
+        | BulkMsg::FineTilePart { realm, .. }
+        | BulkMsg::PlantsPart { realm, .. } => Some(*realm),
+        BulkMsg::WeatherStatement(statement) => Some(statement.realm),
+        _ => None,
     }
 }
 
-/// ★ ONE PART ARRIVES from a shard on the realm audience: a head opens (or replaces, at a new
-/// digest) the realm's cache; a pyramid part lands in it. A part for a realm with no head, from a
-/// node that is not the head's sender, or of a shape the head did not announce is counted and
-/// dropped. Nothing else in the bulk shapes is a realm's (a tile is an occupant's).
+/// ★ WHETHER A HEAD ANSWERS THE WANT THAT STANDS (F8-15d), and so opens a copy: it is at the digest that was asked for,
+/// from the shard that was asked, and the directory names no other shard for the realm now.
+///
+/// **Example.** The home planet's computer hangs for a minute, and another one takes the planet over. Its ground is
+/// here when the last words of the first one come, a head among them. Before, that head replaced the whole ground with
+/// an empty copy, and the gateway asked the dead computer for the rest.
+fn is_asked(sessions: &GatewaySessions, realm: RealmId, from: NodeId, digest: [u64; 2]) -> bool {
+    let want = sessions.artifact_wants.get(&realm);
+    let holder = sessions.realm_heads.get(&realm);
+    want.is_some_and(|want| (want.digest == digest) & (want.shard == from))
+        & holder.is_none_or(|holder| *holder == from)
+}
+
+/// ★ ONE PART ARRIVES from a shard on the realm audience. A head begins a statement of the realm's ground: in the copy
+/// that is held where that one is of the same digest and from the same shard, and else in a new copy, where the head is
+/// the answer to the want that stands ([`is_asked`]). Any other part lands in the copy ([`GatewayArtifact::lands`]). A
+/// part for a realm with no copy, from another node than the copy's, of another realm or of a shape the head did not
+/// announce is a stray: counted and dropped. The realm's weather is kept apart from its ground (ruling B147 WA1;
+/// `weather.rs`).
 pub(crate) fn cache_artifact_part(
     from: NodeId,
     realm: RealmId,
@@ -515,280 +567,84 @@ pub(crate) fn cache_artifact_part(
     sessions: &mut GatewaySessions,
     stats: &mut GatewayStats,
 ) {
-    match postcard::from_bytes::<BulkMsg>(&bytes) {
-        Ok(BulkMsg::ArtifactHead {
-            realm: named,
-            digest,
-            levels,
-            coast_parts,
-            sea_m,
-            low_m,
-            high_m,
-            wind_parts,
-            records,
-            ..
-        }) if named == realm => {
-            match sessions.artifacts.get_mut(&realm) {
-                // The artifact's head again: another answer, taken whole beside what is held.
-                Some(cache) if cache.digest == digest && cache.shard == from => {
-                    cache.arriving =
-                        Some(Statement::opened(bytes, levels, coast_parts, wind_parts));
-                    cache.last_part_at = now;
-                }
-                // A new artifact, or the same one from another node: a new transfer for every
-                // session that draws the realm.
-                _ => {
-                    tracing::info!(
-                        realm = %realm,
-                        from = from.0,
-                        levels,
-                        "the artifact's head is cached; the pyramid's parts follow"
-                    );
-                    sessions.artifacts.insert(
-                        realm,
-                        GatewayArtifact {
-                            shard: from,
-                            digest,
-                            levels,
-                            statements: BTreeMap::new(),
-                            arriving: Some(Statement::opened(
-                                bytes,
-                                levels,
-                                coast_parts,
-                                wind_parts,
-                            )),
-                            changed: [0; LATE_GROUPS.len()],
-                            last_part_at: now,
-                            tiles: BTreeMap::new(),
-                            records,
-                            record_parts: BTreeMap::new(),
-                            band: (low_m, high_m, sea_m),
-                            stated: None,
-                            fine: BTreeMap::new(),
-                            fine_assembling: BTreeMap::new(),
-                            fine_read: BTreeMap::new(),
-                            plants: BTreeMap::new(),
-                            plants_assembling: BTreeMap::new(),
-                            lakes: Vec::new(),
-                        },
-                    );
-                    for session in sessions.by_session.values_mut() {
-                        session.lakes_sent.remove(&realm);
-                        session.artifact_parts_sent.remove(&realm);
-                        session.artifact_pass.remove(&realm);
-                        session.artifact_tiles_sent.remove(&realm);
-                        session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
-                        session.fine_sent.remove(&realm);
-                        session.plants_sent.remove(&realm);
-                    }
-                }
-            }
-            stats.artifact_parts_cached += 1;
-        }
-        Ok(BulkMsg::ArtifactPyramid {
-            realm: named,
-            level,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let place = (PartGroup::Level(std::cmp::Reverse(level)), part, parts);
-            land_part(from, realm, place, bytes, now, sessions, stats);
-        }
-        // ★ A COAST PART (2026-09-22, ruling W10): the realm's sea bits, then its far shares, held with the head and
-        // served to every session that draws the realm, like a pyramid part.
-        Ok(BulkMsg::ArtifactCoast {
-            realm: named,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let place = (PartGroup::Coast, part, parts);
-            land_part(from, realm, place, bytes, now, sessions, stats);
-        }
-        // ★ A SEA-WIND PART (ruling B109): held with the head and served to every session that draws the realm, like a
-        // coast part.
-        Ok(BulkMsg::ArtifactWind {
-            realm: named,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let place = (PartGroup::Wind, part, parts);
-            land_part(from, realm, place, bytes, now, sessions, stats);
-        }
-        // ★ A FAR LAKES PART (ruling B116 part 2): late and unannounced by the head, held beside the realm's cache by its
-        // index; a cut of another count starts the list over. A part for a realm with no head, from another node, or past
-        // its count is a stray.
-        Ok(BulkMsg::ArtifactLakes {
-            realm: named,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
+    let part = postcard::from_bytes::<BulkMsg>(&bytes).ok();
+    let Some(part) = part.filter(|part| realm_of(part) == Some(realm)) else {
+        stats.artifact_parts_stray += 1;
+        return;
+    };
+    if let BulkMsg::WeatherStatement(statement) = &part {
+        super::weather::cache_statement(from, statement, bytes, sessions, stats);
+        return;
+    }
+    let message = client_message(bytes);
+    let landed = if let BulkMsg::ArtifactHead {
+        digest,
+        levels,
+        coast_parts,
+        sea_m,
+        low_m,
+        high_m,
+        wind_parts,
+        records,
+        ..
+    } = part
+    {
+        let arriving = Arriving::opened(message, levels, [coast_parts, wind_parts], now);
+        let held = sessions.artifacts.get_mut(&realm);
+        let held = held.filter(|held| (held.digest == digest) & (held.shard == from));
+        if let Some(held) = held {
+            held.arriving = Some(arriving);
+            Landed::Kept
+        } else if is_asked(sessions, realm, from, digest) {
+            tracing::info!(
+                realm = %realm,
+                from = from.0,
+                levels,
+                "the artifact's head is cached; the pyramid's parts follow"
+            );
+            // ★ THE SAME GROUND FROM ANOTHER COMPUTER: what was stated of it stands until the new one's statement is
+            // whole, so a client that is being served goes on.
+            let before = sessions.artifacts.remove(&realm);
+            let before = before.filter(|before| before.digest == digest);
+            let stated = before.map(|before| (before.newest, before.far.whole));
+            let (newest, far) = stated.unwrap_or_default();
+            let opened = GatewayArtifact {
+                shard: from,
+                digest,
+                life: sessions.next_copy(),
+                levels,
+                newest,
+                arriving: Some(arriving),
+                tiles: BTreeMap::new(),
+                records,
+                record_parts: BTreeMap::new(),
+                band: (low_m, high_m, sea_m),
+                stated: None,
+                rules: None,
+                places: Places::default(),
+                stated_at: None,
+                views_said: false,
+                kept: BTreeMap::new(),
+                pieces_landed: 0,
+                far: FarRecord {
+                    whole: far,
+                    coming: Coming::default(),
+                },
             };
-            if cache.shard != from || parts == 0 || part >= parts {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            if cache.lakes.len() != parts as usize {
-                cache.lakes = vec![None; parts as usize];
-            }
-            cache.lakes[part as usize] = Some(bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
-            if let Some(whole) = cache.lakes_whole() {
-                tracing::info!(
-                    realm = %realm,
-                    from = from.0,
-                    parts,
-                    bytes = whole.iter().map(|b| b.len()).sum::<usize>(),
-                    "the realm's far lake list is cached whole (ruling B116)"
-                );
-            }
+            sessions.artifacts.insert(realm, opened);
+            Landed::Kept
+        } else {
+            Landed::Stray
         }
-        // ★ A TILE (the one tile path): the shard's answer to a viewer's want, held with the
-        // realm's cache for every session within reach of it; a tile for a realm with no head,
-        // or from another node, is a stray.
-        Ok(BulkMsg::ArtifactTile {
-            realm: named,
-            face,
-            tx,
-            ty,
-            ..
-        }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            cache.tiles.insert((face, tx, ty), bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
-        }
-        // ★ A TILE'S ROCK RECORD PART (ruling B263): held by its tile beside the tile's rows; another cut of the same tile
-        // starts the record over. A part for a realm with no head, from another node, or past its count is a stray.
-        Ok(BulkMsg::ArtifactRecordPart {
-            realm: named,
-            face,
-            tx,
-            ty,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from || parts == 0 || part >= parts {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            let slot = cache.record_parts.entry((face, tx, ty)).or_default();
-            if slot.len() != parts as usize {
-                *slot = vec![None; parts as usize];
-            }
-            slot[part as usize] = Some(bytes);
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
-        }
-        // ★ A FINE RECORD'S PART (ruling B87): the shard's answer to the viewers' views, one level a record, held whole
-        // in the realm's cache for every session whose distance reads it. The record's level is read off its first
-        // part's own label (the levels' record's form and first level: never a height); a part out of order, past its
-        // count, for a realm with no head, or from another node is a stray.
-        Ok(BulkMsg::FineTilePart {
-            realm: named,
-            level: fine_level,
-            face,
-            tx,
-            ty,
-            part,
-            parts,
-            bytes: piece,
-        }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from || parts == 0 || part >= parts {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            let tile = (fine_level, face, tx, ty);
-            let assembling = cache.fine_assembling.entry(tile).or_default();
-            if assembling.parts.len() != parts as usize || part == 0 {
-                // A record's first part, or another cut: the record starts over.
-                *assembling = FineAssembling {
-                    level: None,
-                    parts: vec![None; parts as usize],
-                };
-            }
-            if part == 0 {
-                assembling.level = vd_terrain::fine::tile::range_label(&piece).map(|(lo, _)| lo);
-            }
-            assembling.parts[part as usize] = Some(bytes);
-            let whole = assembling.parts.iter().all(Option::is_some);
-            if let (true, Some(level)) = (whole, assembling.level) {
-                let done = std::mem::take(&mut assembling.parts);
-                cache.fine_assembling.remove(&tile);
-                cache
-                    .fine
-                    .insert((tile, level), done.into_iter().flatten().collect());
-                cache.fine_read.entry(tile).or_insert(now);
-            }
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
-        }
-        // ★ A PLANTS PIECE'S PART (B386–B391): joined by its tile and kind; a piece whole is held for every session.
-        Ok(BulkMsg::PlantsPart {
-            realm: named,
-            face,
-            tx,
-            ty,
-            piece,
-            part,
-            parts,
-            ..
-        }) if named == realm => {
-            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
-                stats.artifact_parts_stray += 1;
-                return;
-            };
-            if cache.shard != from || parts == 0 || part >= parts {
-                stats.artifact_parts_stray += 1;
-                return;
-            }
-            let key = (face, tx, ty, piece);
-            let assembling = cache.plants_assembling.entry(key).or_default();
-            if assembling.len() != parts as usize || part == 0 {
-                *assembling = vec![None; parts as usize];
-            }
-            assembling[part as usize] = Some(bytes);
-            if assembling.iter().all(Option::is_some) {
-                let done = std::mem::take(assembling);
-                cache.plants_assembling.remove(&key);
-                cache
-                    .plants
-                    .insert(key, done.into_iter().flatten().collect());
-                let tile = (vd_terrain::fine::level::FineLevel::L2.id(), face, tx, ty);
-                cache.fine_read.entry(tile).or_insert(now);
-                tracing::info!(?realm, piece = ?key, "a plants piece whole in the gateway's cache (B386–B391)");
-            }
-            cache.last_part_at = now;
-            stats.artifact_parts_cached += 1;
-        }
-        // ★ THE WEATHER'S STATEMENT (ruling B147 WA1): kept apart from the artifact, newest per realm (`weather.rs`).
-        Ok(BulkMsg::WeatherStatement(statement)) if statement.realm == realm => {
-            super::weather::cache_statement(from, &statement, bytes, sessions, stats);
-        }
-        _ => stats.artifact_parts_stray += 1,
+    } else {
+        let held = sessions.artifacts.get_mut(&realm);
+        let held = held.filter(|held| held.shard == from);
+        held.map_or(Landed::Stray, |held| held.lands(&part, message, now))
+    };
+    match landed {
+        Landed::Kept => stats.artifact_parts_cached += 1,
+        Landed::Unread => stats.artifact_parts_unread += 1,
+        Landed::Stray => stats.artifact_parts_stray += 1,
     }
 }
 
@@ -951,110 +807,23 @@ pub(crate) fn landing_view(
     })
 }
 
-/// ★ THE VIEWS A SESSION STATES OF A DRAWN REALM THIS BEAT: its own ([`session_view`]) first, then the views ahead with its
-/// speed ([`lead_views`]) one `step_m` apart where the realm's fine levels name tiles (`None`: no views ahead), then the landing
-/// view where its straight line meets the ground (radius `ground_r`, [`landing_view`]); none until its own view stands.
+/// ★ THE VIEWS OF A SESSION OF A DRAWN REALM NOW: its own ([`session_view`]) first, then the views ahead with its speed
+/// ([`lead_views`]), one least reach of the fine places apart so that they meet along the eye's line (none where no
+/// fine level names a tile), then the landing view where its straight line meets the highest ground ([`landing_view`]);
+/// none until its own view stands.
 pub(crate) fn session_views(
     session: &Session,
     realm: RealmId,
     lead: super::FineLead,
-    (step_m, ground_r): (Option<f64>, Option<f64>),
+    rules: &PlaceRules,
 ) -> Vec<ArtifactView> {
     session_view(session, realm).map_or_else(Vec::new, |view| {
         let vel = session_motion(session, realm);
-        let ahead = step_m.map_or_else(Vec::new, |step| lead_views(view, vel, lead, step));
-        let landing = ground_r.and_then(|r| landing_view(view, vel, lead, r));
+        let step_m = rules.least_reach_m(view.radial_m);
+        let ahead = step_m.map_or_else(Vec::new, |step_m| lead_views(view, vel, lead, step_m));
+        let landing = landing_view(view, vel, lead, rules.highest_m());
         std::iter::once(view).chain(ahead).chain(landing).collect()
     })
-}
-
-/// ★ EVERY SESSION'S VIEWS OF EVERY DRAWN REALM WHOSE ARTIFACT IS HELD AT ITS STATED DIGEST, THIS BEAT ([`session_views`]):
-/// the views ahead one least fine reach apart, read off the realm's look and the head's band.
-///
-/// ★ EACH SESSION'S OWN GROUNDS, as its client was told them ([`crate::scene::SentScene::grounds`]; F8-15c). Before,
-/// each session went through every ground that any session draws, composed the look from every window and built the
-/// terrain's body from it, three times.
-fn beat_views(
-    config: &GatewayConfig,
-    sessions: &GatewaySessions,
-) -> BTreeMap<(vd_core::SessionId, RealmId), Vec<ArtifactView>> {
-    let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
-    let mut out = BTreeMap::new();
-    for (sid, session) in &sessions.by_session {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
-            continue;
-        }
-        for ground in session.scene.grounds() {
-            let Some(cache) = held_at(&sessions.artifacts, ground) else {
-                continue;
-            };
-            let body = cache.body();
-            let step_m = session_view(session, ground.realm).and_then(|view| {
-                vd_terrain::artifact::fine_reach_least_of_head(
-                    body?,
-                    cache.band,
-                    view.radial_m,
-                    pixel_rad,
-                )
-            });
-            // (The ground's highest: a straight line meets it first.)
-            let ground_r = body.map(|b| b.radius_m() + f64::from(cache.band.1));
-            let views = session_views(session, ground.realm, config.fine_lead, (step_m, ground_r));
-            if !views.is_empty() {
-                out.insert((*sid, ground.realm), views);
-            }
-        }
-    }
-    out
-}
-
-/// The gateway's copy of a ground that a client knows, where it is the one that the look names.
-fn held_at<'a>(
-    artifacts: &'a BTreeMap<RealmId, GatewayArtifact>,
-    ground: &Ground,
-) -> Option<&'a GatewayArtifact> {
-    let held = artifacts.get(&ground.realm);
-    held.filter(|cache| cache.digest == ground.digest)
-}
-
-/// The tiles a view reaches on a body, by the terrain crate's own rule: THE WHOLE TILE RING
-/// (`vd_terrain::artifact::tile_ring_m`), the finest tile-reading rung's ask ring with no horizon.
-///
-/// ★ THE WHOLE RING, NEVER THE HORIZON (2026-10-01): the client's ladder reads its horizon over the
-/// SOLVED ground under the eye, and the gateway relays the tiles undecoded, so it cannot read that
-/// ground. A horizon read over the radius stood short of the client's wherever the solved ground lay
-/// far under it — MEASURED on the shard's own copy of the rule at the picture gate's seam stand: 6
-/// tiles named, 8 more waited on. The whole ring holds every reach over any ground, so a session is
-/// served every cached tile it can ask; the shard, which holds the ground, ships the exact set.
-///
-/// ★ `pub(crate)` FOR THE PEBBLE (2026-09-21). A body the bag's charter builds always HAS a macro
-/// lattice, because the divisor rule and `BodyDefinition::from_seed` read the same cell count: the
-/// only body without one is the pebble, which `from_seed` refuses. So the no-lattice arm cannot be
-/// driven through a look bag, and the gateway's unit test calls this with a REAL body the terrain
-/// crate strips the lattice off (`BodyDefinition::without_macro_lattice`, which that crate states
-/// for exactly this). Example: a 5 km rock a pilot flies past states a surface and a charter, and
-/// the gateway hands her no tiles for it — it draws from its own recipe.
-pub(crate) fn tiles_in_reach(
-    body: &vd_terrain::BodyDefinition,
-    levels: u32,
-    view: ArtifactView,
-) -> Vec<(u8, u32, u32)> {
-    let Some(lattice) = body.macro_lattice() else {
-        return Vec::new();
-    };
-    // ★ THE SAME FLOOR THE CLIENT ASKS AT (ruling W17): the finest tile-reading rung's handover
-    // step, octaves and field together.
-    let rung = vd_terrain::artifact::tile_rung(&lattice, levels, body.ladder().rungs - 1);
-    let step_m =
-        body.step_bound_m(rung) + vd_terrain::artifact::field_step_m(body, &lattice, levels, rung);
-    let ring_m = vd_terrain::artifact::tile_ring_m(
-        &lattice,
-        levels,
-        body.ladder().rungs - 1,
-        vd_core::geometry::drawable_theta_min_rad(),
-        step_m,
-    );
-    vd_terrain::artifact::tiles_within(&lattice, view.dir, ring_m)
 }
 
 /// ★ THE ARTIFACTS THE PICTURES NAME: for every Active session's picture, the digest that the look of each realm
@@ -1083,25 +852,8 @@ pub(crate) fn drawn_artifacts(sessions: &GatewaySessions) -> BTreeMap<RealmId, [
     out
 }
 
-/// Keep with each cached ground the look that states its terrain's body, from whichever client was told one
-/// ([`GatewayArtifact::body`]).
-pub(crate) fn learn_the_bodies(sessions: &mut GatewaySessions) {
-    let GatewaySessions {
-        by_session,
-        artifacts,
-        ..
-    } = sessions;
-    let told = by_session.values().flat_map(|s| s.scene.grounds());
-    for ground in told.filter(|ground| ground.look.body().is_some()) {
-        let cache = artifacts.get_mut(&ground.realm);
-        if let Some(cache) = cache.filter(|cache| cache.digest == ground.digest) {
-            cache.stated = Some(Arc::clone(&ground.look));
-        }
-    }
-}
-
-/// ★ THE BEAT: ask for what is not held, forget what nobody draws, serve what is whole.
-pub(crate) fn serve_artifacts(
+/// ★ THE BEAT: forget what nobody draws, ask for what is not held.
+pub(crate) fn ask_for_artifacts(
     config: &GatewayConfig,
     clock: &ClockSample,
     drawn: &BTreeMap<RealmId, [u64; 2]>,
@@ -1118,50 +870,27 @@ pub(crate) fn serve_artifacts(
     sessions
         .artifact_wants
         .retain(|realm, _| drawn.contains_key(realm));
-    // The older statements nobody is served from any more go.
-    for (realm, cache) in &mut sessions.artifacts {
-        cache.prune(*realm, &sessions.by_session);
-    }
-    for session in sessions.by_session.values_mut() {
-        session
-            .artifact_parts_sent
-            .retain(|realm, _| drawn.contains_key(realm));
-        session
-            .artifact_pass
-            .retain(|realm, _| drawn.contains_key(realm));
-        session
-            .artifact_tiles_sent
-            .retain(|realm, _| drawn.contains_key(realm));
-        session
-            .artifact_tile_parts
-            .retain(|(realm, _), _| drawn.contains_key(realm));
-        // ★ THE EYE IS READ AGAIN for the next beat (ruling B88), off the next frame that holds the avatar.
-        if matches!(session.phase, SessionPhase::Active { .. }) {
-            session.eye.wanted = true;
-        }
-    }
-    // The wants: a realm whose artifact is not held at the stated digest — or whose statement is
-    // arriving with nothing landing for a beat (a stalled answer) — is asked for, once a beat at
-    // most, from the shard the directory names for it; a realm without a resolved head waits for the
-    // head poll on this same beat.
+    // The wants: a realm whose artifact is not held at the stated digest — or whose statement arrives with nothing
+    // landing for a beat (a stalled answer), or that is held from another node than the one that the directory names
+    // now (a shard that ended, and another one took its realm over) — is asked for, once a beat at most, from the shard
+    // the directory names for it; a realm without a resolved head waits for the head poll on this same beat.
     let cadence = super::config::window_keepalive_cadence(config);
+    let is_quiet = |at: TickId| clock.local_tick.0.saturating_sub(at.0) >= cadence;
     for (realm, digest) in drawn {
-        let held = sessions.artifacts.get(realm).is_some_and(|a| {
-            a.digest == *digest
-                && (a.arriving.is_none()
-                    || clock.local_tick.0.saturating_sub(a.last_part_at.0) < cadence)
-        });
-        if held {
+        let holder = sessions.realm_heads.get(realm).copied();
+        let cache = sessions.artifacts.get(realm);
+        let is_held = |cache: &GatewayArtifact| {
+            let stalls = cache.arriving.as_ref().is_some_and(|a| is_quiet(a.at));
+            (cache.digest == *digest) & holder.is_none_or(|holder| holder == cache.shard) & !stalls
+        };
+        if cache.is_some_and(is_held) {
             continue;
         }
-        let asked_recently = sessions
-            .artifact_wants
-            .get(realm)
-            .is_some_and(|at| clock.local_tick.0.saturating_sub(at.0) < cadence);
-        if asked_recently {
+        let asked = sessions.artifact_wants.get(realm);
+        if asked.is_some_and(|want| !is_quiet(want.at)) {
             continue;
         }
-        let Some(shard) = sessions.realm_heads.get(realm).copied() else {
+        let Some(shard) = holder else {
             stats.artifact_wants_unresolved += 1;
             continue;
         };
@@ -1181,402 +910,12 @@ pub(crate) fn serve_artifacts(
                 view: None,
             },
         );
-        sessions
-            .artifact_wants
-            .insert(*realm, TickId(clock.local_tick.0));
-        stats.artifact_wants_sent += 1;
-    }
-    // ★ THE VIEWERS' TILE WANTS (the one tile path): for every session and every drawn realm
-    // whose head is cached, the session's view of the realm goes to the realm's shard once a
-    // beat; the shard answers the tiles the view reaches, each once per gateway.
-    // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): each session's own view, then its views ahead ([`beat_views`]) — the
-    // same views name what the shard answers, what this gateway keeps and what it serves the session.
-    learn_the_bodies(sessions);
-    let seen_by = beat_views(config, sessions);
-    let mut views: Vec<(NodeId, RealmId, [u64; 2], ArtifactView)> = Vec::new();
-    for ((_, realm), seen) in &seen_by {
-        let (Some(cache), Some(digest)) = (sessions.artifacts.get(realm), drawn.get(realm)) else {
-            continue;
-        };
-        for view in seen {
-            views.push((cache.shard, *realm, *digest, *view));
-        }
-    }
-    for (shard, realm, digest, view) in views {
-        push_to_shard(
-            outbox,
+        let want = HeadWant {
+            at: clock.local_tick,
             shard,
-            MsgClass::Control,
-            &GatewayToShard::ArtifactWant {
-                realm,
-                digest,
-                view: Some(view),
-            },
-        );
+            digest: *digest,
+        };
+        sessions.artifact_wants.insert(*realm, want);
         stats.artifact_wants_sent += 1;
     }
-    // ★ THE FINE LEVELS EACH VIEW READS (ruling B87), by the one call the realm's shard names its answers by — for every
-    // session and drawn realm whose view went to the shard this beat; a tile no view reads any more leaves the realm's
-    // cache (the shard lets it go from its record by the same views).
-    let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
-    let mut fine_needs: BTreeMap<(vd_core::SessionId, RealmId), Vec<(FineTile, u8)>> =
-        BTreeMap::new();
-    // ★ The 16 m tiles each session's views stand within the standing trees' reach of (the plants' design §5), by the one call
-    // the shard sends them by ([`vd_terrain::artifact::trees_within_of_head`]).
-    let mut trees_near: BTreeMap<(vd_core::SessionId, RealmId), TileSet> = BTreeMap::new();
-    for (sid, session) in &sessions.by_session {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
-            continue;
-        }
-        for ground in session.scene.grounds() {
-            let Some(cache) = held_at(&sessions.artifacts, ground) else {
-                continue;
-            };
-            let realm = &ground.realm;
-            if let Some(seen) = seen_by.get(&(*sid, *realm))
-                && let Some(body) = cache.body()
-            {
-                // Each fine level by the one call, in the shard's own order (`vd_bins::fine_source`, ruling B95): the
-                // 128 m tiles nearest first, then the 16 m tiles nearest first — the coarser level first (the way-in
-                // design §4.1). ★ THE WHOLE 128 m RING BEFORE THE 16 m LEVEL (the speed work, 2026-10-21): the 128 m
-                // tiles stand under every rung from 7 up, the mid and far ground, where a missing tile leaves the rough
-                // 8 km ground and its steps; a missing 16 m tile leaves the 128 m ground under the near rungs. The
-                // gateway sent the 16 m tiles between the nine nearest 128 m tiles and the rest of the ring: in a fast
-                // flight the 16 m tiles a beat names (90 a stand, ~1.3 new a second for each km/s at 3 km up, 440 KB
-                // each) outgrow the beat's budget from ~8 km/s, and the 128 m ring behind them never came.
-                let of = |view: &ArtifactView,
-                          level: vd_terrain::fine::level::FineLevel|
-                 -> Vec<(FineTile, u8)> {
-                    vd_terrain::artifact::fine_needs_of_head(
-                        level,
-                        body,
-                        cache.band,
-                        view.dir,
-                        view.radial_m,
-                        pixel_rad,
-                    )
-                    .into_iter()
-                    .map(|((f, tx, ty), k)| ((level.id(), f, tx, ty), k))
-                    .collect()
-                };
-                // ★ THE VIEWS LISTED AS THE SHARD LISTS THEM (`vd_sim::stub::fine_ship`, [`merge_needs`]): the session's
-                // own view first, then each view ahead's finer needs after it.
-                let needs = merge_needs(seen.iter().flat_map(|view| {
-                    of(view, vd_terrain::fine::level::FineLevel::L1)
-                        .into_iter()
-                        .chain(of(view, vd_terrain::fine::level::FineLevel::L2))
-                }));
-                let at: Vec<([f64; 3], f64)> = seen.iter().map(|v| (v.dir, v.radial_m)).collect();
-                let near: BTreeSet<(u8, u32, u32)> = needs
-                    .iter()
-                    .filter(|((level, ..), _)| {
-                        *level == vd_terrain::fine::level::FineLevel::L2.id()
-                    })
-                    .map(|((_, f, tx, ty), _)| (*f, *tx, *ty))
-                    .filter(|&tile| {
-                        vd_terrain::artifact::trees_within_of_head(body, cache.band, tile, &at)
-                    })
-                    .collect();
-                trees_near.insert((*sid, *realm), near);
-                fine_needs.insert((*sid, *realm), needs);
-            }
-        }
-    }
-    let mut read: BTreeMap<RealmId, BTreeSet<FineTile>> = BTreeMap::new();
-    for ((_, realm), needs) in &fine_needs {
-        let tiles = needs.iter().map(|(tile, _)| *tile);
-        read.entry(*realm).or_default().extend(tiles);
-    }
-    let hold = super::config::window_tuning(config).hold_ttl_ticks;
-    for (realm, cache) in sessions.artifacts.iter_mut() {
-        cache.let_go(
-            read.entry(*realm).or_default(),
-            TickId(clock.local_tick.0),
-            hold,
-        );
-    }
-    // The serve: each session that draws a realm whose artifact is whole here, and has not stated
-    // it holds it, gets the head then the parts, each once, each drawn realm's tiles and parts in the
-    // picture's order.
-    //
-    // ★ ONE ROOM FOR THE WHOLE SESSION, over every realm that it draws: what its line has room for now
-    // ([`OutboundBox::bulk_room`]; F8-15a, ruling PH83, the step 1 plan's §3.118 item 3 (n)). On a fast line that is
-    // the ruled pace, two and a half megabytes a beat (ruling B86 item 8). MEASURED (2026-10-21, the walker's stand 3.2
-    // km over the home belt): a login is 121 MB of ground, and every tile landed at 44 s; at two megabytes a second it
-    // was 82 s. On a slower line each beat adds what the line carried since the last one, and the rest waits here,
-    // where it can still change its order. A part that starts inside the room still goes whole.
-    let GatewaySessions {
-        by_session,
-        artifacts,
-        ..
-    } = sessions;
-    for (sid, session) in by_session.iter_mut() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
-            continue;
-        }
-        let mut budget = outbox.bulk_room(session.client);
-        if budget == 0 {
-            stats.artifact_serves_held += 1;
-            continue;
-        }
-        // ★ COARSE FIRST, EVERY REALM, THEN THE FINE LEVELS (rulings B86 item 3 and B88): every drawn realm's tiles and its
-        // head and pyramid — the ground every rung stands on, and a far planet's whole look — go before any realm's fine
-        // levels, which only refine that ground. MEASURED before (the walker on the home belt, the first run on one path):
-        // the fine levels went first inside the home planet's turn and took the beat's megabyte for about 30 s, the
-        // pyramid waited, the client built 16 pieces of ground in those 30 s, and the far planets' heads waited 20 s.
-        let grounds: Vec<Ground> = session.scene.grounds().to_vec();
-        for ground in &grounds {
-            let realm = ground.realm;
-            let Some((cache, newest)) = artifacts
-                .get(&realm)
-                .and_then(|cache| Some((cache, cache.newest()?)))
-            else {
-                continue;
-            };
-            // ★ THE TILES WITHIN THIS SESSION'S REACH (the one tile path), each once, in the
-            // beat's budget beside the parts: the view the gateway composed for the session and
-            // the terrain crate's own reach rule pick them out of the realm's cache. Example: a
-            // pilot in orbit over the home planet reaches nine tiles; the gateway hands her as
-            // many as the beat's megabyte holds, and the rest the next beat.
-            if let Some(seen) = seen_by.get(&(*sid, realm))
-                && let Some(body) = cache.body()
-            {
-                let sent = session.artifact_tiles_sent.entry(realm).or_default();
-                // The session's own view first, then the views ahead (ruling B86 item 4), each tile once.
-                let mut named: BTreeSet<(u8, u32, u32)> = BTreeSet::new();
-                let due: Vec<_> = seen
-                    .iter()
-                    .flat_map(|view| tiles_in_reach(body, cache.levels, *view))
-                    .filter(|tile| named.insert(*tile))
-                    .filter(|tile| !sent.contains(tile))
-                    .filter_map(|tile| cache.tile_messages(tile).map(|messages| (tile, messages)))
-                    .collect();
-                for (tile, messages) in due {
-                    if budget == 0 {
-                        break;
-                    }
-                    // ★ The tile's rows, then its rock record's parts (ruling B263), WITHIN THE LINE'S ROOM message by
-                    // message: a deep basin's record is 1.84 MB on the home planet and 3.19 MB on the G1–G5 world, more
-                    // than a whole beat of a slow line. What does not fit goes at the next beat.
-                    let key = (realm, tile);
-                    let mut next = session.artifact_tile_parts.get(&key).copied().unwrap_or(0);
-                    while (next < messages.len()) & (budget > 0) {
-                        push_bulk(
-                            outbox,
-                            session.client,
-                            &ServerControlMsg::ArtifactPart {
-                                bytes: messages[next].clone(),
-                            },
-                        );
-                        stats.artifact_parts_served += 1;
-                        budget = budget.saturating_sub(bulk_weight(messages[next].len()));
-                        next += 1;
-                    }
-                    if next == messages.len() {
-                        sent.insert(tile);
-                        session.artifact_tile_parts.remove(&key);
-                    } else {
-                        session.artifact_tile_parts.insert(key, next);
-                    }
-                }
-            }
-            let client = session.client;
-            let pass = session.artifact_pass.entry(realm);
-            if session.artifact_held.get(&realm) == Some(&cache.digest) {
-                stats.artifact_parts_skipped += 1;
-                // ★ What a newer statement changed goes out behind the artifact held.
-                budget = cache.serve_late(newest, pass.or_default(), budget, &mut |bytes| {
-                    push_bulk(
-                        outbox,
-                        client,
-                        &ServerControlMsg::ArtifactPart {
-                            bytes: bytes.clone(),
-                        },
-                    );
-                    stats.artifact_parts_served += 1;
-                });
-                continue;
-            }
-            // ★ A PASS SERVES ONE STATEMENT, the newest as it begins, to its end: the client takes the parts its head
-            // announced, and what changed since goes out behind them.
-            let on = pass
-                .or_insert(ArtifactPass {
-                    on: newest.0,
-                    ..ArtifactPass::default()
-                })
-                .on;
-            let messages: Vec<&Vec<u8>> = cache
-                .statements
-                .get(&on)
-                .into_iter()
-                .flat_map(Statement::messages)
-                .collect();
-            let total = messages.len() as u32;
-            let mut next = session
-                .artifact_parts_sent
-                .get(&realm)
-                .copied()
-                .unwrap_or(0)
-                .min(total);
-            if next == 0 && budget > 0 {
-                tracing::info!(
-                    realm = %realm,
-                    client = ?session.client,
-                    total,
-                    statement = on,
-                    "the artifact is served to a session that draws the realm"
-                );
-            }
-            while next < total && budget > 0 {
-                let bytes = messages[next as usize];
-                push_bulk(
-                    outbox,
-                    session.client,
-                    &ServerControlMsg::ArtifactPart {
-                        bytes: bytes.clone(),
-                    },
-                );
-                stats.artifact_parts_served += 1;
-                budget = budget.saturating_sub(bulk_weight(bytes.len()));
-                next += 1;
-            }
-            session.artifact_parts_sent.insert(realm, next);
-        }
-        for ground in &grounds {
-            let realm = ground.realm;
-            let Some(cache) = artifacts.get(&realm).filter(|a| a.whole()) else {
-                continue;
-            };
-            // ★ THE FAR LAKES FIRST (ruling B116 part 2, B86's far copies first): once the session holds the realm's
-            // artifact, its far lake list goes out once — before any fine level, to a session that reads it. MEASURED
-            // before (2026-10-19, the rung pictures): served after the fine levels, the list waited while the tiles took
-            // every beat's budget, and until it came rung 13 and up drew no lake at all.
-            // ★ PART BY PART WITHIN THE LINE'S ROOM (2026-12-14, B398's far ground: 5.5 MB): the record's next part is
-            // kept for the next beat.
-            let next = match session.lakes_sent.get(&realm) {
-                Some(&(digest, next)) if digest == cache.digest => next,
-                _ => 0,
-            };
-            if session.negotiated_minor >= LAKES_MINOR
-                && budget > 0
-                && session.artifact_held.get(&realm) == Some(&cache.digest)
-                && let Some(parts) = cache.lakes_whole()
-                && next < parts.len()
-            {
-                let mut k = next;
-                while k < parts.len() && budget > 0 {
-                    let bytes = parts[k];
-                    push_bulk(
-                        outbox,
-                        session.client,
-                        &ServerControlMsg::ArtifactPart {
-                            bytes: bytes.clone(),
-                        },
-                    );
-                    stats.artifact_parts_served += 1;
-                    budget = budget.saturating_sub(bulk_weight(bytes.len()));
-                    k += 1;
-                }
-                session.lakes_sent.insert(realm, (cache.digest, k));
-                if k == parts.len() {
-                    tracing::info!(
-                        realm = %realm,
-                        client = ?session.client,
-                        parts = parts.len(),
-                        "the realm's far record is served to a session whole (ruling B116, B398)"
-                    );
-                }
-            }
-            // ★ THE FINE LEVELS BY THIS SESSION'S OWN DISTANCE (ruling B87), whatever realm it stands in: the nearest tile
-            // first, each tile's levels the session lacks the coarsest first, from the realm's cache, in the beat's
-            // budget ([`serve_fine`]). Only to a session that reads them.
-            if session.negotiated_minor >= FINE_MINOR
-                && let Some(needs) = fine_needs.get(&(*sid, realm))
-            {
-                let named: BTreeSet<FineTile> = needs.iter().map(|(t, _)| *t).collect();
-                let sent = session.fine_sent.entry(realm).or_default();
-                sent.retain(|tile, _| named.contains(tile));
-                let client = session.client;
-                budget = serve_fine(needs, sent, &cache.fine, budget, &mut |bytes| {
-                    push_bulk(
-                        outbox,
-                        client,
-                        &ServerControlMsg::ArtifactPart {
-                            bytes: bytes.to_vec(),
-                        },
-                    );
-                    stats.artifact_parts_served += 1;
-                });
-                // ★ THE PLANTS' PIECES (B386–B391): each 16 m tile's pieces its served level reads — the plane's levels from
-                // it, the plants where it is served whole — from the realm's cache, after the ground's own in the beat.
-                if session.negotiated_minor >= PLANTS_MINOR {
-                    let held: Vec<(FineTile, u8)> = session
-                        .fine_sent
-                        .get(&realm)
-                        .map(|m| m.iter().map(|(t, l)| (*t, *l)).collect())
-                        .unwrap_or_default();
-                    let sent = session.plants_sent.entry(realm).or_default();
-                    sent.retain(|(f, x, y, _), _| {
-                        held.iter()
-                            .any(|((_, hf, hx, hy), _)| (hf, hx, hy) == (f, x, y))
-                    });
-                    let near = trees_near.get(&(*sid, realm)).cloned().unwrap_or_default();
-                    budget =
-                        serve_plants(&held, (sent, &near), &cache.plants, budget, &mut |bytes| {
-                            push_bulk(
-                                outbox,
-                                client,
-                                &ServerControlMsg::ArtifactPart {
-                                    bytes: bytes.to_vec(),
-                                },
-                            );
-                            stats.artifact_parts_served += 1;
-                        });
-                }
-            }
-        }
-    }
-}
-
-/// ★ THE PLANTS' PIECES A SESSION TAKES (B386–B391): for each 16 m tile it holds at level `h` (its fine records
-/// served), every cached piece of that tile it was not sent whole — a plane level `k ≥ h`, the plants where `h` is 0 or
-/// `near` holds it — PART BY PART in the beat's budget, a piece's next part kept for the next beat (a forested tile's
-/// plants piece is 4.4 MB, MEASURED 2026-12-12).
-pub(crate) fn serve_plants(
-    held: &[(FineTile, u8)],
-    (sent, near): (&mut BTreeMap<PlantsPiece, usize>, &TileSet),
-    plants: &BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
-    mut budget: usize,
-    send: &mut dyn FnMut(&[u8]),
-) -> usize {
-    for &((level, face, tx, ty), h) in held {
-        if level != vd_terrain::fine::level::FineLevel::L2.id() {
-            continue;
-        }
-        for (key, record) in plants.range((face, tx, ty, 0)..=(face, tx, ty, u8::MAX)) {
-            let kind = key.3;
-            let wanted = if kind == vd_terrain::plants::record::PLANTS_PIECE
-                || kind == vd_terrain::plants::record::ROCKS_PIECE
-            {
-                // (Its standing trees where the tile is served whole, or a view stands within their reach of it.)
-                h == 0 || near.contains(&(face, tx, ty))
-            } else {
-                kind >= h
-            };
-            let next = sent.entry(*key).or_insert(0);
-            if !wanted || *next >= record.len() {
-                continue;
-            }
-            while *next < record.len() {
-                if budget == 0 {
-                    return 0;
-                }
-                send(&record[*next]);
-                budget = budget.saturating_sub(bulk_weight(record[*next].len()));
-                *next += 1;
-            }
-            tracing::info!(piece = ?key, held = h, "a plants piece served to a session (B386–B391)");
-        }
-    }
-    budget
 }

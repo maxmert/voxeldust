@@ -26,6 +26,7 @@ use vd_sim::io::LifeDraw;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
 use vd_wire::seams::transfer_control::TransferControlAck;
+use vd_wire::session_flow::CopyStatement;
 
 /// The WRITE-plane route a session's input follows (authority + the transfer cut).
 ///
@@ -385,7 +386,7 @@ pub(crate) struct SessionEye {
     /// ★ The avatar's velocity in that realm's frame, metres a second, as the same frame states it (ruling B86 item 4:
     /// the tiles are sent ahead with the speed; SL7: the realm authors it); zero where it states none.
     pub(crate) vel: [f64; 3],
-    /// Whether the next frame that holds the avatar is read (set once a beat by the artifact serve).
+    /// Whether the next frame that holds the avatar is read (set once a beat, at the session's turn at the ground).
     pub(crate) wanted: bool,
 }
 
@@ -439,47 +440,11 @@ pub(crate) struct Session {
     ///
     /// Reset to zero when the sky's generation changes, because a new sky is a new transfer.
     pub(crate) sky_parts_sent: u32,
-    /// ★ THE ARTIFACTS THIS SESSION HOLDS (slice 8c stage C4c): per realm, the digest the client
-    /// last stated it holds the head and pyramid at — the sky's `sky_held` for a planet's far
-    /// shape. Nothing reads it yet: the parts a shard ships to a NAMED session are relayed as they
-    /// come (the shard paces them once per session), and the window-holder path that would pace
-    /// against this mark is owed with the far view.
-    pub(crate) artifact_held: std::collections::BTreeMap<vd_core::pose::RealmId, [u64; 2]>,
-    /// ★ THE FAR RECORD SENT (ruling B116 part 2; B398's far ground): per realm, the digest of the artifact whose far record this
-    /// session is served and the next part to send — once a session holds the artifact the record goes out once, part by part
-    /// in the beats' budget (whole past its last part).
-    pub(crate) lakes_sent: std::collections::BTreeMap<vd_core::pose::RealmId, ([u64; 2], usize)>,
-    /// ★ THE PLANTS' PIECES THIS SESSION WAS SERVED per realm (rulings B386–B391): each 16 m tile's pieces, by kind, with the
-    /// next part to send (a piece whole past its parts) — a piece goes out part by part over the beats, in their budget.
-    pub(crate) plants_sent: std::collections::BTreeMap<
-        vd_core::pose::RealmId,
-        std::collections::BTreeMap<super::artifact::PlantsPiece, usize>,
-    >,
-    /// ★ HOW FAR THROUGH EACH REALM'S ARTIFACT THIS SESSION HAS BEEN SERVED (the far-view ship):
-    /// zero is nothing, one is the head, one plus `k` is `k` pyramid parts — the sky's
-    /// `sky_parts_sent` per realm. Reset when the realm's artifact changes.
-    pub(crate) artifact_parts_sent: std::collections::BTreeMap<vd_core::pose::RealmId, u32>,
-    /// ★ WHICH OF A REALM'S STATEMENTS THIS SESSION IS SERVED (2026-12-22): the realm's climate record and far shares may land
-    /// after the artifact, and what changed goes out behind it; evicted with the realm.
-    pub(crate) artifact_pass:
-        std::collections::BTreeMap<vd_core::pose::RealmId, super::artifact::ArtifactPass>,
-    /// ★ THE TILES THIS SESSION WAS SERVED per realm (the one tile path, 2026-09-20): each tile
-    /// once, of those within the session's own reach of the realm; evicted with the realm.
-    pub(crate) artifact_tiles_sent: std::collections::BTreeMap<
-        vd_core::pose::RealmId,
-        std::collections::BTreeSet<(u8, u32, u32)>,
-    >,
-    /// ★ A TILE PART-SERVED (ruling B263): how many of a tile's messages (its rows, then its rock record's parts) this session
-    /// was served so far, by realm and tile — a tile's parts are paced by the beat's budget like any other bytes, the rest
-    /// next beat; the tile joins `artifact_tiles_sent` with its last part. Cleared wherever `artifact_tiles_sent` is.
-    pub(crate) artifact_tile_parts:
-        std::collections::BTreeMap<(vd_core::pose::RealmId, (u8, u32, u32)), usize>,
-    /// ★ THE FINE LEVELS THIS SESSION WAS SERVED per realm (ruling B87): each tile's finest level, served coarse first
-    /// from the realm's cache by the session's own distance, whatever realm it stands in; evicted with the realm.
-    pub(crate) fine_sent: std::collections::BTreeMap<
-        vd_core::pose::RealmId,
-        std::collections::BTreeMap<super::artifact::FineTile, u8>,
-    >,
+    /// ★ WHAT THIS SESSION'S CLIENT HAS OF EACH DRAWN REALM'S GROUND, and how far it was served (F8-15d;
+    /// [`super::ground::SessionGround`]). A record leaves with its realm.
+    pub(crate) ground: BTreeMap<RealmId, super::ground::SessionGround>,
+    /// The session's turn at the ground, while it stands in [`GatewaySessions::ground_queue`].
+    pub(crate) ground_turn: Option<super::ground::GroundTurn>,
     /// ★ THE EYE IN THE REALM THIS SESSION STANDS IN (ruling B88): the avatar and where the realm's own snapshot
     /// last put it ([`SessionEye`]) — what the ground's pieces of that realm are chosen from, by the same call as every
     /// other realm's.
@@ -711,8 +676,16 @@ pub struct GatewaySessions {
     /// opaque bytes cached from the realm's shard and served per session; forgotten when no
     /// session draws the realm.
     pub(crate) artifacts: BTreeMap<RealmId, super::artifact::GatewayArtifact>,
-    /// When each realm's artifact was last asked for, so a want goes out once a beat at most.
-    pub(crate) artifact_wants: BTreeMap<RealmId, vd_core::TickId>,
+    /// The want of each drawn realm's artifact that stands: a want goes out once a beat at most, and only its answer
+    /// opens a copy.
+    pub(crate) artifact_wants: BTreeMap<RealmId, super::artifact::HeadWant>,
+    /// The number of the last copy of a ground that this gateway opened ([`GatewaySessions::next_copy`]).
+    pub(crate) artifact_lives: u64,
+    /// ★ THE SESSIONS WHOSE TURN AT THE GROUND IS NOT DONE, the oldest first (F8-15d;
+    /// [`super::ground::serve_grounds`]). Each stands here once at most, while it has a [`Session::ground_turn`].
+    pub(crate) ground_queue: VecDeque<SessionId>,
+    /// The drawn ground whose holder was asked for again last; the next beat goes on after it.
+    pub(crate) holder_asked: Option<RealmId>,
     /// ★ THE WEATHER'S NEWEST STATEMENT per drawn realm with air (ruling B147 WA1; `weather.rs`).
     pub(crate) weather: BTreeMap<RealmId, super::weather::GatewayWeather>,
     /// ★ THE STATEMENT EACH SESSION WAS LAST SENT per realm: its generation and step.
@@ -754,6 +727,26 @@ pub(crate) struct HomeWait {
 }
 
 impl GatewaySessions {
+    /// ★ THE BOOK OF A LIFE whose draw is `life`: the copies of the grounds that this life opens have numbers that no
+    /// earlier life gave (F8-15d; as [`SessionMint`]). The numbers go up from the first one of a stream that the draw
+    /// seeds, so two lives' numbers meet by chance alone.
+    ///
+    /// **Example.** The gateway's computer restarts, and the pilots over the home planet are back after a second. The
+    /// planet's computer still remembers what it sent to the first life's copy. The new copy has another number, so the
+    /// whole ground goes to it.
+    pub(crate) fn of(life: LifeDraw) -> GatewaySessions {
+        GatewaySessions {
+            artifact_lives: SplitMix64::new(life.0).next_u64() % CopyStatement::NUMBERS,
+            ..GatewaySessions::default()
+        }
+    }
+
+    /// The number of the next copy of a ground that this gateway opens.
+    pub(crate) fn next_copy(&mut self) -> u64 {
+        self.artifact_lives = (self.artifact_lives + 1) % CopyStatement::NUMBERS;
+        self.artifact_lives
+    }
+
     /// THE WINDOW LANE's gauge for the admin surface: how many windows this gateway holds open.
     #[must_use]
     pub fn windows_open_count(&self) -> usize {

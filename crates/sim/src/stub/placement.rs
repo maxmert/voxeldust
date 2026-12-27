@@ -66,6 +66,7 @@ pub(crate) fn author_placements(
     (field, turn, level, ground, coming, medium): RealmFacts,
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause.
     pause: Res<crate::stub::pause::RealmPause>,
+    mut stats: ResMut<StubStats>,
 ) {
     // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). ★ F8-3 (§3.92 item 3 (e)): a paused
     // realm steps no child, and the book's clock follows the universe's, so at the resume each child takes one step a
@@ -81,6 +82,7 @@ pub(crate) fn author_placements(
             &mut standing,
             (&field, &turn, &level, &ground, &coming, &medium),
         );
+        stats.ground_waits += driven.integrator_book().waited_last();
     }
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
@@ -126,6 +128,7 @@ pub(crate) fn step_children(
         (
             config.tick_dt_s * config.time_multiplier,
             1.0 / config.tick_dt_s,
+            u64::from(super::placement_window_ticks(config)),
         ),
         // ★ THE REALM HOLDS GROUND where its ground is here or comes (the track's decision after PH22): while it comes, an
         // entry that only its facts or a nought drive opened is not stepped, as over ground that is not final.
@@ -232,10 +235,11 @@ fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     }
 }
 
-/// ★ WHAT IS UNDER A DRIVEN CHILD, for the one law (ruling B143): its floor on this realm's ground — the floor the stand
-/// would stand it on ([`crate::stub::stand::floor_of`], the ONE rule) as a function of its place, at its own facing, with
-/// the grip the ground states (ruling B144 item 2 as the cure amends it; the cure of S1.6's downhill defect, part D: the
-/// hulls share the walker's floor step). Open space where it has no berth here or the realm holds no ground.
+/// ★ WHAT IS UNDER A DRIVEN CHILD, for the one law (ruling B143): its floor on this realm's ground — the floor the
+/// stand would stand it on ([`crate::stub::stand::floor_of`], the ONE rule) as a function of its place, at its own
+/// facing, with the grip the ground states (ruling B144 item 2 as the cure amends it; the cure of S1.6's downhill
+/// defect, part D: the hulls share the walker's floor step). Open space where it has no berth here or the realm holds
+/// no ground. ★ The child says where it is and where it will be ([`crate::stub::stand::tread_path`]).
 fn place_of<'g>(
     regions: &RealmRegions,
     ground: Option<&'g dyn crate::stub::stand::Ground>,
@@ -245,19 +249,19 @@ fn place_of<'g>(
     let Some(parked) = regions.parked_at(child) else {
         return crate::stub::drive::Place::OPEN;
     };
+    let reach_m = parked.shape.circumscribed_extent();
     let floor = ground.map(|ground| {
+        crate::stub::stand::tread_path(ground, state.metres(), state.vel_mps(), reach_m);
         Box::new(crate::stub::stand::BodyFloor {
             ground,
             shape: parked.shape,
             facing: Some(state.orient()),
             clearance_m: crate::stub::stand::STAND_CLEARANCE_M,
             friction: true,
+            comes: std::cell::Cell::default(),
         }) as Box<dyn vd_core::law::ContactFloor + 'g>
     });
-    crate::stub::drive::Place {
-        floor,
-        reach_m: parked.shape.circumscribed_extent(),
-    }
+    crate::stub::drive::Place { floor, reach_m }
 }
 
 /// The anchors the writer authors for. Deterministic (forest order, then the held set), deduped.
@@ -312,9 +316,10 @@ pub(crate) fn placement_row(
     (facing, lift): (DQuat, DVec3),
     secs: f64,
 ) -> FramePlacement {
-    if let Some(state) = driven.motion_of(r.realm) {
-        // Where the physics pass just put it. The row keeps its form: the cell anchor is the child's berth cell, and
-        // the offset carries the travel from it (the tiered place less that cell, S1.4).
+    if let Some(state) = driven.written_motion(r.realm) {
+        // Where the physics pass just put it; ★ a child that waits for its ground, where its own speed takes it
+        // (F8-15d, rule W). The row keeps its form: the cell anchor is the child's berth cell, and the offset carries
+        // the travel from it (the tiered place less that cell, S1.4).
         let anchor = r.center.in_parents_frame().cell();
         return FramePlacement {
             origin_cell: anchor,

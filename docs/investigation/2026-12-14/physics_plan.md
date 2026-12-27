@@ -660,6 +660,18 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   (PH83); NEXT: F8-15d (the step 1 plan's §3.122). ★ PH85 (2026-12-23, "Merge now (Recommended)"): THE SECOND MOVE ONTO
   THE NEW `perf` (`555872a9`), one merge with three conflicts, COMMITTED AND PUSHED on PH85's word (§3.121); F8-15d
   ports onto it first.
+- ★ PH83's BUILD, F8-15d (the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's word): a planet's
+  ground is served by the places where players stand and no more by each player ((nnnnnnnnnn) CURED: 1 000 players round
+  one landing field cost the gateway 0.17 ms a tick, where a tick of the beat cost 1.1 s before). Older defects of the
+  ground are cured with it ((aaaaaaaaaaa) to (ggggggggggg), (nnnnnnnnnnn) to (uuuuuuuuuuu)), and RULE W: a body waits
+  for its own ground while it is on its way out of the store. One question to the owner (SL6), ★ ANSWERED YES BY PH86:
+  the gateway's statement of its own copy, in the message that states a view. NEXT: F8-15e, the picture's chain.
+- ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable"; then "Yes to
+  all (Recommended)"): the list of the repairs goes on whole, and it is not closed after stage 4 of F8-17b (the track's
+  reading, NOT RULED); the condition on every repair: extremely robust and scalable. SL6 YES for the gateway's statement
+  of its own copy of a ground (F8-15d, as built). A figure disappears when the pictures of its realm leave it out for
+  five seconds (F8-16's B-1 and B-2). F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED. NEXT: F8-17
+  (F8-17a's close, then F8-17b's stages), then the close.
 
 ### 4.2 Fixes beside the steps (each built when its code is open)
 
@@ -924,6 +936,12 @@ These are not the physics track's code. They are listed so that nothing is lost:
    passes ((mmmmmmmmmm) and (bbbbbbbb); (bbbbbbb) amended; (nnnnnnnnnn) to (ssssssssss) registered). NEXT: F8-15d.
    ★ PH84 ("Commit and push all at once"): the six parts F8-9b to F8-15c COMMITTED and PUSHED.
    ★ PH85 ("Merge now (Recommended)"): the new `perf` merged into the track's branch, COMMITTED and PUSHED.
+   ★ PH83's BUILD, F8-15d (the step 1 plan's §3.122; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the ground for
+   a crowd ((nnnnnnnnnn), (aaaaaaaaaaa) to (ggggggggggg) and (nnnnnnnnnnn) to (uuuuuuuuuuu) cured; (uuuuuuuuuu) to
+   (zzzzzzzzzz), (hhhhhhhhhhh) to (mmmmmmmmmmm), (vvvvvvvvvvv), (wwwwwwwwwww) and (gggggggggggg) registered). NEXT:
+   F8-15e.
+   ★ PH86 ("Yes to all (Recommended)"): F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED; the repairs go
+   on whole, extremely robust and scalable.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,
    (g) to (k) read, and F1b's real restart of a shard from its file.
 6. The owed runs (on the owner's word): B142's gates, HR5's coverage, the cluster gates.

@@ -585,9 +585,11 @@ fn tiers_of(kind: NodeKind) -> Vec<(&'static str, bool, CopyNow)> {
                 .0
                 .insert(shell(n), copy_at(OUTSIDE_M, free, GENESIS_STAY));
         }
-        owned
-            .1
-            .rest(shell(5), copy_at(DVec3::ONE, free, GENESIS_STAY), vec![1]);
+        owned.1.rest(
+            shell(5),
+            copy_at(DVec3::ONE, free, GENESIS_STAY),
+            first_ground([1]),
+        );
     }
     tier_steps()
         .into_iter()
@@ -854,9 +856,11 @@ fn burst_run(kind: NodeKind) -> BurstSeen {
                 .insert(shell(n), copy_at(DVec3::ONE, free, GENESIS_STAY));
         }
         for n in 2 * BURST + FREE..2 * BURST + FREE + AT_REST {
-            owned
-                .1
-                .rest(shell(n), copy_at(DVec3::ONE, free, GENESIS_STAY), vec![1]);
+            owned.1.rest(
+                shell(n),
+                copy_at(DVec3::ONE, free, GENESIS_STAY),
+                first_ground([1]),
+            );
         }
     }
     let rest_before = things_at_rest(&rig);

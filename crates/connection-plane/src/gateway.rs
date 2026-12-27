@@ -25,7 +25,8 @@
 //! `routing` the write plane, the read plane and the egress primitives · `client` the client's own
 //! two directions · `shard` what a shard says back · `transfer` the seven-phase transfer-control
 //! consumer · `window_book` the open windows and the index of their places · `window_lane` the window
-//! derivation, admission and composer · `home` the dynamic-home
+//! derivation, admission and composer · `artifact` the realms' grounds, asked for and kept · `ground`
+//! those grounds served by places · `weather` the realms' weather · `home` the dynamic-home
 //! derivation · `directory` the directory replies · `liveness` the self-fence, the retries and the
 //! bounded bootstrap · `register` the world build and the inbound dispatch.
 //!
@@ -36,6 +37,7 @@ mod artifact;
 mod client;
 mod config;
 mod directory;
+mod ground;
 mod home;
 mod liveness;
 mod register;

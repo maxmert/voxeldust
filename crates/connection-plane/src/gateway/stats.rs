@@ -195,14 +195,23 @@ pub struct GatewayStats {
     /// THE FAR-VIEW SHIP: parts refused — no head, the wrong sender, a shape the head did not
     /// announce, a duplicate.
     pub artifact_parts_stray: u64,
+    /// ★ F8-15d: parts of fine tiles that no open place named any more when they came, so nobody reads them: a pilot
+    /// who flew on while the parts were on their way.
+    pub artifact_parts_unread: u64,
     /// THE FAR-VIEW SHIP: parts served to sessions from the cache.
     pub artifact_parts_served: u64,
     /// THE FAR-VIEW SHIP: realms skipped because the session stated it holds their artifact.
     pub artifact_parts_skipped: u64,
     /// THE FAR-VIEW SHIP: artifacts forgotten because no session draws their realm any more.
     pub artifact_caches_evicted: u64,
-    /// ★ THE LINE'S ROOM (F8-15a): beats in which a session's line had no room for the ground, so its serve waited.
+    /// ★ THE LINE'S ROOM (F8-15a): turns at which a session's line had no room for the ground, so its serve waited.
     pub artifact_serves_held: u64,
+    /// ★ THE GROUND'S WORK (F8-15d): the names of places that the serve opened or looked at. A crowd that stands still
+    /// adds none.
+    pub ground_names: u64,
+    /// ★ F8-15d: turns at the ground that came while the session's last one still waited: more names are due than the
+    /// ticks look at. Example: a thousand players log in within a second.
+    pub ground_turns_late: u64,
     /// ★ F8-15a: statements of what a client holds of a realm whose ground this session was not served, or was served
     /// and forgot since. Each one is a word that a realm's departure overtook, and it counts nothing.
     pub held_stated_late: u64,

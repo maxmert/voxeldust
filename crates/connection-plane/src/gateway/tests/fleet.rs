@@ -1,8 +1,14 @@
 //! ★ F8-15c (ruling PH83; the step 1 plan's §3.120): the gateway's own passes with many players — the rig of a fleet,
 //! and the readings of what one tick of the gateway costs with it.
 
+use super::ground::{ground_part, levels_of, plants_part, rows_part};
 use super::*;
+use crate::gateway::artifact::{GatewayArtifact, cache_artifact_part};
+use crate::gateway::ground::{OPEN_STEPS, STEPS_PER_TICK};
 use bevy_ecs::prelude::IntoScheduleConfigs;
+use vd_core::ground_place::{Place, PlaceId};
+use vd_terrain::fine::place::PlaceName;
+use vd_wire::channels::BulkMsg;
 
 /// The shape of a fleet: how many players fly, what each picture shows.
 #[derive(Clone, Copy, Debug)]
@@ -407,74 +413,241 @@ fn a_crowd(n: u64, above_m: f64) -> GatewaySessions {
     sessions
 }
 
-/// ★ G-GROUND-BEAT (F8-15c, ruling PH83; the step 1 plan's §3.120; a reading in a release build on this Mac, not a
-/// gate; its prediction written before its run): one beat of the ground's serve for a crowd on one planet, and the one
-/// call that names the fine tiles of one view, by its height.
-///
-/// `cargo test --release -p vd-connection-plane --lib g_ground_beat -- --ignored --nocapture --test-threads=1`
-#[test]
-#[ignore = "a timing reading: run in a release build on the owner's word"]
-fn g_ground_beat_one_serve_for_a_crowd_on_one_planet() {
-    use vd_terrain::fine::level::FineLevel;
-    let (home, radius_m, band) = CROWDED;
-    let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
-    let sessions = a_crowd(1, 2.0);
-    let ingest = &sessions.windows[&WindowId(1)].ingest;
-    let bag = window::composed_look(home, &[ingest]).expect("a look");
-    let (body_ms, read) = took_ms(|| {
-        let reads = (0..100).map(|_| crate::look::body_of_bag(&bag));
-        reads.collect::<Vec<_>>()
-    });
-    let body = read[0].expect("a body");
-    println!(
-        "G-GROUND-BEAT: the body read off its look {:.4} ms",
-        body_ms / 100.0
-    );
-    for above_m in [2.0, 3.0e3, 5.0e4, 6.0e5, 6.0e6] {
-        for level in [FineLevel::L1, FineLevel::L2] {
-            let dir = crowd_dir(0).to_array();
-            let (ms, named) = took_ms(|| {
-                let calls = (0..20).map(|_| {
-                    let radial_m = radius_m + above_m;
-                    vd_terrain::artifact::fine_needs_of_head(
-                        level, &body, band, dir, radial_m, pixel_rad,
-                    )
-                    .len()
-                });
-                calls.collect::<Vec<_>>()
-            });
-            println!(
-                "  {above_m} m up, level {}: {} tiles named, {:.4} ms a call",
-                level.id(),
-                named[0],
-                ms / 20.0
-            );
+/// Pilot `k` of a crowd at the tick `tick` of the game's twenty a second: where it is and how it moves, 3 km over the
+/// planet at `speed` metres a second, each pilot along its own great circle.
+fn pilot(k: u64, speed: f64, tick: u64) -> (DVec3, DVec3) {
+    let turn = k as f64 * 0.37;
+    let from = DVec3::new(turn.cos(), turn.sin(), (k as f64 * 0.11).sin()).normalize();
+    let along = from.cross(DVec3::new(0.3, -0.2, 1.0)).normalize();
+    let radial_m = CROWDED.1 + 3.0e3;
+    let (sin, cos) = (speed * tick as f64 / 20.0 / radial_m).sin_cos();
+    let at_m = (from * cos + along * sin) * radial_m;
+    (at_m, (along * cos - from * sin) * speed)
+}
+
+/// ★ A CROWD ON ONE PLANET AND ITS PILOTS, tick by tick (F8-15d): the players of [`a_crowd`], and those of them who fly
+/// ([`pilot`]), at the game's twenty ticks a second.
+struct Crowd {
+    config: GatewayConfig,
+    sessions: GatewaySessions,
+    stats: GatewayStats,
+    outbox: OutboundBox,
+    /// The pilots: the player, its great circle, and its speed.
+    pilots: Vec<(u64, u64, f64)>,
+    tick: u64,
+    /// The open places that the planet's computer answered for.
+    answered: BTreeSet<PlaceId>,
+}
+
+/// What the ground's serve did in one tick: its time in milliseconds, the names of the places that it opened, the names
+/// that it looked at, the messages that went to clients, the words to the planet's computer, and the turns that came
+/// while the player's last one still waited.
+#[derive(Clone, Copy, Debug, Default)]
+struct Served {
+    ms: f64,
+    opened: u64,
+    looked: u64,
+    sent: u64,
+    words: u64,
+    late: u64,
+}
+
+impl Crowd {
+    /// `stand` players 2 m over the ground, then `fly` pilots at 1 km/s and `dash` pilots at 8 km/s, all of them new. A
+    /// player's turn comes at each `beat` ticks.
+    fn of((stand, fly, dash): (u64, u64, u64), beat: u64) -> Crowd {
+        let pilots = (0..fly + dash).map(|k| (stand + k, k, if k < fly { 1.0e3 } else { 8.0e3 }));
+        Crowd {
+            config: GatewayConfig {
+                tick_hz: 20,
+                session_recheck_interval: beat,
+                ..config()
+            },
+            sessions: a_crowd(stand + fly + dash, 2.0),
+            stats: GatewayStats::default(),
+            outbox: OutboundBox::default(),
+            pilots: pilots.collect(),
+            tick: 0,
+            answered: BTreeSet::new(),
         }
     }
-    for (n, above_m) in [(1, 2.0), (10, 2.0), (100, 2.0), (1_000, 2.0), (100, 6.0e5)] {
-        let mut sessions = a_crowd(n, above_m);
-        let mut stats = GatewayStats::default();
-        let mut outbox = OutboundBox::default();
-        let mut took = Vec::new();
-        for beat in 1..4 {
-            let clock = ClockSample {
-                local_tick: TickId(25 * beat),
-                universe_tick: UniverseTick(100),
-                epoch: EpochId(1),
-                synced: true,
-            };
-            let (ms, ()) = took_ms(|| {
-                super::super::artifact::serve_artifacts(
-                    &config(),
-                    &clock,
-                    &BTreeMap::from([(home, [1, 2])]),
-                    &mut sessions,
-                    &mut stats,
-                    &mut outbox,
-                );
-            });
-            took.push(ms);
+
+    /// The gateway's copy of the planet's ground.
+    fn copy(&mut self) -> &mut GatewayArtifact {
+        let copy = self.sessions.artifacts.get_mut(&CROWDED.0);
+        copy.expect("the planet's ground")
+    }
+
+    /// How many names the open places hold.
+    fn names(&mut self) -> usize {
+        self.copy()
+            .places
+            .iter()
+            .map(|place| place.tiles.len())
+            .sum()
+    }
+
+    /// One tick: the pilots fly on, the gateway serves, and each client's line takes all that came. Where the ground
+    /// `is_here`, the planet's computer answers at once for every place that opened.
+    fn flies(&mut self, is_here: bool) -> Served {
+        for (player, circle, speed) in &self.pilots {
+            let (at_m, vel) = pilot(*circle, *speed, self.tick);
+            let id = SessionId(u128::from(*player));
+            let session = self.sessions.by_session.get_mut(&id).expect("a pilot");
+            session.eye.at = Some((CROWDED.0, at_m.to_array()));
+            session.eye.vel = vel.to_array();
         }
-        println!("  a crowd of {n}, {above_m} m up: a beat {took:.3?} ms");
+        let clock = ClockSample {
+            local_tick: TickId(100 + self.tick),
+            universe_tick: UniverseTick(100),
+            epoch: EpochId(1),
+            synced: true,
+        };
+        self.tick += 1;
+        let counts = |stats: &GatewayStats| {
+            let sent = (stats.artifact_parts_served, stats.artifact_wants_sent);
+            (stats.ground_names, sent, stats.ground_turns_late)
+        };
+        let before = counts(&self.stats);
+        let (ms, ()) = took_ms(|| {
+            super::super::ground::serve_grounds(
+                &self.config,
+                &clock,
+                &mut self.sessions,
+                &mut self.stats,
+                &mut self.outbox,
+            );
+        });
+        let after = counts(&self.stats);
+        self.outbox.0.clear();
+        self.outbox.2.clear();
+        let opened = self.answers(clock.local_tick, is_here);
+        Served {
+            ms,
+            opened,
+            looked: after.0 - before.0 - opened,
+            sent: after.1.0 - before.1.0,
+            words: after.1.1 - before.1.1,
+            late: after.2 - before.2,
+        }
+    }
+
+    /// The names of the places that opened since the last tick; where the ground `is_here`, every record that their
+    /// readers take lands now, each one in one message.
+    fn answers(&mut self, at: TickId, is_here: bool) -> u64 {
+        let mut answered = std::mem::take(&mut self.answered);
+        let places = &self.copy().places;
+        answered.retain(|id| places.get(*id).is_some());
+        let new = places.iter().filter(|place| answered.insert(place.id));
+        let new: Vec<Arc<Place>> = new.cloned().collect();
+        self.answered = answered;
+        for place in new.iter().filter(|_| is_here) {
+            let takes_plants = PlaceName::of_id(place.id.0).takes_plants();
+            for tile in &place.tiles {
+                let mut parts: Vec<BulkMsg> = if tile.0 == 0 {
+                    vec![rows_part(CROWDED.0, *tile)]
+                } else {
+                    let levels = (place.need..levels_of(tile.0)).rev();
+                    let ground = levels.map(|level| ground_part(CROWDED.0, *tile, level));
+                    ground.collect()
+                };
+                parts.extend(takes_plants.then(|| plants_part(CROWDED.0, *tile)));
+                for part in parts {
+                    let bytes = postcard::to_allocvec(&part).expect("a part encodes");
+                    let (sessions, stats) = (&mut self.sessions, &mut self.stats);
+                    cache_artifact_part(DEST, CROWDED.0, bytes, at, sessions, stats);
+                }
+            }
+        }
+        new.iter().map(|place| place.tiles.len() as u64).sum()
+    }
+}
+
+/// ★ G-GROUND-PILOTS (F8-15d; found by the last cost reading; written before its run): PILOTS OVER GROUND OF THEIR OWN
+/// ARE SERVED IN TIME. Forty pilots log in at one moment and fly at 8 km/s, each one over ground that nobody else
+/// reads. No tick opens more names than its share and those of one pilot. After some seconds each pilot's turn is done
+/// before the next one. And the gateway's book of the ground stops growing: what the pilots left behind closes as fast
+/// as new ground opens.
+///
+/// PREDICTED on the text before the cure: FAILS (turns are late in every beat, and the book grows without end).
+#[test]
+fn g_ground_pilots_forty_fast_pilots_are_served_in_time() {
+    const BEAT: u64 = 5;
+    let mut crowd = Crowd::of((0, 0, 40), BEAT);
+    let mut story = Vec::new();
+    for _ in 0..22 {
+        let beat = [(); BEAT as usize].map(|()| crowd.flies(false));
+        let late: u64 = beat.iter().map(|tick| tick.late).sum();
+        let opened = beat.iter().map(|tick| tick.opened).max();
+        story.push((opened.expect("a beat's ticks"), late, crowd.names()));
+    }
+    // (One pilot's places hold fewer names than a tick's share.)
+    let share = (STEPS_PER_TICK / OPEN_STEPS) as u64;
+    let most = story.iter().map(|(opened, ..)| *opened).max();
+    let most = most.expect("a story of some beats");
+    assert!(
+        (share..2 * share).contains(&most),
+        "{most} opened in a tick"
+    );
+    let late: Vec<u64> = story.iter().map(|(_, late, _)| *late).collect();
+    assert_eq!(
+        late[15..].iter().sum::<u64>(),
+        0,
+        "[G-GROUND-PILOTS] {late:?} late"
+    );
+    // (Its size moves by some hundredths while the pilots cross from cell to cell, so four beats are read together.)
+    let book: Vec<usize> = story.iter().map(|(.., names)| *names).collect();
+    let [then, now] = [13..17, 18..22].map(|beats| book[beats].iter().sum::<usize>());
+    assert!(
+        40 * now <= 41 * then,
+        "[G-GROUND-PILOTS] the book holds {book:?}"
+    );
+}
+
+/// ★ THE READING OF THE GROUND'S TICK (F8-15d, ruling PH83; the step 1 plan's §3.122; its prediction written before its
+/// run): what one tick of the serve costs for a crowd on one planet, and with pilots who fly over it. First the
+/// gateway has no tile of the ground, so the reading counts the names and the words; then the ground is here, and every
+/// record goes to who lacks it in a message of its own.
+///
+/// `cargo test --release -p vd-connection-plane --lib reading_one_tick_of_the_ground -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn reading_one_tick_of_the_ground_for_a_crowd_and_its_pilots() {
+    const BEAT: u64 = 10;
+    for (who, is_here, beats) in [
+        ((1, 0, 0), false, 40),
+        ((1_000, 0, 0), false, 40),
+        ((0, 200, 0), false, 40),
+        ((0, 0, 20), false, 40),
+        ((1_000, 200, 20), false, 40),
+        ((1_000, 0, 0), true, 40),
+        ((0, 200, 0), true, 20),
+        ((0, 0, 20), true, 20),
+    ] {
+        let mut crowd = Crowd::of(who, BEAT);
+        let (stand, fly, dash) = who;
+        println!(
+            "THE GROUND'S TICK, {stand} stand, {fly} at 1 km/s, {dash} at 8 km/s, the ground is here: {is_here}"
+        );
+        for beat in 0..beats {
+            let ticks = [(); BEAT as usize].map(|()| crowd.flies(is_here));
+            let ms = ticks.map(|tick| tick.ms);
+            let (mean, most) = (
+                ms.iter().sum::<f64>() / 10.0,
+                ms.into_iter().fold(0.0, f64::max),
+            );
+            let a_tick = |of: &dyn Fn(&Served) -> u64| ticks.iter().map(of).sum::<u64>() / BEAT;
+            let late: u64 = ticks.iter().map(|tick| tick.late).sum();
+            if [0, 1, 2, 5, 9, 13, 19, 39].contains(&beat) {
+                println!(
+                    "  beat {beat}: a tick {mean:.3} ms, the longest {most:.3} ms; {} opened, {} looked at, {} messages, {} words a tick; {late} turns late; {} names in the book",
+                    a_tick(&|tick| tick.opened),
+                    a_tick(&|tick| tick.looked),
+                    a_tick(&|tick| tick.sent),
+                    a_tick(&|tick| tick.words),
+                    crowd.names(),
+                );
+            }
+        }
     }
 }

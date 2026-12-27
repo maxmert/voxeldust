@@ -769,6 +769,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // this realm's store on this tick, and the digest and the wall time are logged (the number
         // the wake-ahead lead is measured against).
         if let Some(boot) = artifact_boot.as_mut().filter(|b| b.solving()) {
+            let owed = boot.solving;
             let landed = {
                 let world = node.world_mut();
                 let mut store = world.resource_mut::<vd_sim::stub::exterior::RealmStore>();
@@ -778,11 +779,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|s| s as &mut dyn vd_sim::io::Store);
                 boot.poll(store)
             };
+            // ★ A JOB THAT ENDED WITH NOTHING (a step of it panicked) is said aloud, and what waited for it goes on.
             if landed.is_none() && !boot.solving() {
-                tracing::warn!(
-                    "the first solve ended without an artifact: the realm reports itself empty again, and its next \
-                     start solves again"
+                tracing::error!(
+                    ?owed,
+                    "a job over this realm's world ended with nothing: the realm goes on without it and reports itself \
+                     empty again, and its next start does the job again"
                 );
+                if let Some((body, owed)) = own_body.as_ref().zip(owed) {
+                    vd_bins::body_start::arm_without(
+                        node.world_mut(),
+                        own_realm,
+                        universe_seed,
+                        body,
+                        boot,
+                        owed,
+                    );
+                }
             }
             // ★ THE CLIMATE ALONE LANDED (ruling B109) over the world the store already held — or THE FAR SHARES alone
             // (ruling B247 item 3): everything that reads them is armed now.

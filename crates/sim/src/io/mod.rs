@@ -122,7 +122,8 @@ pub enum Reliability {
 }
 
 /// Per-send producer-intent marker (R-6d): does this reliable one-shot need to survive a SOURCE process
-/// crash? A property of the INDIVIDUAL send, stated at the [`push_flow`](crate::runtime::OutboundBox) site —
+/// crash, or is it worth nothing after the next one of its kind ([`Passing`](Durability::Passing))? A property of the
+/// INDIVIDUAL send, stated at the [`push_flow`](crate::runtime::OutboundBox) site —
 /// NEVER inferred from [`MsgClass`] (`Saga`/`GhostReliable` each carry BOTH kinds) and NEVER a match on a
 /// shard kind (HR3). Consumed ONLY by the io-prod mesh reliable lane (write-through to the durable outbox +
 /// boot replay); every other `Transport` impl (mem/fabric/prod/mock) accepts and IGNORES it, behavior-
@@ -135,6 +136,15 @@ pub enum Durability {
     /// every existing reliable flow whose producer re-drives via `scan_deadlines`.
     #[default]
     Ephemeral,
+    /// ★ A PASSING WORD (F8-15d, ruling PH83; the step 1 plan's §3.122): the next one of its kind replaces it, and one
+    /// that never comes costs nothing but time. Every carrier takes it as [`Ephemeral`](Durability::Ephemeral). Where
+    /// too much waits for one peer, the node's staging throws the oldest passing words away before any other reliable
+    /// word ([`OutboundStagingCap`](crate::runtime::OutboundStagingCap)).
+    ///
+    /// **Example.** The gateway says twice a second where each of its nine hundred players looks at a planet. The cable
+    /// toward the planet's computer is cut for ten seconds. The oldest views go, and the word that a player stands on
+    /// the planet now stays.
+    Passing,
     /// Write-through to the durable outbox before send, replayed on boot. Producer-less reliable one-shots
     /// ONLY (`FlowDurabilityClass::ProducerLessReliable`): `TransientBatch` + `GhostFlow::Despawn` + `GhostFlow::SpawnV2` (slice F).
     Retained,
